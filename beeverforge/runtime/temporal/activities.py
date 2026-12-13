@@ -5744,6 +5744,24 @@ _TURN_PULSE = 5.0
 #: at all (`_turning`), so this can be any size without touching the turn's liveness.
 _TELL_WITHIN = 10.0
 
+#: How often a running turn asks its conversation whether a person ended it (#1016). A Stop is
+#: heard within this, not at the next heartbeat — which the SDK sends no more than once in
+#: four-fifths of the heartbeat timeout.
+_STOP_POLL = 0.5
+
+#: A QUESTION THAT FAILS IS ASKED AGAIN, later each time: the wait doubles from `_STOP_POLL` up to
+#: this many seconds, and one answer brings it back to `_STOP_POLL`.
+_STOP_BACKOFF_MAX = 8.0
+
+#: How many failures IN A ROW end the asking for the turn. Twelve of them, with the doubling wait
+#: and a five-second question, are one to two minutes of an engine that does not answer.
+_STOP_GIVE_UP = 12
+
+
+def _stop_pause(unanswered: int) -> float:
+    """How long after one question the next is put, `unanswered` failures in a row behind it."""
+    return min(_STOP_POLL * 2 ** unanswered, _STOP_BACKOFF_MAX)
+
 
 class _Stages:
     """WHAT THE TURN'S THREAD SAYS IT IS DOING, handed across to the activity's event loop (#395).
@@ -5759,6 +5777,11 @@ class _Stages:
         self._language = language
         self.latest: tuple[str, str] | None = None
         self.told: tuple[str, str] | None = None
+        #: THE TEXT THE TURN HAS WRITTEN SO FAR (#1030), told like a stage — the latest only, by
+        #: the one tell in flight — with how many times it has changed, so the conversation can
+        #: tell a late signal from a later one
+        self.text: tuple[int, str] = (0, "")
+        self.told_text: tuple[int, str] = (0, "")
         self.moved = asyncio.Event()
 
     def say(self, stage: str, counts: dict) -> None:
@@ -5767,21 +5790,43 @@ class _Stages:
         step = (stage, stage_text(stage, language=self._language, **counts))
         self._loop.call_soon_threadsafe(self._arrive, step)
 
+    def partial(self, text: str) -> None:
+        """The turn's answer-in-progress (`product/streaming.py`'s sink), on the turn's thread."""
+        self._loop.call_soon_threadsafe(self._write, text)
+
     def _arrive(self, step: tuple[str, str]) -> None:
         self.latest = step
         self.moved.set()
 
+    def _write(self, text: str) -> None:
+        self.text = (self.text[0] + 1, text)
+        self.moved.set()
 
-async def _tell_the_conversation(turn: str, stage: str, words: str) -> None:
-    """The stage, signalled to the conversation workflow that is running this turn (#395) — the
-    run that scheduled it, so a stage never lands in a conversation that does not know the turn.
-    With the client this worker already holds (`engine_client`)."""
+
+async def _tell_the_conversation(turn: str, stage: str, words: str, partial: str = "",
+                                 n: int = 0) -> None:
+    """The stage — and the text written so far (#1030) — signalled to the conversation workflow
+    that is running this turn (#395): the run that scheduled it, so a stage never lands in a
+    conversation that does not know the turn. With the client this worker already holds
+    (`engine_client`)."""
     info = activity.info()
     handle = engine_client().get_workflow_handle(info.workflow_id, run_id=info.workflow_run_id)
-    await handle.signal("progress", TurnProgress(turn=turn, stage=stage, words=words))
+    await handle.signal("progress", TurnProgress(turn=turn, stage=stage, words=words,
+                                                 partial=partial, n=n))
 
 
-async def _turning(fn, detail: str, *, stages: _Stages | None = None, tell=None):
+async def _asks_whether_stopped(turn: str) -> bool:
+    """Whether a person ended `turn` (#1016), as its conversation says — the question the loop
+    that heartbeats asks every `_STOP_POLL` seconds."""
+    from datetime import timedelta
+
+    info = activity.info()
+    handle = engine_client().get_workflow_handle(info.workflow_id, run_id=info.workflow_run_id)
+    return bool(await handle.query("stop_asked", turn, rpc_timeout=timedelta(seconds=5)))
+
+
+async def _turning(fn, detail: str, *, stages: _Stages | None = None, tell=None, halt=None,
+                   asked=None):
     """Run a turn in a thread while heartbeating every few seconds — a worker that dies mid-turn is
     noticed in `conversation.HEARTBEAT`, not at the turn's fifteen-minute ceiling — and, when the
     activity is cancelled, tell the thread, so a turn still waiting for a slot gives up waiting.
@@ -5795,7 +5840,10 @@ async def _turning(fn, detail: str, *, stages: _Stages | None = None, tell=None)
     passed to `tell` the moment it changes — woken by it, not at the next pulse — and appended to
     the heartbeat detail, so the engine's own view of the activity says it too. A `tell` that
     fails is logged once and not tried again for this turn: a status is worth less than the
-    answer it sits beside, and a turn is never failed, slowed or retried for one.
+    answer it sits beside, and a turn is never failed, slowed or retried for one. THE TEXT THE TURN
+    HAS WRITTEN (#1030) rides the same tell: the latest of it, with the stage, as keywords the
+    tell takes only when there is text — a tell written before the text existed is called as it
+    always was.
 
     THE HEARTBEAT NEVER WAITS FOR A TELL (review of #398). The first cut awaited `tell` in this
     same loop, before the heartbeat and with no timeout: its `except` covered a signal that FAILS,
@@ -5809,13 +5857,31 @@ async def _turning(fn, detail: str, *, stages: _Stages | None = None, tell=None)
     than the heartbeat. At most ONE tell is in flight: a stage that moves while one is out is told
     when it lands (the loop is woken by it, and `latest != told` again). The tell itself is bounded
     by `_TELL_WITHIN`, and one that times out is a tell that failed — logged once, no more tells
-    for this turn. A tell still out when the turn ends is cancelled: the answer supersedes it."""
+    for this turn. A tell still out when the turn ends is cancelled: the answer supersedes it.
+
+    AND IT HEARS A STOP (#1016). `halt` is the turn's stop (`product/stop.py`) and `asked` the
+    question put to the conversation — whether a person ended this turn — which the loop puts every
+    `_STOP_POLL` seconds, one in flight, never awaited by the beat for the same reason a tell is
+    not. A yes requests the halt; the thread sees it at its next checkpoint, and the harness it
+    was waiting on is already gone. A QUESTION THAT FAILS IS ASKED AGAIN (review of #1066): one
+    query that timed out used to turn Stop off for the rest of the turn, while the person was told
+    "stopping". The wait doubles after each failure in a row, up to `_STOP_BACKOFF_MAX`, and an
+    answer resets it; only `_STOP_GIVE_UP` failures in a row end the asking, and the log says so
+    with `BEEVERFORGE_STOP_NOT_HEARD`.
+
+    A CANCELLED ACTIVITY IS NOT A PERSON'S STOP. It ends the harness too (`halt.cancel`), and the
+    turn then says nothing: only `halt.request`, which a yes from the conversation makes, has the
+    turn say it was stopped."""
     import threading
 
     abandoned = threading.Event()
     work = asyncio.create_task(asyncio.to_thread(fn, abandoned))
     telling = stages is not None and tell is not None
     out: asyncio.Future | None = None   # the one tell in flight, never awaited by this loop
+    asking = halt is not None and asked is not None
+    ask: asyncio.Future | None = None   # the one question in flight, the same
+    asked_at = float("-inf")
+    unanswered = 0                      # the questions that failed since the last answer
     try:
         while not work.done():
             if out is not None and out.done():
@@ -5826,15 +5892,47 @@ async def _turning(fn, detail: str, *, stages: _Stages | None = None, tell=None)
                     activity.logger.info("the turn's stage could not be told to its "
                                          "conversation (%s) — the turn goes on untold",
                                          (str(failed) or type(failed).__name__)[:200])
+            if ask is not None and ask.done():
+                said = None if ask.cancelled() else ask.exception()
+                stopped = (not ask.cancelled() and said is None and ask.result() is True)
+                ask = None
+                if said is not None:
+                    unanswered += 1
+                    why = (str(said) or type(said).__name__)[:200]
+                    if unanswered >= _STOP_GIVE_UP:
+                        asking = False
+                        activity.logger.warning(
+                            "BEEVERFORGE_STOP_NOT_HEARD: the conversation could not be asked "
+                            "whether the turn was stopped, %d times in a row (%s) — a Stop "
+                            "pressed from now on is not heard, and the turn runs to its end",
+                            unanswered, why)
+                    elif unanswered == 1:
+                        activity.logger.info("the conversation could not be asked whether the "
+                                             "turn was stopped (%s) — it is asked again", why)
+                else:
+                    unanswered = 0
+                    if stopped:
+                        asking = False
+                        await asyncio.to_thread(halt.request, "asked")
             fresh = (telling and out is None and stages.latest is not None
                      and stages.latest != stages.told)
+            written = telling and out is None and stages.text != stages.told_text
             if fresh:
                 stages.told = stages.latest
+            if written:
+                stages.told_text = stages.text
             told = stages.told[1] if stages is not None and stages.told else ""
             activity.heartbeat(f"{detail} — {told}" if told else detail)
-            if fresh:
-                out = asyncio.ensure_future(asyncio.wait_for(tell(*stages.told),
+            if fresh or written:
+                step = stages.told or ("", "")
+                more = ({"partial": stages.told_text[1], "n": stages.told_text[0]}
+                        if stages.told_text[0] else {})
+                out = asyncio.ensure_future(asyncio.wait_for(tell(*step, **more),
                                                              timeout=_TELL_WITHIN))
+            now = asyncio.get_running_loop().time()
+            if asking and ask is None and now - asked_at >= _stop_pause(unanswered):
+                asked_at = now
+                ask = asyncio.ensure_future(asyncio.wait_for(asked(), timeout=_TELL_WITHIN))
             waiting = {work}
             moved = None
             if telling:
@@ -5843,18 +5941,26 @@ async def _turning(fn, detail: str, *, stages: _Stages | None = None, tell=None)
                 waiting.add(moved)
             if out is not None:
                 waiting.add(out)
-            await asyncio.wait(waiting, timeout=_TURN_PULSE,
-                               return_when=asyncio.FIRST_COMPLETED)
+            if ask is not None:
+                waiting.add(ask)
+            await asyncio.wait(waiting, timeout=min(_TURN_PULSE, _STOP_POLL) if asking
+                               else _TURN_PULSE, return_when=asyncio.FIRST_COMPLETED)
             if moved is not None and not moved.done():
                 moved.cancel()
         return work.result()
     finally:
-        if out is not None and not out.done():
-            out.cancel()
-        elif out is not None and not out.cancelled():
-            out.exception()   # a tell that failed as the turn ended: seen, not logged as unread
+        for flight in (out, ask):
+            if flight is not None and not flight.done():
+                flight.cancel()
+            elif flight is not None and not flight.cancelled():
+                flight.exception()   # one that failed as the turn ended: seen, not logged as unread
         if not work.done():
             abandoned.set()
+            if halt is not None:
+                # THE ACTIVITY WAS CANCELLED (a shutdown, a workflow that gave up): the harness the
+                # thread is waiting on dies with it, rather than running on for nobody. NOBODY
+                # PRESSED STOP, so this is `cancel` and the turn does not say "Stopped"
+                halt.cancel("its activity was cancelled")
             work.cancel()
 
 
@@ -5876,15 +5982,26 @@ async def conversation_turn(inp: TurnInput) -> dict:
     stages = _Stages(asyncio.get_running_loop(),
                      inp.language or getattr(project, "language", None) or None)
 
-    async def _tell(stage: str, words: str) -> None:
-        await _tell_the_conversation(inp.id, stage, words)
+    async def _tell(stage: str, words: str, partial: str = "", n: int = 0) -> None:
+        await _tell_the_conversation(inp.id, stage, words, partial, n)
 
+    async def _asked() -> bool:
+        return await _asks_whether_stopped(inp.id)
+
+    # THE TURN'S STOP (#1016): the one object the turn's thread, the harness it started and this
+    # loop share. It is requested when the conversation says a person ended the turn, and
+    # cancelled, which kills the same and says nothing, when this activity is cancelled.
+    from beeverforge.product.stop import TurnStop
+
+    halt = TurnStop()
     replies = await _turning(lambda abandoned: _conversation_turn(project, inp,
                                                                   abandoned=abandoned,
                                                                   again=again,
-                                                                  progress=stages.say),
+                                                                  progress=stages.say,
+                                                                  partial=stages.partial,
+                                                                  halt=halt),
                              f"the product role's turn in {inp.conversation}",
-                             stages=stages, tell=_tell)
+                             stages=stages, tell=_tell, halt=halt, asked=_asked)
     return {"replies": [r.model_dump(mode="json") for r in replies if r.kind != "receipt"]}
 
 
@@ -5904,7 +6021,7 @@ def _said(inp) -> dict:
 
 
 def _conversation_turn(project, inp: TurnInput, *, abandoned=None, again: bool = False,
-                       progress=None):
+                       progress=None, partial=None, halt=None):
     """The turn, as the engine's neutral `Message`, with the module it answers with.
 
     THE TRANSPORT TRAVELS TO THE GATE. `inp.via` is what the door was told (`panel`, `cli`, the
@@ -5920,22 +6037,46 @@ def _conversation_turn(project, inp: TurnInput, *, abandoned=None, again: bool =
     start and say so per-activity rather than fail at registration.
 
     `progress` is the sink the turn's stages are told to (#395, `_Stages.say`); None tells
-    nobody."""
-    from beeverforge.product.cap import ceiling
+    nobody. `partial` is the sink of the text the answer has so far (#1030, `_Stages.partial`),
+    and `halt` the turn's stop (#1016, `product/stop.py`): a turn A PERSON stopped while it WAITS
+    FOR ITS SLOT is answered as stopped — a raise would be retried, and a stop is not a failure.
+    One whose activity was cancelled while it waits raises as it always did: nobody stopped it."""
+    from beeverforge.product import cap, engine
     from beeverforge.product.engine import Message, turn
     from beeverforge.product.module import ProductModule
 
     via = inp.via or "api"
     name = getattr(project, "name", "") or ""
-    with ceiling().hold(inp.product, abandoned=abandoned):
-        return turn(project, Message(id=inp.id, project=name, conversation=inp.conversation,
-                                     room=inp.room, speaker=inp.speaker, text=inp.text,
-                                     in_reply_to=inp.in_reply_to, source=inp.source,
-                                     fingerprint=inp.fingerprint, via=via,
-                                     context=dict(inp.context),
-                                     attachments=tuple(dict(a) for a in inp.attachments),
-                                     **_said(inp)),
-                    module=ProductModule(project, via=via), again=again, progress=progress)
+    message = Message(id=inp.id, project=name, conversation=inp.conversation,
+                      room=inp.room, speaker=inp.speaker, text=inp.text,
+                      in_reply_to=inp.in_reply_to, source=inp.source,
+                      fingerprint=inp.fingerprint, via=via,
+                      context=dict(inp.context),
+                      attachments=tuple(dict(a) for a in inp.attachments),
+                      **_said(inp))
+    try:
+        with cap.ceiling().hold(inp.product, abandoned=_Either(abandoned, halt)):
+            return turn(project, message, module=ProductModule(project, via=via), again=again,
+                        progress=progress, partial=partial, halt=halt)
+    except cap.Abandoned:
+        # `requested` is a PERSON's stop only: a wait given up because the activity was cancelled
+        # is not answered as stopped
+        if halt is None or not halt.requested:
+            raise
+        # A RETRIED TURN MAY HAVE WRITTEN IN THE ATTEMPT THAT DIED (#1016): stopped while it waits
+        # for its slot, it does not say that nothing was recorded
+        return engine.stopped_replies(project, message, again=again, arrived=False, wrote=again)
+
+
+class _Either:
+    """Set when either of two events is — what a wait for a slot is given, so a turn that waits
+    is released by its activity being abandoned AND by a person's stop."""
+
+    def __init__(self, *events) -> None:
+        self._events = [e for e in events if e is not None]
+
+    def is_set(self) -> bool:
+        return any(e.is_set() for e in self._events)
 
 
 @activity.defn

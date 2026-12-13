@@ -155,8 +155,8 @@ MUTATIONS = [
     # transport, on the line after
     ("the worker tells the release gate 'slack' for a yes that came through the panel",
      ACTIVITIES,
-     "                                     fingerprint=inp.fingerprint, via=via,\n",
-     "                                     fingerprint=inp.fingerprint, via=\"slack\",\n"),
+     "                      fingerprint=inp.fingerprint, via=via,\n",
+     "                      fingerprint=inp.fingerprint, via=\"slack\",\n"),
     # RE-PINNED 2026-09-24: `_product_conversation` became `_product_turn`
     # RE-PINNED 2026-09-24 (#266 slice 3): `_product_turn` became `_conversation_turn`; the ceiling
     # it takes next is what tells it from the read-only path's identical two lines
@@ -164,10 +164,10 @@ MUTATIONS = [
      ACTIVITIES,
      "    via = inp.via or \"api\"\n"
      "    name = getattr(project, \"name\", \"\") or \"\"\n"
-     "    with ceiling().hold(",
+     "    message = Message(",
      "    via = inp.via or \"slack\"\n"
      "    name = getattr(project, \"name\", \"\") or \"\"\n"
-     "    with ceiling().hold("),
+     "    message = Message("),
     # RE-PINNED 2026-09-24: moved to engine.py
     ("the shared stage keeps the transport to itself — confirm's gate says 'slack' again",
      ENGINE,
@@ -254,8 +254,8 @@ MUTATIONS = [
      ACTIVITIES,
      # RE-PINNED 2026-09-29 (#394, #395): the turn is told whether it is a retry, and handed its
      # progress sink beside the module
-     "                    module=ProductModule(project, via=via), again=again, progress=progress)\n",
-     "                    module=ProductModule(project, via=\"slack\"), again=again, progress=progress)\n"),
+     "            return turn(project, message, module=ProductModule(project, via=via), again=again,\n",
+     "            return turn(project, message, module=ProductModule(project, via=\"slack\"), again=again,\n"),
     # ── after the third review: the hops a `panel`-driven run could not see ──────────────────
     # RE-PINNED 2026-09-24: moved to engine.py
     ("the stage tells confirm's gate 'panel' for a yes typed anywhere — the reviewer's cut C",

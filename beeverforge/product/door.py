@@ -457,6 +457,81 @@ async def watch(client, wid: str, cursor: int) -> dict:
         raise
 
 
+# ── ending the turn that is running (#1016) ────────────────────────────────────────────────────
+
+#: Why a stop was not made — each a word the row turns into a sentence.
+NOT_YOURS, NOTHING_TO_STOP = "not_yours", "nothing_to_stop"
+#: …and the one that is not an answer about the turn: the conversation could not be asked what is
+#: running, or the stop could not be sent. Never said as "nothing is being answered".
+COULD_NOT_ASK = "could_not_ask"
+
+
+def _no_such_conversation(exc: Exception) -> bool:
+    """Whether `exc` is the engine saying the conversation has no run: nobody has written in it,
+    so nothing is being answered there. Any other failure is a question that went unanswered."""
+    try:
+        from temporalio.service import RPCError, RPCStatusCode
+    except ImportError:
+        return False
+    return isinstance(exc, RPCError) and exc.status == RPCStatusCode.NOT_FOUND
+
+
+class Halted(BaseModel):
+    """What `stop` did: `turns` are the ids of the turns it asked to end, and `why` — when it did
+    not — is `NOT_YOURS` (somebody else's turn runs), `NOTHING_TO_STOP`, or `COULD_NOT_ASK`
+    (the conversation could not be asked, or the stop could not be sent: the turn may still run)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    ok: bool
+    why: str = ""
+    turns: tuple[str, ...] = ()
+
+
+async def stop(project, *, conversation: str, by: str, admin: bool = False,
+               client=None) -> Halted:
+    """END THE TURN THAT IS RUNNING in `conversation` — the person's own, or anybody's for an admin.
+
+    Whose a turn is, is the conversation's to say (`working_for`): the speaker of the message it
+    answers. Only that person, or an admin, is heard — a turn that is somebody else's is refused
+    and goes on. EVERY TURN THAT WORKS, a turn past its bound included: its answer has not come
+    back, and it is still spending. What is asked of the worker running it is ONE signal; the turn
+    itself answers as stopped, through the path every answer takes.
+
+    NEVER RAISES. A conversation nobody has written in is "nothing to stop". An engine that could
+    not be asked what is running, or that did not take the stop, is `COULD_NOT_ASK`: the turn may
+    well be running, and saying "nothing is being answered" of it would be an answer nobody had."""
+    from beeverforge.product.key import product_key
+    from beeverforge.runtime.temporal.io import StopAsk
+
+    wid = workflow_id(product_key(project), conversation)
+    try:
+        client = client or await _engine()
+        handle = client.get_workflow_handle(wid)
+        working = dict(await handle.query("working_for", rpc_timeout=_WATCH_WITHIN) or {})
+    except Exception as exc:  # noqa: BLE001 — a conversation that is not there has nothing running
+        if _no_such_conversation(exc):
+            log.info("nothing to stop in %s (%s)", wid, str(exc)[:160])
+            return Halted(ok=False, why=NOTHING_TO_STOP)
+        log.warning("BEEVERFORGE_STOP_NOT_ASKED %s — the conversation could not be asked what is "
+                    "running (%s); the stop was not made", wid, str(exc)[:160])
+        return Halted(ok=False, why=COULD_NOT_ASK)
+    if not working:
+        return Halted(ok=False, why=NOTHING_TO_STOP)
+    mine = [turn for turn, speaker in working.items() if admin or speaker == by]
+    if not mine:
+        log.warning("DENIED_STOP %s by %s — the turn running is somebody else's", wid, by)
+        return Halted(ok=False, why=NOT_YOURS)
+    try:
+        for turn in mine:
+            await handle.signal("stop", StopAsk(turn=turn, by=by))
+    except Exception as exc:  # noqa: BLE001 — said to the person, who can ask again
+        log.warning("BEEVERFORGE_STOP_NOT_ASKED %s — the stop could not be sent (%s)", wid,
+                    str(exc)[:160])
+        return Halted(ok=False, why=COULD_NOT_ASK)
+    return Halted(ok=True, turns=tuple(mine))
+
+
 # ── the way back, for a caller that waits in the same call ─────────────────────────────────────
 
 async def wait(ack: Ack, *, client=None, bound: float | None = None) -> list[Reply] | None:

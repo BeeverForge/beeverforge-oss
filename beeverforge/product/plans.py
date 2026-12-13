@@ -131,6 +131,10 @@ def _change(project, change: Callable[[list[Plan]], bool]) -> None:
             plans.sort(key=lambda p: -p.updated_ts)
             replace_atomically(path, json.dumps(
                 {"plans": [p.model_dump() for p in plans[:_PLANS_MAX]]}, ensure_ascii=False))
+        # A WRITE OF THE RUNNING TURN'S (#1016): the plans are the only record of the plans
+        from beeverforge.product import stop
+
+        stop.wrote()
     except Waited as exc:
         log.warning("could not save the plans of %s — another process held the store past %ss "
                     "(%s)", _name(project), _STORE_WAIT_SECONDS, exc)

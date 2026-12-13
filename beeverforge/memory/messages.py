@@ -231,6 +231,12 @@ def write(project: str, messages: list[Message], *, sink=None, now: str | None =
                 extra=_row(message),
             ))
             written += 1 if landed else 0
+        # A WRITE OF THE RUNNING TURN'S, when there is one (#1016): every row that landed — an
+        # answer to a proposal, a question held or released, a notice — whoever wrote it
+        from beeverforge.product import stop
+
+        for _row_landed in range(written):
+            stop.wrote()
         return written
     except Exception as exc:  # noqa: BLE001
         log.error("COULD NOT RECORD %d message(s) for %s (%s) — they were produced and nobody "

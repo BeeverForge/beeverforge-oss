@@ -1265,10 +1265,21 @@ def confirm(project, *, key: str, entry: dict, fingerprint: str = "", module, us
         # already consumed, so "ask again" meant describing it all over: what they confirmed was
         # in no record and in no staging. It waits again, as it was — the check's sequence
         # included, so the next yes re-checks everything saved since — and that yes writes it.
+        from beeverforge.product import stop
         from beeverforge.product.staging import remember
 
         again = {k: v for k, v in performed.items() if k != "next"}
-        return remember(key, again, lang=lang, project=project) + said
+        # PUT BACK, NOT STAGED (#1016): a Stop pressed meanwhile does not lose the yes either —
+        # this is the proposal the person already had, and the staging door's stop is not its
+        with stop.holding(None):
+            return remember(key, again, lang=lang, project=project) + said
+    # A YES THAT WAS CARRIED OUT IS A WRITE (#1016). Counted HERE, where every executor of the
+    # table runs and nowhere else, so an executor written tomorrow cannot forget it, whatever door
+    # its writes go through: a Stop heard after a close — at the second yes staged just below —
+    # said "nothing was recorded" over a card already closed. (An act a Stop ends part-way is
+    # counted by the doors it went through; the yes itself was recorded when it was taken.)
+    if not isinstance(said, Refused | NotDone):
+        wrote(module)
     # THE SECOND YES IS STAGED BY THE FIRST (ADR-0047). An executor that leaves `next` on what it
     # performed is asking the conversation one more question; it waits under the same key, so the
     # person's next yes finds it exactly where this one was found.
@@ -1283,9 +1294,25 @@ def confirm(project, *, key: str, entry: dict, fingerprint: str = "", module, us
     return said
 
 
+def wrote(module) -> None:
+    """An act this turn carried out, counted where every executor of the confirmation's table
+    runs (`confirm`), whatever its writer: the doors the act went through count it too, and an
+    executor written tomorrow is counted here even if its door does not. Counted on the turn
+    (`stop.wrote`, what the line a stopped turn says reads) and on the module. A module that
+    cannot be written on (a stand-in) keeps no count."""
+    from beeverforge.product import stop
+
+    stop.wrote()
+    try:
+        vars(module).setdefault("_write_outcomes", []).append("written")
+    except TypeError:
+        pass
+
+
 def _writes_so_far(module) -> int:
-    """How many writes this module has taken to the product's semaphore so far, whatever became
-    of them (`ProductModule._checked_write`) — 0 for a module that keeps no count, a double's."""
+    """How many writes this module has counted so far, whatever became of them
+    (`ProductModule._checked_write`, and the acts `wrote` counts) — 0 for a module that keeps no
+    count, a double's."""
     return len(vars(module).get("_write_outcomes") or ()) if hasattr(module, "__dict__") else 0
 
 

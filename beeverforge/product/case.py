@@ -192,6 +192,10 @@ def _save(project, cases: dict[str, Case], *, changed: str) -> None:
             replace_atomically(path, json.dumps(
                 {"cases": [c.model_dump() for c in cases.values()],
                  **({FORGOTTEN: forgotten} if forgotten else {})}, ensure_ascii=False))
+        # A WRITE OF THE RUNNING TURN'S (#1016): a case moved, a yes or a no recorded on it
+        from beeverforge.product import stop
+
+        stop.wrote()
     except Waited as exc:
         log.warning("could not save the cases of %s — another process held the store past %ss "
                     "(%s); kept in this process until the next save", _name(project),

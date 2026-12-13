@@ -2731,7 +2731,9 @@ class ProductRole:
         return "\n\n".join(blocks)
 
     def _ask(self, sandbox, workspace, prompt: str, phase: str):
-        """Every product invocation passes through here — which is why the metering lives here.
+        """Every model call the ROLE makes passes through here — which is why the metering lives
+        here. (The card's own draft and judge do not: they run in a room of their own,
+        `cards.in_a_room`, which meters and checks the turn's stop the same way.)
 
         ADR-0024 §5: before today the product role's runs were the ONLY agent invocations in the
         platform with no telemetry at all. A scan of 500 rows found `executor` and `repair` and
@@ -2745,13 +2747,26 @@ class ProductRole:
         for a comparison and a write; a model call under it would hold every other write of the
         product for as long as the model takes. Every product model call passes here, so here is
         where it is refused — loudly, as `ModelUnderSemaphore`."""
+        from beeverforge.product import stop, streaming
         from beeverforge.product.semaphore import refuse_a_model_here
 
         refuse_a_model_here(phase)
+        # A STOPPED TURN ASKS NOTHING MORE (#1016): the model is not called for a turn the person
+        # already ended, whichever of its calls this is
+        stop.checkpoint()
         started = time.monotonic()
-        res = self.agent.ask(sandbox=sandbox, workspace=workspace, prompt=prompt, phase=phase)
+        # THE ANSWER IS LISTENED TO while it is written (#1030) — and only the answer's: a judge
+        # or a draft has no reader. THE TURN'S STOP IS LENT TO EVERY CALL, a draft's as the
+        # answer's (#1016). With nobody listening and no stop in play this is a no-op.
+        with streaming.listening(phase):
+            res = self.agent.ask(sandbox=sandbox, workspace=workspace, prompt=prompt, phase=phase)
+        # METERED BEFORE THE STOP IS HEARD: a run a person ended spent what its stream says it
+        # spent, and a cost nobody counts is a cost nobody sees
         self._meter(res, phase, wall_s=round(time.monotonic() - started, 2),
                     prompt_chars=len(prompt))
+        # …AND AFTER IT: the model finished as the person pressed Stop, with a marker in its
+        # answer — nothing of it is read, drafted or staged
+        stop.checkpoint()
         return res
 
     def _meter(self, res, phase: str, *, wall_s: float | None = None,
