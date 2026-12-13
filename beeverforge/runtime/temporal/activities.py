@@ -1067,12 +1067,33 @@ def _parse_verdict(text: str) -> PreflightVerdict | None:
             questions=[str(q)[:300] for q in (d.get("questions") or [])][:6],
             touches=[str(p).strip().replace("\\", "/").lstrip("./")[:200]
                      for p in (d.get("touches") or []) if str(p).strip()][:30],
+            waits=_waits_answered(d.get("waits")),
         )
     except Exception as exc:  # noqa: BLE001 — a malformed verdict degrades, never crashes
         # None means "the gate had no opinion", so the job runs. Right as a default, but if the
         # gate is malformed EVERY time it has silently stopped gating anything.
         activity.logger.warning("pre-flight verdict unreadable (%s) — the job runs ungated", exc)
         return None
+
+
+def _waits_answered(raw) -> list[dict]:
+    """The sizer's `waits` (#1025), bounded and typed: `{"card", "waits", "because"}` per entry,
+    `waits` a bool only when the answer says yes or no — anything else is no answer for that card,
+    which is never read as a decision (`waits.judged`)."""
+    yes, no = {True, "true", "yes"}, {False, "false", "no"}
+    out: list[dict] = []
+    for entry in raw if isinstance(raw, list) else []:
+        if not isinstance(entry, dict) or not str(entry.get("card") or "").strip():
+            continue
+        said = entry.get("waits")
+        if not isinstance(said, (bool, str)):
+            continue
+        said = said.strip().lower() if isinstance(said, str) else said
+        if said not in yes and said not in no:
+            continue
+        out.append({"card": str(entry["card"]).strip()[:80], "waits": said in yes,
+                    "because": " ".join(str(entry.get("because") or "").split())[:300]})
+    return out[:_REFS_LOOKED_UP]
 
 
 # The marker every auto-split child carries in its title. Single source of truth: the splitter
@@ -1130,7 +1151,8 @@ def _what_stops_it(project, ticket, manifest, checkout) -> list:
     blocking gates and the code repository's checkout for what the builder can open. Pure after
     that (`product/readiness.py`). A failure to ASK is not a verdict: it is said, loudly, and the
     card goes on to be sized as it was — the gate can only ever help. What the card waits for is
-    not asked here (#1025): it is the card's decision."""
+    not asked here (#1025): it is the card's decision, and an undecided one is the sizer's to
+    judge (`_waits_to_judge`)."""
     from beeverforge.product import readiness
 
     try:
@@ -1168,7 +1190,9 @@ _REFS_LOOKED_UP = 8
 
 def _do_preflight(inp: PreflightInput) -> PreflightVerdict:
     """Judge the ticket BEFORE launching any Fargate. Every failure path returns fit+degraded
-    — the gate can only ever help; it must never become a new way to block the pipeline."""
+    — the gate can only ever help; it must never become a new way to block the pipeline. ONE
+    EXCEPTION (#1025): a card that names open cards nobody decided it waits for, or that could
+    not be read to tell, is neither started nor returned until somebody decides."""
     import tempfile
     from pathlib import Path
 
@@ -1200,8 +1224,38 @@ def _do_preflight(inp: PreflightInput) -> PreflightVerdict:
     # it means the ticket ran UNSIZED and nobody knew (the live #37 bug). Surface those loudly:
     # a warning comment on the ticket + a log line, so a degraded gate is always visible.
     _INTENTIONAL = {"disabled", "e2e ticket"}
+    # WHAT THE CARD WAITS FOR, WHEN NOBODY DECIDED IT (#1025): the open cards its text names, read
+    # once. The sizer is asked about them in the call it makes; a path that does not size cannot
+    # decide, and neither starts nor returns a card that needs the decision.
+    judging: dict = {}
+
+    def to_judge(ticket=None) -> list[tuple[str, str]]:
+        if "asked" not in judging:
+            try:
+                card = _addressed(ticket if ticket is not None else tracker.get_ticket(inp.issue),
+                                  inp.issue)
+                judging["ticket"], judging["asked"] = card, _waits_to_judge(project, tracker,
+                                                                           card)
+            except Exception as exc:  # noqa: BLE001 — an unread card is not started (`degrade`)
+                activity.logger.warning("BEEVERFORGE_WAITS_UNREAD %s %s — what its text names "
+                                        "could not be read (%s); it is not started, and is tried "
+                                        "again at the next poll",
+                                        inp.project, inp.issue, str(exc)[:160])
+                # COULD NOT TELL IS NOT "NOTHING TO DECIDE": what the card names is unknown, so
+                # it is neither started nor sized as before (`degrade` answers `undecided`)
+                judging["ticket"], judging["asked"], judging["unread"] = None, [], str(exc)[:160]
+        return judging["asked"]
 
     def degrade(reason: str) -> PreflightVerdict:
+        if not to_judge() and judging.get("unread"):
+            said = (f"{inp.project}#{inp.issue} could not be read ({judging['unread']}), so "
+                    f"nobody can tell whether it waits for another card: it stays queued and is "
+                    f"tried again at the next poll")
+            _pf_emit(events, inp.project, inp.issue, "warning", said, verdict="undecided")
+            return PreflightVerdict(verdict="undecided", reasons=said)
+        if to_judge():
+            return _the_judge_could_not_run(project, tracker, judging["ticket"], judging["asked"],
+                                            reason, lang=_lang, never=reason in _NEVER_JUDGED)
         _pf_emit(events, inp.project, inp.issue,
                  "note" if reason in _INTENTIONAL else "warning",
                  f"pre-flight did not size ({reason}) — proceeding UNSIZED")
@@ -1287,6 +1341,11 @@ def _do_preflight(inp: PreflightInput) -> PreflightVerdict:
     # recognise our own children; they go straight to fit → the pipeline codes them. (A child
     # that truly is too big is a human call — re-drop it, don't let the gate loop.)
     if _SPLIT_CHILD_MARK in (ticket.title or ""):
+        if to_judge(ticket):
+            # A CHILD WRITTEN BEFORE A SPLIT DECIDED ITS WAITS (#1025) is not sized, so nothing
+            # carries the question: a person is asked
+            return _the_judge_could_not_run(project, tracker, judging["ticket"], judging["asked"],
+                                            "a split child is not sized", lang=_lang, never=True)
         _pf_emit(events, inp.project, inp.issue, "note",
                  "fit — split child (already scoped by an earlier split), going to code",
                  verdict="fit")
@@ -1365,6 +1424,8 @@ def _do_preflight(inp: PreflightInput) -> PreflightVerdict:
                      "Judge size by INVEST (one cohesive, independent, testable outcome), "
                      "never by counting files.")
         )
+        # …AND WHAT IT WAITS FOR, IN THE SAME CALL (#1025): the open cards its text names
+        ctx.waits_to_judge = [ref for ref, _ in to_judge(ticket)]
         agent = build_techlead(project)  # the sizer is JUDGMENT, not coding
         if not hasattr(agent, "size"):  # a future adapter without a sizer → gate is a no-op
             return degrade("adapter has no sizer")
@@ -1386,6 +1447,23 @@ def _do_preflight(inp: PreflightInput) -> PreflightVerdict:
             return degrade("unparseable verdict")
     except Exception as exc:  # noqa: BLE001
         return degrade(f"sizer: {str(exc)[:120]}")
+
+    # THE TECH LEAD'S DECISION ABOUT WHAT THE CARD WAITS FOR (#1025), written once on the card with
+    # one comment; a card that now waits for a card not delivered stays in its queue, unstarted
+    asked = to_judge(ticket)
+    if asked:
+        from beeverforge.runtime.waits import judged
+
+        decided = judged(verdict.waits, asked)
+        if decided is None:
+            return _the_judge_could_not_run(
+                project, tracker, judging["ticket"], asked,
+                "the judgement left a card it was asked about "
+                "unanswered", lang=_lang, never=False)
+        held = _decide_the_waits(project, tracker, judging["ticket"], asked, *decided, lang=_lang)
+        if held:
+            _pf_emit(events, inp.project, inp.issue, "note", f"waits — {held}", verdict="waits")
+            return PreflightVerdict(verdict="waits", reasons=held, waits=list(verdict.waits))
 
     # Stream the verdict so the operator SEES the decision land, live, on the card.
     if verdict.verdict == "split":
@@ -1428,6 +1506,171 @@ def _do_preflight(inp: PreflightInput) -> PreflightVerdict:
     except Exception:  # noqa: BLE001 — commentary is cosmetic
         activity.logger.warning("could not comment the sizing verdict on #%s", inp.issue)
     return verdict
+
+
+#: HOW MANY TIMES THE TECH LEAD'S JUDGEMENT MAY FAIL TO DECIDE WHAT A CARD WAITS FOR before a person
+#: is asked (#1025). Each try is a poll that found the card in its queue: neither started nor
+#: returned, said once on the card. A path that never sizes the card asks at once.
+JUDGE_TRIES = 3
+#: Why the sizer does not run for a card at all, so its judgement is never tried again for it.
+_NEVER_JUDGED = frozenset({"disabled", "e2e ticket", "adapter has no sizer"})
+#: The tries so far, per `(project, card)`, in this process. A BoundedDict: an evicted entry, or a
+#: worker that restarted, counts the tries again from one — the person is asked a few polls later,
+#: never not at all, and the card says each time that it waits for the decision.
+_JUDGE_TRIES: BoundedDict[tuple[str, str], int] = BoundedDict(4096)
+
+
+def _addressed(card, ref):
+    """`card` under the reference it was asked by. A board of several repositories asks for
+    `acme/web#4`, and a tracker may answer it with the id `#4`: written to under that id, the
+    decision would land on the default repository's card of the same number."""
+    if "/" in str(ref) and "/" not in str(card.id):
+        return card.model_copy(update={"id": str(ref)})
+    return card
+
+
+def _waits_to_judge(project, tracker, ticket) -> list[tuple[str, str]]:
+    """`(ref, the sentence naming it)` for the cards OPEN on this board that `ticket`'s text names,
+    when nobody decided what it waits for (#1025) — `[]` when it is decided or names none open.
+
+    A card closed, unknown to the board or of another repository needs no decision; one that could
+    not be read just now (a rate limit) is asked about, since what the judge decides about a card
+    already delivered holds nothing. At most `_REFS_LOOKED_UP` cards are looked up."""
+    from beeverforge.runtime import waits
+    from beeverforge.runtime.card_repo import _ref_repo
+
+    if ticket is None or waits.decided(ticket):
+        return []
+    repo, _bare = _ref_repo(project, ticket.id)
+    out: list[tuple[str, str]] = []
+    for ref, sentence in waits.named_in(ticket, repo=repo)[:_REFS_LOOKED_UP]:
+        if "/" in str(ticket.id) and ref.startswith("#"):
+            ref = f"{repo}{ref}"     # a bare number is a card of the card's OWN repository
+        try:
+            named = tracker.get_ticket(ref)
+        except Exception as exc:  # noqa: BLE001 — see the docstring
+            if _not_found(exc):
+                activity.logger.info("BEEVERFORGE_WAITS_NAMED_NOT_ON_THE_BOARD %s names %s, "
+                                     "which this board does not hold: no decision is needed",
+                                     ticket.id, ref)
+                continue
+            activity.logger.info("BEEVERFORGE_WAITS_NAMED_UNREAD %s names %s, which could not be "
+                                 "read just now (%s): the Tech Lead is asked about it", ticket.id,
+                                 ref, str(exc)[:120])
+            out.append((ref, sentence))
+            continue
+        if str(getattr(named, "state", None) or "open").lower() != "closed":
+            out.append((ref, sentence))
+    return out
+
+
+def _decide_the_waits(project, tracker, ticket, asked: list[tuple[str, str]],
+                      waits_for: list[str], because: str, *, lang: str) -> str:
+    """Write the Tech Lead's decision about what `ticket` waits for — `waits_for` of the `asked`
+    cards, relying on `because` — on the card, through its door, with ONE comment that says what
+    was decided, the sentence, and how a person changes it (#1025). Returns the comment when the
+    card now waits for a card not delivered (every card asked about is open), else `""`.
+
+    A DOOR THAT REFUSES, OR A BODY THAT CANNOT BE WRITTEN, is said in the log and the decision is
+    said on the card once: this run follows it, and the next start of the card asks again.
+
+    THE CARD IS READ AGAIN RIGHT BEFORE IT IS WRITTEN: the judgement took a model call, and a
+    person may have decided, or edited the card, meanwhile. A decision already there is
+    followed and never overwritten, and what is written is the body the board holds now."""
+    from beeverforge.contracts.ticket import TECH_LEAD, WaitsDecision
+    from beeverforge.lifecycle import CardEvent, transition
+    from beeverforge.product.authoring import with_depends_on
+    from beeverforge.runtime import waits
+
+    unread = ""
+    try:
+        ticket = _addressed(tracker.get_ticket(ticket.id), ticket.id)
+    except Exception as exc:  # noqa: BLE001 — never written over a body nobody read
+        unread = str(exc)[:160] or type(exc).__name__
+    if not unread and waits.decided(ticket):
+        theirs = waits.waits_of(ticket)
+        activity.logger.info("BEEVERFORGE_WAITS_DECIDED_MEANWHILE %s %s was decided while the "
+                             "Tech Lead judged it: that decision is followed", project.name,
+                             ticket.id)
+        return (waits.said_waits(theirs, decision=ticket.waits_decided, card=ticket.id,
+                                 language=lang) if theirs else "")
+    decision = WaitsDecision(by=TECH_LEAD, at=_decided_now(), because=because)
+    comment = (waits.said_waits(waits_for, decision=decision, card=ticket.id, language=lang)
+            if waits_for else
+            waits.said_no_wait(asked, decision=decision, card=ticket.id, language=lang))
+    written = False
+    try:
+        if unread:
+            raise ValueError(f"the card could not be read again: {unread}")
+        body = with_depends_on(getattr(ticket, "raw", "") or "", waits_for, by=TECH_LEAD,
+                               at=decision.at, because=because)
+    except ValueError as exc:
+        activity.logger.warning("BEEVERFORGE_WAITS_UNWRITTEN %s %s — the decision cannot be "
+                                "written on the card (%s); it is said on the card instead",
+                                project.name, ticket.id, exc)
+        body = None
+    if body is not None:
+        def act():
+            try:
+                tracker.update_body(ticket.id, body)
+            except Exception as exc:  # noqa: BLE001 — said below, and the card says the decision
+                activity.logger.warning("BEEVERFORGE_WAITS_UNWRITTEN %s %s — the card's body could "
+                                        "not be written (%s); the decision is said on the card",
+                                        project.name, ticket.id, str(exc)[:160])
+                return "unwritten"
+            return None
+
+        moved = transition(project, ticket.id, CardEvent.EDITED, by=TECH_LEAD,
+                           facts={"note": comment}, act=act, tracker=tracker,
+                           event_id=_this_activitys_event("waits_decided"))
+        written = not moved.refused and moved.answer is None
+        if moved.refused:
+            activity.logger.warning("BEEVERFORGE_WAITS_UNWRITTEN %s %s — the card's door refused "
+                                    "the decision (%s); it is said on the card", project.name,
+                                    ticket.id, moved.refused[:160])
+    if not written:
+        _say_on_the_card(project, tracker, ticket.id, comment)
+    activity.logger.info("BEEVERFORGE_WAITS_DECIDED %s %s waits for %s — the Tech Lead's "
+                         "decision, from: %s", project.name, ticket.id,
+                         ", ".join(waits_for) or "no other card", because[:160])
+    return comment if waits_for else ""
+
+
+def _the_judge_could_not_run(project, tracker, ticket, asked: list[tuple[str, str]], why: str,
+                             *, lang: str, never: bool) -> PreflightVerdict:
+    """The card names open cards and nobody decided whether it waits for them, and the Tech Lead's
+    judgement could not run (#1025): the card is NEITHER STARTED NOR RETURNED. It stays in its
+    queue and is tried again at the next poll, said once on the card; after `JUDGE_TRIES` — at once
+    when nothing will ever size it (`never`) — a person is asked through the question loop, and
+    when the loop reaches nobody the card goes to a person with the question on it. Never a
+    silent hold."""
+    from beeverforge.knowledge.ask import WAITS
+    from beeverforge.runtime import waits
+    from beeverforge.runtime.card_repo import _ref_repo
+
+    key = (project.name, str(ticket.id).lstrip("#"))
+    tries = _JUDGE_TRIES.get(key, 0) + 1
+    activity.logger.warning("BEEVERFORGE_WAITS_UNDECIDED %s %s names %s and nobody decided whether "
+                            "it waits for them; the Tech Lead could not judge it (%s) — try %d of "
+                            "%d", project.name, ticket.id, ", ".join(r for r, _ in asked),
+                            why[:160], tries, JUDGE_TRIES)
+    if not never and tries < JUDGE_TRIES:
+        _JUDGE_TRIES[key] = tries
+        said = waits.said_undecided(asked, language=lang)
+        _say_on_the_card(project, tracker, ticket.id, said)
+        return PreflightVerdict(verdict="undecided", reasons=said)
+    _JUDGE_TRIES.pop(key, None)
+    question = waits.asked_of_a_person(asked, card=ticket.id, language=lang)
+    repo, _bare = _ref_repo(project, ticket.id)
+    put = _ask_the_record_first(project, tracker, ticket, [question], trigger=WAITS, lang=lang,
+                                repo=repo)
+    if put.took_the_card:
+        return PreflightVerdict(verdict="asked", reasons=put.note, questions=[question])
+    activity.logger.warning("BEEVERFORGE_WAITS_ASKED_ON_THE_CARD %s %s — the question loop reached "
+                            "nobody (%s); the card goes to a person with the question on it",
+                            project.name, ticket.id, (put.degraded or put.note)[:160])
+    _return_unready(project, tracker, ticket, question, lang)
+    return PreflightVerdict(verdict="not_ready", reasons=question)
 
 
 def _ask_the_record_first(project, tracker, ticket, questions: list[str], *, trigger: str,
@@ -4812,8 +5055,8 @@ async def _not_while_a_prerequisite_is_open(project_name: str, open_refs: list[s
                                             admitted: list[str],
                                             read: dict[str, object], *,
                                             tracker=None, engine=None) -> list[str]:
-    """`admitted`, without the cards that wait (`depends_on`, or the cards their criteria name when
-    they declare none) on a card still open (#874, lot 3 S2).
+    """`admitted`, without the cards that wait — their `depends_on`, the decision written on the
+    card and never a card their text only names (#1025) — on a card still open (#874, lot 3 S2).
 
     OPEN IS: in the pickup column (open, whether this scan admits it or not — a card its box gate
     holds still holds what waits on it, down a chain), or running as a job of this project (a card
@@ -4822,7 +5065,9 @@ async def _not_while_a_prerequisite_is_open(project_name: str, open_refs: list[s
 
     A WAIT THAT CAN NEVER END IS REPORTED, NOT KEPT: a card waiting on a card closed without
     delivery (not planned, a duplicate), or one the tracker does not know, starts, and says so on
-    its own card. A card that is held says on its card which cards it waits for, once.
+    its own card. A card that is held says on its card which cards it waits for, once, and why:
+    who decided it, when, from which sentence, and how a person changes it (#1025) — the sentence
+    the Tech Lead's decision already said, when it decided it, so it is not said twice.
 
     NO READ OF ITS OWN FOR A LIVE WAIT: what a card waits on is in the card the open check already
     read, and the running jobs are the engine's list the project's lane reads. That list is asked
@@ -4964,8 +5209,14 @@ async def _not_while_a_prerequisite_is_open(project_name: str, open_refs: list[s
                              "is still open", ref, ", ".join(in_column.get(d, d) for d in is_open))
         if tracker is not None:
             spelled = written(ref)
-            await asyncio.to_thread(_say_on_the_card, project, tracker, ref,
-                                    said_waits([spelled[d] for d in is_open], language=language))
+            await asyncio.to_thread(
+                _say_on_the_card, project, tracker, ref,
+                said_waits([spelled[d] for d in is_open], language=language,
+                           decision=getattr(read.get(ref), "waits_decided", None),
+                           # the reference this scan asks by, never the id the tracker answers:
+                           # on a board of two repositories `acme/web#4` is answered as `#4`,
+                           # which is the default repository's card
+                           card=ref))
     return out
 
 

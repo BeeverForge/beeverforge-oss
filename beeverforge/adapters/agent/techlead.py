@@ -15,7 +15,10 @@ about HOW a tech lead should behave is not an adapter's business.
 
 from __future__ import annotations
 
-from beeverforge.adapters.agent.base import AgentContext
+from beeverforge.adapters.agent.base import (
+    AgentContext,
+    waits_section,
+)
 from beeverforge.adapters.agent.roles import role_prompt
 from beeverforge.adapters.sandbox.base import SandboxAdapter, Workspace
 from beeverforge.contracts import AgentRunResult
@@ -111,4 +114,6 @@ def _ticket_text(context: AgentContext) -> str:
         parts += ["", "## Out of scope"] + [f"- {x}" for x in t.out_of_scope]
     if t.context:
         parts += ["", "## Context", t.context]
+    # WHAT IT WAITS FOR, WHEN NOBODY DECIDED (#1025): asked in this call, never a second one
+    parts += waits_section(context.waits_to_judge)
     return "\n".join(parts)

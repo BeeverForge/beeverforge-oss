@@ -13,9 +13,8 @@ tracker's number — in every language, and no pattern tells them apart. So:
 - what a card's text names (`named_in`) is read for ONE purpose: to choose which open cards the
   Tech Lead is asked about when an undecided card reaches the queue. It holds nothing.
 
-Pure: nothing here reads a board. `activities._not_while_a_prerequisite_is_open` asks `waits_of` and
-posts `said_waits` and `said_dead`. `named_in`, `judged` and the sentences of a decision and its
-cause are for the change that decides an undecided card at its start; nothing asks them yet.
+Pure: nothing here reads a board. `activities._not_while_a_prerequisite_is_open` and the pre-flight
+ask these, and post the sentences, which say the cause (`cause`).
 """
 
 from __future__ import annotations
@@ -104,10 +103,14 @@ def named_in(card, *, repo: str = "") -> list[tuple[str, str]]:
     """`(ref, the sentence that names it)` for every card `card`'s text names, in reading order,
     each once: `#N`, `card N`, `owner/repo#N` of the card's own repository (`repo`, else the card's)
     and, on a board that keys its cards (`PROJ-31`), a key of the same project. Never the card
-    itself, a card of another repository, a URL fragment, a word or a line of code.
+    itself, never the card it was split from (the split closed it, and its own words name it),
+    never a card of another repository, never a URL fragment, a word or a line of code.
 
     READ ONLY TO CHOOSE WHAT THE TECH LEAD IS ASKED (#1025): no door waits on what it finds."""
-    own = _key(getattr(card, "id", ""))
+    from beeverforge.contracts.refs import split_parent_of
+
+    own = _key(str(getattr(card, "id", "")).rpartition("#")[2])   # `#4`, `acme/web#4`, `PROJ-4`
+    parent = _key(split_parent_of(getattr(card, "title", "")))
     here = (repo or str(getattr(card, "repo", "") or "")).strip().lower()
     jira = re.fullmatch(r"([A-Za-z][A-Za-z0-9]+)-\d+", str(getattr(card, "id", "") or "").strip())
     keyed = re.compile(rf"\b{re.escape(jira.group(1))}-\d+\b", re.IGNORECASE) if jira else None
@@ -123,7 +126,7 @@ def named_in(card, *, repo: str = "") -> list[tuple[str, str]]:
                 if owner and here and owner.lower() != here:
                     continue        # another repository's card: another board's decision
                 key = _key(number if hashed else ref)
-                if key == own or key in seen:
+                if key in (own, parent) or key in seen:
                     continue
                 seen.add(key)
                 found[ref] = sentence[:SENTENCE_LIMIT]
@@ -162,16 +165,16 @@ _SAID = {
         "by_nobody": "It is written on the card",
         "on": " on {date}",
         "from": ", from: “{because}”",
-        "change_waits": "To change it, a product admin tells the product owner “{card} does not "
-                        "wait for {first}” — or which cards it waits for.",
-        "change_none": "To change it, a product admin tells the product owner “{card} waits for "
-                       "{first}”.",
+        "change_waits": "To change it, take {first} out of `depends_on` in the front matter of "
+                        "{card}, or write `none` there when it waits for no card.",
+        "change_none": "To change it, write the cards {card} waits for, such as {first}, in "
+                       "`depends_on` in its front matter.",
         "undecided": "The Tech Lead could not decide yet whether this card waits for {cards}, "
                      "which its text names: it is not started and stays in the queue, and the "
                      "decision is tried again at the next poll.",
         "question": "Must {cards} be delivered before {card} can be done and proven? The card "
-                    "names it in “{because}”. Tell the product owner “{card} waits for {first}” or "
-                    "“{card} does not wait for {first}”, and it is written on the card.",
+                    "names it in “{because}”. Write the answer in `depends_on` in the front matter "
+                    "of {card}: {first} if it waits for it, or `none` if it does not.",
         "closed": "This card was waiting for {card}, which was closed and not delivered. It does "
                   "not wait for it any more and starts now. If {card} was needed, say so on this "
                   "card.",
@@ -193,16 +196,17 @@ _SAID = {
         "by_nobody": "Isso está escrito no cartão",
         "on": " em {date}",
         "from": ", a partir de: “{because}”",
-        "change_waits": "Para mudar, um administrador do produto diz ao PO “o {card} não espera "
-                        "pelo {first}” — ou por quais cartões ele espera.",
-        "change_none": "Para mudar, um administrador do produto diz ao PO “o {card} espera pelo "
-                       "{first}”.",
+        "change_waits": "Para mudar, tire {first} de `depends_on`, no cabeçalho (front matter) do "
+                        "{card}, ou escreva `none` quando ele não espera por nenhum cartão.",
+        "change_none": "Para mudar, escreva os cartões pelos quais o {card} espera, como {first}, "
+                       "em `depends_on`, no cabeçalho (front matter) dele.",
         "undecided": "O Tech Lead ainda não conseguiu decidir se este cartão espera por {cards}, "
                      "que o texto dele cita: ele não começa e fica na fila, e a decisão é tentada "
                      "de novo na próxima leitura da fila.",
         "question": "{cards} precisa ser entregue antes de o {card} poder ser feito e provado? O "
-                    "cartão cita isso em “{because}”. Diga ao PO “o {card} espera pelo {first}” ou "
-                    "“o {card} não espera pelo {first}”, e isso fica escrito no cartão.",
+                    "cartão cita isso em “{because}”. Escreva a resposta em `depends_on`, no "
+                    "cabeçalho (front matter) do {card}: {first} se ele espera por esse cartão, "
+                    "ou `none` se não espera.",
         "closed": "Este cartão esperava pelo {card}, que foi fechado sem ser entregue. Ele não "
                   "espera mais por ele e começa agora. Se o {card} era necessário, diga aqui no "
                   "cartão.",
