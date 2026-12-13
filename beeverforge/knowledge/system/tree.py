@@ -22,6 +22,12 @@ decides how much it will read.
 
 from __future__ import annotations
 
+# THE CODEC IS LOADED WITH THIS MODULE, never inside a read: `read_text` decodes "utf-8-sig", and
+# Python imports that codec's module on its first use, which runs module code. A read must start
+# nothing, and the derivation's own test refuses any execution while it reads (a first decode inside
+# that guard was refused, so the migrations of the tree were read as none whenever no earlier test
+# had decoded the codec — the test passed or failed by the order the suite ran in).
+import encodings.utf_8_sig  # noqa: F401
 import os
 import posixpath
 import stat
