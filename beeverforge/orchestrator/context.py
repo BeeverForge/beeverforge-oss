@@ -190,9 +190,14 @@ def resolve_inside(repo_path: Path, relative: str) -> tuple[Path, str]:
     decides for both, so they cannot disagree again.
 
     The resolved path comes back even when refused, so a refusal can say where a link leads.
-    Raises `OSError` when the join cannot be resolved; `_inside` reads that as a refusal."""
-    root = repo_path.resolve()
-    candidate = (repo_path / relative).resolve()
+    Raises `OSError` when the join cannot be resolved; `_inside` reads that as a refusal. A link
+    that loops (a guideline linked to itself) is one: Python 3.12's `resolve()` raises
+    `RuntimeError` for it, which is turned into the `OSError` every caller already handles."""
+    try:
+        root = repo_path.resolve()
+        candidate = (repo_path / relative).resolve()
+    except RuntimeError as exc:
+        raise OSError(f"{relative!r} could not be resolved: {exc}") from exc
     if candidate == root:
         # THE ROOT IS NOT OUTSIDE, and saying so would send somebody looking for an escape that
         # is not there (review of #346): `.`, `docs/..` or an empty entry names the repository
@@ -222,7 +227,9 @@ def _inside(repo_path: Path | None, relative: str, *, named_by: str = "a profile
         return None
     try:
         candidate, refused = resolve_inside(repo_path, relative)
-    except OSError:
+    except OSError as exc:
+        _log.warning("%s names %r, which could not be resolved (%s) — REFUSED, and the agent "
+                     "runs WITHOUT it.", named_by, relative, exc)
         return None
     if refused == ITSELF:
         _log.warning(

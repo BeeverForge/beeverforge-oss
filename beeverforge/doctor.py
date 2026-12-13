@@ -1739,7 +1739,11 @@ def _guidelines(p: Probes) -> Finding:
             # THE JOB'S RULE IN THE JOB'S TREE, NOT A SECOND COPY OF EITHER (#350): it sees what
             # the text cannot — a link committed in the repository — and it admits what the job
             # admits, so the two answers cannot drift apart the way the text's did
-            target, refused = resolve_inside(checkout, path)
+            try:
+                target, refused = resolve_inside(checkout, path)
+            except OSError:
+                out.append(f"{where}: {path!r} (could not be resolved)")
+                continue
             if refused == OUTSIDE:
                 out.append(f"{where}: {path} ({OUTSIDE}: it resolves to {target})")
             elif refused:

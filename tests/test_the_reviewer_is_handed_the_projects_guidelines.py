@@ -375,3 +375,31 @@ def test_the_guidelines_handed_to_the_reviewer_are_the_ones_the_jobs_context_res
 
     assert context.document_texts("docs.guidelines") == ["alpha rule", "beta rule"]
     assert review_guidelines(manifest, tmp_path) == context.document_texts("docs.guidelines")
+
+
+# ── a guideline that links to itself (a symlink loop) ────────────────────────────────────────────
+
+def _a_loop(root: Path, name: str = "docs/loop.md") -> None:
+    (root / name).parent.mkdir(parents=True, exist_ok=True)
+    (root / name).symlink_to(Path(name).name)
+
+
+def test_a_self_linking_guideline_is_left_out_and_the_review_keeps_the_others(tmp_path):
+    _write(tmp_path, "docs/a.md", "alpha rule")
+    _a_loop(tmp_path)
+
+    texts = review_guidelines(_manifest(guidelines=["docs/loop.md", "docs/a.md"]), tmp_path)
+
+    assert texts[0] == "alpha rule"
+    assert "docs/loop.md" in texts[-1] and "Not shown" in texts[-1]
+    assert "could not be resolved" in texts[-1]
+
+
+def test_a_self_linking_guideline_through_the_jobs_door_is_none_with_its_warning(tmp_path, caplog):
+    _a_loop(tmp_path)
+
+    with caplog.at_level("WARNING"):
+        got = context_module._inside(tmp_path, "docs/loop.md")
+
+    assert got is None
+    assert "docs/loop.md" in caplog.text and "could not be resolved" in caplog.text
