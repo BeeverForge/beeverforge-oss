@@ -539,6 +539,14 @@ def _unread_notice(unread: list[str]) -> str:
     return "Not shown, could not be read: " + "; ".join(unread)
 
 
+def _left_out(named_by: str, guideline: str, why: str, unread: list[str]) -> None:
+    """A guideline the reviewer is not handed: kept for the notice, and said in the log."""
+    unread.append(f"{guideline} ({why})")
+    _log.warning("%s names %r, which could not be shown to the reviewer (%s) — the review runs "
+                 "without it.",
+                 named_by, guideline, why)
+
+
 def _guideline_documents(manifest: Manifest, repo_path: Path) -> tuple[list[InlinedDocument],
                                                                        list[str]]:
     """The guidelines the manifest names, read from the base clone through the door the job's own
@@ -551,16 +559,21 @@ def _guideline_documents(manifest: Manifest, repo_path: Path) -> tuple[list[Inli
     documents: list[InlinedDocument] = []
     unread: list[str] = []
     for named_by, g in named:
-        inside = _inside(repo_path, g, named_by=named_by)
-        if inside is None:
-            unread.append(f"{g} ({_why_refused(repo_path, g)})")
+        # The job's door (`_inside`) says a refusal as the AGENT's ("runs WITHOUT it"); here it is
+        # the reviewer that goes without, so the refusal is said as that, through the same rule.
+        try:
+            inside, refused = resolve_inside(repo_path, g)
+        except OSError:
+            inside, refused = None, "could not be resolved"
+        if refused or inside is None:
+            _left_out(named_by, g, refused or "could not be resolved", unread)
             continue
         try:
             documents.append(_read(inside, source=named_by, name=g, open_at=g))
         except FileNotFoundError:
-            unread.append(f"{g} (missing)")
+            _left_out(named_by, g, "missing", unread)
         except (OSError, UnicodeDecodeError) as exc:
-            unread.append(f"{g} ({type(exc).__name__})")
+            _left_out(named_by, g, type(exc).__name__, unread)
     return documents, unread
 
 

@@ -57,10 +57,10 @@ MUTATIONS = [
      "                                      review_input=review_input)"),
     ("a record is not cut at the context's limit",
      _CONTEXT,
-     # re-pinned by hand: the records are now held to the prompt budget before they are answered
-     "    texts = [d.text for i, d in enumerate(documents) if i in kept]",
-     "    texts = [(repo_path / d.path).read_text() for i, d in enumerate(documents)"
-     " if i in kept]"),
+     # re-pinned 2026-12-13: the cut is made where a document is read, for the job's context and
+     # the reviewer alike
+     "                           text=full[:_MAX_DOC_CHARS], chars_on_disk=len(full))",
+     "                           text=full, chars_on_disk=len(full))"),
     ("the reviewer's records are not the context's records",
      _CONTEXT,
      "    texts = [d.text for i, d in enumerate(documents) if i in kept]",
