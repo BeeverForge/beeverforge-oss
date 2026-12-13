@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import subprocess
+from pathlib import Path
 
 from beeverforge import namespace
 from beeverforge.adapters.agent.base import AgentContext, ticket_brief
 from beeverforge.adapters.agent.roles import role_prompt
-from beeverforge.contracts import AcceptanceCriterion, JobState, Manifest, Ticket
+from beeverforge.contracts import AcceptanceCriterion, AgentRunResult, JobState, Manifest, Ticket
 from beeverforge.contracts.project import Project, ProviderRef
 from beeverforge.orchestrator.size_rule import (
     SizeRule,
@@ -54,12 +55,28 @@ def test_a_rule_that_cannot_be_read_says_so(tmp_path):
 def test_plan_over_rule_holds_only_a_stated_estimate_over_the_number():
     rule = SizeRule(RULE, 500)
     assert "620" in plan_over_rule("## Estimate\n- files: 4\n- lines: 620\n", rule)
-    assert "1,200" not in plan_over_rule("- lines: 1,200", rule)  # parsed, reported as a number
-    assert plan_over_rule("- lines: 1,200", rule)
+    assert "1,200" not in plan_over_rule("## Estimate\n- lines: 1,200", rule)  # a number, parsed
+    assert plan_over_rule("## Estimate\n- lines: 1,200", rule)
     assert plan_over_rule("## Estimate\n- lines: 500\n", rule) == ""
     assert plan_over_rule("## Estimate\n- files: 40\n", rule) == ""  # none stated: not over
-    assert plan_over_rule("- lines: 9000", SizeRule(RULE, None)) == ""
-    assert plan_over_rule("- lines: 9000", None) == ""
+    assert plan_over_rule("## Estimate\n- lines: 9000", SizeRule(RULE, None)) == ""
+    assert plan_over_rule("## Estimate\n- lines: 9000", None) == ""
+
+
+def test_lines_are_read_only_from_the_estimate_section():
+    rule = SizeRule(RULE, 500)
+    other_places = (
+        "## Steps\n1. read the log that says\n- lines: 9000\n\n## Estimate\n- files: 3\n",
+        "- lines: 9000\n## Estimate\n- lines: 40\n## Watch out\n- lines: 9000\n",
+        "lines: 9000 in the existing module\n",
+        "## Estimates of others\n- lines: 9000\n",  # a heading that only resembles it
+    )
+    for plan in other_places:
+        assert plan_over_rule(plan, rule) == "", plan
+    # the Estimate section, wherever it sits and however the heading is written
+    assert "700" in plan_over_rule("## Steps\n- a\n### estimate\n- lines: 700\n## Watch out\n",
+                                   rule)
+    assert "700" in plan_over_rule("# Estimate #\n* **lines**: ~700", rule)
 
 
 # ---- what the sizer and planner read ------------------------------------------------------
@@ -74,6 +91,32 @@ def test_the_sizer_prompt_is_unchanged_without_a_rule_and_drops_the_conflict_wit
     assert "File count is not a criterion" not in bound and "prefer `fit`" not in bound
     assert "regardless of how many files" not in bound
     assert "Small + Independent" in bound  # the INVEST test itself stays
+
+
+#: sha256 of `role_prompt("sizer")` as the package shipped it before #1146: a project with no size
+#: rule is handed these bytes, not a prompt worded a little differently.
+_SIZER_BEFORE = "b685809f1c008c4e6a2be6076f3f2af2827ea50995e987b45cfaf4ead41b2456"
+
+
+def test_the_sizer_prompt_is_byte_identical_with_no_rule():
+    import hashlib
+
+    plain = role_prompt("sizer")
+    assert "<!--" not in plain
+    assert hashlib.sha256(plain.encode()).hexdigest() == _SIZER_BEFORE
+    assert role_prompt("sizer", size_rule=False) == plain
+
+
+def test_under_a_rule_the_cohesion_only_wording_goes_with_the_prefer_fit_wording():
+    bound = role_prompt("sizer", size_rule=True)
+    assert "<!--" not in bound
+    for gone in ("conceptual cohesion", "not by counting files", "not to tally files",
+                 "cohesive, testable outcome", "one cohesive outcome", "is this INVEST?",
+                 "regardless of how many files", "prefer `fit`", "File count is not a criterion",
+                 "Do NOT split a single cohesive change"):
+        assert gone not in bound, gone
+    assert "size rule" in bound  # what stands in their place points at the rule
+    assert "`split` when" in bound and "`fit` when" in bound
 
 
 def test_the_brief_puts_the_rule_before_the_project_guidelines():
@@ -114,7 +157,7 @@ class _Sizer:
 
 
 def _preflight(git_bed, tmp_path, monkeypatch, manifest_yaml, files, verdict,
-               title="Add feature"):
+               title="Add feature", native=False):
     from beeverforge.runtime.temporal.io import PreflightInput
 
     def git(*a):
@@ -144,7 +187,16 @@ def _preflight(git_bed, tmp_path, monkeypatch, manifest_yaml, files, verdict,
     monkeypatch.setattr(factory_mod, "github_app_token_from_env", lambda: None)
     monkeypatch.setenv("BEEVERFORGE_REPO_CACHE", str(tmp_path / "cache"))
     sizer = _Sizer(verdict)
-    monkeypatch.setitem(harnesses.HARNESSES, "claude_code", lambda **kw: sizer)
+    if native:
+        # THE REAL CLAUDE CODE SIZER (`ClaudeCodeAdapter.size`), only its model call faked, as the
+        # #82 test does: the prompt recorded is the one a deployment's sizer is handed
+        from beeverforge.adapters.agent.claude_code import ClaudeCodeAdapter
+
+        monkeypatch.setattr(ClaudeCodeAdapter, "_invoke", lambda self, sandbox, workspace, prompt,
+                            phase, **kw: sizer.ask(sandbox=sandbox, workspace=workspace,
+                                                   prompt=prompt, phase=phase))
+    else:
+        monkeypatch.setitem(harnesses.HARNESSES, "claude_code", lambda **kw: sizer)
     return acts._do_preflight(PreflightInput(project="books", issue="7")), sizer, tracker
 
 
@@ -164,6 +216,43 @@ def test_a_declared_rule_leads_the_sizer_prompt_and_replaces_the_built_in_wordin
     assert RULE in prompt
     assert "File count is not a criterion" not in prompt and "prefer `fit`" not in prompt
     assert prompt.index("Size rule") < prompt.index("# Ticket")
+
+
+def test_the_real_claude_code_sizer_is_handed_the_rule_and_none_of_the_conflicting_wording(
+        git_bed, tmp_path, monkeypatch):
+    got, sizer, _ = _preflight(git_bed, tmp_path, monkeypatch, _WITH_RULE, {"rule.md": RULE},
+                               _SPLIT, native=True)
+    assert got.verdict == "split" and got.degraded is None
+    prompt = sizer.prompts[0]
+    assert RULE in prompt and "More than 500" in prompt
+    for gone in ("File count is not a criterion", "prefer `fit`", "regardless of how many files",
+                 "never by counting files", "not by counting files", "conceptual cohesion"):
+        assert gone not in prompt, gone
+    # the rule is read before the project's guidelines, where the sizing sentence is appended
+    assert prompt.index(RULE) < prompt.index("Judge size by the project's size rule above")
+    assert prompt.index("Size rule") < prompt.index("Project guidelines")
+
+
+def test_the_real_claude_code_sizer_keeps_the_built_in_wording_with_no_rule(
+        git_bed, tmp_path, monkeypatch):
+    got, sizer, _ = _preflight(git_bed, tmp_path, monkeypatch, _BASE, {}, '{"verdict": "fit"}',
+                               native=True)
+    assert got.verdict == "fit" and got.degraded is None
+    prompt = sizer.prompts[0]
+    assert "never by counting files" in prompt and "File count is not a criterion" in prompt
+    assert "Size rule" not in prompt
+
+
+def test_a_text_only_sizer_is_still_bound_by_the_rule(git_bed, tmp_path, monkeypatch):
+    # ADR-0013 D6: `code_check: false` gives the sizer no checkout to explore and it judges from
+    # the card's text. The rule is read from the synced checkout all the same, so it still binds.
+    manifest = _WITH_RULE + "preflight:\n  enabled: true\n  code_check: false\n"
+    got, sizer, _ = _preflight(git_bed, tmp_path, monkeypatch, manifest, {"rule.md": RULE}, _SPLIT,
+                               native=True)
+    assert got.verdict == "split" and got.degraded is None
+    prompt = sizer.prompts[0]
+    assert RULE in prompt and "No code checkout was provided" in prompt
+    assert "File count is not a criterion" not in prompt
 
 
 def test_a_project_with_no_rule_is_sized_with_the_built_in_wording(
@@ -247,3 +336,134 @@ def test_build_context_carries_the_rule_into_every_brief(tmp_path):
     assert RULE in ctx.size_rule and "500" in ctx.size_rule
     none = build_context(_manifest(), tmp_path, ctx.ticket)
     assert none.size_rule == ""
+
+
+# ---- where the job's repo is --------------------------------------------------------------
+
+
+def test_plan_gate_reads_the_rule_where_the_jobs_repo_really_is(tmp_path):
+    # A container or remote box: the registry's `repo_path` is not a checkout holding the rule, and
+    # `ws.path` is the in-container mount. The job's own checkout on this machine is `host_path`.
+    from beeverforge.adapters.sandbox.base import Workspace
+
+    runner, ticket = _gate_runner(tmp_path, _manifest(size_rule="rule.md",
+                                                      size_rule_max_lines=500))
+    (runner.repo_path / "rule.md").unlink()  # the base clone carries no rule
+    host = tmp_path / "host-clone"
+    host.mkdir()
+    (host / "rule.md").write_text(RULE)
+    ws = Workspace(path=Path("/work"), host_path=host, branch="b", base_branch="main")
+    held = {}
+    runner._hold = lambda t, owner, why, state, **kw: held.update(why=why) or "held"
+    assert runner._plan_gate(ticket, "## Estimate\n- lines: 900\n", None, "b", ws=ws) == "held"
+    assert "900" in held["why"]
+    # with no host path the base clone is asked, and it carries no rule: nothing is held, and said
+    said = []
+    runner._emit = lambda t, kind, msg, **kw: said.append((kind, msg))
+    none_here = Workspace(path=Path("/work"), branch="b", base_branch="main")
+    assert runner._plan_gate(ticket, "## Estimate\n- lines: 900\n", None, "b", ws=none_here) is None
+    assert said and "size rule not applied" in said[0][1]
+
+
+# ---- who is told ---------------------------------------------------------------------------
+
+
+def test_the_rule_reaches_the_planner_and_not_the_executor_or_a_repair(tmp_path):
+    runner, ticket = _gate_runner(tmp_path, _manifest(size_rule="rule.md",
+                                                      size_rule_max_lines=500))
+    planner = runner._build_context(ticket, None, sizing=True)
+    assert RULE in planner.size_rule and RULE in ticket_brief(planner)
+    for context in (runner._build_context(ticket), runner._build_context(ticket, None)):
+        assert context.size_rule == ""  # the executor's pass and every repair's
+        assert RULE not in ticket_brief(context)
+
+
+def _a_repo_with_the_rule(git_bed, tmp_path) -> Path:
+    """A clone with a remote, from the bed, whose base clone carries the rule."""
+    repo = the_git_bed.a_hosted_door(git_bed, tmp_path / "door") / "myapp"
+    (repo / "rule.md").write_text(RULE)
+    return repo
+
+
+def test_the_machine_hands_the_rule_to_the_planner_and_takes_it_back_for_the_executor(
+        git_bed, tmp_path):
+    from test_walking_skeleton import FakeAgent, FakeTracker, _runner, _sizing_ticket
+
+    seen: dict[str, str] = {}
+
+    class _Agent(FakeAgent):
+        def plan(self, *, sandbox, workspace, context):
+            seen["planner"] = context.size_rule
+            return AgentRunResult(ok=True, summary="## Estimate\n- lines: 40\n")
+
+        def execute(self, *, sandbox, workspace, context):
+            seen["executor"] = context.size_rule
+            return super().execute(sandbox=sandbox, workspace=workspace, context=context)
+
+    repo = _a_repo_with_the_rule(git_bed, tmp_path)
+    manifest = Manifest(validate={"test": "true"}, planner_stage=True,
+                        docs={"size_rule": "rule.md", "size_rule_max_lines": 500})
+    runner = _runner(repo, FakeTracker(_sizing_ticket()), manifest, tmp_path, agent=_Agent())
+    runner.run("#40")
+    assert RULE in seen.get("planner", "") and seen.get("executor") == ""
+
+
+# ---- what the person who runs it can see ---------------------------------------------------
+
+
+def _checkout(tmp_path, docs: str, rule: str | None = RULE) -> Path:
+    (tmp_path / namespace.DIR).mkdir()
+    (tmp_path / namespace.MANIFEST).write_text("version: 1\n" + docs)
+    if rule is not None:
+        (tmp_path / "rule.md").write_text(rule)
+    return tmp_path
+
+
+def test_explain_says_the_rule_it_read_and_who_reads_it(tmp_path):
+    from beeverforge.orchestrator import explain as ex
+
+    out = ex.explain(str(_checkout(tmp_path,
+                                   "docs:\n  size_rule: rule.md\n  size_rule_max_lines: 500\n")))
+    line = next(row for row in out.splitlines() if "docs.size_rule" in row)
+    assert "rule.md" in line and "binding" in line and "500" in line
+    assert "sizer and the planner only" in line
+    pt = ex.explain(str(tmp_path), language="pt-BR")
+    assert "vinculante" in next(row for row in pt.splitlines() if "docs.size_rule" in row)
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    assert "docs.size_rule" not in ex.explain(str(_checkout(plain, "")))
+
+
+def test_explain_says_a_rule_it_could_not_read(tmp_path):
+    from beeverforge.orchestrator import explain as ex
+
+    out = ex.explain(str(_checkout(tmp_path, "docs:\n  size_rule: gone.md\n", rule=None)))
+    line = next(row for row in out.splitlines() if "docs.size_rule" in row)
+    assert "gone.md" in line and "could not be read" in line
+
+
+def _doctor_probes(manifest, checkout):
+    from beeverforge.doctor import Probes
+
+    return Probes(
+        docker_running=lambda: (True, ""), harness_on_path=lambda kind: True,
+        manifest=lambda: manifest, forge_reachable=lambda: (True, ""), board_columns=lambda: [],
+        pickup_column=lambda: "TO-DO", floor_enforced=lambda: False,
+        harness_kind=lambda: "claude_code", product_link=lambda: None, merge_gates=lambda: [],
+        checkout=lambda: checkout)
+
+
+def test_the_doctor_checks_the_path_docs_size_rule_names(tmp_path):
+    from beeverforge.doctor import _guidelines
+
+    (tmp_path / "rule.md").write_text(RULE)
+    (tmp_path / "empty.md").write_text("\n")
+    good = _guidelines(_doctor_probes(_manifest(size_rule="rule.md"), tmp_path))
+    assert good.ok
+    for named in ("../outside.md", "missing.md", "empty.md"):
+        bad = _guidelines(_doctor_probes(_manifest(size_rule=named), tmp_path))
+        assert not bad.ok and "docs.size_rule" in bad.message, named
+    # with no checkout at hand the text is read, and a path out of the repository is still named
+    out = _guidelines(_doctor_probes(_manifest(size_rule="/etc/rule.md"), None))
+    assert not out.ok and "docs.size_rule" in out.message
+    assert _guidelines(_doctor_probes(_manifest(), tmp_path)).ok

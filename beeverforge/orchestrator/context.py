@@ -110,6 +110,8 @@ UNREACHABLE = "unreachable"
 #: names them (`docs.guidelines`, `components.<name>.guidelines`, `docs.constraints`), the same key
 #: `declared_guidelines` carries and the doctor prints.
 FRAMEWORK = "framework"
+#: The manifest key that names the project's size rule — traced like the other keys (#1146).
+SIZE_RULE_LAYER = "docs.size_rule"
 PROFILE = "profile"
 OPERATOR = "operator"
 
@@ -665,7 +667,12 @@ def build_context(
     read = read_size_rule(manifest, repo_path)
     if read.problem:
         _log.warning("%s — the agent runs WITHOUT the project's size rule.", read.problem)
-        _dropped(trace, "docs.size_rule", manifest.docs.size_rule or "", MISSING)
+        _dropped(trace, SIZE_RULE_LAYER, manifest.docs.size_rule or "", MISSING)
+    elif read.rule is not None:
+        # Traced as KEPT with no text: the rule is not one of the cascade's documents (it is its
+        # own field of the context), so `explain` must not count it among the inlined ones.
+        _dropped(trace, SIZE_RULE_LAYER, manifest.docs.size_rule or "", KEPT,
+                 str(read.rule.max_lines or ""))
 
     return AgentContext(
         ticket=ticket,

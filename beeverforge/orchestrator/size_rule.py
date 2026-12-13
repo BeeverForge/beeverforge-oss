@@ -24,6 +24,19 @@ _log = logging.getLogger(__name__)
 _MAX_RULE_CHARS = 4000
 
 _LINES = re.compile(r"^[\s>*-]*\**lines\**\s*:\s*~?\s*([\d,]+)", re.IGNORECASE | re.MULTILINE)
+_HEADING = re.compile(r"^#{1,6}\s*(.*?)\s*#*\s*$", re.MULTILINE)
+
+
+def _estimate_section(plan: str) -> str:
+    """The text under the plan's `Estimate` heading, up to the next heading — "" when it has none.
+    A `lines:` anywhere else in a plan (a step, a quoted log, a table of an existing module) is
+    prose about something else, and a gate that holds a card on it would hold on a guess."""
+    heads = list(_HEADING.finditer(plan))
+    for i, h in enumerate(heads):
+        if h.group(1).strip().rstrip(":").strip().lower() == "estimate":
+            end = heads[i + 1].start() if i + 1 < len(heads) else len(plan)
+            return plan[h.end():end]
+    return ""
 
 
 @dataclass(frozen=True)
@@ -88,10 +101,11 @@ def rule_block(rule: SizeRule) -> str:
 
 def plan_over_rule(plan: str, rule: SizeRule | None) -> str:
     """The sentence saying the plan's own estimate is over the rule, or "" when it is not (or the
-    rule has no number, or the plan states none — absence is not an over-estimate)."""
+    rule has no number, or the plan states none under its Estimate heading — absence is not an
+    over-estimate)."""
     if rule is None or not rule.max_lines:
         return ""
-    stated = _LINES.search(plan or "")
+    stated = _LINES.search(_estimate_section(plan or ""))
     if not stated:
         return ""
     try:
@@ -105,10 +119,15 @@ def plan_over_rule(plan: str, rule: SizeRule | None) -> str:
 
 
 _NO_RULE = re.compile(r"<!--no-size-rule-->.*?<!--/no-size-rule-->", re.DOTALL)
-_TAGS = re.compile(r"<!--/?no-size-rule-->")
+_WITH_RULE = re.compile(r"<!--size-rule-->.*?<!--/size-rule-->", re.DOTALL)
+_TAGS = re.compile(r"<!--/?(?:no-)?size-rule-->")
 
 
 def role_text(raw: str, *, size_rule: bool) -> str:
-    """A role prompt with its `no-size-rule` spans dropped for a project that declares a rule, and
-    only their markers dropped (the text untouched) for one that does not."""
-    return _TAGS.sub("", _NO_RULE.sub("", raw) if size_rule else raw)
+    """A role prompt as the project reads it. Two kinds of span mark the sizing wording: a
+    `no-size-rule` span is the built-in cohesion / "prefer fit" text and is dropped for a project
+    that declares a rule; a `size-rule` span is the wording that points at the rule and is dropped
+    for one that does not. Either way only the markers go from what stays, so a project with no
+    rule is handed the same bytes as before the spans existed."""
+    kept = _NO_RULE.sub("", raw) if size_rule else _WITH_RULE.sub("", raw)
+    return _TAGS.sub("", kept)

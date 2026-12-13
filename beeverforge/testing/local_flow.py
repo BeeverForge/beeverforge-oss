@@ -149,6 +149,7 @@ class _ScriptedSizer:
         self._tracker = tracker
         self._verdict_fn = verdict_fn
         self.calls: list[str] = []  # titles the sizer was actually asked to judge
+        self.prompts: list[str] = []  # the whole prompt each of those calls was handed
 
     def ask(self, *, sandbox, workspace, prompt, phase="ask") -> AgentRunResult:
         import json
@@ -159,6 +160,7 @@ class _ScriptedSizer:
         m = re.search(r"# Ticket #?(\S+): (.+)", prompt)
         num, title = (m.group(1).lstrip("#"), m.group(2).strip()) if m else ("", "")
         self.calls.append(title)
+        self.prompts.append(prompt)
         body = self._tracker._tickets.get(num, {}).get("body", "")
         verdict = self._verdict_fn(num, title, body)
         text = "Assessment.\n```json\n" + json.dumps(verdict) + "\n```"
@@ -193,6 +195,11 @@ class FlowRun:
     trace: list[tuple] = field(default_factory=list)   # (tick, issue, verdict, detail)
     cascaded: bool = False
     sizer_calls: list[str] = field(default_factory=list)
+    #: the prompts those calls were handed, and the repository the job's checkout was cloned from
+    sizer_prompts: list[str] = field(default_factory=list)
+    origin: Path | None = None
+    #: the children the split created that were in the queue (TO-DO) the moment it returned
+    queued_children: list[str] = field(default_factory=list)
 
     def print_trace(self) -> None:
         print(f"\n=== local flow ({len(self.trace)} ticks) ===")
@@ -209,8 +216,11 @@ class FlowRun:
             print("  ✓ no cascade — the flow converged")
 
 
-def _tiny_repo() -> Path:
-    """A throwaway git repo with a valid manifest — what RepoCache.sync clones from."""
+def _tiny_repo(manifest_extra: str = "", files: dict[str, str] | None = None) -> Path:
+    """A throwaway git repo with a valid manifest — what RepoCache.sync clones from.
+
+    `manifest_extra` is YAML appended to the manifest (a project that declares a `docs:` block) and
+    `files` are committed beside it, so a project can be one that really declares its rule."""
     d = Path(mkdtemp(prefix="beeverforge-localflow-"))
 
     def git(*a):
@@ -222,14 +232,19 @@ def _tiny_repo() -> Path:
     (d / "app.py").write_text("def add(a, b):\n    return a + b\n")
     (d / namespace.DIR).mkdir()
     (d / namespace.MANIFEST).write_text(
-        "version: 1\nbase_branch: main\npreflight:\n  enabled: true\n  code_check: true\n")
+        "version: 1\nbase_branch: main\npreflight:\n  enabled: true\n  code_check: true\n"
+        + manifest_extra)
+    for name, text in (files or {}).items():
+        (d / name).parent.mkdir(parents=True, exist_ok=True)
+        (d / name).write_text(text)
     git("add", "-A")
     git("commit", "-m", "init")
     return d
 
 
 def run_flow(*, seed_title: str, sizer, seed_body: str = "A big bundle of work.",
-             max_ticks: int = _CASCADE_LIMIT) -> FlowRun:
+             max_ticks: int = _CASCADE_LIMIT, manifest_extra: str = "",
+             files: dict[str, str] | None = None) -> FlowRun:
     """Drive the REAL pre-flight + split loop offline. Seeds one ticket in TO-DO, then, tick by
     tick (single-line: one ticket at a time in board order), runs `_do_preflight`; on `split`
     runs `_do_split`; on `fit`/degraded marks it coded (stub); on `unclear` parks it. Stops when
@@ -238,11 +253,11 @@ def run_flow(*, seed_title: str, sizer, seed_body: str = "A big bundle of work."
     from beeverforge.runtime.temporal import activities as acts
     from beeverforge.runtime.temporal.io import PreflightInput, SplitInput
 
-    origin = _tiny_repo()
+    origin = _tiny_repo(manifest_extra, files)
     tracker = InMemoryTracker()
     sizer_adapter = _ScriptedSizer(tracker, sizer)
     tracker.create(seed_title, seed_body, column="TO-DO")  # the one seed ticket, in TO-DO
-    run = FlowRun(tracker=tracker)
+    run = FlowRun(tracker=tracker, origin=origin)
 
     import beeverforge.credentials as bot_mod
     import beeverforge.factory as factory_mod
@@ -283,6 +298,8 @@ def run_flow(*, seed_title: str, sizer, seed_body: str = "A big bundle of work."
                 acts._do_split(SplitInput(project="testbed", issue=issue,
                                           children=v.children, reasons=v.reasons))
                 kids = tracker.children_of(f"#{issue}")
+                run.queued_children += [k for k in kids
+                                        if tracker._tickets[tracker._bare(k)]["column"] == "TO-DO"]
                 run.trace.append((tick, issue, "split", f"→ {', '.join(kids)}"))
             elif v.verdict == "unclear":
                 tracker.set_state(issue, JobState.NEEDS_REFINEMENT)
@@ -296,4 +313,5 @@ def run_flow(*, seed_title: str, sizer, seed_body: str = "A big bundle of work."
                 break
 
     run.sizer_calls = sizer_adapter.calls
+    run.sizer_prompts = sizer_adapter.prompts
     return run

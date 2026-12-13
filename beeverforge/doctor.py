@@ -1725,7 +1725,13 @@ def _guidelines(p: Probes) -> Finding:
     )
     from beeverforge.orchestrator.operator_guidelines import ENV_VAR
 
-    named = declared_guidelines(p.manifest())
+    manifest = p.manifest()
+    named = declared_guidelines(manifest)
+    # THE SIZE RULE IS A DOCUMENT THE JOB READS BY THE SAME CONTAINMENT (#1146): one that leaves the
+    # repository, or names no file, leaves every card sized without it — said here, before a card.
+    rule_named = getattr(manifest.docs, "size_rule", None)
+    if rule_named:
+        named = [*named, ("docs.size_rule", rule_named)]
     checkout = p.checkout() if p.checkout else None
     out = []
     for where, path in named:
@@ -1746,6 +1752,12 @@ def _guidelines(p: Probes) -> Finding:
             out.append(f"{where}: {path} ({OUTSIDE})")
         elif norm == ".":
             out.append(f"{where}: {path!r} ({ITSELF})")
+    if checkout is not None and rule_named and not any(o.startswith("docs.size_rule") for o in out):
+        from beeverforge.orchestrator.size_rule import read_size_rule
+
+        unread = read_size_rule(manifest, checkout).problem
+        if unread:
+            out.append(f"docs.size_rule: {unread}")
     if out:
         return Finding(
             "guidelines", False,
@@ -1755,7 +1767,9 @@ def _guidelines(p: Probes) -> Finding:
             f"Put an organisation's central guidelines in the directory {ENV_VAR} names (the "
             f"operator's setting, docs/configuration.md) and drop the entry, or copy the file "
             f"into the repository, in place of the link if it is one, and name it by its path "
-            f"there; an entry that names the repository itself names the guideline's file instead")
+            f"there; an entry that names the repository itself names the guideline's file instead. "
+            f"`docs.size_rule` is read the same way: one that cannot be read leaves every card "
+            f"unsized, with a note on it")
     if checkout is not None:
         return Finding("guidelines", True,
                        f"every guideline the manifest names resolves inside the repository "

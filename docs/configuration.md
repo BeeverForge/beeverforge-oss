@@ -428,6 +428,8 @@ docs:
   architecture: docs/architecture/**   # the BIG docs. Turned into a derived INDEX (path
                                        #   + summary); the agent reads the full doc ON
                                        #   DEMAND when a ticket touches that area.
+  size_rule: docs/size.md              # HOW LARGE ONE TICKET MAY BE — binding on the sizer and
+  size_rule_max_lines: 500             #   the planner only (see below). The number is optional.
 ```
 
 | Tier | For | How it reaches the agent | Example |
@@ -435,6 +437,24 @@ docs:
 | **constraints** | inviolable rules | each record inlined up to 8,000 characters, the deployment's prompt budget (`BEEVERFORGE_PROMPT_BUDGET`, default 160,000 bytes) filled newest first; every record not inlined, or cut, is named by path in the prompt | "money is Decimal", "writes emit an event" |
 | **guidelines** | house rules, small | inlined in the prompt, and the first thing the budget keeps; one that does not fit is named by path | "reads go through the cache layer", "100% coverage" |
 | **architecture** | large design docs | an index; read in full on demand | "docs/architecture/realtime-events.md — the WS push topology" |
+
+#### A size rule is its own key, not a guideline
+
+`docs.size_rule` names one document in the repository (a paragraph, in the team's words: "about 500
+changed lines per pull request, split by behaviour"); `docs.size_rule_max_lines` is the number the
+planner's plan is held to. Declared, the rule is **binding**: the sizer and the planner read it
+first, the sizer's built-in "prefer `fit`" and "file count is not a criterion" wording is dropped
+for that project, a card over it is split, and a plan whose `## Estimate` states `- lines: N` over
+the number is held for splitting like a `SPLIT NEEDED` verdict. Only the sizer and the planner are
+handed it — the executor, a repair and the reviewer are not.
+
+**A rule kept only in `docs.guidelines` is not binding.** A guideline is prose the agent reads
+among the others, after the built-in sizing wording, and nothing parses a number out of it; the
+sizer would still be told to prefer `fit` and the planner's plan would never be held. Name the file
+in `docs.size_rule` (it may also stay listed under `guidelines`). A rule that cannot be read leaves
+the card unsized with a note on it, never stopped; `beeverforge explain` prints the rule it read,
+and `beeverforge doctor` fails the `guidelines` line when the path leaves the repository or names no
+file. A project that declares none is sized exactly as before.
 
 Rules of thumb: a rule that must **never** be broken → an **ADR** (constraint). Something
 the agent **can't guess and CI enforces** → a **guideline** (keep it tight — it's in

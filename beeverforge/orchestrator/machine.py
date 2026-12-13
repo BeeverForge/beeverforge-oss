@@ -2440,7 +2440,7 @@ class JobRunner:
                 # this back as a spec problem would ask somebody to rewrite a perfectly good ticket.
                 return self._hold(ticket, owner, str(exc), JobState.FAILED, branch=branch)
 
-            ctx = self._build_context(ticket, ws)
+            ctx = self._build_context(ticket, ws, sizing=True)
             ctx.resume_handle = resume_handle or ""  # the agent resumes its session if it can
             ctx.decision = self._decision  # a resolved human choice, injected into the agents
             ctx.another_pass = self._another_pass  # what the last change still got wrong (#448)
@@ -2559,7 +2559,7 @@ class JobRunner:
                 # part-done, and a nondeterministic fresh "SPLIT" verdict would discard the
                 # resumable session and the pushed partial (audit MED).
                 if not resuming:
-                    gate = self._plan_gate(ticket, ctx.plan, owner, branch)
+                    gate = self._plan_gate(ticket, ctx.plan, owner, branch, ws=ws)
                     if gate is not None:
                         return gate
                     # DecisionRequest gate: the planner may flag a design decision. `blocked`
@@ -2570,7 +2570,9 @@ class JobRunner:
                     if dgate is not None:
                         return dgate
 
-            # EXECUTE → the executor implements the plan with TDD.
+            # EXECUTE → the executor implements the plan with TDD. The planner has read the size
+            # rule; the executor is not handed it.
+            ctx.size_rule = ""
             self._set_state(ticket, JobState.IMPLEMENTING)
             agent_result = self.agent.execute(sandbox=self.sandbox, workspace=ws, context=ctx)
             for action in agent_result.actions:
@@ -4411,7 +4413,8 @@ class JobRunner:
             )
 
     def _plan_gate(
-        self, ticket: Ticket, plan: str, owner: str | None, branch: str
+        self, ticket: Ticket, plan: str, owner: str | None, branch: str,
+        ws: Workspace | None = None,
     ) -> RunResult | None:
         """In-run sizing net (ADR-0002, transitional under ADR-0013). Sizing is now INVEST-only
         and primarily done by the pre-flight gate BEFORE Fargate — so this keeps ONLY the
@@ -4428,7 +4431,10 @@ class JobRunner:
         # THE PROJECT'S OWN SIZE RULE (#1146): a plan whose estimate is over its number is held the
         # way a SPLIT verdict is. A rule that cannot be read holds nothing — said once, and the
         # plan runs, as the pre-flight does for the same fault.
-        read = read_size_rule(self.manifest, self.repo_path)
+        # READ WHERE THE JOB'S REPO REALLY IS: `ws.host_path` is the job's own checkout on this
+        # machine (a container box's `ws.path` is the in-container mount, not a path here), and
+        # `repo_path` is the shared base clone, which on a remote box is not the checkout at all.
+        read = read_size_rule(self.manifest, (ws.host_path if ws else None) or self.repo_path)
         if read.problem:
             self._emit(ticket, "warning", f"size rule not applied — {read.problem}")
             return None
@@ -4818,7 +4824,8 @@ class JobRunner:
         discard_fetched_bundle(d)  # the temp layout is the pipeline's business, not ours
         self._bundle_dir = None
 
-    def _build_context(self, ticket: Ticket, ws: Workspace | None = None) -> AgentContext:
+    def _build_context(self, ticket: Ticket, ws: Workspace | None = None, *,
+                       sizing: bool = False) -> AgentContext:
         # The knowledge bundle is read from the JOB'S OWN CHECKOUT (`ws.host_path`), not from the
         # shared base clone — the map an agent verifies against must describe the code it is
         # looking at. And freshness is decided ONCE, on the clean initial checkout, then reused
@@ -4845,6 +4852,11 @@ class JobRunner:
                             profile=getattr(self, "_profile", None))
         if not hasattr(self, "_knowledge_map"):
             self._knowledge_map = ctx.knowledge_map  # freeze the clean-pass decision
+        # THE SIZE RULE IS FOR THE ROLES THAT SIZE: the sizer and the planner. The executor and a
+        # repair are told what to build, not how large a ticket may be, and a brief that carries
+        # the rule to them gives a rule about the ticket to the pass that cannot change it.
+        if not sizing:
+            ctx.size_rule = ""
         return ctx
 
     def _operator_reference_root(self) -> str | None:

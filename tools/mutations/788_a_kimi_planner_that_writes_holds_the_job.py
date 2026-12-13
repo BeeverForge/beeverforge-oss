@@ -166,7 +166,7 @@ _SETUP_TO_BEFORE = (
     'ticket.\n'
     '                return self._hold(ticket, owner, str(exc), JobState.FAILED, branch=branch)\n'
     '\n'
-    '            ctx = self._build_context(ticket, ws)\n'
+    '            ctx = self._build_context(ticket, ws, sizing=True)\n'
     '            ctx.resume_handle = resume_handle or ""  # the agent '
     'resumes its session if it can\n'
     '            ctx.decision = self._decision  # a resolved human choice, '
