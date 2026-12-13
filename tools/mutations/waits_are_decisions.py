@@ -189,4 +189,8 @@ MUTATIONS = [
     ("a held card of a second repository is named as the default repository's", ACTIVITIES,
      "                           card=ref))\n",
      "                           card=getattr(read.get(ref), \"id\", None) or ref))\n"),
+
+    ("a Jira key typed in lower case is another card to a move that breaks its wait", ASKS,
+     "    return _shown(ref).upper()",
+     "    return _shown(ref)"),
 ]

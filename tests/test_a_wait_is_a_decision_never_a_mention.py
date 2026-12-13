@@ -252,6 +252,28 @@ async def test_a_refused_reorder_names_the_one_wait_that_refuses_it(ref, other, 
     assert "tire #146 de `depends_on`" in answer["said"] and "#10" not in answer["said"]
 
 
+async def test_a_jira_key_is_one_card_however_it_was_typed_and_is_shown_bare():
+    """`depends_on: dar-7` is a wait on `DAR-7`: a move that breaks it is refused, and neither the
+    refusal nor the Tech Lead's list writes the key with a hash nobody on that board types."""
+    from beeverforge.product import techlead_asks
+    from beeverforge.techlead import sight
+
+    queue = [card("x", id="DAR-7"),
+             card("y", id="DAR-9", depends_on=["dar-7"], decided=decision(by="ana"))]
+
+    class _World:
+        language = "en"
+
+        def todo(self):
+            return list(queue)
+
+    answer = await techlead_asks._reorder(_World(), "DAR-9", "DAR-7", "before", False)
+
+    assert answer["ok"] is False and answer["waits_for"] == ["DAR-7"]
+    listed = sight.render_edges(queue)
+    assert "- DAR-9 waits for dar-7" in listed and "#DAR" not in listed + answer["said"]
+
+
 async def test_a_second_repositorys_card_is_said_by_its_own_reference_everywhere(monkeypatch):
     """Two cards number 4, in two repositories, and a tracker that answers either as `#4`: the board, a
     refused reorder and the Tech Lead's list each say the wait, and how to change it, of the card

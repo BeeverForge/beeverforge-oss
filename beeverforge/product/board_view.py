@@ -40,8 +40,10 @@ MAX_CHECKED = 40
 
 
 def _shown(ref) -> str:
-    text = str(ref).strip()
-    return text if "#" in text else f"#{text}"
+    """A card as a person writes it: `#146`, `acme/web#4`, and a Jira key bare (`DAR-7`)."""
+    from beeverforge.contracts.refs import ref_label
+
+    return ref_label(ref)
 
 
 def _requirement(body: str) -> int | None:

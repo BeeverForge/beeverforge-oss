@@ -284,14 +284,21 @@ def _waits_of(card) -> set[str]:
     return {_shown(canonical_ref(w)) for w in waits_of(card)}
 
 
+def _same(ref) -> str:
+    """The one spelling two references to a card are compared by: a Jira key typed `dar-7` is
+    `DAR-7`, and a repository's name is the same in any case."""
+    return _shown(ref).upper()
+
+
 def _violation(order: list[str], waits: dict[str, set[str]], moved: str) -> tuple[str, str] | None:
     """`(card, what it waits for)` for the first pair in `order` that puts a card before one it
     waits for, among those that involve `moved` — None when the order holds."""
-    place = {_shown(r): i for i, r in enumerate(order)}
-    for ref in order:
+    place = {_same(r): i for i, r in enumerate(order)}
+    for here, ref in enumerate(order):
         for dep in sorted(waits.get(ref, ())):
-            if dep in place and place[dep] > place[_shown(ref)] and moved in (ref, _bare(dep)):
-                return ref, _bare(dep)
+            at = place.get(_same(dep))
+            if at is not None and at > here and _same(moved) in (_same(ref), _same(dep)):
+                return ref, order[at]
     return None
 
 
