@@ -52,6 +52,16 @@ class DocRoles(BaseModel):
     #: binds the sizer and the planner's own SPLIT verdict, but no plan is held on a count.
     size_rule_max_lines: int | None = Field(default=None, gt=0)
 
+    @model_validator(mode="after")
+    def _a_limit_belongs_to_a_rule(self) -> DocRoles:
+        # A number with no rule is a typo or a half-done edit, and it would be ignored silently:
+        # nothing reads the limit unless a rule is named.
+        if self.size_rule_max_lines is not None and not self.size_rule:
+            raise ValueError(
+                "docs.size_rule_max_lines is set but docs.size_rule is not: the limit is read only "
+                "with a rule, so name the rule's document in docs.size_rule, or remove the limit")
+        return self
+
 
 class ComponentDocs(BaseModel):
     model_config = _STRICT
