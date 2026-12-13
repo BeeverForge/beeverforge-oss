@@ -21,9 +21,11 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import posixpath
 import re
 import shlex
 import tempfile
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Protocol
@@ -33,8 +35,14 @@ from beeverforge.contracts import ValidationResult
 
 log = logging.getLogger("beeverforge.base_red")
 
-#: Where the rerun may take. Strictly under the gate's own budget, which it is a fraction of.
+#: The most a rerun may take, whatever the gate's own budget.
 RERUN_TIMEOUT = 600
+
+
+def rerun_timeout(gate_seconds: int) -> int:
+    """What a rerun is given: half of the gate's own timeout, never more than `RERUN_TIMEOUT` —
+    so it is strictly under the budget it answers, even for a gate declared under ten minutes."""
+    return max(1, min(RERUN_TIMEOUT, (gate_seconds - 1) // 2))
 
 _SEPARATORS = {"&&", ";", "||", "|"}
 _CONFIG_FLAGS = {"-c", "--config-file", "--rootdir", "-p", "-o"}
@@ -86,6 +94,26 @@ def runner_of(command: str) -> str | None:
     return None
 
 
+def workdir_of(command: str) -> str | None:
+    """The directory a gate `cd`s into before it runs pytest, relative to the tree ("" for none) —
+    or None when it is one the rerun cannot stand in on the base (absolute, or out of the tree)."""
+    try:
+        tokens = shlex.split(command)
+    except ValueError:
+        return None
+    where = ""
+    for i, tok in enumerate(tokens):
+        if tok.rsplit("/", 1)[-1] == "pytest":
+            break
+        if tok == "cd" and (i == 0 or tokens[i - 1] in _SEPARATORS) and i + 1 < len(tokens):
+            where = posixpath.normpath(posixpath.join(where or ".", tokens[i + 1]))
+            if where == ".":
+                where = ""
+            if where.startswith(("/", "..", "~", "$", "-")):
+                return None
+    return where
+
+
 def _config_flags(rest: list[str]) -> list[str]:
     """The gate's options that decide WHICH config pytest reads, so the rerun reads it too."""
     kept: list[str] = []
@@ -113,28 +141,32 @@ def _named(file: str, name: str, criteria: str) -> bool:
     return bool(func) and re.search(rf"(?<!\w){re.escape(func)}(?!\w)", criteria) is not None
 
 
-def _checkout_dir(branch: str, ref: str) -> str:
-    digest = hashlib.sha256(f"{branch}\0{ref}".encode()).hexdigest()[:16]
+def _checkout_dir(branch: str, ref: str, scope: str = "") -> str:
+    """The base checkout's folder: one per job. `scope` is the project and the job, because two
+    projects can hold the same branch name and the same base commit at once."""
+    digest = hashlib.sha256(f"{scope}\0{branch}\0{ref}".encode()).hexdigest()[:16]
     return f"{tempfile.gettempdir()}/beeverforge-base-{digest}"
 
 
-def _anchored(runner: str) -> str:
+def _anchored(runner: str, workdir: str = "") -> str:
     """`runner` with a relative interpreter (`.venv/bin/python`) made absolute against the card's
     own tree — the base checkout has no `.venv` of its own. `$root` is the card's tree, taken
-    before the `cd`, so this holds on any box whatever its path to the tree."""
+    before the `cd`, so this holds on any box whatever its path to the tree. A gate that `cd`s
+    first wrote the interpreter relative to THAT directory, so it is anchored there."""
     tokens = shlex.split(runner)
     if tokens and "/" in tokens[0] and not tokens[0].startswith(("/", "~", "$", "-")):
         rest = shlex.join(tokens[1:])
-        return f'"$root"/{shlex.quote(tokens[0].removeprefix("./"))} {rest}'.rstrip()
+        base = f"{shlex.quote(workdir)}/" if workdir else ""
+        return f'"$root"/{base}{shlex.quote(tokens[0].removeprefix("./"))} {rest}'.rstrip()
     return runner
 
 
 def _rerun(box: _Box, ws: Workspace, ref: str, runner: str, ids: list[str],
-           parse: Callable[[str], set[tuple[str, str]]], timeout: int
-           ) -> set[tuple[str, str]] | None:
+           parse: Callable[[str], set[tuple[str, str]]], timeout: int, workdir: str = "",
+           scope: str = "") -> set[tuple[str, str]] | None:
     """The tests among `ids` that fail on `ref`, or None when that could not be established."""
     branch = ws.branch
-    where = shlex.quote(_checkout_dir(branch, ref))
+    where = shlex.quote(_checkout_dir(branch, ref, scope))
     # only the entry for the tree THIS code added is dropped: a prune would also forget every
     # other worktree whose folder happens to be missing at the moment
     drop = f"git worktree remove --force {where} >/dev/null 2>&1; rm -rf {where}"
@@ -146,13 +178,21 @@ def _rerun(box: _Box, ws: Workspace, ref: str, runner: str, ids: list[str],
             log.warning("could not check %s out to compare against it: %s", ref, out[-200:])
             return None
         remaining = list(ids)
+        # ONE DEADLINE FOR THE WHOLE COMPARISON, so the runs after a usage error together stay
+        # inside what the first was given
+        deadline = time.monotonic() + timeout
+        inside = f"{where}/{shlex.quote(workdir)}" if workdir else where
         for _ in range(_MAX_ABSENT + 1):
             if not remaining:
                 return set()  # none of them exists on the base: none of them is red there
+            left = int(deadline - time.monotonic())
+            if left < 1:
+                log.warning("the rerun on %s ran out of time — no comparison", ref)
+                return None
             quoted = " ".join(shlex.quote(i) for i in remaining)
             rc, out = box.run(
-                workspace=ws, timeout=timeout,
-                command=(f'root="$PWD"; cd {where} && {_anchored(runner)} -q '
+                workspace=ws, timeout=left,
+                command=(f'root="$PWD"; cd {inside} && {_anchored(runner, workdir)} -q '
                          f"-p no:cacheprovider -rfE {quoted}"))
             if rc == 0:
                 return set()
@@ -180,8 +220,12 @@ def _rerun(box: _Box, ws: Workspace, ref: str, runner: str, ids: list[str],
 
 def compare(*, sandbox: _Box, ws: Workspace, ref: str, failing: list[ValidationResult],
             parse: Callable[[str], set[tuple[str, str]]], criteria: str,
-            timeout: int = RERUN_TIMEOUT) -> BaseComparison | None:
-    """Rerun the failed test IDs of each failing gate on `ref`; None when it cannot be said."""
+            timeout: int | None = None, gate_seconds: dict[str, int] | None = None,
+            scope: str = "") -> BaseComparison | None:
+    """Rerun the failed test IDs of each failing gate on `ref`; None when it cannot be said.
+
+    Each rerun gets `rerun_timeout` of ITS gate's own timeout (`gate_seconds`, by gate name), so it
+    is strictly under it; `timeout` fixes it instead."""
     if not failing:
         return None
     base_red: set[tuple[str, str]] = set()
@@ -189,10 +233,13 @@ def compare(*, sandbox: _Box, ws: Workspace, ref: str, failing: list[ValidationR
     for gate in failing:
         tests = parse(gate.output_tail)
         runner = runner_of(gate.command)
-        if not tests or runner is None:
+        workdir = workdir_of(gate.command)
+        if not tests or runner is None or workdir is None:
             return None
         ids = sorted(test_id(f, n) for f, n in tests)
-        on_base = _rerun(sandbox, ws, ref, runner, ids, parse, timeout)
+        budget = timeout if timeout is not None else rerun_timeout(
+            (gate_seconds or {}).get(gate.name, 2 * RERUN_TIMEOUT))
+        on_base = _rerun(sandbox, ws, ref, runner, ids, parse, budget, workdir, scope)
         if on_base is None:
             return None
         for t in tests:
