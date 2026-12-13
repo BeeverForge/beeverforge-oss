@@ -7,6 +7,160 @@ Every pull request carries the line its release's notes will read for it, as a f
 into the version's section here, and its GitHub release page carries the same notes
 ([docs/RELEASING.md](docs/RELEASING.md), "The release notes").
 
+## 0.3.11 (2026-12-13)
+
+### New behaviour
+
+- **A nightly release whose go does not pass says so in its tracking issue and closes it.** When a release manager refuses a release a person started, nobody answers before its wait runs out, its job cannot start, or the run is cancelled while it waits, the issue `Release x.y.z` says which, says nothing was tagged, and is closed; it used to stay open with nothing in it. To release, start the release again, or re-run the run's failed jobs: that asks for the go again, and once it is given the release goes on and reopens the issue. A start by hand now also stops, naming the cause, unless the environment `release-by-hand` deploys from `main` only. The job that gives the go says in its log that "Re-run failed jobs" inherits that go, as `docs/RELEASING.md` describes (#883).
+- A requirement proposal is short in the chat and whole one step away: the message gives the title and a summary in the person's language, says how many criteria the recorded text has and in which language, and *show it* reads the whole document, which the yes records unchanged (#1012).
+  - A proposal says what it relies on in one line of the person's language, and the whole explanations stay in the record.
+  - The warning over a proposal that contradicts or repeats what was decided has a header of its own kind, the line is bounded to one sentence, and the Brazilian wording reads Brazilian.
+- **The tech-lead writes the cards of a confirmed requirement**, through the same floor and judge, with the product owner role keeping a person's own requests; a per-project setting (`cards.author`) rolls it back (#1013).
+  - Only the person who asked for the work answers the question about a card a person verifies, an admin included; a card somebody had already accepted is said to be so instead of noted again.
+  - Every breakdown asks the requester about a card a person verifies, not only the first yes; a breakdown with nobody to ask says the card waits, and an admin's no does not drop the requester's question.
+- **The tech-lead asks the product owner role first.** An answer is kept only with a passage the code verifies in the record; what the record cannot settle goes to the requester once, with one reminder, and the answer is recorded as a decision (#1014).
+  - A question asked of a requirement whose rounds are spent is marked as put, so a card is no longer commented on again every hour, and a failed resume of a settled park is owed to the next round.
+  - An unreadable ledger asks nothing, as the real store fails, and a round the ledger did not take is kept in the process and written with the next ones, so it is not asked again every hour.
+- **A card's criteria, verification and dependencies can be corrected without revising its requirement** (`product_correct_split`), refusing to drop a criterion no other card carries (#1015).
+  - A correction names its cards by their label and answers a typed problem.
+- The proposal travels on the socket with its relations (#1023).
+- **A card starts only when it is ready.** A criterion no check of the project can run holds the card, a card is not started beside a card it names but does not declare, and a card that is not ready goes back with one plain reason while the queue moves on (#1024).
+  - A hand-written backend card is no longer held for saying page, render, align, tab, grid, colour, font or style, or for citing a public standard or the README; a card the door cannot move is told why once, not on every poll.
+  - A REQ-N a criterion cites is a requirement, not a card the card waits on; a code card whose title says contract, policy or proposal ("Write contract tests", "Write a retry policy") is no longer taken for a business document.
+- **The tech-lead sees the whole factory**: the queue with each card's readiness, the dependencies, what a parked card holds behind it and the product's record, and it says first when a queue is held or a queued card will stop (#1026).
+  - A queued card whose start check could not be completed is shown as not checked, never as ready to start.
+  - The alert for a stop that holds the queue names the cards that wait behind it, the first ten by number and the rest counted.
+- **The tech-lead acts when asked**: a typed verb and card is performed at once, merge, discard and stop are confirmed once, production is never approved by it, and a negated or ambiguous sentence never acts (#1027).
+  - Two orders in one sentence, in any verbs the Tech Lead acts on, are asked about instead of one being done; a refusal names the people who may make the Tech Lead act.
+  - Two orders in a long message, or beside a question, are asked about too; a person who may not merge, discard or stop is told who may at once instead of being asked for a yes, and a yes the door refuses names them as well.
+  - A refused `reorder` names the people who can really reorder, the product's own approvers, whether the door or the product refused it, and an order typed beside a production release is said not to have been done instead of being dropped.
+- **How many cards of a project run at once is set per project** (`lane`, one by default), a card started by name waits its turn unless an admin forces it, and the floor read says who waits behind whom (#1031).
+  - A start by name without `durable` keeps to the lane and the floor too, and says so when no engine could count the running jobs.
+  - A start from the command line keeps to the floor as well as to the lane, and `--force` there lifts only the lane.
+- **A product owner sees the board and asks the tech-lead what to queue and in which order**; the tech-lead decides, answers in place, and keeps the history of requests (#1032).
+  - A card whose start check could not run is not queued, and the Tech Lead says so.
+  - A request is closed with its answer whatever card reference it named, what the product's record settles never moves a backlog card, and the Tech Lead's reads no longer hold up the server while it answers.
+  - A card the start check cleared without the project's checks, because they could not be read just then, is not queued and is not shown as ready: it is said to be not checked.
+- **A block the tech-lead raised and the product owner role could not settle is a conversation.** It opens with the exchange that produced it, the person settles it in their own words, and one yes sends the answer to the card and the record (#1033).
+  - Each card has its own needs-action conversation, a question about a card in the backlog is posted on the card once and points to the conversation, and an answer of the record never puts a backlog card in the queue.
+  - The answer for the Tech Lead is composed from the whole dialogue, a correction redrafts it, and every block has its session.
+  - A "may stop" conversation is now settled only when the start check really judged its card (a round whose check failed says nothing), and it reopens when the same block comes back; a card with nobody to ask opens none.
+- **The product's documents can be listed, read as blocks, uploaded, shared and removed**, each saying which requirements and cards use it (#1034).
+  - Only an admin, or the person who filed a document just now, chooses who reads it; a move the folders or the document itself would contradict is refused and says why, a conversation's own document stays where it is, and a moved document shows its new audience and its text at once.
+  - Two documents never share an id, and a file sent again after its document moved or was deleted is answered where the document is now, or filed again.
+  - A file sent again with no audience leaves its document where it is (a shared one stays shared), and a move refused while uploading answers the code of the refusal (not yours, not valid), never "unavailable".
+  - A requirement is read whole, filed cards have titles, and a conversation says what it touched.
+  - The conversation context says when only the latest staged act was read, and a requirement read while the board came back in part gives no card and no criterion as met.
+- **The product owner role keeps the line of the conversation.** It reads the whole conversation by its key, with a rolling summary past a size, in a prompt ordered so the cache serves it, and each turn is measured (#1035).
+  - Deleting a conversation takes its summary even when the summary could not be read, and says how many it took.
+  - A conversation longer than the read ceiling is moved, erased and paged whole, and the log no longer says a complete walk stops at the newest rows.
+- **The product owner role's conversations are kept until a person deletes them.** A conversation is read whole at any size, deleting it erases it from every file, and what cannot be rebuilt is backed up daily to a directory the operator sets (#1036).
+  - A row written late with an earlier stamp is indexed by the next refresh, a recall index built before the rebuild is rebuilt, an archive is kept for exactly the days it was told, and a backup that cannot be written exits with a named error.
+  - The role remembers its people and the product in an append-only log with no expiry, each row sealed by its origin, and what it was told in private is used only for coherence.
+  - Correcting a remembered entry only in its spelling keeps it, a correction the store did not take, or took only half of, is said as not done and changes nothing, forgetting a conversation raises after every other erasure ran when the role's memory could not be erased, and the check finds a person's name with or without its accents.
+  - A turn is fed what is remembered, a reply is checked before it is sent so that nothing said in private is quoted, attributed or revealed, and a person reads and corrects what is remembered of them.
+  - The check no longer reads an ordinary "em particular" or "private messages" as a leak, and "forget me" says it could not when a row was not written.
+- **A card whose fix needs a workflow file is handed to a person at once.** When the agent changes a file under `.github/workflows/` (which the bot may not push) and the gate then fails only on tests that read it, the card parks as `needs_workflow_change` after that first gate with no repair spent, the panel flags it, and the card carries the dropped diff, new files included, as a patch to apply, commit and push to the branch before pressing Resume (#1122).
+- **A card whose criteria name a workflow file is marked when its spec is validated.** The job record carries a warning naming the paths under `.github/workflows/` before any gate runs, because the bot may not push them and a person has to apply them. A card that names none is not marked, and one that is not marked is still caught when `_commit` strips the change (#1127).
+- **The nightly release's issues and its hotfix dispatch are written by `scripts/nightly_release.py`, and the workflow only calls it.** The run a labelled merge makes calls `hotfix`, which asks whether the merge carries the label and dispatches the hotfix itself. A missed night is written by `missed`, a run that could not release by `not-started`, and the tracking issue is found or opened by `track`; before, each was an inline `gh` step in `nightly-release.yml`. What they write, where, and when is unchanged, except that the job that writes why a run released nothing now checks out `main` first, read-only, to run the script; when the script itself cannot run, that job still writes that the plan job failed. The tests now check these commands, with `gh` and the clock injected, instead of the workflow's step text or the wording of `docs/RELEASING.md`. A workflow is still read where no script can answer: who can read the App's key, that every command and option a workflow gives the script is one it has and that it has none no workflow runs, and the names the script reads back from GitHub (the cron line, the plan job and step, the tag job, `NIGHTLY_TRIGGER`, the checks a release waits for, the rehearsal's path filter), and what GitHub alone enforces: job order, the go's environment, one release at a time, each job's permissions and the conditions its steps run on. Each of those tests says why (#1128).
+- **The nightly release can be started at 02:05 in Lisbon by a trigger outside GitHub, and GitHub's schedule stays as its fallback.** GitHub created one scheduled run a day, 7 to 14 hours late, and some nights none, so every night was released in the afternoon. The repository variable `NIGHTLY_TRIGGER` names the account such a trigger dispatches the workflow as, the bot of a GitHub App of its own; it is empty by default, and then every run behaves as before. The first attempt of a dispatch by that account is the night's release whatever its inputs say: never a hotfix, with no go, released only when no run took that night yet, and it names a missed night before it as a scheduled run does. A variable that names `github-actions[bot]` stops every run and says why. `docs/RELEASING.md`, "One-time setup", says how to make the App, keep its key and set the variable (#1136).
+
+### Fixes
+
+- **The product owner role answers like a conversation, in business words.** An answer is a few sentences and asks one thing at a time; it names no file, path or internal term of the factory, and offers detail instead of giving it (#1011).
+  - The answer is at most three sentences, follows the person on length, and never tells a status in the factory's words.
+- **A card that needs material the builder cannot open is not started**: the reason is written on the card (#1019).
+  - A person's answer to a park resumes the parked job on the next round.
+- **A document given to the product owner role in a conversation reaches the cards that need it**: it is filed at the first yes and a card quotes the part it uses (#1020).
+  - A draft cites an attachment by its whole file name, or by its stem when the stem is quoted; a plain word of the sentence that is also a stem no longer files the document.
+  - A product that starts before its code files the attachments a draft cites at the first yes too.
+- **A card whose deliverable is a document or a decision is not sent to the builder.** (#1021)
+- **A card parked after CI failed carries the failing check, step, link and an excerpt of its log**, and the diagnosis reads the card's own branch (#1022).
+  - When several checks fail with the one log the forge gave for the run, the note shows the step and lines once and the other checks say "same log as above".
+  - A diagnosis whose branch could not be cloned is told it reads the base, by the base's name, and the on-demand diagnosis reads the branch of the change that parked.
+  - A failing check with no log beside the ones the repair was about (a status another app posted, or one a person settles) is named in the note with its link, and counted with the rest when left out.
+- **A card waits for the cards it depends on.** Dependencies are written as data when cards are filed, the queue and the scan button honour them, and a wait on a card that will never be delivered is reported instead of held forever (#1025).
+  - A card waits for a prerequisite that is still open anywhere on the board, such as Backlog, and no longer starts beside it; a dependency written as another repository's card is refused as not on this board.
+  - A wait is said on the card once, through the forge's rate-limit queue.
+  - A card whose prerequisite cannot be read (a rate limit, the network) waits for the next scan instead of starting, and is never said to be open or dead for it.
+  - `depends_on: none` clears a card's waits, and an empty `depends_on` leaves them as they are; a card whose criteria name another card is told so instead of being said to wait for nothing.
+- **The product owner role answers in the language each message is written in.** A change of language is followed at once, a short reply keeps the conversation's language, and the platform's own sentences follow too; what is recorded stays in the project's language (#1028).
+  - A Brazilian sentence with `gostaria`, `consigo`, `faz`, `diz`, `estamos` or "tem a ver com" is no longer taken for European Portuguese, and a Portuguese message that names no variant takes the variant of the conversation.
+  - A European phrase counts only as whole words, so a Brazilian expression ("manda ver") is not read as Portugal's.
+  - Words and forms Brazilians use every day (`pretendo`, `pois`, `encomenda`, the forms of `tu`, the pronoun after the verb of formal writing, "está a caminho", "começar a trabalhar") no longer mark a message as European Portuguese.
+  - A plain Portuguese takes the installation's variant (`portuguese: pt-PT` or `pt-BR`), after the conversation's last variant and the project's setting.
+
+### Upgrade notes
+
+- **OpenFactory 0.7's names are still read**, each until the BeeverForge release named, which reads only the new name:
+  - the `openfactory` command, an alias of `beeverforge`: until 1.1
+  - the `openfactory` import name, an alias of the `beeverforge` package: until 1.1
+  - `OPENFACTORY_*` environment variables, read as their `BEEVERFORGE_*` names: until 1.1
+  - add-ons registered under the `openfactory.adapters` entry-point group, now `beeverforge.adapters`: until 1.1
+  - OpenFactory 0.7's evidence packs and thresholds files, `openfactory.certify/1` and `openfactory.certify.thresholds/1`, read by `beeverforge certify verify`: until 1.1
+  - work an OpenFactory 0.7 deployment left in Temporal, on its `openfactory-jobs` task queue and under its `openfactory-` workflow ids: until 1.0
+
+### Issues closed since v0.3.10
+
+- #1080 A card parked after CI failed carries the failing check, step, link and an excerpt of its log (pull request #1046)
+- #1136 GitHub's scheduler starts the nightly release hours late every day, and sometimes not at all (pull request #1141)
+- #1126 A card whose fix needs a workflow file is handed over, not repaired in a loop (a) [auto-split of #1122] (pull request #1133)
+- #1127 A card whose fix needs a workflow file is handed over, not repaired in a loop (b) [auto-split of #1122] (pull request #1134)
+- #1081 The product owner role answers short, in business words, in the language each message is written in (pull request #1047)
+- #1151 A test of the memory archive leaves a made-up layer behind, and later tests in the same process fail (pull request #1152)
+- #1082 A card waits for the cards it depends on, and its split can be corrected without revising its requirement (pull request #1048)
+- #1083 A card starts only when it is ready, and is returned with one plain reason when it is not (pull request #1049)
+- #1084 The Tech Lead sees the whole factory, speaks first and acts when asked (pull request #1050)
+- #1085 The Tech Lead writes the cards of a confirmed requirement (pull request #1051)
+- #1086 The Tech Lead asks the product owner role first, and the person only what the record cannot settle (pull request #1052)
+- #1087 How many cards of a project run at once is set per project (pull request #1053)
+- #1088 A requirement proposal is short, a plain Portuguese message gets the installation's Portuguese, and answers follow the person on length (pull request #1054)
+- #1089 A proposal says what it relies on or would reverse in one line, in the person's language (pull request #1054)
+- #1090 Product conversations are kept until a person deletes them, and a deleted one leaves no file (pull request #1056)
+- #1091 The product owner role reads the whole conversation, with a rolling summary and a cache-friendly prompt (pull request #1057)
+- #1092 One keyed reader serves every complete read of a conversation, and the summary's carry-over is proven (pull request #1058)
+- #1093 A product owner sees the board and asks the Tech Lead to queue a card or move it in the queue (pull request #1059)
+- #1094 A block the Tech Lead could not settle becomes a conversation the person answers once (pull request #1060)
+- #1095 The product's documents can be listed, read, added, shared and removed, each saying what uses it (pull request #1061)
+- #1096 The answer for the Tech Lead is composed from the whole dialogue, and cards about to stop get a conversation (pull request #1062)
+- #1097 The product owner role keeps a lasting memory of its people and the product, sealed by where each thing was said (pull request #1063)
+- #1098 The product owner role is fed what it remembers, its replies are checked for leaks, and a person corrects their own memory (pull request #1064)
+- #1155 RELEASING.md says the night's trigger is a machine account's token; it is a GitHub App's (pull request #1156)
+- #1099 The proposal travels whole on the frames, filed cards carry titles, and a requirement and a conversation can be read whole (pull request #1065)
+- #883 The nightly release: a refused go, a re-run of failed jobs, and the by-hand environment's branch (pull request #1137)
+- #1128 A card whose fix needs a workflow file is handed over, not repaired in a loop (c) [auto-split of #1122] (pull request #1153)
+- #1157 Nothing stops the next reader of the start check from taking "could not judge" for "ready" (pull request #1158)
+
+### Merged since v0.3.10
+
+- #1046 A card parked after CI failed carries the failing check, step, link and an excerpt of its log, issue #1080
+- #1141 A dispatch by the night's trigger is the night's run, and GitHub's schedule stays as its fallback, issue #1136
+- #1133 #1126: A card whose fix needs a workflow file is handed over, not repaired in a loop (a) [auto-split of #1122], issue #1126
+- #1134 #1127: A card whose fix needs a workflow file is handed over, not repaired in a loop (b) [auto-split of #1122], issue #1127
+- #1047 The product owner role answers short, in business words, in the language each message is written in, issue #1081
+- #1152 A memory-archive test leaves forget's list of layers as it found it, issue #1151
+- #1048 A card waits for the cards it depends on, and its split can be corrected without revising its requirement, issue #1082
+- #1049 A card starts only when it is ready, and is returned with one plain reason when it is not, issue #1083
+- #1050 The Tech Lead sees the whole factory, speaks first and acts when asked, issue #1084
+- #1051 The Tech Lead writes the cards of a confirmed requirement, issue #1085
+- #1052 The Tech Lead asks the product owner role first, and the person only what the record cannot settle, issue #1086
+- #1053 How many cards of a project run at once is set per project, issue #1087
+- #1054 A requirement proposal is short, a plain Portuguese takes the installation's variant, and the answer follows the person on length, issues #1088, #1089
+- #1056 The product owner's conversations are kept until a person deletes them, and erased from every file when they do, issue #1090
+- #1057 The product owner role reads the whole conversation, ordered for the cache, with a rolling summary, issue #1091
+- #1058 One keyed reader of a conversation, and the summary's carry-over proven, issue #1092
+- #1059 A product owner sees the board and asks the Tech Lead what to queue and in which order, issue #1093
+- #1060 A block the Tech Lead raised and the product owner role could not settle is a conversation, issue #1094
+- #1061 The product's documents can be listed, read as blocks, uploaded, shared and removed, issue #1095
+- #1062 The product owner role composes the answer for the Tech Lead from the dialogue, issue #1096
+- #1063 The product owner role remembers its people and the product in a log sealed by origin, issue #1097
+- #1064 The product owner role is fed what it remembers, checked before it speaks, and a person corrects theirs, issue #1098
+- #1156 The night's trigger is a GitHub App of its own, and RELEASING.md says how to make it, issue #1155
+- #1065 The frames carry the proposal, the audience and the card titles the panel draws, issue #1099
+- #1137 #883: The nightly release: a refused go, a re-run of failed jobs, and the by-hand environment's branch, issue #883
+- #1153 #1128: A card whose fix needs a workflow file is handed over, not repaired in a loop (c) [auto-split of #1122], issue #1128
+- #1158 Nothing stops the next reader of the start check from taking "could not judge" for "ready", issue #1157
+
 ## 0.3.10 (2026-12-12)
 
 ### New behaviour
