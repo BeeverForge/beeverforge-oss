@@ -523,3 +523,188 @@ def test_a_forge_that_cannot_open_the_pull_request_raises_to_the_worker_as_for_a
         runner.run("#2014")
 
     assert agent.briefs == [] and not runner.forge.merged
+
+
+# ── G. auto-merge: a gate red only on the base's own tests opens its PR and never merges ─────────
+
+def _auto(repo, tmp_path, n, agent):
+    tracker = spine.FakeTracker(_ticket(n), assignees=["someone"])
+    manifest = Manifest(validate={"test": _GATE}, repair_max_attempts=2, merge_policy="auto",
+                        review_mode="blocking")
+    return spine._runner(repo, tracker, manifest, tmp_path, agent=agent,
+                         reviewer=spine.FakeReviewer())
+
+
+def test_an_auto_merge_project_merges_a_card_whose_gate_is_green(repo, tmp_path):
+    """The control for the test below: this harness DOES merge, so a refusal there is the gate's."""
+    _base_with(repo, {"ok": _GREEN})
+    runner = _auto(repo, tmp_path, "2015", _Agent())
+
+    runner.run("#2015")
+
+    assert runner.forge.merged
+
+
+def test_an_auto_merge_project_never_merges_a_card_whose_only_failures_are_base_red(
+        repo, tmp_path):
+    _base_with(repo, {"a": _RED})
+    agent = _Agent()
+    runner = _auto(repo, tmp_path, "2016", agent)
+
+    result = runner.run("#2016")
+
+    assert result.state is JobState.PR_OPEN and runner.forge.opened is not None
+    assert result.base_red == ["tests/test_a.py::test_a"] and agent.briefs == []
+    assert not runner.forge.merged and runner.forge.merge_calls == 0
+    assert not result.auto_merge
+
+
+# ── H. every other path that runs the gates again: suppression repair and the adjust pass ────────
+
+def test_a_suppression_repair_does_not_park_a_card_whose_only_red_tests_are_base_red(
+        repo, tmp_path):
+    _base_with(repo, {"a": _RED})
+
+    class _Suppresses(_Agent):
+        def execute(self, *, sandbox, workspace, context):
+            got = super().execute(sandbox=sandbox, workspace=workspace, context=context)
+            (workspace.path / "feature.py").write_text("x = 1  # noqa: E501\n")
+            return got
+
+        def repair(self, *, sandbox, workspace, context, failure_log, **_):
+            (workspace.path / "feature.py").write_text("x = 1\n")  # the suppression goes
+            return super().repair(sandbox=sandbox, workspace=workspace, context=context,
+                                  failure_log=failure_log)
+
+    agent = _Suppresses()
+    runner, result, _ = _run(repo, tmp_path, "2017", agent)
+
+    assert len(agent.briefs) == 1 and "suppression" in agent.briefs[0].lower()
+    assert result.state is JobState.PR_OPEN, result.note
+    assert result.base_red == ["tests/test_a.py::test_a"]
+    assert "`tests/test_a.py::test_a`" in runner.forge.opened["body"]
+    assert not runner.forge.merged
+
+
+def _an_open_pull_request(repo: Path) -> str:
+    """The card's first pass, already on the forge as `beeverforge/9`."""
+    _git(["checkout", "-b", "beeverforge/9"], repo)
+    (repo / "feature.py").write_text("x = 1\n")
+    _git(["add", "-A"], repo)
+    _git(["commit", "-m", "the first pass"], repo)
+    _git(["push", "-u", "origin", "beeverforge/9"], repo)
+    _git(["checkout", "main"], repo)
+    _git(["branch", "-D", "beeverforge/9"], repo)
+    return _on_the_forge(repo)
+
+
+def _on_the_forge(repo: Path) -> str:
+    return subprocess.run(
+        ["git", "--git-dir", str(repo.parent / "origin.git"), "rev-parse", "beeverforge/9"],
+        check=True, capture_output=True, text=True).stdout.strip()
+
+
+class _Adjusts:
+    """An adjust pass: writes `button.py`, and per `card_tests` tests of its own; records briefs."""
+
+    def __init__(self, card_tests: dict[str, str] | None = None):
+        self.card_tests = card_tests or {}
+        self.briefs: list[str] = []
+
+    def repair(self, *, sandbox, workspace, context, failure_log, **_):
+        self.briefs.append(failure_log)
+        if len(self.briefs) == 1:
+            (workspace.path / "button.py").write_text("SIDE = 'right'\n")
+            for name, body in self.card_tests.items():
+                (workspace.path / "tests" / f"test_{name}.py").write_text(body.format(n=name))
+        return AgentRunResult(ok=True, summary=f"pass {len(self.briefs)}", cost_usd=0.01)
+
+
+def _adjust(repo, tmp_path, agent):
+    tracker = spine.FakeTracker(spine._sizing_ticket_id("#9"))
+    runner = spine._runner(repo, tracker, Manifest(validate={"test": _GATE},
+                                                   repair_max_attempts=2), tmp_path,
+                           agent=agent, forge=spine.FakeForge())
+    return runner, runner.repair_ci("#9", "put the button on the right",
+                                    pr_url="https://forge/pr/1", human=True)
+
+
+def test_an_adjust_pass_red_only_on_base_red_tests_spends_no_repair_and_is_pushed(
+        repo, tmp_path):
+    _base_with(repo, {"a": _RED})
+    first = _an_open_pull_request(repo)
+    agent = _Adjusts()
+
+    runner, got = _adjust(repo, tmp_path, agent)
+
+    assert len(agent.briefs) == 1, "a gate repair was spent on a test red on the base"
+    assert got.state is JobState.PR_OPEN, got.note
+    assert _on_the_forge(repo) != first
+    assert got.base_red == ["tests/test_a.py::test_a"]
+    # a red gate never merges itself: the watch is told a person decides, and a merge armed on
+    # the pull request before is withdrawn
+    assert not got.auto_merge and not runner.forge.merged
+    assert runner.forge.auto_merge_disabled
+
+
+def test_an_adjust_gate_repair_brief_names_only_what_the_card_owes(repo, tmp_path):
+    _base_with(repo, {"a": _RED})
+    _an_open_pull_request(repo)
+    agent = _Adjusts({"c": _RED})
+
+    _, got = _adjust(repo, tmp_path, agent)
+
+    repairs = agent.briefs[1:]
+    assert len(repairs) == 2  # C stays red: the budget goes on C, and only on C
+    for brief in repairs:
+        assert "test_c" in brief and "test_a" not in brief
+    assert got.state is JobState.ON_HOLD
+
+
+# ── I. a gate whose output was cut names fewer failures than it counts: unknown, so failed ───────
+
+_CUT = "FAILED tests/test_a.py::test_a - AssertionError\n2 failed in 0.1s\n"
+
+
+def test_a_cut_summary_that_names_fewer_tests_than_it_counts_is_no_reading():
+    from beeverforge.orchestrator.machine import _failing_tests
+
+    assert _failing_tests(_CUT) == set()
+
+
+def test_a_cut_summary_is_no_comparison(repo, tmp_path):
+    from beeverforge.contracts import ValidationResult
+    from beeverforge.orchestrator.machine import _failing_tests
+
+    _base_with(repo, {"a": _RED, "b": _RED})
+    sandbox = _Recording(root=tmp_path / "wt")
+    ws = sandbox.prepare(repo_path=repo, base_branch="main", branch="beeverforge/probe")
+    cut = ValidationResult(name="test", command=_GATE, exit_code=1, passed=False,
+                           output_tail=_CUT)
+
+    got = base_red.compare(sandbox=sandbox, ws=ws, ref="main", failing=[cut],
+                           parse=_failing_tests, criteria="", timeout=120)
+
+    assert got is None
+    assert not [c for c in sandbox.commands if "pytest" in c and "::" in c]  # nothing rerun
+
+
+def test_a_card_whose_gate_output_was_cut_is_treated_as_failed(repo, tmp_path):
+    """Both tests are red on the base, but the gate's tail lost one of their summary lines: the
+    comparison cannot say every failure is the base's, so the card is repaired and held as today."""
+    _base_with(repo, {"a": _RED, "b": _RED})
+
+    class _CutsTheTail(_Recording):
+        def run(self, *, workspace, command, timeout):
+            rc, out = super().run(workspace=workspace, command=command, timeout=timeout)
+            if "::" not in command and "pytest" in command:
+                out = "\n".join(line for line in out.splitlines()
+                                if not line.startswith("FAILED tests/test_b.py"))
+            return rc, out
+
+    agent = _Agent()
+    _, result, _ = _run(repo, tmp_path, "2018", agent,
+                        sandbox=_CutsTheTail(root=tmp_path / "wt"))
+
+    assert result.state is JobState.ON_HOLD
+    assert result.repair_attempts == 2 and not result.base_red
