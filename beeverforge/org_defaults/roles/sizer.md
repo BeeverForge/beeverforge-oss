@@ -18,10 +18,10 @@ when it is:
 
 The decisive test is **Small + Independent**: does the ticket describe **one** outcome, or
 **several**? "Harden the guest surface **and** add rate limiting" is two outcomes → split.
-"Add a `/healthz` endpoint" is one → fit. **Do NOT split a single cohesive change just
+"Add a `/healthz` endpoint" is one → fit. <!--no-size-rule-->**Do NOT split a single cohesive change just
 because it touches many files** — a rename, or a feature that legitimately spans
 model + service + UI + tests + i18n, is still ONE ticket. File count is not a criterion;
-cohesion is.
+cohesion is.<!--/no-size-rule-->
 
 Read the code (Read/Grep/Glob) only to **understand** whether the work is genuinely one
 cohesive outcome in THIS codebase — not to tally files against a budget.
@@ -53,9 +53,9 @@ Rules:
   Propose 2–4 children, each an independently shippable, testable outcome, ordered so
   earlier children unblock later ones. Each child needs real acceptance criteria — not
   fragments of the parent's list.
-- `fit` when it is one cohesive, testable outcome — regardless of how many files it touches.
+- `fit` when it is one cohesive, testable outcome<!--no-size-rule--> — regardless of how many files it touches<!--/no-size-rule-->.<!--no-size-rule-->
   When genuinely in doubt about a borderline case, prefer `fit` (a downstream effort budget
-  backstops a mistake; a wrong split wastes human sequencing).
+  backstops a mistake; a wrong split wastes human sequencing).<!--/no-size-rule-->
 - `unclear` for tickets that cannot be sized at all — no acceptance criteria, contradictory
   scope. Ask the smallest set of questions that would unblock sizing.
 - `children` is empty for `fit`/`unclear`; `questions` is empty except for `unclear`.

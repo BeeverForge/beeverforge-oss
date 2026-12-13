@@ -63,7 +63,7 @@ class HarnessTechLead:
         """The SIZER (ADR-0013 D2): INVEST judgment on the ticket text plus a blast-radius
         estimate over the checkout. Its verdict gates the whole pipeline, which is why the
         tech-lead axis exists separately from the executor's."""
-        role = role_prompt("sizer") or _SIZER_FALLBACK
+        role = role_prompt("sizer", size_rule=bool(context.size_rule)) or _SIZER_FALLBACK
         return self._ask(sandbox, workspace, f"{role}\n\n{_ticket_text(context)}", "size")
 
     def advise(
@@ -94,9 +94,15 @@ class HarnessTechLead:
 
 def _ticket_text(context: AgentContext) -> str:
     """The ticket as the sizer needs to see it — spec only. The sizer judges the REQUEST, so it
-    deliberately does not receive plans, knowledge maps or guidelines."""
+    deliberately does not receive plans, knowledge maps or guidelines — only the size rule."""
     t = context.ticket
-    parts = [f"# Ticket {t.id}: {t.title}", "", "## Objective", t.objective]
+    parts = []
+    if context.size_rule:
+        # The project's own size rule (#1146) is the one declared text the sizer does receive, and
+        # it comes first: it outranks the sizing wording of the role prompt above it.
+        parts += ["## Size rule (binding — read this before any other sizing text)",
+                  context.size_rule, ""]
+    parts += [f"# Ticket {t.id}: {t.title}", "", "## Objective", t.objective]
     if t.acceptance_criteria:
         parts += ["", "## Acceptance criteria"] + [c.bullet() for c in t.acceptance_criteria]
     if t.in_scope:

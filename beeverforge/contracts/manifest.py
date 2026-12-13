@@ -44,6 +44,13 @@ class DocRoles(BaseModel):
     constraints: str | None = None
     architecture: str | None = None  # large; pulled on demand via the derived index
     guidelines: list[str] = Field(default_factory=list)  # small; the executor's manual
+    #: THE PROJECT'S SIZE RULE (#1146): a document in the repository that says how large one
+    #: ticket may be. Declared, it is binding on the sizer and the planner and is rendered ahead
+    #: of the built-in INVEST wording; absent, sizing is exactly as before.
+    size_rule: str | None = None
+    #: The number `_plan_gate` holds the planner's `- lines: N` estimate to. Without it the rule
+    #: binds the sizer and the planner's own SPLIT verdict, but no plan is held on a count.
+    size_rule_max_lines: int | None = Field(default=None, gt=0)
 
 
 class ComponentDocs(BaseModel):

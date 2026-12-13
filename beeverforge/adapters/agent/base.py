@@ -78,6 +78,10 @@ class AgentContext(BaseModel):
     # ignores a kwarg that is no longer a field, and `.append` on a computed list is lost, so
     # either would silently drop a caller's text (engineering lessons §6).
     guidelines: list[str] = Field(default_factory=list)
+    #: THE PROJECT'S SIZE RULE, rendered (`size_rule.rule_block`), or "" when it declares none. Its
+    #: own field so the brief puts it ahead of every other sizing text, and the sizer's role prompt
+    #: drops its conflicting wording when it is set (#1146).
+    size_rule: str = ""
     constraints: list[str] = Field(default_factory=list)
     #: The declared documents, in the cascade's order: `docs.constraints`, then the framework
     #: baseline, a profile's additions, the operator tier and the project's own guidelines last.
@@ -1028,6 +1032,9 @@ def _render(context: AgentContext, kept: list[InlinedDocument],
     constraints = [d.text for d in kept if d.source == CONSTRAINTS] + list(context.constraints)
     guidelines = [d.text for d in kept if d.source != CONSTRAINTS] + list(context.guidelines)
     declared = []
+    if context.size_rule:
+        declared += ["", "### Size rule (binding — read this before any other sizing text)",
+                     context.size_rule]
     if constraints:
         declared += ["", "### Constraints (ADRs — must not be violated)"] + constraints
     if guidelines:
