@@ -14,7 +14,7 @@ tracker's number — in every language, and no pattern tells them apart. So:
   Tech Lead is asked about when an undecided card reaches the queue. It holds nothing.
 
 Pure: nothing here reads a board. `activities._not_while_a_prerequisite_is_open` and the pre-flight
-ask these, and post the sentences; the board, a refused reorder and the Tech Lead say the cause
+ask these, and post the sentences; the board, the product owner and the Tech Lead say the cause
 (`cause`, `cause_of`).
 """
 
@@ -166,18 +166,16 @@ _SAID = {
         "by_nobody": "It is written on the card",
         "on": " on {date}",
         "from": ", from: “{because}”",
-        "change_waits": "To change it, take {first} out of `depends_on` in the front matter of "
-                        "{card}, or write `none` there when it waits for no card. A product admin "
-                        "can also correct it with `product_correct_split`.",
-        "change_none": "To change it, write the cards {card} waits for, such as {first}, in "
-                       "`depends_on` in its front matter. A product admin can also correct it with "
-                       "`product_correct_split`.",
+        "change_waits": "To change it, a product admin tells the product owner “{card} does not "
+                        "wait for {first}” — or which cards it waits for.",
+        "change_none": "To change it, a product admin tells the product owner “{card} waits for "
+                       "{first}”.",
         "undecided": "The Tech Lead could not decide yet whether this card waits for {cards}, "
                      "which its text names: it is not started and stays in the queue, and the "
                      "decision is tried again at the next poll.",
         "question": "Must {cards} be delivered before {card} can be done and proven? The card "
-                    "names it in “{because}”. Write the answer in `depends_on` in the front matter "
-                    "of {card}: {first} if it waits for it, or `none` if it does not.",
+                    "names it in “{because}”. Tell the product owner “{card} waits for {first}” or "
+                    "“{card} does not wait for {first}”, and it is written on the card.",
         "closed": "This card was waiting for {card}, which was closed and not delivered. It does "
                   "not wait for it any more and starts now. If {card} was needed, say so on this "
                   "card.",
@@ -199,20 +197,16 @@ _SAID = {
         "by_nobody": "Isso está escrito no cartão",
         "on": " em {date}",
         "from": ", a partir de: “{because}”",
-        "change_waits": "Para mudar, tire {first} de `depends_on`, no cabeçalho (front matter) do "
-                        "{card}, ou escreva `none` quando ele não espera por nenhum cartão. Um "
-                        "administrador do produto também pode corrigir com "
-                        "`product_correct_split`.",
-        "change_none": "Para mudar, escreva os cartões pelos quais o {card} espera, como {first}, "
-                       "em `depends_on`, no cabeçalho (front matter) dele. Um administrador do "
-                       "produto também pode corrigir com `product_correct_split`.",
+        "change_waits": "Para mudar, um administrador do produto diz ao PO “o {card} não espera "
+                        "pelo {first}” — ou por quais cartões ele espera.",
+        "change_none": "Para mudar, um administrador do produto diz ao PO “o {card} espera pelo "
+                       "{first}”.",
         "undecided": "O Tech Lead ainda não conseguiu decidir se este cartão espera por {cards}, "
                      "que o texto dele cita: ele não começa e fica na fila, e a decisão é tentada "
                      "de novo na próxima leitura da fila.",
         "question": "{cards} precisa ser entregue antes de o {card} poder ser feito e provado? O "
-                    "cartão cita isso em “{because}”. Escreva a resposta em `depends_on`, no "
-                    "cabeçalho (front matter) do {card}: {first} se ele espera por esse cartão, "
-                    "ou `none` se não espera.",
+                    "cartão cita isso em “{because}”. Diga ao PO “o {card} espera pelo {first}” ou "
+                    "“o {card} não espera pelo {first}”, e isso fica escrito no cartão.",
         "closed": "Este cartão esperava pelo {card}, que foi fechado sem ser entregue. Ele não "
                   "espera mais por ele e começa agora. Se o {card} era necessário, diga aqui no "
                   "cartão.",

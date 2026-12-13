@@ -6826,6 +6826,10 @@ class ProductModule:
         if error:
             return _could_not(card_said("board_unreadable", language=lang),
                               act=f"correct the split of #{number}", cause=error)
+        # A KEY TYPED IN LOWERCASE IS THE SAME CARD (as in `board_key`): `dar-7`, said in a
+        # conversation, is looked up, compared and written as the board spells it
+        spelled = {str(t.number).upper(): t.number for t in tickets}
+        number = spelled.get(number.upper(), number)
         card = next((t for t in tickets if t.number == number), None)
         if card is None:
             return WriteResult(ok=False, ref=f"#{number}", refusal=NOT_FOUND,
@@ -6893,8 +6897,16 @@ class ProductModule:
         waits_changed = False
         waits: list[str] = []
         if depends_on is not None:
-            waits = list(dict.fromkeys(_as_a_card_ref(d) for d in depends_on if str(d).strip()))
-            if waits != old_waits or undecided:
+            waits = list(dict.fromkeys(
+                _as_a_card_ref(spelled.get(canonical_ref(d).upper(), d))
+                for d in depends_on if str(d).strip()))
+            # A PERSON'S DECISION IS THEIRS EVEN WHEN IT EQUALS THE ONE ON THE CARD: the list the
+            # Tech Lead decided, said again by a person, is re-stamped with who, when and why —
+            # "a person can always overrule, and it sticks". Only the same person saying the same
+            # thing again leaves the card as it is.
+            was_theirs = (not undecided and was.waits_decided.by == actor
+                          and (not because or because == was.waits_decided.because))
+            if waits != old_waits or undecided or not was_theirs:
                 bad = _a_wait_that_cannot_be(number, waits, tickets, stood=old_waits,
                                              default_repo=self._source_repo())
                 if bad:

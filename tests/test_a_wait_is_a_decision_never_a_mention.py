@@ -23,7 +23,7 @@ WHAT THESE TESTS PIN — the rule, and the design's proof:
      the Tech Lead's judgement carried in the sizing call, written on the card with ONE comment;
      when the judgement cannot run the card is neither started nor returned, is said once, and a
      person is asked after a bounded number of tries;
-  5. a person's `none` or list sticks;
+  5. a person's `none` or list sticks, and both roles know the door;
   6. every wait says who decided it, when, from which sentence, and how to change it.
 """
 # ruff: noqa: F811 — imported fixtures are used as arguments
@@ -201,8 +201,7 @@ def test_the_board_shows_no_wait_for_a_mention_and_the_cause_of_a_decided_one():
     assert cause["by"] == "tech-lead" and cause["at"].startswith("2026-12-10")
     assert cause["because"] == ONCE
     assert "Tech Lead" in cause["said"] and ONCE in cause["said"]
-    assert "take #146 out of `depends_on`" in cause["said"]
-    assert "product_correct_split" in cause["said"] and "product owner" not in cause["said"]
+    assert "product owner" in cause["said"] and "does not wait for #146" in cause["said"]
 
 
 def test_asking_to_reorder_reads_the_decision_and_not_the_text():
@@ -229,7 +228,7 @@ async def test_a_refused_reorder_says_why_the_card_waits_and_how_to_change_it():
 
     assert answer["ok"] is False and answer["waits_for"] == ["#146"]
     assert "ana" in answer["said"] and "it reads #146's" in answer["said"]
-    assert "product_correct_split" in answer["said"] and "product owner" not in answer["said"]
+    assert "product owner" in answer["said"]
     assert answer["waits_cause"]["by"] == "ana"
 
 
@@ -249,7 +248,7 @@ async def test_a_refused_reorder_names_the_one_wait_that_refuses_it(ref, other, 
     answer = await techlead_asks._reorder(_World(), ref, other, side, False)
 
     assert answer["ok"] is False and answer["waits_cause"]["by"] == "ana"
-    assert "tire #146 de `depends_on`" in answer["said"] and "#10" not in answer["said"]
+    assert "o #134 não espera pelo #146" in answer["said"] and "pelo #10" not in answer["said"]
 
 
 async def test_a_jira_key_is_one_card_however_it_was_typed_and_is_shown_bare():
@@ -303,7 +302,7 @@ async def test_a_second_repositorys_card_is_said_by_its_own_reference_everywhere
                                todo=todo, language="en")
     web, default = (next(c for c in board["columns"]["todo"] if c["ref"] == ref)
                     for ref in ("acme/web#4", "4"))
-    assert "in the front matter of acme/web#4" in web["waits_cause"]["said"]
+    assert "acme/web#4" in web["waits_cause"]["said"]
     assert default["waits_for"] == [] and default["waits_cause"] is None
     assert "acme/web#4 waits for acme/web#7" in sight.render_edges(todo)
 
@@ -315,7 +314,7 @@ async def test_a_second_repositorys_card_is_said_by_its_own_reference_everywhere
 
     answer = await techlead_asks._reorder(_World(), "acme/web#4", "acme/web#7", "before", False)
     assert answer["ok"] is False and answer["waits_for"] == ["acme/web#7"]
-    assert "in the front matter of acme/web#4" in answer["said"]
+    assert "acme/web#4" in answer["waits_cause"]["said"] and "acme/web#4" in answer["said"]
 
 
 def test_the_tech_lead_reads_each_wait_with_its_cause_and_the_door_that_changes_it():
@@ -329,6 +328,18 @@ def test_the_tech_lead_reads_each_wait_with_its_cause_and_the_door_that_changes_
     assert "#53 waits for #47" in edges and ONCE in edges and "Tech Lead" in edges
     assert "product_correct_split" in edges and "depends_on=none" in edges
     assert edges.count("factory's owner") == 1 and "Never send them to the factory's owner" in edges
+
+
+def test_the_product_owner_reads_a_cards_wait_with_its_cause_in_the_cards_file():
+    from beeverforge.product import model
+    from beeverforge.product.authoring import with_depends_on
+
+    body = with_depends_on("## Objective\n\nx\n", ["#146"], by="ana", at="2026-12-10T10:00Z",
+                           because="it reads the tables #146 writes")
+    rendered = model._render_card("acme", {"ref": "134", "title": "t", "body": body},
+                                  [], [], model.Names())
+    assert "waits for: #146" in rendered and "ana" in rendered
+    assert "[[ESPERA:" in rendered, "the role is not told the act that changes it"
 
 
 # ── 2. three states, on every tracker ────────────────────────────────────────────────────────────
@@ -718,8 +729,7 @@ def test_a_card_that_says_another_card_owns_a_part_is_decided_to_wait_for_nothin
     assert written.waits_decided.because == BELONGS and written.waits_decided.at
     [note] = board.on("134")
     assert "no other card" in note and BELONGS in note
-    assert "write the cards #134 waits for, such as #146, in `depends_on`" in note
-    assert "product owner" not in note, "the note sends a person to a door that is not there yet"
+    assert "product owner" in note and "#134 waits for #146" in note
     assert [m[1] for m in moves] == ["EDITED"], "the decision went around the card's door"
 
 
@@ -736,7 +746,7 @@ def test_a_card_that_works_once_two_cards_are_delivered_waits_for_both_and_is_no
     [note] = board.on("53")
     assert note == waits.said_waits(["#47", "#48"], decision=board.cards["53"].waits_decided,
                                     card="#53", language="en")
-    assert ONCE in note and "Tech Lead" in note and "take #47 out of `depends_on`" in note
+    assert ONCE in note and "Tech Lead" in note and "does not wait for #47" in note
     assert "#47" in verdict.reasons and "#48" in verdict.reasons
 
 
@@ -895,8 +905,7 @@ def test_after_a_bounded_number_of_tries_a_person_is_asked_through_the_question_
     assert verdicts == ["undecided"] * (acts.JUDGE_TRIES - 1) + ["asked"]
     [(ref, [question], trigger)] = start.asked
     assert ref == "#134" and trigger == "waits"
-    assert "#146" in question and BELONGS in question
-    assert "#146 if it waits for it, or `none` if it does not" in question, question
+    assert "#146" in question and BELONGS in question and "product owner" in question
     assert board.cards["134"].waits_decided is None
 
 
@@ -1008,8 +1017,25 @@ def test_the_decision_and_its_comment_speak_the_projects_language(start):
           language="pt-BR")
 
     [note] = board.on("134")
-    assert "não espera" in note and "as tabelas pertencem ao #146" in note
-    assert "escreva os cartões pelos quais o #134 espera" in note and "PO" not in note
+    assert "não espera" in note and "PO" in note and "as tabelas pertencem ao #146" in note
+
+
+def test_portugals_portuguese_is_the_brazilian_sentence_rendered_for_portugal():
+    """Through this step's own sentences: the voice serves Portugal its own spelling, and removing
+    the rendering (`voice._pick`'s Portugal branch) turns this red."""
+    from beeverforge.product import voice
+
+    recorded = {lang: voice.waits_recorded(number="#134", waits=[], language=lang)
+                for lang in ("pt-BR", "pt-PT")}
+    assert recorded["pt-BR"].startswith("Registrado:")
+    assert recorded["pt-PT"].startswith("Registado:") and "Registrado" not in recorded["pt-PT"]
+    ask = {lang: voice.waits_confirmation(number="#134", waits=["#146"], language=lang)
+           for lang in ("pt-BR", "pt-PT")}
+    assert "registro no" in ask["pt-BR"] and "registo no" in ask["pt-PT"]
+    already = {lang: voice.waits_recorded(number="#134", waits=[], already=True, language=lang)
+               for lang in ("en", "pt-BR", "pt-PT")}
+    assert already["pt-BR"] != already["en"]
+    assert all("#134" in said for said in already.values())
 
 
 def test_the_judge_is_asked_in_the_sizing_call_and_its_answer_parsed():
@@ -1177,6 +1203,233 @@ async def test_the_row_carries_the_persons_reason(monkeypatch):
     assert module.asked[0]["because"] == "146 is the other half"
     assert "reason" in catalog.CATALOG["product_correct_split"].optional
     assert "wait" in catalog.CATALOG["product_correct_split"].choose_when
+
+
+def test_the_product_owner_has_the_act_that_says_what_a_card_waits_for():
+    from beeverforge.product import acts as po_acts
+    from beeverforge.product import role
+
+    answer = role.read_answer("You are right: #134 does not need #146 first.\n"
+                               "[[ESPERA: #134; nenhum; 146 is the other half]]")
+    assert answer.gesture == "waits" and answer.gesture_args["number"] == "#134"
+    assert answer.gesture_args["waits"] == "nenhum"
+    assert answer.gesture_args["reason"] == "146 is the other half"
+    assert "[[ESPERA" not in answer.text
+    listed = role.read_answer("[[ESPERA: #134; #146, acme/web#4]]")
+    assert listed.gesture_args["waits"] == "#146, acme/web#4"
+    procedure = po_acts.procedure("waits")
+    assert "[[ESPERA:" in procedure and "factory's owner" in procedure
+    assert role.STAGED_AFTER_YOUR_REPLY in procedure
+    assert "[[ESPERA:" in po_acts.grammar("facts") and "[[ESPERA:" in po_acts.inline()
+
+
+def test_the_act_is_staged_for_a_yes_and_the_yes_writes_the_decision(monkeypatch):
+    from beeverforge.product import confirm, engine
+
+    staged: list[dict] = []
+    monkeypatch.setattr(engine, "remember", lambda thread, entry, **kw: staged.append(entry) or "")
+    monkeypatch.setattr(engine, "offer", lambda project, thread, text: text)
+    project = SimpleNamespace(name="acme", language="en", product=SimpleNamespace(
+        agent_name="", admins=[], accept_on_behalf=False))
+    monkeypatch.setattr("beeverforge.product.module.may_act", lambda *a, **k: True)
+
+    asked = engine._run_intent(project, "waits",
+                               {"number": "#134", "waits": "none", "reason": "other half",
+                                "preamble": "", "later": ""},
+                               module=SimpleNamespace(), lang="en", user="U1", thread="t")
+
+    assert staged and staged[0]["kind"] == "waits" and staged[0]["depends_on"] == []
+    assert "#134" in asked and "no other card" in asked
+
+    calls: list[dict] = []
+
+    class _Module:
+        def correct_split(self, number, **kw):
+            from beeverforge.product.authoring import WriteResult
+
+            calls.append({"number": number, **kw})
+            return WriteResult(ok=True, ref=f"#{number}")
+
+    said = confirm._EXECUTORS["waits"](project, staged[0], module=_Module(), user="U1", lang="en")
+    assert calls == [{"number": "134", "actor": "U1", "depends_on": [],
+                      "because": "other half"}]
+    assert "#134" in str(said)
+
+
+@pytest.mark.parametrize("said, staged", [
+    ("nenhum", []), ("nenhum outro cartão", []), ("No other card.", []),
+    ("#146, acme/web#4", ["146", "acme/web#4"]), ("DAR-7", ["DAR-7"]),
+    ("the tables", None), ("", None), ("nenhum, #146 é a outra metade", None),
+    ("none (it does not wait for #146)", None)])
+def test_what_the_act_stages_is_the_cards_named_or_none_and_nothing_it_cannot_read(
+        said, staged, monkeypatch):
+    """An answer that names no card and does not say "none" is no decision: nothing waits for a yes."""
+    from beeverforge.product import engine
+
+    kept: list[dict] = []
+    monkeypatch.setattr(engine, "remember", lambda thread, entry, **kw: kept.append(entry) or "")
+    monkeypatch.setattr(engine, "offer", lambda project, thread, text: text)
+    monkeypatch.setattr("beeverforge.product.module.may_act", lambda *a, **k: True)
+
+    engine._run_intent(_a_project(), "waits", {"number": "#134", "waits": said, "reason": "",
+                                               "preamble": "", "later": ""},
+                       module=SimpleNamespace(), lang="en", user="U1", thread="t")
+
+    assert [e["depends_on"] for e in kept] == ([] if staged is None else [staged])
+
+
+def test_the_two_languages_carry_every_sentence_of_a_wait():
+    d = decision()
+    for language in ("en", "pt-BR"):
+        for sentence in (waits.said_waits(["#146"], decision=d, card="#134", language=language),
+                         waits.said_no_wait([("#146", BELONGS)], decision=d, card="#134",
+                                            language=language),
+                         waits.said_undecided([("#146", BELONGS)], language=language),
+                         waits.asked_of_a_person([("#146", BELONGS)], card="#134",
+                                                 language=language)):
+            assert "#146" in sentence and "{" not in sentence, (language, sentence)
+    assert waits.said_waits(["#146"], decision=d, card="#134", language="en") != \
+        waits.said_waits(["#146"], decision=d, card="#134", language="pt-BR")
+
+
+# ── a reason longer than the dictated limit is refused in a sentence, never a crash ───────────
+
+def _a_project():
+    return SimpleNamespace(name="acme", language="en", product=SimpleNamespace(
+        agent_name="", admins=["U1"], accept_on_behalf=False))
+
+
+def test_a_reason_longer_than_the_dictated_limit_is_refused_through_the_real_act(monkeypatch):
+    """`[[ESPERA: #134; nenhum; <more than the limit>]]` answers the sentence and stages nothing."""
+    from beeverforge.product import engine
+
+    monkeypatch.setattr(engine, "remember", lambda *a, **kw: pytest.fail("it was staged"))
+    too_long = "x" * (engine.DICTATED_LIMIT + 1)
+    asked = engine._run_intent(
+        _a_project(), "waits",
+        {"number": "#134", "waits": "nenhum", "reason": too_long, "preamble": "", "later": ""},
+        module=SimpleNamespace(), lang="en", user="U1", thread="t-too-long")
+
+    assert str(engine.DICTATED_LIMIT + 1) in asked and str(engine.DICTATED_LIMIT) in asked, asked
+
+
+async def test_the_row_refuses_a_reason_longer_than_the_dictated_limit(monkeypatch):
+    from beeverforge.actions import catalog
+    from beeverforge.product.engine import DICTATED_LIMIT
+    from tests.test_a_cards_dependencies_hold_it_and_its_split_can_be_corrected import (
+        _splitting,
+    )
+
+    module, run = _splitting(monkeypatch)
+    out = await run(project="acme", number="134", by=_actor(), yes=True, depends_on="none",
+                    reason="r" * (DICTATED_LIMIT + 1))
+
+    assert out.code == catalog.INVALID and module.asked == []
+    assert str(DICTATED_LIMIT + 1) in out.message
+    ok = await run(project="acme", number="134", by=_actor(), yes=True, depends_on="none",
+                   reason="r" * DICTATED_LIMIT)
+    assert ok.ok and len(module.asked) == 1
+
+
+# ── a person's decision that equals the one on the card is still theirs ───────────────────────
+
+def _decided_by_the_tech_lead(world, number, refs):
+    from beeverforge.product.authoring import with_depends_on
+
+    world.board._add(number, "Decided", with_depends_on(
+        "## Objective\n\nx\n", refs, by="tech-lead", at="2026-12-10T10:00:00+00:00",
+        because="the sizer's sentence"))
+
+
+def test_a_persons_none_on_a_card_the_tech_lead_decided_none_is_written_in_their_name(held):
+    """Same list, new decider: the card says the person decided it, with their reason."""
+    _decided_by_the_tech_lead(held, 136, [])
+    mod, _ = held()
+
+    res = mod.correct_split(136, actor=ADMIN, depends_on=[], because="it is the other half")
+
+    assert res.ok and not res.existed, res
+    decided = _parsed(held, 136).waits_decided
+    assert decided.by == ADMIN and decided.because == "it is the other half"
+
+
+def test_a_persons_list_equal_to_the_tech_leads_is_written_in_their_name(held):
+    mod, _ = held()
+
+    res = mod.correct_split(134, actor=ADMIN, depends_on=["#146"], because="yes, it waits")
+
+    assert res.ok and not res.existed, res
+    assert _parsed(held, 134).waits_decided.by == ADMIN
+
+
+def test_an_equal_list_with_a_card_this_board_does_not_show_is_still_theirs(held):
+    _decided_by_the_tech_lead(held, 138, ["other/lib#4"])
+    mod, _ = held()
+
+    res = mod.correct_split(138, actor=ADMIN, depends_on=["other/lib#4"], because="yes, it waits")
+
+    assert res.ok and not res.existed, res
+    assert _parsed(held, 138).waits_decided.by == ADMIN
+
+
+def test_a_key_typed_in_lowercase_is_the_boards_card(held, monkeypatch):
+    """`dar-9 waits for dar-7`, as people type it: both are the board's own cards."""
+    cards = held.board.tickets
+    held.board._add("DAR-7", "The tables", "## Objective\n\nx\n")
+    held.board._add("DAR-9", "The list", "## Objective\n\nx\n")
+    monkeypatch.setattr(held.tracker, "get_ticket", lambda ref: cards[ref.lstrip("#")])
+    monkeypatch.setattr(held.tracker, "update_body", lambda ref, body: cards.update(
+        {ref.lstrip("#"): cards[ref.lstrip("#")].model_copy(update={"body": body})}))
+    mod, _ = held()
+
+    written = mod.correct_split("dar-9", actor=ADMIN, depends_on=["dar-7"])
+    itself = mod.correct_split("DAR-9", actor=ADMIN, depends_on=["dar-9"])
+
+    assert written.ok, written
+    assert _parsed(held, "DAR-9").depends_on == ["DAR-7"]
+    assert itself.ok is False and "itself" in itself.detail, itself
+
+
+def test_the_same_person_saying_the_same_thing_twice_writes_once_and_says_it_was_so(held):
+    mod, _ = held()
+    first = mod.correct_split(135, actor=ADMIN, depends_on=[], because="r")
+    comments = len(held.tracker.comments)
+
+    again = mod.correct_split(135, actor=ADMIN, depends_on=[], because="r")
+
+    assert first.ok and not first.existed
+    assert again.ok and again.existed
+    assert len(held.tracker.comments) == comments
+
+
+def test_the_yes_to_a_decision_already_on_the_card_claims_no_write(held):
+    from beeverforge.product import confirm
+
+    mod, _ = held()
+    mod.correct_split(135, actor=ADMIN, depends_on=[], because="r")
+    project = SimpleNamespace(name="acme", language="en")
+    entry = {"kind": "waits", "number": "#135", "depends_on": [], "reason": "r"}
+
+    said = str(confirm._EXECUTORS["waits"](project, entry, module=mod, user=ADMIN, lang="en"))
+
+    assert "already" in said.lower() and "left on the card" not in said.lower(), said
+
+
+async def test_the_row_through_the_real_module_says_when_nothing_was_written(held, monkeypatch):
+    """A person's `none` twice: the first writes, the second answers that nothing changed, never
+    "corrected the split"."""
+    from beeverforge.actions import Actor, catalog
+
+    mod, _ = held()
+    monkeypatch.setattr(catalog, "_product_module", lambda _n, **_kw: (mod, mod.project, None))
+    run = catalog.CATALOG["product_correct_split"].run
+
+    first = await run(project="acme", number="135", by=Actor(id=ADMIN, via="panel", admin=True), yes=True, depends_on="none")
+    again = await run(project="acme", number="135", by=Actor(id=ADMIN, via="panel", admin=True), yes=True, depends_on="none")
+
+    assert first.ok and "corrected the split" in first.message
+    assert again.ok and again.data["existed"] is True
+    assert "nothing was changed" in again.message and "corrected" not in again.message
 
 
 # ── a breakdown that gave no answer, or an unreadable one, has decided nothing ─────────────────

@@ -240,7 +240,7 @@ _WAITS_ARE_DECISIONS = (
     "A card waits only for the cards its decision names (`depends_on` on the card) -- never for a "
     "card its text merely mentions. Each wait below says who decided it, when and from which "
     "sentence. When somebody says a wait is wrong (\"this card does not wait for that one\"), "
-    "tell them how to change it: a product admin records it "
+    "tell them how to change it: a product admin says it to the product owner, which records it "
     "with `product_correct_split` (`depends_on=none` for no card, or the list of cards), on any "
     "card not started. Never send them to the factory's owner or an operator for this.")
 

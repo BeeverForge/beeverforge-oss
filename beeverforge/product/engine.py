@@ -3011,6 +3011,40 @@ def _run_intent(project, intent: str, captures: dict, *, module, lang: str | Non
                 ask += admins_must_confirm(admins, "change", language=lang)
         return offer(project, thread, body + asking + ask)
 
+    if intent == "waits":
+        # WHAT A CARD WAITS FOR, DECIDED BY A PERSON (#1025): the cards, or none, and their reason.
+        # Nothing is read first, as `close` does: `correct_split` answers "not yours", "already
+        # started", "no such card" and a circle of waits after the yes, as sentences.
+        number = canonical_ref(captures.get("number"))
+        asked = " ".join(str(captures.get("waits") or "").split())
+        if not number or not asked:
+            return None
+        from beeverforge.contracts.refs import refs_written
+        from beeverforge.product.role import NOTHING_WAITED
+        from beeverforge.product.voice import waits_confirmation
+
+        nothing = asked.lower().strip(" .") in {w for words in NOTHING_WAITED.values()
+                                                for w in words}
+        refs = [] if nothing else refs_written(asked)
+        if not nothing and not refs:
+            return None
+        if refs and any(re.match(rf"{re.escape(w)}\b", asked.lower())
+                        for words in NOTHING_WAITED.values() for w in words):
+            return None         # "nenhum, #146 é a outra metade": none AND a card is no answer
+        reason = " ".join(str(captures.get("reason") or "").split())
+        if len(reason) > DICTATED_LIMIT:
+            return said(engine_said("too_long_to_record", language=lang, length=len(reason),
+                                    limit=DICTATED_LIMIT))
+        body = remember(thread, {"kind": "waits", "number": number, "depends_on": refs,
+                                 "reason": reason, "channel": channel, "asked_by": user or ""},
+                        lang=lang, project=project, person=user)
+        ask = waits_confirmation(number=number, waits=refs, reason=reason, language=lang)
+        if not may_act(project, user):
+            admins = _admin_mentions(project)
+            if admins:
+                ask += admins_must_confirm(admins, "change", language=lang)
+        return offer(project, thread, body + asking + ask)
+
     if intent == "refine":
         # A CARD (C-05) — see `close` above.
         number = canonical_ref(captures.get("number"))

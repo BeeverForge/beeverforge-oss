@@ -222,6 +222,12 @@ RETITLE_MARKER = "[[TITULO"
 ALIGN_MARKER = "[[ALINHAR"
 #: `[[REFINAR: <card>]]` — write the criteria of a card that has none.
 REFINE_MARKER = "[[REFINAR"
+#: `[[ESPERA: <card>; <the cards it waits for, or nenhum>; <why, in their words>]]` — a person
+#: decides what a card waits for (#1025). What a card waits for is a decision written on the card,
+#: never a card its text names; the role had no act for "#134 does not wait for #146", so it told
+#: the person to ask the factory's owner. Staged for the yes like every act, written through
+#: `product_correct_split`'s door (`ProductModule.correct_split`) on any card not started.
+WAITS_MARKER = "[[ESPERA"
 #: A card as the tracker spells it (`contracts.refs.REF_AS_WRITTEN`): `#1000009`, `DAR-7`,
 #: `acme/web#1` — never only a number of four digits, which is what the sentences read.
 _CARD = REF_AS_WRITTEN
@@ -242,6 +248,14 @@ _ALIGN_RE = re.compile(
     rf"\[\[ALINHAR:\s*(?P<number>{_CARD})\s*;\s*(?:REQ-?)?#?(?P<requirement>\d{{1,6}})\s*\]\]",
     re.IGNORECASE)
 _REFINE_RE = re.compile(rf"\[\[REFINAR:\s*(?P<number>{_CARD})\s*\]\]", re.IGNORECASE)
+_WAITS_RE = re.compile(
+    rf"\[\[ESPERA:\s*(?P<number>{_CARD})\s*;\s*(?P<waits>(?:(?!\]\])[^\n;])+?)\s*"
+    rf"(?:;\s*(?P<reason>{_THEIR_WORDS}*))?\]\]", re.IGNORECASE)
+#: The words that say a card waits for NO other card, in the marker's second part.
+NOTHING_WAITED = {"en": ("none", "nothing", "no card", "no other card"),
+                  "pt-BR": ("nenhum", "nenhuma", "nada", "nenhum cartão", "nenhum outro cartão")}
+
+
 #: The quotation a person's words arrive in — «…», "…" — taken off what an act carries: a reason
 #: or a decision is written on the record in the person's name, and a stray » must not become the
 #: grounds somebody decided on. ONLY A PAIR AROUND THE WHOLE VALUE, and only when neither of its
@@ -277,6 +291,7 @@ CARD_ACTS: tuple[tuple[str, re.Pattern[str], str, str], ...] = (
     (RETITLE_MARKER, _RETITLE_RE, "retitle", "correct"),
     (ALIGN_MARKER, _ALIGN_RE, "align", "align"),
     (REFINE_MARKER, _REFINE_RE, "refine", "refine"),
+    (WAITS_MARKER, _WAITS_RE, "waits", "waits"),
 )
 #: EVERY ACT THE ROLE PROPOSES, in the order one is staged when a reply carries several.
 ACTS = REQUIREMENT_ACTS + CARD_ACTS
