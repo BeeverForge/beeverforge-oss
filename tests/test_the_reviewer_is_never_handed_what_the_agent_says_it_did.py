@@ -130,8 +130,10 @@ def test_neither_an_adjust_a_ci_repair_nor_a_re_review_hands_the_reviewer_the_ac
     assert PASS_SAYS.split(":")[0] in body, "the pushed passes' accounts never reached the person"
 
 
-def test_review_input_declares_only_the_ticket_the_diff_the_gates_and_the_constraints():
-    assert set(ReviewInput.model_fields) == {"ticket", "diff", "validations", "constraints"}
+def test_review_input_declares_only_the_ticket_the_diff_the_gates_and_the_projects_documents():
+    # the project's own documents (decision records, guidelines, #1149) are not the agent's account
+    assert set(ReviewInput.model_fields) == {"ticket", "diff", "validations", "constraints",
+                                             "guidelines"}
 
 
 def test_the_agents_account_decides_no_merge():

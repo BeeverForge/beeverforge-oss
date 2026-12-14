@@ -14,8 +14,10 @@
 
 from __future__ import annotations
 
+import errno
 import logging
 import os
+import stat
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -178,6 +180,33 @@ OUTSIDE = "outside the repository"
 ITSELF = "the repository itself, not a file"
 
 
+def _resolved(path: Path, named: Path | str) -> Path:
+    """`path` with its links followed, or `OSError` when a link loops — on every supported Python.
+
+    A link that loops (a guideline linked to itself, or a path through such a link) has no place
+    it leads, and Python's `resolve()` stopped agreeing on that (review of #1149): 3.12 raises
+    `RuntimeError`, while 3.13 returns the looping path as if it were a file — which is inside the
+    repository, so the doctor passed it and the job read it as an `OSError` instead of refusing
+    it. So the loop is detected here, not left to the interpreter: a path that resolution has
+    left still standing on a link, or that the system cannot stat for too many links (ELOOP), is
+    one. A path that is merely MISSING resolves as before and is no loop — its reader says
+    "missing", which is a different thing to fix."""
+    try:
+        resolved = path.resolve()
+    except RuntimeError as exc:
+        raise OSError(errno.ELOOP, f"{str(named)!r} could not be resolved: {exc}") from exc
+    try:
+        st = os.lstat(resolved)
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise OSError(errno.ELOOP, f"{str(named)!r} could not be resolved: it links to "
+                                       f"itself") from exc
+        return resolved                     # missing, or not ours to stat: its reader says which
+    if stat.S_ISLNK(st.st_mode):
+        raise OSError(errno.ELOOP, f"{str(named)!r} could not be resolved: it links to itself")
+    return resolved
+
+
 def resolve_inside(repo_path: Path, relative: str) -> tuple[Path, str]:
     """Where `relative` resolves in the checkout, and why the job refuses it — `""` if it does not.
 
@@ -190,9 +219,10 @@ def resolve_inside(repo_path: Path, relative: str) -> tuple[Path, str]:
     decides for both, so they cannot disagree again.
 
     The resolved path comes back even when refused, so a refusal can say where a link leads.
-    Raises `OSError` when the join cannot be resolved; `_inside` reads that as a refusal."""
-    root = repo_path.resolve()
-    candidate = (repo_path / relative).resolve()
+    Raises `OSError` when the join cannot be resolved (`_resolved`); `_inside` reads that as a
+    refusal."""
+    root = _resolved(repo_path, repo_path)
+    candidate = _resolved(repo_path / relative, relative)
     if candidate == root:
         # THE ROOT IS NOT OUTSIDE, and saying so would send somebody looking for an escape that
         # is not there (review of #346): `.`, `docs/..` or an empty entry names the repository
@@ -222,7 +252,9 @@ def _inside(repo_path: Path | None, relative: str, *, named_by: str = "a profile
         return None
     try:
         candidate, refused = resolve_inside(repo_path, relative)
-    except OSError:
+    except OSError as exc:
+        _log.warning("%s names %r, which could not be resolved (%s) — REFUSED, and the agent "
+                     "runs WITHOUT it.", named_by, relative, exc)
         return None
     if refused == ITSELF:
         _log.warning(
@@ -507,23 +539,94 @@ def review_constraints(manifest: Manifest, repo_path: Path, *,
     first, so a numbered record that amends an earlier one is the one kept), each kept while the
     whole still fits, the notice naming the rest included in every trial. A budget turned off
     keeps every record."""
-    documents = _constraint_documents(manifest, repo_path)
+    return _fit(_constraint_documents(manifest, repo_path), measure, budget)
+
+
+def _fit(documents: list[InlinedDocument], measure: Callable[[list[str]], int],
+         budget: int | None | object, unread: list[str] | None = None) -> list[str]:
+    """`documents` kept in the order the brief fills them while `measure` of the whole stays within
+    `budget`; the notice naming what was left out, and `unread` (documents that could not be read,
+    each already said), included in every trial. A budget turned off keeps every document."""
     if budget is _THE_OPERATORS:
         budget = prompt_budget()
+    notes = [_unread_notice(unread)] if unread else []
     if budget is None:
-        return [d.text for d in documents]
+        return [d.text for d in documents] + notes
     kept: set[int] = set()
 
     def chosen() -> list[str]:
         texts = [d.text for i, d in enumerate(documents) if i in kept]
         left_out = [d for i, d in enumerate(documents) if i not in kept]
-        return texts + [_not_shown(left_out)] if left_out else texts
+        return texts + ([_not_shown(left_out)] if left_out else []) + notes
 
     for i in _fill_order(documents):
         kept.add(i)
         if measure(chosen()) > budget:
             kept.discard(i)
     return chosen()
+
+
+def _unread_notice(unread: list[str]) -> str:
+    """The entry naming guidelines the reviewer was not handed because they could not be read."""
+    return "Not shown, could not be read: " + "; ".join(unread)
+
+
+def _left_out(named_by: str, guideline: str, why: str, unread: list[str]) -> None:
+    """A guideline the reviewer is not handed: kept for the notice, and said in the log."""
+    unread.append(f"{guideline} ({why})")
+    _log.warning("%s names %r, which could not be shown to the reviewer (%s) — the review runs "
+                 "without it.",
+                 named_by, guideline, why)
+
+
+def _guideline_documents(manifest: Manifest, repo_path: Path) -> tuple[list[InlinedDocument],
+                                                                       list[str]]:
+    """The guidelines the manifest names, read from the base clone through the door the job's own
+    context uses (`_inside`: contained in the repository), and the ones that could not be read,
+    each as `path (why)`. A file that is missing, refused or not UTF-8 costs itself, never the
+    review. Raises `OSError` when the clone itself is not a directory."""
+    named = declared_guidelines(manifest)
+    if named and not repo_path.is_dir():
+        raise FileNotFoundError(f"the base clone {repo_path} is not a directory")
+    documents: list[InlinedDocument] = []
+    unread: list[str] = []
+    for named_by, g in named:
+        # The job's door (`_inside`) says a refusal as the AGENT's ("runs WITHOUT it"); here it is
+        # the reviewer that goes without, so the refusal is said as that, through the same rule.
+        try:
+            inside, refused = resolve_inside(repo_path, g)
+        except OSError:
+            inside, refused = None, "could not be resolved"
+        if refused or inside is None:
+            _left_out(named_by, g, refused or "could not be resolved", unread)
+            continue
+        try:
+            documents.append(_read(inside, source=named_by, name=g, open_at=g))
+        except FileNotFoundError:
+            _left_out(named_by, g, "missing", unread)
+        except (OSError, UnicodeDecodeError) as exc:
+            _left_out(named_by, g, type(exc).__name__, unread)
+    return documents, unread
+
+
+def review_guidelines(manifest: Manifest, repo_path: Path, *,
+                      measure: Callable[[list[str]], int] = _records_alone,
+                      budget: int | None | object = _THE_OPERATORS) -> list[str]:
+    """The project's own guidelines the reviewer is handed (#1149): `docs.guidelines`, then each
+    component's, cut as the job's context cuts them and fitted under the prompt budget like
+    `review_constraints` (ADR-0056).
+
+    Read from `repo_path` — the base clone — and never from the job's worktree, so a change cannot
+    rewrite the rule it is checked against. A project that declares none gets `[]`. A guideline
+    that cannot be read is named in the last entry, not raised. Raises `OSError` when the clone
+    cannot be read at all, and `PromptBudgetError` when the budget cannot."""
+    documents, unread = _guideline_documents(manifest, repo_path)
+    if not documents and not unread:
+        # NOTHING TO FIT IS NOTHING TO SAY (review of #1149): the budget is not read for a project
+        # that names no guideline, so an unreadable one cannot hand its review a note about
+        # guidelines it never had
+        return []
+    return _fit(documents, measure, budget, unread)
 
 
 def build_context(

@@ -32,9 +32,11 @@ MUTATIONS = [
      "        return root if root.is_dir() else None\n",
      "        return None\n"),
 
+    # RE-PINNED 2026-12-13 (review of #1149): the resolving moved, unchanged, into
+    # `context._resolved`, which detects a loop the same way on every supported Python
     ("the shared rule stops following links, and the doctor passes a link out", CONTEXT,
-     "    candidate = (repo_path / relative).resolve()\n    if candidate == root",
-     "    candidate = (repo_path / relative).absolute()\n    if candidate == root"),
+     "        resolved = path.resolve()\n    except RuntimeError",
+     "        resolved = path.absolute()\n    except RuntimeError"),
 
     ("the doctor passes a link to the repository itself", DOCTOR,
      '            elif refused:\n                out.append(f"{where}: {path!r} ({refused})")',

@@ -21,6 +21,7 @@ from pathlib import Path
 import pytest
 import yaml
 from pinned_probes import a_fully_pinned_probe_set
+from resolve_on_every_python import FLAVOURS, resolve_as
 
 from beeverforge import doctor, namespace
 from beeverforge.contracts import Manifest, Ticket
@@ -156,3 +157,16 @@ def test_a_checkout_the_doctor_cannot_resolve_is_no_checkout_not_a_crash(shop, m
     monkeypatch.setattr("beeverforge.factory.resolve_repo_path", unfetchable)
 
     assert real.checkout() is None
+
+
+@pytest.mark.whole_tree
+@pytest.mark.parametrize("flavour", FLAVOURS)
+def test_a_guideline_that_links_to_itself_fails_the_doctor_by_name(shop, flavour, monkeypatch):
+    """The same answer on every supported Python: 3.13's `resolve()` no longer raises on a loop."""
+    (shop / "rules" / "loop.md").symlink_to("loop.md")
+    resolve_as(flavour, monkeypatch)
+
+    f = _the_doctors_line(_declare(shop, "rules/house.md", "rules/loop.md"))
+
+    assert not f.ok and "rules/loop.md" in f.message and "could not be resolved" in f.message
+    assert "rules/house.md" not in f.message
