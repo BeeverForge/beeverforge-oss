@@ -291,6 +291,7 @@ _CACHES = {
     # #1025 — how many times the Tech Lead's judgement failed to decide a card's wait, per process;
     # an evicted entry counts the tries again from one, and the person is asked a few polls later
     ("beeverforge/runtime/temporal/activities.py", "_JUDGE_TRIES"): "BoundedDict(4096)",
+    ("beeverforge/runtime/temporal/activities.py", "_NOT_A_SPLIT"): "BoundedDict(4096)",
     # #1086 — the Tech Lead's rounds with the product role a ledger write lost, by project, until a
     # write takes them; an evicted project's rounds can be asked once more, as after a restart
     ("beeverforge/runtime/temporal/asks.py", "_UNCOUNTED"): "BoundedDict(256)",
