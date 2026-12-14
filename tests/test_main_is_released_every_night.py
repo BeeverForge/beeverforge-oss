@@ -2231,8 +2231,8 @@ def test_the_order_the_go_and_one_release_at_a_time_are_the_workflow_s_own():
     # a release stopped between its version pull request and its tag needs a person; the run a
     # merge makes is in a group of its own, or it would replace a release waiting in this one
     assert workflow["concurrency"] == {
-        "group": "${{ github.event_name == 'pull_request_target' && "
-                 "format('nightly-release-merge-{0}', github.event.pull_request.number) || "
+        "group": "${{ github.event_name == 'push' && "
+                 "format('nightly-release-merge-{0}', github.sha) || "
                  "'nightly-release' }}",
         "cancel-in-progress": False}
     assert workflow["defaults"] == {"run": {"shell": "bash"}}   # pipefail: `cmd | tee` fails too
@@ -2254,20 +2254,24 @@ def test_the_order_the_go_and_one_release_at_a_time_are_the_workflow_s_own():
 
 
 def test_the_run_a_merge_makes_reads_main_and_reaches_nothing_but_the_hotfix_s_start():
-    """Kept as a YAML read: `pull_request_target` runs with this repository's token, so the event,
+    """Kept as a YAML read: the run a merge makes runs with this repository's token, so the event,
     the code it checks out, what reaches its shell and what its token may do are the workflow's to
-    say (#982)."""
+    say (#982). A MERGE INTO `main` IS A PUSH TO `main` (#1207): GitHub blocks
+    `pull_request_target` in a public repository, and every run of it ended in `startup_failure`."""
     workflow = _workflow()
     jobs = workflow["jobs"]
-    assert _on(workflow)["pull_request_target"] == {"types": ["closed"], "branches": ["main"]}
+    assert "pull_request_target" not in _on(workflow)
+    assert _on(workflow)["push"] == {"branches": ["main"]}
     assert jobs["merge"]["if"] == (
         "github.repository == 'BeeverForge/beeverforge-oss' && "
-        "github.event_name == 'pull_request_target' && "
-        "github.event.pull_request.merged == true && vars.HOTFIX_LABEL != ''")
+        "github.event_name == 'push' && vars.HOTFIX_LABEL != ''")
     assert jobs["plan"]["if"] == ("github.repository == 'BeeverForge/beeverforge-oss' && "
-                                  "github.event_name != 'pull_request_target'")
+                                  "github.event_name != 'push'")
     assert _steps(jobs["merge"])[0]["with"] == {"ref": "main", "persist-credentials": False}
-    assert "github.event.pull_request.head" not in _text(jobs["merge"])
+    assert "github.event.pull_request" not in _text(jobs["merge"])
+    # the pull request is the one whose merge made the pushed commit, asked of the API by it
+    assert jobs["merge"]["env"]["COMMIT"] == "${{ github.sha }}" and "PULL" not in jobs["merge"]["env"]
+    assert '--commit "$COMMIT"' in _steps(jobs["merge"])[-1]["run"]
     # no text of the pull request is put into a script, and its token starts a workflow, no more
     assert not [step for step in _steps(jobs["merge"]) if "${{" in step.get("run", "")]
     assert jobs["merge"]["permissions"] == {"contents": "read", "pull-requests": "read",
@@ -2768,16 +2772,17 @@ def test_with_no_label_set_the_hotfix_command_dispatches_nothing_and_asks_nothin
     assert NIGHT.start_hotfix("", 7, repo="o/r", run=gh) == ("", None)
     assert gh.calls == [] and gh.writes == []
     monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
-    monkeypatch.setattr(NIGHT, "start_hotfix", lambda label, pull, *, repo: ("", None))
-    assert NIGHT.main(["hotfix", "--label", "", "--pull", "7"]) == 0
-    assert capsys.readouterr().out == "start=false\n"
+    monkeypatch.setattr(NIGHT, "_command", gh)
+    assert NIGHT.main(["hotfix", "--label", "", "--commit", "0" * 40]) == 0
+    assert capsys.readouterr().out == "start=false\n" and gh.calls == []
 
 
 def test_the_hotfix_command_prints_what_it_started(monkeypatch, capsys):
     monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
-    monkeypatch.setattr(NIGHT, "start_hotfix", lambda label, pull, *, repo: (f"#{pull}", 4))
-    assert NIGHT.main(["hotfix", "--label", "hotfix", "--pull", "7"]) == 0
-    assert capsys.readouterr().out.splitlines() == ["start=true", "why=#7", "issue=4"]
+    monkeypatch.setattr(NIGHT, "start_hotfix_for",
+                        lambda label, sha, *, repo: (f"#{sha[:1]}", 4, 7))
+    assert NIGHT.main(["hotfix", "--label", "hotfix", "--commit", "7" * 40]) == 0
+    assert capsys.readouterr().out.splitlines() == ["start=true", "why=#7", "issue=4", "pull=7"]
 
 
 def test_a_dispatch_that_fails_stops_the_hotfix_command_and_says_why(monkeypatch, tmp_path):
@@ -2790,6 +2795,92 @@ def test_a_dispatch_that_fails_stops_the_hotfix_command_and_says_why(monkeypatch
     with pytest.raises(NIGHT.Stop, match="HTTP 403"):
         NIGHT.start_hotfix("hotfix", 7, repo="o/r",
                            run=Refused({"graphql pull 7": _pull(labels=[("hotfix", "rm")])}))
+
+
+# ── a merge into `main` is a push to `main` (#1207) ─────────────────────────────────────────────
+
+SHA = "0123456789abcdef0123456789abcdef01234567"
+PULLS_OF_SHA = f"repos/o/r/commits/{SHA}/pulls?per_page=100"
+
+
+def _of_commit(number: int = 7, *, merged: bool = True, base: str = "main",
+               made: str = SHA) -> dict:
+    """REST's answer about one pull request a commit belongs to."""
+    return {"number": number, "merged_at": MERGED_AT if merged else None,
+            "base": {"ref": base}, "merge_commit_sha": made}
+
+
+def test_the_pull_request_of_a_pushed_commit_is_the_one_whose_merge_made_it():
+    """A commit belongs to the pull request that brought it and to every one still open that
+    holds it; only the merge into `main` that made this very commit started the push."""
+    gh = Graph({PULLS_OF_SHA: [_of_commit(3, merged=False, made="f" * 40),
+                               _of_commit(5, base="release/0.3", made=SHA),
+                               _of_commit(6, made="e" * 40), _of_commit(7)]})
+    assert NIGHT.merged_pull(SHA, repo="o/r", run=gh) == 7
+    assert gh.calls == [PULLS_OF_SHA]
+
+
+@pytest.mark.parametrize("answer", [[], [_of_commit(merged=False)], [_of_commit(base="next")],
+                                    [_of_commit(made="e" * 40)]],
+                         ids=["a push of no pull request", "not merged", "another base",
+                              "another merge"])
+def test_a_push_that_is_no_merge_into_main_starts_nothing(answer):
+    gh = Gh({PULLS_OF_SHA: answer, "graphql pull 7": _pull(labels=[("hotfix", "rm")])})
+    assert NIGHT.merged_pull(SHA, repo="o/r", run=gh) is None
+    assert NIGHT.start_hotfix_for("hotfix", SHA, repo="o/r", run=gh) == ("", None, None)
+    assert gh.writes == [] and gh.calls == [PULLS_OF_SHA, PULLS_OF_SHA]
+
+
+def test_a_pushed_merge_carrying_the_label_dispatches_one_hotfix_for_that_pull_request():
+    gh = Gh({PULLS_OF_SHA: [_of_commit(7)],
+             "graphql pull 7": _pull(labels=[("bug", "rm"), ("Hotfix", "rm")])})
+    why, issue, pull = NIGHT.start_hotfix_for("hotfix", SHA, repo="o/r", run=gh)
+    assert gh.writes == [_dispatch()] and issue is None and pull == 7
+    assert "#7" in why and "`hotfix`" in why
+
+
+def test_a_pushed_merge_without_the_label_dispatches_nothing():
+    gh = Gh({PULLS_OF_SHA: [_of_commit(7)], "graphql pull 7": _pull(labels=[("bug", "rm")])})
+    assert NIGHT.start_hotfix_for("hotfix", SHA, repo="o/r", run=gh) == ("", None, 7)
+    assert gh.writes == []
+
+
+def test_with_no_label_set_a_push_asks_nothing():
+    gh = Gh({PULLS_OF_SHA: [_of_commit(7)], "graphql pull 7": _pull(labels=[("hotfix", "rm")])})
+    assert NIGHT.start_hotfix_for("", SHA, repo="o/r", run=gh) == ("", None, None)
+    assert NIGHT.start_hotfix_for("  ", SHA, repo="o/r", run=gh) == ("", None, None)
+    assert gh.calls == [] and gh.writes == []
+
+
+def test_a_commit_whose_pull_request_cannot_be_read_stops_by_name():
+    """A read the network dropped after every try is not "no merge", which would end the run
+    green and start nothing; what is not a commit is asked nothing."""
+    with pytest.raises(NIGHT.Stop) as stopped:
+        NIGHT.merged_pull(SHA, repo="o/r", run=Graph({}))
+    said = str(stopped.value)
+    assert SHA[:12] in said and "could not be read" in said and "`kind: patch`" in said
+    with pytest.raises(NIGHT.Stop, match="could not be read"):
+        NIGHT.merged_pull(SHA, repo="o/r", run=Graph({PULLS_OF_SHA: {"message": "odd"}}))
+    for given in ("", "main", "0123", SHA + "0", SHA.upper().replace("A", "G")):
+        gh = Graph({})
+        with pytest.raises(NIGHT.Stop, match="not a commit"):
+            NIGHT.merged_pull(given, repo="o/r", run=gh)
+        assert gh.calls == []
+
+
+def test_the_hotfix_command_takes_the_pushed_commit(monkeypatch, capsys, tmp_path):
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    monkeypatch.setattr(NIGHT, "_command", Gh({PULLS_OF_SHA: [_of_commit(7)],
+                                               "graphql pull 7": _pull(labels=[("hotfix", "rm")])}))
+    assert NIGHT.main(["hotfix", "--label", "hotfix", "--commit", SHA]) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert out[0] == "start=true" and "pull=7" in out and "issue=" in out
+    monkeypatch.setattr(NIGHT, "_command", Gh({PULLS_OF_SHA: []}))
+    assert NIGHT.main(["hotfix", "--label", "hotfix", "--commit", SHA]) == 0
+    assert capsys.readouterr().out == "start=false\n"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "outputs"))
+    monkeypatch.setattr(NIGHT, "_command", Graph({}))
+    assert NIGHT.main(["hotfix", "--label", "hotfix", "--commit", SHA]) == 1
 
 
 def _tracking(**given) -> str:
@@ -2994,12 +3085,12 @@ class EventRuns(Runs):
 
 
 def test_the_runs_of_a_busy_day_are_read_to_the_last_page_and_a_merge_s_run_is_not_asked():
-    """Every pull request closed into `main` makes a run: more than a page of them pushes the
+    """Every merge into `main` makes a run: more than a page of them pushes the
     night's own runs, the oldest, off the first page. Those runs never plan, so their jobs are not
     read."""
     runs = {1: ("2027-01-14T02:17:00Z", "completed", "success", "schedule")}
-    for rid in range(2, 252):
-        runs[rid] = ("2027-01-14T12:00:00Z", None, None, "pull_request_target")
+    for rid in range(2, 252):         # a merge's run is a push (#1207); older ones were blocked
+        runs[rid] = ("2027-01-14T12:00:00Z", None, None, "push" if rid % 2 else "pull_request_target")
     runs[300] = ("2027-01-15T02:17:00Z", "completed", "success", "schedule")
     listed = EventRuns(runs)
     got = NIGHT.went_past(dt.datetime(2027, 1, 14, 2, 0, tzinfo=UTC), 999, repo="o/r", run=listed)
