@@ -353,6 +353,24 @@ def a_hosted_door(bed: Bed, dest: Path) -> Path:
     return bed.copy("hosted-door", dest, _hosted_door)
 
 
+def _files_repository(files: dict[str, str]) -> Build:
+    def build(where: Path, _env: pytest.MonkeyPatch) -> None:
+        subprocess.run(["git", "init", "-q", "-b", "main", str(where)], capture_output=True,
+                       check=True)
+        for name, text in files.items():
+            (where / name).parent.mkdir(parents=True, exist_ok=True)
+            (where / name).write_text(text)
+        _git(where, "add", "-A")
+        _git(where, "-c", "commit.gpgSign=false", "commit", "-q", "-m", "the files")
+    return build
+
+
+def a_repository_with_files(bed: Bed, dest: Path, files: dict[str, str]) -> Path:
+    """A repository on `main` with one commit holding `files` (relative path to text), by the
+    bed's `PINNED` identity and date."""
+    return bed.copy(f"files-repository:{sorted(files.items())!r}", dest, _files_repository(files))
+
+
 def _with_a_submodule(where: Path, _env: pytest.MonkeyPatch) -> None:
     where.mkdir()
     _card_repository(where / "lib", WORK)
