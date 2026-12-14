@@ -472,13 +472,12 @@ def test_a_split_that_stopped_halfway_is_finished_rather_than_reported_done(monk
 
 
 def test_a_split_whose_children_all_exist_still_creates_nothing(monkeypatch):
-    """The other half of the same comparison: a complete set is the decision already taken, and
-    re-running it must not file a second one nor comment on the parent twice."""
+    """A complete set is reused, but the open parent still needs to be closed."""
     fake = _HalfSplit(already=2, of=2)
 
     out = _split(monkeypatch, fake, children=2)
 
-    assert fake.created == [] and fake.closed is None
+    assert fake.created == [] and fake.closed is not None
     assert out == "already split into #101, #102"
 
 

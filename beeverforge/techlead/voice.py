@@ -506,6 +506,9 @@ NARRATION: dict[str, dict[str, str]] = {
     "split.parent.in-backlog": {
         "en": "in Backlog — drag to TO-DO in order when ready",
         "pt-BR": "no Backlog — arrasta pra TO-DO, na ordem, quando for a hora"},
+    "split.parent.existing": {
+        "en": "existing child cards; their board positions were not checked",
+        "pt-BR": "cartões filhos existentes; suas posições no quadro não foram verificadas"},
     "split.parent.in-todo": {
         "en": "in TO-DO — they will run one at a time, in order (single-line)",
         "pt-BR": "em TO-DO — rodam um por vez, em ordem (fila única)"},
