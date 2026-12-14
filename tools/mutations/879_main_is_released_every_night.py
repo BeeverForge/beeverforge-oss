@@ -337,9 +337,10 @@ MUTATIONS = [
      "    if: false\n"),
 
     ("a fork's schedule releases too", WORKFLOW,
+     # Re-pinned (#1207): a merge's run is a push to `main`.
      "    if: github.repository == 'BeeverForge/beeverforge-oss' && "
-     "github.event_name != 'pull_request_target'\n",
-     "    if: github.event_name != 'pull_request_target'\n"),
+     "github.event_name != 'push'\n",
+     "    if: github.event_name != 'push'\n"),
 
     # ── the go ────────────────────────────────────────────────────────────────────────────
     ("THE DEFECT: anybody who can write starts a release, and the App tags it", SCRIPT,
@@ -503,7 +504,8 @@ MUTATIONS = [
 
     # Added (#1128): the merge job only calls the script now.
     ("the merge job no longer calls the command that starts the hotfix", WORKFLOW,
-     '        run: python3 scripts/nightly_release.py hotfix --label "$HOTFIX_LABEL" --pull "$PULL"',
+     # Re-pinned (#1207): the command is given the pushed commit.
+     '        run: python3 scripts/nightly_release.py hotfix --label "$HOTFIX_LABEL" --commit "$COMMIT"',
      '        run: true'),
 
     ("the label is matched with its case", SCRIPT,
@@ -592,9 +594,12 @@ MUTATIONS = [
      '"-f", f"merge={pull}", "-f", f"issue={issue or \'\'}"]',
      '"-f", f"merge={pull}"]'),
 
-    ("the merge job runs for a pull request closed without a merge", WORKFLOW,
-     " && github.event.pull_request.merged == true && vars.HOTFIX_LABEL != ''\n",
-     " && vars.HOTFIX_LABEL != ''\n"),
+    # Re-pinned (#1207): a push carries no pull request; the script finds the merged one.
+    ("the merge job runs for a pull request closed without a merge", SCRIPT,
+     '        made = [int(one["number"]) for one in listed\n'
+     '                if one.get("merged_at") and',
+     '        made = [int(one["number"]) for one in listed\n'
+     '                if True and'),
 
     ("the merge job checks out the pull request's head", WORKFLOW,
      "          ref: main\n          persist-credentials: false\n      - id: hotfix\n",
@@ -611,19 +616,22 @@ MUTATIONS = [
      '    if merge:\n        return "patch", _number(merge, "merge")\n',
      '    if False:\n        return "patch", _number(merge, "merge")\n'),
 
+    # Re-pinned (#1207): the merge's run is a push; a label is an event only by another trigger.
     ("a label put on after the merge starts a hotfix", WORKFLOW,
-     "    types: [closed]\n",
-     "    types: [closed, labeled]\n"),
+     "  push:\n    branches: [main]\n\n",
+     "  push:\n    branches: [main]\n  pull_request_target:\n    types: [labeled]\n\n"),
 
     ("the run a merge makes replaces a release waiting in the group", WORKFLOW,
-     "  group: ${{ github.event_name == 'pull_request_target' && "
-     "format('nightly-release-merge-{0}', github.event.pull_request.number) || "
+     # Re-pinned (#1207): a merge's run is a push, in a group of its own per commit.
+     "  group: ${{ github.event_name == 'push' && "
+     "format('nightly-release-merge-{0}', github.sha) || "
      "'nightly-release' }}\n",
      "  group: nightly-release\n"),
 
     ("the run a merge makes plans a release itself", WORKFLOW,
+     # Re-pinned (#1207): a merge's run is a push to `main`.
      "    if: github.repository == 'BeeverForge/beeverforge-oss' && "
-     "github.event_name != 'pull_request_target'\n",
+     "github.event_name != 'push'\n",
      "    if: github.repository == 'BeeverForge/beeverforge-oss'\n"),
 
     # Re-pinned (#1136): the go is given the night's trigger after the merge.
@@ -695,7 +703,8 @@ MUTATIONS = [
      "        return sorted(found)\n"),
 
     ("the jobs of every run a merge made are read", SCRIPT,
-     '            if other["id"] == this_run or other.get("event") == "pull_request_target":\n',
+     # Re-pinned (#1207): a merge's run is a push, or a blocked `pull_request_target` before it.
+     '            if other["id"] == this_run or other.get("event") in MERGE_EVENTS:\n',
      '            if other["id"] == this_run:\n'),
 
     # Re-pinned (#1136): the line also lets the night's trigger's run through.
