@@ -641,6 +641,12 @@ NARRATION: dict[str, dict[str, str]] = {
               "Once this is fixed on the card, move it to TO-DO again.",
         "pt-BR": "Não iniciado: {why}\n\nNada foi construído, e o próximo cartão da fila segue. "
                  "Depois de corrigir isto no cartão, volte a movê-lo para TO-DO."},
+    "preflight.resize-unjudged": {
+        "en": "Pre-flight: this card was sized again against the project's size rule and the sizer "
+              "gave no verdict on it, so it goes to code as it is.",
+        "pt-BR": "Pré-voo: este cartão foi dimensionado de novo contra a regra de tamanho do "
+                 "projeto e o dimensionador não deu veredito, então segue para o código como "
+                 "está."},
     "preflight.no-questions": {
         "en": "- (no questions emitted)", "pt-BR": "- (nenhuma pergunta foi emitida)"},
     # ── the plan asks before it spends (issue #33, decision 2) ──────────────────────────────

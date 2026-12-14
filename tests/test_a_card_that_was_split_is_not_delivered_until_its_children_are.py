@@ -171,6 +171,41 @@ def test_the_splitter_and_the_sweep_read_ONE_spelling_of_the_mark():
     assert split_parent_of("Plan 92 — Guest hardening") == "" and split_parent_of(None) == ""
 
 
+def test_a_child_split_once_more_links_its_grandchildren_to_the_child_and_delivers_in_order(board):
+    """#1147: the REAL `_do_split` on a real first-generation child. The grandchild's title carries
+    ONE mark, the child's own number, so the sweep follows parent → child → grandchildren."""
+    from beeverforge.contracts.refs import split_parent_of
+
+    tracker = board()
+    parent = tracker.create_ticket(title="Rework the importer", body="## Objective\no")
+    acts._do_split(SplitInput(project="acme", issue=parent.lstrip("#"), reasons="r",
+                              children=CHILDREN))
+    root = parent.lstrip("#")
+    child = next(n for n, t in _cards(tracker).items() if split_parent_of(t.title) == root
+                 and t.title.startswith("Rework the importer (a)"))
+    assert _cards(tracker)[child].title == f"Rework the importer (a) [auto-split of #{root}]"
+
+    acts._do_split(SplitInput(project="acme", issue=child, reasons="over the rule",
+                              children=CHILDREN))
+    cards = _cards(tracker)
+    grand = [n for n, t in cards.items() if split_parent_of(t.title) == child]
+    assert len(grand) == 2
+    for n in grand:
+        assert cards[n].title.count("[auto-split of") == 1, cards[n].title
+    other = next(n for n, t in cards.items() if split_parent_of(t.title) == root and n != child)
+
+    tracker.close_ticket(other, "shipped")
+    tracker.close_ticket(grand[0], "shipped")
+    assert _the_sweep_says(tracker, root) == {}, "one grandchild still open"
+    tracker.close_ticket(grand[1], "shipped")
+    from beeverforge.product.triage import delivered_numbers
+
+    got = delivered_numbers(list(_cards(tracker).values()))
+    assert child in got, "the child counts once its grandchildren are delivered"
+    assert root in got, "the root counts once all its children are"
+    assert list(_the_sweep_says(tracker, root).values()) == ["delivered"]
+
+
 # ── what a person reads on the parent ───────────────────────────────────────────────────────────
 
 def test_the_note_says_SPLIT_INTO_first_and_that_nothing_was_rejected(board):
@@ -324,3 +359,19 @@ def test_the_sentence_is_the_catalogues_not_the_rows(caplog):
 
     assert _azure_said(tracker) == (
         "_" + closed_not_delivered_note(status="**Done**", language="pt-BR") + "_")
+
+
+def test_a_parent_whose_child_was_split_again_waits_for_the_grandchildren():
+    """#1147: a child over the project's size rule is split once more and closed as NOT delivered.
+    The parent counts as delivered only when that child's own children are delivered."""
+    def board(grand_open: bool):
+        return [_card("37", "Plan 92 — Guest hardening"),
+                _card("101", "Plan 92a — Guest hardening [auto-split of #37]", "closed",
+                      "not_planned"),
+                _card("102", "Plan 92b — Guest hardening [auto-split of #37]"),
+                _card("201", "part 1 [auto-split of #101]", "open" if grand_open else "closed",
+                      "" if grand_open else "completed"),
+                _card("202", "part 2 [auto-split of #101]")]
+
+    assert delivered_numbers(board(grand_open=True)) == {"102", "202"}
+    assert delivered_numbers(board(grand_open=False)) == {"37", "101", "102", "201", "202"}

@@ -18,6 +18,7 @@ Swap `sizer` for your own `(number, title, body) -> verdict-dict` to model any s
 
 from __future__ import annotations
 
+import asyncio
 import subprocess
 from contextlib import ExitStack
 from dataclasses import dataclass, field
@@ -51,7 +52,7 @@ class InMemoryTracker:
         self._n += 1
         num = str(self._n)
         self._tickets[num] = {"title": title, "body": body, "open": True, "column": column,
-                              "labels": []}
+                              "labels": [], "delivered": False}
         return f"#{num}"
 
     def all_open(self) -> list[str]:
@@ -59,11 +60,25 @@ class InMemoryTracker:
 
     # -- TrackerAdapter port ------------------------------------------------------------
     def get_ticket(self, ref: str) -> Ticket:
+        # WHAT THE CARD WAITS FOR IS READ FROM ITS FRONT MATTER, as a real tracker reads it: a split
+        # writes its children's decided waits there (#1025), and a card read without them is asked
+        # about its siblings again — a re-sized child (#1147) would be held on a question the split
+        # already answered.
+        from beeverforge.adapters.tracker.parse import _depends_on, _waits_decided, front_matter_of
+
+        #
+        # …AND HOW A CLOSED CARD WAS CLOSED, as a real row says it (`state`, `state_reason`): a
+        # split closes its card as not delivered, and the pickup's waits read that word.
         t = self._tickets[self._bare(ref)]
+        fm = front_matter_of(t["body"] or "")
+        closed_as = ("" if t["open"] else "completed" if t.get("delivered") else "not_planned")
         return Ticket(id=f"#{self._bare(ref)}", title=t["title"], repo="testbed/app",
                       objective=t["body"] or "x",
                       acceptance_criteria=[AcceptanceCriterion(text="c")],
-                      labels=list(t.get("labels") or []))
+                      labels=list(t.get("labels") or []), raw=t["body"],
+                      depends_on=_depends_on(fm, f"#{self._bare(ref)}"),
+                      waits_decided=_waits_decided(fm),
+                      state="open" if t["open"] else "closed", state_reason=closed_as)
 
     def set_state(self, ref: str, state: JobState, reason: str | None = None, *,
                   needs_person: bool | None = None) -> bool:
@@ -92,8 +107,14 @@ class InMemoryTracker:
 
     def close_ticket(self, ref: str, reason: str, *, delivered: bool = True) -> None:
         t = self._tickets[self._bare(ref)]
-        t["open"], t["column"] = False, "Done"
+        t["open"], t["column"], t["delivered"] = False, "Done", delivered
         self.comments.append((ref, reason))
+
+    def coded(self, ref: str) -> None:
+        """The stubbed coding pipeline's end: the card's change merged, its issue closed as
+        delivered — so what waits on it starts at the next scan, as it does on a real board."""
+        t = self._tickets[self._bare(ref)]
+        t["open"], t["column"], t["delivered"] = False, "Done", True
 
     def link_child(self, parent_ref: str, child_ref: str) -> None:
         self._links.setdefault(self._bare(parent_ref), [])
@@ -104,11 +125,20 @@ class InMemoryTracker:
         return list(self._links.get(self._bare(parent_ref), []))
 
     def grandchildren(self) -> list[str]:
-        """The INVARIANT check: a parent may have children, never grandchildren (depth-1).
-        Returns any ref that is BOTH someone's child AND has children of its own — i.e., a
-        split that recursed one level too far. Must always be empty."""
+        """A parent may have children, and grandchildren only where the project's size rule split
+        a child once more (`too_deep` is the invariant then). Returns any ref that is BOTH
+        someone's child AND has children of its own; empty for a project with no rule."""
         is_a_child = {self._bare(c) for kids in self._links.values() for c in kids}
         return [f"#{p}" for p, kids in self._links.items() if p in is_a_child and kids]
+
+    def too_deep(self) -> list[str]:
+        """The INVARIANT of a project with a size rule: a re-split child has children, its own
+        children have none. Returns any card at depth three or more — a split that recursed past
+        the one allowed re-size. Must always be empty."""
+        is_a_child = {self._bare(c) for kids in self._links.values() for c in kids}
+        grand = {self._bare(c) for p, kids in self._links.items() if p in is_a_child
+                 for c in kids}
+        return [f"#{p}" for p, kids in self._links.items() if p in grand and kids]
 
     # -- board scan (what the poller's scan_todo reads) ---------------------------------
     def items_in_status(self, status: str) -> list[str]:
@@ -200,6 +230,8 @@ class FlowRun:
     origin: Path | None = None
     #: the children the split created that were in the queue (TO-DO) the moment it returned
     queued_children: list[str] = field(default_factory=list)
+    #: the cards whose split was run a second time (`repeat_splits`), as a retried activity would
+    repeated: list[str] = field(default_factory=list)
 
     def print_trace(self) -> None:
         print(f"\n=== local flow ({len(self.trace)} ticks) ===")
@@ -209,7 +241,11 @@ class FlowRun:
         print(f"--- open tickets: {len(open_tickets)} {['#'+n for n in open_tickets]}")
         print(f"--- sizer was called {len(self.sizer_calls)} time(s)")
         gk = self.tracker.grandchildren()
-        print(f"--- grandchildren (must be none): {gk or 'none ✓ — depth-1 enforced'}")
+        print(f"--- grandchildren (none unless the project's size rule split a child once more): "
+              f"{gk or 'none'}")
+        deep = self.tracker.too_deep()
+        print("--- below the grandchildren (must be none): "
+              f"{deep or 'none ✓ — one re-size at most'}")
         if self.cascaded:
             print("  ⚠️  CASCADE DETECTED — ticket count exploded (a child was re-split)")
         else:
@@ -242,13 +278,27 @@ def _tiny_repo(manifest_extra: str = "", files: dict[str, str] | None = None) ->
     return d
 
 
+class _NoJobsRunning:
+    """The engine the pickup asks for running jobs: in this harness one card runs at a time, and
+    it is done before the next scan, so none is running when the queue is read."""
+
+    async def list_workflows(self, query: str):
+        for _ in ():
+            yield _
+
+
 def run_flow(*, seed_title: str, sizer, seed_body: str = "A big bundle of work.",
              max_ticks: int = _CASCADE_LIMIT, manifest_extra: str = "",
-             files: dict[str, str] | None = None) -> FlowRun:
+             files: dict[str, str] | None = None, repeat_splits: bool = False) -> FlowRun:
     """Drive the REAL pre-flight + split loop offline. Seeds one ticket in TO-DO, then, tick by
     tick (single-line: one ticket at a time in board order), runs `_do_preflight`; on `split`
-    runs `_do_split`; on `fit`/degraded marks it coded (stub); on `unclear` parks it. Stops when
-    TO-DO drains or a cascade is detected. Returns the full trace."""
+    runs `_do_split`; on `fit`/degraded closes it as delivered (stub: coded); on `unclear` parks
+    it. Stops when TO-DO drains, when every card left in it waits on another, or when a cascade is
+    detected. Returns the full trace.
+
+    THE QUEUE IS READ AS THE POLLER READS IT: what each card waits for (`depends_on`, the split's
+    own order) holds it, through the REAL `_not_while_a_prerequisite_is_open` — so a card started
+    ahead of the work it waits for shows up here as the wrong order in the trace."""
     from beeverforge.contracts.project import Project, ProviderRef
     from beeverforge.runtime.temporal import activities as acts
     from beeverforge.runtime.temporal.io import PreflightInput, SplitInput
@@ -269,6 +319,8 @@ def run_flow(*, seed_title: str, sizer, seed_body: str = "A big bundle of work."
         st.enter_context(mock.patch.object(acts, "_tracker_for", lambda p: tracker))
         st.enter_context(mock.patch.object(acts.ProjectRegistry, "get",
                                            lambda self, name: project))
+        st.enter_context(mock.patch.object(acts.ProjectRegistry, "list",
+                                           lambda self: [project]))
         # THE SEAM THE ACTIVITIES USE. This patched `entrypoint.clone_url`, and when the clone
         # URL became a forge question the patch went inert: the local flow started asking the real
         # registry for a real URL and every split silently produced zero children. A monkeypatch
@@ -289,23 +341,38 @@ def run_flow(*, seed_title: str, sizer, seed_body: str = "A big bundle of work."
             todo = tracker.items_in_status("TO-DO")
             if not todo:
                 break
-            issue = todo[0]  # single-line strict: first in board order
+            read: dict[str, object] = {ref: tracker.get_ticket(ref) for ref in todo}
+            startable = asyncio.run(acts._not_while_a_prerequisite_is_open(
+                "testbed", todo, todo, read, tracker=tracker, engine=_NoJobsRunning()))
+            if not startable:
+                run.trace.append((tick, ",".join(todo), "held", "every card left waits"))
+                break
+            issue = startable[0]  # single-line strict: the first startable card in board order
             v = acts._do_preflight(PreflightInput(project="testbed", issue=issue))
             if v.degraded:
-                tracker.set_state(issue, JobState.DONE)  # degraded → run as-is (stub: coded)
+                tracker.coded(issue)  # degraded → run as-is (stub: coded)
                 run.trace.append((tick, issue, "degraded", v.degraded))
             elif v.verdict == "split" and v.children:
                 acts._do_split(SplitInput(project="testbed", issue=issue,
                                           children=v.children, reasons=v.reasons))
+                if repeat_splits:  # the activity retried after it finished: nothing new is made
+                    acts._do_split(SplitInput(project="testbed", issue=issue,
+                                              children=v.children, reasons=v.reasons))
+                    run.repeated.append(issue)
                 kids = tracker.children_of(f"#{issue}")
                 run.queued_children += [k for k in kids
                                         if tracker._tickets[tracker._bare(k)]["column"] == "TO-DO"]
                 run.trace.append((tick, issue, "split", f"→ {', '.join(kids)}"))
+            elif v.verdict == "not_ready":
+                # HELD WITH ITS REASON, OUT OF THE QUEUE BY PRE-FLIGHT ITSELF (`_return_unready`),
+                # never moved here: a held card that stayed in TO-DO is picked again next tick,
+                # which this harness then shows as the same card held twice
+                run.trace.append((tick, issue, "not_ready", v.reasons))
             elif v.verdict == "unclear":
                 tracker.set_state(issue, JobState.NEEDS_REFINEMENT)
                 run.trace.append((tick, issue, "unclear", "parked"))
             else:  # fit
-                tracker.set_state(issue, JobState.DONE)  # stub the coding pipeline
+                tracker.coded(issue)  # stub the coding pipeline
                 run.trace.append((tick, issue, "fit", "coded (stub)"))
 
             if len(tracker._tickets) > _CASCADE_LIMIT:

@@ -147,7 +147,11 @@ def delivered_numbers(tickets: list[Ticket]) -> set[str]:
     (`BEEVERFORGE_SPLIT_RESUMED`), and its first children shipping says nothing about the ones
     that were never created. ALL, not some — `followup.delivered` says why.
 
-    ONE LEVEL, because pre-flight never splits a card it split off (`SPLIT_CHILD_MARK`)."""
+    A CHILD SPLIT ONCE MORE (#1147) FOLLOWS THE SAME RULE: a child over the project's size rule is
+    closed as not delivered like any split card, so it counts when it is closed and its own
+    children are delivered, and its parent counts when every child does. Pre-flight splits a child
+    once at most, so the chain is short; the walk is bounded by the cards read anyway, and a loop
+    in the titles (a card split from itself) counts as not delivered."""
     from beeverforge.contracts.refs import split_parent_of
 
     split: dict[str, list[Ticket]] = {}
@@ -155,11 +159,25 @@ def delivered_numbers(tickets: list[Ticket]) -> set[str]:
         parent = split_parent_of(t.title)
         if parent:
             split.setdefault(parent, []).append(t)
-    got = {t.number for t in tickets if t.delivered and t.number not in split}
     by_number = {t.number: t for t in tickets}
-    for parent, parts in split.items():
+    verdicts: dict[str, bool] = {}
+
+    def done(card: Ticket, walking: frozenset[str]) -> bool:
+        if card.number in verdicts:
+            return verdicts[card.number]
+        parts = split.get(card.number)
+        if not parts:
+            return card.delivered
+        if card.number in walking or card.state == "open":
+            return False
+        ok = all(done(p, walking | {card.number}) for p in parts)
+        verdicts[card.number] = ok
+        return ok
+
+    got = {t.number for t in tickets if t.number not in split and t.delivered}
+    for parent in split:
         card = by_number.get(parent)
-        if card is not None and card.state != "open" and all(p.delivered for p in parts):
+        if card is not None and done(card, frozenset()):
             got.add(parent)
     return got
 

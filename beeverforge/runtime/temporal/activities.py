@@ -1335,21 +1335,30 @@ def _do_preflight(inp: PreflightInput) -> PreflightVerdict:
         ticket = tracker.get_ticket(inp.issue)
     except Exception as exc:  # noqa: BLE001
         return degrade(f"ticket: {str(exc)[:120]}")
-    # A ticket that is ITSELF a split child is already a scoped, sized work unit — NEVER
-    # re-size it. Re-sizing recurses: the sizer splits the child again (and again), a runaway
-    # cascade that spawns ever-smaller Plan 92x… tickets. The auto-split title marker is how we
-    # recognise our own children; they go straight to fit → the pipeline codes them. (A child
-    # that truly is too big is a human call — re-drop it, don't let the gate loop.)
+    # A ticket that is ITSELF a split child is already a scoped, sized work unit, and goes straight
+    # to fit — with ONE exception (#1147): a child of THIS release, of a project that declares a
+    # size rule, is sized again against it, because the sizer that wrote it may have left it over.
+    # THE CASCADE GUARD STAYS: only a first-generation child is sized again (`_split_generation`),
+    # its own children are born second-generation and are never sized, and a child born before this
+    # release carries no generation and is treated as spent — so a resume re-splits nothing, and a
+    # project with no rule is exactly as before.
+    resize = False
     if _SPLIT_CHILD_MARK in (ticket.title or ""):
-        if to_judge(ticket):
-            # A CHILD WRITTEN BEFORE A SPLIT DECIDED ITS WAITS (#1025) is not sized, so nothing
-            # carries the question: a person is asked
-            return _the_judge_could_not_run(project, tracker, judging["ticket"], judging["asked"],
-                                            "a split child is not sized", lang=_lang, never=True)
+        generation = _split_generation(ticket.title or "", getattr(ticket, "raw", "") or "")
+        resize = generation == 1 and bool(getattr(manifest.docs, "size_rule", None))
+        if not resize:
+            if to_judge(ticket):
+                # A CHILD WRITTEN BEFORE A SPLIT DECIDED ITS WAITS (#1025) is not sized, so nothing
+                # carries the question: a person is asked
+                return _the_judge_could_not_run(project, tracker, judging["ticket"],
+                                                judging["asked"], "a split child is not sized",
+                                                lang=_lang, never=True)
+            _pf_emit(events, inp.project, inp.issue, "note",
+                     "fit — split child (already scoped by an earlier split), going to code",
+                     verdict="fit")
+            return PreflightVerdict(verdict="fit")
         _pf_emit(events, inp.project, inp.issue, "note",
-                 "fit — split child (already scoped by an earlier split), going to code",
-                 verdict="fit")
-        return PreflightVerdict(verdict="fit")
+                 "split child of a project with a size rule — sized again, once")
     # e2e tickets aren't implemented at all (ADR-0008) — sizing is meaningless for them
     if manifest.e2e_workflow and manifest.e2e_label.lower() in ticket.labels:
         return degrade("e2e ticket")
@@ -1464,6 +1473,28 @@ def _do_preflight(inp: PreflightInput) -> PreflightVerdict:
         if held:
             _pf_emit(events, inp.project, inp.issue, "note", f"waits — {held}", verdict="waits")
             return PreflightVerdict(verdict="waits", reasons=held, waits=list(verdict.waits))
+
+    if resize:
+        if verdict.verdict == "unclear":
+            # a child is already scoped: a question about it is not a reason to stop it
+            note = tl_voice.say(tl_voice.NARRATION, "preflight.resize-unjudged", _lang)
+            _pf_emit(events, inp.project, inp.issue, "note", "re-size gave no verdict — to code",
+                     verdict="fit")
+            try:
+                _queued(project, tracker).comment(ticket.id, note)
+            except Exception as exc:
+                # the note is best-effort, the child still runs
+                activity.logger.warning("could not note the re-size of #%s: %s", inp.issue,
+                                        str(exc)[:120])
+            return PreflightVerdict(verdict="fit", reasons=note)
+        if verdict.verdict == "split" and not (
+                1 <= len(verdict.children) <= _MAX_RESIZE_CHILDREN):
+            # HELD, NOT LOOPED: a re-size that wants a crowd of children is a person's call
+            why = (f"a second split would make {len(verdict.children)} cards, and the most it "
+                   f"makes is {_MAX_RESIZE_CHILDREN}")
+            _pf_emit(events, inp.project, inp.issue, "note", f"held — {why}", verdict="not_ready")
+            _return_unready(project, tracker, ticket, why, _lang)
+            return PreflightVerdict(verdict="not_ready", reasons=why)
 
     # Stream the verdict so the operator SEES the decision land, live, on the card.
     if verdict.verdict == "split":
@@ -1740,6 +1771,43 @@ def _clipped(text: str, limit: int) -> str:
     return f"{cut}…"
 
 
+#: The most cards a SECOND split may make. A re-size past it is held for a person, never looped.
+_MAX_RESIZE_CHILDREN = 3
+
+#: The split's marker line, the LAST line of a child's body (`_child_sections`), whole, as
+#: `_unmarked` leaves it.
+_GENERATION = _re_module.compile(r"Split generation: (\d+)")
+
+
+def _unmarked(line: str) -> str:
+    """`line` without the emphasis a tracker's editor may have put around it or escaped: the
+    factory writes `_Split generation: 1_`; a body saved in Jira's editor reads back with the
+    emphasis as a mark (`Split generation: 1`), one saved as html on Azure Boards likewise, and a
+    markdown editor may escape it (`\\_Split generation: 1\\_`) or use `*`."""
+    text = line.strip().replace("\\_", "_").replace("\\*", "*")
+    return text.strip("_*").strip()
+
+
+def _split_generation(title: str, raw: str) -> int:
+    """How many splits deep a card is: 0 for a card nobody split, 1 for a child of this release,
+    2 for a grandchild — and 2 (spent) for a child born BEFORE generations were written, which is
+    how a resume over existing data never splits one of them again.
+
+    READ FROM ITS OWN PLACE ONLY: the last line of the body, which the split writes after
+    everything else, matched whole once the emphasis around it is taken off (`_unmarked`): Jira
+    and Azure Boards read back what the factory wrote as written, and a body saved in their own
+    editor comes back with the emphasis as markup. A search of the body read the sizer's words —
+    a Focus of "Handle Split generation: 1 parsing" sits above the marker, and made a grandchild
+    generation 1, sized again past the one re-size allowed — and a parent's marker carried in its
+    sections is above it too. A body whose last line is not the marker (a person wrote below it)
+    reads as a child born before generations: spent, never re-sized."""
+    lines = (raw or "").rstrip().splitlines()
+    found = _GENERATION.fullmatch(_unmarked(lines[-1])) if lines else None
+    if found:
+        return int(found.group(1))
+    return 2 if _SPLIT_CHILD_MARK in (title or "") else 0
+
+
 def _child_title(parent_title: str, i: int, parent_ref: str) -> str:
     """The child's issue title — DETERMINISTIC, derived ONLY from the parent, NEVER from the
     LLM's per-child text. That is what makes the split idempotent: a re-run of the sizer
@@ -1771,7 +1839,8 @@ def _child_title(parent_title: str, i: int, parent_ref: str) -> str:
 def _child_body(child: dict, parent_ref: str, order: int, total: int, *,
                 carried: tuple[str, list[tuple[str, str]]] = ("", []),
                 limit: int = CARD_BODY_LIMIT, parent_url: str = "", title: str = "",
-                front: dict | None = None, after: list[str] | None = None) -> str:
+                front: dict | None = None, after: list[str] | None = None,
+                generation: int = 1) -> str:
     # The LLM's specific framing moves to the body (the title is deterministic) so the card
     # still shows WHAT this child covers — as a Focus line, plus the full objective/criteria.
     #
@@ -1826,7 +1895,7 @@ def _child_body(child: dict, parent_ref: str, order: int, total: int, *,
         fence = "---\n" + yaml_io.dump(front, default_flow_style=False, sort_keys=False) + "---\n"
         limit = max(limit - len(fence), 0)
     return fence + _child_sections(child, parent_ref, order, total, carried=carried, limit=limit,
-                                   parent_url=parent_url, title=title)
+                                   parent_url=parent_url, title=title, generation=generation)
 
 
 def _decided_now() -> str:
@@ -1838,7 +1907,7 @@ def _decided_now() -> str:
 
 def _child_sections(child: dict, parent_ref: str, order: int, total: int, *,
                     carried: tuple[str, list[tuple[str, str]]], limit: int, parent_url: str,
-                    title: str) -> str:
+                    title: str, generation: int = 1) -> str:
     from beeverforge.adapters.tracker.parse import FROM_THE_PARENT
 
     focus = str(child.get("title", "")).strip()
@@ -1849,7 +1918,10 @@ def _child_sections(child: dict, parent_ref: str, order: int, total: int, *,
                 f"{parent_ref} (this is part {order}/{total}; run in order).")
     own = (f"{head}## Objective\n{child.get('objective', '')}\n\n"
            f"## Acceptance criteria\n{crits}{ordering}")
-    tail = f"\n\n_Auto-split from {parent_ref} by the pre-flight sizer (ADR-0013)._"
+    # THE GENERATION IS THE BODY'S LAST LINE, written by nothing but this (`_split_generation`):
+    # the sizer's text and the parent's carried sections are all above it
+    tail = (f"\n\n_Auto-split from {parent_ref} by the pre-flight sizer (ADR-0013)._"
+            f"\n\n_Split generation: {generation}_")
     preamble, sections = carried
     block = "\n\n".join([*([preamble] if preamble.strip() else []),
                           *(f"### {heading}\n{text}" for heading, text in sections if text)])
@@ -2078,6 +2150,8 @@ def _do_split(inp: SplitInput) -> str:
         activity.logger.warning("could not read the link of %s (%s) — a cut line in its children "
                                 "names the card without one", parent_ref, str(exc)[:120])
         parent_url = ""
+    # ONE DEEPER THAN THE CARD BEING SPLIT; a card nobody split gives children of generation 1
+    generation = _split_generation(parent.title, getattr(parent, "raw", "") or "") + 1
     board = _board_beside(project, tracker)
     # A CHILD IS NEVER BORN IN A QUEUE NOBODY SENT IT TO (#543). A deployment that keeps a split's
     # children in the backlog (`split_to_todo: false`) has said a person sequences them — and on a
@@ -2119,6 +2193,7 @@ def _do_split(inp: SplitInput) -> str:
         ref = tracker.find_ticket(title=title) or tracker.create_ticket(
             title=title, body=_child_body(child, parent_ref, i + 1, n, carried=carried,
                                           limit=limit, parent_url=parent_url, title=title,
+                                          generation=generation,
                                           front=front, after=list(refs)))
         refs.append(ref)
         _link_safe(tracker, parent_ref, ref)  # native parent→child (traceability + decision idem)
@@ -4984,6 +5059,111 @@ def _not_found(exc: Exception) -> bool:
     return any(w in said for w in ("not found", "could not resolve", "404", "no such"))
 
 
+#: How far down a wait follows a split card: its children, their children, and one more level
+#: than pre-flight makes (#1147), so a split a person made by hand is followed and a loop ends.
+_SPLIT_WAIT_DEPTH = 4
+
+#: The cards closed as not delivered whose children were all read and none was split from them,
+#: per `(project, card)`, in this process: such a card is not a split, and its children's titles
+#: do not change once it is closed, so a later poll does not read them again. Only a POSITIVE
+#: answer is kept — a card whose links could not be read, or a child that could not be, is asked
+#: again next poll.
+_NOT_A_SPLIT: BoundedDict[tuple[str, str], bool] = BoundedDict(4096)
+
+
+def _the_work_of_a_split_card(tracker, ref: str, card, *, beside: dict | None = None,
+                              project: str = "", depth: int = 0,
+                              walking: frozenset[str] = frozenset()) -> str | None:
+    """What a wait on `card` — closed as not delivered — waits on, when PRE-FLIGHT SPLIT `card`
+    (#1147): `None` when it did not (the wait is dead, as before), else the state of the work its
+    parts carry, RECURSIVELY — the board's own rule for a split card (`triage.delivered_numbers`):
+
+    - `"open"`: a part down the split is still open (a re-split child's grandchildren not yet
+      delivered), so what waits on `card` is held;
+    - `"unread"`: a child could not be read this scan, which holds too and is no verdict;
+    - `"dead"`: every part down the split is closed, and one of them was closed without delivery
+      and was not split itself (or is gone) — the wait can never end, and is said, as any dead
+      wait is;
+    - `"delivered"`: every part down the split was delivered — the wait is over.
+
+    A SPLIT CLOSES ITS CARD AS NOT DELIVERED, and a wait on that card read the close alone: a later
+    sibling that waits on a child which was split once more started beside the grandchildren that
+    carry its work, and was told it waited on a card closed without delivery. The split's own
+    order holds inside each generation; this is what holds it across one.
+
+    A PART IS A CHILD WHOSE TITLE SAYS IT WAS SPLIT FROM `card` (`split_parent_of`), at every
+    level, and nothing else. A native link alone is not a split: an epic a person closed as not
+    planned keeps its ordinary sub-issues, and a wait on it is dead whatever they become — read as
+    a split, its waiter was held while they were open and started once they shipped.
+
+    WHERE THE CHILDREN ARE FOUND: the tracker's native links, as the splitter's own idempotency
+    reads them, and the cards `beside` (the column the scan already read) titled as split from
+    `card`, since a link is best-effort and a title is written on every tracker.
+
+    WHAT IT READS: one `get_ticket` per child the column did not already read, stopping at the
+    first part still open — and only for a wait on a card closed without delivery. A card whose
+    children are all read and none is its part is kept as not a split for `project`
+    (`_NOT_A_SPLIT`), and is not read again by a later poll in this process."""
+    from beeverforge.contracts.refs import canonical_ref, split_parent_of
+    from beeverforge.lifecycle.ports import withdrawn
+
+    me = canonical_ref(ref)
+    remembered = (project, me) if project else None
+    if remembered and remembered in _NOT_A_SPLIT:
+        return None
+    column = {canonical_ref(r): c for r, c in (beside or {}).items()}
+    children = list(_children_safe(tracker, ref))
+    known = {canonical_ref(c) for c in children}
+    for other, read_card in column.items():
+        if split_parent_of(getattr(read_card, "title", "")) == me and other not in known:
+            children.append(other)
+            known.add(other)
+    if not children:
+        return None
+
+    parts = 0
+    unread = gone = False
+    worst = "delivered"
+    for child in children:
+        part = column.get(canonical_ref(child))
+        if part is None:
+            try:
+                part = tracker.get_ticket(child)
+            except Exception as exc:  # noqa: BLE001 — a card that cannot be read holds, and is said
+                if _not_found(exc):
+                    gone = True
+                    continue
+                activity.logger.info("the child %s of %s could not be read (%s): what waits on "
+                                     "it is held this poll", child, ref, exc)
+                unread = True
+                continue
+        if split_parent_of(getattr(part, "title", "")) != me:
+            continue        # a native child that is not this card's part: an ordinary sub-issue
+        parts += 1
+        if str(getattr(part, "state", None) or "open").lower() != "closed":
+            return "open"   # held: nothing below changes that
+        if not withdrawn(part):
+            continue        # delivered
+        deeper = None
+        if depth + 1 < _SPLIT_WAIT_DEPTH and canonical_ref(child) not in walking:
+            deeper = _the_work_of_a_split_card(tracker, str(child), part, beside=beside,
+                                               project=project, depth=depth + 1,
+                                               walking=walking | {me})
+        if deeper == "open":
+            return "open"
+        if deeper == "unread":
+            unread = True
+        elif deeper != "delivered" and worst == "delivered":
+            worst = "dead"  # closed without delivery and not split, or split with a dead part
+    if unread:
+        return "unread"     # a child not read may be a part still open: no verdict this poll
+    if not parts:
+        if remembered and not gone:
+            _NOT_A_SPLIT[remembered] = True
+        return None
+    return "dead" if gone else worst
+
+
 def _say_on_the_card(project, tracker, ref: str, sentence: str) -> None:
     """Say `sentence` on the card `ref` once — in this process, and in its thread across restarts.
 
@@ -5079,6 +5259,7 @@ async def _not_while_a_prerequisite_is_open(project_name: str, open_refs: list[s
     `engine` is the client that lists the running jobs when the caller is not an activity (the
     panel's "Scan TO-DO now" button, which holds its own); an activity leaves it out and the
     worker's client is used."""
+    from beeverforge.contracts.refs import split_parent_of
     from beeverforge.lifecycle.ports import withdrawn
     from beeverforge.runtime.card_repo import _is_default_repo, _ref_repo
     from beeverforge.runtime.waits import said_dead, said_waits
@@ -5167,6 +5348,22 @@ async def _not_while_a_prerequisite_is_open(project_name: str, open_refs: list[s
                     return None
             closed = str(getattr(card, "state", None) or "open").lower() == "closed"
             dead[dep] = True if closed and withdrawn(card) else None
+            if dead[dep] and tracker is not None and split_parent_of(getattr(card, "title", "")):
+                # A CHILD SPLIT ONCE MORE (#1147) is not a wait that can never end: its work is its
+                # own children's, and the wait is on them. ONLY A SPLIT CHILD: a child is split once
+                # more only under a project's size rule (`_do_preflight`), so a card split once —
+                # every split of a project with no rule — is a dead wait exactly as before, and its
+                # parts are not read
+                split = await asyncio.to_thread(_the_work_of_a_split_card, tracker, spelled, card,
+                                                beside=read, project=project_name)
+                if split is not None:
+                    dead[dep] = True if split == "dead" else None
+                    if split == "open":
+                        still_open.add(dep)
+                    elif split == "unread":
+                        unread.add(dep)
+                    if split != "dead":
+                        return dead[dep]
             if card is not None and not closed and not from_the_column:
                 # (a card the column read holds by `in_column`, never through here)
                 # OPEN BUT IN NO COLUMN THIS SCAN READS AND NOT RUNNING (a card still in Backlog:

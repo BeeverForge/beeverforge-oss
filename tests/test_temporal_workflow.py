@@ -41,6 +41,7 @@ from beeverforge.runtime.temporal.io import (
     StartJobsInput,
 )
 from beeverforge.runtime.temporal.workflow import JobWorkflow
+from tests import the_git_bed
 from tests.a_job_workflow_on_a_test_queue import (
     _POLL_SLEEP,
     _POLL_TRIES,
@@ -57,6 +58,8 @@ from tests.a_job_workflow_on_a_test_queue import (
     mock_stop_job,
 )
 from tests.the_tree_read_once import parsed
+
+git_bed = the_git_bed.git_bed
 
 #: THIS FILE STARTS ITS OWN ENGINE, and says so rather than being guessed at.
 #: `WorkflowEnvironment.start_time_skipping` boots an ephemeral Temporal on a port it picked and
@@ -735,6 +738,44 @@ async def test_a_card_that_is_not_ready_is_skipped_with_its_reason_and_the_next_
     assert "#29" in skipped.note and skipped.note.startswith("not ready to start")
     assert ran == ["11"], "the card that was not ready never reached the builder"
     assert merged.state == JobState.MERGED
+
+
+async def test_a_resize_held_by_production_is_skipped_at_the_not_ready_door(
+        env: WorkflowEnvironment, git_bed, tmp_path, monkeypatch):
+    # #1147: the verdict is the one the REAL pre-flight returns for a first-generation child whose
+    # re-size proposes more children than the bound — not a hand-written `not_ready`. The workflow
+    # ends it SKIPPED with the reason, frees the floor, and no job runs for the card.
+    from tests.test_size_rule import _WITH_RULE, RULE, _preflight
+
+    crowd = ('{"verdict": "split", "reasons": "over", "children": [' + ",".join(
+        f'{{"title": "p{i}", "objective": "o", "criteria": ["c"]}}' for i in range(9)) + "]}")
+    held, _sizer, _tracker = _preflight(
+        git_bed, tmp_path, monkeypatch, _WITH_RULE, {"rule.md": RULE}, crowd,
+        title="Part a [auto-split of #1]", raw="_Split generation: 1_")
+    assert held.verdict == "not_ready" and "a second split would make" in held.reasons
+    ran: list[str] = []
+
+    @activity.defn(name="preflight_check")
+    async def production_verdict(inp: PreflightInput) -> PreflightVerdict:
+        return held
+
+    @activity.defn(name="run_job")
+    async def record_run(inp: RunJobInput) -> RunResult:
+        ran.append(inp.issue)
+        return RunResult(ticket_id=inp.issue, state=JobState.PR_OPEN)
+
+    worker = Worker(
+        env.client, task_queue=TQ, workflows=[JobWorkflow],
+        activities=[production_verdict, record_run, SEAL_CHECK, mock_status_merged,
+                    mock_stop_job, mock_refresh_knowledge, mock_promote_staging,
+                    mock_release_prod, mock_fetch_ticket_title, mock_ci_success],
+    )
+    async with worker:
+        handle = await _start(env.client, JobParams(project="p", issue="10", promote=False))
+        result = await handle.result()
+    assert result.state == JobState.SKIPPED
+    assert result.note.startswith("not ready to start") and "a second split would make" in result.note
+    assert ran == []
 
 
 @pytest.mark.parametrize("said, note", [
