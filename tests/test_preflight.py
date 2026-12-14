@@ -272,11 +272,13 @@ class _FakeTracker:
         self.closed = None
         self.linked = []        # (parent_ref, child_ref) native links
         self._children = []     # native children of the parent (decision idempotency)
+        self.state = "open"
+        self.delivered = None
 
     def get_ticket(self, ref):
         from beeverforge.contracts import Ticket
         return Ticket(id=ref, title="Plan 92 — hardening + rate limits",
-                      objective="x", repo="o/app")
+                      objective="x", repo="o/app", state=self.state)
 
     def find_ticket(self, *, title):
         return None  # nothing pre-exists → always create
@@ -290,6 +292,8 @@ class _FakeTracker:
 
     def close_ticket(self, ref, reason, *, delivered=True):
         self.closed = (ref, reason)
+        self.delivered = delivered
+        self.state = "closed"
 
     def link_child(self, parent_ref, child_ref):
         self.linked.append((parent_ref, child_ref))
@@ -338,16 +342,43 @@ def test_split_sends_children_to_todo_in_order(monkeypatch):
     assert "split into #101, #102" == out
 
 
-def test_split_short_circuits_when_parent_already_has_native_children(monkeypatch):
-    # DECISION idempotency: children_of() already reports linked children → the split was
-    # taken before, so reuse them and create/close NOTHING (no duplicate set, no 2nd comment).
+def test_split_closes_open_parent_with_existing_native_children(monkeypatch):
     fake = _patch_split(monkeypatch, to_todo=True)
     fake._children = ["#101", "#102"]
     out = _do_split(SplitInput(project="p", issue="37", reasons="r", children=[
         {"title": "x", "objective": "o", "criteria": ["c"]},
         {"title": "y", "objective": "o2", "criteria": ["c2"]}]))
-    assert fake.created == [] and fake.closed is None  # nothing created, parent not re-closed
+    assert fake.created == [] and fake.linked == []
+    assert fake.closed[0] == "37" and "#101" in fake.closed[1]
+    assert fake.delivered is False
     assert out == "already split into #101, #102"
+
+
+def test_split_does_not_close_an_already_closed_parent_again(monkeypatch):
+    fake = _patch_split(monkeypatch)
+    fake._children = ["#101", "#102"]
+    fake.state = "closed"
+    out = _do_split(SplitInput(project="p", issue="37", reasons="r", children=[
+        {"title": "x"}, {"title": "y"}]))
+    assert fake.created == [] and fake.closed is None
+    assert out == "already split into #101, #102"
+
+
+def test_new_split_attempt_retries_a_failed_close_with_existing_children(monkeypatch):
+    fake = _patch_split(monkeypatch)
+    fake._children = ["#101", "#102"]
+    close = fake.close_ticket
+    def refused(*args, **kwargs):
+        raise RuntimeError("tracker refused close")
+    fake.close_ticket = refused
+    inp = SplitInput(project="p", issue="37", reasons="r",
+                     children=[{"title": "x"}, {"title": "y"}])
+    with pytest.raises(RuntimeError, match="could not be closed"):
+        _do_split(inp)
+    assert fake.state == "open" and fake.created == []
+    fake.close_ticket = close
+    assert _do_split(inp) == "already split into #101, #102"
+    assert fake.state == "closed" and fake.delivered is False
 
 
 def test_split_is_idempotent_when_children_already_exist(monkeypatch):
@@ -360,6 +391,8 @@ def test_split_is_idempotent_when_children_already_exist(monkeypatch):
     _do_split(SplitInput(project="p", issue="37", reasons="r", children=children))
     existing = {t: f"#{100 + i + 1}" for i, (t, _) in enumerate(fake.created)}
     fake.created.clear()
+    # Model an interrupted split: titles exist but the parent was never closed.
+    fake.state = "open"
     fake.find_ticket = lambda *, title: existing.get(title)  # now they pre-exist
     # second pass with DIFFERENT llm wording must create nothing new
     out = _do_split(SplitInput(project="p", issue="37", reasons="r", children=[
