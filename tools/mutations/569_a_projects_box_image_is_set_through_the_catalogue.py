@@ -48,6 +48,7 @@ MUTATIONS = [
 
     ("a proof is loaded without its stale reason",
      PROVE,
-     "                 stale=str(data.get(\"stale\", \"\") or \"\"), red_set=red_set, red_commit=red_commit)",
-     "                 stale=\"\", red_set=red_set, red_commit=red_commit)"),
+     "                 stale=str(data.get(\"stale\", \"\") or \"\"), red_gates=red_gates, "
+     "red_commit=red_commit,",
+     "                 stale=\"\", red_gates=red_gates, red_commit=red_commit,"),
 ]

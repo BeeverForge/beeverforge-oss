@@ -5174,7 +5174,8 @@ class JobRunner:
                 failing=_failing_gates(validations), parse=_failing_tests, criteria=criteria,
                 gate_seconds=seconds, scope=scope,
                 # what `box prove` measured, only when this base IS the commit it measured (#1144)
-                stored=base_red.stored_red_set(getattr(self.project, "name", ""), ref))
+                stored=base_red.stored_red_set(getattr(self.project, "name", ""), ref,
+                                               cwd=getattr(ws, "path", None)))
         except Exception as exc:  # unknown is "failed", never a pass
             log.warning("could not compare the failing tests with the base (%s)", str(exc)[:160])
             return None

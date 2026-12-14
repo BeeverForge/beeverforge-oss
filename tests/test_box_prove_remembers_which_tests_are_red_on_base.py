@@ -25,6 +25,8 @@ from beeverforge.orchestrator import base_red
 from beeverforge.orchestrator.machine import _failing_tests
 
 COMMIT = "a" * 40
+IDS = ["tests/test_a.py::test_one", "tests/test_b.py::test_two"]
+GATE = base_red.gate_key("test", "pytest -q")
 _RED_OUT = ("=== short test summary info ===\n"
             "FAILED tests/test_a.py::test_one - assert False\n"
             "FAILED tests/test_b.py::test_two - boom\n"
@@ -57,13 +59,13 @@ def _red_box(cmd):
 def test_a_proof_stores_the_failing_tests_and_the_commit_and_a_second_read_is_unchanged(tmp_path):
     proof = prove("demo", "img", _probes(run=_red_box))
 
-    assert proof.red_set == ["tests/test_a.py::test_one", "tests/test_b.py::test_two"]
+    assert proof.red_gates == {GATE: IDS}
     assert proof.red_commit == COMMIT
     save(proof, root=tmp_path)
     first = load("demo", root=tmp_path)
     save(first, root=tmp_path)
     again = load("demo", root=tmp_path)
-    assert (again.red_set, again.red_commit) == (proof.red_set, COMMIT)
+    assert (again.red_gates, again.red_commit) == (proof.red_gates, COMMIT)
     assert again == first
 
 
@@ -72,7 +74,7 @@ def test_a_green_base_stores_an_empty_set_which_is_not_an_absent_one(tmp_path):
     save(proof, root=tmp_path)
 
     got = load("demo", root=tmp_path)
-    assert got.red_set == [] and got.red_commit == COMMIT
+    assert got.red_gates == {GATE: []} and got.red_commit == COMMIT
 
 
 # ── upgrade: the previous version's file ────────────────────────────────────────────────────────
@@ -84,7 +86,7 @@ def test_a_proof_written_by_the_previous_version_reads_the_red_set_as_absent(tmp
         "findings": []}))
 
     got = load("demo", root=tmp_path)
-    assert got.red_set is None and got.red_commit == ""
+    assert got.red_gates is None and got.red_commit == ""
     assert base_red.stored_red_set("demo", COMMIT, root=tmp_path) is None
 
 
@@ -103,50 +105,50 @@ def test_a_run_that_times_out_stores_no_red_set(tmp_path):
     def run(cmd):
         return (124, "timed out after 60s") if cmd == "pytest -q" else (0, "")
 
-    assert prove("demo", "img", _probes(run=run)).red_set is None
+    assert prove("demo", "img", _probes(run=run)).red_gates is None
 
 
 def test_a_box_that_cannot_run_the_gate_stores_no_red_set():
     def run(cmd):
         return (127, "pytest: command not found") if cmd == "pytest -q" else (0, "")
 
-    assert prove("demo", "img", _probes(run=run)).red_set is None
+    assert prove("demo", "img", _probes(run=run)).red_gates is None
 
 
 def test_a_failure_that_names_no_test_stores_no_red_set():
     def run(cmd):
         return (1, "make: *** [test] Error 2") if cmd == "pytest -q" else (0, "")
 
-    assert prove("demo", "img", _probes(run=run)).red_set is None
+    assert prove("demo", "img", _probes(run=run)).red_gates is None
 
 
 def test_a_cut_summary_stores_no_red_set():
     cut = _RED_OUT.replace("2 failed", "9 failed")
     proof = prove("demo", "img", _probes(run=lambda c: (1, cut) if c == "pytest -q" else (0, "")))
-    assert proof.red_set is None
+    assert proof.red_gates is None
 
 
 def test_a_proof_with_no_commit_stores_no_red_set():
-    assert prove("demo", "img", _probes(run=_red_box, commit="")).red_set is None
+    assert prove("demo", "img", _probes(run=_red_box, commit="")).red_gates is None
 
 
 def test_a_commit_probe_that_raises_stores_no_red_set():
     def boom():
         raise RuntimeError("git went away")
 
-    assert prove("demo", "img", _probes(run=_red_box, base_commit=boom)).red_set is None
+    assert prove("demo", "img", _probes(run=_red_box, base_commit=boom)).red_gates is None
 
 
 def test_a_failed_run_leaves_the_earlier_stored_set_as_it_was(tmp_path):
     save(prove("demo", "img", _probes(run=_red_box)), root=tmp_path)
     timed_out = prove("demo", "img", _probes(
         run=lambda c: (124, "stopped") if c == "pytest -q" else (0, ""), commit="b" * 40))
-    assert timed_out.red_set is None
+    assert timed_out.red_gates is None
 
     save(timed_out, root=tmp_path)
 
     kept = load("demo", root=tmp_path)
-    assert kept.red_set == ["tests/test_a.py::test_one", "tests/test_b.py::test_two"]
+    assert kept.red_gates == {GATE: IDS}
     assert kept.red_commit == COMMIT
 
 
@@ -155,26 +157,28 @@ def test_marking_a_proof_stale_keeps_its_red_set(tmp_path):
     box_prove.mark_stale("demo", "image changed", root=tmp_path)
 
     got = load("demo", root=tmp_path)
-    assert got.stale == "image changed" and got.red_commit == COMMIT and got.red_set
+    assert got.stale == "image changed" and got.red_commit == COMMIT and got.red_gates
 
 
 @pytest.mark.parametrize("damage", [
-    {"red_set": "tests/a.py::t", "red_commit": COMMIT},       # not a list
-    {"red_set": [1, 2], "red_commit": COMMIT},                # not strings
-    {"red_set": ["tests/a.py::t"], "red_commit": ""},         # no commit
-    {"red_set": ["tests/a.py::t"], "red_commit": 7},          # commit not a string
-    {"red_set": ["tests/a.py::t"]},                           # half of the pair
-    {"red_commit": COMMIT},                                   # the other half
+    {"red_gates": ["tests/a.py::t"], "red_commit": COMMIT, "red_image": "i"},   # not a map
+    {"red_gates": {"g": [1, 2]}, "red_commit": COMMIT, "red_image": "i"},       # not strings
+    {"red_gates": {"g": "t"}, "red_commit": COMMIT, "red_image": "i"},          # not a list
+    {"red_gates": {"g": ["t"]}, "red_commit": "", "red_image": "i"},            # no commit
+    {"red_gates": {"g": ["t"]}, "red_commit": 7, "red_image": "i"},             # commit not text
+    {"red_gates": {"g": ["t"]}, "red_commit": COMMIT},                          # no image
+    {"red_gates": {"g": ["t"]}},                                                # only the sets
+    {"red_commit": COMMIT},                                                     # no sets
 ])
 def test_a_corrupt_stored_set_is_ignored_as_absent(tmp_path, damage):
     save(prove("demo", "img", _probes()), root=tmp_path)
     doc = json.loads((tmp_path / "demo.json").read_text())
-    doc.pop("red_set", None), doc.pop("red_commit", None)
+    doc.pop("red_gates", None), doc.pop("red_commit", None), doc.pop("red_image", None)
     doc.update(damage)
     (tmp_path / "demo.json").write_text(json.dumps(doc))
 
     got = load("demo", root=tmp_path)
-    assert got.red_set is None and got.red_commit == ""
+    assert got.red_gates is None and got.red_commit == ""
     assert base_red.stored_red_set("demo", COMMIT, root=tmp_path) is None
 
 
@@ -219,7 +223,7 @@ def test_the_stored_set_answers_when_the_base_is_the_proven_commit_and_the_box_i
     got = base_red.compare(
         sandbox=box, ws=_ws(), ref=COMMIT, parse=_failing_tests, criteria="",
         failing=_failing("tests/test_a.py::test_one", "tests/test_c.py::test_new"),
-        stored=frozenset({"tests/test_a.py::test_one", "tests/test_b.py::test_two"}))
+        stored={GATE: frozenset(IDS)})
 
     assert box.calls == []
     assert got.base_red == ("tests/test_a.py::test_one",)
@@ -229,7 +233,7 @@ def test_the_stored_set_answers_when_the_base_is_the_proven_commit_and_the_box_i
 def test_a_stored_empty_set_says_nothing_is_red_on_base_without_a_rerun():
     box = _NoBox()
     got = base_red.compare(sandbox=box, ws=_ws(), ref=COMMIT, parse=_failing_tests, criteria="",
-                           failing=_failing("tests/test_a.py::test_one"), stored=frozenset())
+                           failing=_failing("tests/test_a.py::test_one"), stored={GATE: frozenset()})
     assert box.calls == [] and got.base_red == () and got.owed == ("tests/test_a.py::test_one",)
 
 
@@ -237,15 +241,15 @@ def test_a_card_that_names_the_test_still_owes_it_though_the_stored_set_has_it()
     got = base_red.compare(
         sandbox=_NoBox(), ws=_ws(), ref=COMMIT, parse=_failing_tests,
         criteria="fix test_one in test_a.py", failing=_failing("tests/test_a.py::test_one"),
-        stored=frozenset({"tests/test_a.py::test_one"}))
+        stored={GATE: frozenset({"tests/test_a.py::test_one"})})
     assert got.base_red == () and got.owed == ("tests/test_a.py::test_one",)
 
 
 def test_the_stored_set_is_handed_over_only_for_the_commit_it_was_measured_at(tmp_path):
     save(prove("demo", "img", _probes(run=_red_box)), root=tmp_path)
 
-    assert base_red.stored_red_set("demo", COMMIT, root=tmp_path) == frozenset(
-        {"tests/test_a.py::test_one", "tests/test_b.py::test_two"})
+    assert base_red.stored_red_set("demo", COMMIT, root=tmp_path) == {
+        GATE: frozenset(IDS)}
     assert base_red.stored_red_set("demo", "b" * 40, root=tmp_path) is None
     assert base_red.stored_red_set("demo", "main", root=tmp_path) is None
     assert base_red.stored_red_set("other", COMMIT, root=tmp_path) is None
@@ -334,6 +338,182 @@ def test_a_stored_set_does_not_survive_a_newer_base_on_the_same_proof(proofs):
     assert any("worktree add" in c for c in box.calls)
 
 
+# ── review findings on this part (PR 1160) ──────────────────────────────────────────────────────
+
+SUB_CMD = "cd services/api && pytest -q"
+SUB_GATE = base_red.gate_key("api", SUB_CMD)
+
+
+def _two_gates(run_out: dict[str, tuple[int, str]]):
+    return _probes(run=lambda cmd: run_out.get(cmd, (0, "")),
+                   validate_commands=lambda: {"test": "pytest -q", "api": SUB_CMD})
+
+
+_SHARED = ("=== short test summary info ===\nFAILED tests/test_shared.py::test_x - boom\n"
+           "=== 1 failed in 1s ===\n")
+
+
+def test_the_red_set_is_kept_per_gate_and_a_passing_gate_holds_an_empty_one():
+    proof = prove("demo", "img", _two_gates({"pytest -q": (1, _SHARED)}))
+
+    assert proof.red_gates == {GATE: ["tests/test_shared.py::test_x"], SUB_GATE: []}
+
+
+def test_two_gates_that_share_a_relative_id_are_not_one_set():
+    """Red on base in the root gate only: the card breaking `services/api`'s own test of the same
+    relative id is owed by the card, and the box is not called for it."""
+    box = _NoBox()
+    stored = {GATE: frozenset({"tests/test_shared.py::test_x"}), SUB_GATE: frozenset()}
+    failing = [
+        ValidationResult(name="api", command=SUB_CMD, passed=False, exit_code=1,
+                         output_tail=_SHARED),
+    ]
+
+    got = base_red.compare(sandbox=box, ws=_ws(), ref=COMMIT, parse=_failing_tests, criteria="",
+                           failing=failing, stored=stored)
+
+    assert box.calls == []
+    assert got.base_red == () and got.owed == ("tests/test_shared.py::test_x",)
+
+
+def test_a_gate_with_no_stored_entry_is_rerun_not_read_from_another_gate():
+    box = _Rerunning()
+    failing = [ValidationResult(name="api", command=SUB_CMD, passed=False, exit_code=1,
+                                output_tail=_SHARED.replace("test_shared.py::test_x",
+                                                            "test_a.py::test_one"))]
+
+    base_red.compare(sandbox=box, ws=_ws(), ref=COMMIT, parse=_failing_tests, criteria="",
+                     failing=failing,
+                     stored={GATE: frozenset({"tests/test_a.py::test_one"})})
+
+    assert any("worktree add" in c for c in box.calls)
+
+
+def test_the_key_names_the_gate_its_command_and_its_directory():
+    assert base_red.gate_key("a", "pytest") != base_red.gate_key("b", "pytest")
+    assert base_red.gate_key("a", "pytest") != base_red.gate_key("a", "pytest -q")
+    assert base_red.gate_key("a", "cd x && pytest") != base_red.gate_key("a", "cd y && pytest")
+
+
+def test_an_advisory_gate_that_fails_without_naming_tests_does_not_stop_the_set_being_kept():
+    probes = _probes(
+        run=lambda c: {"pytest -q": (1, _RED_OUT), "mypy .": (1, "error: 3 problems")}.get(c,
+                                                                                         (0, "")),
+        validate_commands=lambda: {"test": "pytest -q", "types": "mypy ."},
+        advisory_gates=lambda: {"types"})
+
+    proof = prove("demo", "img", probes)
+
+    assert proof.red_gates == {GATE: IDS}
+    assert base_red.gate_key("types", "mypy .") not in proof.red_gates
+
+
+def test_a_blocking_gate_that_fails_without_naming_tests_still_stores_nothing():
+    probes = _probes(
+        run=lambda c: {"pytest -q": (1, _RED_OUT), "make t": (1, "Error 2")}.get(c, (0, "")),
+        validate_commands=lambda: {"test": "pytest -q", "other": "make t"})
+
+    assert prove("demo", "img", probes).red_gates is None
+
+
+# ── the commit is the full one, wherever it is read ─────────────────────────────────────────────
+
+def _real_repo(tmp_path) -> tuple[Path, str]:
+    repo = tmp_path / "git"
+    repo.mkdir()
+    _git(["init", "-b", "main"], repo)
+    (repo / "a.txt").write_text("x")
+    _git(["add", "-A"], repo)
+    _git(["-c", "user.email=a@b", "-c", "user.name=n", "commit", "-m", "one"], repo)
+    return repo, _git(["rev-parse", "HEAD"], repo)
+
+
+def test_a_short_and_a_full_commit_of_one_commit_are_the_same_lookup(tmp_path):
+    repo, head = _real_repo(tmp_path)
+    save(prove("demo", "img", _probes(run=_red_box, commit=head)), root=tmp_path / "p")
+
+    for ref in (head, head[:9], head.upper()):
+        assert base_red.stored_red_set("demo", ref, root=tmp_path / "p", cwd=repo) == {
+            GATE: frozenset(IDS)}, ref
+    # a short id that names no commit here, and a branch name, are no pin
+    assert base_red.stored_red_set("demo", "0" * 9, root=tmp_path / "p", cwd=repo) is None
+    assert base_red.stored_red_set("demo", "main", root=tmp_path / "p", cwd=repo) is None
+
+
+def test_the_commit_a_proof_measured_is_stored_in_full_whatever_the_box_called_it():
+    asked = []
+
+    def box(command, timeout):
+        asked.append(command)
+        return 0, "warning noise\n" + COMMIT.upper() + "\n"
+
+    assert box_prove.resolved_commit("abc1234", box) == COMMIT
+    assert "abc1234" in asked[0] and "rev-parse" in asked[0]
+    assert box_prove.resolved_commit("", box) == COMMIT and "HEAD" in asked[1]
+
+
+@pytest.mark.parametrize("answer", [(1, ""), (0, ""), (0, "abc1234"), (0, "not a commit")])
+def test_a_commit_the_box_cannot_resolve_in_full_is_no_commit(answer):
+    assert box_prove.resolved_commit("abc1234", lambda command, timeout: answer) == ""
+
+
+def test_a_box_that_raises_while_resolving_the_commit_is_no_commit():
+    def box(command, timeout):
+        raise RuntimeError("the box went away")
+
+    assert box_prove.resolved_commit("abc1234", box) == ""
+
+
+def test_a_short_commit_from_the_probe_is_not_stored_as_one():
+    assert prove("demo", "img", _probes(run=_red_box, commit="abc1234")).red_gates is None
+
+
+# ── the image the set was measured in ───────────────────────────────────────────────────────────
+
+def test_a_set_measured_in_another_image_is_not_read_for_this_one(tmp_path, monkeypatch):
+    save(prove("demo", "img", _probes(run=_red_box)), root=tmp_path)
+    assert load("demo", root=tmp_path).red_image == "sha256:" + "a" * 64
+
+    monkeypatch.setattr(box_prove, "_current_digest", lambda image: "sha256:" + "b" * 64)
+    assert base_red.stored_red_set("demo", COMMIT, root=tmp_path) is None
+
+    monkeypatch.setattr(box_prove, "_current_digest", lambda image: "sha256:" + "a" * 64)
+    assert base_red.stored_red_set("demo", COMMIT, root=tmp_path) == {GATE: frozenset(IDS)}
+
+
+def test_the_runner_reruns_when_the_image_moved_since_the_proof(proofs, monkeypatch):
+    save(prove("demo", "img", _probes(run=_red_box)), root=proofs)
+    monkeypatch.setattr(box_prove, "_current_digest", lambda image: "sha256:" + "c" * 64)
+    box = _Rerunning()
+
+    _compare(box, COMMIT, proofs)
+
+    assert any("worktree add" in c for c in box.calls)
+
+
+def test_a_failed_run_in_another_image_does_not_carry_the_earlier_set_across(tmp_path):
+    save(prove("demo", "img", _probes(run=_red_box)), root=tmp_path)
+    other = _probes(run=lambda c: (124, "stopped") if c == "pytest -q" else (0, ""),
+                    resolve_digest=lambda image: "sha256:" + "d" * 64)
+    failed = prove("demo", "img", other)
+    assert failed.red_gates is None
+
+    save(failed, root=tmp_path)
+
+    got = load("demo", root=tmp_path)
+    assert got.red_gates is None and got.red_commit == "" and got.red_image == ""
+
+
+def test_a_failed_run_in_the_same_image_still_keeps_the_earlier_set(tmp_path):
+    save(prove("demo", "img", _probes(run=_red_box)), root=tmp_path)
+    failed = prove("demo", "img", _probes(
+        run=lambda c: (124, "stopped") if c == "pytest -q" else (0, "")))
+
+    save(failed, root=tmp_path)
+
+    assert load("demo", root=tmp_path).red_gates == {GATE: IDS}
+
+
 # ── real conditions: a real repo, the real `box prove`, a real subprocess gate ──────────────────
 
 def _docker_answers() -> bool:
@@ -408,8 +588,89 @@ def test_the_real_box_prove_stores_the_red_test_and_a_card_gate_reads_it_without
     save(proof, root=proofs)
 
     stored = load("demo", root=proofs)
-    assert stored.red_set == ["tests/test_red.py::test_red"] and stored.red_commit == head
+    assert stored.red_gates == {base_red.gate_key("test", "python -m pytest -q"): ["tests/test_red.py::test_red"]} and stored.red_commit == head
 
     out = subprocess.run([sys.executable, "-c", _GATE_SCRIPT, head, "demo"], capture_output=True,
                          text=True, env={**os.environ, "BEEVERFORGE_PROOFS": str(proofs)})
     assert "BASE_RED=tests/test_red.py::test_red CALLS=0" in out.stdout, out.stderr
+
+
+# ── real conditions without a live lane: a real repo, the real worktree box, real subprocesses ──
+#
+# `box prove` → `_checkout_commit` → the record → a card gate, all of it real but the box's image:
+# the worktree box runs the suite as a subprocess in a real checkout of a real git repository, so
+# CI proves this on every run. The Docker variant above is the same story in the container box.
+
+_CARD_SCRIPT = textwrap.dedent("""
+    import subprocess, sys
+    from pathlib import Path
+    from types import SimpleNamespace
+    from beeverforge.contracts import AcceptanceCriterion, Ticket, ValidationResult
+    from beeverforge.orchestrator.machine import JobRunner
+
+    repo, short, project, command = sys.argv[1:5]
+
+    class Box:
+        calls = []
+        def run(self, **kw):
+            Box.calls.append(kw["command"])
+            return 1, "the box was called"
+
+    # the card's own gate, run for real: the output is what pytest printed in the repository
+    done = subprocess.run(command, shell=True, cwd=repo, capture_output=True, text=True)
+    gate = ValidationResult(name="test", command=command, passed=False,
+                            exit_code=done.returncode, output_tail=done.stdout[-3000:])
+    runner = JobRunner.__new__(JobRunner)
+    runner.sandbox = Box()
+    runner.project = SimpleNamespace(name=project)
+    runner.manifest = SimpleNamespace(validation={}, components=[])
+    runner._emit = lambda *a, **k: None
+    ws = SimpleNamespace(branch="beeverforge/1", path=Path(repo), base_commit=short)
+    got = runner._compare_with_base(
+        Ticket(id="#1", title="t", objective="o", repo="o/a",
+               acceptance_criteria=[AcceptanceCriterion(text="feature.py defines x")]),
+        ws, "main", [gate], False)
+    print("BASE_RED=" + ",".join(got.base_red) + " CALLS=" + str(len(Box.calls)))
+""")
+
+
+def test_the_real_worktree_box_stores_the_red_test_and_a_card_gate_reads_it_without_a_rerun(
+        tmp_path, monkeypatch):
+    from beeverforge.testing.local_flow import _tiny_repo
+
+    repo = _tiny_repo(files={"tests/test_red.py": "def test_red():\n    assert False\n"})
+    head = _git(["rev-parse", "HEAD"], repo)
+    proofs = tmp_path / "proofs"
+    monkeypatch.setenv("BEEVERFORGE_PROOFS", str(proofs))
+    project = SimpleNamespace(name="demo")
+    manifest = SimpleNamespace(setup=[], validation={}, base_branch="main", components=[])
+    command = f"{sys.executable} -m pytest -q -p no:cacheprovider"
+
+    with box_prove.box_probes(project, "", repo_path=repo, manifest=manifest, key="demo",
+                              sandbox="worktree") as probes:
+        # the probe set is a plain (not frozen) dataclass: the project's gate is the only thing set
+        probes.validate_commands = lambda: {"test": command}
+        # the commit the proof measures is the repository's head, in full, as the box reads it
+        assert probes.base_commit() == head
+        proof = prove("demo", "", probes)
+    save(proof, root=proofs)
+
+    stored = load("demo", root=proofs)
+    assert stored.red_gates == {base_red.gate_key("test", command): ["tests/test_red.py::test_red"]}
+    assert stored.red_commit == head
+
+    # the card's gate, in a process of its own, naming the base by a SHORT id of that commit
+    out = subprocess.run([sys.executable, "-c", _CARD_SCRIPT, str(repo), head[:10], "demo", command],
+                         capture_output=True, text=True,
+                         env={**os.environ, "BEEVERFORGE_PROOFS": str(proofs)})
+    assert "BASE_RED=tests/test_red.py::test_red CALLS=0" in out.stdout, out.stderr
+
+    # a card cut from another commit is not excused by that set: it asks the box (which is called)
+    (repo / "new.txt").write_text("x")
+    _git(["add", "-A"], repo)
+    _git(["-c", "user.email=a@b", "-c", "user.name=n", "commit", "-m", "two"], repo)
+    later = _git(["rev-parse", "HEAD"], repo)
+    again = subprocess.run([sys.executable, "-c", _CARD_SCRIPT, str(repo), later, "demo", command],
+                           capture_output=True, text=True,
+                           env={**os.environ, "BEEVERFORGE_PROOFS": str(proofs)})
+    assert "CALLS=0" not in again.stdout, again.stderr
