@@ -49,7 +49,7 @@ MUTATIONS = [
      CONVERSION_TEST),
 
     ("the park no longer declares its cause (the cause test)", WORKFLOW,
-     "hold_cause=CAUSE_REQUIREMENT if reset_at is not None else \"\",",
+     "hold_cause=CAUSE_REQUIREMENT if reset_at is not None or refusal else \"\",",
      "hold_cause=\"\",",
      CAUSE_TEST),
 

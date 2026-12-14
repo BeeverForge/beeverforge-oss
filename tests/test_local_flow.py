@@ -74,6 +74,19 @@ def _a_sizer_that_follows_the_rule(number, title, body):
                          for i in range(3)]}
 
 
+def _whole(sizer):
+    """A sizer whose children carry the four criteria a project with a size rule requires (#1148),
+    so these tests keep asking what they asked: the size rule, not the per-child criteria."""
+    def fn(number, title, body):
+        verdict = dict(sizer(number, title, body))
+        verdict["children"] = [
+            {"upgrade": "n/a because it stores nothing", "failure_paths": "n/a because it only reads",
+             "real_conditions": "n/a because the test drives local_flow", "release_note": "n/a because internal",
+             **c} for c in verdict.get("children", [])]
+        return verdict
+    return fn
+
+
 def test_a_card_over_the_projects_size_rule_splits_into_children_within_it_and_the_plan_gate_holds(
         tmp_path):
     import yaml
@@ -84,7 +97,7 @@ def test_a_card_over_the_projects_size_rule_splits_into_children_within_it_and_t
 
     # THE REAL POLLER, PRE-FLIGHT AND SPLIT LOOP over a real git repository that declares the rule;
     # only the forge (a local clone URL), the tracker (in memory) and the model (scripted) are fakes
-    run = run_flow(seed_title="Rework the importer", sizer=_a_sizer_that_follows_the_rule,
+    run = run_flow(seed_title="Rework the importer", sizer=_whole(_a_sizer_that_follows_the_rule),
                    seed_body="about 1,400 changed lines in all.",
                    manifest_extra=_DECLARES_A_RULE, files={"docs/size.md": _RULE})
     detail = "\n".join(f"    tick {t}: #{i} → {v} ({d})" for t, i, v, d in run.trace)
@@ -154,7 +167,7 @@ def _a_sizer_that_splits_what_is_over_the_rule(big_first: bool = True):
 
 def _run_with_an_over_sized_child(sizer=None, **kw):
     return run_flow(seed_title="Rework the importer",
-                    sizer=sizer or _a_sizer_that_splits_what_is_over_the_rule(),
+                    sizer=_whole(sizer or _a_sizer_that_splits_what_is_over_the_rule()),
                     seed_body="about 1,400 changed lines in all.",
                     manifest_extra=_DECLARES_A_RULE, files={"docs/size.md": _RULE}, **kw)
 
@@ -186,7 +199,7 @@ def test_a_child_over_the_rule_is_split_once_more_and_the_grandchildren_are_not(
 
 def test_a_child_within_the_rule_and_a_project_with_no_rule_stay_fit():
     within = run_flow(seed_title="Rework the importer",
-                      sizer=_a_sizer_that_splits_what_is_over_the_rule(big_first=False),
+                      sizer=_whole(_a_sizer_that_splits_what_is_over_the_rule(big_first=False)),
                       seed_body="about 1,400 changed lines in all.",
                       manifest_extra=_DECLARES_A_RULE, files={"docs/size.md": _RULE})
     assert [v for _, _, v, _ in within.trace].count("split") == 1

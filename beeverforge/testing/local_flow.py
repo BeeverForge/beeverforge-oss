@@ -353,11 +353,22 @@ def run_flow(*, seed_title: str, sizer, seed_body: str = "A big bundle of work."
                 tracker.coded(issue)  # degraded → run as-is (stub: coded)
                 run.trace.append((tick, issue, "degraded", v.degraded))
             elif v.verdict == "split" and v.children:
-                acts._do_split(SplitInput(project="testbed", issue=issue,
-                                          children=v.children, reasons=v.reasons))
+                # THE INPUT THE WORKFLOW BUILDS: the verdict's own flag rides into the split
+                split = SplitInput(project="testbed", issue=issue, children=v.children,
+                                   reasons=v.reasons,
+                                   child_criteria_required=v.child_criteria_required)
+                try:
+                    acts._do_split(split)
+                except acts.ApplicationError as refused:
+                    if refused.type != "SplitRefused":
+                        raise
+                    # THE WORKFLOW PARKS A REFUSED SPLIT (NEEDS_REFINEMENT, with the sentence), and
+                    # tests/test_temporal_workflow.py proves it; this harness does not decide it. It
+                    # records the refusal and stops, so the next tick does not take the card again.
+                    run.trace.append((tick, issue, "refused", str(refused)))
+                    break
                 if repeat_splits:  # the activity retried after it finished: nothing new is made
-                    acts._do_split(SplitInput(project="testbed", issue=issue,
-                                              children=v.children, reasons=v.reasons))
+                    acts._do_split(split)
                     run.repeated.append(issue)
                 kids = tracker.children_of(f"#{issue}")
                 run.queued_children += [k for k in kids

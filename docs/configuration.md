@@ -448,6 +448,13 @@ for that project, a card over it is split, and a plan whose `## Estimate` states
 the number is held for splitting like a `SPLIT NEEDED` verdict. Only the sizer and the planner are
 handed it — the executor, a repair and the reviewer are not.
 
+Under a rule, each child the sizer proposes also carries its own criteria: how it upgrades over
+existing data, its failure paths, its real conditions (the named test CI runs, and the platform
+actions it relies on) and its release note, each written out or as `n/a because <reason>`. They are
+written on the child's card as acceptance criteria, and what one child leaves undone becomes a
+criterion of the next. When a child lacks one, nothing is created: the card is held for a person
+(`needs_refinement`) with a sentence naming the child and what it lacks.
+
 **A rule kept only in `docs.guidelines` is not binding.** A guideline is prose the agent reads
 among the others, after the built-in sizing wording, and nothing parses a number out of it; the
 sizer would still be told to prefer `fit` and the planner's plan would never be held. Name the file

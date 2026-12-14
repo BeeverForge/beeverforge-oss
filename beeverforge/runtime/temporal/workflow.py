@@ -375,6 +375,20 @@ def _rate_limit_reset(exc: BaseException) -> float | None:
     return None
 
 
+def _split_refusal(exc: BaseException) -> str:
+    """The sentence a split was refused with (#1148), if `exc` is the split activity's
+    `SplitRefused` as it arrives here — an `ApplicationError` typed `SplitRefused` under the
+    `ActivityError`. "" when the failure is anything else."""
+    seen: set[int] = set()
+    cur: BaseException | None = exc
+    while cur is not None and id(cur) not in seen:
+        seen.add(id(cur))
+        if isinstance(cur, ApplicationError) and cur.type == "SplitRefused":
+            return str(cur.message)[:900]  # four children, each named with all it lacks, fit
+        cur = cur.__cause__
+    return ""
+
+
 def _utc(epoch: float) -> str:
     return datetime.fromtimestamp(epoch, tz=UTC).strftime("%Y-%m-%d %H:%M:%SZ")
 
@@ -3283,10 +3297,13 @@ class JobWorkflow:
             rate_waits = 0
             while True:
                 try:
+                    split_in = SplitInput(project=params.project, issue=params.issue,
+                                          children=v.children, reasons=v.reasons)
+                    if workflow.patched("split-requires-child-criteria"):
+                        split_in.child_criteria_required = v.child_criteria_required
                     note = await workflow.execute_activity(
                         split_ticket,
-                        SplitInput(project=params.project, issue=params.issue,
-                                   children=v.children, reasons=v.reasons),
+                        split_in,
                         start_to_close_timeout=timedelta(minutes=5),
                         retry_policy=RetryPolicy(maximum_attempts=2),  # idempotent (search-first)
                     )
@@ -3312,9 +3329,13 @@ class JobWorkflow:
                                             "the proposal for a person to split by hand",
                                             params.issue, exc)
                     # splitting failed → park with the proposal so a human can split by hand
+                    refusal = _split_refusal(exc) if workflow.patched(
+                        "split-requires-child-criteria") else ""
                     if reset_at is not None:
                         why = (f"the forge's rate limit was still spent after {rate_waits} "
                                f"waits (resets at {_utc(reset_at)})")
+                    elif refusal:
+                        why = refusal  # the sentence the split was refused with (#1148)
                     else:
                         why = "the auto-split failed"
                     return RunResult(
@@ -3323,8 +3344,9 @@ class JobWorkflow:
                              f"{why} — split it manually",
                         # DECLARED, NOT RE-READ: the note names a rate limit, which the tech-lead
                         # would read as throttling and auto-resume — into a run of the ticket the
-                        # sizer said is too large. The ticket needs a person.
-                        hold_cause=CAUSE_REQUIREMENT if reset_at is not None else "",
+                        # sizer said is too large. The ticket needs a person. A refusal names the
+                        # children, and one called "Retry on a rate limit" read the same way.
+                        hold_cause=CAUSE_REQUIREMENT if reset_at is not None or refusal else "",
                     )
         return await self._gather(params, v)  # fit / degraded
 

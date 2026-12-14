@@ -581,6 +581,132 @@ async def test_a_rate_limited_split_waits_for_the_reset_and_retries(env: Workflo
     assert calls[1] >= reset_at  # and the retry came only once the forge's budget was back
 
 
+async def test_a_refused_split_parks_the_card_with_the_refusal_and_is_not_retried(
+        env: WorkflowEnvironment):
+    """#1148: a verdict that requires per-child criteria reaches `split_ticket` as such; the
+    activity refuses (`SplitRefused`, non-retryable); the workflow parks the card as
+    NEEDS_REFINEMENT carrying the refusal's own sentence — decided by the workflow, as in
+    production — and the activity ran once."""
+    from temporalio.exceptions import ApplicationError
+
+    sentence = "part 2 has no release note: name its changes/<n>.<type>.md or say 'n/a because ...'"
+    seen: list[SplitInput] = []
+
+    @activity.defn(name="preflight_check")
+    async def requires_criteria(inp: PreflightInput) -> PreflightVerdict:
+        v = await mock_preflight_split(inp)
+        v.child_criteria_required = True
+        return v
+
+    @activity.defn(name="split_ticket")
+    async def refuses(inp: SplitInput) -> str:
+        seen.append(inp)
+        raise ApplicationError(sentence, type="SplitRefused", non_retryable=True)
+
+    worker = Worker(
+        env.client, task_queue=TQ, workflows=[JobWorkflow],
+        activities=[requires_criteria, refuses, mock_status_merged, mock_stop_job,
+                    mock_refresh_knowledge, mock_promote_staging, mock_release_prod,
+                    mock_fetch_ticket_title, mock_ci_success],
+    )
+    async with worker:
+        h = await _start(env.client, JobParams(project="p", issue="37", promote=False))
+        await _wait_parked(h)
+        act = await h.query(JobWorkflow.awaiting_action)
+    assert len(seen) == 1, "a refusal is not retried"  # the flag, and the one attempt
+    assert seen[0].child_criteria_required is True
+    assert sentence in act["note"] and "split it manually" in act["note"]
+    assert act["state"] == JobState.NEEDS_REFINEMENT.value
+
+
+async def test_a_refused_split_that_names_a_rate_limited_child_waits_for_a_person(
+        env: WorkflowEnvironment):
+    """The refusal names the children, in the sizer's words, and the tech-lead reads notes: a child
+    called "Retry on a rate limit" read as throttling, so the card was sized again on a timer
+    instead of held. The park declares the ticket as its cause."""
+    from temporalio.exceptions import ApplicationError
+
+    from beeverforge.techlead import REQUIREMENT, TRANSIENT, classify
+
+    sized: list[str] = []
+
+    @activity.defn(name="preflight_check")
+    async def requires_criteria(inp: PreflightInput) -> PreflightVerdict:
+        sized.append(inp.issue)
+        v = await mock_preflight_split(inp)
+        v.child_criteria_required = True
+        return v
+
+    @activity.defn(name="split_ticket")
+    async def refuses(inp: SplitInput) -> str:
+        raise ApplicationError("the split was refused: 'Retry on a rate limit (429)' lacks "
+                               "Release note", type="SplitRefused", non_retryable=True)
+
+    worker = Worker(
+        env.client, task_queue=TQ, workflows=[JobWorkflow],
+        activities=[requires_criteria, refuses, mock_status_merged, mock_stop_job,
+                    mock_refresh_knowledge, mock_promote_staging, mock_release_prod,
+                    mock_fetch_ticket_title, mock_ci_success],
+    )
+    async with worker:
+        h = await _start(env.client, JobParams(project="p", issue="37", promote=False))
+        await _wait_parked(h)
+        act = await h.query(JobWorkflow.awaiting_action)
+    assert classify(act["note"], cause="").cause == TRANSIENT, "the words alone read as throttling"
+    assert act["cause"] == REQUIREMENT and act["state"] == JobState.NEEDS_REFINEMENT.value
+    assert sized == ["37"], "a refused split is held, never sized again on its own"
+
+
+async def test_a_split_that_failed_before_the_criteria_shipped_replays_on_its_own_path(
+        env: WorkflowEnvironment, monkeypatch):
+    """Upgrade over a job in flight (#1148): its split was asked for and failed on a worker without
+    `split-requires-child-criteria`. Recorded by the real workflow with that one patch answering
+    False, then replayed on the real code: no marker, so the split input and the park are the ones
+    it already had."""
+    from temporalio.api.enums.v1 import EventType
+    from temporalio.worker import Replayer, UnsandboxedWorkflowRunner
+
+    real_patched = workflow.patched
+    monkeypatch.setattr(
+        workflow, "patched",
+        lambda pid: False if pid == "split-requires-child-criteria" else real_patched(pid))
+    seen: list[SplitInput] = []
+
+    @activity.defn(name="preflight_check")
+    async def requires_criteria(inp: PreflightInput) -> PreflightVerdict:
+        v = await mock_preflight_split(inp)
+        v.child_criteria_required = True
+        return v
+
+    @activity.defn(name="split_ticket")
+    async def fails(inp: SplitInput) -> str:
+        seen.append(inp)
+        raise RuntimeError("the tracker refused the create")
+
+    worker = Worker(
+        env.client, task_queue=TQ, workflows=[JobWorkflow],
+        workflow_runner=UnsandboxedWorkflowRunner(),
+        activities=[requires_criteria, fails, mock_status_merged, mock_stop_job,
+                    mock_refresh_knowledge, mock_promote_staging, mock_release_prod,
+                    mock_fetch_ticket_title, mock_ci_success],
+    )
+    async with worker:
+        h = await _start(env.client, JobParams(project="p", issue="37", promote=False))
+        await _wait_parked(h)
+        act = await h.query(JobWorkflow.awaiting_action)
+        history = await h.fetch_history()
+    monkeypatch.undo()
+
+    assert [i.child_criteria_required for i in seen] == [False, False]  # the engine's one retry
+    assert "the auto-split failed" in act["note"]
+    assert "split-requires-child-criteria" not in str([
+        e.marker_recorded_event_attributes for e in history.events
+        if e.event_type == EventType.EVENT_TYPE_MARKER_RECORDED])
+
+    await Replayer(workflows=[JobWorkflow],
+                   data_converter=pydantic_data_converter).replay_workflow(history)
+
+
 async def test_a_split_still_rate_limited_after_the_bound_parks_naming_limit_and_reset(
         env: WorkflowEnvironment):
     from beeverforge.runtime.temporal.workflow import _utc
