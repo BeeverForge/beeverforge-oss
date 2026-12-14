@@ -240,13 +240,14 @@ def normalised_commit(text: str | None) -> str:
 
 def full_commit(ref: str, cwd: Path | str | None = None) -> str:
     """The full commit `ref` names, or "" when it names none or that cannot be asked: a full id is
-    taken as it is, a short hex id is resolved by `git rev-parse` in `cwd`, a branch name is no
-    commit pin and gives "". Platform action: resolve the base commit; a failure is unknown, and
-    the caller then reruns on the base."""
+    taken as it is, a short hex id is resolved by `git rev-parse` in `cwd` — the HOST checkout,
+    and never the orchestrator's own directory when none is named — a branch name is no commit pin
+    and gives "". Platform action: resolve the base commit; a failure is unknown, and the caller
+    then reruns on the base."""
     got = (ref or "").strip().lower()
     if _FULL_SHA.fullmatch(got):
         return got
-    if not _SHORT_SHA.fullmatch(got):
+    if not _SHORT_SHA.fullmatch(got) or cwd is None or not Path(cwd).is_dir():
         return ""
     try:
         done = subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"{got}^{{commit}}"],
