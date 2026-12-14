@@ -528,7 +528,7 @@ class Manifest(BaseModel):
     # 0 disables (a stop goes straight to a resumable hold).
     recovery_max_attempts: int = Field(2, ge=0, le=5)
     # After an autonomous split (D3), send the children straight to TO-DO in order (True, the
-    # lights-out flow — single-line strict runs them one at a time, each on the prior's merge)
+    # lights-out flow — each part waits, by `depends_on`, until the part before it is delivered)
     # or leave them in Backlog for a human to sequence (False).
     split_to_todo: bool = True
 

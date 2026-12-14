@@ -186,6 +186,10 @@ _SAID = {
                   "card.",
         "missing": "This card was waiting for {card}, which was not found on the board. It does "
                    "not wait for it and starts now. If {card} was needed, say so on this card.",
+        "part_dead": "This card waits on {card}, the part before it, which was closed without "
+                     "being delivered, so it does not start, because it builds on that part "
+                     "(remove {card} from `depends_on` in the front matter of this card if not "
+                     "needed).",
     },
     "pt-BR": {
         "waits_one": "Este cartão espera por {cards} e começa sozinho quando ele estiver "
@@ -223,6 +227,10 @@ _SAID = {
         "missing": "Este cartão esperava pelo {card}, que não foi encontrado no quadro. Ele não "
                    "espera por ele e começa agora. Se o {card} era necessário, diga aqui no "
                    "cartão.",
+        "part_dead": "Este cartão espera pelo {card}, a parte anterior, que foi fechada sem ser "
+                     "entregue, e por isso não começa, porque se apoia nessa parte (tire o {card} "
+                     "de `depends_on`, no cabeçalho (front matter) deste cartão, se ele não for "
+                     "necessário).",
     },
 }
 
@@ -303,6 +311,11 @@ def asked_of_a_person(named: list[tuple[str, str]], *, card: str, language=None)
 def said_dead(card: str, *, closed: bool, language=None) -> str:
     """The sentence on a card whose wait is on a card that will never be delivered."""
     return _words(language)["closed" if closed else "missing"].format(card=_shown(card))
+
+
+def said_part_dead(card: str, *, language=None) -> str:
+    """The sentence on a split part held because the part before it was closed undelivered."""
+    return _words(language)["part_dead"].format(card=_shown(card))
 
 
 def cause_of(card, *, language=None, about: str = "") -> dict | None:

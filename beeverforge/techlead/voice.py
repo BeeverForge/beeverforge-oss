@@ -510,8 +510,8 @@ NARRATION: dict[str, dict[str, str]] = {
         "en": "existing child cards; their board positions were not checked",
         "pt-BR": "cartões filhos existentes; suas posições no quadro não foram verificadas"},
     "split.parent.in-todo": {
-        "en": "in TO-DO — they will run one at a time, in order (single-line)",
-        "pt-BR": "em TO-DO — rodam um por vez, em ordem (fila única)"},
+        "en": "in TO-DO — each starts only after the part before it is delivered",
+        "pt-BR": "em TO-DO — cada um só começa depois que a parte anterior for entregue"},
     "split.parent.straggler-one": {
         "en": "in TO-DO except {stuck} — the board move failed; drag that one to TO-DO after the "
               "others or it will never run",

@@ -1876,7 +1876,8 @@ def _child_body(child: dict, parent_ref: str, order: int, total: int, *,
     # for is written as its decision — the parent's waits and the split's order — even when that is
     # nothing, and a child of a parent with no fence gets one: it lost the split's order before,
     # and an undecided child would have been judged again at its start. `front=None` (a caller
-    # that is not the split) writes no fence, as before.
+    # that is not the split) writes no fence, as before;
+    # the split passes `{}` for a parent with none.
     fence = ""
     if front is not None:
         from beeverforge.contracts.ticket import (
@@ -2112,9 +2113,10 @@ def _do_split(inp: SplitInput) -> str:
     `find_ticket` reuses keeps the body it was born with.
 
     Children go straight to TO-DO in ORDER (ADR-0013 D3, owner decision — keep the flow
-    autonomous). Single-line strict makes this dependency-safe: the poller picks them one at a
-    time in board order (creation order = 92a before 92b), and holds the floor until each MERGES
-    — so 92b only runs once 92a's code is on main. `split_to_todo: false` reverts to Backlog.
+    autonomous). Each part after the first carries the parts before it in its `depends_on`, whether
+    or not the parent had front matter, and the pickup holds a part until they are delivered — so
+    92b is not picked, whatever the lane count, until 92a's pull request is merged; a part before
+    it closed without delivery holds it too. `split_to_todo: false` reverts to Backlog.
 
     THROUGH THE CARDS' DOOR (ADR-0055, #414): each child is `filed` where the split policy puts it,
     and the parent is `closed` as split — not delivered, and not gone either: its promise stands
@@ -5301,7 +5303,7 @@ async def _not_while_a_prerequisite_is_open(project_name: str, open_refs: list[s
     from beeverforge.contracts.refs import split_parent_of
     from beeverforge.lifecycle.ports import withdrawn
     from beeverforge.runtime.card_repo import _is_default_repo, _ref_repo
-    from beeverforge.runtime.waits import said_dead, said_waits
+    from beeverforge.runtime.waits import said_dead, said_part_dead, said_waits
     from beeverforge.runtime.waits import waits_of as card_waits
 
     project = ProjectRegistry().get(project_name)
@@ -5366,6 +5368,7 @@ async def _not_while_a_prerequisite_is_open(project_name: str, open_refs: list[s
     # answered without a read
     seen_closed = {key(r): t for r, t in read.items()}
     dead: dict[str, bool | None] = {}      # key -> closed (True) / not found (False) / alive (None)
+    titles: dict[str, str] = {}            # key -> the title of a card a wait read
 
     async def is_dead(dep: str, spelled: str) -> bool | None:
         if dep not in dead:
@@ -5386,6 +5389,7 @@ async def _not_while_a_prerequisite_is_open(project_name: str, open_refs: list[s
                     unread.add(dep)
                     return None
             closed = str(getattr(card, "state", None) or "open").lower() == "closed"
+            titles[dep] = str(getattr(card, "title", "") or "")
             dead[dep] = True if closed and withdrawn(card) else None
             if dead[dep] and tracker is not None and split_parent_of(getattr(card, "title", "")):
                 # A CHILD SPLIT ONCE MORE (#1147) is not a wait that can never end: its work is its
@@ -5422,6 +5426,22 @@ async def _not_while_a_prerequisite_is_open(project_name: str, open_refs: list[s
                 await is_dead(dep, spelled)
             held_by = holding(ref)
         if not held_by:
+            # A SPLIT PART DOES NOT START WITHOUT THE PART BEFORE IT (#1160): a part that waits on a
+            # sibling part closed without delivery builds on work that is not on main, so it is
+            # held, and says which part it waits on and why. A wait on any other dead card is
+            # reported and the card goes on, as before.
+            mine = split_parent_of(getattr(read.get(ref), "title", ""))
+            lost = [(dep, spelled) for dep, spelled in outside_waits.items()
+                    if mine and dead.get(dep) is True
+                    and split_parent_of(titles.get(dep, "")) == mine]
+            if lost:
+                dep, spelled = lost[0]
+                activity.logger.info("BEEVERFORGE_PICKUP_WAITS %s is not started: the part before "
+                                     "it, %s, was closed without delivery", ref, spelled)
+                if tracker is not None:
+                    await asyncio.to_thread(_say_on_the_card, project, tracker, ref,
+                                            said_part_dead(spelled, language=language))
+                continue
             out.append(ref)
             # a wait that can never end is said, and the card goes on
             for dep, spelled in outside_waits.items():
