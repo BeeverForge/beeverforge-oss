@@ -5300,6 +5300,7 @@ async def _not_while_a_prerequisite_is_open(project_name: str, open_refs: list[s
     `engine` is the client that lists the running jobs when the caller is not an activity (the
     panel's "Scan TO-DO now" button, which holds its own); an activity leaves it out and the
     worker's client is used."""
+    from beeverforge import namespace
     from beeverforge.contracts.refs import split_parent_of
     from beeverforge.lifecycle.ports import withdrawn
     from beeverforge.runtime.card_repo import _is_default_repo, _ref_repo
@@ -5369,6 +5370,39 @@ async def _not_while_a_prerequisite_is_open(project_name: str, open_refs: list[s
     seen_closed = {key(r): t for r, t in read.items()}
     dead: dict[str, bool | None] = {}      # key -> closed (True) / not found (False) / alive (None)
     titles: dict[str, str] = {}            # key -> the title of a card a wait read
+    closed_waits: set[str] = set()         # keys of the waits read closed, delivered or not
+    delivery: dict[str, str | None] = {}   # key -> what the forge shows of that card's work
+
+    async def delivered(spelled: str) -> str | None:
+        """What the FORGE shows of the card `spelled`'s work (#1160), through the port and with no
+        provider named: `merged`, `closed` (its pull request was closed unmerged), `open`, `none`
+        (it never had one), or None when it could not be read — which is no verdict. A close
+        reason alone does not say a card was delivered: a pull request closed unmerged leaves its
+        issue open, or closed as completed, or with no reason at all."""
+        dep = key(spelled)
+        if dep not in delivery:
+            verdict: str | None = None
+            try:
+                repo, bare = _ref_repo(project, spelled)
+                where = "" if _is_default_repo(project, repo) else repo
+                forge = _forge_for(project)
+                url = await asyncio.to_thread(forge.pr_for_head, namespace.job_branch(bare),
+                                              repo=where)
+                if url is not None:
+                    state = (await asyncio.to_thread(forge.pr_status, pr=url, repo=where)
+                             if url else "none")
+                    verdict = state if state in ("merged", "closed", "open", "none") else None
+            except Exception as exc:  # noqa: BLE001 — an unread pull request is no verdict: the part waits
+                activity.logger.warning("BEEVERFORGE_PICKUP_PART_UNREAD the pull request of %s "
+                                        "could not be read (%s): the part after it does not start "
+                                        "this tick", spelled, exc)
+            delivery[dep] = verdict
+        return delivery[dep]
+
+    def sibling(ref: str, dep: str) -> bool:
+        """`dep` is another part of the split `ref` is a part of."""
+        mine = split_parent_of(getattr(read.get(ref), "title", ""))
+        return bool(mine) and split_parent_of(titles.get(dep, "")) == mine
 
     async def is_dead(dep: str, spelled: str) -> bool | None:
         if dep not in dead:
@@ -5390,6 +5424,8 @@ async def _not_while_a_prerequisite_is_open(project_name: str, open_refs: list[s
                     return None
             closed = str(getattr(card, "state", None) or "open").lower() == "closed"
             titles[dep] = str(getattr(card, "title", "") or "")
+            if closed:
+                closed_waits.add(dep)
             dead[dep] = True if closed and withdrawn(card) else None
             if dead[dep] and tracker is not None and split_parent_of(getattr(card, "title", "")):
                 # A CHILD SPLIT ONCE MORE (#1147) is not a wait that can never end: its work is its
@@ -5426,21 +5462,31 @@ async def _not_while_a_prerequisite_is_open(project_name: str, open_refs: list[s
                 await is_dead(dep, spelled)
             held_by = holding(ref)
         if not held_by:
-            # A SPLIT PART DOES NOT START WITHOUT THE PART BEFORE IT (#1160): a part that waits on a
-            # sibling part closed without delivery builds on work that is not on main, so it is
-            # held, and says which part it waits on and why. A wait on any other dead card is
-            # reported and the card goes on, as before.
-            mine = split_parent_of(getattr(read.get(ref), "title", ""))
-            lost = [(dep, spelled) for dep, spelled in outside_waits.items()
-                    if mine and dead.get(dep) is True
-                    and split_parent_of(titles.get(dep, "")) == mine]
-            if lost:
-                dep, spelled = lost[0]
+            # A SPLIT PART DOES NOT START ON A PART THAT WAS NOT DELIVERED (#1160): a part before
+            # it counts as delivered only when the forge shows its work merged — never from the
+            # issue's close reason alone. Its pull request closed unmerged, or a part closed
+            # without delivery that never had one, holds this part and says which part it waits
+            # on and why; a pull request that cannot be read (or is still open) holds it this tick
+            # and says nothing. A part closed as completed with no pull request at all, and a wait
+            # on any other dead card, behave as before.
+            lost, unsure = [], []
+            for dep, spelled in outside_waits.items():
+                if dep not in closed_waits or not sibling(ref, dep):
+                    continue
+                shown = await delivered(spelled)
+                if shown == "merged":
+                    continue
+                if shown == "closed" or (shown == "none" and dead.get(dep) is True):
+                    lost.append(spelled)
+                elif shown != "none":
+                    unsure.append(spelled)
+            if lost or unsure:
                 activity.logger.info("BEEVERFORGE_PICKUP_WAITS %s is not started: the part before "
-                                     "it, %s, was closed without delivery", ref, spelled)
-                if tracker is not None:
+                                     "it, %s, is not shown delivered", ref,
+                                     ", ".join(lost or unsure))
+                if lost and tracker is not None:
                     await asyncio.to_thread(_say_on_the_card, project, tracker, ref,
-                                            said_part_dead(spelled, language=language))
+                                            said_part_dead(lost[0], language=language))
                 continue
             out.append(ref)
             # a wait that can never end is said, and the card goes on
@@ -5464,10 +5510,18 @@ async def _not_while_a_prerequisite_is_open(project_name: str, open_refs: list[s
         activity.logger.info("BEEVERFORGE_PICKUP_WAITS %s is not started: it waits on %s, which "
                              "is still open", ref, ", ".join(in_column.get(d, d) for d in is_open))
         if tracker is not None:
-            spelled = written(ref)
+            wrote = written(ref)
+            # A PART BEFORE THIS ONE STILL OPEN BUT WITH ITS PULL REQUEST CLOSED UNMERGED will not
+            # end by itself: the card says that, not that it waits (#1160)
+            gone = [d for d in is_open if d in still_open and sibling(ref, d)
+                    and await delivered(wrote[d]) == "closed"]
+            if gone:
+                await asyncio.to_thread(_say_on_the_card, project, tracker, ref,
+                                        said_part_dead(wrote[gone[0]], language=language))
+                continue
             await asyncio.to_thread(
                 _say_on_the_card, project, tracker, ref,
-                said_waits([spelled[d] for d in is_open], language=language,
+                said_waits([wrote[d] for d in is_open], language=language,
                            decision=getattr(read.get(ref), "waits_decided", None),
                            # the reference this scan asks by, never the id the tracker answers:
                            # on a board of two repositories `acme/web#4` is answered as `#4`,

@@ -58,8 +58,8 @@ MUTATIONS = [
 
     # ── 3. the board says it ───────────────────────────────────────────────────────────────────
     ("a card that waits never says which card it waits for", ACTIVITIES,
-     "        if tracker is not None:\n            spelled = written(ref)",
-     "        if False:\n            spelled = written(ref)"),
+     "        if tracker is not None:\n            wrote = written(ref)",
+     "        if False:\n            wrote = written(ref)"),
 
     ("a wait is said again at every tick", ACTIVITIES,
      "    if key in _WAITS_SAID:\n        return",
