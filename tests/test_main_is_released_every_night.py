@@ -382,23 +382,51 @@ def _log(entries) -> str:
     return "".join(f"{sha}\t{author}\t{subject}\n" for sha, author, subject in entries)
 
 
-class Pulls:
-    """`git log`, `gh api repos/o/r/pulls/<n>` and `gh api repos/o/r/issues/<n>` as the list of
-    what merged reads them. An issue it does not hold is one GitHub no longer answers for."""
+def _merged(number: int, pull: dict, base: str = "main") -> dict:
+    """A pull request as GitHub lists it for a commit (`commits/<sha>/pulls`): merged into `base`."""
+    return {"number": number, "merged_at": "2026-12-13T16:10:35Z", "base": {"ref": base}, **pull}
 
-    def __init__(self, entries, pulls: dict[int, dict], issues: dict[int, str] | None = None):
+
+def _commit_pulls(sha: str, entries, pulls: dict[int, dict],
+                  belongs: dict[str, list[int]] | None) -> list[dict]:
+    """The pull requests GitHub links a commit to. Left to itself, a commit belongs to the pull
+    request its subject ends with, when that is one: what a squash merge leaves."""
+    if belongs is not None and sha in belongs:
+        return [_merged(number, pulls[number]) for number in belongs[sha]]
+    subject = next(subject for found, _author, subject in entries if found == sha)
+    last = re.search(r"\(#(\d+)\)$", subject)
+    return [_merged(int(last.group(1)), pulls[int(last.group(1))])] \
+        if last and int(last.group(1)) in pulls else []
+
+
+class Pulls:
+    """`git log`, `gh api repos/o/r/commits/<sha>/pulls` and `gh api repos/o/r/issues/<n>` as the
+    list of what merged reads them. An issue it does not hold is one GitHub no longer answers for.
+
+    `pulls/<n>` is what GitHub answers a pull request's number with, and a 404 for an issue's
+    (#1211): nothing here asks it, and a list that did would stop the way the night of 2026-12-14
+    stopped. `belongs` says which pull requests GitHub links a commit to, by its sha."""
+
+    def __init__(self, entries, pulls: dict[int, dict], issues: dict[int, str] | None = None,
+                 belongs: dict[str, list[int]] | None = None):
         self.entries, self.pulls, self.asked = entries, pulls, []
-        self.issues = issues or {}
+        self.issues, self.belongs = issues or {}, belongs
 
     def __call__(self, command: list[str]) -> str:
         self.asked.append(command)
         if command[:2] == ["git", "log"]:
             return _log(self.entries)
+        commit = re.fullmatch(r"repos/o/r/commits/([0-9a-f]{40})/pulls\?per_page=100", command[2])
+        if commit:
+            return json.dumps(_commit_pulls(commit.group(1), self.entries, self.pulls,
+                                            self.belongs))
         kind, number = command[2].split("/")[-2], int(command[2].rsplit("/", 1)[1])
         if kind == "issues":
             if number not in self.issues:
                 raise NIGHT.Stop(f"`gh api {command[2]}` failed in 4 tries: HTTP 404: Not Found")
             return json.dumps({"number": number, "title": self.issues[number]})
+        if number in self.issues and number not in self.pulls:
+            raise NIGHT.Stop(f"`gh api {command[2]}` failed in 4 tries: gh: Not Found (HTTP 404)")
         return json.dumps(self.pulls[number])
 
 
@@ -427,11 +455,101 @@ def test_the_list_names_every_pull_request_merged_and_the_issues_it_closes():
     log = pulls.asked[0]
     assert log[:3] == ["git", "log", "--first-parent"] and "--reverse" in log
     assert log[-1] == "v0.3.0..origin/main"
-    # every read of a pull request or an issue is one `_command` tries again when dropped
+    # every read of a commit's pull request or of an issue is one `_command` tries again when
+    # dropped
     for asked in pulls.asked[1:]:
         assert asked[:2] == ["gh", "api"] and len(asked) == 3 and NIGHT._again(asked)
     assert ["gh", "api", "repos/o/r/issues/70906"] in pulls.asked
-    assert ["gh", "api", "repos/o/r/pulls/70896"] not in pulls.asked     # the release's own
+    # the release's own pull request is asked about by nobody (#1211: nor is any `pulls/<n>`)
+    assert not [asked for asked in pulls.asked if OWN[0][0] in asked[-1] or "/pulls/" in asked[-1]]
+    assert ["gh", "api", f"repos/o/r/commits/{MERGED[0][0]}/pulls?per_page=100"] in pulls.asked
+
+
+#: What #1154 put on `main` on 2026-12-13, by a rebase merge and not a squash (the numbers are
+#: this file's): four commits, two of them under a subject that ends with the number of the ISSUE
+#: the pull request closes, and two under a subject that ends with none.
+REBASED = [
+    ("1" * 40, "BeeverForge Bot", "#70940: A test that already fails on main must not park a card"),
+    ("2" * 40, "BeeverForge Bot", "#70940: A test that already fails on main must not park a card"),
+    ("3" * 40, "BeeverForge Bot", "test: a base-red card never auto-merges (#70940)"),
+    ("4" * 40, "BeeverForge Bot", "fix: every gate re-run asks the red's base (#70940)"),
+]
+REBASED_PULL = {70954: {"title": "#70940: A test that already fails on main must not park a card",
+                        "body": "Automated for #70940.\n\nCloses #70940\n\nPart of #70700."}}
+
+
+def test_a_commit_whose_last_number_is_an_issue_s_does_not_stop_the_release():
+    """#1211: the night of 2026-12-14 stopped on `gh api repos/…/pulls/1143 … Not Found (HTTP 404)`.
+    A rebase merge leaves each commit of the pull request on `main` under its own subject, and two
+    of #1154's ended with the issue's number. The pull request is the one GitHub links the commit
+    to: it is listed once, with the issue it closes, and nothing asks `pulls/<the issue>`."""
+    belongs = {sha: [70954] for sha, _, _ in REBASED}
+    pulls = Pulls([*OWN, *REBASED, MERGED[1]],
+                  {**REBASED_PULL, 70907: {"title": "Not one cron", "body": "Fixes #70906."}},
+                  issues={70940: "A test that already fails on main must not park a card",
+                          70906: "One cron"}, belongs=belongs)
+    listed = NIGHT.merged_since("v0.3.0", "origin/main", repo="o/r", run=pulls)
+    assert listed["pulls"] == [
+        {"number": 70954, "title": REBASED_PULL[70954]["title"], "issues": [70940]},
+        {"number": 70907, "title": "Not one cron", "issues": [70906]},
+    ]          # once, not four times, and in the order main took them
+    assert listed["issues"] == [
+        {"number": 70940, "title": "A test that already fails on main must not park a card",
+         "pulls": [70954]},
+        {"number": 70906, "title": "One cron", "pulls": [70907]},
+    ]
+    assert not [asked for asked in pulls.asked if "/pulls/" in asked[-1]]
+    for sha, _, _ in REBASED:                    # every commit is asked: none is read from its text
+        assert ["gh", "api", f"repos/o/r/commits/{sha}/pulls?per_page=100"] in pulls.asked
+
+
+def test_a_commit_no_pull_request_merged_is_listed_by_its_title_whatever_its_subject_ends_with():
+    """#1211: a push straight to `main` whose subject ends with an issue's number, a commit of a
+    pull request merged into another branch, and one never merged: none of them is a pull request
+    of the release, and none stops it."""
+    push = ("a" * 40, "Roberto", "A hotfix pushed to main for the issue (#70940)")
+    elsewhere = ("b" * 40, "Roberto", "A cherry-pick, merged into a release branch (#70955)")
+    unmerged = ("c" * 40, "Roberto", "A commit an open pull request holds (#70956)")
+    pulls = Pulls([push, elsewhere, unmerged], {
+        70955: {"title": "[0.2] The same fix", "body": "Closes #70940.",
+                "base": {"ref": "release/0.2"}},
+        70956: {"title": "Still open", "body": "Closes #70941.", "merged_at": None}},
+        issues={70940: "The issue"}, belongs={push[0]: [], elsewhere[0]: [70955],
+                                              unmerged[0]: [70956]})
+    found = NIGHT.merged_since("v0.3.0", "origin/main", repo="o/r", run=pulls)
+    assert found == {"since": "v0.3.0", "issues": [], "pulls": [
+        {"sha": "aaaaaaa", "title": push[2]},
+        {"sha": "bbbbbbb", "title": elsewhere[2]},
+        {"sha": "ccccccc", "title": unmerged[2]}]}
+    assert not [asked for asked in pulls.asked if "/pulls/" in asked[-1] or "/issues/" in asked[-1]]
+
+
+def test_a_pull_request_merged_by_a_merge_commit_is_listed_by_its_number():
+    """#1211: its commit's subject is GitHub's own, `Merge pull request #n from …`, which ends with
+    no number and used to be listed by its sha."""
+    merge = ("a" * 40, "Roberto", "Merge pull request #70960 from o/a-branch")
+    pulls = Pulls([merge], {70960: {"title": "A branch", "body": "Closes #70941."}},
+                  issues={70941: "What it asked"}, belongs={merge[0]: [70960]})
+    found = NIGHT.merged_since("v0.3.0", "origin/main", repo="o/r", run=pulls)
+    assert found["pulls"] == [{"number": 70960, "title": "A branch", "issues": [70941]}]
+    assert found["issues"] == [{"number": 70941, "title": "What it asked", "pulls": [70960]}]
+
+
+def test_a_commit_s_pull_request_that_cannot_be_read_stops_the_release_by_name():
+    """A read the network dropped four times is not "no pull request", which would list the commit
+    by its title and leave the issue it closed out of the notes."""
+    def dropped(command):
+        if command[:2] == ["git", "log"]:
+            return _log(MERGED[:1])
+        raise NIGHT.Stop(f"`{' '.join(command[:4])}` failed in 4 tries: unexpected EOF")
+
+    with pytest.raises(NIGHT.Stop, match=rf"commit {'a' * 12} into `main` could not be read.*EOF"):
+        NIGHT.merged_since("v0.3.0", "origin/main", repo="o/r", run=dropped)
+    for answer in ("not json", '{"message": "No commit found"}'):
+        with pytest.raises(NIGHT.Stop, match="could not be read"):
+            NIGHT.merged_since("v0.3.0", "origin/main", repo="o/r",
+                               run=lambda command, a=answer: _log(MERGED[:1])
+                               if command[:2] == ["git", "log"] else a)
 
 
 def test_an_issue_two_pull_requests_close_is_listed_once_naming_both():
@@ -473,10 +591,11 @@ def test_the_list_s_file_is_removed_when_reading_what_merged_stops(forge):
         made.append(path)
         return handle, path
 
-    forge.log = _log(MERGED[:1])                      # #70895, which the fake does not know
+    forge.log = _log(MERGED[:1])
+    forge.unreadable = True                           # #70895's merge, which cannot be read
     NIGHT.tempfile.mkstemp, saved = tracked, NIGHT.tempfile.mkstemp
     try:
-        with pytest.raises(AssertionError, match="a call this fake does not know"):
+        with pytest.raises(NIGHT.Stop, match="could not be read"):
             forge.open(author="release-bot")
     finally:
         NIGHT.tempfile.mkstemp = saved
@@ -1037,6 +1156,8 @@ class Forge:
     log = ""
     merged_pulls: dict = {}
     merged_issues: dict = {}
+    belongs: dict | None = None           # the pull requests GitHub links a commit to, by sha
+    unreadable = False                    # a commit's pull requests the network drops every try
     handed = None
 
     def __call__(self, command: list[str]) -> str:
@@ -1067,8 +1188,13 @@ class Forge:
         repo = f"repos/{self.REPO}"
         if path.startswith("/users/"):
             return json.dumps({"id": 4242})
-        if path.startswith(f"{repo}/pulls/") and path.rsplit("/", 1)[1] in map(str, self.merged_pulls):
-            return json.dumps(self.merged_pulls[int(path.rsplit("/", 1)[1])])
+        commit = re.fullmatch(rf"{repo}/commits/([0-9a-f]{{40}})/pulls\?per_page=100", path)
+        if commit:
+            if self.unreadable:
+                raise NIGHT.Stop(f"`gh api {path}` failed in 4 tries: unexpected EOF")
+            entries = [tuple(line.split("\t", 2)) for line in self.log.splitlines()]
+            return json.dumps(_commit_pulls(commit.group(1), entries, self.merged_pulls,
+                                            self.belongs))
         if path.startswith(f"{repo}/issues/") and path.rsplit("/", 1)[1] in map(str, self.merged_issues):
             return json.dumps({"title": self.merged_issues[int(path.rsplit("/", 1)[1])]})
         if path.startswith(f"{repo}/pulls?"):
@@ -1180,6 +1306,23 @@ def test_the_version_pull_request_hands_the_assembly_every_merge_since_the_last_
     assert forge.handed["pulls"][0]["issues"] == [70894]
     assert forge.handed["issues"] == [{"number": 70894, "title": "Dropped", "pulls": [70895]},
                                       {"number": 70906, "title": "One cron", "pulls": [70907]}]
+
+
+def test_the_version_pull_request_is_built_when_a_commit_s_last_number_is_an_issue_s(forge):
+    """#1211, end to end: the night of 2026-12-14 stopped at the version pull request, on the
+    `pulls/<the issue>` of a rebased pull request's commit. The pull request is built, merged, and
+    its notes name the pull request and the issue it closed."""
+    forge.log = _log([*OWN, *REBASED])
+    forge.merged_pulls = REBASED_PULL
+    forge.merged_issues = {70940: "A test that already fails on main must not park a card"}
+    forge.belongs = {sha: [70954] for sha, _, _ in REBASED}
+    assert forge.open(author="release-bot") == "merged222"
+    assert forge.handed["pulls"] == [{"number": 70954, "title": REBASED_PULL[70954]["title"],
+                                      "issues": [70940]}]
+    assert [issue["number"] for issue in forge.handed["issues"]] == [70940]
+    # the one `pulls/<n>` this release reads is its own (#900): never a number from a subject
+    assert [call[2] for call in forge.calls
+            if call[:2] == ["gh", "api"] and re.search(r"/pulls/(?!900)", call[2])] == []
 
 
 def test_a_release_with_no_fragment_adds_no_fragment_directory(forge):
