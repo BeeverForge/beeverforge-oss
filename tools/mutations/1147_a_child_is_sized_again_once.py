@@ -75,6 +75,33 @@ MUTATIONS = [
 
     ("the column's titles are not read for the parts a tracker could not link",
      ACTIVITIES,
-     "        if (split_parent_of(getattr(read_card, \"title\", \"\")) == canonical_ref(ref)",
-     "        if (False"),
+     "        if split_parent_of(getattr(read_card, \"title\", \"\")) == me and other not in known:",
+     "        if False:"),
+
+    ("an ordinary sub-issue of a withdrawn card is counted as a part of a split (the waiter is held, "
+     "then started)",
+     ACTIVITIES,
+     "        if split_parent_of(getattr(part, \"title\", \"\")) != me:\n            continue",
+     "        if False:\n            continue"),
+
+    ("a card known not to be a split has its children read again on every poll",
+     ACTIVITIES,
+     "    if remembered and remembered in _NOT_A_SPLIT:\n        return None",
+     "    if False:\n        return None"),
+
+    ("a card known not to be a split is never remembered as one",
+     ACTIVITIES,
+     "            _NOT_A_SPLIT[remembered] = True",
+     "            pass"),
+
+    ("a child the column already read is read again",
+     ACTIVITIES,
+     "        part = column.get(canonical_ref(child))",
+     "        part = None"),
+
+    ("a re-size held for a person stays in the queue: pre-flight does not take it out",
+     ACTIVITIES,
+     "            _return_unready(project, tracker, ticket, why, _lang)\n"
+     "            return PreflightVerdict(verdict=\"not_ready\", reasons=why)",
+     "            return PreflightVerdict(verdict=\"not_ready\", reasons=why)"),
 ]

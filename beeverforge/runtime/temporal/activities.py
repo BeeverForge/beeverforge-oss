@@ -5051,70 +5051,105 @@ def _not_found(exc: Exception) -> bool:
 #: than pre-flight makes (#1147), so a split a person made by hand is followed and a loop ends.
 _SPLIT_WAIT_DEPTH = 4
 
+#: The cards closed as not delivered whose children were all read and none was split from them,
+#: per `(project, card)`, in this process: such a card is not a split, and its children's titles
+#: do not change once it is closed, so a later poll does not read them again. Only a POSITIVE
+#: answer is kept — a card whose links could not be read, or a child that could not be, is asked
+#: again next poll.
+_NOT_A_SPLIT: BoundedDict[tuple[str, str], bool] = BoundedDict(4096)
+
 
 def _the_work_of_a_split_card(tracker, ref: str, card, *, beside: dict | None = None,
-                              depth: int = 0, walking: frozenset[str] = frozenset()) -> str | None:
-    """What a wait on `card` — closed as not delivered — waits on, when `card` was SPLIT (#1147):
-    `None` when it was not (the wait is dead, as before), else the state of the work its children
-    carry, RECURSIVELY — the board's own rule for a split card (`triage.delivered_numbers`):
+                              project: str = "", depth: int = 0,
+                              walking: frozenset[str] = frozenset()) -> str | None:
+    """What a wait on `card` — closed as not delivered — waits on, when PRE-FLIGHT SPLIT `card`
+    (#1147): `None` when it did not (the wait is dead, as before), else the state of the work its
+    parts carry, RECURSIVELY — the board's own rule for a split card (`triage.delivered_numbers`):
 
-    - `"open"`: a card down the split is still open (a re-split child's grandchildren not yet
+    - `"open"`: a part down the split is still open (a re-split child's grandchildren not yet
       delivered), so what waits on `card` is held;
-    - `"unread"`: one could not be read this scan, which holds too and is no verdict;
-    - `"dead"`: every card down the split is closed, and one of them was closed without delivery
-      and was not split itself — the wait can never end, and is said, as any dead wait is;
-    - `"delivered"`: every card down the split was delivered — the wait is over.
+    - `"unread"`: a child could not be read this scan, which holds too and is no verdict;
+    - `"dead"`: every part down the split is closed, and one of them was closed without delivery
+      and was not split itself (or is gone) — the wait can never end, and is said, as any dead
+      wait is;
+    - `"delivered"`: every part down the split was delivered — the wait is over.
 
     A SPLIT CLOSES ITS CARD AS NOT DELIVERED, and a wait on that card read the close alone: a later
     sibling that waits on a child which was split once more started beside the grandchildren that
     carry its work, and was told it waited on a card closed without delivery. The split's own
     order holds inside each generation; this is what holds it across one.
 
-    THE CHILDREN ARE THE TRACKER'S NATIVE LINKS, as the splitter's own idempotency reads them, and
-    the cards `beside` (the column the scan already read) whose title says they were split from
-    `card` (`split_parent_of`) — a link is best-effort, a title is written on every tracker, and
-    the column costs no read. One read per card down the split, and only for a wait on a card
-    closed without delivery."""
-    from beeverforge.contracts.refs import canonical_ref, split_parent_of
+    A PART IS A CHILD WHOSE TITLE SAYS IT WAS SPLIT FROM `card` (`split_parent_of`), at every
+    level, and nothing else. A native link alone is not a split: an epic a person closed as not
+    planned keeps its ordinary sub-issues, and a wait on it is dead whatever they become — read as
+    a split, its waiter was held while they were open and started once they shipped.
 
-    children = list(_children_safe(tracker, ref))
-    known = {canonical_ref(c) for c in children}
-    for other, read_card in (beside or {}).items():
-        if (split_parent_of(getattr(read_card, "title", "")) == canonical_ref(ref)
-                and canonical_ref(other) not in known):
-            children.append(str(other))
-            known.add(canonical_ref(other))
-    if not children:
-        return None
+    WHERE THE CHILDREN ARE FOUND: the tracker's native links, as the splitter's own idempotency
+    reads them, and the cards `beside` (the column the scan already read) titled as split from
+    `card`, since a link is best-effort and a title is written on every tracker.
+
+    WHAT IT READS: one `get_ticket` per child the column did not already read, stopping at the
+    first part still open — and only for a wait on a card closed without delivery. A card whose
+    children are all read and none is its part is kept as not a split for `project`
+    (`_NOT_A_SPLIT`), and is not read again by a later poll in this process."""
+    from beeverforge.contracts.refs import canonical_ref, split_parent_of
     from beeverforge.lifecycle.ports import withdrawn
 
+    me = canonical_ref(ref)
+    remembered = (project, me) if project else None
+    if remembered and remembered in _NOT_A_SPLIT:
+        return None
+    column = {canonical_ref(r): c for r, c in (beside or {}).items()}
+    children = list(_children_safe(tracker, ref))
+    known = {canonical_ref(c) for c in children}
+    for other, read_card in column.items():
+        if split_parent_of(getattr(read_card, "title", "")) == me and other not in known:
+            children.append(other)
+            known.add(other)
+    if not children:
+        return None
+
+    parts = 0
+    unread = gone = False
     worst = "delivered"
     for child in children:
-        try:
-            part = tracker.get_ticket(child)
-        except Exception as exc:  # noqa: BLE001 — a card that cannot be read holds, and is said
-            if _not_found(exc):
-                worst = "dead" if worst == "delivered" else worst
+        part = column.get(canonical_ref(child))
+        if part is None:
+            try:
+                part = tracker.get_ticket(child)
+            except Exception as exc:  # noqa: BLE001 — a card that cannot be read holds, and is said
+                if _not_found(exc):
+                    gone = True
+                    continue
+                activity.logger.info("the child %s of %s could not be read (%s): what waits on "
+                                     "it is held this poll", child, ref, exc)
+                unread = True
                 continue
-            activity.logger.info("the part %s of the split card %s could not be read (%s)",
-                                 child, ref, exc)
-            worst = "unread"
-            continue
+        if split_parent_of(getattr(part, "title", "")) != me:
+            continue        # a native child that is not this card's part: an ordinary sub-issue
+        parts += 1
         if str(getattr(part, "state", None) or "open").lower() != "closed":
             return "open"   # held: nothing below changes that
         if not withdrawn(part):
             continue        # delivered
         deeper = None
-        if depth + 1 < _SPLIT_WAIT_DEPTH and str(child) not in walking:
+        if depth + 1 < _SPLIT_WAIT_DEPTH and canonical_ref(child) not in walking:
             deeper = _the_work_of_a_split_card(tracker, str(child), part, beside=beside,
-                                               depth=depth + 1, walking=walking | {str(ref)})
+                                               project=project, depth=depth + 1,
+                                               walking=walking | {me})
         if deeper == "open":
             return "open"
         if deeper == "unread":
-            worst = "unread"
+            unread = True
         elif deeper != "delivered" and worst == "delivered":
             worst = "dead"  # closed without delivery and not split, or split with a dead part
-    return worst
+    if unread:
+        return "unread"     # a child not read may be a part still open: no verdict this poll
+    if not parts:
+        if remembered and not gone:
+            _NOT_A_SPLIT[remembered] = True
+        return None
+    return "dead" if gone else worst
 
 
 def _say_on_the_card(project, tracker, ref: str, sentence: str) -> None:
@@ -5304,7 +5339,7 @@ async def _not_while_a_prerequisite_is_open(project_name: str, open_refs: list[s
                 # A CARD CLOSED AS NOT DELIVERED BECAUSE IT WAS SPLIT (#1147) is not a wait that
                 # can never end: its work is its children's, and the wait is on them
                 split = await asyncio.to_thread(_the_work_of_a_split_card, tracker, spelled, card,
-                                                beside=read)
+                                                beside=read, project=project_name)
                 if split is not None:
                     dead[dep] = True if split == "dead" else None
                     if split == "open":
