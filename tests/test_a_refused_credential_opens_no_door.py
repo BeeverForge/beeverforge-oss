@@ -916,7 +916,8 @@ def _manual_start_scope(b: Bench, name: str) -> None:
     started = _gh_trapped(b)
     b.monkeypatch.setattr("beeverforge.adapters.board.build_board",
                           lambda *a, **kw: pytest.fail("a refused credential built a board"))
-    assert refusal(project, "1")
+    said = refusal(project, "1")
+    assert name in said and "refused" in said
     assert not started, started
 
 

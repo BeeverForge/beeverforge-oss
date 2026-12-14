@@ -14,8 +14,16 @@ MUTATIONS = [
      "    if why := start_scope_refusal(project, issue):",
      '    if why := "":'),
     ("the board's answer is ignored", SCOPE,
-     "        inside = holds(ref) if callable(holds) else True",
+     "        if callable(getattr(board, \"start_holds\", None)):\n"
+     "            inside = cast(StartScoped, board).start_holds(ref)\n"
+     "        elif callable(getattr(board, \"holds\", None)):\n"
+     "            inside = cast(Scoped, board).holds(ref)\n"
+     "        else:\n"
+     "            inside = True",
      "        inside = True"),
+    ("the Azure start falls back to the Epic-only scope", SCOPE,
+     '        if callable(getattr(board, "start_holds", None)):',
+     "        if False:"),
     ("a card belonging to another repository is started here", SCOPE,
      '        home = runs_elsewhere(project, getattr(ticket, "belongs_to", None))',
      '        home = ""'),

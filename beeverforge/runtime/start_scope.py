@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from typing import cast
 
 log = logging.getLogger("beeverforge.start_scope")
 
@@ -10,24 +11,31 @@ log = logging.getLogger("beeverforge.start_scope")
 def refusal(project, ref: str) -> str:
     """A reason not to start, or an empty string after both reads succeed."""
     from beeverforge.adapters.board import build_board
+    from beeverforge.adapters.board.base import Scoped, StartScoped
     from beeverforge.adapters.tracker.registry import build_tracker
     from beeverforge.credentials import axis_refusal, tracker_token_for
     from beeverforge.factory import bot_token_provider_for
     from beeverforge.product.voice import (
         card_belongs_elsewhere,
         card_outside_the_slice,
+        card_start_credential_refused,
         card_start_unreadable,
     )
     from beeverforge.runtime.card_repo import runs_elsewhere
 
     try:
         if why := axis_refusal(project, "tracker"):
-            raise RuntimeError(why)
+            return card_start_credential_refused(ref=ref, why=why,
+                                                 language=getattr(project, "language", None))
         token = tracker_token_for(project)
         provider = None if token else bot_token_provider_for(project, "tracker")
         board = build_board(project, token=token, token_provider=provider)
-        holds = getattr(board, "start_holds", None) or getattr(board, "holds", None)
-        inside = holds(ref) if callable(holds) else True
+        if callable(getattr(board, "start_holds", None)):
+            inside = cast(StartScoped, board).start_holds(ref)
+        elif callable(getattr(board, "holds", None)):
+            inside = cast(Scoped, board).holds(ref)
+        else:
+            inside = True
         if inside is False:
             named = getattr(board, "scope_named", None)
             return card_outside_the_slice(ref=ref, project=project.name,

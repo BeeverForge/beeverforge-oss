@@ -78,6 +78,39 @@ def test_an_azure_start_checks_epic_before_team_area(monkeypatch):
     assert board.start_holds("42") is False
 
 
+@pytest.mark.parametrize("durable", [False, True])
+def test_azure_start_refuses_an_item_in_another_teams_area(monkeypatch, tmp_path, durable):
+    from beeverforge import credentials
+    from beeverforge.adapters import board as boards
+    from beeverforge.adapters.board.azure_devops import AzureBoardsBoard
+    from beeverforge.adapters.tracker import registry
+
+    project = Project(name="api", repo_path=str(tmp_path),
+                      tracker=ProviderRef(kind="azure_devops", repo="Desk"))
+    board = AzureBoardsBoard(organization="acme", project="Desk", team="Platform", token="test")
+    # `holds` alone answers True without an Epic, but the team-area query finds no such item.
+    assert board.holds("42") is True
+    monkeypatch.setattr(board, "_team_area_clause", lambda: "([System.AreaPath] UNDER 'Desk\\API')")
+    monkeypatch.setattr(board, "_run", lambda where: [])
+    monkeypatch.setattr(catalog, "_project", lambda name: (project, None))
+    monkeypatch.setattr(credentials, "tracker_token_for", lambda project: None)
+    monkeypatch.setattr(boards, "build_board", lambda *a, **kw: board)
+    monkeypatch.setattr(registry, "build_tracker", lambda *a, **kw: pytest.fail(
+        "the other team's card must not be fetched"))
+    launched = []
+
+    async def durable_start(*args, **kwargs):
+        launched.append("durable")
+        return catalog.done("started")
+
+    monkeypatch.setattr(catalog, "_start_durable", durable_start)
+    monkeypatch.setattr("subprocess.Popen", lambda *a, **kw: launched.append("local"))
+    out = asyncio.run(catalog._start(
+        project="api", issue="42", by=Actor(id="ana", display="Ana", via="panel"),
+        sandbox="worktree", durable=durable))
+    assert not out.ok and launched == []
+
+
 def test_an_azure_start_does_not_guess_the_default_team(monkeypatch):
     from beeverforge.adapters.board.azure_devops import AzureBoardsBoard
 
@@ -193,6 +226,27 @@ def test_a_scoped_jira_board_checks_the_specific_key_once(monkeypatch):
     assert refusal(project, "DAR-2")
     assert len(queries) == 1
     assert 'labels = "api"' in queries[0] and 'key = "DAR-2"' in queries[0]
+
+
+def test_an_unscoped_jira_start_makes_no_scope_search(monkeypatch):
+    from beeverforge import credentials
+    from beeverforge.adapters import board as boards
+    from beeverforge.adapters.board.jira import JiraProjectBoard
+    from beeverforge.adapters.tracker import registry
+    from beeverforge.runtime.start_scope import refusal
+
+    project = Project(name="api", repo_path="/repo",
+                      tracker=ProviderRef(kind="jira", repo="DAR"))
+    tracker = type("Tracker", (), {
+        "project_key": "DAR", "scope_jql": "",
+        "get_ticket": lambda self, ref: type("Ticket", (), {"belongs_to": None})(),
+    })()
+    board = JiraProjectBoard(tracker)
+    monkeypatch.setattr(board, "_search", lambda jql: pytest.fail("unscoped board searched"))
+    monkeypatch.setattr(credentials, "tracker_token_for", lambda project: None)
+    monkeypatch.setattr(boards, "build_board", lambda *a, **kw: board)
+    monkeypatch.setattr(registry, "build_tracker", lambda *a, **kw: tracker)
+    assert refusal(project, "DAR-2") == ""
 
 
 def test_an_unreadable_start_is_explained_in_the_projects_language(monkeypatch):

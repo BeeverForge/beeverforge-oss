@@ -6645,6 +6645,16 @@ def card_start_unreadable(*, ref: str, project: str, language: str | None = None
     return _pick(messages, language).format(project=project, ref=ref)
 
 
+def card_start_credential_refused(*, ref: str, why: str, language: str | None = None) -> str:
+    """Say which credential was refused, without replacing it with another one."""
+    messages = {
+        "en": ("{ref} was not started: {why}. Nothing was changed — fix the credential and retry."),
+        "pt-BR": ("{ref} não foi iniciado: {why}. Nada foi alterado — corrija a credencial e "
+                  "tente de novo."),
+    }
+    return _pick(messages, language).format(ref=ref, why=why)
+
+
 #: A CARD IN A COLUMN NO STAGE IS (#521). The door cannot tell where such a card is in its life, and
 #: it refuses rather than guesses — that stays. What the refusal said about it was *"map it in the
 #: project's tracker options"*, in English to every conversation, naming neither the option nor
