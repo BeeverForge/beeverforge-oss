@@ -53,6 +53,12 @@ MUTATIONS = [
      ' "--format=%H%x09%an%x09%s",\n',
      '    printed = run(["git", "log", "--first-parent", "--format=%H%x09%an%x09%s",\n'),
 
+    # RETIRED 2026-12-14: two rows of #1213 cut `is_pull`, which asked the issues whether a number a
+    # subject ends with is a pull request. A commit's pull request is now the one GitHub links it to
+    # (`merged_into_main`), and the same two claims, a subject's number is not read as a pull request's
+    # and a read that cannot be made is not "no pull request", are held by the rows of
+    # `1211_a_release_lists_the_pull_request_github_links_a_commit_to.py`.
+
     ("the issues a pull request closes are not read", SCRIPT,
      '        issues = closed_by(pull.get("body") or "", repo)\n',
      "        issues = []\n"),

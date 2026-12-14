@@ -552,6 +552,21 @@ def test_a_commit_s_pull_request_that_cannot_be_read_stops_the_release_by_name()
                                if command[:2] == ["git", "log"] else a)
 
 
+def test_a_commit_whose_subject_ends_in_an_issue_s_number_is_listed_by_its_title():
+    """#1211: a pull request merged by rebase left commits ending in their ISSUE's number on `main`,
+    and `pulls/<that issue>` answered 404, which stopped the night's release."""
+    entries = [("f" * 40, "Roberto", "Tests: a red that is the base's parks no card (#70906)"),
+               MERGED[1]]
+    pulls = Pulls(entries, {70907: {"title": "A night goes on", "body": "Closes #70906."}},
+                  issues={70906: "Six"})
+    listed = NIGHT.merged_since("v0.3.0", "origin/main", repo="o/r", run=pulls)
+    assert listed["pulls"] == [
+        {"sha": "fffffff", "title": "Tests: a red that is the base's parks no card (#70906)"},
+        {"number": 70907, "title": "A night goes on", "issues": [70906]}]
+    assert listed["issues"] == [{"number": 70906, "title": "Six", "pulls": [70907]}]
+    assert ["gh", "api", "repos/o/r/pulls/70906"] not in pulls.asked
+
+
 def test_an_issue_two_pull_requests_close_is_listed_once_naming_both():
     """#912: an issue is listed once, at the first pull request that closes it."""
     pulls = Pulls(MERGED[:2], {70895: {"title": "First", "body": "Fixes #70906."},
