@@ -143,6 +143,20 @@ MUTATIONS = [
      "                    elif False:",
      PARKED),
 
+    ("a refused split whose child is called after a rate limit is sized again on a timer",
+     WORKFLOW,
+     "CAUSE_REQUIREMENT if reset_at is not None or refusal else",
+     "CAUSE_REQUIREMENT if reset_at is not None else",
+     "tests/test_temporal_workflow.py::"
+     "test_a_refused_split_that_names_a_rate_limited_child_waits_for_a_person"),
+
+    ("a split already in flight is handed the new requirement when its history is replayed",
+     WORKFLOW,
+     "                    if workflow.patched(\"split-requires-child-criteria\"):",
+     "                    if True:",
+     "tests/test_temporal_workflow.py::"
+     "test_a_split_that_failed_before_the_criteria_shipped_replays_on_its_own_path"),
+
     ("the sentence is cut before it has named every child",
      WORKFLOW,
      "            return str(cur.message)[:900]",

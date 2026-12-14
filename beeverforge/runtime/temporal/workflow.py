@@ -3344,8 +3344,9 @@ class JobWorkflow:
                              f"{why} — split it manually",
                         # DECLARED, NOT RE-READ: the note names a rate limit, which the tech-lead
                         # would read as throttling and auto-resume — into a run of the ticket the
-                        # sizer said is too large. The ticket needs a person.
-                        hold_cause=CAUSE_REQUIREMENT if reset_at is not None else "",
+                        # sizer said is too large. The ticket needs a person. A refusal names the
+                        # children, and one called "Retry on a rate limit" read the same way.
+                        hold_cause=CAUSE_REQUIREMENT if reset_at is not None or refusal else "",
                     )
         return await self._gather(params, v)  # fit / degraded
 
