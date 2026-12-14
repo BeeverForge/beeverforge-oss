@@ -519,9 +519,12 @@ def merged_into_main(sha: str, *, repo: str,
     run = run or _command
     try:
         listed = json.loads(run(["gh", "api", f"repos/{repo}/commits/{sha}/pulls?per_page=100"]))
-        return [one for one in listed
+        made = [one for one in listed
                 if one.get("merged_at") and (one.get("base") or {}).get("ref") == MAIN]
-    except (Stop, ValueError, TypeError, AttributeError) as error:
+        for one in made:
+            int(one["number"]), str(one["title"])    # a pull request GitHub did not describe
+        return made
+    except (Stop, ValueError, TypeError, AttributeError, KeyError) as error:
         raise Stop(f"the pull request that merged commit {sha[:12]} into `{MAIN}` could not be "
                    f"read ({error}), so the release's notes cannot list what it merged") from None
 

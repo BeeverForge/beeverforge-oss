@@ -545,7 +545,10 @@ def test_a_commit_s_pull_request_that_cannot_be_read_stops_the_release_by_name()
 
     with pytest.raises(NIGHT.Stop, match=rf"commit {'a' * 12} into `main` could not be read.*EOF"):
         NIGHT.merged_since("v0.3.0", "origin/main", repo="o/r", run=dropped)
-    for answer in ("not json", '{"message": "No commit found"}'):
+    merged = {"merged_at": "2026-12-13T16:10:35Z", "base": {"ref": "main"}}
+    for answer in ("not json", '{"message": "No commit found"}',
+                   json.dumps([{**merged, "title": "A pull request with no number"}]),
+                   json.dumps([{**merged, "number": 70954}])):
         with pytest.raises(NIGHT.Stop, match="could not be read"):
             NIGHT.merged_since("v0.3.0", "origin/main", repo="o/r",
                                run=lambda command, a=answer: _log(MERGED[:1])

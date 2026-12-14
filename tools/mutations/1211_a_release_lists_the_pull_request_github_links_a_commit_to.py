@@ -47,12 +47,18 @@ MUTATIONS = [
 
     # ── the reading ─────────────────────────────────────────────────────────────────────────
     ("a read of a commit's pull request that failed is no pull request", SCRIPT,
-     "    except (Stop, ValueError, TypeError, AttributeError) as error:\n"
+     "    except (Stop, ValueError, TypeError, AttributeError, KeyError) as error:\n"
      "        raise Stop(f\"the pull request that merged commit",
-     "    except (Stop, ValueError, TypeError, AttributeError) as error:\n"
+     "    except (Stop, ValueError, TypeError, AttributeError, KeyError) as error:\n"
      "        return []\n        raise Stop(f\"the pull request that merged commit"),
 
+    ("a pull request with no number or no title is read half and raises a KeyError", SCRIPT,
+     "    except (Stop, ValueError, TypeError, AttributeError, KeyError) as error:\n"
+     "        raise Stop(f\"the pull request that merged commit",
+     "    except (Stop, ValueError, TypeError, AttributeError) as error:\n"
+     "        raise Stop(f\"the pull request that merged commit"),
+
     ("the read asks about the commit, not the pull requests GitHub links it to", SCRIPT,
-     '/pulls?per_page=100"]))\n        return [one for one in listed\n',
-     '"]))\n        return [one for one in listed\n'),
+     '/pulls?per_page=100"]))\n        made = [one for one in listed\n',
+     '"]))\n        made = [one for one in listed\n'),
 ]
