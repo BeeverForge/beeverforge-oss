@@ -283,8 +283,8 @@ def proofs(tmp_path, monkeypatch):
     return tmp_path
 
 
-def _compare(box, base_commit, proofs_dir, path=Path(".")):
-    ws = SimpleNamespace(branch="beeverforge/9", path=path, base_commit=base_commit)
+def _compare(box, base_commit, proofs_dir, path=Path("."), **host):
+    ws = SimpleNamespace(branch="beeverforge/9", path=path, base_commit=base_commit, **host)
     return _runner(box)._compare_with_base(
         _ticket(), ws, "main", _failing("tests/test_a.py::test_one"), False)
 
@@ -547,6 +547,30 @@ def test_a_branch_that_moved_past_the_proven_commit_is_rerun(git_bed, proofs, tm
     _compare(box, None, proofs, path=repo)
 
     assert any("worktree add" in c for c in box.calls)
+
+
+# ── the container box: `path` is `/work` inside the box, the host reads its clone at `host_path` ─
+
+def test_a_branch_base_on_the_container_box_is_resolved_in_the_host_clone_and_the_set_is_used(
+        git_bed, proofs, tmp_path):
+    repo, head = _real_repo(git_bed, tmp_path)
+    save(prove("demo", "img", _probes(run=_red_box, commit=head)), root=proofs)
+    box = _NoBox()
+
+    got = _compare(box, None, proofs, path=Path("/work"), host_path=repo)
+
+    assert box.calls == [] and got.base_red == ("tests/test_a.py::test_one",)
+
+
+def test_a_short_base_commit_on_the_container_box_is_resolved_in_the_host_clone(
+        git_bed, proofs, tmp_path):
+    repo, head = _real_repo(git_bed, tmp_path)
+    save(prove("demo", "img", _probes(run=_red_box, commit=head)), root=proofs)
+    box = _NoBox()
+
+    got = _compare(box, head[:10], proofs, path=Path("/work"), host_path=repo)
+
+    assert box.calls == [] and got.base_red == ("tests/test_a.py::test_one",)
 
 
 def test_the_host_resolves_a_branch_to_its_full_commit_and_nothing_else_to_one(git_bed, tmp_path):
