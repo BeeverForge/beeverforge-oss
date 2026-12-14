@@ -114,8 +114,10 @@ MUTATIONS = [
 
     ("a repository-qualified reference is treated as outside the Epic",
      BOARD,
-     "ref_number(split_repo_ref(ref)[1])",
-     "ref_number(ref)"),
+     "number = ref_number(split_repo_ref(ref)[1])\n"
+     "        return number is not None and str(number) in below",
+     "number = ref_number(ref)\n"
+     "        return number is not None and str(number) in below"),
 
     ("the refusal of a card outside the slice no longer names the scope",
      BOARD,
