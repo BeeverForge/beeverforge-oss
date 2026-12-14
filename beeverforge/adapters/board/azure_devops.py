@@ -156,6 +156,7 @@ class AzureBoardsBoard:
         # so this de-duplicates the calls inside one read and can never serve a stale board across
         # ticks — a column added in the ADO UI is visible on the next one.
         self._team_cache: str = ""
+        self._team_uncertain = False
         self._board_cache: str = ""
         self._columns_cache: list[dict] | None = None
         self._area_cache: str | None = None
@@ -219,6 +220,7 @@ class AzureBoardsBoard:
                         "DevOps's naming convention %r. If the board now reads as missing, THIS "
                         "guess is why: declare `team` in the project's tracker options.",
                         self.organization, self.project, str(exc)[:200], convention)
+        self._team_uncertain = not bool(name)
         self._team_cache = name or convention
         return self._team_cache
 
@@ -491,6 +493,11 @@ class AzureBoardsBoard:
         number = ref_number(split_repo_ref(ref)[1])
         if number is None:
             return False
+        self._resolve_team()
+        if self._team_uncertain:
+            # The board's ordinary read can use the naming convention as a fallback. A start
+            # cannot prove the card belongs to the right team with a guessed team name.
+            return None
         area = self._team_area_clause()
         if not area:
             # The regular queue deliberately degrades to a project-wide read on failure. A

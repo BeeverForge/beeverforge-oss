@@ -56,7 +56,7 @@ def test_a_start_refuses_an_outside_or_unreadable_slice(
 def test_an_azure_start_checks_the_teams_area(monkeypatch, area, result, expected):
     from beeverforge.adapters.board.azure_devops import AzureBoardsBoard
 
-    board = AzureBoardsBoard(organization="acme", project="Desk", token="test")
+    board = AzureBoardsBoard(organization="acme", project="Desk", team="Team", token="test")
     queries = []
     monkeypatch.setattr(board, "_team_area_clause", lambda: area)
     monkeypatch.setattr(board, "_run", lambda where: queries.append(where) or result)
@@ -70,12 +70,27 @@ def test_an_azure_start_checks_the_teams_area(monkeypatch, area, result, expecte
 def test_an_azure_start_checks_epic_before_team_area(monkeypatch):
     from beeverforge.adapters.board.azure_devops import AzureBoardsBoard
 
-    board = AzureBoardsBoard(organization="acme", project="Desk", token="test",
+    board = AzureBoardsBoard(organization="acme", project="Desk", team="Team", token="test",
                              scope_epic="100")
     monkeypatch.setattr(board, "_epic_ids", lambda: frozenset({"41"}))
     monkeypatch.setattr(board, "_team_area_clause", lambda: pytest.fail(
         "a card outside the Epic must be refused first"))
     assert board.start_holds("42") is False
+
+
+def test_an_azure_start_does_not_guess_the_default_team(monkeypatch):
+    from beeverforge.adapters.board.azure_devops import AzureBoardsBoard
+
+    board = AzureBoardsBoard(organization="acme", project="Desk", token="test")
+
+    class Unreadable:
+        def call(self, *args, **kwargs):
+            raise RuntimeError("default team unavailable")
+
+    monkeypatch.setattr(board, "_client", lambda **kwargs: Unreadable())
+    monkeypatch.setattr(board, "_team_area_clause", lambda: pytest.fail(
+        "a guessed default team cannot authorize a start"))
+    assert board.start_holds("42") is None
 
 
 @pytest.mark.parametrize(("home", "refused"), [

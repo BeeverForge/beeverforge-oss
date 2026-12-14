@@ -32,4 +32,7 @@ MUTATIONS = [
      "            # The regular queue deliberately degrades to a project-wide read on failure.",
      "        if False:\n"
      "            # The regular queue deliberately degrades to a project-wide read on failure."),
+    ("a guessed Azure default team authorizes the start", BOARD,
+     "        if self._team_uncertain:\n",
+     "        if False:\n"),
 ]
