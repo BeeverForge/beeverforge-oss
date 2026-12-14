@@ -483,6 +483,23 @@ class AzureBoardsBoard:
         number = ref_number(split_repo_ref(ref)[1])
         return number is not None and str(number) in below
 
+    def start_holds(self, ref: str) -> bool | None:
+        """A start by id must be in both the Epic slice and the team's area paths."""
+        inside = self.holds(ref)
+        if inside is not True:
+            return inside
+        number = ref_number(split_repo_ref(ref)[1])
+        if number is None:
+            return False
+        area = self._team_area_clause()
+        if not area:
+            # The regular queue deliberately degrades to a project-wide read on failure. A
+            # manual start cannot treat that superset as proof that the card is this team's.
+            return None
+        found = self._run(f"[System.TeamProject] = @project AND {area} "
+                          f"AND [System.Id] = {number}")
+        return None if found is None else str(number) in found
+
     def scope_named(self) -> str:
         """`within scope_epic '<id>'` for the gate's refusal of a card outside the slice, `""`
         without a scope — the option is this row's, so generic code does not spell it."""

@@ -59,6 +59,24 @@ log = logging.getLogger("beeverforge.board")
 
 
 @runtime_checkable
+class Scoped(Protocol):
+    """A board that can tell whether a card is inside its project's slice."""
+
+    def holds(self, ref: str) -> bool | None:
+        """True inside, False outside, None when the scope cannot be read."""
+        ...
+
+
+@runtime_checkable
+class StartScoped(Protocol):
+    """A board with a stricter scope for starts by id, such as a team's area paths."""
+
+    def start_holds(self, ref: str) -> bool | None:
+        """True inside, False outside, None when the scope cannot be read."""
+        ...
+
+
+@runtime_checkable
 class Rankable(Protocol):
     """A board whose backlog ORDER can be written — the product owner's second verb (#33).
 

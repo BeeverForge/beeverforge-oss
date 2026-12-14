@@ -901,6 +901,25 @@ def _worker_builds(b: Bench, name: str) -> None:
     _no_gh_started(b, forge, tracker)
 
 
+def _manual_start_scope(b: Bench, name: str) -> None:
+    """A refused tracker credential cannot be replaced by an ambient login on a manual start."""
+    from beeverforge.contracts.project import Project, ProviderRef
+    from beeverforge.runtime.start_scope import refusal
+
+    _mint_is_fallback(b)
+    _the_minter_is_fallback(b)
+    _ambient_login(b)
+    b.monkeypatch.setenv(name, FALLBACK)
+    project = Project(name="acme", repo_path="/tmp/acme",
+                      tracker=ProviderRef(kind="github", repo="acme/app",
+                                          options={"token_env": name}))
+    started = _gh_trapped(b)
+    b.monkeypatch.setattr("beeverforge.adapters.board.build_board",
+                          lambda *a, **kw: pytest.fail("a refused credential built a board"))
+    assert refusal(project, "1")
+    assert not started, started
+
+
 def _github_board(b: Bench, name: str) -> None:
     """The GitHub board a tracker reads its columns from refuses as the tracker does."""
     from beeverforge.adapters.board import build_board
@@ -1217,6 +1236,8 @@ CONSUMERS = {
                                             lambda: (PROJECT_NAME,), _pull),
     "the worker's tracker and forge": Consumer("beeverforge/runtime/temporal/activities.py",
                                                lambda: (PROJECT_NAME,), _worker_builds),
+    "the manual start's scope": Consumer("beeverforge/runtime/start_scope.py",
+                                         lambda: (PROJECT_NAME,), _manual_start_scope),
     "Jira's row": Consumer("beeverforge/adapters/tracker/registry.py", lambda: (PROJECT_NAME,),
                            _jira_row),
     "the GitHub board": Consumer("beeverforge/adapters/board/factory.py", lambda: (PROJECT_NAME,),

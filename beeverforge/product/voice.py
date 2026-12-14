@@ -6601,6 +6601,8 @@ def card_raced(*, ref: str, language: str | None = None) -> str:
 #: it (`pickup`), and a job started on it is not sized (`preflight`). Each names where it belongs.
 _CARD_BELONGS_ELSEWHERE = {
     "pt-BR": {
+        "start": ("O {ref} é de `{home}`, mas este projeto trabalha no repositório `{here}`. "
+                  "Ele não foi iniciado — abra esse trabalho no quadro de `{home}`."),
         "queue": ("O {ref} é de `{home}`: a mudança dele está no código de `{home}`, e os cards "
                   "deste quadro rodam no repositório `{here}`. Ele não foi posto na fila — abra "
                   "esse trabalho no quadro de `{home}`."),
@@ -6611,6 +6613,8 @@ _CARD_BELONGS_ELSEWHERE = {
                       "código que ele muda não está — abra esse trabalho no quadro de `{home}`"),
     },
     "en": {
+        "start": ("{ref} belongs to `{home}`, but this project works in `{here}`. It was not "
+                  "started — open this work on `{home}`'s board."),
         "queue": ("{ref} belongs to `{home}`: its change is in `{home}`'s code, and this board's "
                   "cards run in the `{here}` repository. It was not queued — open this work on "
                   "`{home}`'s board."),
@@ -6628,6 +6632,17 @@ def card_belongs_elsewhere(kind: str, *, ref: str, home: str, here: str,
     """Why card `ref` is not run in `here`: its change belongs to `home` (#665)."""
     return _pick(_CARD_BELONGS_ELSEWHERE, language)[kind].format(ref=ref_label(ref), home=home,
                                                                  here=here)
+
+
+def card_start_unreadable(*, ref: str, project: str, language: str | None = None) -> str:
+    """A manual start cannot verify its board or card."""
+    messages = {
+        "en": ("{project}'s board or card could not be read, so {ref} was not started. "
+               "Nothing was changed — try again."),
+        "pt-BR": ("Não foi possível ler o quadro ou o cartão de {project}, então {ref} não foi "
+                  "iniciado. Nada foi alterado — tente de novo."),
+    }
+    return _pick(messages, language).format(project=project, ref=ref)
 
 
 #: A CARD IN A COLUMN NO STAGE IS (#521). The door cannot tell where such a card is in its life, and
