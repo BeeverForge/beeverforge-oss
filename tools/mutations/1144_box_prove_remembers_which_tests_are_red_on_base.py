@@ -125,7 +125,8 @@ MUTATIONS = [
 
     ("a base named by branch only is never resolved in the host checkout",
      "beeverforge/orchestrator/machine.py",
-     "        pin = ref if getattr(ws, \"base_commit\", None) else base_red.resolve_in_checkout(ref, host)\n",
+     "        pin = ref if getattr(ws, \"base_commit\", None) else "
+     "base_red.resolve_in_checkout(ref, host)\n",
      "        pin = ref\n"),
 
     # 2026-12-14: THE HOST PATH (#1144 review N2). On the container box `ws.path` is `/work`.
