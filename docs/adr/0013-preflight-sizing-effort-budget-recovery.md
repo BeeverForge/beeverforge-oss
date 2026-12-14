@@ -81,6 +81,12 @@ re-size that wants more cards is held for a person, one that gives no verdict go
 note. A parent counts as delivered when every child is, and a child split once more when its own
 children are. A project with no rule keeps depth one.
 
+**Amended (2026-12-14, #1148):** under a size rule, every child states its upgrade over existing
+data, failure paths, real conditions and release note, each or "n/a because ...", and what a child
+leaves undone is written into the next one's criteria. A split whose child lacks one is refused
+before anything is created and the card is held for a person; the refusal is not retried. A project
+with no rule is not asked for them, and its children are written as before.
+
 **Conservative default:** children land in **Backlog + a notification** — the operator
 drags them to TO-DO in the order they want (sequencing is a *decision*, so it stays human
 by default). A manifest flag (`split_autorun: true`) can later drop the first child
