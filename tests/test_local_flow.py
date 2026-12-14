@@ -133,7 +133,7 @@ def test_a_card_over_the_projects_size_rule_splits_into_children_within_it_and_t
 
 
 def test_a_project_with_no_rule_is_sized_by_the_local_flow_as_before():
-    run = run_flow(seed_title="Rework the importer", sizer=_whole(_a_sizer_that_follows_the_rule),
+    run = run_flow(seed_title="Rework the importer", sizer=_a_sizer_that_follows_the_rule,
                    seed_body="about 1,400 changed lines in all.")
     assert [v for _, _, v, _ in run.trace] == ["split", "fit", "fit", "fit"]
     assert "Size rule" not in run.sizer_prompts[0]

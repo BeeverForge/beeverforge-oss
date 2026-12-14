@@ -581,6 +581,44 @@ async def test_a_rate_limited_split_waits_for_the_reset_and_retries(env: Workflo
     assert calls[1] >= reset_at  # and the retry came only once the forge's budget was back
 
 
+async def test_a_refused_split_parks_the_card_with_the_refusal_and_is_not_retried(
+        env: WorkflowEnvironment):
+    """#1148: a verdict that requires per-child criteria reaches `split_ticket` as such; the
+    activity refuses (`SplitRefused`, non-retryable); the workflow parks the card as
+    NEEDS_REFINEMENT carrying the refusal's own sentence — decided by the workflow, as in
+    production — and the activity ran once."""
+    from temporalio.exceptions import ApplicationError
+
+    sentence = "part 2 has no release note: name its changes/<n>.<type>.md or say 'n/a because ...'"
+    seen: list[SplitInput] = []
+
+    @activity.defn(name="preflight_check")
+    async def requires_criteria(inp: PreflightInput) -> PreflightVerdict:
+        v = await mock_preflight_split(inp)
+        v.child_criteria_required = True
+        return v
+
+    @activity.defn(name="split_ticket")
+    async def refuses(inp: SplitInput) -> str:
+        seen.append(inp)
+        raise ApplicationError(sentence, type="SplitRefused", non_retryable=True)
+
+    worker = Worker(
+        env.client, task_queue=TQ, workflows=[JobWorkflow],
+        activities=[requires_criteria, refuses, mock_status_merged, mock_stop_job,
+                    mock_refresh_knowledge, mock_promote_staging, mock_release_prod,
+                    mock_fetch_ticket_title, mock_ci_success],
+    )
+    async with worker:
+        h = await _start(env.client, JobParams(project="p", issue="37", promote=False))
+        await _wait_parked(h)
+        act = await h.query(JobWorkflow.awaiting_action)
+    assert len(seen) == 1, "a refusal is not retried"  # the flag, and the one attempt
+    assert seen[0].child_criteria_required is True
+    assert sentence in act["note"] and "split it manually" in act["note"]
+    assert act["state"] == JobState.NEEDS_REFINEMENT.value
+
+
 async def test_a_split_still_rate_limited_after_the_bound_parks_naming_limit_and_reset(
         env: WorkflowEnvironment):
     from beeverforge.runtime.temporal.workflow import _utc

@@ -104,7 +104,8 @@ def test_a_child_missing_one_is_refused_and_the_card_is_held_with_a_reason_not_l
     assert [v for _, _, v, _ in run.trace] == ["refused"], detail
     assert "Release note" in run.trace[0][3], detail
     assert run.tracker.children_of("#101") == [] and len(run.tracker._tickets) == 1
-    assert run.tracker._tickets["101"]["column"] != "TO-DO"  # held, not picked again
+    # the loop stopped on the refusal instead of taking the card again; parking it is the
+    # workflow's own path (tests/test_temporal_workflow.py)
 
 
 def test_a_repeated_split_creates_no_duplicate_issue():
@@ -138,7 +139,8 @@ def test_a_split_already_taken_keeps_its_children_whatever_a_repeat_proposes():
     from beeverforge.runtime.temporal.io import SplitInput
 
     run = _flow([_child(0), _child(1)])
-    before = dict(run.tracker._tickets)
+    import copy
+    before = copy.deepcopy(run.tracker._tickets)
     # the same card, a repeat that now proposes children with no criteria at all
     import unittest.mock as mock
     with mock.patch.object(acts, "_tracker_for", lambda p: run.tracker), \

@@ -362,11 +362,11 @@ def run_flow(*, seed_title: str, sizer, seed_body: str = "A big bundle of work."
                 except acts.ApplicationError as refused:
                     if refused.type != "SplitRefused":
                         raise
-                    # A REFUSED SPLIT IS A HELD CARD WITH ITS REASON, as the workflow parks it
-                    # (NEEDS_REFINEMENT): out of TO-DO, so the next tick does not take it again
-                    tracker.set_state(issue, JobState.NEEDS_REFINEMENT)
+                    # THE WORKFLOW PARKS A REFUSED SPLIT (NEEDS_REFINEMENT, with the sentence), and
+                    # tests/test_temporal_workflow.py proves it; this harness does not decide it. It
+                    # records the refusal and stops, so the next tick does not take the card again.
                     run.trace.append((tick, issue, "refused", str(refused)))
-                    continue
+                    break
                 if repeat_splits:  # the activity retried after it finished: nothing new is made
                     acts._do_split(split)
                     run.repeated.append(issue)
