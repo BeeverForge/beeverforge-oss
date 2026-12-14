@@ -2068,6 +2068,24 @@ def _file_the_child(project, tracker, board, ref: str, *, column: str) -> bool:
     return not moved.outcome("place").startswith("failed")
 
 
+def _close_split_parent(project, tracker, board, parent_ref: str, links: str, reasons: str,
+                        where: str) -> None:
+    """Close a split as not delivered through the same lifecycle door on every path."""
+    from beeverforge.lifecycle import CardEvent, transition
+    from beeverforge.techlead import voice as tl_voice
+
+    lang = str(getattr(project, "language", "") or "")
+    closed = transition(
+        project, parent_ref, CardEvent.CLOSED, by="the workflow", why=reasons[:300],
+        facts={"delivered": False, "split_into": links,
+               "note": tl_voice.say(tl_voice.NARRATION, "split.parent.closed", lang,
+                                    children=links, why=reasons[:300], where=where)},
+        tracker=tracker, board=board, columns={}, event_id=_this_activitys_event("closed"))
+    if closed.refused or closed.outcome("close").startswith("failed"):
+        raise RuntimeError(f"{parent_ref} was split into {links} and could not be closed: "
+                           f"{closed.refused or closed.outcome('close')}")
+
+
 def _do_split(inp: SplitInput) -> str:
     """Create the children, LINK them to the parent natively, and close it. IDEMPOTENT on two
     levels: (1) DECISION — if the tracker already records native children for this parent, the
@@ -2109,8 +2127,8 @@ def _do_split(inp: SplitInput) -> str:
     n = len(inp.children)
 
     # DECISION idempotency: if the parent already carries the WHOLE set of native children, this
-    # ticket was already split — reuse them, don't create a second set (nor a second close
-    # comment).
+    # ticket was already split — reuse them, don't create a second set. Existing children do not
+    # prove the parent was closed: a person may have created them, or the previous close failed.
     #
     # AGAINST THE DECISION, NEVER AGAINST ZERO. "Some children exist" and "the split is done" are
     # different facts, and reading the first as the second turns any interruption mid-loop into a
@@ -2124,6 +2142,14 @@ def _do_split(inp: SplitInput) -> str:
     existing = _children_safe(tracker, parent_ref)
     if existing and len(existing) >= n:
         links = ", ".join(existing)
+        parent = tracker.get_ticket(parent_ref)
+        if (getattr(parent, "state", None) or "open") == "open":
+            from beeverforge.techlead import voice as tl_voice
+
+            lang = str(getattr(project, "language", "") or "")
+            where = tl_voice.say(tl_voice.NARRATION, "split.parent.existing", lang)
+            _close_split_parent(project, tracker, _board_beside(project, tracker), parent_ref,
+                                links, inp.reasons, where)
         _pf_emit(events, inp.project, inp.issue, "state", "done",
                  note=f"already split → {links} (reusing, no duplicates)")
         return f"already split into {links}"
@@ -2221,7 +2247,6 @@ def _do_split(inp: SplitInput) -> str:
                      else ("NOT QUEUED — move it by hand" if to_todo else named["backlog"]))
         _pf_emit(events, inp.project, inp.issue, "note", f"created {title} → {dest_note}")
     links = ", ".join(refs)
-    from beeverforge.lifecycle import CardEvent, transition
     from beeverforge.techlead import voice as tl_voice
 
     # IN THE PROJECT'S LANGUAGE (#160), like the announcement below. These sentences were welded
@@ -2250,20 +2275,7 @@ def _do_split(inp: SplitInput) -> str:
     # `triage.delivered_numbers` counts it again once those cards ship. THE NOTE SAYS `SPLIT INTO`
     # FIRST, because the vendor's own label for this close is "not planned" and a person must not
     # read that as "rejected" — and it is the close's one comment, on every row (D6).
-    closed = transition(
-        project, parent_ref, CardEvent.CLOSED, by="the workflow", why=inp.reasons[:300],
-        facts={"delivered": False, "split_into": links,
-               "note": tl_voice.say(tl_voice.NARRATION, "split.parent.closed", lang,
-                                    children=links, why=inp.reasons[:300], where=where)},
-        # `columns={}`: whether the parent is still open is its tracker's word, which is all a
-        # split's close turns on — no hosted board is read for it
-        tracker=tracker, board=board, columns={}, event_id=_this_activitys_event("closed"))
-    if closed.refused or closed.outcome("close").startswith("failed"):
-        # A SPLIT WHOSE PARENT STAYED OPEN IS NOT DONE: the activity fails, as the close raising
-        # made it fail before, and the job parks for a person to finish it by hand. A recorded
-        # close that failed is also the hourly round's to apply again.
-        raise RuntimeError(f"{parent_ref} was split into {links} and could not be closed: "
-                           f"{closed.refused or closed.outcome('close')}")
+    _close_split_parent(project, tracker, board, parent_ref, links, inp.reasons, where)
     _pf_emit(events, inp.project, inp.issue, "state", "done",
              note=f"split complete → {links} ({where})")
     try:  # ADR-0015: announce the split in Slack — a split MODIFIES the planned sequence (new
