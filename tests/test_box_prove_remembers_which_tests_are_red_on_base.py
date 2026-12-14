@@ -650,7 +650,7 @@ _CARD_SCRIPT = textwrap.dedent("""
     from beeverforge.contracts import AcceptanceCriterion, Ticket, ValidationResult
     from beeverforge.orchestrator.machine import JobRunner
 
-    repo, base, project, command, ran = sys.argv[1:6]
+    repo, base, project, command, ran, inside = sys.argv[1:7]
 
     class Box:
         calls = []
@@ -667,7 +667,10 @@ _CARD_SCRIPT = textwrap.dedent("""
     runner.project = SimpleNamespace(name=project)
     runner.manifest = SimpleNamespace(validation={}, components=[])
     runner._emit = lambda *a, **k: None
-    ws = SimpleNamespace(branch="beeverforge/1", path=Path(repo), base_commit=base or None)
+    # the workspace as the box hands it over: on the container box `path` is the mount point
+    # INSIDE the box and the host reads the same checkout at `host_path`
+    ws = SimpleNamespace(branch="beeverforge/1", path=Path(inside or repo), host_path=Path(repo),
+                         base_commit=base or None)
     got = runner._compare_with_base(
         Ticket(id="#1", title="t", objective="o", repo="o/a",
                acceptance_criteria=[AcceptanceCriterion(text="feature.py defines x")]),
@@ -677,8 +680,9 @@ _CARD_SCRIPT = textwrap.dedent("""
 """)
 
 
-def _card_gate(repo, base, command, ran, proofs):
-    out = subprocess.run([sys.executable, "-c", _CARD_SCRIPT, str(repo), base, "demo", command, ran],
+def _card_gate(repo, base, command, ran, proofs, inside=""):
+    out = subprocess.run([sys.executable, "-c", _CARD_SCRIPT, str(repo), base, "demo", command, ran,
+                          inside],
                          capture_output=True, text=True,
                          env={**os.environ, "BEEVERFORGE_PROOFS": str(proofs)})
     return out.stdout + out.stderr
@@ -694,26 +698,59 @@ def test_the_real_box_prove_stores_the_red_test_and_a_card_gate_reads_it_without
     if subprocess.run(["docker", "image", "inspect", image], capture_output=True).returncode:
         pytest.skip(f"the box image {image!r} is not built on this machine")
     repo = the_git_bed.a_repository_with_files(git_bed, tmp_path / "app", RED_FILES)
+    # THE BOX HAS NO NETWORK AND ITS IMAGE NO PYTEST, so the repository carries this suite's own
+    # pure-Python pytest, as a project vendoring its test runner would: the gate runs real pytest
+    # in the real box, and the box's own `python` loads it from the checkout
+    _vendor_pytest(repo / "_vendor")
+    _git(["add", "-A"], repo)
+    _git(["-c", "user.email=a@b", "-c", "user.name=n", "-c", "commit.gpgSign=false", "commit",
+          "-q", "-m", "the test runner"], repo)
     head = _git(["rev-parse", "HEAD"], repo)
     proofs = tmp_path / "proofs"
     monkeypatch.setenv("BEEVERFORGE_PROOFS", str(proofs))
     project = SimpleNamespace(name="demo")
     manifest = SimpleNamespace(setup=[], validation={}, base_branch="main", components=[])
-    command = "python -m pytest -q"
+    command = (
+        "PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=_vendor python -m pytest -q -p no:cacheprovider tests")
 
     with box_prove.box_probes(project, image, repo_path=repo, manifest=manifest, key="demo",
                               sandbox="container") as probes:
         probes.validate_commands = lambda: {"test": command}
+        # the agent CLI toolbox a worker copies into the box is not what this proves, and a test
+        # machine has none: it is stamped for the image's own platform so the station passes
+        variant = "-".join(probes.image_platform(image))
+        probes.toolbox_stamp = lambda: {"variant": variant, "harnesses": []}
         proof = prove("demo", image, probes)
     save(proof, root=proofs)
 
     stored = load("demo", root=proofs)
-    assert stored.red_gates == {base_red.gate_key("test", command): ["tests/test_red.py::test_red"]}
+    assert stored.red_gates == {base_red.gate_key("test", command): ["tests/test_red.py::test_red"]}, (
+        [f.to_dict() for f in proof.findings])
     assert stored.red_commit == head
 
-    ran = f"{sys.executable} -m pytest -q -p no:cacheprovider"
-    assert "BASE_RED=tests/test_red.py::test_red CALLS=0" in _card_gate(
-        repo, head, command, ran, proofs)
+    # the card's gate runs on the host, and its workspace is the container box's: `/work` inside
+    # the box, the host clone beside it — by a full id, a short one, and a branch name alone
+    ran = f"{sys.executable} -m pytest -q -p no:cacheprovider tests"
+    for base in (head, head[:10], ""):
+        assert "BASE_RED=tests/test_red.py::test_red CALLS=0" in _card_gate(
+            repo, base, command, ran, proofs, inside="/work"), base
+
+
+def _vendor_pytest(dest: Path) -> None:
+    """This suite's own pytest and what it imports, copied into `dest` — all pure Python."""
+    import importlib.util
+
+    dest.mkdir(parents=True)
+    for name in ("pytest", "_pytest", "pluggy", "iniconfig", "packaging", "pygments", "py"):
+        spec = importlib.util.find_spec(name)
+        if spec is None or spec.origin is None:
+            continue
+        where = Path(spec.origin)
+        if where.name == "__init__.py":
+            shutil.copytree(where.parent, dest / name,
+                            ignore=shutil.ignore_patterns("__pycache__"))
+        else:
+            shutil.copy2(where, dest / where.name)
 
 
 # ── real conditions without a live lane: a real repo, the real worktree box, real subprocesses ──
