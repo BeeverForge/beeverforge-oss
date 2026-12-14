@@ -257,6 +257,22 @@ def full_commit(ref: str, cwd: Path | str | None = None) -> str:
     return normalised_commit(done.stdout) if done.returncode == 0 else ""
 
 
+def resolve_in_checkout(ref: str, cwd: Path | str | None) -> str:
+    """The full commit a branch (or any ref) names in the HOST checkout `cwd`, or "" when it names
+    none or that cannot be asked. Platform action: resolve the base commit (`git rev-parse` on the
+    host, never in the box); a failure is unknown, and the caller then reruns on the base."""
+    name = (ref or "").strip()
+    if not name or name.startswith("-") or cwd is None or not Path(cwd).is_dir():
+        return ""
+    try:
+        done = subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"{name}^{{commit}}"],
+                              cwd=cwd, capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError) as exc:
+        log.warning("could not resolve %s to a commit (%s)", name, str(exc)[:160])
+        return ""
+    return normalised_commit(done.stdout) if done.returncode == 0 else ""
+
+
 def stored_red_set(project: str, ref: str, *, root: Path | None = None,
                    cwd: Path | str | None = None) -> dict[str, frozenset[str]] | None:
     """The test ids `box prove` measured as red on the base, per gate (`gate_key`), when `ref` IS

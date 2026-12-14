@@ -998,7 +998,7 @@ def prove(project: str, image: str, p: Probes, *,
     for name, cmd in sorted(validate.items()):
         limit = gate_timeout(gates[name], _VALIDATION_TIMEOUT) if name in gates else None
         rc, out = _run(cmd, label=f"{name}: {cmd}", timeout=limit)
-        blocking = not (name in advisory and not _cannot_run(rc, out))
+        blocking = name not in advisory  # an advisory gate never decides, run or not
         if rc == 0:
             if blocking:
                 red[gate_key(name, cmd)] = []

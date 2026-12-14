@@ -5154,9 +5154,10 @@ class JobRunner:
 
         Platform actions relied on, each failing to None: run a command in the box
         (`sandbox.run`), check the base commit out (`git worktree add` in the box), read the card's
-        criteria (`ticket.acceptance_criteria`), resolve the base commit (`_measured_from`), read
-        the proof record (`base_red.stored_red_set`: absent, damaged or another commit's means
-        rerun); the pull request body is written by `_pr_body`."""
+        criteria (`ticket.acceptance_criteria`), resolve the base commit (`_measured_from`, and
+        `git rev-parse` in the host checkout when the box said none), read the proof record
+        (`base_red.stored_red_set`: absent, damaged or another commit's means rerun); the pull
+        request body is written by `_pr_body`."""
         if _all_passed(validations) or _never_ran(validations) or needs_workflow:
             return None
         criteria = "\n".join(c.text for c in ticket.acceptance_criteria)
@@ -5168,13 +5169,17 @@ class JobRunner:
         # THE PROJECT AND THE JOB name the checkout, so two jobs on one branch name never share it
         scope = f"{getattr(self.project, 'name', '')}\0{ticket.id}"
         ref = _measured_from(ws, base)
+        # A BOX THAT SAID NO COMMIT LEAVES A BRANCH NAME, which is no pin: it is resolved here, in
+        # the host checkout, to the full commit it names, so the stored set can still be matched
+        pin = ref if getattr(ws, "base_commit", None) else base_red.resolve_in_checkout(
+            ref, getattr(ws, "path", None))
         try:
             got = base_red.compare(
                 sandbox=self.sandbox, ws=ws, ref=ref,
                 failing=_failing_gates(validations), parse=_failing_tests, criteria=criteria,
                 gate_seconds=seconds, scope=scope,
                 # what `box prove` measured, only when this base IS the commit it measured (#1144)
-                stored=base_red.stored_red_set(getattr(self.project, "name", ""), ref,
+                stored=base_red.stored_red_set(getattr(self.project, "name", ""), pin,
                                                cwd=getattr(ws, "path", None)))
         except Exception as exc:  # unknown is "failed", never a pass
             log.warning("could not compare the failing tests with the base (%s)", str(exc)[:160])

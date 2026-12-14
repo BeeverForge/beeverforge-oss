@@ -61,7 +61,7 @@ MUTATIONS = [
 
     ("an advisory gate that names no test stops the sets being stored",
      PROVE,
-     "        blocking = not (name in advisory and not _cannot_run(rc, out))\n",
+     "        blocking = name not in advisory  # an advisory gate never decides, run or not\n",
      "        blocking = True\n"),
 
     ("a gate that fails without naming tests leaves the set known",
@@ -114,4 +114,17 @@ MUTATIONS = [
      PROVE,
      "isinstance(commit, str) and commit and isinstance(image, str)):",
      "isinstance(image, str)):"),
+
+    ("a base named by branch only is never resolved in the host checkout",
+     "beeverforge/orchestrator/machine.py",
+     "        pin = ref if getattr(ws, \"base_commit\", None) else base_red.resolve_in_checkout(\n"
+     "            ref, getattr(ws, \"path\", None))\n",
+     "        pin = ref\n"),
+
+    ("a branch that does not resolve is taken as the proven commit",
+     BASE,
+     "    return normalised_commit(done.stdout) if done.returncode == 0 else \"\"\n\n\n"
+     "def stored_red_set(",
+     "    return normalised_commit(done.stdout) or normalised_commit(\"a\" * 40)\n\n\n"
+     "def stored_red_set("),
 ]

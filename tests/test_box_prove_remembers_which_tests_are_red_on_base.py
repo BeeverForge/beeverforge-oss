@@ -23,6 +23,9 @@ from beeverforge.box_prove import Probes, load, prove, save
 from beeverforge.contracts import ValidationResult
 from beeverforge.orchestrator import base_red
 from beeverforge.orchestrator.machine import _failing_tests
+from tests import the_git_bed
+
+git_bed = the_git_bed.git_bed
 
 COMMIT = "a" * 40
 IDS = ["tests/test_a.py::test_one", "tests/test_b.py::test_two"]
@@ -280,8 +283,8 @@ def proofs(tmp_path, monkeypatch):
     return tmp_path
 
 
-def _compare(box, base_commit, proofs_dir):
-    ws = SimpleNamespace(branch="beeverforge/9", path=Path("."), base_commit=base_commit)
+def _compare(box, base_commit, proofs_dir, path=Path(".")):
+    ws = SimpleNamespace(branch="beeverforge/9", path=path, base_commit=base_commit)
     return _runner(box)._compare_with_base(
         _ticket(), ws, "main", _failing("tests/test_a.py::test_one"), False)
 
@@ -418,18 +421,13 @@ def test_a_blocking_gate_that_fails_without_naming_tests_still_stores_nothing():
 
 # ── the commit is the full one, wherever it is read ─────────────────────────────────────────────
 
-def _real_repo(tmp_path) -> tuple[Path, str]:
-    repo = tmp_path / "git"
-    repo.mkdir()
-    _git(["init", "-b", "main"], repo)
-    (repo / "a.txt").write_text("x")
-    _git(["add", "-A"], repo)
-    _git(["-c", "user.email=a@b", "-c", "user.name=n", "commit", "-m", "one"], repo)
+def _real_repo(git_bed, tmp_path) -> tuple[Path, str]:
+    repo = the_git_bed.a_repository_with_files(git_bed, tmp_path / "git", {"a.txt": "x"})
     return repo, _git(["rev-parse", "HEAD"], repo)
 
 
-def test_a_short_and_a_full_commit_of_one_commit_are_the_same_lookup(tmp_path):
-    repo, head = _real_repo(tmp_path)
+def test_a_short_and_a_full_commit_of_one_commit_are_the_same_lookup(git_bed, tmp_path):
+    repo, head = _real_repo(git_bed, tmp_path)
     save(prove("demo", "img", _probes(run=_red_box, commit=head)), root=tmp_path / "p")
 
     for ref in (head, head[:9], head.upper()):
@@ -514,7 +512,82 @@ def test_a_failed_run_in_the_same_image_still_keeps_the_earlier_set(tmp_path):
     assert load("demo", root=tmp_path).red_gates == {GATE: IDS}
 
 
-# ── real conditions: a real repo, the real `box prove`, a real subprocess gate ──────────────────
+# ── the base is a branch name: the host checkout resolves it, and the stored set is used ────────
+
+def test_a_base_the_box_named_by_branch_only_is_resolved_in_the_checkout_and_the_set_is_used(
+        git_bed, proofs, tmp_path):
+    repo, head = _real_repo(git_bed, tmp_path)
+    save(prove("demo", "img", _probes(run=_red_box, commit=head)), root=proofs)
+    box = _NoBox()
+
+    got = _compare(box, None, proofs, path=repo)
+
+    assert box.calls == [] and got.base_red == ("tests/test_a.py::test_one",)
+
+
+def test_a_branch_the_checkout_cannot_resolve_is_rerun_not_read_from_the_stored_set(
+        git_bed, proofs, tmp_path):
+    repo, head = _real_repo(git_bed, tmp_path)
+    save(prove("demo", "img", _probes(run=_red_box, commit=head)), root=proofs)
+    box = _Rerunning()
+
+    _compare(box, None, proofs, path=tmp_path / "no-such-checkout")
+
+    assert any("worktree add" in c for c in box.calls)
+
+
+def test_a_branch_that_moved_past_the_proven_commit_is_rerun(git_bed, proofs, tmp_path):
+    repo, head = _real_repo(git_bed, tmp_path)
+    save(prove("demo", "img", _probes(run=_red_box, commit=head)), root=proofs)
+    (repo / "b.txt").write_text("y")
+    _git(["add", "-A"], repo)
+    _git(["-c", "user.email=a@b", "-c", "user.name=n", "commit", "-m", "two"], repo)
+    box = _Rerunning()
+
+    _compare(box, None, proofs, path=repo)
+
+    assert any("worktree add" in c for c in box.calls)
+
+
+def test_the_host_resolves_a_branch_to_its_full_commit_and_nothing_else_to_one(git_bed, tmp_path):
+    repo, head = _real_repo(git_bed, tmp_path)
+
+    assert base_red.resolve_in_checkout("main", repo) == head
+    assert base_red.resolve_in_checkout("nope", repo) == ""
+    assert base_red.resolve_in_checkout("", repo) == ""
+    assert base_red.resolve_in_checkout("main", tmp_path / "missing") == ""
+    assert base_red.resolve_in_checkout("--help", repo) == ""
+
+
+# ── an advisory gate that cannot run does not stop the blocking gates' sets being stored ────────
+
+def test_an_advisory_gate_that_cannot_run_does_not_stop_the_set_being_kept():
+    probes = _probes(
+        run=lambda c: {"pytest -q": (1, _RED_OUT),
+                       "mypy .": (127, "mypy: command not found")}.get(c, (0, "")),
+        validate_commands=lambda: {"test": "pytest -q", "types": "mypy ."},
+        advisory_gates=lambda: {"types"})
+
+    proof = prove("demo", "img", probes)
+
+    assert proof.red_gates == {GATE: IDS}
+    assert base_red.gate_key("types", "mypy .") not in proof.red_gates
+
+
+def test_a_blocking_gate_that_cannot_run_still_stores_nothing():
+    probes = _probes(
+        run=lambda c: {"pytest -q": (1, _RED_OUT), "mypy .": (127, "mypy: not found")}.get(
+            c, (0, "")),
+        validate_commands=lambda: {"test": "pytest -q", "types": "mypy ."})
+
+    assert prove("demo", "img", probes).red_gates is None
+
+
+# ── real conditions: a real repo, a real `box prove`, a card gate in a subprocess ───────────────
+#
+# ONE SCRIPT drives both boxes. The card's gate is run for real in the repository (`ran`), the
+# result is filed under the gate's key (`command`, the one the proof stored under), and the base
+# comparison runs in a process of its own against a box that records every call and fails nothing.
 
 def _docker_answers() -> bool:
     if not shutil.which("docker"):
@@ -530,76 +603,7 @@ def _git(args, cwd):
                           text=True).stdout.strip()
 
 
-_GATE_SCRIPT = textwrap.dedent("""
-    import sys
-    from pathlib import Path
-    from types import SimpleNamespace
-    from beeverforge.contracts import AcceptanceCriterion, Ticket, ValidationResult
-    from beeverforge.orchestrator.machine import JobRunner, _failing_tests
-
-    class Box:
-        calls = []
-        def run(self, **kw):
-            Box.calls.append(kw["command"])
-            return 1, "the box was called"
-
-    runner = JobRunner.__new__(JobRunner)
-    runner.sandbox = Box()
-    runner.project = SimpleNamespace(name=sys.argv[2])
-    runner.manifest = SimpleNamespace(validation={}, components=[])
-    runner._emit = lambda *a, **k: None
-    ws = SimpleNamespace(branch="beeverforge/1", path=Path("."), base_commit=sys.argv[1])
-    red = ValidationResult(name="test", command="pytest -q", passed=False, exit_code=1,
-                           output_tail="FAILED tests/test_red.py::test_red - x\\n"
-                                       "=== 1 failed in 1s ===\\n")
-    got = runner._compare_with_base(
-        Ticket(id="#1", title="t", objective="o", repo="o/a",
-               acceptance_criteria=[AcceptanceCriterion(text="feature.py defines x")]),
-        ws, "main", [red], False)
-    print("BASE_RED=" + ",".join(got.base_red) + " CALLS=" + str(len(Box.calls)))
-""")
-
-
-@pytest.mark.skipif(not _docker_answers() and not os.environ.get("TEST_REQUIRE_DOCKER"),
-                    reason="the container box needs a docker daemon, and none answers here")
-def test_the_real_box_prove_stores_the_red_test_and_a_card_gate_reads_it_without_a_rerun(
-        tmp_path, monkeypatch):
-    from beeverforge.factory import resolve_box_image
-
-    image = resolve_box_image(sandbox="container")
-    if subprocess.run(["docker", "image", "inspect", image], capture_output=True).returncode:
-        pytest.skip(f"the box image {image!r} is not built on this machine")
-    repo = tmp_path / "app"
-    (repo / "tests").mkdir(parents=True)
-    (repo / "tests" / "test_red.py").write_text("def test_red():\n    assert False\n")
-    _git(["init", "-b", "main"], repo)
-    _git(["-c", "user.email=a@b", "-c", "user.name=n", "add", "-A"], repo)
-    _git(["-c", "user.email=a@b", "-c", "user.name=n", "commit", "-m", "red base"], repo)
-    head = _git(["rev-parse", "HEAD"], repo)
-    proofs = tmp_path / "proofs"
-    monkeypatch.setenv("BEEVERFORGE_PROOFS", str(proofs))
-    project = SimpleNamespace(name="demo")
-    manifest = SimpleNamespace(setup=[], validation={}, base_branch="main", components=[])
-
-    with box_prove.box_probes(project, image, repo_path=repo, manifest=manifest, key="demo",
-                              sandbox="container") as probes:
-        probes.validate_commands = lambda: {"test": "python -m pytest -q"}
-        proof = prove("demo", image, probes)
-    save(proof, root=proofs)
-
-    stored = load("demo", root=proofs)
-    assert stored.red_gates == {base_red.gate_key("test", "python -m pytest -q"): ["tests/test_red.py::test_red"]} and stored.red_commit == head
-
-    out = subprocess.run([sys.executable, "-c", _GATE_SCRIPT, head, "demo"], capture_output=True,
-                         text=True, env={**os.environ, "BEEVERFORGE_PROOFS": str(proofs)})
-    assert "BASE_RED=tests/test_red.py::test_red CALLS=0" in out.stdout, out.stderr
-
-
-# ── real conditions without a live lane: a real repo, the real worktree box, real subprocesses ──
-#
-# `box prove` → `_checkout_commit` → the record → a card gate, all of it real but the box's image:
-# the worktree box runs the suite as a subprocess in a real checkout of a real git repository, so
-# CI proves this on every run. The Docker variant above is the same story in the container box.
+RED_FILES = {"tests/test_red.py": "def test_red():\n    assert False\n"}
 
 _CARD_SCRIPT = textwrap.dedent("""
     import subprocess, sys
@@ -608,16 +612,16 @@ _CARD_SCRIPT = textwrap.dedent("""
     from beeverforge.contracts import AcceptanceCriterion, Ticket, ValidationResult
     from beeverforge.orchestrator.machine import JobRunner
 
-    repo, short, project, command = sys.argv[1:5]
+    repo, base, project, command, ran = sys.argv[1:6]
 
     class Box:
         calls = []
         def run(self, **kw):
             Box.calls.append(kw["command"])
-            return 1, "the box was called"
+            return 0, ""
 
     # the card's own gate, run for real: the output is what pytest printed in the repository
-    done = subprocess.run(command, shell=True, cwd=repo, capture_output=True, text=True)
+    done = subprocess.run(ran, shell=True, cwd=repo, capture_output=True, text=True)
     gate = ValidationResult(name="test", command=command, passed=False,
                             exit_code=done.returncode, output_tail=done.stdout[-3000:])
     runner = JobRunner.__new__(JobRunner)
@@ -625,20 +629,64 @@ _CARD_SCRIPT = textwrap.dedent("""
     runner.project = SimpleNamespace(name=project)
     runner.manifest = SimpleNamespace(validation={}, components=[])
     runner._emit = lambda *a, **k: None
-    ws = SimpleNamespace(branch="beeverforge/1", path=Path(repo), base_commit=short)
+    ws = SimpleNamespace(branch="beeverforge/1", path=Path(repo), base_commit=base or None)
     got = runner._compare_with_base(
         Ticket(id="#1", title="t", objective="o", repo="o/a",
                acceptance_criteria=[AcceptanceCriterion(text="feature.py defines x")]),
         ws, "main", [gate], False)
-    print("BASE_RED=" + ",".join(got.base_red) + " CALLS=" + str(len(Box.calls)))
+    red = ",".join(got.base_red) if got else "NONE"
+    print("BASE_RED=" + red + " CALLS=" + str(len(Box.calls)))
 """)
 
 
-def test_the_real_worktree_box_stores_the_red_test_and_a_card_gate_reads_it_without_a_rerun(
-        tmp_path, monkeypatch):
-    from beeverforge.testing.local_flow import _tiny_repo
+def _card_gate(repo, base, command, ran, proofs):
+    out = subprocess.run([sys.executable, "-c", _CARD_SCRIPT, str(repo), base, "demo", command, ran],
+                         capture_output=True, text=True,
+                         env={**os.environ, "BEEVERFORGE_PROOFS": str(proofs)})
+    return out.stdout + out.stderr
 
-    repo = _tiny_repo(files={"tests/test_red.py": "def test_red():\n    assert False\n"})
+
+@pytest.mark.skipif(not _docker_answers() and not os.environ.get("TEST_REQUIRE_DOCKER"),
+                    reason="the container box needs a docker daemon, and none answers here")
+def test_the_real_box_prove_stores_the_red_test_and_a_card_gate_reads_it_without_a_rerun(
+        git_bed, tmp_path, monkeypatch):
+    from beeverforge.factory import resolve_box_image
+
+    image = resolve_box_image(sandbox="container")
+    if subprocess.run(["docker", "image", "inspect", image], capture_output=True).returncode:
+        pytest.skip(f"the box image {image!r} is not built on this machine")
+    repo = the_git_bed.a_repository_with_files(git_bed, tmp_path / "app", RED_FILES)
+    head = _git(["rev-parse", "HEAD"], repo)
+    proofs = tmp_path / "proofs"
+    monkeypatch.setenv("BEEVERFORGE_PROOFS", str(proofs))
+    project = SimpleNamespace(name="demo")
+    manifest = SimpleNamespace(setup=[], validation={}, base_branch="main", components=[])
+    command = "python -m pytest -q"
+
+    with box_prove.box_probes(project, image, repo_path=repo, manifest=manifest, key="demo",
+                              sandbox="container") as probes:
+        probes.validate_commands = lambda: {"test": command}
+        proof = prove("demo", image, probes)
+    save(proof, root=proofs)
+
+    stored = load("demo", root=proofs)
+    assert stored.red_gates == {base_red.gate_key("test", command): ["tests/test_red.py::test_red"]}
+    assert stored.red_commit == head
+
+    ran = f"{sys.executable} -m pytest -q -p no:cacheprovider"
+    assert "BASE_RED=tests/test_red.py::test_red CALLS=0" in _card_gate(
+        repo, head, command, ran, proofs)
+
+
+# ── real conditions without a live lane: a real repo, the real worktree box, real subprocesses ──
+#
+# `box prove` → `_checkout_commit` → the record → a card gate, all of it real but the box's image:
+# the worktree box runs the suite as a subprocess in a real checkout of a real git repository, so
+# CI proves this on every run. The Docker variant above drives the very same card script.
+
+def test_the_real_worktree_box_stores_the_red_test_and_a_card_gate_reads_it_without_a_rerun(
+        git_bed, tmp_path, monkeypatch):
+    repo = the_git_bed.a_repository_with_files(git_bed, tmp_path / "app", RED_FILES)
     head = _git(["rev-parse", "HEAD"], repo)
     proofs = tmp_path / "proofs"
     monkeypatch.setenv("BEEVERFORGE_PROOFS", str(proofs))
@@ -660,17 +708,16 @@ def test_the_real_worktree_box_stores_the_red_test_and_a_card_gate_reads_it_with
     assert stored.red_commit == head
 
     # the card's gate, in a process of its own, naming the base by a SHORT id of that commit
-    out = subprocess.run([sys.executable, "-c", _CARD_SCRIPT, str(repo), head[:10], "demo", command],
-                         capture_output=True, text=True,
-                         env={**os.environ, "BEEVERFORGE_PROOFS": str(proofs)})
-    assert "BASE_RED=tests/test_red.py::test_red CALLS=0" in out.stdout, out.stderr
+    assert "BASE_RED=tests/test_red.py::test_red CALLS=0" in _card_gate(
+        repo, head[:10], command, command, proofs)
+    # and naming no commit at all (a branch only): the host resolves `main` to the proven one
+    assert "BASE_RED=tests/test_red.py::test_red CALLS=0" in _card_gate(
+        repo, "", command, command, proofs)
 
     # a card cut from another commit is not excused by that set: it asks the box (which is called)
     (repo / "new.txt").write_text("x")
     _git(["add", "-A"], repo)
     _git(["-c", "user.email=a@b", "-c", "user.name=n", "commit", "-m", "two"], repo)
     later = _git(["rev-parse", "HEAD"], repo)
-    again = subprocess.run([sys.executable, "-c", _CARD_SCRIPT, str(repo), later, "demo", command],
-                           capture_output=True, text=True,
-                           env={**os.environ, "BEEVERFORGE_PROOFS": str(proofs)})
-    assert "CALLS=0" not in again.stdout, again.stderr
+    again = _card_gate(repo, later, command, command, proofs)
+    assert "CALLS=0" not in again and "CALLS=" in again, again
