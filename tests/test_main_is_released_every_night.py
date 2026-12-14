@@ -396,6 +396,10 @@ class Pulls:
             return _log(self.entries)
         kind, number = command[2].split("/")[-2], int(command[2].rsplit("/", 1)[1])
         if kind == "issues":
+            # GitHub's issues answer for a pull request too, with a `pull_request` key
+            if number in self.pulls:
+                return json.dumps({"number": number, "title": self.pulls[number]["title"],
+                                   "pull_request": {"url": f"repos/o/r/pulls/{number}"}})
             if number not in self.issues:
                 raise NIGHT.Stop(f"`gh api {command[2]}` failed in 4 tries: HTTP 404: Not Found")
             return json.dumps({"number": number, "title": self.issues[number]})
@@ -432,6 +436,28 @@ def test_the_list_names_every_pull_request_merged_and_the_issues_it_closes():
         assert asked[:2] == ["gh", "api"] and len(asked) == 3 and NIGHT._again(asked)
     assert ["gh", "api", "repos/o/r/issues/70906"] in pulls.asked
     assert ["gh", "api", "repos/o/r/pulls/70896"] not in pulls.asked     # the release's own
+
+
+def test_a_commit_whose_subject_ends_in_an_issue_s_number_is_listed_by_its_title():
+    """#1211: a pull request merged by rebase left commits ending in their ISSUE's number on `main`,
+    and `pulls/<that issue>` answered 404, which stopped the night's release."""
+    entries = [("f" * 40, "Roberto", "Tests: a red that is the base's parks no card (#70906)"),
+               MERGED[1]]
+    pulls = Pulls(entries, {70907: {"title": "A night goes on", "body": "Closes #70906."}},
+                  issues={70906: "Six"})
+    listed = NIGHT.merged_since("v0.3.0", "origin/main", repo="o/r", run=pulls)
+    assert listed["pulls"] == [
+        {"sha": "fffffff", "title": "Tests: a red that is the base's parks no card (#70906)"},
+        {"number": 70907, "title": "A night goes on", "issues": [70906]}]
+    assert listed["issues"] == [{"number": 70906, "title": "Six", "pulls": [70907]}]
+    assert ["gh", "api", "repos/o/r/pulls/70906"] not in pulls.asked
+
+
+def test_a_number_that_cannot_be_read_still_stops_the_release_and_is_not_called_an_issue():
+    """#1211: "could not be read" is no answer to "is it a pull request"."""
+    pulls = Pulls(MERGED[:1], {})
+    with pytest.raises(NIGHT.Stop, match="issues/70895"):
+        NIGHT.merged_since("v0.3.0", "origin/main", repo="o/r", run=pulls)
 
 
 def test_an_issue_two_pull_requests_close_is_listed_once_naming_both():
@@ -1069,6 +1095,8 @@ class Forge:
             return json.dumps({"id": 4242})
         if path.startswith(f"{repo}/pulls/") and path.rsplit("/", 1)[1] in map(str, self.merged_pulls):
             return json.dumps(self.merged_pulls[int(path.rsplit("/", 1)[1])])
+        if path.startswith(f"{repo}/issues/") and path.rsplit("/", 1)[1] in map(str, self.merged_pulls):
+            return json.dumps({"title": "a pull request", "pull_request": {}})
         if path.startswith(f"{repo}/issues/") and path.rsplit("/", 1)[1] in map(str, self.merged_issues):
             return json.dumps({"title": self.merged_issues[int(path.rsplit("/", 1)[1])]})
         if path.startswith(f"{repo}/pulls?"):

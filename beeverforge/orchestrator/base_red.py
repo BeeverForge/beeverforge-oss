@@ -20,14 +20,17 @@ or written.
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import posixpath
 import re
 import shlex
+import subprocess
 import tempfile
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Protocol
 
 from beeverforge.adapters.sandbox.base import Workspace
@@ -218,11 +221,97 @@ def _rerun(box: _Box, ws: Workspace, ref: str, runner: str, ids: list[str],
             log.warning("could not remove the base checkout %s (%s)", where, str(exc)[:160])
 
 
+_FULL_SHA = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
+_SHORT_SHA = re.compile(r"[0-9a-f]{4,63}")
+
+
+def gate_key(name: str, command: str) -> str:
+    """What a stored red set is filed under: the gate's name, its command and the directory it
+    runs from. A test id is relative to that directory, so two gates can share an id and not a
+    test; the set of one is never the set of the other."""
+    return json.dumps([name, command, workdir_of(command)])
+
+
+def normalised_commit(text: str | None) -> str:
+    """`text` as a full lower-case commit id, or "" when it is not one (a short id, a branch)."""
+    got = (text or "").strip().lower()
+    return got if _FULL_SHA.fullmatch(got) else ""
+
+
+def full_commit(ref: str, cwd: Path | str | None = None) -> str:
+    """The full commit `ref` names, or "" when it names none or that cannot be asked: a full id is
+    taken as it is, a short hex id is resolved by `git rev-parse` in `cwd` — the HOST checkout,
+    and never the orchestrator's own directory when none is named — a branch name is no commit pin
+    and gives "". Platform action: resolve the base commit; a failure is unknown, and the caller
+    then reruns on the base."""
+    got = (ref or "").strip().lower()
+    if _FULL_SHA.fullmatch(got):
+        return got
+    if not _SHORT_SHA.fullmatch(got) or cwd is None or not Path(cwd).is_dir():
+        return ""
+    try:
+        done = subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"{got}^{{commit}}"],
+                              cwd=cwd, capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError) as exc:
+        log.warning("could not resolve %s to a commit (%s)", got, str(exc)[:160])
+        return ""
+    return normalised_commit(done.stdout) if done.returncode == 0 else ""
+
+
+def resolve_in_checkout(ref: str, cwd: Path | str | None) -> str:
+    """The full commit a branch (or any ref) names in the HOST checkout `cwd`, or "" when it names
+    none or that cannot be asked. Platform action: resolve the base commit (`git rev-parse` on the
+    host, never in the box); a failure is unknown, and the caller then reruns on the base."""
+    name = (ref or "").strip()
+    if not name or name.startswith("-") or cwd is None or not Path(cwd).is_dir():
+        return ""
+    try:
+        done = subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"{name}^{{commit}}"],
+                              cwd=cwd, capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError) as exc:
+        log.warning("could not resolve %s to a commit (%s)", name, str(exc)[:160])
+        return ""
+    return normalised_commit(done.stdout) if done.returncode == 0 else ""
+
+
+def stored_red_set(project: str, ref: str, *, root: Path | None = None,
+                   cwd: Path | str | None = None) -> dict[str, frozenset[str]] | None:
+    """The test ids `box prove` measured as red on the base, per gate (`gate_key`), when `ref` IS
+    the commit it measured them at AND in the image the box runs now (#1144) — else None: no
+    proof, a proof from before the red set existed, a damaged one, another commit (a short id of
+    the same commit counts as it), another image, or `ref` a branch name rather than a commit.
+    None is never "nothing is red"; the caller reruns on the base.
+
+    Platform actions relied on: read the proof record (`box_prove.load`, which treats an
+    unreadable file as absent), resolve the base commit (`full_commit`), read the image digest
+    (`box_prove.current_image`, a local read); each failing to None."""
+    commit = full_commit(ref, cwd)
+    if not commit:
+        return None
+    try:
+        from beeverforge import box_prove
+
+        proof = box_prove.load(project, root=root)
+        if proof is None or proof.red_gates is None or proof.red_commit != commit:
+            return None
+        if proof.red_image != box_prove.current_image(proof):
+            return None
+    except Exception as exc:  # unknown is "rerun", never a pass
+        log.warning("could not read the stored red set of %s (%s)", project, str(exc)[:160])
+        return None
+    return {k: frozenset(v) for k, v in proof.red_gates.items()}
+
+
 def compare(*, sandbox: _Box, ws: Workspace, ref: str, failing: list[ValidationResult],
             parse: Callable[[str], set[tuple[str, str]]], criteria: str,
             timeout: int | None = None, gate_seconds: dict[str, int] | None = None,
-            scope: str = "") -> BaseComparison | None:
+            scope: str = "",
+            stored: dict[str, frozenset[str]] | None = None) -> BaseComparison | None:
     """Rerun the failed test IDs of each failing gate on `ref`; None when it cannot be said.
+
+    `stored` is what `box prove` measured at `ref` itself (`stored_red_set`), per gate: for a
+    failing gate that HAS an entry, a failing test is red on the base exactly when it is in that
+    entry — never in another gate's — and the box is not called. A gate with no entry is rerun.
 
     Each rerun gets `rerun_timeout` of ITS gate's own timeout (`gate_seconds`, by gate name), so it
     is strictly under it; `timeout` fixes it instead."""
@@ -239,7 +328,12 @@ def compare(*, sandbox: _Box, ws: Workspace, ref: str, failing: list[ValidationR
         ids = sorted(test_id(f, n) for f, n in tests)
         budget = timeout if timeout is not None else rerun_timeout(
             (gate_seconds or {}).get(gate.name, 2 * RERUN_TIMEOUT))
-        on_base = _rerun(sandbox, ws, ref, runner, ids, parse, budget, workdir, scope)
+        on_base: set[tuple[str, str]] | None
+        entry = stored.get(gate_key(gate.name, gate.command)) if stored is not None else None
+        if entry is not None:
+            on_base = {t for t in tests if test_id(*t) in entry}
+        else:
+            on_base = _rerun(sandbox, ws, ref, runner, ids, parse, budget, workdir, scope)
         if on_base is None:
             return None
         for t in tests:
