@@ -11,7 +11,11 @@ name: ci
 on:
   push:
     branches: [main]
+  # INTO ANY BRANCH, and when a draft is made ready (#1207): `opus-semantic-review.yml` reviews a
+  # pull request when this workflow starts for it, and GitHub blocks the `pull_request_target`
+  # trigger it had of its own for a draft made ready, in a public repository.
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
 
 jobs:
   lint:

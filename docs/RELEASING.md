@@ -595,8 +595,9 @@ The next night's patch carries the fix as well.
 **A label starts the hotfix run for a merged fix.** The repository variable `HOTFIX_LABEL` names a
 label, for example `hotfix`. An admin sets it in Settings → Secrets and variables → Actions →
 Variables. It is empty by default, and while it is empty a merge starts nothing.
-- When a pull request is merged into `main`, the job `merge` of `nightly-release.yml` asks
-  `scripts/nightly_release.py labelled` whether the pull request carries the label, or closes an
+- When a pull request is merged into `main`, its merge is a push to `main`, and the job `merge` of
+  `nightly-release.yml` asks the API which pull request's merge made the pushed commit, then
+  `scripts/nightly_release.py labelled` whether that pull request carries the label, or closes an
   issue that carries it. Labels are compared without regard to case. If one does, the job starts
   the workflow with `kind: patch`, the pull request's number in the input `merge`, and the issue
   in the input `issue`. A pull request that carries neither starts nothing.
@@ -629,13 +630,19 @@ Variables. It is empty by default, and while it is empty a merge starts nothing.
   or the night is written down as missed (#906). A night's run that waited behind a hotfix may
   take the place of the second merge's run: that fix then goes with the night's release, or with
   the hotfix's if it is let through.
-- Every pull request closed into `main`, merged or not, with the label set or not, makes a run of
-  `nightly-release.yml`: GitHub cannot make a trigger depend on a variable. With no label set, or
-  for a pull request closed without a merge, it is a run whose jobs are all skipped. With a label set, only the
-  job `merge` runs, and decides; it ends green whether it started a hotfix or not. The night's own
+- Every push to `main`, with the label set or not, makes a run of `nightly-release.yml`: GitHub
+  cannot make a trigger depend on a variable. With no label set it is a run whose jobs are all
+  skipped. With a label set, only the job `merge` runs, and decides; a push no pull request's merge
+  made starts nothing, and the job ends green whether it started a hotfix or not. The night's own
   count of runs leaves those runs out.
-- A pull request, an issue, or the role of whoever put the label on, that GitHub does not answer
-  for after the tries every read gets, stops the run by name, red, and the run's summary says why;
+- **Why a push, and not `pull_request_target`** (#1207): GitHub blocks `pull_request_target` in a
+  public repository unless an Actions event policy allows it, and a run it blocks ends in
+  `startup_failure`, with no job and no log. From #982 until #1207 every run a merge made ended so,
+  and no merge started a hotfix. No workflow here may name that trigger
+  (`tests/test_every_workflow_event_runs_here.py`).
+- The pull request of the pushed commit, a pull request, an issue, or the role of whoever put the
+  label on, that GitHub does not answer for after the tries every read gets, stops the run by
+  name, red, and the run's summary says why;
   start the hotfix by hand then. A login GitHub no longer knows is nobody, and its label no request.
 - A label counts as it was at the merge: one put on after the merge starts nothing, even in the
   seconds before the job reads it.
