@@ -341,7 +341,7 @@ def run_flow(*, seed_title: str, sizer, seed_body: str = "A big bundle of work."
             todo = tracker.items_in_status("TO-DO")
             if not todo:
                 break
-            read = {ref: tracker.get_ticket(ref) for ref in todo}
+            read: dict[str, object] = {ref: tracker.get_ticket(ref) for ref in todo}
             startable = asyncio.run(acts._not_while_a_prerequisite_is_open(
                 "testbed", todo, todo, read, tracker=tracker, engine=_NoJobsRunning()))
             if not startable:
