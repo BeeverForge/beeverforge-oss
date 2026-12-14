@@ -45,13 +45,25 @@ MUTATIONS = [
 
     ("the generation is searched for anywhere in the body, so the sizer's own text sets it",
      ACTIVITIES,
-     "    found = _GENERATION.fullmatch(lines[-1].strip()) if lines else None",
+     "    found = _GENERATION.fullmatch(_unmarked(lines[-1])) if lines else None",
      "    found = _GENERATION.search(raw or \"\")"),
+
+    ("the marker is read only as the factory wrote it, so a body saved in a tracker's editor "
+     "(Jira's emphasis mark, Azure's html, an escape) reads as spent",
+     ACTIVITIES,
+     "    found = _GENERATION.fullmatch(_unmarked(lines[-1])) if lines else None",
+     "    found = _re_module.fullmatch(r\"_Split generation: (\\d+)_\", lines[-1].strip()) if lines else None"),
+
+    ("a wait on a card split once is followed into its parts (a project with no rule changes at "
+     "pickup)",
+     ACTIVITIES,
+     " and tracker is not None and split_parent_of(getattr(card, \"title\", \"\")):",
+     " and tracker is not None:"),
 
     ("a wait on a card closed because it was split reads the close alone (the sibling starts)",
      ACTIVITIES,
-     "            if dead[dep] and tracker is not None:\n",
-     "            if False:\n"),
+     "            if dead[dep] and tracker is not None and split_parent_of(",
+     "            if False and split_parent_of("),
 
     ("a split card whose work is open holds nothing",
      ACTIVITIES,

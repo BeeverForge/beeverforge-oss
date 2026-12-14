@@ -1774,8 +1774,18 @@ def _clipped(text: str, limit: int) -> str:
 #: The most cards a SECOND split may make. A re-size past it is held for a person, never looped.
 _MAX_RESIZE_CHILDREN = 3
 
-#: The split's marker line, the LAST line of a child's body (`_child_sections`), whole.
-_GENERATION = _re_module.compile(r"_Split generation: (\d+)_")
+#: The split's marker line, the LAST line of a child's body (`_child_sections`), whole, as
+#: `_unmarked` leaves it.
+_GENERATION = _re_module.compile(r"Split generation: (\d+)")
+
+
+def _unmarked(line: str) -> str:
+    """`line` without the emphasis a tracker's editor may have put around it or escaped: the
+    factory writes `_Split generation: 1_`; a body saved in Jira's editor reads back with the
+    emphasis as a mark (`Split generation: 1`), one saved as html on Azure Boards likewise, and a
+    markdown editor may escape it (`\\_Split generation: 1\\_`) or use `*`."""
+    text = line.strip().replace("\\_", "_").replace("\\*", "*")
+    return text.strip("_*").strip()
 
 
 def _split_generation(title: str, raw: str) -> int:
@@ -1784,13 +1794,15 @@ def _split_generation(title: str, raw: str) -> int:
     how a resume over existing data never splits one of them again.
 
     READ FROM ITS OWN PLACE ONLY: the last line of the body, which the split writes after
-    everything else, and matched whole. A search of the body read the sizer's words — a Focus of
-    "Handle Split generation: 1 parsing" sits above the marker, and made a grandchild generation 1,
-    sized again past the one re-size allowed — and a parent's marker carried in its sections is
-    above it too. A body whose last line is not the marker (a person wrote below it) reads as a
-    child born before generations: spent, never re-sized."""
+    everything else, matched whole once the emphasis around it is taken off (`_unmarked`): Jira
+    and Azure Boards read back what the factory wrote as written, and a body saved in their own
+    editor comes back with the emphasis as markup. A search of the body read the sizer's words —
+    a Focus of "Handle Split generation: 1 parsing" sits above the marker, and made a grandchild
+    generation 1, sized again past the one re-size allowed — and a parent's marker carried in its
+    sections is above it too. A body whose last line is not the marker (a person wrote below it)
+    reads as a child born before generations: spent, never re-sized."""
     lines = (raw or "").rstrip().splitlines()
-    found = _GENERATION.fullmatch(lines[-1].strip()) if lines else None
+    found = _GENERATION.fullmatch(_unmarked(lines[-1])) if lines else None
     if found:
         return int(found.group(1))
     return 2 if _SPLIT_CHILD_MARK in (title or "") else 0
@@ -5247,6 +5259,7 @@ async def _not_while_a_prerequisite_is_open(project_name: str, open_refs: list[s
     `engine` is the client that lists the running jobs when the caller is not an activity (the
     panel's "Scan TO-DO now" button, which holds its own); an activity leaves it out and the
     worker's client is used."""
+    from beeverforge.contracts.refs import split_parent_of
     from beeverforge.lifecycle.ports import withdrawn
     from beeverforge.runtime.card_repo import _is_default_repo, _ref_repo
     from beeverforge.runtime.waits import said_dead, said_waits
@@ -5335,9 +5348,12 @@ async def _not_while_a_prerequisite_is_open(project_name: str, open_refs: list[s
                     return None
             closed = str(getattr(card, "state", None) or "open").lower() == "closed"
             dead[dep] = True if closed and withdrawn(card) else None
-            if dead[dep] and tracker is not None:
-                # A CARD CLOSED AS NOT DELIVERED BECAUSE IT WAS SPLIT (#1147) is not a wait that
-                # can never end: its work is its children's, and the wait is on them
+            if dead[dep] and tracker is not None and split_parent_of(getattr(card, "title", "")):
+                # A CHILD SPLIT ONCE MORE (#1147) is not a wait that can never end: its work is its
+                # own children's, and the wait is on them. ONLY A SPLIT CHILD: a child is split once
+                # more only under a project's size rule (`_do_preflight`), so a card split once —
+                # every split of a project with no rule — is a dead wait exactly as before, and its
+                # parts are not read
                 split = await asyncio.to_thread(_the_work_of_a_split_card, tracker, spelled, card,
                                                 beside=read, project=project_name)
                 if split is not None:
