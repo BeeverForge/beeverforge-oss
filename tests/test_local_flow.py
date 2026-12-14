@@ -426,10 +426,11 @@ def test_a_withdrawn_card_with_ordinary_sub_issues_is_not_read_as_split(monkeypa
         assert any("not delivered" in b for b in said), said
 
 
-def test_a_project_with_no_rule_waits_on_a_split_parent_until_its_parts_are_delivered(monkeypatch):
-    """No size rule, one pre-flight split: #1 split into #2 and #3 (each titled as split from it).
-    A card that waits on #1 is held while a part is open and starts once both are delivered —
-    and is never told it waits on a card closed without delivery."""
+def test_a_wait_on_a_card_split_once_is_dead_as_before_the_size_rule(monkeypatch):
+    """ONLY A CHILD SPLIT ONCE MORE IS FOLLOWED (#1147), and only a project that declares a size
+    rule splits a child once more. A card pre-flight split once — every split of a project with no
+    rule — is a wait that ends exactly as on main: #1 split into #2 and #3, a card that waits on #1
+    starts with #3 still open and is told #1 was closed and not delivered, and no child is read."""
     from beeverforge.runtime.temporal import activities as acts
     from beeverforge.testing.local_flow import InMemoryTracker
 
@@ -441,12 +442,11 @@ def test_a_project_with_no_rule_waits_on_a_split_parent_until_its_parts_are_deli
         tracker.link_child(root, ref)
     tracker.close_ticket(root, "split", delivered=False)
     tracker.close_ticket(parts[0], "coded")
-    held, said = _pickup(monkeypatch, tracker, waiter_title="Waiter one")
-    assert held == [], said
-    tracker.close_ticket(parts[1], "coded")
-    started, said = _pickup(monkeypatch, tracker, waiter_title="Waiter two")
-    assert started == ["5"], said
-    assert not any("not delivered" in b for b in said), said
+    counting = _CountingTracker(tracker)
+    started, said = _pickup(monkeypatch, counting, waiter_title="Waiter")
+    assert started == ["4"], said
+    assert any("not delivered" in b for b in said), said
+    assert [r for r in counting.reads if r.lstrip("#") in ("2", "3")] == []
 
 
 def test_a_withdrawn_card_with_ordinary_sub_issues_costs_one_read_each_once():
@@ -478,3 +478,31 @@ def test_a_second_generation_split_repeated_creates_nothing_twice():
     assert run.tracker.children_of("#102") == ["#105", "#106"], detail
     assert len(run.tracker._tickets) == 6, detail
     assert run.repeated == ["101", "102"], detail
+
+
+def test_the_generation_marker_survives_each_trackers_body_conversion():
+    """THE MARKER AS EACH ROW READS IT BACK. What the factory writes reads back as written on Jira
+    (`_adf` → `_text`) and Azure Boards (markdown, unescaped); a body a person saved in the vendor's
+    editor comes back with the emphasis as a mark (Jira), as html (Azure) or escaped — and the
+    generation is still read, from the last line and nowhere else."""
+    from beeverforge.adapters.tracker.azure_devops import description_text
+    from beeverforge.adapters.tracker.jira import JiraTracker
+    from beeverforge.runtime.temporal import activities as acts
+
+    title = "Rework (a) [auto-split of #1]"
+    body = acts._child_body({"title": "t", "objective": "o", "criteria": ["c"]}, "#1", 1, 2,
+                            generation=1)
+    edited_on_jira = {"type": "doc", "version": 1, "content": [
+        {"type": "paragraph", "content": [{"type": "text", "text": "## Objective"}]},
+        {"type": "paragraph", "content": [
+            {"type": "text", "text": "Split generation: 1", "marks": [{"type": "em"}]}]}]}
+    for read_back in (JiraTracker._text(JiraTracker._adf(body)),
+                      description_text(body, "markdown"),
+                      JiraTracker._text(edited_on_jira),
+                      description_text("<p>o</p><p><em>Auto-split from #1</em></p>"
+                                       "<p><em>Split generation: 1</em></p>", "html"),
+                      body.replace("_Split generation: 1_", "\\_Split generation: 1\\_"),
+                      body.replace("_Split generation: 1_", "*Split generation: 1*") + "\n\n"):
+        assert acts._split_generation(title, read_back) == 1, read_back[-80:]
+    # still the last line alone: a sentence that only names a generation is not the marker
+    assert acts._split_generation(title, body + "\nWe discussed Split generation: 1 today") == 2
