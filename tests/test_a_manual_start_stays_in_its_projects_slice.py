@@ -91,7 +91,8 @@ def test_azure_start_refuses_an_item_in_another_teams_area(monkeypatch, tmp_path
     # `holds` alone answers True without an Epic, but the team-area query finds no such item.
     assert board.holds("42") is True
     monkeypatch.setattr(board, "_team_area_clause", lambda: "([System.AreaPath] UNDER 'Desk\\API')")
-    monkeypatch.setattr(board, "_run", lambda where: [])
+    queries = []
+    monkeypatch.setattr(board, "_run", lambda where: queries.append(where) or [])
     monkeypatch.setattr(catalog, "_project", lambda name: (project, None))
     monkeypatch.setattr(credentials, "tracker_token_for", lambda project: None)
     monkeypatch.setattr(boards, "build_board", lambda *a, **kw: board)
@@ -109,6 +110,8 @@ def test_azure_start_refuses_an_item_in_another_teams_area(monkeypatch, tmp_path
         project="api", issue="42", by=Actor(id="ana", display="Ana", via="panel"),
         sandbox="worktree", durable=durable))
     assert not out.ok and launched == []
+    assert "not in api's slice" in out.message
+    assert len(queries) == 1 and "[System.Id] = 42" in queries[0]
 
 
 def test_an_azure_start_does_not_guess_the_default_team(monkeypatch):
