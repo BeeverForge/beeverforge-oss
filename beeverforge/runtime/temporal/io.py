@@ -214,6 +214,10 @@ class PreflightVerdict(BaseModel):
     #: open card the card's text names, `{"card", "waits": bool, "because": the sentence}`. [] when
     #: nothing was asked, which is every card already decided.
     waits: list[dict] = []
+    #: a `split` of a project that declares a size rule must give every child its own criteria
+    #: (upgrade, failure paths, real conditions, release note — `orchestrator/child_criteria.py`).
+    #: False for a verdict from before this field, and for every project that declares no rule.
+    child_criteria_required: bool = False
     degraded: str | None = None  # why the gate fell back to fit (None = clean judgment)
 
 
@@ -247,6 +251,9 @@ class SplitInput(BaseModel):
     issue: str
     children: list[dict]  # the sizer's proposed decomposition
     reasons: str = ""
+    #: refuse a child without its own criteria (#1148). False on an input written before this
+    #: field, so a split already in flight is carried out as it was proposed.
+    child_criteria_required: bool = False
 
 
 class MergeCheckInput(BaseModel):

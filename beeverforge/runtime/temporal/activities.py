@@ -48,6 +48,7 @@ from beeverforge.contracts.refs import SPLIT_CHILD_MARK, canonical_ref, ref_labe
 from beeverforge.credentials import box_launch_credentials, box_options
 from beeverforge.factory import build_runner, resolve_box_image
 from beeverforge.observability import logs
+from beeverforge.orchestrator import child_criteria
 from beeverforge.registry import ProjectRegistry
 from beeverforge.runtime.card_repo import _checkout_key, _ref_repo, _runner_view
 from beeverforge.runtime.repairable import changed_paths, log_names_the_change, what_to_repair
@@ -1496,6 +1497,10 @@ def _do_preflight(inp: PreflightInput) -> PreflightVerdict:
             _return_unready(project, tracker, ticket, why, _lang)
             return PreflightVerdict(verdict="not_ready", reasons=why)
 
+    # A PROJECT THAT DECLARES A SIZE RULE HAS EVERY CHILD OF A SPLIT CARRY ITS OWN CRITERIA (#1148);
+    # `_do_split` reads the flag from here, because on a worker it has no manifest to read it from
+    verdict.child_criteria_required = (verdict.verdict == "split"
+                                       and bool(getattr(manifest.docs, "size_rule", None)))
     # Stream the verdict so the operator SEES the decision land, live, on the card.
     if verdict.verdict == "split":
         titles = ", ".join(c.get("title", "?") for c in verdict.children)
@@ -2068,6 +2073,14 @@ def _file_the_child(project, tracker, board, ref: str, *, column: str) -> bool:
     return not moved.outcome("place").startswith("failed")
 
 
+def _split_refused(why: str) -> ApplicationError:
+    """A split the sizer proposed that may not be carried out (#1148): NON-RETRYABLE, because the
+    same proposal is refused the same way, and TYPED so the workflow parks the card with the
+    sentence instead of the generic "the auto-split failed"."""
+    return ApplicationError(f"the split was refused: {why}", type="SplitRefused",
+                            non_retryable=True)
+
+
 def _do_split(inp: SplitInput) -> str:
     """Create the children, LINK them to the parent natively, and close it. IDEMPOTENT on two
     levels: (1) DECISION — if the tracker already records native children for this parent, the
@@ -2135,6 +2148,19 @@ def _do_split(inp: SplitInput) -> str:
         _pf_emit(events, inp.project, inp.issue, "note",
                  f"resuming an interrupted split ({len(existing)} of {n} already created)")
 
+    # EVERY CHILD CARRIES ITS OWN CRITERIA (#1148), or nothing is created. Asked AFTER the decision
+    # above, so a split that already happened keeps its children whatever a repeat proposes, and
+    # BEFORE anything is written, so a refusal leaves nothing half-made: the workflow parks the
+    # card with this sentence, and a retry finds the same thing to refuse (non-retryable).
+    children = list(inp.children)
+    if inp.child_criteria_required:
+        refused = child_criteria.refusal(children)
+        if refused:
+            activity.logger.warning("BEEVERFORGE_SPLIT_REFUSED %s — %s", parent_ref, refused[:300])
+            _pf_emit(events, inp.project, inp.issue, "note", f"split refused: {refused[:300]}")
+            raise _split_refused(refused)
+    children = child_criteria.carried(children)
+
     parent = tracker.get_ticket(parent_ref)
     # WHAT EACH CHILD CARRIES OF ITS PARENT (#624), read once: the sections its author wrote beside
     # the objective and the criteria the sizer rewrote, the tracker's own body limit, and the link
@@ -2186,7 +2212,7 @@ def _do_split(inp: SplitInput) -> str:
     named = _named_columns(project, "todo", "backlog")
     refs: list[str] = []
     stragglers: list[str] = []  # created but NOT positively queued — every claim below wears this
-    for i, child in enumerate(inp.children):
+    for i, child in enumerate(children):
         # DETERMINISTIC title → find-or-create reuses an existing child on a re-run instead
         # of duplicating it (idempotent split). The LLM framing goes in the body.
         title = _child_title(parent.title, i, parent_ref)
