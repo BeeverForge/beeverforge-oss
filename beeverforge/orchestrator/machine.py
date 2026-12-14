@@ -73,7 +73,7 @@ from beeverforge.contracts.run import (
 )
 from beeverforge.contracts.state import PROGRESS_MARKS
 from beeverforge.observability import EventKind, EventSink, JobEvent, NullEventSink, now_iso
-from beeverforge.orchestrator import base_red
+from beeverforge.orchestrator import base_red, base_red_hold
 from beeverforge.orchestrator.context import build_context
 from beeverforge.orchestrator.dropped_reads import reads_a_dropped_path
 from beeverforge.orchestrator.errors import SetupFailed, SpecValidationError
@@ -5189,7 +5189,41 @@ class JobRunner:
         if got is not None and got.base_red:
             self._emit(ticket, "note",
                        f"red on the base too, no repair spent: {', '.join(got.base_red)[:300]}")
+            self._raise_the_base_red_hold(ticket, got.base_red, base_red.full_commit(pin, host)
+                                          or pin or ref, host)
         return got
+
+    def _raise_the_base_red_hold(self, ticket: Ticket, tests: tuple[str, ...], commit: str,
+                                 host: object) -> None:
+        """Put the base-red tests on the project's ONE hold (#1145), said once when it is raised.
+
+        Platform actions relied on: write the project's hold record (`base_red_hold.raise_hold`:
+        a failed write is logged and returns None), read the project's journal for cards parked
+        for these tests before this existed, post one message to the channel (`_notify`: a broken
+        channel is logged). NOTHING HERE CAN PARK THE CARD OR STOP ITS PULL REQUEST: any failure
+        is logged and the card goes on."""
+        name = getattr(self.project, "name", "")
+        if not name:
+            return
+        try:
+            journal = None
+            from beeverforge.contracts.project import Project
+
+            if isinstance(self.project, Project):
+                from beeverforge.paths import project_log_dir
+
+                journal = project_log_dir(self.project)
+            raised = base_red_hold.raise_hold(name, base=commit, tests=tests, card=ticket.id,
+                                              journal_dir=journal)
+            if raised is None:
+                return
+            hold, first = raised
+            if first:
+                self._emit(ticket, "note", f"project hold raised — {hold.text()}"[:400])
+                self._notify(f"Project hold: {hold.text()}", "warning")
+        except Exception as exc:  # the card goes on; the hold is visibility, never a gate
+            log.warning("could not raise the base-red hold of %s (%s) — the card is not parked "
+                        "for it", name, str(exc)[:160])
 
     def _hand_over_the_workflow_change(
             self, ticket: Ticket, owner: str | None, ws: Workspace, branch: str,

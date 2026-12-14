@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import subprocess
+from collections.abc import Callable
 from contextlib import ExitStack
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -232,6 +233,8 @@ class FlowRun:
     queued_children: list[str] = field(default_factory=list)
     #: the cards whose split was run a second time (`repeat_splits`), as a retried activity would
     repeated: list[str] = field(default_factory=list)
+    #: what the `code` step returned for each card it was run for (`run_flow(code=...)`)
+    coded: dict[str, object] = field(default_factory=dict)
 
     def print_trace(self) -> None:
         print(f"\n=== local flow ({len(self.trace)} ticks) ===")
@@ -289,7 +292,9 @@ class _NoJobsRunning:
 
 def run_flow(*, seed_title: str, sizer, seed_body: str = "A big bundle of work.",
              max_ticks: int = _CASCADE_LIMIT, manifest_extra: str = "",
-             files: dict[str, str] | None = None, repeat_splits: bool = False) -> FlowRun:
+             files: dict[str, str] | None = None, repeat_splits: bool = False,
+             extra_seeds: list[tuple[str, str]] | None = None,
+             code: Callable[[str], object] | None = None) -> FlowRun:
     """Drive the REAL pre-flight + split loop offline. Seeds one ticket in TO-DO, then, tick by
     tick (single-line: one ticket at a time in board order), runs `_do_preflight`; on `split`
     runs `_do_split`; on `fit`/degraded closes it as delivered (stub: coded); on `unclear` parks
@@ -298,7 +303,12 @@ def run_flow(*, seed_title: str, sizer, seed_body: str = "A big bundle of work."
 
     THE QUEUE IS READ AS THE POLLER READS IT: what each card waits for (`depends_on`, the split's
     own order) holds it, through the REAL `_not_while_a_prerequisite_is_open` — so a card started
-    ahead of the work it waits for shows up here as the wrong order in the trace."""
+    ahead of the work it waits for shows up here as the wrong order in the trace.
+
+    `extra_seeds` are more `(title, body)` cards put in TO-DO beside the seed. `code`, when given,
+    is the coding pipeline a card sized `fit` goes through, called with its bare number — a test
+    hands it the real job runner — and what it returns is kept in `FlowRun.coded`; without it the
+    card is stubbed as coded, as before."""
     from beeverforge.contracts.project import Project, ProviderRef
     from beeverforge.runtime.temporal import activities as acts
     from beeverforge.runtime.temporal.io import PreflightInput, SplitInput
@@ -307,6 +317,8 @@ def run_flow(*, seed_title: str, sizer, seed_body: str = "A big bundle of work."
     tracker = InMemoryTracker()
     sizer_adapter = _ScriptedSizer(tracker, sizer)
     tracker.create(seed_title, seed_body, column="TO-DO")  # the one seed ticket, in TO-DO
+    for title, body in extra_seeds or []:
+        tracker.create(title, body, column="TO-DO")
     run = FlowRun(tracker=tracker, origin=origin)
 
     import beeverforge.credentials as bot_mod
@@ -372,8 +384,10 @@ def run_flow(*, seed_title: str, sizer, seed_body: str = "A big bundle of work."
                 tracker.set_state(issue, JobState.NEEDS_REFINEMENT)
                 run.trace.append((tick, issue, "unclear", "parked"))
             else:  # fit
-                tracker.coded(issue)  # stub the coding pipeline
-                run.trace.append((tick, issue, "fit", "coded (stub)"))
+                if code is not None:
+                    run.coded[issue] = code(issue)
+                tracker.coded(issue)  # the card's change is merged, or stubbed as it
+                run.trace.append((tick, issue, "fit", "coded" if code else "coded (stub)"))
 
             if len(tracker._tickets) > _CASCADE_LIMIT:
                 run.cascaded = True
