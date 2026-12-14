@@ -5189,12 +5189,12 @@ class JobRunner:
         if got is not None and got.base_red:
             self._emit(ticket, "note",
                        f"red on the base too, no repair spent: {', '.join(got.base_red)[:300]}")
-            self._raise_the_base_red_hold(ticket, got.base_red, base_red.full_commit(pin, host)
-                                          or pin or ref, host)
+            self._raise_the_base_red_hold(ticket, got.base_red_gates,
+                                          base_red.full_commit(pin, host) or pin or ref)
         return got
 
-    def _raise_the_base_red_hold(self, ticket: Ticket, tests: tuple[str, ...], commit: str,
-                                 host: object) -> None:
+    def _raise_the_base_red_hold(self, ticket: Ticket, seen: tuple[tuple[str, str], ...],
+                                 commit: str) -> None:
         """Put the base-red tests on the project's ONE hold (#1145), said once when it is raised.
 
         Platform actions relied on: write the project's hold record (`base_red_hold.raise_hold`:
@@ -5213,7 +5213,7 @@ class JobRunner:
                 from beeverforge.paths import project_log_dir
 
                 journal = project_log_dir(self.project)
-            raised = base_red_hold.raise_hold(name, base=commit, tests=tests, card=ticket.id,
+            raised = base_red_hold.raise_hold(name, base=commit, seen=seen, card=ticket.id,
                                               journal_dir=journal)
             if raised is None:
                 return
