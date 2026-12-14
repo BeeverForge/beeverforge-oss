@@ -573,6 +573,20 @@ def test_a_short_base_commit_on_the_container_box_is_resolved_in_the_host_clone(
     assert box.calls == [] and got.base_red == ("tests/test_a.py::test_one",)
 
 
+def test_a_short_id_with_no_host_checkout_is_no_commit_whatever_repository_the_process_is_in(
+        git_bed, tmp_path, monkeypatch):
+    repo, head = _real_repo(git_bed, tmp_path)
+    save(prove("demo", "img", _probes(run=_red_box, commit=head)), root=tmp_path / "p")
+    # the orchestrator's own working directory is a repository holding that very commit; with no
+    # checkout named, it is still not the job's, so it must not be asked
+    monkeypatch.chdir(repo)
+
+    assert base_red.full_commit(head[:10]) == ""
+    assert base_red.full_commit(head[:10], tmp_path / "missing") == ""
+    assert base_red.stored_red_set("demo", head[:10], root=tmp_path / "p") is None
+    assert base_red.full_commit(head) == head  # a full id needs no checkout
+
+
 def test_the_host_resolves_a_branch_to_its_full_commit_and_nothing_else_to_one(git_bed, tmp_path):
     repo, head = _real_repo(git_bed, tmp_path)
 
