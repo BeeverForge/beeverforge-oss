@@ -153,7 +153,8 @@ MAIN = "main"
 #: merge closes it, and a closed issue is still the scope of the pull requests that name it.
 SCOPE = 881
 
-#: A squash merge's subject ends with its pull request's number.
+#: A squash merge's subject ends with its pull request's number. So may a commit that names its
+#: issue there (#1211), so the number is a pull request's only when GitHub says it is one.
 _PULL = re.compile(r"\(#(\d+)\)$")
 #: A closing word GitHub reads in a description, before the issue it closes.
 _CLOSING_WORD = r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b:?\s+"
@@ -693,12 +694,24 @@ def issue_title(number: int, *, repo: str, run: Callable[[list[str]], str]) -> s
         return ""
 
 
+def is_pull(number: int, *, repo: str, run: Callable[[list[str]], str]) -> bool:
+    """Whether `number` is a pull request of `repo` and not an issue (#1211).
+
+    ASKED OF THE ISSUES, which answer for both: GitHub gives a pull request there with a
+    `pull_request` key and an issue without one. `pulls/N` answers 404 for an issue, and a 404 is
+    what a dropped read looks like too. A read that fails still stops the release by name: "could
+    not be read" is never taken for "an issue"."""
+    return "pull_request" in json.loads(run(["gh", "api", f"repos/{repo}/issues/{number}"]))
+
+
 def merged_since(previous: str, ref: str, *, repo: str,
                  run: Callable[[list[str]], str] | None = None) -> dict:
     """What a release's notes list under "Issues closed since" (#912) and "Merged since" (#909).
 
     `pulls`: every pull request merged since `previous`, oldest first, by number, title and the
-    issues its description closes, and a commit no pull request merged by its short sha.
+    issues its description closes, and a commit no pull request merged by its short sha. A commit
+    whose subject ends in an ISSUE's number is listed as the latter (#1211): a pull request merged
+    by rebase leaves such commits on `main`, and one of them stopped a night's release.
     `issues`: every issue those pull requests close, by its own title, in the order delivered,
     once, with every pull request that closed it.
 
@@ -709,10 +722,10 @@ def merged_since(previous: str, ref: str, *, repo: str,
     closed: dict[int, list[int]] = {}
     for sha, _author, subject in merges(merged_commits(previous, ref, run=run)):
         found = _PULL.search(subject)
-        if not found:
+        number = int(found.group(1)) if found else None
+        if number is None or not is_pull(number, repo=repo, run=run):
             pulls.append({"sha": sha[:7], "title": subject})
             continue
-        number = int(found.group(1))
         pull = json.loads(run(["gh", "api", f"repos/{repo}/pulls/{number}"]))
         issues = closed_by(pull.get("body") or "", repo)
         pulls.append({"number": number, "title": pull["title"], "issues": issues})

@@ -53,6 +53,17 @@ MUTATIONS = [
      ' "--format=%H%x09%an%x09%s",\n',
      '    printed = run(["git", "log", "--first-parent", "--format=%H%x09%an%x09%s",\n'),
 
+    ("an issue's number at the end of a subject is read as a pull request's (#1211)", SCRIPT,
+     "        if number is None or not is_pull(number, repo=repo, run=run):\n",
+     "        if number is None:\n"),
+
+    ("a number that could not be read is called an issue (#1211)", SCRIPT,
+     '    return "pull_request" in json.loads(run(["gh", "api", f"repos/{repo}/issues/{number}"]))\n',
+     "    try:\n"
+     '        return "pull_request" in json.loads(run(["gh", "api", f"repos/{repo}/issues/{number}"]))\n'
+     "    except Stop:\n"
+     "        return False\n"),
+
     ("the issues a pull request closes are not read", SCRIPT,
      '        issues = closed_by(pull.get("body") or "", repo)\n',
      "        issues = []\n"),
