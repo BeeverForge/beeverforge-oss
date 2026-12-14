@@ -41,6 +41,7 @@ import logging
 import os
 import re
 import shlex
+import subprocess
 import threading
 from collections.abc import Callable
 from contextlib import contextmanager
@@ -707,7 +708,8 @@ def _record_the_red_set(proof: Proof, p: Probes, ids: list[str]) -> None:
     cannot be said, because a set with no commit can never be matched to a base."""
     try:
         commit = (p.base_commit() or "").strip()
-    except Exception as exc:  # noqa: BLE001 — unknown commit is "not measured", never a crash
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
+        # unknown commit is "not measured", never a crash
         log.warning("could not read the commit the proof ran at (%s) — no red set kept",
                     str(exc)[:160])
         return
