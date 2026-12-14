@@ -280,3 +280,18 @@ def test_the_refusal_names_every_child_within_what_the_parked_card_shows():
     assert shown.count("Release note") == 3, shown
     assert _split_refusal(RuntimeError("anything else")) == ""
     assert _split_refusal(Refused("x", type="Other")) == ""
+
+
+@pytest.mark.parametrize("value, written", [
+    (["test_a", {"actions": "split_ticket"}], "test_a {'actions': 'split_ticket'}"),
+    ({"test": "test_a"}, "{'test': 'test_a'}"),
+])
+def test_a_required_criterion_written_as_an_object_is_kept_not_dropped(value, written):
+    kids = [_child(0, real_conditions=value), _child(1)]
+    assert child_criteria.refusal(kids) == ""
+    assert f"Real conditions: {written}" in child_criteria.carried(kids)[0]["criteria"]
+
+
+@pytest.mark.parametrize("value", [True, 7, {}, [], [None, " "]])
+def test_a_value_that_says_nothing_is_not_a_criterion(value):
+    assert "Real conditions" in child_criteria.refusal([_child(0, real_conditions=value)])
