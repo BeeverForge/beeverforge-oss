@@ -153,9 +153,6 @@ MAIN = "main"
 #: merge closes it, and a closed issue is still the scope of the pull requests that name it.
 SCOPE = 881
 
-#: A squash merge's subject ends with its pull request's number. So may a commit that names its
-#: issue there (#1211), so the number is a pull request's only when GitHub says it is one.
-_PULL = re.compile(r"\(#(\d+)\)$")
 #: A closing word GitHub reads in a description, before the issue it closes.
 _CLOSING_WORD = r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b:?\s+"
 #: The release's own pull requests, which the release App opens and merges (`pull_request`).
@@ -508,6 +505,30 @@ def merged_pull(sha: str, *, repo: str,
     return made[0] if made else None
 
 
+def merged_into_main(sha: str, *, repo: str,
+                     run: Callable[[list[str]], str] | None = None) -> list[dict]:
+    """The pull requests GitHub says merged the commit `sha` into `main` (#1211), as it describes
+    them (number, title, description), or [] when none did: a push straight to `main`.
+
+    This is the link GitHub keeps, which a squash, a rebase and a merge commit all leave, and not
+    a number written in the commit's subject (`merged_since`). Unlike `merged_pull`, the commit
+    need not be the pull request's own `merge_commit_sha`: a rebase merge puts several commits on
+    `main` and only the last is it. A pull request not merged, or merged into another branch, is
+    not what put the commit on `main`. A read the network dropped after every try stops by name:
+    it is not "no pull request", which would list the commit by its title and name no issue."""
+    run = run or _command
+    try:
+        listed = json.loads(run(["gh", "api", f"repos/{repo}/commits/{sha}/pulls?per_page=100"]))
+        made = [one for one in listed
+                if one.get("merged_at") and (one.get("base") or {}).get("ref") == MAIN]
+        for one in made:
+            int(one["number"]), str(one["title"])    # a pull request GitHub did not describe
+        return made
+    except (Stop, ValueError, TypeError, AttributeError, KeyError) as error:
+        raise Stop(f"the pull request that merged commit {sha[:12]} into `{MAIN}` could not be "
+                   f"read ({error}), so the release's notes cannot list what it merged") from None
+
+
 def _asked(query: str, number: int, *, repo: str, run: Callable[[list[str]], str]) -> dict:
     owner, name = repo.split("/", 1)
     found = json.loads(run(["gh", "api", "graphql", "-f", f"query={query}", "-f", f"owner={owner}",
@@ -694,43 +715,45 @@ def issue_title(number: int, *, repo: str, run: Callable[[list[str]], str]) -> s
         return ""
 
 
-def is_pull(number: int, *, repo: str, run: Callable[[list[str]], str]) -> bool:
-    """Whether `number` is a pull request of `repo` and not an issue (#1211).
-
-    ASKED OF THE ISSUES, which answer for both: GitHub gives a pull request there with a
-    `pull_request` key and an issue without one. `pulls/N` answers 404 for an issue, and a 404 is
-    what a dropped read looks like too. A read that fails still stops the release by name: "could
-    not be read" is never taken for "an issue"."""
-    return "pull_request" in json.loads(run(["gh", "api", f"repos/{repo}/issues/{number}"]))
-
-
 def merged_since(previous: str, ref: str, *, repo: str,
                  run: Callable[[list[str]], str] | None = None) -> dict:
     """What a release's notes list under "Issues closed since" (#912) and "Merged since" (#909).
 
     `pulls`: every pull request merged since `previous`, oldest first, by number, title and the
-    issues its description closes, and a commit no pull request merged by its short sha. A commit
-    whose subject ends in an ISSUE's number is listed as the latter (#1211): a pull request merged
-    by rebase leaves such commits on `main`, and one of them stopped a night's release.
+    issues its description closes, and a commit no pull request merged by its short sha.
     `issues`: every issue those pull requests close, by its own title, in the order delivered,
     once, with every pull request that closed it.
 
-    Each pull request and each issue is one read `_command` tries again when the network drops
-    it."""
+    A COMMIT'S PULL REQUEST IS THE ONE GITHUB LINKS IT TO, NOT THE NUMBER ITS SUBJECT ENDS WITH
+    (#1211). A subject is text its author writes: a squash merge ends with its pull request's
+    number, but a rebase merge puts every commit of the pull request on `main` under the subject
+    that commit had, and #1154's two read `(#1143)`, an issue's number. `pulls/1143` is a 404, which
+    `_command` tried four times and then stopped the night's release on, and the pull request
+    itself, which closed the issue, was never named. `commits/<sha>/pulls` answers for every one
+    of the four commits #1154 put on `main` (measured 2026-12-14), the ones whose subject ends in
+    no number at all included, with the pull request's title and description in the same answer.
+    A pull request is listed once, however many commits it put on `main`.
+
+    Each commit is one read `_command` tries again when the network drops it, and each issue
+    is another."""
     run = run or _command
     pulls: list[dict] = []
     closed: dict[int, list[int]] = {}
+    listed: set[int] = set()
     for sha, _author, subject in merges(merged_commits(previous, ref, run=run)):
-        found = _PULL.search(subject)
-        number = int(found.group(1)) if found else None
-        if number is None or not is_pull(number, repo=repo, run=run):
+        made = merged_into_main(sha, repo=repo, run=run)
+        if not made:
             pulls.append({"sha": sha[:7], "title": subject})
             continue
-        pull = json.loads(run(["gh", "api", f"repos/{repo}/pulls/{number}"]))
-        issues = closed_by(pull.get("body") or "", repo)
-        pulls.append({"number": number, "title": pull["title"], "issues": issues})
-        for issue in issues:
-            closed.setdefault(issue, []).append(number)
+        for pull in made:
+            number = int(pull["number"])
+            if number in listed:
+                continue
+            listed.add(number)
+            issues = closed_by(pull.get("body") or "", repo)
+            pulls.append({"number": number, "title": pull["title"], "issues": issues})
+            for issue in issues:
+                closed.setdefault(issue, []).append(number)
     return {"since": previous, "pulls": pulls,
             "issues": [{"number": issue, "title": issue_title(issue, repo=repo, run=run),
                         "pulls": by} for issue, by in closed.items()]}

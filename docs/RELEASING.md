@@ -168,9 +168,14 @@ version, the notes brought back to `main`). It is visible to the reviewer, who c
 **"Merged since vX.Y.Z" ends every release's notes** (#909). It has one line per pull request
 merged into `main` since the release before, oldest first, labelled `no-release-note` or not: its
 number, its title, and the issues its description closes (`#895 … , issue #894`), and a commit no
-pull request merged, by its short sha: also one whose subject ends in an issue's number (#1211),
-as a merge by rebase can leave on `main`. The release's own pull requests ("The package declares …")
-are left out. It names issues without a closing word, because the version pull request's
+pull request merged, by its short sha. The release's own pull requests ("The package declares …")
+are left out. A commit's pull request is the one GitHub links it to (`commits/<sha>/pulls`), not
+the number its subject ends with (#1211): a squash merge ends with its pull request's number, but a
+rebase merge puts every commit of the pull request on `main` under the subject it had, and one may
+end with an issue's number, which is no pull request. So a pull request that put several commits
+on `main` is one line, and a commit that ends with an issue's number does not stop the release. A
+read of that link that the network drops every try stops the release by name, as the other reads
+do. It names issues without a closing word, because the version pull request's
 description carries these lines. The nightly release reads the list from GitHub
 (`scripts/nightly_release.py`, `merged_since`) and hands it to `assemble --merged <file>`, so
 `release_notes.py` stays offline. A version whose pull requests carried no fragment has notes too:
