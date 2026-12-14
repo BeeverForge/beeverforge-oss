@@ -1889,7 +1889,21 @@ def prove_the_box(project, *, repo: str = "", ref: str = "", image: str = "",
         return Run(key=key, ref=ref, refused=f"the proof of {key} was abandoned — nothing was "
                                              f"recorded")
     where = None if ref else record(proof)
+    if not ref:
+        _re_check_the_hold(key, proof)
     return Run(key=key, ref=ref, proof=proof, recorded_at=where)
+
+
+def _re_check_the_hold(key: str, proof: Proof) -> None:
+    """A proof of the base takes off the project's red-base hold the tests it measured green
+    (#1145). Never raises: a hold that cannot be re-checked stays up."""
+    try:
+        from beeverforge.orchestrator import base_red_hold
+
+        base_red_hold.reconcile(key, proof)
+    except Exception as exc:  # the proof stands; the hold stays as it was
+        log.warning("could not re-check the base-red hold of %s (%s) — it stays up", key,
+                    str(exc)[:160])
 
 
 # ── the real probes ─────────────────────────────────────────────────────────────────────────────

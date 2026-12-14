@@ -71,6 +71,9 @@ class BaseComparison:
     owed: tuple[str, ...] = ()
     #: The (file, name) pairs behind `base_red`, for cutting them out of a repair brief.
     base_red_pairs: frozenset[tuple[str, str]] = frozenset()
+    #: `(gate_key, test id)` for each of `base_red`: the gate it failed in, which a project hold
+    #: keeps so a later prove is read against the same gate and no other.
+    base_red_gates: tuple[tuple[str, str], ...] = ()
 
     @property
     def settled(self) -> bool:
@@ -319,6 +322,7 @@ def compare(*, sandbox: _Box, ws: Workspace, ref: str, failing: list[ValidationR
         return None
     base_red: set[tuple[str, str]] = set()
     owed: set[tuple[str, str]] = set()
+    by_gate: set[tuple[str, str]] = set()
     for gate in failing:
         tests = parse(gate.output_tail)
         runner = runner_of(gate.command)
@@ -337,11 +341,15 @@ def compare(*, sandbox: _Box, ws: Workspace, ref: str, failing: list[ValidationR
         if on_base is None:
             return None
         for t in tests:
-            (base_red if t in on_base and not _named(*t, criteria) else owed).add(t)
+            if t in on_base and not _named(*t, criteria):
+                base_red.add(t)
+                by_gate.add((gate_key(gate.name, gate.command), test_id(*t)))
+            else:
+                owed.add(t)
     return BaseComparison(
         base_red=tuple(sorted(test_id(*t) for t in base_red)),
         owed=tuple(sorted(test_id(*t) for t in owed)),
-        base_red_pairs=frozenset(base_red))
+        base_red_pairs=frozenset(base_red), base_red_gates=tuple(sorted(by_gate)))
 
 
 def without(output: str, base_red: frozenset[tuple[str, str]] | set[tuple[str, str]]) -> str:
