@@ -93,8 +93,13 @@ MUTATIONS = [
 
     ("the prompt's own placeholder is accepted as a reason",
      CRITERIA,
-     "_WITH_A_REASON = re.compile(r\"^n/a\\s+because\\b\\W*\\w\", re.IGNORECASE)",
+     "_WITH_A_REASON = re.compile(r\"^n/a\\W+because\\b\\W*\\w\", re.IGNORECASE)",
      "_WITH_A_REASON = re.compile(r\"^n/a\\s+because\\s+\\S\", re.IGNORECASE)"),
+
+    ("an n/a with its reason is refused for a comma",
+     CRITERIA,
+     "r\"^n/a\\W+because",
+     "r\"^n/a\\s+because"),
 
     ("a criterion that begins with the word Na is refused as not applicable",
      CRITERIA,

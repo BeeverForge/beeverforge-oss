@@ -32,7 +32,7 @@ REQUIRED: tuple[tuple[str, str], ...] = (
 #: "n/a because ..." copied back. `na` counts only when it is the whole answer: a criterion in
 #: Portuguese may begin with the word "Na".
 _NOT_APPLICABLE = re.compile(r"^(?:n/a\b|na\W*(?:because\W*)?$)", re.IGNORECASE)
-_WITH_A_REASON = re.compile(r"^n/a\s+because\b\W*\w", re.IGNORECASE)
+_WITH_A_REASON = re.compile(r"^n/a\W+because\b\W*\w", re.IGNORECASE)
 _A_WORD = re.compile(r"\w")
 
 
