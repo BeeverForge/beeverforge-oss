@@ -7,9 +7,9 @@ for them per child (`sizer.md`), and `_do_split` refuses a proposal whose child 
 it creates anything, so a refused split leaves nothing half-made to clean up.
 
 Pure functions on the sizer's `children` dicts, so the rule is one place and a test can pin it.
-Enforced only where the pre-flight says so (`PreflightVerdict.child_criteria_required`, set for a
-project that declares a size rule): a split that already happened, and any project that declares
-none, is read exactly as before.
+Enforced where the pre-flight says so (`PreflightVerdict.child_criteria_required`, set on every
+split verdict): a split that already happened is read exactly as before, and a verdict written
+before the flag existed still parses.
 """
 from __future__ import annotations
 
@@ -32,7 +32,7 @@ _WITH_A_REASON = re.compile(r"^n/?a\s+because\s+\S", re.IGNORECASE)
 _MAX_CHARS = 600
 
 
-def _said(value) -> str:
+def _said(value: object) -> str:
     """What the sizer wrote under a key, as one line: a string, or a list of strings joined."""
     if isinstance(value, str):
         parts = [value]
@@ -64,11 +64,6 @@ def refusal(children: list[dict]) -> str:
         if lacks:
             name = str(what.get("title") or f"child {i + 1}").strip()[:80]
             said.append(f"{name!r} lacks {', '.join(lacks)}")
-    leftover = _said((children[-1] if children and isinstance(children[-1], dict) else {})
-                     .get("leftovers"))
-    if leftover:
-        said.append("the last child leaves work undone and there is no next child to carry it "
-                    "into")
     if not said:
         return ""
     return ("a child of this split must carry, each or \"n/a because ...\": upgrade over existing "
@@ -85,13 +80,18 @@ def carried(children: list[dict]) -> list[dict]:
     for i, child in enumerate(children):
         written = dict(child)
         criteria = [str(c) for c in (child.get("criteria") or [])]
-        criteria += [f"{label}: {text[:_MAX_CHARS]}" for key, label in REQUIRED
-                     if (text := _said(child.get(key)))]
+        for key, label in REQUIRED:
+            text = _said(child.get(key))
+            if text:
+                criteria.append(f"{label}: {text[:_MAX_CHARS]}")
         criteria += [f"Left over from part {i}: {text}" for text in left]
         if criteria:
             written["criteria"] = criteria
         out.append(written)
         raw = child.get("leftovers")
-        left = [t[:_MAX_CHARS] for t in ([raw] if isinstance(raw, str) else list(raw or []))
-                if isinstance(t, str) and t.strip()]
+        items: list[object] = [raw] if isinstance(raw, str) else list(raw or [])
+        left = [t[:_MAX_CHARS] for t in items if isinstance(t, str) and t.strip()]
+    if left and out:  # the last child has no next one: what it leaves stays on its own card
+        out[-1]["criteria"] = [*out[-1].get("criteria", []),
+                               *[f"Left undone by this part: {text}" for text in left]]
     return out

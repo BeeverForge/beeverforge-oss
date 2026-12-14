@@ -77,8 +77,7 @@ Rules:
 <!--size-rule-->- Every child carries, each as its own field or as `n/a because <reason>` (a bare `n/a` is
   refused): `upgrade`, `failure_paths`, `real_conditions` and `release_note`. What the parent asks
   for that a child cannot take goes in that child's `leftovers`, and is carried into the next
-  child's criteria — never left as a loose follow-up. The LAST child has no next one, so it has no
-  leftovers. A split whose child lacks one of these is refused, and the card is held for a person.
+  child's criteria — never left as a loose follow-up. What the LAST child leaves stays in its own criteria. A split whose child lacks one of these is refused, and the card is held for a person.
 <!--/size-rule-->- `fit` when it is one <!--no-size-rule-->cohesive, <!--/no-size-rule-->testable outcome<!--size-rule--> within the project's size rule<!--/size-rule--><!--no-size-rule--> — regardless of how many files it touches<!--/no-size-rule-->.<!--no-size-rule-->
   When genuinely in doubt about a borderline case, prefer `fit` (a downstream effort budget
   backstops a mistake; a wrong split wastes human sequencing).<!--/no-size-rule-->

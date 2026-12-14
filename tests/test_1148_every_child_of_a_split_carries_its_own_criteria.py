@@ -62,8 +62,10 @@ def test_a_child_missing_a_criterion_or_with_a_bare_n_a_is_refused_naming_it(key
     assert label in why and "part 1" in why and "part 2" not in why
 
 
-def test_what_the_last_child_leaves_undone_has_no_next_child_and_is_refused():
-    assert "no next child" in child_criteria.refusal([_child(0), _child(1, leftovers=["x"])])
+def test_what_the_last_child_leaves_undone_is_kept_on_that_child_not_refused():
+    kids = [_child(0), _child(1, leftovers=["x"])]
+    assert child_criteria.refusal(kids) == ""
+    assert any("x" in c for c in child_criteria.carried(kids)[-1]["criteria"])
 
 
 def test_a_leftover_of_one_child_becomes_a_criterion_of_the_next():
@@ -117,7 +119,8 @@ def test_a_project_with_no_rule_splits_children_without_these_criteria_as_before
 
     run = run_flow(seed_title="Plan 92 — big bundle", sizer=always_split(3))
     assert len(run.tracker.children_of("#101")) == 3
-    assert not any("Release note" in t["body"] for t in run.tracker._tickets.values())
+    kids = [run.tracker._tickets[c.lstrip("#")] for c in run.tracker.children_of("#101")]
+    assert not any("Release note" in k["body"] for k in kids)
 
 
 def test_a_verdict_and_a_split_input_written_before_the_field_still_parse():

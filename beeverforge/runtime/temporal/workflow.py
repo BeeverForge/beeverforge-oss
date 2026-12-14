@@ -3297,13 +3297,13 @@ class JobWorkflow:
             rate_waits = 0
             while True:
                 try:
+                    split_in = SplitInput(project=params.project, issue=params.issue,
+                                          children=v.children, reasons=v.reasons)
+                    if workflow.patched("split-requires-child-criteria"):
+                        split_in.child_criteria_required = v.child_criteria_required
                     note = await workflow.execute_activity(
                         split_ticket,
-                        SplitInput(project=params.project, issue=params.issue,
-                                   children=v.children, reasons=v.reasons,
-                                   **({"child_criteria_required": v.child_criteria_required}
-                                      if workflow.patched("split-requires-child-criteria")
-                                      else {})),
+                        split_in,
                         start_to_close_timeout=timedelta(minutes=5),
                         retry_policy=RetryPolicy(maximum_attempts=2),  # idempotent (search-first)
                     )
