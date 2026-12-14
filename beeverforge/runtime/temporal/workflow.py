@@ -384,7 +384,7 @@ def _split_refusal(exc: BaseException) -> str:
     while cur is not None and id(cur) not in seen:
         seen.add(id(cur))
         if isinstance(cur, ApplicationError) and cur.type == "SplitRefused":
-            return str(cur.message)[:400]
+            return str(cur.message)[:900]  # four children, each named with all it lacks, fit
         cur = cur.__cause__
     return ""
 

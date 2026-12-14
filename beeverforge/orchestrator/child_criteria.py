@@ -7,9 +7,13 @@ for them per child (`sizer.md`), and `_do_split` refuses a proposal whose child 
 it creates anything, so a refused split leaves nothing half-made to clean up.
 
 Pure functions on the sizer's `children` dicts, so the rule is one place and a test can pin it.
-Enforced where the pre-flight says so (`PreflightVerdict.child_criteria_required`, set on every
-split verdict): a split that already happened is read exactly as before, and a verdict written
-before the flag existed still parses.
+Enforced where the pre-flight says so (`PreflightVerdict.child_criteria_required`, set on a split
+verdict of a project that declares `docs.size_rule`): a project with no rule reaches none of this
+module, a split that already happened is read exactly as before, and a verdict written before the
+flag existed still parses.
+
+A MODEL'S ANSWER IS NOT A SCHEMA: a value may come as a string, a list, an object or a number. What
+a person would read in it is kept as text; nothing is dropped in silence and nothing raises.
 """
 from __future__ import annotations
 
@@ -24,23 +28,37 @@ REQUIRED: tuple[tuple[str, str], ...] = (
 )
 
 #: "n/a because <a reason>" — the only form of "not applicable" that counts. A bare "n/a" is how a
-#: criterion is skipped without a thought, and is refused like an absent one.
-_NOT_APPLICABLE = re.compile(r"^n/?a\b", re.IGNORECASE)
-_WITH_A_REASON = re.compile(r"^n/?a\s+because\s+\S", re.IGNORECASE)
-
-#: The most of one criterion that is kept — a criterion is a sentence or two.
-_MAX_CHARS = 600
+#: criterion is skipped without a thought, and is refused like an absent one; so is the prompt's own
+#: "n/a because ..." copied back. `na` counts only when it is the whole answer: a criterion in
+#: Portuguese may begin with the word "Na".
+_NOT_APPLICABLE = re.compile(r"^(?:n/a\b|na\W*(?:because\W*)?$)", re.IGNORECASE)
+_WITH_A_REASON = re.compile(r"^n/a\s+because\b\W*\w", re.IGNORECASE)
+_A_WORD = re.compile(r"\w")
 
 
 def _said(value: object) -> str:
-    """What the sizer wrote under a key, as one line: a string, or a list of strings joined."""
-    if isinstance(value, str):
-        parts = [value]
-    elif isinstance(value, (list, tuple)):
-        parts = [p for p in value if isinstance(p, str)]
+    """What the sizer wrote under a required key, as one line: a string, or the entries of a list
+    joined, an object among them as its text. A bare number or a yes/no says nothing."""
+    if isinstance(value, (list, tuple)):
+        parts = [str(p) for p in value if p is not None]
+    elif isinstance(value, (str, dict)) and value:
+        parts = [str(value)]
     else:
         return ""
     return " ".join(" ".join(parts).split())
+
+
+def _items(value: object) -> list[str]:
+    """What the sizer wrote where a list of sentences was asked for. A list gives its entries; a
+    string gives its lines, each without its bullet (never its characters); anything else is one
+    entry, as text. Empty entries are left out."""
+    if value is None:
+        return []
+    if isinstance(value, str):
+        return [line for raw in value.splitlines()
+                if (line := re.sub(r"^\s*[-*•]\s+", "", raw).strip())]
+    entries = value if isinstance(value, (list, tuple)) else [value]
+    return [str(e) for e in entries if e is not None and str(e).strip()]
 
 
 def _problem_with(child: dict) -> list[str]:
@@ -48,7 +66,8 @@ def _problem_with(child: dict) -> list[str]:
     missing: list[str] = []
     for key, label in REQUIRED:
         text = _said(child.get(key))
-        if not text or (_NOT_APPLICABLE.match(text) and not _WITH_A_REASON.match(text)):
+        skipped = _NOT_APPLICABLE.match(text) and not _WITH_A_REASON.match(text)
+        if skipped or not _A_WORD.search(text):
             missing.append(label)
     return missing
 
@@ -56,7 +75,8 @@ def _problem_with(child: dict) -> list[str]:
 def refusal(children: list[dict]) -> str:
     """Why the proposed `children` are refused — "" when every one carries every criterion.
 
-    One sentence naming each child and what it lacks, so the card says exactly what to write."""
+    One sentence naming each child and what it lacks, so the card says exactly what to write. THE
+    CHILDREN COME FIRST, the rule after them: the places that show it cut a long one at its end."""
     said: list[str] = []
     for i, child in enumerate(children):
         what = child if isinstance(child, dict) else {}
@@ -66,32 +86,30 @@ def refusal(children: list[dict]) -> str:
             said.append(f"{name!r} lacks {', '.join(lacks)}")
     if not said:
         return ""
-    return ("a child of this split must carry, each or \"n/a because ...\": upgrade over existing "
-            "data, failure paths, real conditions proven by a named test with the platform "
-            "actions relied on, and its release note — " + "; ".join(said))
+    return ("; ".join(said) + " — every child of a split must carry, each or \"n/a because ...\": "
+            "upgrade over existing data, failure paths, real conditions proven by a named test "
+            "with the platform actions relied on, and its release note")
 
 
 def carried(children: list[dict]) -> list[dict]:
     """The children as they are written to the board: each one's four criteria added to its own
     criteria, and what a child leaves undone (`leftovers`) added to the NEXT child's criteria, so
-    nothing is a loose follow-up. A child without these keys is returned as it came."""
+    nothing is a loose follow-up. Nothing is cut: a card that lost the end of a criterion would not
+    say so. Asked only for a split that requires these criteria."""
     out: list[dict] = []
     left: list[str] = []
     for i, child in enumerate(children):
         written = dict(child)
-        criteria = [str(c) for c in (child.get("criteria") or [])]
+        criteria = _items(child.get("criteria"))
         for key, label in REQUIRED:
             text = _said(child.get(key))
             if text:
-                criteria.append(f"{label}: {text[:_MAX_CHARS]}")
+                criteria.append(f"{label}: {text}")
         criteria += [f"Left over from part {i}: {text}" for text in left]
-        if criteria:
-            written["criteria"] = criteria
+        written["criteria"] = criteria
         out.append(written)
-        raw = child.get("leftovers")
-        items: list[object] = [raw] if isinstance(raw, str) else list(raw or [])
-        left = [t[:_MAX_CHARS] for t in items if isinstance(t, str) and t.strip()]
+        left = _items(child.get("leftovers"))
     if left and out:  # the last child has no next one: what it leaves stays on its own card
-        out[-1]["criteria"] = [*out[-1].get("criteria", []),
-                               *[f"Left undone by this part: {text}" for text in left]]
+        out[-1]["criteria"] = [*out[-1]["criteria"],
+                               *[f"Left over from the parent card: {text}" for text in left]]
     return out

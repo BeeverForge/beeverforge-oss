@@ -2159,7 +2159,8 @@ def _do_split(inp: SplitInput) -> str:
             activity.logger.warning("BEEVERFORGE_SPLIT_REFUSED %s — %s", parent_ref, refused[:300])
             _pf_emit(events, inp.project, inp.issue, "note", f"split refused: {refused[:300]}")
             raise _split_refused(refused)
-    children = child_criteria.carried(children)
+        # ONLY HERE: a project with no size rule has its children written as the sizer proposed them
+        children = child_criteria.carried(children)
 
     parent = tracker.get_ticket(parent_ref)
     # WHAT EACH CHILD CARRIES OF ITS PARENT (#624), read once: the sections its author wrote beside
