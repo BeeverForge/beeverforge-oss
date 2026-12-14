@@ -256,8 +256,25 @@ The clone URL carries the organisation, the project and the repository — no co
 `--repository` override the URL if you must.) `doctor` then names anything missing, one line
 with its remedy, `AZURE_DEVOPS_PAT` included.
 
-What it wrote, in full — this is also the shape you would hand-edit for the options §3 and §7
-describe (the worker's registry lives at `/var/lib/beeverforge/registry.yaml`, on the
+Set the tracker and board options through the worker, without editing the registry:
+
+```bash
+docker compose --env-file .env.compose exec worker \
+  beeverforge project set-tracker-options dsk \
+  'columns={"backlog":"To Do","todo":"Ready"}' \
+  'state_map={"backlog":"To Do","todo":"Ready"}' \
+  'areas={"Portal":"dsk-ui","Backoffice":"dsk-api"}' \
+  'team=DSK Core'
+```
+
+Omit `areas` or `team` when the defaults in §7 and above suit the project. Each map must be a
+JSON object; the stage maps merge with the existing stages, while `areas` replaces the whole
+area-to-repository map. For a workload identity, the tracker can be set with `identity=workload`
+and optionally `identity_client_id=<client-id>` in the same command. **The forge's identity must
+still be set separately in the registry**, as §2 describes; this tracker action does not change it.
+
+What registration wrote, in full — the forge options and other settings without a command still
+require an edit (the worker's registry lives at `/var/lib/beeverforge/registry.yaml`, on the
 `beeverforge_state` volume; `docker compose --env-file .env.compose exec worker vi
 /var/lib/beeverforge/registry.yaml` reaches it):
 

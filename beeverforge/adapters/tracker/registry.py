@@ -265,6 +265,12 @@ _jira.settable_options = {  # type: ignore[attr-defined]
     "token_env": "credential",
 }
 
+_azure_devops.settable_options = {  # type: ignore[attr-defined]
+    "team": "text", "board": "text", "areas": "string_map",
+    "columns": "stage_map", "state_map": "stage_map",
+    "identity": "identity", "identity_client_id": "text", "token_env": "credential",
+}
+
 
 #: kind → builder. Adding a tracker is ONE entry here plus its module; a test asserts that no call
 #: site anywhere goes back to naming a concrete class.

@@ -49,7 +49,8 @@ def test_azure_board_and_tracker_read_the_settings_written_by_the_action(registe
     assert board._areas == {"portal": "web"}
 
 
-@pytest.mark.parametrize("areas", ["not-json", [], {"Portal": 5}, {"": "web"}, {"Portal": ""}])
+@pytest.mark.parametrize("areas", ["not-json", [], {"Portal": 5}, {"": "web"}, {"Portal": ""},
+                                   {"Portal": "web", " portal ": "api"}])
 def test_bad_area_maps_are_refused_without_changing_the_project(registered, areas):
     before = ProjectRegistry().get("api").model_dump()
     outcome = _set({"team": "Platform", "areas": areas})
@@ -60,4 +61,36 @@ def test_bad_area_maps_are_refused_without_changing_the_project(registered, area
 def test_unknown_azure_options_are_refused_without_changing_the_project(registered):
     before = ProjectRegistry().get("api").model_dump()
     assert not _set({"teem": "Platform"}).ok
+    assert ProjectRegistry().get("api").model_dump() == before
+
+
+def test_cli_sets_azure_tracker_options(registered):
+    from typer.testing import CliRunner
+
+    from beeverforge.cli import app
+
+    out = CliRunner().invoke(app, ["project", "set-tracker-options", "api",
+                                  "team=Platform", 'areas={"Portal":"web"}'])
+    assert out.exit_code == 0, out.output
+    options = ProjectRegistry().get("api").tracker.options
+    assert options["team"] == "Platform"
+    assert json.loads(options["areas"]) == {"Portal": "web"}
+
+
+def test_workload_identity_is_validated_and_written_on_the_tracker(registered):
+    out = _set({"identity": "workload", "identity_client_id": "identity-123"})
+    assert out.ok, out.message
+    options = ProjectRegistry().get("api").tracker.options
+    assert options["identity"] == "workload"
+    assert options["identity_client_id"] == "identity-123"
+
+
+@pytest.mark.parametrize("asked", [
+    {"identity": "unknown"},
+    {"identity_client_id": "identity-123"},
+    {"identity": "workload", "token_env": "AZURE_DEVOPS_PAT"},
+])
+def test_invalid_identity_is_refused_without_writing(registered, asked):
+    before = ProjectRegistry().get("api").model_dump()
+    assert not _set(asked).ok
     assert ProjectRegistry().get("api").model_dump() == before

@@ -11443,6 +11443,21 @@ def _option_value(key: str, shape: str, value: object, held: dict[str, str]) -> 
 
     if shape == "stage_map":
         return _stage_map(key, value, _held_stage_map(key, held.get(key)))
+    if shape == "string_map":
+        if isinstance(value, str):
+            try:
+                value = json.loads(value)
+            except ValueError:
+                raise ValueError(f"`{key}` must be a JSON object of names to names") from None
+        if not isinstance(value, dict) or any(
+            not isinstance(k, str) or not k.strip() or not isinstance(v, str) or not v.strip()
+            for k, v in value.items()
+        ):
+            raise ValueError(f"`{key}` must be an object of non-empty names to names")
+        if len({k.strip().casefold() for k in value}) != len(value):
+            raise ValueError(f"`{key}` repeats a name ignoring case")
+        clean = {k.strip(): v.strip() for k, v in value.items()}
+        return json.dumps(clean, ensure_ascii=False)
     # TEXT IS A STRING, OR A LIST OF THEM — deliberately: the options that take several names
     # (`scope_labels`, the not-delivered names) read a JSON list, so a list is held as one. A null
     # is no value (it was held as the word "null"); a number, a boolean or an object is not text.
@@ -11455,6 +11470,8 @@ def _option_value(key: str, shape: str, value: object, held: dict[str, str]) -> 
     text = value.strip()
     if not text:
         raise ValueError(f"{key!r} is empty — give it a value")
+    if shape == "identity" and text.lower() != "workload":
+        raise ValueError(f"`{key}` must be workload")
     if shape == "url" and (why := _url_refused(key, text)):
         raise ValueError(why)
     if shape == "key" and not _AN_UPPER_KEY.fullmatch(text):
@@ -11546,6 +11563,11 @@ async def _project_set_tracker_options(*, project: str, by: Actor, options: obje
 
     trial = found.model_copy(deep=True)
     trial.tracker.options = {**held, **write}
+    from beeverforge.adapters.credential.registry import declared_identity
+
+    _, problem = declared_identity(trial.tracker.options)
+    if problem:
+        return no(problem)
     try:
         build_tracker(trial)
     except ValueError as exc:
