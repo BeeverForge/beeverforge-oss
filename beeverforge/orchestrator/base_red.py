@@ -28,6 +28,7 @@ import tempfile
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Protocol
 
 from beeverforge.adapters.sandbox.base import Workspace
@@ -218,11 +219,36 @@ def _rerun(box: _Box, ws: Workspace, ref: str, runner: str, ids: list[str],
             log.warning("could not remove the base checkout %s (%s)", where, str(exc)[:160])
 
 
+def stored_red_set(project: str, ref: str, *, root: Path | None = None) -> frozenset[str] | None:
+    """The test ids `box prove` measured as red on the base, when `ref` IS the commit it measured
+    them at (#1144) — else None: no proof, a proof from before the red set existed, a damaged one,
+    another commit, or `ref` a branch name rather than a commit. None is never "nothing is red";
+    the caller reruns on the base.
+
+    Platform action relied on: read the proof record (`box_prove.load`, which treats an unreadable
+    file as absent)."""
+    if not ref:
+        return None
+    try:
+        from beeverforge import box_prove
+
+        proof = box_prove.load(project, root=root)
+    except Exception as exc:  # unknown is "rerun", never a pass
+        log.warning("could not read the stored red set of %s (%s)", project, str(exc)[:160])
+        return None
+    if proof is None or proof.red_set is None or proof.red_commit != ref:
+        return None
+    return frozenset(proof.red_set)
+
+
 def compare(*, sandbox: _Box, ws: Workspace, ref: str, failing: list[ValidationResult],
             parse: Callable[[str], set[tuple[str, str]]], criteria: str,
             timeout: int | None = None, gate_seconds: dict[str, int] | None = None,
-            scope: str = "") -> BaseComparison | None:
+            scope: str = "", stored: frozenset[str] | None = None) -> BaseComparison | None:
     """Rerun the failed test IDs of each failing gate on `ref`; None when it cannot be said.
+
+    `stored` is the red set `box prove` measured at `ref` itself (`stored_red_set`): when given, a
+    failing test is red on the base exactly when it is in it, and the box is not called.
 
     Each rerun gets `rerun_timeout` of ITS gate's own timeout (`gate_seconds`, by gate name), so it
     is strictly under it; `timeout` fixes it instead."""
@@ -239,7 +265,11 @@ def compare(*, sandbox: _Box, ws: Workspace, ref: str, failing: list[ValidationR
         ids = sorted(test_id(f, n) for f, n in tests)
         budget = timeout if timeout is not None else rerun_timeout(
             (gate_seconds or {}).get(gate.name, 2 * RERUN_TIMEOUT))
-        on_base = _rerun(sandbox, ws, ref, runner, ids, parse, budget, workdir, scope)
+        on_base: set[tuple[str, str]] | None
+        if stored is not None:
+            on_base = {t for t in tests if test_id(*t) in stored}
+        else:
+            on_base = _rerun(sandbox, ws, ref, runner, ids, parse, budget, workdir, scope)
         if on_base is None:
             return None
         for t in tests:

@@ -336,6 +336,13 @@ class Proof:
     #: `box.image` was set to another. Empty = nothing says so. A new proof is a new record, so it
     #: clears itself.
     stale: str = ""
+    #: THE TESTS THAT ARE RED ON THE BASE, as `file::name` ids, measured at `red_commit` (#1144).
+    #: None means "not measured" — a proof written before this existed, a run that failed or timed
+    #: out, a gate whose failures were not all named. It is NOT the same as [] (measured, and
+    #: nothing was red), and the comparison with a card's failures reruns on the base for None.
+    red_set: list[str] | None = None
+    #: The commit `red_set` was measured at. Empty exactly when `red_set` is None.
+    red_commit: str = ""
 
     def failures(self) -> list[Finding]:
         """What makes this proof not ok — and therefore what holds a pickup.
@@ -482,6 +489,9 @@ class Probes:
     #: What the box's start raised, whole, or None when it started: a repository that cannot be
     #: reached as its owner is reported by its own cause and remedy.
     box_start_exception: Callable[[], Exception | None] = lambda: None
+    #: The commit the box's checkout is at, or "" when it cannot be said — what a stored red set
+    #: is keyed by (#1144). Defaulted so an older `Probes` stores none.
+    base_commit: Callable[[], str] = lambda: ""
 
 
 def component_gates(manifest) -> dict[str, str]:
@@ -681,6 +691,28 @@ def _box_did_not_start(p: Probes, out: str) -> Finding:
         "with a leftover container, an image that cannot keep alive, or a daemon that refused "
         "the run. `docker ps -a` and remove anything named beeverforge-<project>-*",
     )
+
+
+def _failing_test_ids(output: str) -> list[str]:
+    """The `file::name` ids a gate's output names as failing — empty when it cannot say it named
+    them all (the same reading a card's gate is held to, `machine._failing_tests`)."""
+    from beeverforge.orchestrator.base_red import test_id
+    from beeverforge.orchestrator.machine import _failing_tests
+
+    return sorted(test_id(f, n) for f, n in _failing_tests(output))
+
+
+def _record_the_red_set(proof: Proof, p: Probes, ids: list[str]) -> None:
+    """Store `ids` on `proof` with the commit they were measured at — or nothing when the commit
+    cannot be said, because a set with no commit can never be matched to a base."""
+    try:
+        commit = (p.base_commit() or "").strip()
+    except Exception as exc:  # noqa: BLE001 — unknown commit is "not measured", never a crash
+        log.warning("could not read the commit the proof ran at (%s) — no red set kept",
+                    str(exc)[:160])
+        return
+    if commit:
+        proof.red_set, proof.red_commit = ids, commit
 
 
 def prove(project: str, image: str, p: Probes, *,
@@ -924,11 +956,22 @@ def prove(project: str, image: str, p: Probes, *,
     from beeverforge.orchestrator.machine import _VALIDATION_TIMEOUT
 
     gates = p.validation_gates()
+    #: THE RED SET IS KNOWN ONLY WHEN EVERY GATE RAN TO THE END AND NAMED EVERY TEST IT FAILED
+    #: (#1144): a gate stopped at its limit, one the box cannot run, or one whose output names
+    #: fewer tests than it counts says nothing about which tests are red, and a guess stored as a
+    #: fact would be read as one by every card on this commit.
+    red: set[str] = set()
+    red_known = True
     for name, cmd in sorted(validate.items()):
         limit = gate_timeout(gates[name], _VALIDATION_TIMEOUT) if name in gates else None
         rc, out = _run(cmd, label=f"{name}: {cmd}", timeout=limit)
         if rc == 0:
             continue
+        named = _failing_test_ids(out) if not (timed_out(rc, out) or _cannot_run(rc, out)) else ()
+        if named:
+            red.update(named)
+        else:
+            red_known = False
         line = f"{name}: `{cmd}` exited {rc}\n{_tail(out)}"
         if _cannot_run(rc, out) and not timed_out(rc, out):
             # #690: SAID AS WHAT IT IS. A gate whose command is not in the box did not fail, it did
@@ -962,6 +1005,8 @@ def prove(project: str, image: str, p: Probes, *,
             stopped.append(name)
         if _cannot_run(rc, out):
             cannot_run.append((cmd, out))
+    if red_known and validate:
+        _record_the_red_set(proof, p, sorted(red))
     if advisory_gates_failed:
         # RECORDED BEFORE THE BLOCKING ONES, so a proof that stops below still carries it. This is
         # the half of #11 that answers "a proof that ignores a red gate proves less": it is not
@@ -1440,6 +1485,27 @@ def is_valid(proof: Proof, *, digest: str, toolbox: str, commands_hash: str) -> 
     )
 
 
+def _red_set_of(data: dict) -> tuple[list[str] | None, str]:
+    """The stored red set and its commit out of a proof document: BOTH or NEITHER. A file written
+    before #1144 has neither, and a damaged one (not a list of strings, no commit) is read as the
+    same absence — never as an empty set, which would say the base was green."""
+    ids, commit = data.get("red_set"), data.get("red_commit")
+    if (isinstance(ids, list) and all(isinstance(i, str) for i in ids)
+            and isinstance(commit, str) and commit):
+        return list(ids), commit
+    return None, ""
+
+
+def _stored_red_set(path: Path) -> tuple[list[str] | None, str]:
+    """What the record at `path` holds as a red set, or (None, "") when it holds none or cannot be
+    read."""
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None, ""
+    return _red_set_of(data) if isinstance(data, dict) else (None, "")
+
+
 def save(proof: Proof, *, root: Path | None = None) -> Path | None:
     """Record a proof where the poller can find it. `None` when it could not be written.
 
@@ -1470,7 +1536,22 @@ def save(proof: Proof, *, root: Path | None = None) -> Path | None:
         }
         if proof.findings is not None:
             doc["findings"] = [f.to_dict() for f in proof.findings]
-        path.write_text(json.dumps(doc, indent=2, sort_keys=True))
+        # A RUN THAT MEASURED NO RED SET LEAVES THE EARLIER ONE AS IT WAS (#1144): it is keyed by
+        # its commit, so it can never be read for another base, and a failed run is no reason to
+        # forget what an earlier one did measure.
+        red_set, red_commit = proof.red_set, proof.red_commit
+        if red_set is None:
+            red_set, red_commit = _stored_red_set(path)
+        if red_set is not None:
+            doc["red_set"], doc["red_commit"] = red_set, red_commit
+        # written whole to a file of its own and moved into place, so a reader never meets half
+        # of it and a crash leaves the earlier record
+        partial = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+        try:
+            partial.write_text(json.dumps(doc, indent=2, sort_keys=True))
+            os.replace(partial, path)
+        finally:
+            partial.unlink(missing_ok=True)
     except OSError as exc:
         log.warning("could not record the proof for %s at %s (%s)", proof.project, path, exc)
         return None
@@ -1500,12 +1581,13 @@ def load(project: str, *, root: Path | None = None) -> Proof | None:
         if raw_findings is not None and isinstance(raw_findings, list)
         else None
     )
+    red_set, red_commit = _red_set_of(data)
     return Proof(project=data.get("project", project), image=data.get("image", ""),
                  ok=bool(data.get("ok")), digest=data.get("digest", ""),
                  toolbox=data.get("toolbox", ""),
                  commands_hash=data.get("commands_hash", ""), at=data.get("at", ""),
                  toolchain=data.get("toolchain", ""), findings=findings,
-                 stale=str(data.get("stale", "") or ""))
+                 stale=str(data.get("stale", "") or ""), red_set=red_set, red_commit=red_commit)
 
 
 def mark_stale(project: str, why: str, *, root: Path | None = None) -> int:
@@ -1949,6 +2031,17 @@ def box_probes(project, image: str, *, repo_path: Path | None = None, manifest=N
         return box.run(workspace=workspace, command=command, timeout=timeout,
                        on_output=on_line)
 
+    def _checkout_commit() -> str:
+        """The commit the box's checkout is at — what the red set is measured at (#1144). The
+        commit the box cut the job from when it says one, else what `HEAD` names; "" when neither
+        can be read, and then no red set is kept."""
+        said = getattr(workspace, "base_commit", None)
+        if isinstance(said, str) and said:
+            return said
+        rc, out = _in_box("git rev-parse HEAD", timeout=60)
+        got = out.strip().splitlines()[-1].strip() if rc == 0 and out.strip() else ""
+        return got if re.fullmatch(r"[0-9a-f]{40,64}", got) else ""
+
     def _reachable() -> tuple[bool, str]:
         """A TLS HANDSHAKE from inside the box, and still zero tokens. `--version` opens no
         connection at all, so a proxy, an intercepting CA or an egress policy passes a smoke test
@@ -2181,6 +2274,7 @@ def box_probes(project, image: str, *, repo_path: Path | None = None, manifest=N
             box_start_error=lambda: (start_error or "unknown reason") if workspace is None else "",
             inlined_documents=_inlined_documents,
             box_start_exception=lambda: start_exception,
+            base_commit=_checkout_commit,
         )
     finally:
         finished.set()
