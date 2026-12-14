@@ -5169,18 +5169,20 @@ class JobRunner:
         # THE PROJECT AND THE JOB name the checkout, so two jobs on one branch name never share it
         scope = f"{getattr(self.project, 'name', '')}\0{ticket.id}"
         ref = _measured_from(ws, base)
+        # READ ON THE HOST, SO AT THE HOST CLONE: on the container box `ws.path` is `/work` inside
+        # the box and the same checkout is `ws.host_path` here (`Workspace`); a box that gives no
+        # host path keeps its `path`, which is the host checkout on every box that does so.
+        host = getattr(ws, "host_path", None) or getattr(ws, "path", None)
         # A BOX THAT SAID NO COMMIT LEAVES A BRANCH NAME, which is no pin: it is resolved here, in
         # the host checkout, to the full commit it names, so the stored set can still be matched
-        pin = ref if getattr(ws, "base_commit", None) else base_red.resolve_in_checkout(
-            ref, getattr(ws, "path", None))
+        pin = ref if getattr(ws, "base_commit", None) else base_red.resolve_in_checkout(ref, host)
         try:
             got = base_red.compare(
                 sandbox=self.sandbox, ws=ws, ref=ref,
                 failing=_failing_gates(validations), parse=_failing_tests, criteria=criteria,
                 gate_seconds=seconds, scope=scope,
                 # what `box prove` measured, only when this base IS the commit it measured (#1144)
-                stored=base_red.stored_red_set(getattr(self.project, "name", ""), pin,
-                                               cwd=getattr(ws, "path", None)))
+                stored=base_red.stored_red_set(getattr(self.project, "name", ""), pin, cwd=host))
         except Exception as exc:  # unknown is "failed", never a pass
             log.warning("could not compare the failing tests with the base (%s)", str(exc)[:160])
             return None
