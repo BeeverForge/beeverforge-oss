@@ -216,7 +216,10 @@ def test_a_resize_that_proposes_more_children_than_the_bound_is_held_not_looped(
     detail = "\n".join(f"    tick {t}: #{i} → {v} ({d})" for t, i, v, d in run.trace)
     kid = run.tracker.children_of("#101")[0]
     assert run.tracker.children_of(kid) == [], detail
-    assert "not_ready" in [v for _, _, v, _ in run.trace], detail
+    # held ONCE, and out of the queue by pre-flight's own door (`_return_unready`): the harness
+    # moves nothing, so a held card left in TO-DO would be picked and held again
+    assert [v for t, i, v, d in run.trace if i == kid.lstrip("#")] == ["not_ready"], detail
+    assert run.tracker._tickets[kid.lstrip("#")]["column"] == "needs_refinement", detail
     assert not run.cascaded
 
 
@@ -346,3 +349,132 @@ def test_a_wait_on_a_split_card_is_on_its_work_down_every_generation():
     column = {"5": unlinked.get_ticket("#5")}
     assert work(unlinked, "#2", beside=column) == "open"
     assert work(unlinked, "#2") is None
+
+
+# ---- a wait follows a PRE-FLIGHT split only, and reads what it must, once (#1147) ---------------
+
+class _CountingTracker:
+    """An InMemoryTracker that counts its card reads."""
+
+    def __init__(self, tracker):
+        self._t, self.reads = tracker, []
+
+    def __getattr__(self, name):
+        return getattr(self._t, name)
+
+    def get_ticket(self, ref):
+        self.reads.append(str(ref))
+        return self._t.get_ticket(ref)
+
+
+def _withdrawn_epic(*, subs_closed: bool):
+    """#1 an epic with two ordinary sub-issues (#2, #3) natively linked, closed as not planned by a
+    person — never split by pre-flight."""
+    from beeverforge.testing.local_flow import InMemoryTracker
+
+    tracker = InMemoryTracker()
+    tracker._n = 0
+    epic = tracker.create("Payments epic")
+    subs = [tracker.create("Refunds"), tracker.create("Chargebacks")]
+    for ref in subs:
+        tracker.link_child(epic, ref)
+        if subs_closed:
+            tracker.close_ticket(ref, "done")
+    tracker.close_ticket(epic, "withdrawn", delivered=False)
+    return tracker
+
+
+def _pickup(monkeypatch, tracker, waiter_title="Waiter", waits_on="#1"):
+    """The REAL pickup filter over one card in TO-DO that waits on `waits_on`, for a project that
+    declares no size rule. Returns (started, what was said on the waiter)."""
+    import asyncio
+
+    from beeverforge.contracts.project import Project, ProviderRef
+    from beeverforge.runtime.temporal import activities as acts
+    from beeverforge.testing.local_flow import _NoJobsRunning
+    from beeverforge.util.bounded import BoundedDict
+
+    project = Project(name="norule", repo_path="/work/norule",
+                      tracker=ProviderRef(kind="github", repo="testbed/app"))
+    monkeypatch.setattr(acts.ProjectRegistry, "get", lambda self, name: project)
+    monkeypatch.setattr(acts.ProjectRegistry, "list", lambda self: [project])
+    # what this process remembers (said waits, cards known not to be split) is per board: each
+    # call here is a board of its own, so it starts with none
+    monkeypatch.setattr(acts, "_WAITS_SAID", BoundedDict(1000))
+    monkeypatch.setattr(acts, "_NOT_A_SPLIT", BoundedDict(1000), raising=False)
+    waiter = tracker.create(waiter_title, f"---\ndepends_on: ['{waits_on}']\n---\n## Objective\no\n",
+                            column="TO-DO")
+    todo = [waiter.lstrip("#")]
+    read = {ref: tracker.get_ticket(ref) for ref in todo}
+    started = asyncio.run(acts._not_while_a_prerequisite_is_open(
+        "norule", todo, todo, read, tracker=tracker, engine=_NoJobsRunning()))
+    said = [body for ref, body in tracker.comments if ref.lstrip("#") == waiter.lstrip("#")]
+    return started, said
+
+
+def test_a_withdrawn_card_with_ordinary_sub_issues_is_not_read_as_split(monkeypatch):
+    """ONLY A PRE-FLIGHT SPLIT IS FOLLOWED: a card a person closed as not planned, whose native
+    sub-issues are ordinary cards (no `[auto-split of #N]`), is a dead wait as before #1147 —
+    whether its sub-issues are open or delivered — and is said to be one."""
+    from beeverforge.runtime.temporal import activities as acts
+
+    for closed in (False, True):
+        tracker = _withdrawn_epic(subs_closed=closed)
+        assert acts._the_work_of_a_split_card(tracker, "#1", tracker.get_ticket("#1")) is None
+        started, said = _pickup(monkeypatch, tracker)
+        assert started == ["4"], (closed, said)
+        assert any("not delivered" in b for b in said), said
+
+
+def test_a_project_with_no_rule_waits_on_a_split_parent_until_its_parts_are_delivered(monkeypatch):
+    """No size rule, one pre-flight split: #1 split into #2 and #3 (each titled as split from it).
+    A card that waits on #1 is held while a part is open and starts once both are delivered —
+    and is never told it waits on a card closed without delivery."""
+    from beeverforge.runtime.temporal import activities as acts
+    from beeverforge.testing.local_flow import InMemoryTracker
+
+    tracker = InMemoryTracker()
+    tracker._n = 0
+    root = tracker.create("Rework")
+    parts = [tracker.create(acts._child_title("Rework", i, root)) for i in range(2)]
+    for ref in parts:
+        tracker.link_child(root, ref)
+    tracker.close_ticket(root, "split", delivered=False)
+    tracker.close_ticket(parts[0], "coded")
+    held, said = _pickup(monkeypatch, tracker, waiter_title="Waiter one")
+    assert held == [], said
+    tracker.close_ticket(parts[1], "coded")
+    started, said = _pickup(monkeypatch, tracker, waiter_title="Waiter two")
+    assert started == ["5"], said
+    assert not any("not delivered" in b for b in said), said
+
+
+def test_a_withdrawn_card_with_ordinary_sub_issues_costs_one_read_each_once():
+    """THE READ COST IS BOUNDED: a withdrawn card whose children are not a split costs one read per
+    child on the first poll that asks, and none after it in this process; a child the column
+    already read costs none."""
+    from beeverforge.runtime.temporal import activities as acts
+
+    tracker = _CountingTracker(_withdrawn_epic(subs_closed=False))
+    card = tracker._t.get_ticket("#1")
+    assert acts._the_work_of_a_split_card(tracker, "#1", card, project="cost-a") is None
+    assert sorted(tracker.reads) == ["#2", "#3"]
+    tracker.reads.clear()
+    assert acts._the_work_of_a_split_card(tracker, "#1", card, project="cost-a") is None
+    assert tracker.reads == []
+    # a child the scan's column read already holds is not read again
+    fresh = _CountingTracker(_withdrawn_epic(subs_closed=False))
+    beside = {"2": fresh._t.get_ticket("#2")}
+    assert acts._the_work_of_a_split_card(fresh, "#1", card, beside=beside, project="cost-b") is None
+    assert fresh.reads == ["#3"]
+
+
+def test_a_second_generation_split_repeated_creates_nothing_twice():
+    """A SPLIT REPEATED (a retry of the activity) reuses what the first pass made, for a child split
+    once more as for the card: the same grandchildren, no new card."""
+    run = _run_with_an_over_sized_child(repeat_splits=True)
+    detail = "\n".join(f"    tick {t}: #{i} → {v} ({d})" for t, i, v, d in run.trace)
+    assert run.tracker.children_of("#101") == ["#102", "#103", "#104"], detail
+    assert run.tracker.children_of("#102") == ["#105", "#106"], detail
+    assert len(run.tracker._tickets) == 6, detail
+    assert run.repeated == ["101", "102"], detail

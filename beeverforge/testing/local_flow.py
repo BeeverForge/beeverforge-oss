@@ -230,6 +230,8 @@ class FlowRun:
     origin: Path | None = None
     #: the children the split created that were in the queue (TO-DO) the moment it returned
     queued_children: list[str] = field(default_factory=list)
+    #: the cards whose split was run a second time (`repeat_splits`), as a retried activity would
+    repeated: list[str] = field(default_factory=list)
 
     def print_trace(self) -> None:
         print(f"\n=== local flow ({len(self.trace)} ticks) ===")
@@ -287,7 +289,7 @@ class _NoJobsRunning:
 
 def run_flow(*, seed_title: str, sizer, seed_body: str = "A big bundle of work.",
              max_ticks: int = _CASCADE_LIMIT, manifest_extra: str = "",
-             files: dict[str, str] | None = None) -> FlowRun:
+             files: dict[str, str] | None = None, repeat_splits: bool = False) -> FlowRun:
     """Drive the REAL pre-flight + split loop offline. Seeds one ticket in TO-DO, then, tick by
     tick (single-line: one ticket at a time in board order), runs `_do_preflight`; on `split`
     runs `_do_split`; on `fit`/degraded closes it as delivered (stub: coded); on `unclear` parks
@@ -353,12 +355,18 @@ def run_flow(*, seed_title: str, sizer, seed_body: str = "A big bundle of work."
             elif v.verdict == "split" and v.children:
                 acts._do_split(SplitInput(project="testbed", issue=issue,
                                           children=v.children, reasons=v.reasons))
+                if repeat_splits:  # the activity retried after it finished: nothing new is made
+                    acts._do_split(SplitInput(project="testbed", issue=issue,
+                                              children=v.children, reasons=v.reasons))
+                    run.repeated.append(issue)
                 kids = tracker.children_of(f"#{issue}")
                 run.queued_children += [k for k in kids
                                         if tracker._tickets[tracker._bare(k)]["column"] == "TO-DO"]
                 run.trace.append((tick, issue, "split", f"→ {', '.join(kids)}"))
-            elif v.verdict == "not_ready":  # held with its reason: out of the queue, not looped
-                tracker.set_state(issue, JobState.NEEDS_REFINEMENT)
+            elif v.verdict == "not_ready":
+                # HELD WITH ITS REASON, OUT OF THE QUEUE BY PRE-FLIGHT ITSELF (`_return_unready`),
+                # never moved here: a held card that stayed in TO-DO is picked again next tick,
+                # which this harness then shows as the same card held twice
                 run.trace.append((tick, issue, "not_ready", v.reasons))
             elif v.verdict == "unclear":
                 tracker.set_state(issue, JobState.NEEDS_REFINEMENT)
