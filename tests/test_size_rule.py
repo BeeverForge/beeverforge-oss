@@ -160,7 +160,7 @@ class _Sizer:
 
 
 def _preflight(git_bed, tmp_path, monkeypatch, manifest_yaml, files, verdict,
-               title="Add feature", native=False, checkout=None, manifest=None):
+               title="Add feature", native=False, checkout=None, manifest=None, raw=""):
     from beeverforge.runtime.temporal.io import PreflightInput
 
     def git(*a):
@@ -174,7 +174,7 @@ def _preflight(git_bed, tmp_path, monkeypatch, manifest_yaml, files, verdict,
     git("add", "-A")
     git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-m", "rule")
     ticket = Ticket(id="#7", title=title, repo="o/app", objective="x",
-                    acceptance_criteria=[AcceptanceCriterion(text="c")])
+                    acceptance_criteria=[AcceptanceCriterion(text="c")], raw=raw)
     tracker = _Tracker(ticket)
     monkeypatch.setattr(acts, "_tracker_for", lambda project: tracker)
     monkeypatch.setattr(acts.ProjectRegistry, "get", lambda self, name: Project(
@@ -288,7 +288,8 @@ def test_a_sizer_with_no_verdict_still_degrades_to_fit_under_a_rule(
 
 
 def test_a_split_child_is_still_fit_under_a_rule(git_bed, tmp_path, monkeypatch):
-    # Part b re-sizes children; until then the unconditional fit stays.
+    # A child with no generation marker was made before generations were written: it counts as
+    # spent (#1147), so it is never sized again — even under a rule — and a resume re-splits nothing.
     got, sizer, _ = _preflight(git_bed, tmp_path, monkeypatch, _WITH_RULE, {"rule.md": RULE},
                                _SPLIT, title="Part a [auto-split of #1]")
     assert got.verdict == "fit" and not sizer.prompts

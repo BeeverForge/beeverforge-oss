@@ -325,9 +325,10 @@ def went_past(since: dt.datetime, this_run: int, *, repo: str,
     its plan step ran, in any attempt. A run that stopped at `due` did not take its night.
 
     Reads, which `_command` tries again when the network drops them. EVERY PAGE (review of
-    42f2609): every pull request closed into `main` makes a run of this workflow too (#982), and on
-    a busy day they push the night's own runs, the oldest, off the first page. A run a merge made
-    (`pull_request_target`) never plans, so its jobs are not read.
+    42f2609): every merge into `main` makes a run of this workflow too (#982), and on a busy day
+    they push the night's own runs, the oldest, off the first page. A run a merge made never plans,
+    so its jobs are not read: a `push` to `main` (#1207), or before it a `pull_request_target` run,
+    which GitHub blocked at its start.
 
     `trigger` is the value of `NIGHTLY_TRIGGER` (#1136). A run's `actor` in the listing is the
     account that made its first attempt, whoever started it again: a dispatch by the trigger's
@@ -343,7 +344,7 @@ def went_past(since: dt.datetime, this_run: int, *, repo: str,
                                  f"?per_page=100&created=%3E%3D{since_utc}&page={page}"]))
         runs = listed.get("workflow_runs", [])
         for other in runs:
-            if other["id"] == this_run or other.get("event") == "pull_request_target":
+            if other["id"] == this_run or other.get("event") in MERGE_EVENTS:
                 continue
             jobs = json.loads(run(["gh", "api", f"repos/{repo}/actions/runs/{other['id']}/jobs"
                                                 f"?filter=all&per_page=100"]))
@@ -470,6 +471,40 @@ _ISSUE_QUERY = """query($owner: String!, $name: String!, $number: Int!) {
       ... on ClosedEvent { closer { __typename ... on PullRequest { number } } } } } } } }"""
 #: The roles that may label here, which is what makes a label a request (docs/RELEASING.md).
 TRIAGE = ("triage", "write", "maintain", "admin")
+
+
+#: The events of the runs a merge into `main` makes, which only decide whether to dispatch a hotfix
+#: and never plan: a push to `main` (#1207), and `pull_request_target`, which GitHub blocked at its
+#: start in this public repository and which runs from before #1207 still carry.
+MERGE_EVENTS = ("push", "pull_request_target")
+
+_COMMIT = re.compile(r"[0-9a-f]{40}")
+
+
+def merged_pull(sha: str, *, repo: str,
+                run: Callable[[list[str]], str] | None = None) -> int | None:
+    """The pull request whose merge into `main` made the commit `sha` (#1207), or None.
+
+    A MERGE INTO `main` IS A PUSH TO `main`: the run a merge makes is started by that push, and
+    knows only its commit. GitHub lists every pull request a commit belongs to, the open ones that
+    hold it too; the one asked for is merged into `main` and made this very commit (its
+    `merge_commit_sha`, which for a rebase is the commit `main` moved to). A push no merge made
+    starts nothing. A read the network dropped after every try stops by name: it is not "no
+    merge", which would end the run green and start nothing."""
+    run = run or _command
+    by_hand = "start the hotfix by hand with `kind: patch` if it is one"
+    if not _COMMIT.fullmatch(sha or ""):
+        raise Stop(f"`{sha}` is not a commit's full id, so there is no merge to ask about; "
+                   f"{by_hand}")
+    try:
+        listed = json.loads(run(["gh", "api", f"repos/{repo}/commits/{sha}/pulls?per_page=100"]))
+        made = [int(one["number"]) for one in listed
+                if one.get("merged_at") and (one.get("base") or {}).get("ref") == "main"
+                and one.get("merge_commit_sha") == sha]
+    except (Stop, ValueError, TypeError, KeyError, AttributeError) as error:
+        raise Stop(f"the pull request whose merge made commit {sha[:12]} could not be read "
+                   f"({error}), so whether it starts a hotfix is not known; {by_hand}") from None
+    return made[0] if made else None
 
 
 def _asked(query: str, number: int, *, repo: str, run: Callable[[list[str]], str]) -> dict:
@@ -1216,6 +1251,22 @@ def start_hotfix(label: str, pull: int, *, repo: str,
     return why, issue
 
 
+def start_hotfix_for(label: str, sha: str, *, repo: str,
+                     run: Callable[[list[str]], str] | None = None
+                     ) -> tuple[str, int | None, int | None]:
+    """The hotfix a push to `main` starts (#1207): that of the pull request whose merge made the
+    commit, as `start_hotfix` decides it, with that pull request's number. With no label set
+    nothing is asked, and a push no merge made starts nothing."""
+    run = run or _command
+    if not label.strip():
+        return "", None, None
+    pull = merged_pull(sha, repo=repo, run=run)
+    if pull is None:
+        return "", None, None
+    why, issue = start_hotfix(label, pull, repo=repo, run=run)
+    return why, issue, pull
+
+
 def _open_issue(title: str, *, repo: str, run: Callable[[list[str]], str]) -> str:
     """The number of the open issue with exactly this title, or ''. A failed lookup stops, as it
     is not an absence: a second issue would be made on a lookup that dropped."""
@@ -1337,9 +1388,10 @@ def main(argv: list[str] | None = None) -> int:
                            help="with --started: the issue the first check found; empty: none")
     labelling.add_argument("--started", action="store_true",
                            help="this run is that merge's hotfix: stop unless it starts one")
-    hotfixing = commands.add_parser("hotfix", help="start the hotfix a merged pull request asks")
+    hotfixing = commands.add_parser("hotfix", help="start the hotfix a merge pushed to main asks")
     hotfixing.add_argument("--label", default="", help="the label that starts one; empty: none")
-    hotfixing.add_argument("--pull", required=True, help="the merged pull request")
+    hotfixing.add_argument("--commit", required=True,
+                           help="the commit a push to `main` brought: a merge's (#1207)")
     missing = commands.add_parser("missed", help="write a night no run went past in its issue")
     missing.add_argument("--night", required=True, help="the night that released nothing")
     missing.add_argument("--run-url", default="", help="this run's page")
@@ -1434,11 +1486,9 @@ def main(argv: list[str] | None = None) -> int:
                 raise Stop(_not_started(args.label, pull))
             print(f"start=true\nwhy={why}\nissue={issue or ''}" if why else "start=false")
         elif args.command == "hotfix":
-            pull = _number(args.pull, "merge")
-            if pull is None:
-                raise Stop(_number_missing())
-            why, issue = start_hotfix(args.label, pull, repo=repo)
-            print(f"start=true\nwhy={why}\nissue={issue or ''}" if why else "start=false")
+            why, issue, pull = start_hotfix_for(args.label, args.commit.strip(), repo=repo)
+            print(f"start=true\nwhy={why}\nissue={issue or ''}\npull={pull}" if why
+                  else "start=false")
         elif args.command == "missed":
             note_in_issue(NOT_STARTED, missed_note(args.night, args.run_url), repo=repo)
         elif args.command == "not-started":

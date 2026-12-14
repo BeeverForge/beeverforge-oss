@@ -55,9 +55,10 @@ MUTATIONS = [
      '    if step.get("status") == "in_progress":\n        return False\n'),
 
     ("this run counts itself, and never releases", SCRIPT,
-     '            if other["id"] == this_run or other.get("event") == "pull_request_target":\n'
+     # Re-pinned (#1207): a merge's run is a push, or a blocked `pull_request_target` before it.
+     '            if other["id"] == this_run or other.get("event") in MERGE_EVENTS:\n'
      '                continue\n',
-     '            if other.get("event") == "pull_request_target":\n                continue\n'),
+     '            if other.get("event") in MERGE_EVENTS:\n                continue\n'),
 
     ("only the last attempt of a run is read", SCRIPT,
      '                                            f"?filter=all&per_page=100"]))\n',

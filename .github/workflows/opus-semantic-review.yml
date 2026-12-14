@@ -8,11 +8,10 @@ on:
   workflow_run:
     workflows: [ci]
     types: [requested]
-  # A draft made ready starts no `ci` run. GitHub reads this trigger from the base branch, so it
-  # covers pull requests into `main`; a draft into a release branch made ready is reviewed at
-  # its next push, or by hand.
-  pull_request_target:
-    types: [ready_for_review]
+  # A DRAFT MADE READY IS A `ci` RUN TOO (#1207): `ci` runs on `ready_for_review`, into any
+  # branch. GitHub blocks `pull_request_target` in a public repository, so this file's own
+  # trigger for it never ran, and no workflow here may name it
+  # (`tests/test_every_workflow_event_runs_here.py`).
   # By hand, any open pull request by number: one opened before this file, or a second look.
   workflow_dispatch:
     inputs:
@@ -72,7 +71,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          ASKED: ${{ github.event.pull_request.number || inputs.pr || github.event.workflow_run.pull_requests[0].number }}
+          ASKED: ${{ inputs.pr || github.event.workflow_run.pull_requests[0].number }}
           RUN_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
           BY_HAND: ${{ github.event_name == 'workflow_dispatch' && !inputs.only_if_missing && !inputs.started_by_workflow }}
         run: |
@@ -189,7 +188,7 @@ jobs:
           fi
           echo "needed=$needed" >> "$GITHUB_OUTPUT"
 
-      # The workflow comes from `main` (or, for a draft made ready, the base branch). The PR
+      # The workflow comes from `main`. The PR
       # checkout is input data only.
       #
       # THE WHOLE HISTORY, EVERY BRANCH (`fetch-depth: 0`): the diff is made in this checkout
@@ -692,7 +691,7 @@ jobs:
           else
             gh api --method POST "$endpoint" -F "body=@$RUNNER_TEMP/review.md" --silent
           fi
-          # pull_request_target runs against the base ref, so attach the verdict to the PR head explicitly.
+          # This run is not the pull request's own, so attach the verdict to the PR head explicitly.
           state=failure
           if [[ "$REVIEW_RESULT:$VERDICT" == "success:pass" ]]; then
             state=success

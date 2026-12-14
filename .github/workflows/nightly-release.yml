@@ -33,8 +33,9 @@
 #
 # A MERGED FIX CARRYING THE LABEL `HOTFIX_LABEL` STARTS THE HOTFIX (#982). The repository variable
 # names the label and is empty by default, and empty means a merge starts nothing. A pull request
-# merged into `main` makes a run of its own (`pull_request_target`), whose one job `merge` asks
-# `scripts/nightly_release.py hotfix` whether the pull request, or an issue that merge closed
+# merged into `main` makes a run of its own, by its push to `main` (#1207), whose one job `merge`
+# asks `scripts/nightly_release.py hotfix` which pull request's merge made the pushed commit, and
+# whether that pull request, or an issue that merge closed
 # (GitHub's closing links, never the description), carries the label, put on by somebody with the
 # triage role or above, and if so dispatches this workflow with `kind: patch` and `merge: <its number>`. That
 # dispatched run is the hotfix above, guard for guard: it asks again before it plans, it is always
@@ -43,6 +44,12 @@
 # the one it replaces, so a merge without the label would cancel a release waiting there. It
 # checks out `main`, never the pull request's head, and its token can start a workflow and only
 # read.
+#   - WHY A PUSH, AND NOT `pull_request_target` (#1207). GitHub blocks `pull_request_target` in a
+#     public repository unless an Actions event policy allows it, and a run it blocks ends in
+#     `startup_failure`, with no job and no log: from #982 on, every run a merge made ended so, and
+#     no merge started a hotfix. A merge into `main` is a push to `main`, an event GitHub runs here;
+#     the pull request is read from the API by the pushed commit. A push no merge made starts
+#     nothing. `tests/test_every_workflow_event_runs_here.py` keeps the blocked trigger out.
 #
 # A NIGHT THAT CANNOT RELEASE WRITES WHY IN AN ISSUE: the release's tracking issue once it exists,
 # and before that the issue `The nightly release did not start`. A red run alone tells nobody why.
@@ -113,10 +120,10 @@ on:
         description: "Leave empty. Filled with merge: the issue that merge closed, when the label is on the issue."
         type: string
         default: ""
-  # A MERGE INTO `main` (#982): the job `merge` alone runs, and dispatches the hotfix when the
-  # label is there. A label put on after the merge is no event here, and starts nothing.
-  pull_request_target:
-    types: [closed]
+  # A MERGE INTO `main` (#982), which is a push to `main` (#1207): the job `merge` alone runs, and
+  # dispatches the hotfix when the label is there. A label put on after the merge is no event
+  # here, and starts nothing. A tag is no push to a branch, and starts nothing either.
+  push:
     branches: [main]
 
 # NOTHING BY DEFAULT: each job asks for what it uses.
@@ -128,7 +135,7 @@ permissions: {}
 # release waiting there, and GitHub cancels the run it replaces. The hotfix it dispatches is in
 # `nightly-release`, behind any release in progress.
 concurrency:
-  group: ${{ github.event_name == 'pull_request_target' && format('nightly-release-merge-{0}', github.event.pull_request.number) || 'nightly-release' }}
+  group: ${{ github.event_name == 'push' && format('nightly-release-merge-{0}', github.sha) || 'nightly-release' }}
   cancel-in-progress: false
 
 # `bash` BY NAME, which is `bash -eo pipefail`: without it a step that pipes a command into `tee`
@@ -148,7 +155,7 @@ jobs:
   # API, and its dispatch is the one write this job's token can make.
   merge:
     name: a merged fix carrying the hotfix label starts the hotfix
-    if: github.repository == 'BeeverForge/beeverforge-oss' && github.event_name == 'pull_request_target' && github.event.pull_request.merged == true && vars.HOTFIX_LABEL != ''
+    if: github.repository == 'BeeverForge/beeverforge-oss' && github.event_name == 'push' && vars.HOTFIX_LABEL != ''
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -159,7 +166,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       HOTFIX_LABEL: ${{ vars.HOTFIX_LABEL }}
-      PULL: ${{ github.event.pull_request.number }}
+      COMMIT: ${{ github.sha }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -167,13 +174,13 @@ jobs:
           persist-credentials: false
       - id: hotfix
         name: when it carries the label, or closes an issue that does, start the hotfix
-        run: python3 scripts/nightly_release.py hotfix --label "$HOTFIX_LABEL" --pull "$PULL" | tee -a "$GITHUB_STEP_SUMMARY"
+        run: python3 scripts/nightly_release.py hotfix --label "$HOTFIX_LABEL" --commit "$COMMIT" | tee -a "$GITHUB_STEP_SUMMARY"
 
   plan:
     name: what tonight releases
     # NOT IN A FORK: its schedule would open issues there every night, and it has no App. NOR IN
     # THE RUN A MERGE MAKES, which only decides whether to dispatch a hotfix (#982).
-    if: github.repository == 'BeeverForge/beeverforge-oss' && github.event_name != 'pull_request_target'
+    if: github.repository == 'BeeverForge/beeverforge-oss' && github.event_name != 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:

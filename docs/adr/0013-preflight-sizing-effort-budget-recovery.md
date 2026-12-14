@@ -73,6 +73,14 @@ the tracker row's `body_limit` (`activities.CARD_BODY_LIMIT` for a row that decl
 with a line linking the parent when they do not fit. The job's brief and the reviewer's prompt
 render them (`Ticket.from_parent`). The decision stands; this is what a child's body holds.
 
+**Amended (2026-12-13, #1147):** the depth is no longer always one. A child of a project that
+declares a size rule (`docs.size_rule`) is sized again against it; one over the rule is split once
+more, into at most three cards, and those grandchildren are never sized (each card says
+`Split generation: N`; a child created before this has no generation and counts as spent). A
+re-size that wants more cards is held for a person, one that gives no verdict goes to code with a
+note. A parent counts as delivered when every child is, and a child split once more when its own
+children are. A project with no rule keeps depth one.
+
 **Conservative default:** children land in **Backlog + a notification** — the operator
 drags them to TO-DO in the order they want (sequencing is a *decision*, so it stays human
 by default). A manifest flag (`split_autorun: true`) can later drop the first child

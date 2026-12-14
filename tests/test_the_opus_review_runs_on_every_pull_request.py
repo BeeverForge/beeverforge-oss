@@ -154,16 +154,21 @@ def _pull(number: int, *, state: str = "open", draft: bool = False, repo: str = 
 def test_the_review_starts_from_ci_which_runs_on_every_pull_request():
     """`pull_request_target` is read from the BASE branch, so a pull request into a release branch
     started no review (#716). A `workflow_run` workflow is read from `main`, and `ci` runs on a
-    pull request into any branch: the pair is what makes "every pull request" true."""
+    pull request into any branch: the pair is what makes "every pull request" true.
+
+    A DRAFT MADE READY IS A `ci` RUN TOO (#1207): GitHub blocks `pull_request_target` in a public
+    repository, so the review's own `ready_for_review` trigger never ran; `ci` runs on it instead,
+    and the review follows that run as it follows every other."""
     triggers = _triggers(_workflow())
     assert triggers["workflow_run"] == {"workflows": ["ci"], "types": ["requested"]}
-    assert set(triggers) == {"workflow_run", "pull_request_target", "workflow_dispatch"}
-    assert triggers["pull_request_target"] == {"types": ["ready_for_review"]}
+    assert set(triggers) == {"workflow_run", "workflow_dispatch"}
 
     ci = yaml.safe_load(CI.read_text(encoding="utf-8"))
     assert ci["name"] == "ci", "the review names the workflow it starts from"
     on_pull_request = _triggers(ci)["pull_request"]
-    assert not on_pull_request, f"ci must run on a pull request into ANY branch: {on_pull_request}"
+    assert on_pull_request == {"types": ["opened", "synchronize", "reopened", "ready_for_review"]}, (
+        f"ci must run on a pull request into ANY branch, and when a draft is made ready: "
+        f"{on_pull_request}")
 
 
 def test_a_ci_rerun_or_a_push_to_main_is_not_a_review():
