@@ -63,9 +63,11 @@ def test_a_child_missing_a_criterion_or_with_a_bare_n_a_is_refused_naming_it(key
 
 
 def test_what_the_last_child_leaves_undone_is_kept_on_that_child_not_refused():
-    kids = [_child(0), _child(1, leftovers=["x"])]
+    kids = [_child(0), _child(1, leftovers=["drop the old column"])]
     assert child_criteria.refusal(kids) == ""
-    assert any("x" in c for c in child_criteria.carried(kids)[-1]["criteria"])
+    first, last = child_criteria.carried(kids)
+    assert last["criteria"][-1] == "Left over from the parent card: drop the old column"
+    assert not any("drop the old column" in c for c in first["criteria"])
 
 
 def test_a_leftover_of_one_child_becomes_a_criterion_of_the_next():
@@ -258,7 +260,13 @@ def test_a_criterion_that_only_begins_like_n_a_is_a_criterion(text):
     assert child_criteria.refusal([_child(0, upgrade=text)]) == ""
 
 
-@pytest.mark.parametrize("text", ["n/a because ...", "N/A because -", "...", "-", "n/a."])
+@pytest.mark.parametrize("text", ["n/a, because nothing is stored", "N/A - because nothing is stored",
+                                  "n/a: because nothing is stored", "n/a because: nothing is stored"])
+def test_an_n_a_with_its_reason_is_accepted_however_it_is_punctuated(text):
+    assert child_criteria.refusal([_child(0, upgrade=text)]) == ""
+
+
+@pytest.mark.parametrize("text", ["n/a because ...", "n/a, because", "n/a: nothing is stored", "N/A because -", "...", "-", "n/a."])
 def test_a_placeholder_is_not_a_criterion(text):
     assert "Upgrade over existing data" in child_criteria.refusal([_child(0, upgrade=text)])
 
