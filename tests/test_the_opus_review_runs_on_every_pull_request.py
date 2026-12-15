@@ -1305,3 +1305,135 @@ def test_a_review_of_a_head_the_pull_request_has_left_publishes_nothing(runner):
 
     assert ran.returncode == 1
     assert [call for call in runner.calls if "--method" in call] == []
+
+
+# ── a review Claude Code could not finish says why (#1224) ──────────────────────────────────────
+
+#: The credential the step holds, in a shape the `sk-ant-` pattern does not catch, so that only
+#: the step's own withholding of it can keep it out of the log.
+TOKEN = "oauth-" + "c0ffee" * 8
+#: A credential of another shape, which only the pattern withholds.
+OTHER_KEY = "sk-ant-api03-" + "Zx9_" * 10
+#: What `claude` 2.1.328 printed with no credential, recorded (its README says how).
+NOT_LOGGED_IN = (ROOT / "tests" / "fixtures" / "claude_cli" / "2.1.328"
+                 / "json.stdout.jsonl").read_text(encoding="utf-8")
+#: A finished answer to the step's first call, which picks the files the review reads.
+SELECTION = json.dumps({"type": "result", "subtype": "success", "is_error": False,
+                        "modelUsage": {"claude-opus-5-5": {}}, "result": "",
+                        "structured_output": {"paths": []}})
+
+#: A `claude` that reads its prompt and answers its first `FAKE_FROM - 1` calls with
+#: `FAKE_SELECTION` and an exit of 0, and every later one with `FAKE_STDOUT`, `FAKE_STDERR` and
+#: `FAKE_EXIT`.
+FAKE_CLAUDE = """#!/bin/sh
+cat > /dev/null
+here="$(dirname "$0")"
+calls=$(( $(cat "$here/claude-calls" 2>/dev/null || echo 0) + 1 ))
+echo "$calls" > "$here/claude-calls"
+if [ "$calls" -lt "${FAKE_FROM:-1}" ]; then printf '%s' "$FAKE_SELECTION"; exit 0; fi
+printf '%s' "$FAKE_STDOUT"
+printf '%s' "$FAKE_STDERR" >&2
+exit "$FAKE_EXIT"
+"""
+
+
+def _review_with_opus(runner: Runner, bed: the_git_bed.Bed, *, stdout: str = "",
+                      stderr: str = "", exit: int = 1,
+                      at_call: int = 1) -> subprocess.CompletedProcess:
+    """The step `Review with Opus`, whole, on a checkout of one commit, with a `claude` that
+    answers its call number `at_call` and every one after it with `stdout`, `stderr` and
+    `exit`."""
+    source = the_git_bed.a_card_repository(bed, runner.work / "source")
+    context = runner.work / "context"
+    context.mkdir()
+    (context / "changed-files.json").write_text("[]", encoding="utf-8")
+    temp = runner.tmp / "runner-temp"
+    temp.mkdir(exist_ok=True)
+    claude = temp / "claude"
+    claude.write_text(FAKE_CLAUDE, encoding="utf-8")
+    claude.chmod(0o755)
+    return runner.run(_step("review", "Review with Opus"), PR_NUMBER="9",
+                      HEAD_SHA=_git(source, "rev-parse", "main"),
+                      CLAUDE_CODE_OAUTH_TOKEN=TOKEN, FAKE_FROM=str(at_call),
+                      FAKE_SELECTION=SELECTION, FAKE_STDOUT=stdout, FAKE_STDERR=stderr,
+                      FAKE_EXIT=str(exit))
+
+
+def _the_error(ran: subprocess.CompletedProcess) -> str:
+    """The one error the step wrote, after checking it stopped and wrote exactly one."""
+    assert ran.returncode != 0, ran.stdout + ran.stderr
+    errors = [line for line in ran.stdout.splitlines() if line.startswith("::error::")]
+    assert len(errors) == 1, ran.stdout + ran.stderr
+    return errors[0]
+
+
+def test_a_review_claude_code_could_not_finish_says_what_it_answered(runner, git_bed):
+    """What 2.1.328 answers with no credential: the reason is in `result`, and it is said."""
+    said = _the_error(_review_with_opus(runner, git_bed, stdout=NOT_LOGGED_IN))
+    assert said.startswith("::error::Claude Code could not finish the review: ")
+    assert "Not logged in · Please run /login" in said
+    assert "terminal_reason api_error" in said and "models none" in said
+    assert said.endswith("Check the subscription and Opus access.")
+
+
+@pytest.mark.parametrize("stdout, stderr, reason", [
+    ("", "Error: OAuth token has expired. Please obtain a new token.\n",
+     "Error: OAuth token has expired. Please obtain a new token."),
+    ("Invalid API key · Fix external API key\n", "", "Invalid API key · Fix external API key"),
+], ids=["on stderr", "an answer that is not JSON"])
+def test_a_review_claude_code_could_not_finish_says_what_it_wrote(runner, git_bed, stdout,
+                                                                    stderr, reason):
+    said = _the_error(_review_with_opus(runner, git_bed, stdout=stdout, stderr=stderr))
+    assert f": {reason}. Check the subscription and Opus access." in said
+
+
+def test_what_claude_code_said_is_written_with_no_credential_in_it(runner, git_bed):
+    answer = json.dumps({"type": "result", "is_error": True,
+                         "result": f"API Error: 401 for {TOKEN}"})
+    ran = _review_with_opus(runner, git_bed, stdout=answer, stderr=f"key {OTHER_KEY} refused\n")
+    said = _the_error(ran)
+    assert "API Error: 401 for [credential withheld]" in said
+    assert "key [credential withheld] refused" in said
+    assert TOKEN not in ran.stdout + ran.stderr
+    assert OTHER_KEY not in ran.stdout + ran.stderr
+
+
+def test_nothing_claude_code_said_can_start_a_workflow_command(runner, git_bed):
+    ran = _review_with_opus(runner, git_bed,
+                            stderr="first\n::add-mask::x\n::set-output name=a::b\r\x1b[2Kend\n")
+    said = _the_error(ran)
+    assert "first ::add-mask::x ::set-output name=a::b" in said and "\x1b" not in said
+    assert [line for line in ran.stdout.splitlines() if line.startswith("::")] == [said]
+
+
+def test_what_claude_code_said_is_cut_at_300_characters(runner, git_bed):
+    said = _the_error(_review_with_opus(runner, git_bed, stderr="x" * 5000))
+    assert ": " + "x" * 300 + ". Check the subscription" in said
+
+
+def test_a_finished_answer_by_another_model_is_said_without_its_text(runner, git_bed):
+    """Exit 0 and no error, by a model that is not Opus: the step stops, naming the model, and
+    the model's text, which quotes the pull request, is not written."""
+    answer = json.dumps({"type": "result", "subtype": "success", "is_error": False,
+                         "modelUsage": {"claude-sonnet-5-5": {}}, "result": "THE MODEL'S TEXT"})
+    said = _the_error(_review_with_opus(runner, git_bed, stdout=answer, exit=0))
+    assert said.startswith("::error::Claude Code answered, but not with a finished answer by Opus")
+    assert "models claude-sonnet-5-5" in said and "subtype success" in said
+    assert "THE MODEL'S TEXT" not in said
+
+
+def test_the_second_call_claude_code_could_not_finish_says_why_too(runner, git_bed):
+    """The review is the step's second call, after the one that picks the files it reads."""
+    said = _the_error(_review_with_opus(runner, git_bed, stdout=NOT_LOGGED_IN, at_call=2))
+    assert "Not logged in · Please run /login" in said
+    assert (runner.tmp / "runner-temp" / "claude-calls").read_text().strip() == "2"
+
+
+def test_an_answer_with_no_verdict_the_review_can_publish_says_so(runner, git_bed):
+    answer = json.dumps({"type": "result", "subtype": "success", "is_error": False,
+                         "modelUsage": {"claude-opus-5-5": {}}, "result": "",
+                         "structured_output": {"verdict": "maybe", "report": "fine"}})
+    said = _the_error(_review_with_opus(runner, git_bed, stdout=answer, exit=0, at_call=2))
+    assert said.startswith("::error::Opus answered, but not with a verdict and a report the "
+                           "review can publish: subtype success; models claude-opus-5-5.")
+    assert "gh workflow run opus-semantic-review.yml -f pr=9" in said
