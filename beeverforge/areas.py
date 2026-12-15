@@ -202,7 +202,7 @@ def with_record(body: str, found: Found) -> str:
         if len(parts) == 3:
             try:
                 loaded = yaml_io.load(parts[1]) or {}
-            except Exception as exc:  # noqa: BLE001 — named in the refusal
+            except Exception as exc:
                 raise ValueError(f"the front matter of the card does not parse ({exc})") from exc
             if not isinstance(loaded, dict):
                 raise ValueError("the front matter of the card is not a mapping")

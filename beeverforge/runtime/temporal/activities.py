@@ -1036,7 +1036,7 @@ def _record_the_areas(tracker, ticket, area_map: dict[str, list[str]], *,
         if found.source == _areas.UNKNOWN or (found.areas, found.source) == have:
             return
         tracker.update_body(str(ticket.id).lstrip("#"), _areas.with_record(body, found))
-    except Exception as exc:  # noqa: BLE001 — a card's areas never hold a card; said, not hidden
+    except Exception as exc:
         activity.logger.warning("BEEVERFORGE_AREAS_NOT_RECORDED %s — %s; the card runs as before",
                                 getattr(ticket, "id", "?"), str(exc)[:160])
 
@@ -1055,7 +1055,7 @@ def _the_area_map_of(project) -> dict[str, list[str]]:
             activity.logger.warning("BEEVERFORGE_AREAS_REFUSED %s %s", project.name,
                                     manifest.areas_problem)
         return dict(manifest.areas)
-    except Exception as exc:  # noqa: BLE001 — no manifest here is no map, never a held scan
+    except Exception as exc:
         activity.logger.info("no area map read for %s (%s)", getattr(project, "name", "?"),
                              str(exc)[:120])
         return {}
