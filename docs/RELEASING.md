@@ -292,9 +292,18 @@ What a run does, each step being the one [Making a release](#making-a-release) d
    - A run a person started waits for its go here.
 2. **The version pull request**, from `version/x.y.z` to `main`, as the release App: the version
    line, `docs/reference/openapi.json`, the assembled notes, the label `no-release-note`. Its
-   description names #881, what a release's pull request may contain, with a closing word: that
-   is the scope the review reads it against, as it does every pull request. It merges when every
-   check of its head passed and the review passed, and never otherwise:
+   description names #881, what a release's pull request may contain, with a closing word.
+   **The review checks it against #881 by its contents, without the model** (#1225):
+   `scripts/nightly_release.py own` reads its commits, and anything but the version lines,
+   `info.version`, one new section of notes carrying each fragment it removes, and those
+   fragments removed, is "changes requested", naming each file. It checks only a head GitHub
+   records the release App as having pushed: `own` holds the shape of the notes, not their words,
+   and the App's key deploys from `main` only. A head anybody else pushed to a `version/` branch,
+   or one whose push cannot be read, is the model's to review. Asked of the model, that review
+   stopped two nights on a pull request the release had written itself: on 2026-12-13 it was
+   "inconclusive" because CI had not finished on the head, and on 2026-12-15 the model could not
+   be reached. The development version's pull request (step 5) is checked the same way. It
+   merges when every check of its head passed and the review passed, and never otherwise:
    - a check that fails is started again once, and a second failure stops the release;
    - the review refusing it stops the release;
    - `main` moving while it is checked stops the merge. The branch is built again from `main`,
@@ -764,6 +773,12 @@ release manager decides so.
     from `main` only, so a workflow on another branch cannot read the key.
   - It is a bypass actor of `release tag creation` and of no other ruleset. Its pull requests
     merge under `main`'s rules like anybody's, and it cannot move or delete a tag.
+  - The review knows its bot by name: `RELEASE_APP` in `.github/workflows/opus-semantic-review.yml`
+    is `<app-slug>[bot]`, `beeverforge-release[bot]` here. A pull request of that bot from a
+    `version/…` branch into `main`, at a head GitHub records that bot as having pushed, is
+    checked by its contents (#1225); with another slug, the model reviews the release's pull
+    requests, as it did before. The review reads the record with its own token
+    (`GET /repos/…/activity`, `contents: read`).
 - **The environment `release-by-hand`**, where a release a person started waits for its go. Its
   one rule is a required review by the team `release-managers`, and nobody else, deployed from
   `main` only. It holds no secret. `scripts/nightly_release.py go` reads it before the job names

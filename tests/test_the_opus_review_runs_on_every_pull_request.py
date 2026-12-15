@@ -26,6 +26,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from tests import a_release_s_own_pull_requests as made
 from tests import the_git_bed
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -319,6 +320,138 @@ def test_no_job_holds_more_than_it_needs():
     assert holders == ["review"], "only the job that can write nothing holds the Claude credential"
 
 
+# ── the release's own pull requests are checked by their contents (#1225) ──────────────────────
+
+def _review_steps() -> list[dict]:
+    return _workflow()["jobs"]["review"]["steps"]
+
+
+def test_the_release_s_own_pull_request_is_checked_before_the_model_is_installed():
+    """The script comes from this workflow's commit, beside the pull request's tree and not over
+    it, with no credential left behind; the model's two steps run only when the pull request is
+    not one of the release's own, and the job's verdict is the check's when it is."""
+    names = [step.get("name", "") for step in _review_steps()]
+    trusted = names.index("Read the release's script from this workflow's commit")
+    own = names.index("Is this one of the release's own pull requests")
+    assert names.index("Read the PR tree") < trusted < own < names.index(
+        "Install verified Claude Code") < names.index("Review with Opus")
+    checkout = _review_steps()[trusted]
+    assert checkout["with"] == {"path": "trusted", "sparse-checkout": "scripts/nightly_release.py",
+                                "sparse-checkout-cone-mode": False,
+                                "persist-credentials": False}
+    assert checkout["uses"].startswith("actions/checkout@")
+    for name in ("Install verified Claude Code", "Review with Opus"):
+        assert _review_steps()[names.index(name)]["if"] == (
+            "steps.need.outputs.needed == 'true' && steps.own.outputs.own != 'true'")
+    outputs = _workflow()["jobs"]["review"]["outputs"]
+    assert outputs["verdict"] == "${{ steps.own.outputs.verdict || steps.opus.outputs.verdict }}"
+    assert outputs["report"] == "${{ steps.own.outputs.report || steps.opus.outputs.report }}"
+
+
+def _own_pull(base: str, head: str, **more: object) -> dict:
+    """Pull request 9 as the API gives it: the release App's version pull request, unless
+    `more` says otherwise (`login`, `kind`, `branch`, `into`, `repo`, `title`)."""
+    return {"number": 9, "title": more.get("title", made.TITLE),
+            "user": {"login": more.get("login", _workflow()["env"]["RELEASE_APP"]),
+                     "type": more.get("kind", "Bot")},
+            "head": {"ref": more.get("branch", made.BRANCH), "sha": more.get("moved", head),
+                     "repo": {"full_name": more.get("repo", REPO)}},
+            "base": {"ref": more.get("into", "main"), "sha": base}}
+
+
+#: GitHub's record of who pushed the head, when a test says nothing: the release App's bot.
+THE_APP = ("beeverforge-release[bot]", "Bot")
+
+
+def _is_it_own(runner: Runner, bed: the_git_bed.Bed, head: str = made.BRANCH,
+               pushed_by: tuple[str, str] | None = THE_APP, pushed: str | None = "the head",
+               **more: object) -> subprocess.CompletedProcess:
+    """The step, on a checkout of the release's pull requests, with the script beside it as the
+    checkout before it leaves it. GitHub's record of the branch's last push names `pushed_by`
+    (login, type) and the commit `pushed` (`"the head"` by default, `None` for none); with no
+    `pushed_by` there is no record that can be read."""
+    source = made.a_repository(bed, runner.work / "source")
+    trusted = runner.work / "trusted" / "scripts"
+    trusted.mkdir(parents=True)
+    shutil.copy(made.SCRIPT, trusted / "nightly_release.py")
+    base, sha = made.git(source, "rev-parse", "main"), made.git(source, "rev-parse", head)
+    runner.answers[f"repos/{REPO}/pulls/9"] = _own_pull(base, sha, **more)
+    if pushed_by:
+        record = {"actor": {"login": pushed_by[0], "type": pushed_by[1]}}
+        if pushed:
+            record["after"] = sha if pushed == "the head" else pushed
+        branch = more.get("branch", made.BRANCH)
+        runner.answers[f"repos/{REPO}/activity?ref=refs/heads/{branch}&per_page=1"] = [record]
+    return runner.run(_step("review", "Is this one of the release's own"), PR_NUMBER="9",
+                      HEAD_SHA=sha, RELEASE_APP=_workflow()["env"]["RELEASE_APP"])
+
+
+def test_the_release_app_is_the_one_whose_bot_opens_the_release_s_pull_requests():
+    assert _workflow()["env"]["RELEASE_APP"] == "beeverforge-release[bot]"
+
+
+def test_the_release_s_own_pull_request_passes_on_its_contents(runner, git_bed):
+    ran = _is_it_own(runner, git_bed)
+    assert ran.returncode == 0, ran.stdout + ran.stderr
+    assert runner.outputs["own"] == "true" and runner.outputs["verdict"] == "pass"
+    report = json.loads(runner.outputs["report"])
+    assert report.startswith("**Verdict: pass.**") and "#881" in report
+    assert "#9 is one of the release's own pull requests: verdict=pass" in ran.stdout
+
+
+def test_the_release_s_own_pull_request_that_holds_more_is_refused_by_name(runner, git_bed):
+    ran = _is_it_own(runner, git_bed, head="more/code")
+    assert ran.returncode == 0, ran.stdout + ran.stderr
+    assert runner.outputs["verdict"] == "changes_requested"
+    assert "it changes `beeverforge/app.py`, which the release does not write" in json.loads(
+        runner.outputs["report"])
+
+
+@pytest.mark.parametrize("more", [
+    {"login": "ana", "kind": "User"},
+    {"kind": "User"},
+    {"login": FACTORY},
+    {"branch": "fix/the-version"},
+    {"branch": "version/0.3.12&per_page=99"},
+    {"into": "release/0.3"},
+    {"repo": "someone/fork"},
+], ids=["a person's", "not a bot", "the factory's", "not a version branch",
+        "not a version's branch", "into a release branch", "from a fork"])
+def test_any_other_pull_request_is_the_model_s_to_review(runner, git_bed, more):
+    ran = _is_it_own(runner, git_bed, **more)
+    assert ran.returncode == 0, ran.stdout + ran.stderr
+    assert runner.outputs == {"own": "false"}
+
+
+@pytest.mark.parametrize("pushed_by, pushed", [
+    (THE_APP, "f" * 40), (THE_APP, None),
+    (("ana", "User"), "the head"), (("beeverforge-release[bot]", "User"), "the head"),
+    ((FACTORY, "Bot"), "the head"),
+], ids=["a later push", "no head", "a person", "a person named as the bot", "the factory"])
+def test_a_head_github_does_not_say_the_app_pushed_is_the_model_s_to_review(runner, git_bed,
+                                                                            pushed_by, pushed):
+    """The security review of a946e14: `own` holds the shape of the notes, not their words, so it
+    is trusted only for a head the release workflow pushed, as GitHub recorded the push."""
+    ran = _is_it_own(runner, git_bed, pushed_by=pushed_by, pushed=pushed)
+    assert ran.returncode == 0, ran.stdout + ran.stderr
+    assert runner.outputs == {"own": "false"}
+    assert "GitHub does not name beeverforge-release[bot] as the one that pushed" in ran.stdout
+
+
+def test_a_push_github_cannot_say_who_made_leaves_the_review_to_the_model(runner, git_bed):
+    ran = _is_it_own(runner, git_bed, pushed_by=None)
+    assert ran.returncode == 0, ran.stdout + ran.stderr
+    assert runner.outputs == {"own": "false"}
+    assert "could not be read (gh: Not Found (HTTP 404)" in ran.stdout
+
+
+def test_a_release_s_pull_request_that_moved_is_not_reviewed(runner, git_bed):
+    ran = _is_it_own(runner, git_bed, moved="c" * 40)
+    assert ran.returncode == 1
+    assert "The PR changed while the review was starting." in ran.stdout
+    assert "verdict" not in runner.outputs
+
+
 # ── no pull request is left without a status ───────────────────────────────────────────────────
 
 def _status(context: str = "opus/semantic-review") -> dict:
@@ -507,7 +640,12 @@ def test_a_review_that_was_not_needed_does_nothing_and_publishes_nothing():
     jobs = _workflow()["jobs"]
     steps = jobs["review"]["steps"]
     assert steps[0]["id"] == "need"
-    assert [step.get("if") for step in steps[1:]] == ["steps.need.outputs.needed == 'true'"] * 4
+    # EVERY STEP AFTER IT ASKS FOR IT FIRST, and may ask for more (#1225: the model's two steps
+    # also need the pull request not to be one of the release's own).
+    needed = "steps.need.outputs.needed == 'true'"
+    assert len(steps) > 1
+    assert [step.get("if") for step in steps[1:]
+            if step.get("if") != needed and not step.get("if", "").startswith(needed + " && ")] == []
     assert "needs.review.outputs.needed != 'false'" in jobs["publish"]["if"]
     target = json.dumps(jobs["target"])
     assert ("github.event_name == 'workflow_dispatch' && !inputs.only_if_missing "

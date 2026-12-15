@@ -45,6 +45,9 @@ env:
   # can only be that app's, so the issue it filed is scope, as a maintainer's is. Its comments
   # are not: they narrate the job and can quote anyone.
   FACTORY_APP: "beeverforge-oss[bot]"
+  # The release App's bot, which opens the nightly release's own pull requests (#879). One of them
+  # is checked by its contents, not by the model (#1225; `Is this one of the release's own`).
+  RELEASE_APP: "beeverforge-release[bot]"
 
 jobs:
   # The pull request to review, read from the API whatever started the run: its number, its head,
@@ -158,8 +161,9 @@ jobs:
       statuses: read
     outputs:
       needed: ${{ steps.need.outputs.needed }}
-      verdict: ${{ steps.opus.outputs.verdict }}
-      report: ${{ steps.opus.outputs.report }}
+      # The release's own pull request has its verdict from its contents, any other from Opus.
+      verdict: ${{ steps.own.outputs.verdict || steps.opus.outputs.verdict }}
+      report: ${{ steps.own.outputs.report || steps.opus.outputs.report }}
     steps:
       # ASKED HERE, AFTER THE WAIT IN THE GROUP, because the answer changes while waiting. A run
       # nobody asked for by number (an event's, or one the workflow started) reviews only a head
@@ -392,8 +396,83 @@ jobs:
             fi
           done <<< "$closing"
 
-      - name: Install verified Claude Code
+      # THE RELEASE'S OWN PULL REQUESTS ARE CHECKED BY THEIR CONTENTS, NOT BY THE MODEL (#1225).
+      # The nightly release opens two a night, as the release App, from `version/<version>`, and
+      # merges each only when this review passes. Asked of the model, the review of such a pull
+      # request depended on things the pull request does not: on 2026-12-13 it answered
+      # "inconclusive" because CI had not finished on the head, and from 2026-12-14 at 23:54 UTC
+      # the model could not be reached at all; both nights stopped on a pull request the release
+      # had written itself. What #881 lets one hold is exact, so
+      # `scripts/nightly_release.py own` reads it from the commits: the version lines, the API's
+      # version, one new section of notes, and fragments removed, and nothing else. Anything
+      # more, whoever pushed it, is "changes requested", naming each file.
+      #
+      # THE SCRIPT IS THIS WORKFLOW'S OWN, FROM THE SAME COMMIT, never the pull request's: the
+      # pull request's tree stays data (`source`). No `ref`: a `workflow_run` workflow is read
+      # from the default branch, and the checkout takes the commit it was read from.
+      - name: Read the release's script from this workflow's commit
         if: steps.need.outputs.needed == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: trusted
+          sparse-checkout: scripts/nightly_release.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      # ONE OF THE RELEASE'S OWN: opened by the release App, from a branch of this repository
+      # named `version/<version>`, into the default branch, at a head GitHub says the App pushed.
+      # Any other pull request, the App's included, is the model's to review.
+      - name: Is this one of the release's own pull requests
+        if: steps.need.outputs.needed == 'true'
+        id: own
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" > "$RUNNER_TEMP/own.json"
+          if ! jq -e --arg app "$RELEASE_APP" --arg repo "$GITHUB_REPOSITORY" \
+              --arg main "$DEFAULT_BRANCH" '
+              .user.login == $app and .user.type == "Bot" and .base.ref == $main
+              and .head.repo.full_name == $repo and (.head.ref | test("^version/[0-9A-Za-z.-]+$"))' \
+              "$RUNNER_TEMP/own.json" > /dev/null; then
+            echo "own=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [[ "$(jq -r .head.sha "$RUNNER_TEMP/own.json")" != "$HEAD_SHA" ]]; then
+            echo "The PR changed while the review was starting."
+            exit 1
+          fi
+          branch="$(jq -r .head.ref "$RUNNER_TEMP/own.json")"
+          # WHO PUSHED THE HEAD, AS GITHUB RECORDED THE PUSH, not as the commit says: a commit's
+          # author and committer are whatever its maker wrote, and `own` holds the shape of the
+          # notes, not their words. The App's key is in the environment `release`, which deploys
+          # from `main` only, so a head the App pushed is the release workflow's work. Anybody
+          # else's push to a `version/` branch, or an answer that does not say, leaves the pull
+          # request to the model, as before (#1225; the security review of a946e14).
+          if ! gh api "repos/$GITHUB_REPOSITORY/activity?ref=refs/heads/$branch&per_page=1" \
+              > "$RUNNER_TEMP/pushed.json" 2> "$RUNNER_TEMP/pushed.err"; then
+            echo "::warning::Who pushed ${HEAD_SHA:0:12} to $branch could not be read ($(head -c 200 "$RUNNER_TEMP/pushed.err" | tr '\n' ' ')): the model reviews #$PR_NUMBER."
+            echo "own=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if ! jq -e --arg app "$RELEASE_APP" --arg head "$HEAD_SHA" '
+              .[0] | .after == $head and .actor.login == $app and .actor.type == "Bot"' \
+              "$RUNNER_TEMP/pushed.json" > /dev/null 2>&1; then
+            echo "::notice::GitHub does not name $RELEASE_APP as the one that pushed ${HEAD_SHA:0:12} to $branch: the model reviews #$PR_NUMBER."
+            echo "own=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "own=true" >> "$GITHUB_OUTPUT"
+          title="$(jq -r .title "$RUNNER_TEMP/own.json")"
+          base="$(jq -r .base.sha "$RUNNER_TEMP/own.json")"
+          # ONE LINE, as every call of the script: `tests/test_main_is_released_every_night.py`
+          # reads each command a workflow gives it, with its options, from its line.
+          python3 trusted/scripts/nightly_release.py own --root source --title="$title" --branch="$branch" --base="$base" --head="$HEAD_SHA" >> "$GITHUB_OUTPUT"
+          echo "#$PR_NUMBER is one of the release's own pull requests: $(grep '^verdict=' "$GITHUB_OUTPUT" | tail -n 1)"
+
+      - name: Install verified Claude Code
+        if: steps.need.outputs.needed == 'true' && steps.own.outputs.own != 'true'
         shell: bash
         run: |
           version=2.1.332
@@ -418,7 +497,7 @@ jobs:
       # ends as a failure and `publish` says "Review unavailable". Stopped by the job's limit it
       # would end as cancelled, which is what a replaced review is, and nothing would be said.
       - name: Review with Opus
-        if: steps.need.outputs.needed == 'true'
+        if: steps.need.outputs.needed == 'true' && steps.own.outputs.own != 'true'
         id: opus
         timeout-minutes: 15
         shell: bash
