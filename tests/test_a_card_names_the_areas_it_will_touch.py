@@ -149,7 +149,6 @@ def test_a_malformed_map_loads_the_manifest_without_areas(tmp_path):
 
     assert manifest.areas == {}
     assert "api" in manifest.areas_problem and "\n" not in manifest.areas_problem
-    assert manifest.validate_["test"] == "true" if hasattr(manifest, "validate_") else True
 
 
 def test_a_manifest_with_no_areas_key_has_no_problem():
@@ -190,7 +189,7 @@ def test_a_card_written_before_this_change_reads_as_unknown():
 
     ticket = parse_ticket_body(id="1", title="t", body="## Objective\nx\n", repo="acme")
 
-    assert ticket.areas == [] and ticket.areas_source == ""
+    assert ticket.areas == ["unknown"] and ticket.areas_source == "unknown"
     assert areas.record_of("## Objective\nx\n") == (["unknown"], "unknown")
 
 

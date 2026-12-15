@@ -1044,16 +1044,13 @@ def _record_the_areas(tracker, ticket, area_map: dict[str, list[str]], *,
 def _the_area_map_of(project) -> dict[str, list[str]]:
     """The project's declared area map, read from a manifest in a LOCAL checkout; `{}` — each
     top-level directory its own area — when there is none to read here (the card's own
-    pre-flight reads it where it clones) or the map was refused (one sentence is logged)."""
+    pre-flight reads it where it clones) or the map was refused (the manifest load logs why)."""
     try:
         if not Path(str(getattr(project, "repo_path", "") or "")).is_dir():
             return {}
         from beeverforge.loader import load_manifest
 
         manifest = load_manifest(project)
-        if manifest.areas_problem:
-            activity.logger.warning("BEEVERFORGE_AREAS_REFUSED %s %s", project.name,
-                                    manifest.areas_problem)
         return dict(manifest.areas)
     except Exception as exc:
         activity.logger.info("no area map read for %s (%s)", getattr(project, "name", "?"),
