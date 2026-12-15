@@ -1009,6 +1009,58 @@ def _remote_launch(project, kind: str, build_box: Callable[[dict[str, str]], Box
 # Pre-flight sizing gate (ADR-0013 D2) — runs on the WORKER, before any Fargate.
 
 
+def _record_the_areas(tracker, ticket, area_map: dict[str, list[str]], *,
+                      sizer_paths: list[str] | None = None) -> None:
+    """Record on the card, in its fence, the areas it is expected to touch and their source
+    (#1162): its own `areas:` (a person's decision, which wins and is never rewritten), else the
+    sizer's paths, else the paths its objective and criteria name — else `unknown`.
+
+    IDEMPOTENT — a card whose record is already the answer is not written again — and NEVER
+    A REASON TO PARK: an unreadable fence or a failed write is logged and the card runs as before.
+    A record the sizer made is not lowered to the text's by a later scan."""
+    from beeverforge import areas as _areas
+
+    try:
+        body = str(getattr(ticket, "raw", "") or "")
+        have = _areas.record_of(body)
+        text = "\n".join([str(ticket.objective or ""),
+                          *(c.text for c in ticket.acceptance_criteria)])
+        named = [str(p) for p in (sizer_paths or []) if str(p).strip()]
+        if have[1] == "card":
+            return
+        if have[1] == "sizer" and not named:
+            return
+        found = _areas.resolve(card_areas=[], sizer_paths=named, text=text, area_map=area_map)
+        # A CARD WITH NO AREA FOUND IS `unknown` BY READING, with or without a record: nothing is
+        # written for it, and a card's body stays as its author wrote it
+        if found.source == _areas.UNKNOWN or (found.areas, found.source) == have:
+            return
+        tracker.update_body(str(ticket.id).lstrip("#"), _areas.with_record(body, found))
+    except Exception as exc:  # noqa: BLE001 — a card's areas never hold a card; said, not hidden
+        activity.logger.warning("BEEVERFORGE_AREAS_NOT_RECORDED %s — %s; the card runs as before",
+                                getattr(ticket, "id", "?"), str(exc)[:160])
+
+
+def _the_area_map_of(project) -> dict[str, list[str]]:
+    """The project's declared area map, read from a manifest in a LOCAL checkout; `{}` — each
+    top-level directory its own area — when there is none to read here (the card's own
+    pre-flight reads it where it clones) or the map was refused (one sentence is logged)."""
+    try:
+        if not Path(str(getattr(project, "repo_path", "") or "")).is_dir():
+            return {}
+        from beeverforge.loader import load_manifest
+
+        manifest = load_manifest(project)
+        if manifest.areas_problem:
+            activity.logger.warning("BEEVERFORGE_AREAS_REFUSED %s %s", project.name,
+                                    manifest.areas_problem)
+        return dict(manifest.areas)
+    except Exception as exc:  # noqa: BLE001 — no manifest here is no map, never a held scan
+        activity.logger.info("no area map read for %s (%s)", getattr(project, "name", "?"),
+                             str(exc)[:120])
+        return {}
+
+
 def _tracker_for(project):
     """A tracker bound to `project` — chosen by the REGISTRY, never named here.
 
@@ -1457,6 +1509,10 @@ def _do_preflight(inp: PreflightInput) -> PreflightVerdict:
             return degrade("unparseable verdict")
     except Exception as exc:  # noqa: BLE001
         return degrade(f"sizer: {str(exc)[:120]}")
+
+    # THE AREAS THE SIZER NAMED (#1162): recorded on the card ahead of the card's own text. Never
+    # raises, and a sizer that named no path leaves the card's areas as they were.
+    _record_the_areas(tracker, ticket, dict(manifest.areas), sizer_paths=verdict.touches)
 
     # THE TECH LEAD'S DECISION ABOUT WHAT THE CARD WAITS FOR (#1025), written once on the card with
     # one comment; a card that now waits for a card not delivered stays in its queue, unstarted
@@ -4994,6 +5050,13 @@ async def scan_todo(inp: ScanInput) -> list[str]:
         activity.logger.warning(
             "BEEVERFORGE_STALE_PICKUP_CARD #%s is closed but sits in %r — not re-running it; %s",
             ref, inp.pickup_status, healed)
+
+    # EACH OPEN CARD'S AREAS ARE RECORDED ON IT (#1162), from the card this scan already read: no
+    # card is read again, and none is held for want of an area.
+    area_map = _the_area_map_of(project)
+    for ref in open_refs:
+        if read.get(ref) is not None:
+            await asyncio.to_thread(_record_the_areas, tracker, read[ref], area_map)
 
     # C-18'S HALF OF THE GATE (2026-08-13). The project-level gate at the top answered for the
     # DEFAULT repository — it runs before the board is read, so no card and therefore no repo is

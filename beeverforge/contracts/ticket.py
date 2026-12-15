@@ -111,6 +111,13 @@ class Ticket(BaseModel):
     #: Read from the card's front matter (`belongs_to:`), never from its title.
     belongs_to: str | None = None
 
+    #: THE AREAS OF THE REPOSITORY THE CARD IS EXPECTED TO TOUCH, and where they came from
+    #: (#1162): a person's `areas:` (source `card`), else what the platform recorded in the fence
+    #: (`areas_found`, with its `areas_source`). `[]` and `""` for a card written before the field
+    #: existed, which `beeverforge.areas.record_of` reads as `unknown`.
+    areas: list[str] = Field(default_factory=list)
+    areas_source: str = ""
+
     #: Whether the tracker still considers this ticket OPEN — `"open"` / `"closed"`, or None when
     #: the provider was not asked.
     #:

@@ -55,6 +55,7 @@ from beeverforge import namespace
 from beeverforge.adapters.extract.text import front_matter
 from beeverforge.adapters.preview import compose as preview_compose
 from beeverforge.adapters.tracker.parse import _split_front_matter
+from beeverforge.areas import Found, with_record
 from beeverforge.certify.verify import ThresholdsError, load_thresholds
 from beeverforge.cli import _builds_from_this_checkout
 from beeverforge.knowledge import bundle, okf
@@ -355,6 +356,10 @@ READERS: dict[str, Reader] = {
         Reader(lambda tmp, t, mp: _down(tmp, t, mp), absent=[], loader="counting"),
     "beeverforge/adapters/tracker/parse.py::_split_front_matter":
         Reader(lambda tmp, t, mp: _split_front_matter(_fenced(t))[0], absent={}),
+    # a card whose fence cannot be read is refused by name (`ValueError`), never written into
+    "beeverforge/areas.py::with_record":
+        Reader(lambda tmp, t, mp: _raised(lambda: with_record(_fenced(t), Found(["api"], "text")),
+                                         ValueError)),
     "beeverforge/certify/verify.py::load_thresholds":
         Reader(lambda tmp, t, mp: _raised(lambda: load_thresholds(_put(tmp / "t.yaml", t)),
                                       ThresholdsError)),

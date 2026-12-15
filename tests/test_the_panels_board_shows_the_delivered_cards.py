@@ -137,7 +137,8 @@ def test_it_is_drawn_like_every_other_card(deployment, tracker):
     shapes = {frozenset(c) for c in _board()["cards"]}
 
     assert shapes == {frozenset({"ref", "column", "title", "labels", "updated_at",
-                                 "requester", "requester_forge", "requester_read"})}
+                                 "requester", "requester_forge", "requester_read",
+                                 "areas", "areas_source", "areas_said"})}
 
 
 def test_opened_it_offers_what_a_closed_card_offers(deployment, tracker):

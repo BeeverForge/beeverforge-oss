@@ -620,6 +620,10 @@ def _with_their_checks(items: list[str], fm: dict) -> list[AcceptanceCriterion]:
 
 def parse_ticket_body(*, id: str, title: str, body: str, repo: str) -> Ticket:
     fm, md = _split_front_matter(body)
+    from beeverforge.areas import record_in
+
+    areas, areas_source = record_in(fm)
+    known = areas_source != "unknown"
     s = _split_sections(md)
     carried = _normalise(FROM_THE_PARENT)
     return Ticket(
@@ -639,6 +643,8 @@ def parse_ticket_body(*, id: str, title: str, body: str, repo: str) -> Ticket:
         deliverable=str(fm.get("deliverable") or "").strip().lower() or None,
         manual_verify=fm.get("manual_verify") is True,
         manual_verify_accepted_by=str(fm.get("manual_verify_accepted_by") or "").strip() or None,
+        areas=areas if known else [],
+        areas_source=areas_source if known else "",
         repo=repo,
         base_branch=fm.get("base_branch"),
         belongs_to=str(fm.get("belongs_to") or "").strip() or None,

@@ -1,0 +1,218 @@
+"""The areas of a repository a card is expected to touch (#1162, part a).
+
+Two cards that edit the same files collide at merge. Before the queue can tell, each card carries
+the set of AREAS it will touch: names a project declares in its manifest (`areas:` — a name and a
+list of path globs each), or, with no map, each top-level directory and `root` for a file at the
+repository's root.
+
+A CARD'S AREAS COME FROM THREE SOURCES, IN ORDER, AND THE FIRST THAT HAS ANY WINS:
+  1. `areas:` in its front matter — a person's decision;
+  2. the paths the pre-flight sizer named for it, matched against the map;
+  3. the paths its objective and acceptance criteria name, matched against the map.
+A card none of them gives an area is `unknown` — and is never parked for it.
+
+Pure functions: nothing here reads a board, a repository or a manifest file. Holding a card for an
+overlap is not here (part b).
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping, Sequence
+from typing import NamedTuple
+
+from beeverforge.techlead.voice import say
+
+__all__ = ["ROOT", "UNKNOWN", "Found", "area_fields", "area_of", "paths_in", "read_map",
+           "record_in", "record_of", "resolve", "sentence", "with_record"]
+
+ROOT = "root"
+UNKNOWN = "unknown"
+
+#: The front-matter keys. `areas` is the person's; the other two are what the platform recorded.
+CARD_KEY = "areas"
+FOUND_KEY = "areas_found"
+SOURCE_KEY = "areas_source"
+#: where the areas came from: the card's own `areas:`, the sizer's paths, the card's text, nothing
+SOURCES = ("card", "sizer", "text", "unknown")
+
+
+class Found(NamedTuple):
+    areas: list[str]
+    source: str
+
+
+def _bad(name: object, why: str) -> str:
+    return f"the area map is refused: {why} (entry {str(name)!r}), so cards run without areas."
+
+
+def read_map(raw: object) -> tuple[dict[str, list[str]], str]:
+    """`(map, "")` for a well-formed area map, or `({}, one sentence)` naming the first bad entry.
+
+    Never raises: the caller keeps its cards running without areas and says the sentence."""
+    if raw is None:
+        return {}, ""
+    if not isinstance(raw, Mapping):
+        return {}, _bad("areas", "it must be a mapping of area name to a list of path globs")
+    out: dict[str, list[str]] = {}
+    for name, globs in raw.items():
+        if not isinstance(name, str) or not name.strip():
+            return {}, _bad(name, "an area needs a name")
+        if name.strip() == UNKNOWN:
+            return {}, _bad(name, f"`{UNKNOWN}` is the name of a card with no area")
+        if not isinstance(globs, list) or not globs:
+            return {}, _bad(name, "it must be a non-empty list of path globs")
+        for glob in globs:
+            if not isinstance(glob, str) or not glob.strip():
+                return {}, _bad(name, "every glob must be a non-empty string")
+            if glob.strip().startswith("/") or ".." in glob.strip().split("/"):
+                return {}, _bad(name, f"the glob {glob!r} must be relative to the repository")
+        out[name.strip()] = [g.strip() for g in globs]
+    return out, ""
+
+
+def _clean(path: str) -> str:
+    path = str(path).strip().replace("\\", "/")
+    while path.startswith("./"):
+        path = path[2:]
+    return path.strip("/")
+
+
+def area_of(path: str, area_map: Mapping[str, Sequence[str]] | None) -> str:
+    """The area of one repository path: the first declared area with a glob it matches, else its
+    top-level directory, else `root` for a file at the repository's root. Globs match as a
+    component's path does (`orchestrator.validation._touches`)."""
+    from beeverforge.orchestrator.validation import _touches
+
+    path = _clean(path)
+    for name, globs in (area_map or {}).items():
+        if any(_touches(path, g) for g in globs):
+            return name
+    head, sep, _ = path.partition("/")
+    return head if sep else ROOT
+
+
+#: A file with one of these endings is a path even without a directory in front of it.
+_FILE = r"[\w.-]+\.(?:py|md|ya?ml|json|toml|txt|cfg|ini|sh|ts|tsx|js|jsx|html|css|lock|sql|rs|go)"
+_TICKED = re.compile(r"`([\w.*/-]+)`")
+_BARE = re.compile(rf"(?<![\w/.:-])((?:[\w.-]+/)+(?:{_FILE}|\*\*?)|{_FILE}|(?:[\w.-]+/)+)(?![\w/])")
+_URL = re.compile(r"\w+://\S+")
+
+
+def paths_in(text: str) -> list[str]:
+    """The repository paths a text names, in order, once each: a `backticked` token holding a `/`
+    or ending in a known file type, and a bare path with a directory or a known file type. A URL
+    is not a path."""
+    text = _URL.sub(" ", text or "")
+    found: list[str] = []
+    for m in _TICKED.finditer(text):
+        token = m.group(1)
+        if "/" in token or re.fullmatch(_FILE, token):
+            found.append(token)
+    for m in _BARE.finditer(_TICKED.sub(" ", text)):
+        found.append(m.group(1))
+    return list(dict.fromkeys(p for p in map(_clean, found) if p and p != "."))
+
+
+def _areas_of(paths: Sequence[str], area_map: Mapping[str, Sequence[str]] | None) -> list[str]:
+    return list(dict.fromkeys(area_of(p, area_map) for p in paths if _clean(p)))
+
+
+def resolve(*, card_areas: Sequence[str], sizer_paths: Sequence[str], text: str,
+            area_map: Mapping[str, Sequence[str]] | None) -> Found:
+    """The areas of a card and where they came from, by the order in the module's docstring."""
+    named = list(dict.fromkeys(str(a).strip() for a in card_areas if str(a).strip()))
+    if named:
+        return Found(named, "card")
+    if (from_sizer := _areas_of(sizer_paths, area_map)):
+        return Found(from_sizer, "sizer")
+    if (from_text := _areas_of(paths_in(text), area_map)):
+        return Found(from_text, "text")
+    return Found([UNKNOWN], UNKNOWN)
+
+
+_SAID: dict[str, dict[str, str]] = {
+    "areas.found": {
+        "en": "This card is expected to touch: {areas} ({where}).",
+        "pt-BR": "Este cartão deve mexer em: {areas} ({where})."},
+    "areas.unknown": {
+        "en": "No area of the repository could be found for this card.",
+        "pt-BR": "Não foi possível encontrar uma área do repositório para este cartão."},
+    "areas.source.card": {"en": "named on the card", "pt-BR": "indicadas no cartão"},
+    "areas.source.sizer": {"en": "from the paths the sizer named",
+                           "pt-BR": "pelos caminhos que o dimensionador indicou"},
+    "areas.source.text": {"en": "from the paths in its text",
+                          "pt-BR": "pelos caminhos citados no texto"},
+}
+
+
+def sentence(found: Sequence[str], source: str, language: str | None) -> str:
+    """The card's areas in ONE sentence, in the project's language (`en` or `pt-BR`)."""
+    if list(found) in ([], [UNKNOWN]) or source not in SOURCES[:3]:
+        return say(_SAID, "areas.unknown", language)
+    return say(_SAID, "areas.found", language, areas=", ".join(found),
+               where=say(_SAID, f"areas.source.{source}", language))
+
+
+def _fence(body: str) -> tuple[dict, str]:
+    """`(front matter, the text after the fence)` of a card body; a fence that does not read is
+    body text, as every reader of a card takes it."""
+    from beeverforge.adapters.tracker.parse import _split_front_matter
+
+    fm, rest = _split_front_matter(body or "")
+    return fm, rest
+
+
+def record_of(body: str) -> tuple[list[str], str]:
+    """The areas and source a card carries — `(["unknown"], "unknown")` for a card with none, as
+    every card written before this change. A person's `areas:` is read first."""
+    return record_in(_fence(body)[0])
+
+
+def record_in(fm: Mapping) -> tuple[list[str], str]:
+    """`record_of`, from a front matter already read."""
+    named = fm.get(CARD_KEY)
+    if isinstance(named, list) and any(str(a).strip() for a in named):
+        return [str(a).strip() for a in named if str(a).strip()], "card"
+    recorded = fm.get(FOUND_KEY)
+    source = str(fm.get(SOURCE_KEY) or "")
+    if isinstance(recorded, list) and recorded and source in SOURCES:
+        return [str(a) for a in recorded], source
+    return [UNKNOWN], UNKNOWN
+
+
+def area_fields(body: str, language: str | None = None) -> dict:
+    """What a board card says of its areas: `areas`, `areas_source` and the one sentence
+    `areas_said`, read from its body — what the board view draws and the scan recorded."""
+    found, source = record_of(body)
+    return {"areas": found, "areas_source": source, "areas_said": sentence(found, source, language)}
+
+
+def with_record(body: str, found: Found) -> str:
+    """`body` with the platform's record of its areas in the fence — `areas_found` and
+    `areas_source`, never the person's `areas:` — every other key and the text as it was.
+
+    Raises `ValueError` when the fence cannot be read: a card whose front matter does not parse is
+    body text to every reader, so a key written into it would not be read either."""
+    from beeverforge.util import yaml_io
+
+    text = (body or "").replace("\r\n", "\n")
+    if text.startswith("---"):
+        parts = text.split("---", 2)
+        if len(parts) == 3:
+            try:
+                loaded = yaml_io.load(parts[1]) or {}
+            except Exception as exc:  # noqa: BLE001 — named in the refusal
+                raise ValueError(f"the front matter of the card does not parse ({exc})") from exc
+            if not isinstance(loaded, dict):
+                raise ValueError("the front matter of the card is not a mapping")
+            front, rest = loaded, parts[2]
+        else:
+            front, rest = {}, text
+    else:
+        front, rest = {}, text
+    front[FOUND_KEY] = list(found.areas)
+    front[SOURCE_KEY] = found.source
+    fence = "---\n" + yaml_io.dump(front, default_flow_style=False, sort_keys=False,
+                                   allow_unicode=True) + "---"
+    return fence + (rest if rest.startswith("\n") else "\n" + rest)
