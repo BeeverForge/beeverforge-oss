@@ -251,7 +251,9 @@ def _local(project, **kw):
 #: WHAT AN ACTION MAY WRITE TO THIS ROW'S OPTIONS (#1010), each with its shape: `text`, a `url`
 #: (plain https with a host: the credential is sent there), a `key` (upper-case, put unquoted
 #: into a query or a path), a `stage_map` (a JSON object of the core's stages to the site's own
-#: names, merged stage by stage) or a `credential` (the NAME of what holds one, never its value).
+#: names, merged stage by stage), a `string_map` (a JSON object of non-empty names to names, no
+#: name twice ignoring case, replacing the one held), an `identity` (only `workload`, the
+#: machine's own identity) or a `credential` (the NAME of what holds one, never its value).
 #: Declared on the builder, as a board row's words are (`board/factory.py`):
 #: `project_set_tracker_options` reads it off the row, so the action names no vendor's option and
 #: a stranger's tracker declares its own. A row that declares nothing takes nothing through that
@@ -265,6 +267,10 @@ _jira.settable_options = {  # type: ignore[attr-defined]
     "token_env": "credential",
 }
 
+#: The Azure row's (#1219). Every key here is read by its tracker, its board or the one credential
+#: resolution (`azure_devops.credential_source`), and a test holds each key to a reader. Not the
+#: reverse: those readers also read the coordinates and `work_item_type`, which registration
+#: writes.
 _azure_devops.settable_options = {  # type: ignore[attr-defined]
     "team": "text", "board": "text", "areas": "string_map",
     "columns": "stage_map", "state_map": "stage_map",

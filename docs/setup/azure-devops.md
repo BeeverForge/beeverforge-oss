@@ -271,7 +271,16 @@ Omit `areas` or `team` when the defaults in §7 and above suit the project. Each
 JSON object; the stage maps merge with the existing stages, while `areas` replaces the whole
 area-to-repository map. For a workload identity, the tracker can be set with `identity=workload`
 and optionally `identity_client_id=<client-id>` in the same command. **The forge's identity must
-still be set separately in the registry**, as §2 describes; this tracker action does not change it.
+still be set separately in the registry**, as *A hosted worker* in §1 describes; this tracker
+action does not change it.
+
+**The command adds and changes options; it never removes one.** So it cannot switch the tracker
+between a token and the workload identity. A project registered with `--token-env` still holds
+`token_env` when `identity=workload` is asked, a project that holds `identity` still holds it when
+`token_env` is asked, and an axis has one credential: the command refuses the pair and writes
+nothing. To switch, remove the old key in the registry (below), then set the new one with the
+command. A map written by hand is not checked the way the command checks it: one that is not a
+JSON object is logged as an error and read as no map.
 
 What registration wrote, in full — the forge options and other settings without a command still
 require an edit (the worker's registry lives at `/var/lib/beeverforge/registry.yaml`, on the

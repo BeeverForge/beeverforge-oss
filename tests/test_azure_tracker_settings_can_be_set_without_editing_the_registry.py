@@ -94,3 +94,83 @@ def test_invalid_identity_is_refused_without_writing(registered, asked):
     before = ProjectRegistry().get("api").model_dump()
     assert not _set(asked).ok
     assert ProjectRegistry().get("api").model_dump() == before
+
+
+def test_the_azure_board_reads_the_board_and_the_columns_written_by_the_action(registered):
+    from beeverforge.adapters.board import build_board
+
+    outcome = _set({"board": "Platform Board", "columns": {"todo": "Ready", "done": "Closed"}})
+    assert outcome.ok, outcome.message
+    board = build_board(ProjectRegistry().get("api"))
+    assert board._board == "Platform Board"
+    assert board._names["todo"] == "Ready"
+    assert board._names["done"] == "Closed"
+
+
+def test_an_area_map_replaces_the_one_the_project_holds(registered):
+    from beeverforge.adapters.board import build_board
+
+    assert _set({"areas": {"Portal": "web"}}).ok
+    assert _set({"areas": {"Backoffice": "api"}}).ok
+    project = ProjectRegistry().get("api")
+    assert json.loads(project.tracker.options["areas"]) == {"Backoffice": "api"}
+    assert build_board(project)._areas == {"backoffice": "api"}
+
+
+@pytest.mark.parametrize(("held", "asked"), [
+    ({"token_env": "ACME_ADO_PAT"}, {"identity": "workload"}),
+    ({"identity": "workload"}, {"token_env": "ACME_ADO_PAT"}),
+])
+def test_switching_between_a_token_and_the_workload_identity_is_refused(registered, held, asked):
+    """THE LIMIT `docs/setup/azure-devops.md` §5 STATES: options are merged and none is removed, so
+    the credential the project holds stays beside the one asked, and an axis has one credential."""
+    registry = ProjectRegistry()
+    registry.set_tracker_options("api", held)
+    before = registry.get("api").model_dump()
+    outcome = _set(asked)
+    assert not outcome.ok and "token_env" in outcome.message, outcome.message
+    assert ProjectRegistry().get("api").model_dump() == before
+
+
+def _keys_read(*functions) -> set[str]:
+    """Every key a function reads with `options.get(<key>)`: a literal, or a name the credential
+    registry defines (`IDENTITY_CLIENT_ID_OPTION`)."""
+    import ast
+    import inspect
+    import textwrap
+
+    from beeverforge.adapters.credential import registry as credentials
+
+    read: set[str] = set()
+    for function in functions:
+        tree = ast.parse(textwrap.dedent(inspect.getsource(function)))
+        for node in ast.walk(tree):
+            if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                    and node.func.attr == "get" and isinstance(node.func.value, ast.Name)
+                    and node.func.value.id == "options" and node.args):
+                continue
+            key = node.args[0]
+            if isinstance(key, ast.Constant):
+                read.add(key.value)
+            elif isinstance(key, ast.Name):
+                read.add(getattr(credentials, key.id))
+    return read
+
+
+def test_every_option_the_azure_row_accepts_is_one_its_readers_read():
+    """Both sides from the source, as the Jira row's guard does (engineering-lessons §5). A SUBSET,
+    NOT AN EQUALITY: the Azure tracker and board also read options registration writes
+    (`work_item_type`, `order_by`, `pickup_status`, `scope_epic`), which this action does not set.
+    The readers are the tracker's builder, the board's, the column map the board is handed and the
+    one credential resolution (`azure_devops.credential_source` and the declaration it checks)."""
+    from beeverforge.adapters import azure_devops
+    from beeverforge.adapters.board import factory as boards
+    from beeverforge.adapters.credential.registry import declared_identity
+    from beeverforge.adapters.tracker import registry as trackers
+
+    read = _keys_read(trackers._azure_devops, boards._azure_devops, boards.declared_columns,
+                      azure_devops.credential_source, declared_identity)
+    declared = set(trackers.settable_options("azure_devops"))
+
+    assert declared, "the Azure row declares the options the action sets"
+    assert declared <= read, f"declared and read by nothing: {sorted(declared - read)}"
