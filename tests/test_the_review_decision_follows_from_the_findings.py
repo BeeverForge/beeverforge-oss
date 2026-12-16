@@ -126,7 +126,7 @@ class _Agent:
         return AgentRunResult(ok=True, cost_usd=0.01, actions=["Edit: feature.py"])
 
 
-def _flow(repo, tmp_path, reviewer, agent, *, attempts=1):
+def _flow(repo, tmp_path, reviewer, agent, *, attempts=1, mode="blocking"):
     forge = spine.FakeForge()
     project = Project(name="testbed", repo_path=str(repo),
                       tracker=ProviderRef(kind="github", repo="testbed/app"))
@@ -134,7 +134,7 @@ def _flow(repo, tmp_path, reviewer, agent, *, attempts=1):
     def card(issue):
         ticket = Ticket(id=f"#{issue}", title="feature", objective="add x", repo="o/app",
                         acceptance_criteria=[AcceptanceCriterion(text="feature.py exists")])
-        manifest = Manifest(validate={"test": "true"}, review_mode="blocking",
+        manifest = Manifest(validate={"test": "true"}, review_mode=mode,
                             review_repair_max_attempts=attempts)
         runner = spine._runner(repo, spine.FakeTracker(ticket), manifest, tmp_path,
                                reviewer=reviewer, agent=agent, forge=forge)
@@ -174,7 +174,8 @@ def test_when_the_repair_is_exhausted_the_pr_opens_with_the_computed_decision(re
     assert len(agent.briefs) == 1 and reviewer.calls == 2
     assert result.review.decision == "rejected" and result.state is JobState.PR_OPEN
     # held as NOT VERIFIED (nothing executed the criterion), with the computed decision and finding
-    assert "NOT VERIFIED (the reviewer said rejected" in forge.opened["body"]
+    assert ("NOT VERIFIED (computed rejected; the reviewer said approved_with_findings"
+            in forge.opened["body"])
     assert "a high finding" in forge.opened["body"]
     assert forge.reviews[-1]["event"] != "approve"
 
@@ -187,3 +188,47 @@ def test_an_out_of_scope_finding_is_not_in_the_repair_brief(repo, tmp_path):
     _flow(repo, tmp_path, reviewer, agent)
 
     assert "elsewhere" not in agent.briefs[0] and "a high finding" in agent.briefs[0]
+
+
+def test_a_computed_decision_that_differs_from_the_models_word_shows_both_in_the_body():
+    from beeverforge.contracts import ValidationResult
+    from beeverforge.orchestrator.machine import _review_lines
+    ran = [ValidationResult(name="test", command="true", exit_code=0, passed=True)]
+    cited = [AcceptanceCheck(criterion="c", status="passed", evidence="gate:test — ran")]
+    out = settle(_review(findings=[_f("high")], acceptance=cited), ran)
+    assert "rejected (score 70, the reviewer said approved_with_findings)" in _review_lines(out)[0]
+    same = settle(_review(findings=[_f("low")], acceptance=cited), ran)
+    assert "the reviewer said" not in _review_lines(same)[0]
+
+
+def test_a_criterion_failed_alone_runs_the_repair_and_the_brief_names_it(repo, tmp_path):
+    failed = _review("approved", acceptance=[AcceptanceCheck(
+        criterion="feature.py is wired into the CLI", status="failed", evidence="no caller")])
+    reviewer, agent = _Reviewer(failed, _review("approved")), _Agent()
+
+    flow, _ = _flow(repo, tmp_path, reviewer, agent)
+
+    result = next(iter(flow.coded.values()))
+    assert len(agent.briefs) == 1 and reviewer.calls == 2
+    assert "feature.py is wired into the CLI" in agent.briefs[0]
+    assert result.state is JobState.PR_OPEN
+
+
+def test_a_model_rejection_whose_findings_are_all_out_of_scope_is_still_repaired(repo, tmp_path):
+    rejected = _review("rejected", findings=[_f("high", in_scope=False)])
+    reviewer, agent = _Reviewer(rejected, _review("approved")), _Agent()
+
+    _flow(repo, tmp_path, reviewer, agent)
+
+    assert len(agent.briefs) == 1 and reviewer.calls == 2
+
+
+def test_advisory_mode_runs_no_repair_when_the_decision_computes_to_rejected(repo, tmp_path):
+    reviewer, agent = _Reviewer(_review(findings=[_f("high")])), _Agent()
+
+    flow, forge = _flow(repo, tmp_path, reviewer, agent, mode="advisory")
+
+    result = next(iter(flow.coded.values()))
+    assert result.review.decision == "rejected"
+    assert agent.briefs == [] and reviewer.calls == 1
+    assert forge.reviews[-1]["event"] == "comment"
