@@ -7,6 +7,135 @@ Every pull request carries the line its release's notes will read for it, as a f
 into the version's section here, and its GitHub release page carries the same notes
 ([docs/RELEASING.md](docs/RELEASING.md), "The release notes").
 
+## 0.3.12 (2026-12-16)
+
+### New behaviour
+
+- A draft that waits on an answer asks one question, in the person's language (#1012).
+- **An answer in progress can be stopped**: nothing is staged or recorded, and the conversation says it was stopped (#1016).
+  - A stop that is heard after something was already recorded says that it stays, instead of saying nothing was recorded.
+  - Stop ends whatever the assistant is doing in that answer, writing a card or checking one included.
+  - Only a person's Stop is said in the conversation; an answer the service gives up is not called stopped.
+- **The time spent in the conversation is measured**: how long each answer took and how long the person took to reply, per person by day and week, with a stated rule for pauses and a CSV export (#1017).
+  - A name that starts with a tab or a carriage return is quoted in the export like one that starts with "=", and the rule says that a wait in a room is counted to whoever writes next.
+- A share that fails is taken back whole, the plan included (#1023).
+- **The answer of the product owner role streams while it is written**, with one plain line saying what it is doing (#1030).
+  - A second tab or a reconnect that joins while the role is answering is handed the status and the text so far.
+  - The stage lines have their own European Portuguese forms.
+- A requirement with open questions is not accepted until they are settled (an admin may force it, and that is recorded), and an answered question leaves the open ones (#1033).
+  - The gate's sentences have Portugal's Portuguese ("aceite", "registar") and name the place as the page does, *Needs action*; an answer whose conversation cannot be updated is said in the log and does not report the decision as failed.
+  - An answer on a requirement that is already accepted says it stays accepted, not that it can be accepted.
+  - The answer that settles the last open question of an accepted requirement closes with "it stays accepted", and a requirement whose status cannot be read or found is said in the log.
+- The prompt is lean and stable: the procedures of the role's acts and the project's large references are files it opens when needed, so a turn is one model call over a prefix the cache serves (#1035).
+  - The lean prompt is used only for a role whose lookup files were written and whose dialogue identity exists, and it lists only the lookup files that are there.
+- **A failure already present on main no longer parks a card.** When a gate fails, the failed test IDs alone are rerun on the base commit in the box; a test that is red there too spends no repair, and the pull request opens with the base-red list in its body (a red gate still never merges itself). A test that passes on the base, a flaky one included, counts against the card, and so does one the card's criteria name (or the file it lives in). If the base cannot be checked out or the rerun errors or times out, the card is treated as failed, as before (#1123).
+
+  **`box prove` now remembers which tests are red on main.** The proof record stores the failing test IDs per blocking gate (keyed by the gate's name, command and directory, so two gates that share a relative test id never share a set), with the full commit they were measured at and the image they were measured in (`red_gates`, `red_commit`, `red_image`). When a card's base is that very commit (a short id of it counts, and a base the box named only by branch is resolved to its full commit in the host's clone of the checkout, on the container box as well as the worktree box) and the box runs that image, a failing gate that has its own entry is compared against it and does not rerun on the base; for any other base or image, a gate with no entry, or a proof written before these fields existed (read as absent, not empty), it reruns as before. A proof run that fails, times out or cannot name every failing test of a blocking gate stores no set and leaves an earlier one as it was, unless the image changed; an advisory gate that fails without naming tests does not stop the others being stored; a damaged stored set is ignored. The file only gains three keys, so the previous version of `box prove` still reads these proofs.
+
+  **One hold on the project names the red base, instead of a park on every card.** When cards fail on tests that are red on main too, the project gets a single hold, "main is red in the box: <test ids>", written once (the channel is told once, the card's journal notes it) and shared by every card that meets those tests; a second card adds no second hold. No card is parked for it, and cards go on with their own results. The hold keeps, for each test, the gate it failed in and the commit it was seen red on, and no clock decides anything. A later `box prove` of the base takes off a test only when it measured that same gate on a different commit and found the test green; a prove of the very commit the cards met, or of a gate it did not measure (a renamed one included), clears nothing, and the hold goes when none is left. A hold for a base that has since moved is re-checked at that prove, never cleared by age, a card that joins it while the prove runs cannot keep it up, and a prove that fails, times out or cannot name every failing test leaves it as it was (an earlier proof's red set kept on file is never read as that prove's measurement). The file is written only when the hold's content changes. Cards parked for these failures before this change are listed once in the hold text so they can be resumed, and are not parked again (a card is listed even when the gate's output cut its test's name short). A project with no hold record starts with none. The record is one new file beside the proof (`<project>.base-red-hold`) that the previous version never opens, so an older orchestrator ignores it, and upgrading the orchestrator and the worker together is not required. If the hold cannot be written, the failure is logged and the card opens its pull request all the same.
+- **A project that declares a size rule has it followed by the sizer and the planner.** Name the rule in `.beeverforge/project.yaml` with `docs.size_rule` (a document in the repository) and, for a number the planner's plan is held to, `docs.size_rule_max_lines`. It is then the first sizing text the sizer and the planner read, the sizer's cohesion-only, "prefer fit" and "file count is not a criterion" wording is dropped for that project, and a plan whose `## Estimate` states `- lines: N` over the number is held for splitting like a `SPLIT NEEDED` verdict. Only the sizer and the planner are handed the rule, not the executor, a repair or the reviewer. **A rule kept only in `docs.guidelines` is not binding** — it must be named in `docs.size_rule`. A rule that cannot be read leaves the card unsized with a note on it, `beeverforge explain` prints the rule it read, `beeverforge doctor` checks the path, and a project that declares none is sized byte for byte as before (#1131).
+
+  `docs.size_rule_max_lines` without `docs.size_rule` is refused when the manifest loads (and `beeverforge doctor` reports it), because the number is read only with a rule. A project that declares a rule but has no checkout to read it from is still sized from the card's text, with the document's name and number the manifest carries. The planner's `## Estimate` template now asks for `- lines: <N>`, and under a rule with a number a plan that states none is held with a sentence saying lines are missing.
+
+  **A child of an auto-split is sized again against the project's size rule, once.** For a project that declares `docs.size_rule`, a child created by this release is sized like any card; one over the rule is split once more into at most three cards, and those grandchildren are never sized again (each card's last line says `Split generation: N`, and only that line is read, with or without the emphasis a tracker's editor puts on it). A re-size that proposes more cards than that is held for a person with its reason, not looped, and one the sizer cannot judge goes to code as it is, with a note on the card. A child created before this release, and every child of a project that declares no rule, still goes straight to code, so a resume re-splits nothing. A split stopped halfway is repeated safely: children are found by their fixed titles and created once. A card that was split once more counts as delivered only when its own children are, and its parent only when every child is. A card that waits on a child split once more (a later part of the same split, or a `depends_on`) waits for that child's own parts: it starts once they are all delivered, not when the second split closes the child. Nothing else changes at pickup: a wait on a card split once (every split of a project with no rule) or on a card a person closed as not planned ends as before, and the waiting card is told the card was closed and not delivered.
+
+  **The factory reviewer is now handed the project's guidelines (part 1 of 2: the field and the read).** `ReviewInput` has a `guidelines` field, filled from `docs.guidelines` and each component's `guidelines`, read from the base clone the job started from and never from the job's worktree, so a change cannot rewrite the rule it is checked against. They are fitted under the operator's prompt budget (`BEEVERFORGE_PROMPT_BUDGET`) like the decision records: a guideline that does not fit is left out and named, one that is missing or unreadable is named as not shown, and a base clone that cannot be read gives the review the input it had with a note. The prompts do not print them yet, so a project's review prompt is unchanged; the review verdict, the evidence check and the pull request's review comment are untouched.
+
+  **Every child of an auto-split carries its own criteria, or the split is refused (part 3 of 3 of #1131).** For a project that declares `docs.size_rule`, the sizer is asked for four fields on each child — `upgrade` (upgrade over existing data), `failure_paths`, `real_conditions` (the named test CI runs and the platform actions it relies on) and `release_note` — each written out or as `n/a because <reason>` (a bare `n/a`, or the placeholder copied back, counts as missing), and for `leftovers`: what the parent asks for that a child cannot take, which `_do_split` writes into the NEXT child's criteria. The four are written on the child's card as acceptance criteria, whole, whatever shape the sizer answered in. A proposal in which any child lacks one is refused before anything is created: the card is held (`NEEDS_REFINEMENT`) with a sentence naming the child and what it lacks, the activity is not retried, and a repeat creates no issue. What the last child leaves over, with no next child to carry it, stays in that child's own criteria. A split already taken keeps its children whatever a repeat proposes, a verdict or split input written before this release still parses and is split as before, and a project that declares no size rule is handed the same sizer prompt and has its children written exactly as before (the rule's other parts keep a project with none on today's behaviour, so this one does too).
+- The factory reviewer is now handed the project's guidelines (`docs.guidelines` and each component's), read from the base clone, in its own fenced section marked as data and under the same prompt budget as the decision records, and is told to flag a violation of a guideline as a finding. A project with no guidelines gets the prompt it always got; a guideline that cannot be read is named as not shown (#1150).
+- A card now says whether what it waits for was decided — not decided, decided nothing, or decided these — with who decided, when and from which sentence, and every tracker reads it back; the Tech Lead's breakdown files every card decided (#1185).
+- A card waits only for what was decided: the pickup, the board, the ask to reorder and the start check no longer treat a card its text mentions as a wait, and a split's children are written as the Tech Lead's decision (#1187).
+- An undecided card that names open cards is decided once, at its start, by the Tech Lead in the sizing call it already makes; when that judgement cannot run the card stays queued, is told once, and a person is asked after three tries. The log names each card the board does not hold or could not read (#1188).
+- A person decides, with a reason, what any card not started waits for, and the decision sticks; the board, a refused reorder and the Tech Lead's list of waits say each wait's cause and how to change it (#1189).
+- The product owner writes what a card waits for when a person says it in the conversation, after their yes and with their reason, and says what a card waits for and why. A person's decision is written in their name even when it equals the Tech Lead's, and a reason too long is refused, by the act and by `product_correct_split` (#1193).
+
+### Fixes
+
+- Starting a card by name now checks its project slice and repository first, including the Azure DevOps team's area paths. A card outside the slice, or a board that cannot be read, is refused without starting a job (#157).
+- An already-split card is closed as not delivered when its existing children are reused, so an open parent is not picked up again on every poll. An already-closed parent is left alone (#502).
+- A CI decision keeps the excerpt of a log, not the log: the job's history holds the evidence of every failing check cut to what the park note reads (#1022).
+- A word two languages spell alike decides nothing, so Portuguese is not read as English, and the European rewrite converts gerunds only (#1028).
+  - A short message with one word of another language keeps the conversation's language.
+  - A letter two languages write (`ê`, `ç` and `à` are Portuguese as much as French) decides nothing, so common Portuguese ("O que você acha?") is not read as French, and "está estupendo" is no gerund.
+  - The Tech Lead's sentences are in Portugal's Portuguese for a person who writes it, as the product owner role's are.
+- The derivation of a repository's system layer reads its migrations the same whichever test ran before it: the text codec it decodes with is loaded with its module, never inside a read (#1181).
+- A merged fix carrying the `HOTFIX_LABEL` label starts its hotfix again, and a draft made ready is reviewed again. GitHub blocks `pull_request_target` in a public repository, so every run that trigger started ended in `startup_failure`. The nightly release now reads a merge from its push to `main`, `ci` runs when a draft is made ready, and a test keeps every workflow off the blocked trigger (#1207).
+- The nightly release no longer stops on a commit whose subject ends in an issue's number, as it did on 2026-12-14 for the commits of a pull request merged by rebase. The release notes name the pull request GitHub links each commit to, once however many commits it put on `main`, and the issues it closes; a commit no pull request merged is listed by its title, and the release goes on (#1211).
+- A review Claude Code could not finish says why in its run's log: what Claude Code answered or wrote on stderr (a sign-in it refused, a spent subscription, a model that is not Opus), on one line of at most 300 characters, with the credential withheld. From 2026-12-14 every such review said only "Claude Code could not finish the review", and the night's release stopped on it with nothing to go on (#1224).
+- The nightly release no longer stops on the review of its own pull requests. The version pull request and the development version's are checked against what the release writes, from their commits and without the model, and anything more they hold is refused naming each file. On 2026-12-13 and 2026-12-15 the model's review of those pull requests was inconclusive or could not be reached, and the night released nothing (#1225).
+
+### Upgrade notes
+
+- **OpenFactory 0.7's names are still read**, each until the BeeverForge release named, which reads only the new name:
+  - the `openfactory` command, an alias of `beeverforge`: until 1.1
+  - the `openfactory` import name, an alias of the `beeverforge` package: until 1.1
+  - `OPENFACTORY_*` environment variables, read as their `BEEVERFORGE_*` names: until 1.1
+  - add-ons registered under the `openfactory.adapters` entry-point group, now `beeverforge.adapters`: until 1.1
+  - OpenFactory 0.7's evidence packs and thresholds files, `openfactory.certify/1` and `openfactory.certify.thresholds/1`, read by `beeverforge certify verify`: until 1.1
+  - work an OpenFactory 0.7 deployment left in Temporal, on its `openfactory-jobs` task queue and under its `openfactory-` workflow ids: until 1.0
+
+### Issues closed since v0.3.11
+
+- #1100 The product owner's answer streams while it is written, and the person can stop it (pull request #1066)
+- #1101 A requirement with open questions is not accepted, and a draft that waits asks one question (pull request #1067)
+- #1102 The product owner's prompt is a short identity plus acts opened when needed, and its start never changes between turns (pull request #1068)
+- #1017 Nobody can say how much time a product owner spends with the product assistant. (pull request #1069)
+- #1168 Story rule: real conditions are proven by a test CI runs, never a live-lane run (pull request #1169)
+- #1103 Language detection stops misreading Portuguese, a CI decision keeps excerpts, and a failed share is taken back (pull request #1070)
+- #1104 An answer on an accepted requirement says it stays accepted, and the Tech Lead speaks European Portuguese (pull request #1070)
+- #1181 The system-layer derivation test passes or fails by the order the suite runs in (pull request #1182)
+- #1146 The sizer and the planner's split must follow the project's size rule (a) [auto-split of #1131] (pull request #1164)
+- #1143 A test that already fails on main must not park a card (a) [auto-split of #1123] (pull request #1154)
+- #1185 A card says whether what it waits for was decided, by whom, when and why, and every tracker reads it back (pull request #1186)
+- #1187 A card waits only for what was decided: no door reads a card its text mentions as a wait (pull request #1190)
+- #1188 An undecided card that names open cards is decided once at its start by the Tech Lead; when it cannot be judged, the card waits and a person is asked (pull request #1191)
+- #1189 A person decides what any card not started waits for, it sticks, and every wait says who decided it and why (pull request #1192)
+- #1193 The product owner role has the act that decides what a card waits for, confirmed by the person's yes (pull request #1194)
+- #1199 The core's own changes merge themselves once every required check passes (pull request #1201)
+- #1149 The factory reviewer is handed the project's guidelines (a) [auto-split of #1132] (pull request #1183)
+- #1207 A merge into main never starts the hotfix: GitHub blocks pull_request_target in public repositories, so every such run is a startup_failure (pull request #1210)
+- #1147 The sizer and the planner's split must follow the project's size rule (b) [auto-split of #1131] (pull request #1184)
+- #1144 A test that already fails on main must not park a card (b) [auto-split of #1123] (pull request #1209)
+- #1211 The nightly release stops when a commit's trailing (#N) is an issue, not a pull request (pull requests #1213, #1214)
+- #1148 The sizer and the planner's split must follow the project's size rule (c) [auto-split of #1131] (pull request #1212)
+- #502 A parent that already has its children is never closed, so the poller takes it again on every tick (pull request #1216)
+- #1145 A test that already fails on main must not park a card (c) [auto-split of #1123] (pull request #1215)
+- #1150 The factory reviewer is handed the project's guidelines (b) [auto-split of #1132] (pull request #1220)
+- #157 A manual start never asks whether the card is this project's, on any board (pull request #1217)
+- #1224 A review Claude Code could not finish says why (pull request #1226)
+- #1225 The nightly release's own pull requests are checked by their contents, not by the model (pull request #1227)
+
+### Merged since v0.3.11
+
+- #1066 The product owner's answer streams while it is written, and Stop ends it with nothing recorded, issue #1100
+- #1067 A requirement with open questions is not accepted, and a draft that waits asks one question, issue #1101
+- #1068 The product owner's answer is an identity plus acts at hand, over a byte-stable prefix, issue #1102
+- #1069 The time spent in the product owner conversation is measured, and read per person, day and week, issue #1017
+- #1169 Story rule: real conditions are proven by a test CI runs, never a live-lane run, issue #1168
+- #1070 Review fixes: language detection, a CI decision keeps excerpts, and a failed share is taken back, issues #1103, #1104
+- #1182 The system-layer derivation loads its text codec with its module, never inside a read, issue #1181
+- #1164 #1146: The sizer and the planner's split must follow the project's size rule (a) [auto-split of #1131], issue #1146
+- #1154 #1143: A test that already fails on main must not park a card (a) [auto-split of #1123], issue #1143
+- #1186 What a card waits for is a decision, written and read in three states on every tracker, issue #1185
+- #1190 No door reads a card's text as a wait: the pickup, the board, the reorder and the start check, issue #1187
+- #1191 An undecided card that names open cards is decided once at its start by the Tech Lead; when it cannot be judged, the card waits and a person is asked, issue #1188
+- #1192 A person decides what any card not started waits for, it sticks, and every wait says its cause, issue #1189
+- #1194 The product owner role has the act that decides what a card waits for, confirmed by the person's yes, issue #1193
+- #1201 The core's own changes merge themselves once every required check passes, issue #1199
+- #1183 #1149: The factory reviewer is handed the project's guidelines (a) [auto-split of #1132], issue #1149
+- #1210 A merge into main starts its hotfix again: no workflow triggers on the pull_request_target GitHub blocks here (#1207), issue #1207
+- #1184 #1147: The sizer and the planner's split must follow the project's size rule (b) [auto-split of #1131], issue #1147
+- #1209 #1144: A test that already fails on main must not park a card (b) [auto-split of #1123], issue #1144
+- #1213 The nightly release lists a commit that ends in an issue's number, and goes on, issue #1211
+- #1214 The release notes name the pull request GitHub links each commit to, not the number its subject ends with (#1211), issue #1211
+- #1212 #1148: The sizer and the planner's split must follow the project's size rule (c) [auto-split of #1131], issue #1148
+- #1216 Close a split parent when its children already exist, issue #502
+- #1215 #1145: A test that already fails on main must not park a card (c) [auto-split of #1123], issue #1145
+- #1220 #1150: The factory reviewer is handed the project's guidelines (b) [auto-split of #1132], issue #1150
+- #1217 Keep manual starts inside the project scope, issue #157
+- #1226 A review Claude Code could not finish says why, issue #1224
+- #1227 The nightly release's own pull requests are checked by their contents, not by the model, issue #1225
+
 ## 0.3.11 (2026-12-13)
 
 ### New behaviour
