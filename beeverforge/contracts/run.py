@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from beeverforge.contracts.decision import DecisionRequest
 from beeverforge.contracts.manifest import PostMergeDeploy
+from beeverforge.contracts.refinement import RefinementFinding
 from beeverforge.contracts.review import ReviewResult
 from beeverforge.contracts.state import JobState
 
@@ -445,6 +446,16 @@ class RunResult(BaseModel):
     # in each as `[credential withheld]` before the hold; the keys and `default` stay as written,
     # so an answer still matches.
     decision: DecisionRequest | None = None
+    #: THE CARD'S REFINEMENT FINDING: set when the run ended
+    #: because the builder said, in its missing-material block, what it lacked — what it needed,
+    #: where it looked and what would unblock it, in its own words, and `text`, the sentence
+    #: `note` and the card's comment carry. Whatever reads the end reads it HERE, never out of
+    #: `note`'s prose (the `attempts_spent` lesson, #124). None on every other
+    #: end — a run that changed nothing and gave no block included: its note says the builder gave
+    #: no reason. WITHHELD, NOT RAW: a credential in the builder's words is shown as
+    #: `[credential withheld]` before the hold, as `decision` is (#197). None on a result written
+    #: before it, which reads as "no finding".
+    refinement_finding: RefinementFinding | None = None
     #: THE OUTCOMES THE BOX REACHED ON THE CARD, IN ORDER, AND DID NOT WRITE (ADR-0055 D7, #414):
     #: a pull request opened, a merge, a delivery, a refusal, a park. The worker that receives this
     #: result applies each through the card's door, so the board, the record, the promise and the

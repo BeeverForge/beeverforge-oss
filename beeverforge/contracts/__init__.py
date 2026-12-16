@@ -23,6 +23,7 @@ from beeverforge.contracts.manifest import (
     Environment,
     Manifest,
 )
+from beeverforge.contracts.refinement import RefinementFinding, parse_missing_material
 from beeverforge.contracts.review import AcceptanceCheck, Finding, ReviewResult
 from beeverforge.contracts.run import (
     AgentRunMetric,
@@ -54,8 +55,10 @@ __all__ = [
     "parse_advice",
     "parse_decision",
     "parse_handoff",
+    "parse_missing_material",
     "JobState",
     "Manifest",
+    "RefinementFinding",
     "ReviewResult",
     "RiskLevel",
     "RunResult",

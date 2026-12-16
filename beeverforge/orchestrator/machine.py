@@ -60,6 +60,7 @@ from beeverforge.contracts.item_space import (
     forge_owns_the_card,
     links_work_items,
 )
+from beeverforge.contracts.refinement import RefinementFinding, parse_missing_material
 from beeverforge.contracts.refs import canonical_ref
 from beeverforge.contracts.review import not_a_verdict, unread_words
 from beeverforge.contracts.run import (
@@ -1585,24 +1586,62 @@ def workflow_paths_named(ticket: Ticket) -> list[str]:
     return sorted(found)
 
 
-def _changed_nothing(ticket: Ticket, branch: str) -> str:
-    """The park note of a pass that changed nothing: ONE plain sentence that names the deliverable
-    nobody delivered (S1). It used to say the card might be "a configuration or verification task,
-    which this factory does not perform" — a guess about the card, over a platform's three lines of
-    hedging. The card says what it delivers (`readiness.deliverable_of`), and the sentence says
-    which of the two it is: a document or a decision, which belongs with the requirements, or a
-    change to the code that the agent did not make or that is already true."""
+#: How much of the agent's last words the end of a pass that gave no reason quotes.
+FINDING_LIMIT = 600
+
+
+def _changed_nothing(ticket: Ticket, branch: str, finding: RefinementFinding | None = None,
+                     account: str = "") -> str:
+    """The finding of a pass that changed nothing, in one of two voices that never both speak.
+
+    THE BUILDER'S FINDING, WHEN IT GAVE ONE: its missing-material
+    block says what it needed, where it looked and what would unblock it, and the sentence carries
+    those words and nothing else of its account — the block is the account.
+
+    WITHOUT A BLOCK THE BUILDER GAVE NO REASON, and the sentence says so: the platform cannot tell
+    "nothing was needed" from "the agent found nothing to do", and says which of the two it does
+    not know. What the agent did leave — its last words, credentials withheld, cut at a word — is
+    quoted as that, never as a finding; and the deliverable is named when the card's is not the
+    builder's (`readiness.deliverable_of`).
+
+    NEVER THE GENERIC REMEDY. It used to end "name the file or behaviour that should change, or
+    close the card…", which told the person nothing the run had learned."""
     from beeverforge.product.readiness import deliverable_of
 
     title = " ".join((ticket.title or ticket.id).split())[:90]
+    if finding is not None:
+        return (f"the agent finished its pass and changed nothing on `{branch}`, so “{title}” has "
+                f"no change delivered: {finding.text}")
     kind = deliverable_of(ticket)
+    said = " ".join(_without_credentials(account or "").split())
+    if len(said) > FINDING_LIMIT:
+        said = said[:FINDING_LIMIT].rsplit(" ", 1)[0].rstrip(" ,;:") + "…"
+    left = (f" Its last words: “{said}”" if said else
+            " It left no account of what it looked at or what it would need.")
     if kind != "code":
-        return (f"the agent changed nothing on `{branch}` because “{title}” delivers a {kind}, "
-                f"which belongs with the requirements and not in this repository — write it "
-                f"there, and close or re-scope this card to the change the code needs.")
-    return (f"the agent finished its pass and changed nothing on `{branch}`, so “{title}” has no "
-            f"change delivered and no pull request: name the file or behaviour that should change, "
-            f"or close the card if what it asks for is already true.")
+        return (f"the agent changed nothing on `{branch}` and the builder gave no reason; "
+                f"“{title}” delivers a {kind}, which belongs with the requirements and not in "
+                f"this repository.{left}")
+    return (f"the agent finished its pass and changed nothing on `{branch}`, and the builder gave "
+            f"no reason, so “{title}” has no change delivered and no pull request.{left}")
+
+
+def _finding_of(res: AgentRunResult) -> RefinementFinding | None:
+    """The builder's missing-material block in its FINAL message, or None — every credential in its
+    words shown as withheld (#197), because the finding reaches the card and the hold note.
+
+    The final message whole (`final_text`). The raw output only for a harness whose stream is plain
+    text, which has no final message to read apart: in a stream of events, a block a tool printed
+    while the agent read a file is the file's, and never the builder's own."""
+    said = final_text(res)
+    texts = [said]
+    if said == (res.summary or ""):
+        texts.append(res.raw_output or "")
+    for text in texts:
+        found = parse_missing_material(text, withhold=_without_credentials)
+        if found is not None:
+            return found
+    return None
 
 
 def spec_verdict(ticket: Ticket) -> str:
@@ -2662,6 +2701,17 @@ class JobRunner:
                         JobState.BLOCKED, branch=branch, decision=dr, resume_handle=handle,
                         spent_turns=self._turns,
                     )
+                # …AND NEITHER IS A STOP THAT SAYS WHAT WAS MISSING.
+                # The builder's second way out: the material the card relies on is not where it
+                # could open it. No recovery pass can find it either, so the run ends needing
+                # refinement with the builder's finding, word for word.
+                # …BUT ONLY WHEN IT CHANGED NOTHING: a stopped pass that wrote half of its
+                # deliverable and said what it lacked is judged by what it wrote, as a finished
+                # one is — its work goes down the recovery ladder and is kept, never discarded
+                # with a "material missing" on the card.
+                lacking = _finding_of(agent_result)
+                if lacking is not None and self._left_as_found(ws, base):
+                    return self._lacking(ticket, owner, branch, lacking)
 
             # RECOVERY LADDER (ADR-0013 D5): the executor stopped WITHOUT finishing (turn cap,
             # error) — recover autonomously before any human: rung 1 continues the same session
@@ -2726,6 +2776,14 @@ class JobRunner:
                     spent_turns=self._turns,
                 )
             self._commit(ws, ticket)
+            # A FINISHED PASS THAT SAYS WHAT WAS MISSING AND CHANGED NOTHING ENDS HERE,
+            # before the gates and their repair passes are
+            # spent on a tree the builder left as it found it. A pass that wrote something is
+            # judged by its diff, as a finished pass with a stray decision block is: a document
+            # written with its open points is a delivery.
+            lacking = _finding_of(agent_result)
+            if lacking is not None and self._unchanged(ws, base):
+                return self._lacking(ticket, owner, branch, lacking)
             touched, validations = self._validate(ws, ticket)
             self._account_for_gates_that_could_not_run(validations)
 
@@ -2849,8 +2907,11 @@ class JobRunner:
             # from "the agent found nothing to do", and asserting either would be inventing the
             # half a human is being asked for.
             if not diff.strip():
-                return self._hold(ticket, owner, _changed_nothing(ticket, branch),
-                                  JobState.NEEDS_REFINEMENT, branch=branch)
+                # ITS LAST WORDS ARE THE LAST PASS'S: `account` is the first one's, and a recovery
+                # pass may have finished since
+                said = _changed_nothing(ticket, branch, lacking, final_text(agent_result))
+                return self._hold(ticket, owner, said, JobState.NEEDS_REFINEMENT, branch=branch,
+                                  refinement_finding=lacking, hold_cause=REQUIREMENT)
             result.added_suppressions = _added_suppressions(diff)
             result.suppression_details = _suppression_details(diff)
 
@@ -4104,6 +4165,34 @@ class JobRunner:
                                reason=reason), "action_required")
         return self._charged(  # the spend before the park
             RunResult(ticket_id=ticket.id, state=state, note=reason, **extra))  # type: ignore[arg-type]
+
+    def _lacking(self, ticket: Ticket, owner: str | None, branch: str,
+                 finding: RefinementFinding) -> RunResult:
+        """The end of a run whose builder said what material it lacked:
+        NEEDS_REFINEMENT, the builder's finding on the result, in the hold's note and on
+        the card, and the cause declared — the note quotes the builder, and its words must not be
+        read back as throttling or a permission problem (`RunResult.hold_cause`)."""
+        self._emit(ticket, "note", f"the builder says material is missing: {finding.text}",
+                   role="executor", needed=finding.needed, looked=finding.looked,
+                   unblocks=finding.unblocks)
+        return self._hold(ticket, owner, _changed_nothing(ticket, branch, finding),
+                          JobState.NEEDS_REFINEMENT, branch=branch, refinement_finding=finding,
+                          hold_cause=REQUIREMENT)
+
+    def _left_as_found(self, ws: Workspace, base: str) -> bool:
+        """Whether a pass that STOPPED left the tree as it found it: no commit on the branch and
+        nothing written in the working tree. True only when git SAID so, as `_unchanged` — a status
+        that could not be read is not a clean one."""
+        rc, status = self.sandbox.run(workspace=ws, command="git status --porcelain", timeout=60)
+        return rc == 0 and not status.strip() and self._unchanged(ws, base)
+
+    def _unchanged(self, ws: Workspace, base: str) -> bool:
+        """Whether the job's branch is the base it started from — True only when git SAID so: a
+        diff that could not be read is not an empty one (#251), and the run goes on to be judged."""
+        rc, diff = self.sandbox.run(workspace=ws,
+                                    command=f"git diff {_measured_from(ws, base)}..HEAD",
+                                    timeout=120)
+        return rc == 0 and not diff.strip()
 
     def _say(self, key: str, **params: object) -> str:
         """One catalogue entry, in this project's language (#160).

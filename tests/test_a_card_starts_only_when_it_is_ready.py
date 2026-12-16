@@ -441,17 +441,40 @@ def test_a_failure_to_ask_is_said_and_the_card_goes_on_to_the_sizer(tmp_path, mo
 
 # ── "changed nothing" names the deliverable that is missing ────────────────────────────────────
 
-def test_a_pass_that_changed_nothing_is_one_plain_sentence_naming_the_deliverable():
+def test_a_pass_that_changed_nothing_says_the_builder_gave_no_reason_and_quotes_its_last_words():
+    """Without the builder's missing-material block the end says the builder GAVE NO REASON — the
+    platform cannot tell "nothing was needed" from "the agent found nothing to do" — and quotes
+    what the agent did leave as its last words, never as a finding. Never the generic "name the
+    file or behaviour that should change": refining the card is the product owner's."""
     from beeverforge.orchestrator.machine import _changed_nothing
 
-    code = _changed_nothing(card("x", title="Fix the totals"), "bf/61")
+    last = "The totals already round half up in src/report.py; nothing asks for a change."
+    code = _changed_nothing(card("x", title="Fix the totals"), "bf/61", account=last)
     document = _changed_nothing(card("x", title="Map the rules to the inputs",
                                      deliverable="document"), "bf/61")
     for text in (code, document):
-        assert text.count(".") == 1 and text.endswith(".") and "\n" not in text
-        assert "factory does not perform" not in text
+        assert "\n" not in text and "factory does not perform" not in text
+        assert "name the file or behaviour" not in text and "the builder gave no reason" in text
     assert "“Fix the totals”" in code and "requirements" not in code
+    assert f"Its last words: “{last}”" in code
     assert "document" in document and "requirements" in document
+    assert "It left no account of what it looked at or what it would need." in document
+
+
+def test_the_builders_finding_and_its_last_words_never_both_speak():
+    """With the builder's block the sentence carries the finding and nothing else of its account:
+    the block is the account, and quoting the message that ends in it would say it twice."""
+    from beeverforge.contracts import parse_missing_material
+    from beeverforge.orchestrator.machine import _changed_nothing
+
+    found = parse_missing_material(
+        '```json\n{"missing_material": {"needed": "the input rule R3 reads", '
+        '"looked": ["documents/rule-catalogue.md"], "unblocks": "the pricing team names it"}}\n```')
+    account = "I read the catalogue. Rule R3 names no input. " + found.text
+    text = _changed_nothing(card("x", title="Map the rules"), "bf/61", found, account)
+    assert found.text in text and text.count("the input rule R3 reads") == 1
+    assert "Its last words" not in text and "gave no reason" not in text
+    assert "name the file or behaviour" not in text
 
 
 def test_a_card_the_door_will_not_move_is_told_why_once_not_on_every_poll(monkeypatch):
