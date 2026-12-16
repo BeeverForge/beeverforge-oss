@@ -266,6 +266,12 @@ class BoardCard(ReadModel):
     requester: str | None = None
     requester_forge: str | None = None
     requester_read: bool | None = None
+    #: the areas of the repository the card is expected to touch (#1162), where they came from
+    #: (`card`, `sizer`, `text` or `unknown`), and the one sentence that says it, in the project's
+    #: language. A card written before the field reads `["unknown"]`.
+    areas: list[str] | None = None
+    areas_source: str | None = None
+    areas_said: str | None = None
 
 
 class CardComment(ReadModel):

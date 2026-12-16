@@ -218,6 +218,16 @@ EXCLUDED: tuple[Exclusion, ...] = (
             "somebody, so a card with no text is one it already sees naming nobody. A line per "
             "card saying so would cost every turn's pack and tell the role nothing it lacks.",
         paths=("/api/board/{project}:cards[].requester_read",)),
+    Exclusion(
+        what="the areas of the repository a card is expected to touch, where they came from, and "
+             "the sentence that says so (`areas`, `areas_source`, `areas_said`)",
+        why="#1162: read from the card's own body (the person's `areas:` and the `areas_found` "
+            "the scan recorded in its fence), which the role's files already carry whole; the "
+            "panel only derives them, and says a card with none as `unknown`. The sentence is the "
+            "panel's wording in the project's language, not a fact the role lacks.",
+        paths=("/api/board/{project}:cards[].areas", "/api/board/{project}:cards[].areas[]",
+               "/api/board/{project}:cards[].areas_source",
+               "/api/board/{project}:cards[].areas_said")),
 )
 
 

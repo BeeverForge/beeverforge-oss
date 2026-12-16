@@ -8,6 +8,7 @@ versioned inside the project repo.
 
 from __future__ import annotations
 
+import logging
 from typing import Literal
 
 from pydantic import (
@@ -517,6 +518,31 @@ class Manifest(BaseModel):
     # untestable wiring — before it ever reaches a human. Default 1; 0 disables (straight to the
     # old human-review behaviour). A coverage pragma that survives is then vetted by the reviewer.
     suppression_repair_max_attempts: int = Field(1, ge=0, le=10)
+
+    #: THE AREAS OF THE REPOSITORY (#1162): an area name and the path globs it holds. Empty — the
+    #: default — means each top-level directory is an area and a root file belongs to `root`.
+    #: A map that is malformed is NOT a load error: it is read as empty, so every card keeps
+    #: running as before, and `areas_problem` is the one sentence naming the bad entry.
+    areas: dict[str, list[str]] = Field(default_factory=dict)
+    areas_problem: str = ""
+
+    @model_validator(mode="before")
+    @classmethod
+    def _a_malformed_area_map_is_refused_and_the_cards_run_without_areas(cls, data):
+        if not isinstance(data, dict):
+            return data
+        # `areas_problem` IS THE LOADER'S WORDS, never a manifest's: cleared whether or not the
+        # manifest has an `areas:` key
+        data = {k: v for k, v in data.items() if k != "areas_problem"}
+        if "areas" not in data:
+            return data
+        from beeverforge.areas import read_map
+
+        read, problem = read_map(data.get("areas"))
+        if problem:
+            logging.getLogger("beeverforge.manifest").warning("BEEVERFORGE_AREAS_REFUSED %s",
+                                                              problem)
+        return {**data, "areas": read, **({"areas_problem": problem} if problem else {})}
 
     # ADR-0013: pre-Fargate sizing gate + effort governance + autonomous recovery.
     preflight: PreflightConfig = Field(default_factory=PreflightConfig)

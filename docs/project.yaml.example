@@ -295,6 +295,17 @@ docs:
 #                               #   before the plan spends a budget. The card waits in Needs Action
 #                               #   until the answer is on it.
 
+# ── The areas a card touches ─────────────────────────────────────────────────
+# areas:                        # default none — each top-level directory of the repository is an
+#   api: ["src/api/**"]         #   area, and a file at the root belongs to `root`. Declare names
+#   docs: ["docs/**", "*.md"]   #   with path globs to group them as you do. A card's areas come
+#                               #   from its own `areas:` front matter, else the paths the sizer
+#                               #   names, else the paths in its text, else `unknown`. A map that
+#                               #   is malformed is refused with one sentence and the cards run
+#                               #   without areas.
+# areas_problem: ""             # set by the loader, never written: the sentence naming the bad
+#                               #   entry of a refused `areas:` map, empty when the map is fine.
+
 # ── The independent review ───────────────────────────────────────────────────
 # review_mode: advisory         # default advisory — it informs, it never blocks the merge.
 #                               # `blocking` makes a rejected review fail the job.

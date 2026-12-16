@@ -2412,6 +2412,7 @@ def _delivered_cards(project, board, tracker, *, placed: dict, names: list[str] 
 
     from beeverforge.adapters.board.base import stage_column
     from beeverforge.adapters.tracker.parse import requester_fields
+    from beeverforge.areas import area_fields
     from beeverforge.product.triage import Ticket
 
     name = getattr(project, "name", "") or ""
@@ -2443,6 +2444,7 @@ def _delivered_cards(project, board, tracker, *, placed: dict, names: list[str] 
             out.append({"ref": s.ref, "column": column, "title": s.title,
                         "labels": list(s.labels or []), "updated_at": s.updated_at or "",
                         **requester_fields(s.body)})
+            out[-1].update(area_fields(s.body, getattr(project, "language", None)))
     return out
 
 
@@ -2488,6 +2490,7 @@ def board_view(project: str, card: str = "", pr: str = "") -> dict:
     from beeverforge.adapters.board.base import Watchable, column_view
     from beeverforge.adapters.tracker.parse import requester_fields
     from beeverforge.adapters.tracker.registry import build_tracker
+    from beeverforge.areas import area_fields
     from beeverforge.credentials import deployment_tracker_token, tracker_token_for
 
     proj = _project_or_404(project)
@@ -2522,6 +2525,9 @@ def board_view(project: str, card: str = "", pr: str = "") -> dict:
                   "labels": list(s.labels or []), "updated_at": s.updated_at or "",
                   **requester_fields(s.body)}
                  for s in summaries]
+        # AND THE AREAS IT IS EXPECTED TO TOUCH (#1162), from the same body: no read of its own
+        for card_, s in zip(cards, summaries, strict=True):
+            card_.update(area_fields(s.body, getattr(proj, "language", None)))
         # IN THE BOARD'S OWN ORDER (#512), which the page draws each column in. The tracker lists
         # the most recently updated card first, so on the local board a queue confirmed as #3, #1
         # was drawn #1, #3 while the poller picked #3. `columns()` comes in the board's order —
