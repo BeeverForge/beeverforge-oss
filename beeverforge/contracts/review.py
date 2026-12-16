@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 class AcceptanceCheck(BaseModel):
@@ -34,10 +34,30 @@ class Finding(BaseModel):
     file: str | None = None
     line: int | None = None
     criterion: str | None = None  # which acceptance criterion this relates to, if any
+    #: WHETHER THE PULL REQUEST UNDER REVIEW MUST FIX THIS (#1195), as `review.md` asks the
+    #: reviewer to mark it. True when absent, so a review stored before the field existed reads
+    #: every finding as in scope. `review/evidence.py::settle` computes the decision from it.
+    in_scope: bool = True
+    #: THE SEVERITY WAS NOT ONE WE KNOW and was read as `medium` (#1195); `severity` then holds
+    #: `medium` and this the word the model wrote, so the pull request says so.
+    severity_assumed: str | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _unknown_severity_is_medium(cls, data):
+        if isinstance(data, dict) and "severity" in data:
+            said = str(data["severity"]).strip().lower()
+            if said in ("low", "medium", "high", "critical"):
+                return {**data, "severity": said}
+            return {**data, "severity": "medium", "severity_assumed": str(data["severity"])}
+        return data
 
 
 class ReviewResult(BaseModel):
     decision: Literal["approved", "approved_with_findings", "rejected"]
+    #: THE MODEL'S OWN WORD, kept for the record when `settle` computed the decision from the
+    #: findings (#1195). None on a verdict `settle` never touched or one stored before it existed.
+    model_decision: str | None = None
     score: int = Field(ge=0, le=100)
     acceptance: list[AcceptanceCheck] = Field(default_factory=list)
     findings: list[Finding] = Field(default_factory=list)

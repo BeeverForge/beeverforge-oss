@@ -245,6 +245,11 @@ def headline(verdict: dict | None, *, unread: bool = False) -> dict:
     decision = str(verdict.get("decision") or "").lower()
     score = verdict.get("score")
     scored = f" (score {score})" if score is not None else ""
+    if tally["checked"] and tally["failed"]:
+        return {"level": "warn", "stance": REJECTED, "word": "Review rejected it",
+                "clause": f"{tally['failed']} of {tally['total']} acceptance criteria are not "
+                          f"met{scored}",
+                "points": points, "criteria": tally}
     if decision in ("rejected", "reject", "changes_requested"):
         return {"level": "warn", "stance": REJECTED, "word": "Review rejected it",
                 "clause": f"this platform's own reviewer rejected the change{scored}",
@@ -252,11 +257,6 @@ def headline(verdict: dict | None, *, unread: bool = False) -> dict:
     # THE STANCE IS COMPUTED FROM THE EVIDENCE WHEN THE PLATFORM CHECKED IT (#447), the way a
     # card's verdict is (ADR-0054): the reviewer's decision word said "approved" over its own
     # caveat that nothing had executed the criteria, and the requester was told it was approved.
-    if tally["checked"] and tally["failed"]:
-        return {"level": "warn", "stance": REJECTED, "word": "Review rejected it",
-                "clause": f"{tally['failed']} of {tally['total']} acceptance criteria are not "
-                          f"met{scored}",
-                "points": points, "criteria": tally}
     if not_verified(verdict):
         pointers = [f"wire `{p[:120]}` into a gate (`validate`) and the platform can verify "
                     f"this kind of change" for p in tally["would_verify"][:2]]

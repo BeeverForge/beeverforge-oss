@@ -891,11 +891,21 @@ def _review_lines(review: ReviewResult) -> list[str]:
         # headed a change whose own review said nothing had executed its criteria. The word the
         # reviewer chose stays on the line, beside what the evidence supports.
         unverified = not unread and _verdict.not_verified(r.model_dump())
+        differs = bool(r.model_decision) and r.model_decision != r.decision
         if unread:
             first = f"{_REVIEW_HEADING}DID NOT COMPLETE"
         elif unverified:
-            first = (f"{_REVIEW_HEADING}NOT VERIFIED (the reviewer said {r.decision}, "
-                     f"score {r.score})")
+            # THE COMPUTED DECISION AND THE MODEL'S WORD, BOTH (#1195): when `settle` computed a
+            # decision other than the one the reviewer chose, the body says which is which.
+            if differs:
+                first = (f"{_REVIEW_HEADING}NOT VERIFIED (computed {r.decision}; the reviewer "
+                         f"said {r.model_decision}, score {r.score})")
+            else:
+                first = (f"{_REVIEW_HEADING}NOT VERIFIED (the reviewer said {r.decision}, "
+                         f"score {r.score})")
+        elif differs:
+            first = (f"{_REVIEW_HEADING}{r.decision} (score {r.score}, "
+                     f"the reviewer said {r.model_decision})")
         else:
             first = f"{_REVIEW_HEADING}{r.decision} (score {r.score})"
         out = [first, _as_text(_without_reviewer_mentions(r.summary))]
@@ -911,6 +921,10 @@ def _review_lines(review: ReviewResult) -> list[str]:
             loc = f" ({f.file}:{f.line})" if f.file else ""
             words = _as_text(_without_reviewer_mentions(f.description))
             out.append(f"- **{f.severity}**{loc}: {words}")
+            if f.severity_assumed:
+                said = _as_text(_without_reviewer_mentions(f.severity_assumed))[:40]
+                out.append(f"  - severity `{said}` was not one the platform knows: "
+                           f"counted as medium")
         return out
 
 
@@ -1462,8 +1476,14 @@ def _measured_from(ws: Workspace, base: str) -> str:
 
 def _actionable_review(review: ReviewResult) -> bool:
     """Whether a rejection is worth an autonomous fix (ADR-0006): it must carry concrete
-    findings. A rejection with no findings is a vague verdict → escalate, don't guess."""
-    return bool(review.findings)
+    findings, or a criterion it says failed. A rejection with neither is a vague verdict →
+    escalate, don't guess. A model-rejected review whose findings are all out of scope stays
+    actionable, as before #1195; a review computed `rejected` always has one of the two."""
+    return bool(review.findings) or bool(_failed_criteria(review))
+
+
+def _failed_criteria(review: ReviewResult) -> list[str]:
+    return [c.criterion for c in review.acceptance if c.status == "failed"]
 
 
 # The bot marks a ticket it is actively working with this label (a GitHub App can't be an issue
@@ -1711,7 +1731,15 @@ def _review_repair_brief(review: ReviewResult) -> _Brief:
     role the failing-gate log plays for the validation-repair loop. The findings are a model's
     reading of an agent's diff: somebody else's words, so they are the fenced half."""
     found = [f"Reviewer summary: {review.summary}" if review.summary else ""]
-    for f in review.findings:
+    for c in _failed_criteria(review):
+        found.append(f"- [criterion not met] {c}")
+    # fixed here only what is in this pull request's scope (#1195); a rejection whose findings
+    # are ALL out of scope has nothing else to hand over, so it keeps handing them all — unless a
+    # failed criterion is there to hand over, which then stands alone
+    shown = [f for f in review.findings if f.in_scope]
+    if not shown and not _failed_criteria(review):
+        shown = list(review.findings)
+    for f in shown:
         loc = f" ({f.file}:{f.line})" if f.file else (f" ({f.file})" if f.file else "")
         found.append(f"- [{f.severity}]{loc} {f.description}")
     return _Brief(

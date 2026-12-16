@@ -45,7 +45,8 @@ Return ONLY a JSON object (no prose, no code fences) with this shape:
   "score": 0-100,
 __ACCEPTANCE__
   "findings": [{"severity": "low"|"medium"|"high"|"critical", "description": str,
-                "file": str|null, "line": int|null, "criterion": str|null}],
+                "file": str|null, "line": int|null, "criterion": str|null,
+                "in_scope": true|false}],
   "summary": str
 }""".replace("__ACCEPTANCE__", ACCEPTANCE_SHAPE)
 

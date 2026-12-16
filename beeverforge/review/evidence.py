@@ -21,6 +21,7 @@ from __future__ import annotations
 import re
 
 from beeverforge.contracts import ReviewResult, ValidationResult
+from beeverforge.contracts.review import not_a_verdict
 
 #: How the reviewer cites a gate in `evidence`. A bare gate name is not a citation: gates are
 #: called `test`, `lint`, `type`, and those words appear in every sentence about code.
@@ -42,4 +43,22 @@ def settle(review: ReviewResult, validations: list[ValidationResult]) -> ReviewR
     for check in review.acceptance:
         name = next((passed[g] for g in cited(check.evidence) if g in passed), None)
         checks.append(check.model_copy(update={"executed_by": name}))
-    return review.model_copy(update={"acceptance": checks, "evidence_checked": True})
+    out = review.model_copy(update={"acceptance": checks, "evidence_checked": True})
+    return _decided(out)
+
+
+def _decided(review: ReviewResult) -> ReviewResult:
+    """The decision as the findings make it (#1195), the model's own word kept in `model_decision`.
+
+    `rejected` when a criterion failed or an in-scope finding is `high` or `critical`; otherwise
+    the model's word stands (so `approved_with_findings` only ever survives on in-scope `low` or
+    `medium` findings, or on findings that are all out of scope). A rule never lifts a rejection.
+    A review that did not complete judged nothing and is left as it is."""
+    if not_a_verdict(review):
+        return review
+    blocking = (any(c.status == "failed" for c in review.acceptance)
+                or any(f.in_scope and f.severity in ("high", "critical")
+                       for f in review.findings))
+    decision = "rejected" if blocking else review.decision
+    return review.model_copy(update={
+        "decision": decision, "model_decision": review.model_decision or review.decision})
