@@ -911,6 +911,10 @@ def _review_lines(review: ReviewResult) -> list[str]:
             loc = f" ({f.file}:{f.line})" if f.file else ""
             words = _as_text(_without_reviewer_mentions(f.description))
             out.append(f"- **{f.severity}**{loc}: {words}")
+            if f.severity_assumed:
+                said = _as_text(_without_reviewer_mentions(f.severity_assumed))[:40]
+                out.append(f"  - severity `{said}` was not one the platform knows: "
+                           f"counted as medium")
         return out
 
 
@@ -1463,7 +1467,7 @@ def _measured_from(ws: Workspace, base: str) -> str:
 def _actionable_review(review: ReviewResult) -> bool:
     """Whether a rejection is worth an autonomous fix (ADR-0006): it must carry concrete
     findings. A rejection with no findings is a vague verdict → escalate, don't guess."""
-    return bool(review.findings)
+    return any(f.in_scope for f in review.findings)
 
 
 # The bot marks a ticket it is actively working with this label (a GitHub App can't be an issue
@@ -1712,6 +1716,8 @@ def _review_repair_brief(review: ReviewResult) -> _Brief:
     reading of an agent's diff: somebody else's words, so they are the fenced half."""
     found = [f"Reviewer summary: {review.summary}" if review.summary else ""]
     for f in review.findings:
+        if not f.in_scope:  # fixed here only what is in this pull request's scope (#1195)
+            continue
         loc = f" ({f.file}:{f.line})" if f.file else (f" ({f.file})" if f.file else "")
         found.append(f"- [{f.severity}]{loc} {f.description}")
     return _Brief(
