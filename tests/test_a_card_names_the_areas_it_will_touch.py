@@ -19,6 +19,9 @@ import pytest
 
 from beeverforge import areas
 from beeverforge.contracts.manifest import Manifest
+from tests import the_git_bed
+
+git_bed = the_git_bed.git_bed
 
 MAP = {"api": ["beeverforge/api/**"], "runtime": ["beeverforge/runtime/**", "scripts/*.sh"],
        "docs": ["docs/**"]}
@@ -196,7 +199,7 @@ def test_a_card_written_before_this_change_reads_as_unknown():
 ROOM = "acme"
 
 
-def _local(monkeypatch, tmp_path, cards):
+def _local(monkeypatch, tmp_path, cards, url=""):
     from beeverforge.adapters.board import build_board
     from beeverforge.adapters.board_setup.local import LocalBoardSetup
     from beeverforge.adapters.tracker.registry import build_tracker
@@ -208,7 +211,7 @@ def _local(monkeypatch, tmp_path, cards):
     monkeypatch.setenv("BEEVERFORGE_SANDBOX", "worktree")
     _write_manifest(tmp_path, "areas:\n  api: ['beeverforge/api/**']\n")
     registry = ProjectRegistry()
-    registry.add(Project(name=ROOM, repo_path=str(tmp_path), lane=5,
+    registry.add(Project(name=ROOM, repo_path=url or str(tmp_path), lane=5,
                          tracker=ProviderRef(kind="local", repo=ROOM, options={})))
     project = registry.get(ROOM)
     LocalBoardSetup().create(project=project, owner="", title=ROOM, token=None)
@@ -260,3 +263,216 @@ def test_the_board_view_carries_each_cards_areas_and_their_sentence():
     assert got["areas_said"] == areas.sentence(["api"], "text", "pt-BR")
     assert read_models.BoardCard(**got).areas == ["api"]
     assert areas.area_fields("old card")["areas"] == ["unknown"]
+
+
+# ── the scan of a project registered by clone URL (the review of PR 1228) ────────────────────────
+
+
+URL = "https://example.com/o/acme.git"
+
+
+def _by_url(monkeypatch, tmp_path, cards):
+    """A project registered by clone URL: no local repo_path, its manifest in the worker's cache."""
+    import beeverforge.factory as factory
+
+    monkeypatch.setattr(factory, "resolve_repo_path", lambda project, **kw: tmp_path)
+    return _local(monkeypatch, tmp_path, cards, url=URL)
+
+
+def test_a_project_registered_by_url_records_the_areas_its_own_map_names(monkeypatch, tmp_path):
+    import beeverforge.runtime.temporal.activities as acts
+
+    monkeypatch.setattr(acts, "_floor_free", lambda: asyncio.sleep(0, 5))
+    queue, tracker = _by_url(monkeypatch, tmp_path, [
+        ("Text", "## Objective\nChange `beeverforge/api/app.py`.\n")])
+
+    assert _scan(queue) == ["1"]
+
+    assert areas.record_of(tracker.get_ticket("1").raw) == (["api"], "text")   # not "beeverforge"
+
+
+def test_a_scan_that_cannot_read_the_map_never_rewrites_what_an_earlier_pass_recorded(
+        monkeypatch, tmp_path):
+    import beeverforge.factory as factory
+    import beeverforge.runtime.temporal.activities as acts
+
+    monkeypatch.setattr(acts, "_floor_free", lambda: asyncio.sleep(0, 5))
+    sized = areas.with_record("## Objective\nChange `beeverforge/api/app.py`.\n",
+                              areas.Found(["runtime"], "sizer"))
+    texted = areas.with_record("## Objective\nChange `beeverforge/api/app.py`.\n",
+                               areas.Found(["api"], "text"))
+    queue, tracker = _by_url(monkeypatch, tmp_path, [("Sized", sized), ("Texted", texted)])
+
+    def refuse(project, **kw):
+        raise RuntimeError("the cache could not be fetched")
+
+    monkeypatch.setattr(factory, "resolve_repo_path", refuse)
+    writes = []
+    real = type(tracker).update_body
+    monkeypatch.setattr(type(tracker), "update_body",
+                        lambda self, ref, body: writes.append(ref) or real(self, ref, body))
+
+    assert _scan(queue) == ["1", "2"]                       # still started: none is parked
+
+    assert writes == []                                     # the map is unknown: nothing is renamed
+    assert areas.record_of(tracker.get_ticket("1").raw) == (["runtime"], "sizer")
+    assert areas.record_of(tracker.get_ticket("2").raw) == (["api"], "text")
+
+
+# ── what is written, and how: the keys edited in place, from the card as it is now ───────────────
+
+
+class _Card:
+    def __init__(self, raw, objective="Change `beeverforge/api/app.py`."):
+        from beeverforge.contracts import Ticket
+
+        self.raw, self.objective, self.acceptance_criteria, self.id = raw, objective, [], "#9"
+        self.ticket = Ticket(id="#9", title="t", repo="o/a", objective=objective, raw=raw)
+
+
+class _Tracker:
+    def __init__(self, raw):
+        self.raw, self.writes, self.reads = raw, [], 0
+
+    def get_ticket(self, ref):
+        self.reads += 1
+        return _Card(self.raw)
+
+    def update_body(self, ref, body):
+        self.writes.append(body)
+        self.raw = body
+
+
+def test_the_persons_front_matter_text_is_kept_byte_for_byte():
+    body = ("---\n# who asked for it\nrequester:   \"ana\"   # quoted, as written\n"
+            "depends_on: [ '#3',   \"#4\" ]\n---\n## Objective\nx\n")
+
+    got = areas.with_record(body, areas.Found(["api", "docs"], "sizer"))
+
+    assert got.startswith(body[:-len("---\n## Objective\nx\n")])
+    assert got.endswith("---\n## Objective\nx\n")
+    assert areas.record_of(got) == (["api", "docs"], "sizer")
+    # a second record replaces the two keys where they stand, and nothing else moves
+    again = areas.with_record(got, areas.Found(["web"], "text"))
+    assert again.replace('areas_found: ["web"]', 'areas_found: ["api", "docs"]') \
+        .replace('areas_source: "text"', 'areas_source: "sizer"') == got
+    assert areas.record_of(again) == (["web"], "text")
+
+
+def test_a_concurrent_edit_of_the_card_survives_the_record(monkeypatch):
+    import beeverforge.runtime.temporal.activities as acts
+
+    stale = _Card("## Objective\nChange `beeverforge/api/app.py`.\n")
+    tracker = _Tracker("---\ndepends_on: ['#3']   # added a moment ago\n---\n"
+                       "## Objective\nChange `beeverforge/api/app.py`.\nAnd a line a person typed.\n")
+
+    acts._record_the_areas(tracker, stale, {})
+
+    assert len(tracker.writes) == 1
+    assert "depends_on: ['#3']   # added a moment ago" in tracker.writes[0]
+    assert "And a line a person typed." in tracker.writes[0]
+    assert areas.record_of(tracker.writes[0]) == (["beeverforge"], "text")
+
+
+def test_a_second_pass_with_nothing_changed_writes_nothing():
+    import beeverforge.runtime.temporal.activities as acts
+
+    tracker = _Tracker("## Objective\nChange `beeverforge/api/app.py`.\n")
+
+    acts._record_the_areas(tracker, _Card(tracker.raw), {})
+    acts._record_the_areas(tracker, _Card(tracker.raw), {})
+
+    assert len(tracker.writes) == 1
+
+
+def test_a_card_that_changed_under_the_scan_is_not_written_if_it_no_longer_needs_it():
+    import beeverforge.runtime.temporal.activities as acts
+
+    stale = _Card("## Objective\nChange `beeverforge/api/app.py`.\n")
+    tracker = _Tracker(areas.with_record(stale.raw, areas.Found(["beeverforge"], "text")))
+
+    acts._record_the_areas(tracker, stale, {})
+
+    assert tracker.writes == []
+
+
+# ── the pre-flight's own answer ──────────────────────────────────────────────────────────────────
+
+
+def _sized(git_bed, tmp_path, monkeypatch, sizer_says, raw="## Objective\nChange `docs/x.md`.\n"):
+    """`_do_preflight` itself, on a real checkout, with a stub sizer; the card is `tracker`'s."""
+    import tests.test_size_rule as base
+
+    tracker_box = {}
+
+    class Tracker(base._Tracker):
+        def __init__(self, ticket):
+            super().__init__(ticket)
+            self.raw, self.writes = raw, []
+            tracker_box["it"] = self
+
+        def get_ticket(self, ref):
+            return self._ticket.model_copy(update={"raw": self.raw,
+                                                   "objective": "Change `docs/x.md`."})
+
+        def update_body(self, ref, body):
+            self.writes.append(body)
+            self.raw = body
+
+    monkeypatch.setattr(base, "_Tracker", Tracker)
+    monkeypatch.setattr(base._Sizer, "ask", sizer_says)
+    manifest = "version: 1\nbase_branch: main\nareas:\n  documents: ['docs/**']\n"
+    got, _, _ = base._preflight(git_bed, tmp_path, monkeypatch, manifest, {}, "", raw=raw)
+    return got, tracker_box["it"]
+
+
+def test_a_sizer_that_names_paths_gives_the_card_its_areas_with_the_source_sizer(
+        git_bed, tmp_path, monkeypatch):
+    from beeverforge.contracts import AgentRunResult
+
+    def says(self, *, sandbox, workspace, prompt, phase="ask"):
+        return AgentRunResult(ok=True, summary='```json\n{"verdict": "fit", '
+                                               '"touches": ["docs/a.md", "scripts/x.sh"]}\n```')
+
+    got, tracker = _sized(git_bed, tmp_path, monkeypatch, says)
+
+    assert got.verdict == "fit"
+    assert areas.record_of(tracker.raw) == (["documents", "scripts"], "sizer")
+
+
+@pytest.mark.parametrize("failure", [RuntimeError("the model fell over"),
+                                     TimeoutError("the sizer timed out")])
+def test_a_sizer_that_fails_or_times_out_leaves_the_areas_of_the_other_sources(
+        git_bed, tmp_path, monkeypatch, failure):
+    def says(self, *, sandbox, workspace, prompt, phase="ask"):
+        raise failure
+
+    got, tracker = _sized(git_bed, tmp_path, monkeypatch, says)
+
+    assert got.verdict == "fit" and got.degraded            # the card still runs, unsized
+    assert areas.record_of(tracker.raw) == (["documents"], "text")
+
+
+# ── what a manifest and a card may say ───────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("data", [{"areas_problem": "forged"},
+                                  {"areas": {"api": ["a/**"]}, "areas_problem": "forged"},
+                                  {"areas": {"api": "bad"}, "areas_problem": "forged"}])
+def test_areas_problem_cannot_be_set_from_a_manifest(data):
+    got = Manifest.model_validate(data).areas_problem
+
+    assert got != "forged" and (got == "" or "api" in got)
+    assert Manifest.model_validate({"areas_problem": "forged"}).areas_problem == ""
+    assert Manifest.model_validate({"areas": {"api": ["a/**"]},
+                                    "areas_problem": "forged"}).areas_problem == ""
+
+
+def test_a_plain_string_areas_value_is_a_one_item_list():
+    from beeverforge.adapters.tracker.parse import parse_ticket_body
+
+    body = "---\nareas: web\n---\n## Objective\nx\n"
+
+    assert areas.record_of(body) == (["web"], "card")
+    ticket = parse_ticket_body(id="1", title="t", body=body, repo="acme")
+    assert ticket.areas == ["web"] and ticket.areas_source == "card"

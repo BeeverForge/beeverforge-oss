@@ -1020,42 +1020,50 @@ def _record_the_areas(tracker, ticket, area_map: dict[str, list[str]], *,
     A record the sizer made is not lowered to the text's by a later scan."""
     from beeverforge import areas as _areas
 
-    try:
-        body = str(getattr(ticket, "raw", "") or "")
+    named = [str(p) for p in (sizer_paths or []) if str(p).strip()]
+
+    def _to_write(card) -> tuple[str, _areas.Found] | None:
+        body = str(getattr(card, "raw", "") or "")
         have = _areas.record_of(body)
-        text = "\n".join([str(ticket.objective or ""),
-                          *(c.text for c in ticket.acceptance_criteria)])
-        named = [str(p) for p in (sizer_paths or []) if str(p).strip()]
-        if have[1] == "card":
-            return
-        if have[1] == "sizer" and not named:
-            return
+        text = "\n".join([str(card.objective or ""), *(c.text for c in card.acceptance_criteria)])
+        if have[1] == "card" or (have[1] == "sizer" and not named):
+            return None
         found = _areas.resolve(card_areas=[], sizer_paths=named, text=text, area_map=area_map)
         # A CARD WITH NO AREA FOUND IS `unknown` BY READING, with or without a record: nothing is
         # written for it, and a card's body stays as its author wrote it
         if found.source == _areas.UNKNOWN or (found.areas, found.source) == have:
+            return None
+        return body, found
+
+    try:
+        if _to_write(ticket) is None:
             return
-        tracker.update_body(str(ticket.id).lstrip("#"), _areas.with_record(body, found))
+        # THE CARD IS READ AGAIN JUST BEFORE IT IS WRITTEN: the one this pass holds may be a
+        # minute old (a sizer ran since), and the body written back is the person's of now
+        fresh = tracker.get_ticket(str(ticket.id).lstrip("#"))
+        again = _to_write(fresh)
+        if again is None:
+            return
+        tracker.update_body(str(ticket.id).lstrip("#"), _areas.with_record(*again))
     except Exception as exc:
         activity.logger.warning("BEEVERFORGE_AREAS_NOT_RECORDED %s — %s; the card runs as before",
                                 getattr(ticket, "id", "?"), str(exc)[:160])
 
 
-def _the_area_map_of(project) -> dict[str, list[str]]:
-    """The project's declared area map, read from a manifest in a LOCAL checkout; `{}` — each
-    top-level directory its own area — when there is none to read here (the card's own
-    pre-flight reads it where it clones) or the map was refused (the manifest load logs why)."""
+def _the_area_map_of(project) -> dict[str, list[str]] | None:
+    """The project's declared area map, read from its manifest the way every reader of it does —
+    through `load_manifest`, which resolves a project registered by clone URL to the worker's own
+    cached checkout. `{}` when the project declares none (or the map was refused: the manifest
+    load logs why); None when the manifest could not be read at all, which is NOT "no map": a scan
+    that cannot tell the names records nothing, so it never renames what an earlier pass wrote."""
     try:
-        if not Path(str(getattr(project, "repo_path", "") or "")).is_dir():
-            return {}
         from beeverforge.loader import load_manifest
 
-        manifest = load_manifest(project)
-        return dict(manifest.areas)
+        return dict(load_manifest(project).areas)
     except Exception as exc:
         activity.logger.info("no area map read for %s (%s)", getattr(project, "name", "?"),
                              str(exc)[:120])
-        return {}
+        return None
 
 
 def _tracker_for(project):
@@ -1448,6 +1456,13 @@ def _do_preflight(inp: PreflightInput) -> PreflightVerdict:
     if not manifest.preflight.code_check or checkout is None:
         repo_path = None  # text-only judgment — the sizer gets no checkout to explore
 
+    def unsized(reason: str) -> PreflightVerdict:
+        """`degrade`, once the card has the areas of the sources that need no sizer (#1162): a
+        sizer that fails, times out or says nothing usable leaves its areas as the card's own
+        and its text give them. Never raises."""
+        _record_the_areas(tracker, ticket, dict(manifest.areas))
+        return degrade(reason)
+
     try:
         # THE JOB'S OWN CONTEXT (#82): the project's profile, resolved the way the job resolves
         # it, so a baseline it waives never reaches the sizer; and the operator root where THE
@@ -1474,7 +1489,7 @@ def _do_preflight(inp: PreflightInput) -> PreflightVerdict:
         # degrades loudly — the card runs unsized, the note on it says why.
         read = read_size_rule(manifest, checkout)
         if read.problem:
-            return degrade(f"size rule: {read.problem}")
+            return unsized(f"size rule: {read.problem}")
         where = ("Working directory: a read-only checkout of the repo. "
                  if repo_path else "No code checkout was provided — judge from the ticket text "
                                    "alone. ")
@@ -1487,7 +1502,7 @@ def _do_preflight(inp: PreflightInput) -> PreflightVerdict:
         ctx.waits_to_judge = [ref for ref, _ in to_judge(ticket)]
         agent = build_techlead(project)  # the sizer is JUDGMENT, not coding
         if not hasattr(agent, "size"):  # a future adapter without a sizer → gate is a no-op
-            return degrade("adapter has no sizer")
+            return unsized("adapter has no sizer")
         # code_check=false → no checkout for the sizer to explore; give it the (unused-for-
         # read) cache root so Workspace has a valid path — the sizer's prompt already says
         # "no code checkout was provided" and its tools are read-only Read/Grep/Glob anyway.
@@ -1495,7 +1510,7 @@ def _do_preflight(inp: PreflightInput) -> PreflightVerdict:
                        base_branch=manifest.base_branch)
         res = agent.size(sandbox=sandbox, workspace=ws, context=ctx)
         if not res.ok and res.pause_reason:
-            return degrade(f"agent paused: {res.pause_reason}")
+            return unsized(f"agent paused: {res.pause_reason}")
         sizer_text = _sizer_result_text(res)
         verdict = _parse_verdict(sizer_text)
         if verdict is None:
@@ -1503,9 +1518,9 @@ def _do_preflight(inp: PreflightInput) -> PreflightVerdict:
             logs.announce(activity.logger, f"BEEVERFORGE_PREFLIGHT: unparseable verdict "
                                            f"({len(sizer_text)} chars) "
                                            f"tail={sizer_text[-300:]!r}", logging.WARNING)
-            return degrade("unparseable verdict")
+            return unsized("unparseable verdict")
     except Exception as exc:  # noqa: BLE001
-        return degrade(f"sizer: {str(exc)[:120]}")
+        return unsized(f"sizer: {str(exc)[:120]}")
 
     # THE AREAS THE SIZER NAMED (#1162): recorded on the card ahead of the card's own text. Never
     # raises, and a sizer that named no path leaves the card's areas as they were.
@@ -5050,10 +5065,16 @@ async def scan_todo(inp: ScanInput) -> list[str]:
 
     # EACH OPEN CARD'S AREAS ARE RECORDED ON IT (#1162), from the card this scan already read: no
     # card is read again, and none is held for want of an area.
-    area_map = _the_area_map_of(project)
-    for ref in open_refs:
-        if read.get(ref) is not None:
-            await asyncio.to_thread(_record_the_areas, tracker, read[ref], area_map)
+    try:
+        area_map = await asyncio.wait_for(asyncio.to_thread(_the_area_map_of, project), timeout=60)
+    except Exception as exc:  # a map not read in its budget is a map not known
+        activity.logger.info("the area map of %s was not read in time (%s)", inp.project,
+                             str(exc)[:120])
+        area_map = None
+    if area_map is not None:
+        for ref in open_refs:
+            if read.get(ref) is not None:
+                await asyncio.to_thread(_record_the_areas, tracker, read[ref], area_map)
 
     # C-18'S HALF OF THE GATE (2026-08-13). The project-level gate at the top answered for the
     # DEFAULT repository — it runs before the board is read, so no card and therefore no repo is

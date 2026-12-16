@@ -17,6 +17,7 @@ overlap is not here (part b).
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Mapping, Sequence
 from typing import NamedTuple
@@ -172,6 +173,8 @@ def record_of(body: str) -> tuple[list[str], str]:
 def record_in(fm: Mapping) -> tuple[list[str], str]:
     """`record_of`, from a front matter already read."""
     named = fm.get(CARD_KEY)
+    if isinstance(named, str):       # `areas: web` is a one-item list
+        named = [named]
     if isinstance(named, list) and any(str(a).strip() for a in named):
         return [str(a).strip() for a in named if str(a).strip()], "card"
     recorded = fm.get(FOUND_KEY)
@@ -188,31 +191,65 @@ def area_fields(body: str, language: str | None = None) -> dict:
     return {"areas": found, "areas_source": source, "areas_said": sentence(found, source, language)}
 
 
+_FENCE = re.compile(r"\A---[ \t]*(\r?\n)(.*?)^---[ \t]*$", re.DOTALL | re.MULTILINE)
+
+
+def _dropped(lines: list[str], key: str) -> tuple[list[str], int | None]:
+    """`lines` without the top-level `key` entry (its line and what continues it), and where it
+    stood — None when it was not there."""
+    out: list[str] = []
+    at: int | None = None
+    skipping = False
+    for line in lines:
+        bare = line.rstrip("\r\n")
+        if re.match(rf"{re.escape(key)}\s*:", bare):
+            at, skipping = len(out), True
+            continue
+        if skipping and (bare[:1] in (" ", "\t") or bare.startswith("- ") or bare == "-"):
+            continue
+        skipping = False
+        out.append(line)
+    return out, at
+
+
 def with_record(body: str, found: Found) -> str:
     """`body` with the platform's record of its areas in the fence — `areas_found` and
-    `areas_source`, never the person's `areas:` — every other key and the text as it was.
+    `areas_source`, never the person's `areas:` — and every other byte of it as it was: the two
+    keys are edited IN PLACE (or added at the end of the fence), the fence is not dumped again, so
+    a person's comments, quoting and order stay.
 
     Raises `ValueError` when the fence cannot be read: a card whose front matter does not parse is
     body text to every reader, so a key written into it would not be read either."""
     from beeverforge.util import yaml_io
 
-    text = (body or "").replace("\r\n", "\n")
-    if text.startswith("---"):
-        parts = text.split("---", 2)
-        if len(parts) == 3:
-            try:
-                loaded = yaml_io.load(parts[1]) or {}
-            except Exception as exc:
-                raise ValueError(f"the front matter of the card does not parse ({exc})") from exc
-            if not isinstance(loaded, dict):
-                raise ValueError("the front matter of the card is not a mapping")
-            front, rest = loaded, parts[2]
-        else:
-            front, rest = {}, text
-    else:
-        front, rest = {}, text
-    front[FOUND_KEY] = list(found.areas)
-    front[SOURCE_KEY] = found.source
-    fence = "---\n" + yaml_io.dump(front, default_flow_style=False, sort_keys=False,
-                                   allow_unicode=True) + "---"
-    return fence + (rest if rest.startswith("\n") else "\n" + rest)
+    text = body or ""
+    entries = {FOUND_KEY: json.dumps(list(found.areas), ensure_ascii=False),
+               SOURCE_KEY: json.dumps(found.source)}
+    m = _FENCE.match(text) if text.startswith("---") else None
+    if m is None:
+        nl = "\r\n" if "\r\n" in text else "\n"
+        fence = "---" + nl + nl.join(f"{k}: {v}" for k, v in entries.items()) + nl + "---"
+        return _read_back(fence + (text if text.startswith(("\n", "\r\n")) else nl + text), found)
+    nl, inner = m.group(1), m.group(2)
+    try:
+        loaded = yaml_io.load(inner) or {}
+    except Exception as exc:
+        raise ValueError(f"the front matter of the card does not parse ({exc})") from exc
+    if not isinstance(loaded, dict):
+        raise ValueError("the front matter of the card is not a mapping")
+    lines = inner.splitlines(keepends=True)
+    if lines and not lines[-1].endswith("\n"):
+        lines[-1] += nl
+    for key, value in entries.items():
+        lines, at = _dropped(lines, key)
+        new = f"{key}: {value}{nl}"
+        lines.insert(len(lines) if at is None else at, new)
+    return _read_back(text[:m.start(2)] + "".join(lines) + text[m.end(2):], found)
+
+
+def _read_back(out: str, found: Found) -> str:
+    """`out`, once it is shown to read as the record: what is written is what every reader sees."""
+    fm = _fence(out)[0]
+    if fm.get(FOUND_KEY) != list(found.areas) or fm.get(SOURCE_KEY) != found.source:
+        raise ValueError("the record written into the front matter does not read back")
+    return out

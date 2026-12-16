@@ -529,7 +529,12 @@ class Manifest(BaseModel):
     @model_validator(mode="before")
     @classmethod
     def _a_malformed_area_map_is_refused_and_the_cards_run_without_areas(cls, data):
-        if not isinstance(data, dict) or "areas" not in data:
+        if not isinstance(data, dict):
+            return data
+        # `areas_problem` IS THE LOADER'S WORDS, never a manifest's: cleared whether or not the
+        # manifest has an `areas:` key
+        data = {k: v for k, v in data.items() if k != "areas_problem"}
+        if "areas" not in data:
             return data
         from beeverforge.areas import read_map
 
@@ -537,7 +542,7 @@ class Manifest(BaseModel):
         if problem:
             logging.getLogger("beeverforge.manifest").warning("BEEVERFORGE_AREAS_REFUSED %s",
                                                               problem)
-        return {**data, "areas": read, "areas_problem": problem}
+        return {**data, "areas": read, **({"areas_problem": problem} if problem else {})}
 
     # ADR-0013: pre-Fargate sizing gate + effort governance + autonomous recovery.
     preflight: PreflightConfig = Field(default_factory=PreflightConfig)

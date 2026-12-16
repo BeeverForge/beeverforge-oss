@@ -113,8 +113,9 @@ class Ticket(BaseModel):
 
     #: THE AREAS OF THE REPOSITORY THE CARD IS EXPECTED TO TOUCH, and where they came from
     #: (#1162): a person's `areas:` (source `card`), else what the platform recorded in the fence
-    #: (`areas_found`, with its `areas_source`). `[]` and `""` for a card written before the field
-    #: existed, which `beeverforge.areas.record_of` reads as `unknown`.
+    #: (`areas_found`, with its `areas_source`). A card written before the field existed reads
+    #: `["unknown"]` and `"unknown"` (`beeverforge.areas.record_of`); `[]` and `""` are only what a
+    #: `Ticket` built by hand carries.
     areas: list[str] = Field(default_factory=list)
     areas_source: str = ""
 
