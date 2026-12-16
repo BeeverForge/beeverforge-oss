@@ -29,15 +29,26 @@ its tests with it):
 
 from __future__ import annotations
 
+import logging
 import os
 import pathlib
+import subprocess
 
+import pytest
+
+from beeverforge import namespace
 from beeverforge.runtime import product_material as pm
+from beeverforge.runtime.repo_cache import RepoCache
 from tests import the_git_bed
 from tests.a_product_with_its_context import (
     DOCS_REPO,
+    REQUIREMENT_AT_THE_PIN,
     REQUIREMENT_PATH,
+    REWRITTEN,
     a_card,
+    a_context_repository,
+    a_project,
+    the_forge_serves,
 )
 
 #: The worker's repository bed (`tests/the_git_bed.py`), this module's fixture as well.
@@ -45,6 +56,18 @@ git_bed = the_git_bed.git_bed
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 AS_ROOT = os.geteuid() == 0
+
+
+@pytest.fixture
+def context(git_bed, tmp_path, monkeypatch):
+    ctx = a_context_repository(git_bed, tmp_path / "context")
+    the_forge_serves(monkeypatch, ctx.path)
+    return ctx
+
+
+@pytest.fixture
+def cache(tmp_path):
+    return RepoCache(root=tmp_path / "cache")
 
 
 # ── 1. the card's Source section ─────────────────────────────────────────────────────────────────
@@ -96,7 +119,9 @@ def _tree(tmp_path, files: dict[str, str]) -> pathlib.Path:
 
 
 def test_the_requirement_is_read_at_the_path_the_card_names(tmp_path):
-    root = _tree(tmp_path, {REQUIREMENT_PATH: "the rules, mapped", "old/0011-earlier.md": "older"})
+    # a file of the same number where requirements live, which sorts first: read only by number
+    root = _tree(tmp_path, {REQUIREMENT_PATH: "the rules, mapped",
+                            "requirements/0011-an-earlier-draft.md": "older"})
     material = _material(REQUIREMENT_PATH)
 
     pm._read_requirement(material, root, 11)
@@ -147,3 +172,290 @@ def test_a_name_that_leaves_the_tree_is_never_read(tmp_path):
     pm._read_requirement(material, root, 11)
 
     assert (material.requirement_found, material.requirement_text) == (False, "")
+
+
+# ── 2 and 3. what is lent ────────────────────────────────────────────────────────────────────────
+
+def test_the_product_is_lent_at_its_head_and_the_requirement_at_the_cards_pin(context, cache,
+                                                                              tmp_path):
+    """AMENDED 2026-12-11: the pin fixes the requirement, not the library. The tree is the
+    head as the run starts; the requirement the brief carries is the one the card pins."""
+    material = pm.lend(a_project(tmp_path), a_card(pin=context.pin), cache=cache)
+    try:
+        assert material.unread == "" and material.host_dir is not None
+        assert material.commit == context.head and material.at_the_pin
+        lent = (material.host_dir / REQUIREMENT_PATH).read_text()
+        assert REWRITTEN in lent, "the tree lent is the head's"
+        assert material.requirement == "REQ-0011" and material.requirement_found
+        assert material.requirement_text == REQUIREMENT_AT_THE_PIN
+        assert material.requirement_moved
+        assert (material.host_dir / "documents" / "decision-package.md").is_file()
+    finally:
+        pm.give_back(material)
+
+
+def _with_peoples_words(context):
+    """The context repository with what people SAID in it — a private conversation, the room's, and
+    the distillation of one — committed on top."""
+    repo = context.path
+    for rel, text in (("conversations/direct/ab12cd34/2026-01.md", "what one person told the role"),
+                      ("conversations/room/90ae/2026-01.md", "what the room said"),
+                      (".distilled/room/90ae/gist.md", "the gist of what the room said")):
+        (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+        (repo / rel).write_text(text + "\n")
+    run = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t",
+           "-c", "commit.gpgSign=false"]
+    subprocess.run([*run, "add", "-A"], check=True, capture_output=True)
+    subprocess.run([*run, "commit", "-qm", "what people said"], check=True, capture_output=True)
+
+
+def test_what_people_said_to_the_role_is_never_lent_to_the_builder(context, cache, tmp_path):
+    """THE PRODUCT'S DOCUMENTS ARE LENT; WHAT PEOPLE SAID IS NOT. A context repository also keeps
+    the conversations people had with the product owner role — each person's own, and the room's —
+    and their distillations. Those are people's words, held in confidence: a builder that could
+    open them could quote one person's private conversation in a pull request."""
+    _with_peoples_words(context)
+    material = pm.lend(a_project(tmp_path), a_card(), cache=cache)      # no pin: the head
+    try:
+        assert material.unread == "" and material.host_dir is not None
+        lent = sorted(p.relative_to(material.host_dir).as_posix()
+                      for p in material.host_dir.rglob("*") if p.is_file())
+        assert (material.host_dir / REQUIREMENT_PATH).is_file(), lent
+        assert not [p for p in lent if p.startswith(("conversations/", ".distilled/"))], lent
+        assert not (material.host_dir / "conversations").exists()
+        assert not (material.host_dir / ".distilled").exists()
+    finally:
+        pm.give_back(material)
+
+
+def _one_more_commit(context, files: dict[str, str | None], said: str) -> str:
+    """`files` written on top of the context repository (None: removed), committed; the commit BEFORE
+    it, which a card can pin."""
+    repo = context.path
+    run = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t",
+           "-c", "commit.gpgSign=false"]
+    before = subprocess.run([*run, "rev-parse", "HEAD"], check=True, capture_output=True,
+                            text=True).stdout.strip()
+    for rel, text in files.items():
+        if text is None:
+            (repo / rel).unlink()
+            continue
+        (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+        (repo / rel).write_text(text)
+    subprocess.run([*run, "add", "-A"], check=True, capture_output=True)
+    subprocess.run([*run, "commit", "-qm", said], check=True, capture_output=True)
+    return before
+
+
+@pytest.mark.parametrize("spelled", [
+    "conversations/direct/ab12cd34/2026-01.md", "./conversations/direct/ab12cd34/2026-01.md",
+    "requirements/../conversations/direct/ab12cd34/2026-01.md",
+    "conversations\\direct\\ab12cd34\\2026-01.md", "Conversations/direct/ab12cd34/2026-01.md",
+    "conversations/direct/ab12cd34", "conversations", ".distilled/room/90ae/gist.md"])
+def test_a_card_that_names_a_conversation_as_its_source_is_never_handed_it(context, cache, tmp_path,
+                                                                          spelled):
+    """A card's text is data. The export leaves people's words out of the tree; the commit a card pins
+    is another road to the same files, closed to every spelling of them, a folder's list included."""
+    _with_peoples_words(context)
+    pin = _one_more_commit(context, {"documents/later.md": "later\n"}, "so the pin is not the head")
+
+    material = pm.lend(a_project(tmp_path), a_card(pin=pin, cites=None, requirement_path=spelled),
+                       cache=cache)
+
+    try:
+        handed = material.for_the_brief()
+        assert handed.requirement_text == "" and not handed.requirement_found, handed
+        assert "not the product's material" in material.note, material.note
+        assert handed.requirement_at_the_pin == ""
+        assert pm._text_at(context.path, pin, spelled) is None
+        assert pm._text_at(context.path, pin, f"./{REQUIREMENT_PATH}"), "a plain path is still read"
+    finally:
+        pm.give_back(material)
+
+
+def test_a_requirement_renamed_since_the_pin_is_read_at_the_pin_and_no_record_stands_for_it(
+        context, cache, tmp_path):
+    """The product declares itself and numbers its design records as it numbers its requirements.
+    The file the card names is gone from the head; the pin still holds it, and that text is the
+    authority — never the head's, nor the record of the same number."""
+    at_the_pin = (context.path / REQUIREMENT_PATH).read_text()
+    pin = _one_more_commit(context, {
+        REQUIREMENT_PATH: None, "requirements/0011-renamed.md": "# Reworded and renamed\n",
+        "design-records/0011-a-record.md": "# A design record\n",
+        f"{namespace.DIR}/product.yaml": "product: shop\nsources: [acme/shop]\n"}, "renamed")
+
+    pinned = pm.lend(a_project(tmp_path), a_card(pin=pin), cache=cache)
+    unpinned = pm.lend(a_project(tmp_path), a_card(), cache=cache)
+
+    try:
+        assert pinned.unread == "" and pinned.requirement_text == at_the_pin
+        assert pinned.at_the_pin and pinned.requirement_moved
+        assert unpinned.requirement_path == "requirements/0011-renamed.md"
+        assert "Reworded" in unpinned.requirement_text
+    finally:
+        pm.give_back(pinned)
+        pm.give_back(unpinned)
+
+
+@pytest.mark.parametrize("breaks", ["the checkout", "the work directory", "the archive",
+                                    "the sealing"])
+def test_a_context_repository_that_cannot_be_lent_is_said_and_leaves_nothing_behind(
+        context, cache, tmp_path, monkeypatch, caplog, breaks):
+    """`lend` raises nothing: whatever stopped it is the material's `unread` and a line of the log, and
+    no half-written export stays on the worker's disk."""
+    work = tmp_path / "work"
+    work.mkdir()
+    monkeypatch.setenv("BEEVERFORGE_WORK_DIR", str(work))
+    if breaks == "the checkout":
+        monkeypatch.setattr(RepoCache, "sync", lambda self, *a, **kw: None)
+    elif breaks == "the work directory":
+        (tmp_path / "a-file").write_text("not a folder")
+        monkeypatch.setenv("BEEVERFORGE_WORK_DIR", str(tmp_path / "a-file"))
+    elif breaks == "the archive":
+        # git archive itself exits non-zero, after the directory was made under `work`
+        monkeypatch.setattr(pm, "_tree_to_lend", lambda served: "0" * 40)
+    else:
+        def stops(root):
+            raise ValueError("a failure nobody listed")
+        monkeypatch.setattr(pm, "_seal", stops)
+
+    with caplog.at_level(logging.WARNING):
+        material = pm.lend(a_project(tmp_path), a_card(pin=context.pin), cache=cache)
+
+    assert material.host_dir is None and material.unread
+    assert "BEEVERFORGE_PRODUCT_MATERIAL_UNREAD" in caplog.text
+    assert list(work.iterdir()) == [], "an export was left behind"
+    if breaks in ("the archive", "the sealing"):
+        assert "could not be exported" in material.unread, material.unread
+
+
+def test_a_card_that_pins_nothing_is_lent_the_head(context, cache, tmp_path):
+    material = pm.lend(a_project(tmp_path), a_card(pin=""), cache=cache)
+    try:
+        assert material.commit == context.head and not material.at_the_pin
+        assert REWRITTEN in (material.host_dir / REQUIREMENT_PATH).read_text()
+    finally:
+        pm.give_back(material)
+
+
+def test_a_pin_the_repository_does_not_hold_is_said_and_the_head_lent(context, cache, tmp_path,
+                                                                     caplog):
+    caplog.set_level(logging.WARNING, logger="beeverforge.product_material")
+    material = pm.lend(a_project(tmp_path), a_card(pin="deadbeefdeadbeef"), cache=cache)
+    try:
+        assert material.commit == context.head and not material.at_the_pin
+        assert "deadbeefdead" in material.note and "head" in material.note
+        assert "BEEVERFORGE_PRODUCT_MATERIAL_UNPINNED" in caplog.text
+    finally:
+        pm.give_back(material)
+
+
+def test_what_is_lent_has_no_git_and_a_write_to_it_fails_and_it_is_given_back(context, cache,
+                                                                              tmp_path):
+    material = pm.lend(a_project(tmp_path), a_card(pin=context.pin), cache=cache)
+    lent = material.host_dir
+    try:
+        assert lent.name.startswith(pm.PREFIX)
+        assert not (lent / ".git").exists(), "the export carries no credential and no history"
+        assert not os.access(lent / REQUIREMENT_PATH, os.W_OK) or AS_ROOT
+        if not AS_ROOT:
+            with pytest.raises(PermissionError):
+                (lent / REQUIREMENT_PATH).write_text("rewritten by the builder")
+            with pytest.raises(PermissionError):
+                (lent / "planted.md").write_text("added by the builder")
+    finally:
+        pm.give_back(material)
+    assert not lent.exists() and material.host_dir is None
+    pm.give_back(material)  # idempotent
+
+
+def test_a_file_past_the_bound_is_left_out_and_named(context, cache, tmp_path, monkeypatch,
+                                                     caplog):
+    caplog.set_level(logging.WARNING, logger="beeverforge.product_material")
+    monkeypatch.setattr(pm, "FILE_MAX_BYTES", 150)
+    material = pm.lend(a_project(tmp_path), a_card(pin=context.pin), cache=cache)
+    try:
+        assert material.left_out_count >= 1 and REQUIREMENT_PATH in material.left_out
+        assert not (material.host_dir / REQUIREMENT_PATH).exists()
+        assert "were left out by the bounds" in caplog.text, caplog.text
+        assert "BEEVERFORGE_PRODUCT_MATERIAL_BOUNDED project=" in caplog.text
+    finally:
+        pm.give_back(material)
+
+
+def test_a_pinned_requirement_past_the_bound_is_neither_carried_nor_written(context, cache,
+                                                                             tmp_path, monkeypatch):
+    """The commit a card pins is another road to a file: the bound of one lent file holds there
+    too, in memory and on disk."""
+    monkeypatch.setattr(pm, "FILE_MAX_BYTES", 150)
+    monkeypatch.setattr(pm, "REQUIREMENT_INLINE_MAX", 100)
+    material = pm.lend(a_project(tmp_path), a_card(pin=context.pin), cache=cache)
+    try:
+        assert material.unread == "" and not material.at_the_pin
+        assert material.requirement_text == "" and material.requirement_at_the_pin == ""
+        assert "past the bound" in material.note, material.note
+        assert not (material.host_dir / pm.AT_THE_PIN).exists()
+        assert pm._text_at(context.path, context.pin, REQUIREMENT_PATH) is None
+    finally:
+        pm.give_back(material)
+
+
+def test_a_moved_requirement_too_long_to_inline_is_lent_at_the_pin_beside_the_tree(
+        context, cache, tmp_path, monkeypatch):
+    monkeypatch.setattr(pm, "REQUIREMENT_INLINE_MAX", 10)
+    material = pm.lend(a_project(tmp_path), a_card(pin=context.pin), cache=cache)
+    try:
+        assert material.at_the_pin and material.requirement_moved
+        assert material.requirement_text == ""
+        assert material.requirement_at_the_pin == f"{pm.AT_THE_PIN}/{REQUIREMENT_PATH}"
+        copy = material.host_dir / material.requirement_at_the_pin
+        assert copy.read_text() == REQUIREMENT_AT_THE_PIN
+        assert not os.access(copy, os.W_OK) or AS_ROOT, "the copy is sealed with the tree"
+    finally:
+        pm.give_back(material)
+
+
+def test_a_pin_that_does_not_hold_the_named_path_is_said(context, cache, tmp_path):
+    card = a_card(pin=context.pin, requirement_path="requirements/0099-never-written.md",
+                  cites=None)
+    material = pm.lend(a_project(tmp_path), card, cache=cache)
+    try:
+        assert not material.at_the_pin and material.requirement_text == ""
+        assert "does not hold `requirements/0099-never-written.md`" in material.note
+    finally:
+        pm.give_back(material)
+
+
+def test_a_project_without_a_context_repository_is_lent_nothing_and_nothing_is_asked(tmp_path):
+    class _Untouchable:
+        def sync(self, *args, **kwargs):
+            raise AssertionError("the repository cache was asked for a project with none")
+
+    assert pm.lend(a_project(tmp_path, docs_repo=""), a_card(), cache=_Untouchable()) is None
+
+
+def test_give_back_never_deletes_a_directory_it_did_not_lend(tmp_path, caplog):
+    caplog.set_level(logging.ERROR, logger="beeverforge.product_material")
+    other = tmp_path / "somebody-elses"
+    other.mkdir()
+    (other / "kept.md").write_text("kept\n")
+
+    pm.give_back(pm.ProductMaterial(docs_repo=DOCS_REPO, host_dir=other))
+
+    assert (other / "kept.md").is_file()
+    assert "BEEVERFORGE_PRODUCT_MATERIAL_NOT_REMOVED" in caplog.text
+
+
+@pytest.mark.parametrize("bound", ["FILES_MAX", "TOTAL_MAX_BYTES"])
+def test_the_count_and_the_total_bound_what_is_lent(context, cache, tmp_path, monkeypatch, bound):
+    monkeypatch.setattr(pm, bound, 1 if bound == "FILES_MAX" else 200)
+    material = pm.lend(a_project(tmp_path), a_card(), cache=cache)
+    try:
+        lent = [p for p in material.host_dir.rglob("*") if p.is_file()]
+        assert material.left_out_count >= 1 and material.left_out
+        if bound == "FILES_MAX":
+            assert len(lent) == 1, lent
+        else:
+            assert sum(p.stat().st_size for p in lent) <= 200
+    finally:
+        pm.give_back(material)
