@@ -442,7 +442,7 @@ def test_children_the_board_accepted_are_claimed_in_order(monkeypatch):
 
     assert out == "split into #101, #102"
     assert tracker.board.moves == [("101", JobState.TODO), ("102", JobState.TODO)]
-    assert "in TO-DO — they will run one at a time" in tracker.closed[1]
+    assert "in TO-DO — each starts only after the part before it is delivered" in tracker.closed[1]
     from beeverforge.techlead import voice
 
     said = notifier.sent[0]["message"]

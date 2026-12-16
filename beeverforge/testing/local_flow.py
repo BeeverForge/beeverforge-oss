@@ -281,6 +281,13 @@ def _tiny_repo(manifest_extra: str = "", files: dict[str, str] | None = None) ->
     return d
 
 
+class _NoPullRequests:
+    """The forge as this harness has it: no card ever opened a pull request."""
+
+    def pr_for_head(self, head: str, *, repo: str = "") -> str:
+        return ""
+
+
 class _NoJobsRunning:
     """The engine the pickup asks for running jobs: in this harness one card runs at a time, and
     it is done before the next scan, so none is running when the queue is read."""
@@ -341,6 +348,10 @@ def run_flow(*, seed_title: str, sizer, seed_body: str = "A big bundle of work."
         st.enter_context(mock.patch.object(forge_registry, "clone_url_for",
                                            lambda project, repo="", *, token=None: str(origin)))
         st.enter_context(mock.patch.object(bot_mod, "forge_token", lambda: None))
+        # THE FORGE THE PICKUP ASKS whether a closed part's pull request was merged (#1160): this
+        # harness delivers a card by closing its issue (`coded`) and opens no pull request, so it
+        # answers that no card ever had one
+        st.enter_context(mock.patch.object(acts, "_forge_for", lambda project: _NoPullRequests()))
         st.enter_context(mock.patch.object(factory_mod, "github_app_token_from_env", lambda: None))
         # Patch where the class is DEFINED, not the package re-export: the harness resolver
         # imports it from `agent.claude_code` at call time, so a patch on the re-export would
