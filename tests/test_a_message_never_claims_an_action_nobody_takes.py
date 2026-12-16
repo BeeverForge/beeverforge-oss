@@ -84,11 +84,25 @@ def test_the_sentence_says_what_happened_and_refuses_to_guess_WHICH():
         "the park of a pass that changed nothing no longer says the sentence this file pins")
     block = src[src.index("def _changed_nothing("):src.index("def spec_verdict(")]
     assert "changed nothing" in block
-    code_case = block[block.index("return (f\"the agent finished"):]
-    assert "name the file or behaviour that should change" in code_case and (
-        "or close the card if what it asks for is already true" in code_case), (
-        "for a card that delivers code the message picks one of the two explanations it cannot "
-        "distinguish")
+    # NEITHER EXPLANATION IS PICKED, AND NO GENERIC REMEDY IS OFFERED: the sentence carries the
+    # builder's finding, or says the builder gave no reason and quotes its last words as that;
+    # refining the card is the product owner's. Said by the function itself, for a card that
+    # delivers code and one that delivers a document, with the builder's finding and without
+    from beeverforge.contracts import Ticket
+    from beeverforge.contracts.refinement import RefinementFinding
+
+    found = RefinementFinding(needed="the input rule R3 reads",
+                              text="it needed “the input rule R3 reads”.")
+    for deliverable in (None, "document"):
+        ticket = Ticket(id="#1", title="Fix the totals", objective="Fix them.", repo="x/y",
+                        deliverable=deliverable)
+        silent = machine._changed_nothing(ticket, "bf/1")
+        told = machine._changed_nothing(ticket, "bf/1", account="I looked at the totals.")
+        assert "the builder gave no reason" in silent and "the builder gave no reason" in told
+        assert "“I looked at the totals.”" in told
+        for said in (silent, told, machine._changed_nothing(ticket, "bf/1", found)):
+            assert "name the file or behaviour" not in said, said
+            assert "already true" not in said and "configuration or verification" not in said
     for vendor_noise in ("GraphQL", "gh pr create", "No commits between"):
         assert vendor_noise not in block, f"the park note still speaks {vendor_noise!r}"
 

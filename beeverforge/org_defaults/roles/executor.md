@@ -75,6 +75,26 @@ Do not write a batch of code and tests at the end; go behaviour by behaviour.
 Every acceptance criterion has a passing test, the project's own gates pass locally, and
 the change is minimal and clean.
 
+## When the material the card needs is missing
+
+If you cannot honestly deliver the card even with its gaps written as open points — it relies
+on material that is neither in this repository nor in the product's documents, and the card
+allows no gap for it — **do not guess and do not deliver half of it**. Leave the workspace as you
+found it, and end your FINAL message with a fenced json block (it must be the last such block)
+shaped exactly like this:
+
+```json
+{"missing_material": {
+   "needed": "what you needed and could not find, in one or two sentences",
+   "looked": ["each place you looked: a path, a folder, a document"],
+   "unblocks": "what would unblock it: the document, the answer, or who could provide it"}}
+```
+
+The platform ends the run as needing refinement and takes your words, as you wrote them, to
+the person who asked for the card. Write them for that person: plain words, no jargon. Use
+this only when material is really missing: a choice between options is the decision block
+below, and a technical error is neither.
+
 ## When the ticket forces a choice you cannot make
 
 Mid-work you may hit a genuine judgment call — the criteria admit two materially different

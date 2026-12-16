@@ -8,9 +8,11 @@ Each row breaks one guard added after the review and must turn its test red:
   3. `none` inside a `depends_on` list is no card; a shape that is no ref and no list is no
      decision.
   4. A reason longer than the dictated limit is refused in a sentence at every door.
+  5. A stopped pass that changed files and said what it lacked is judged by its change.
 """
 
 WAITS = "tests/test_a_wait_is_a_decision_never_a_mention.py"
+LACKS = "tests/test_what_the_builder_lacks_is_said.py"
 TEST = WAITS
 
 MODULE = "beeverforge/product/module.py"
@@ -19,6 +21,7 @@ CATALOG = "beeverforge/actions/catalog.py"
 ROLE = "beeverforge/product/role.py"
 AUTHORING = "beeverforge/product/authoring.py"
 PARSE = "beeverforge/adapters/tracker/parse.py"
+MACHINE = "beeverforge/orchestrator/machine.py"
 
 MUTATIONS = [
 
@@ -69,4 +72,12 @@ MUTATIONS = [
     ("the row records a reason of any length", CATALOG,
      "    if len(why) > DICTATED_LIMIT:\n        return refused(INVALID, f\"nothing was changed: the reason is",
      "    if False:\n        return refused(INVALID, f\"nothing was changed: the reason is"),
+
+    ("a stopped pass that wrote half a document ends as material missing", MACHINE,
+     "        return rc == 0 and not status.strip() and self._unchanged(ws, base)",
+     "        return True", LACKS),
+
+    ("a stopped pass with a commit on its branch is taken for one that changed nothing", MACHINE,
+     "        return rc == 0 and not status.strip() and self._unchanged(ws, base)",
+     "        return rc == 0 and not status.strip()", LACKS),
 ]
