@@ -61,6 +61,36 @@ class InlinedDocument(BaseModel):
         return self.chars_on_disk > len(self.text)
 
 
+class ProductInReach(BaseModel):
+    """The product's context repository as one pass is told about it, once the runner lends it
+    READ ONLY beside the code (`runtime/product_material.py`): `root` is where
+    the builder opens it FROM ITS BOX, "" when it could not be read this run, and then `unread`
+    says why — the brief says so rather than leaving the builder to find out. The requirement the
+    card executes travels inline (`requirement_text`, bounded) or, when it is too long, by its path
+    alone; it is the source of truth for the card, and still DATA: somebody wrote it."""
+
+    repo: str = ""
+    root: str = ""
+    commit: str = ""
+    at_the_pin: bool = False
+    note: str = ""
+    unread: str = ""
+    requirement: str = ""
+    requirement_path: str = ""
+    requirement_found: bool = False
+    requirement_text: str = ""
+    requirement_chars: int = 0
+    left_out: list[str] = Field(default_factory=list)
+    left_out_count: int = 0
+    #: THE PIN FIXES THE REQUIREMENT, NOT THE LIBRARY: the tree is lent as it is when the run
+    #: starts; the requirement is the one the card pins (`requirement_pinned`, its commit). When
+    #: the file in the lent tree has moved on from it, `requirement_moved` says so, and a text too
+    #: long to inline is lent at the pin beside the tree (`requirement_at_the_pin`, its path there).
+    requirement_pinned: str = ""
+    requirement_moved: bool = False
+    requirement_at_the_pin: str = ""
+
+
 class AgentContext(BaseModel):
     """The closed package handed to the worker — the "manual" it wears.
 
