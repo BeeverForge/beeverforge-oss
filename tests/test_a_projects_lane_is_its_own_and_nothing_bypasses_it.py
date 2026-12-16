@@ -159,6 +159,9 @@ class _Engine(_FakeTemporalClient):
 def start(monkeypatch):
     """`start --durable` on a project `tar`, its engine listing `running`, a floor of `floor`."""
     from beeverforge.registry import ProjectRegistry
+    from beeverforge.runtime import start_scope
+
+    monkeypatch.setattr(start_scope, "refusal", lambda project, ref: "")
 
     def _set(running: list[str], *, lane: int | None = None, floor: int = 3, language: str = "en"):
         project = _project(lane=lane, language=language)

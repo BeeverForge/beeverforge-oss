@@ -3950,6 +3950,11 @@ def run(
     from beeverforge.runtime.card_repo import _runner_view
 
     _not_on_a_shared_board(project)
+    from beeverforge.runtime.start_scope import refusal as start_scope_refusal
+
+    if why := start_scope_refusal(project, issue):
+        typer.echo(why)
+        raise typer.Exit(1)
     view, _ = _runner_view(project, issue)
     box = _box_kind(sandbox)
     resolved = resolve_box_image(view, explicit=image, sandbox=box)

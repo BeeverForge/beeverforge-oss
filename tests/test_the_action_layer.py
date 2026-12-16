@@ -1516,7 +1516,14 @@ def _start_project(**box_kw):
 
 
 @pytest.fixture
-def _start_env(monkeypatch, tmp_path):
+def _scope_admits(monkeypatch):
+    from beeverforge.runtime import start_scope
+
+    monkeypatch.setattr(start_scope, "refusal", lambda project, ref: "")
+
+
+@pytest.fixture
+def _start_env(monkeypatch, tmp_path, _scope_admits):
     from beeverforge.registry import ProjectRegistry
 
     project = _start_project()
@@ -1549,7 +1556,7 @@ async def test_start_creates_the_log_file_before_launching(monkeypatch, _start_e
     assert (tmp_path / "logs" / "demo" / "7-run.log").exists()
 
 
-async def test_start_refuses_a_box_image_the_local_sandbox_cannot_honour(monkeypatch):
+async def test_start_refuses_a_box_image_the_local_sandbox_cannot_honour(monkeypatch, _scope_admits):
     """The gap the move fixed: `trigger_job` never validated `box.image` before spawning the
     subprocess, so a bad declaration failed silently minutes later in a log file nobody was
     watching yet. Every other launch path (`temporal_start`, `scan`, `cli.poll`) already refuses
@@ -1652,7 +1659,7 @@ async def test_start_durable_reports_an_unreachable_engine(monkeypatch, _start_e
     assert out.code == actions.UNAVAILABLE
 
 
-def test_the_panel_local_start_route_maps_to_start(client, monkeypatch, tmp_path):
+def test_the_panel_local_start_route_maps_to_start(client, monkeypatch, tmp_path, _scope_admits):
     from beeverforge.registry import ProjectRegistry
 
     project = _start_project()
@@ -1665,7 +1672,7 @@ def test_the_panel_local_start_route_maps_to_start(client, monkeypatch, tmp_path
     assert r.status_code == 200 and r.json()["issue"] == "7"  # the '#' is stripped, once
 
 
-def test_the_panel_durable_start_route_maps_to_start(client, monkeypatch):
+def test_the_panel_durable_start_route_maps_to_start(client, monkeypatch, _scope_admits):
     client_stub = _FakeTemporalClient()
     monkeypatch.setattr("beeverforge.runtime.temporal.view.connect",
                         lambda: _AsyncReturns(client_stub))
@@ -1680,7 +1687,7 @@ def test_the_panel_durable_start_route_maps_to_start(client, monkeypatch):
     assert r.status_code == 200 and r.json()["workflow_id"] == "beeverforge-demo-7"
 
 
-def test_the_panel_durable_start_route_still_refuses_non_fargate(client, monkeypatch):
+def test_the_panel_durable_start_route_still_refuses_non_fargate(client, monkeypatch, _scope_admits):
     from beeverforge.registry import ProjectRegistry
 
     monkeypatch.setattr(ProjectRegistry, "get", lambda self, name: _start_project())

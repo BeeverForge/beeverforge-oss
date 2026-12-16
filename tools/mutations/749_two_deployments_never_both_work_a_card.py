@@ -110,13 +110,15 @@ MUTATIONS = [
 
     ("the non-durable start works a shared board's card without a claim",
      CATALOG,
-     "    if why := refused_without_the_engine(found):\n        return refused(CONFLICT, why)\n",
+     "        if why := refused_without_the_engine(found):\n"
+     "            return refused(CONFLICT, why)\n",
      ""),
 
     ("`run` works a shared board's card without a claim",
      CLI,
-     "    _not_on_a_shared_board(project)\n    view, _ = _runner_view(project, issue)\n",
-     "    view, _ = _runner_view(project, issue)\n"),
+     "    _not_on_a_shared_board(project)\n"
+     "    from beeverforge.runtime.start_scope import refusal as start_scope_refusal\n",
+     "    from beeverforge.runtime.start_scope import refusal as start_scope_refusal\n"),
 
     ("`poll` works a shared board's cards without a claim",
      CLI,

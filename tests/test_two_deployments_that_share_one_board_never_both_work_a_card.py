@@ -643,11 +643,13 @@ def test_a_card_started_without_the_engine_is_refused_on_a_shared_board(monkeypa
     from beeverforge import factory, paths
     from beeverforge.actions import catalog
     from beeverforge.actions.base import Actor
+    from beeverforge.runtime import start_scope
 
     _a_shared_project(on)
     spawned: list[list[str]] = []
     monkeypatch.setattr(factory, "resolve_box_image", lambda project, sandbox: "img")
     monkeypatch.setattr(paths, "project_log_dir", lambda project: tmp_path)
+    monkeypatch.setattr(start_scope, "refusal", lambda project, ref: "")
     monkeypatch.setattr(sp, "Popen", lambda argv, **kw: spawned.append(argv))
 
     outcome = asyncio.run(catalog._start(project="p", issue="10", sandbox="worktree",

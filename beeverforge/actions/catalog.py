@@ -745,6 +745,8 @@ async def _start(*, project: str, issue: str, by: Actor, sandbox: str = "",
     means for the synchronous CLI runner, which is new functionality, not a move; it is a genuine
     pre-existing gap and is named here so it is not lost in the drift moving this action was meant
     to end."""
+    import asyncio
+
     from beeverforge.factory import resolve_box_image
     from beeverforge.runtime.temporal.io import default_sandbox
 
@@ -758,6 +760,16 @@ async def _start(*, project: str, issue: str, by: Actor, sandbox: str = "",
     # alone.
     sandbox = (sandbox or "").strip().lower() or default_sandbox()
 
+    if not durable:
+        from beeverforge.runtime.claims import refused_without_the_engine
+
+        if why := refused_without_the_engine(found):
+            return refused(CONFLICT, why)
+    from beeverforge.runtime.start_scope import refusal as start_scope_refusal
+
+    if why := await asyncio.to_thread(start_scope_refusal, found, issue):
+        return refused(CONFLICT, why)
+
     if durable:
         return await _start_durable(found, issue, by=by, sandbox=sandbox, promote=promote,
                                     force=_said_yes(force))
@@ -765,11 +777,6 @@ async def _start(*, project: str, issue: str, by: Actor, sandbox: str = "",
     # A SHARED BOARD'S CARD IS CLAIMED BY ITS DURABLE JOB (#749). The detached `beeverforge run`
     # claims nothing, so on a board another deployment works it could work a card that deployment
     # holds: refused here, before anything is spawned, in the sentence the CLI says too.
-    from beeverforge.runtime.claims import refused_without_the_engine
-
-    if why := refused_without_the_engine(found):
-        return refused(CONFLICT, why)
-
     # The local path never validated `box.image` before this — a project that declared one for a
     # sandbox that cannot honour it failed silently, inside the detached subprocess, minutes
     # later, in a log file nobody was watching yet. `resolve_box_image` is cheap (no network, no
