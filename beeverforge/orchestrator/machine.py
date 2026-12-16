@@ -1734,8 +1734,11 @@ def _review_repair_brief(review: ReviewResult) -> _Brief:
     for c in _failed_criteria(review):
         found.append(f"- [criterion not met] {c}")
     # fixed here only what is in this pull request's scope (#1195); a rejection whose findings
-    # are ALL out of scope has nothing else to hand over, so it keeps handing them all
-    shown = [f for f in review.findings if f.in_scope] or list(review.findings)
+    # are ALL out of scope has nothing else to hand over, so it keeps handing them all — unless a
+    # failed criterion is there to hand over, which then stands alone
+    shown = [f for f in review.findings if f.in_scope]
+    if not shown and not _failed_criteria(review):
+        shown = list(review.findings)
     for f in shown:
         loc = f" ({f.file}:{f.line})" if f.file else (f" ({f.file})" if f.file else "")
         found.append(f"- [{f.severity}]{loc} {f.description}")

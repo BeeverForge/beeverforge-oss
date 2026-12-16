@@ -214,6 +214,20 @@ def test_a_criterion_failed_alone_runs_the_repair_and_the_brief_names_it(repo, t
     assert result.state is JobState.PR_OPEN
 
 
+def test_a_failed_criterion_with_only_an_out_of_scope_finding_briefs_the_criterion_alone(
+        repo, tmp_path):
+    failed = _review("approved", findings=[_f("high", in_scope=False)], acceptance=[
+        AcceptanceCheck(criterion="feature.py is wired into the CLI", status="failed",
+                        evidence="no caller")])
+    reviewer, agent = _Reviewer(failed, _review("approved")), _Agent()
+
+    _flow(repo, tmp_path, reviewer, agent)
+
+    assert len(agent.briefs) == 1
+    assert "feature.py is wired into the CLI" in agent.briefs[0]
+    assert "a high finding" not in agent.briefs[0]
+
+
 def test_a_model_rejection_whose_findings_are_all_out_of_scope_is_still_repaired(repo, tmp_path):
     rejected = _review("rejected", findings=[_f("high", in_scope=False)])
     reviewer, agent = _Reviewer(rejected, _review("approved")), _Agent()
