@@ -53,6 +53,8 @@ INSTALLER = ROOT / "install.sh"
 WORKFLOWS = ROOT / ".github" / "workflows"
 WORKFLOW = WORKFLOWS / "nightly-release.yml"
 ON_A_PULL_REQUEST = WORKFLOWS / "upgrade-rehearsal.yml"
+#: The review, which checks the release's own pull requests with the script's `own` (#1225).
+REVIEW = WORKFLOWS / "opus-semantic-review.yml"
 
 
 def _load(path: Path, name: str):
@@ -2141,7 +2143,7 @@ def _step(job: dict, step_id: str) -> dict:
 
 def _runs() -> list[str]:
     """Every `run:` the release's workflows hold, parsed: a comment naming a command runs nothing."""
-    return [step["run"] for path in (WORKFLOW, ON_A_PULL_REQUEST)
+    return [step["run"] for path in (WORKFLOW, ON_A_PULL_REQUEST, REVIEW)
             for job in _workflow(path)["jobs"].values() for step in job["steps"] if "run" in step]
 
 

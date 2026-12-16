@@ -1029,6 +1029,147 @@ def _command(command: list[str]) -> str:
     raise Stop(f"`{' '.join(command[:4])}` failed: {said}")
 
 
+#: The title `pull_request` gives a release's own pull request, before its merge adds the number.
+_DECLARES = re.compile(r"^The package declares (\S+)$")
+#: The development version `next_development` writes.
+_DEVELOPMENT = re.compile(r"^\d+\.\d+\.\d+\.dev0$")
+#: A commit id, and nothing git could read as a name or an option.
+_COMMIT = re.compile(r"^[0-9a-f]{40}$")
+#: What git's `--name-status` letters say a pull request did to a file.
+_DID = {"A": "adds", "C": "copies", "D": "removes", "M": "changes", "R": "renames",
+        "T": "changes the type of", "U": "leaves unmerged"}
+
+
+def own_pull_request(title: str, branch: str, base: str, head: str, *,
+                     root: Path = Path("."),
+                     run: Callable[[list[str]], str] = _command) -> tuple[str, list[str]]:
+    """The version one of the release's own pull requests declares, and one sentence for each
+    thing it holds that `pull_request` does not write: none when it holds exactly that (#1225).
+
+    READ FROM ITS COMMITS, NOT FROM WHAT IT SAYS. The review used to ask the model whether such
+    a pull request held what #881 lists, and the model's answer depends on things the pull
+    request does not: on 2026-12-13 it was "inconclusive" because CI had not finished on the
+    head, and on 2026-12-15 the model could not be reached. Either way a night stopped on a pull
+    request the release had written itself. What #881 lists is exact, so it is checked here the
+    way the release writes it:
+      - `pyproject.toml` and `beeverforge/__init__.py` are what `declare` writes over them;
+      - `docs/reference/openapi.json` differs in `info.version` alone, which says the version;
+      - for a final version, `CHANGELOG.md` gains one section above the ones it had, headed
+        `## x.y.z (date)` as `release_notes.py assemble` heads it and carrying the reference of
+        each fragment it removes, and `changes/` loses fragments and nothing else;
+      - nothing else is added, changed or removed.
+    Which words the notes use is not read: `assemble` wrote them, from the fragments.
+
+    `base` and `head` are commit ids in the checkout at `root`, compared from their merge base, as
+    GitHub compares a pull request. Every file is read from git's objects, never from the
+    checkout's tree, so nothing the pull request wrote runs or decides what is read."""
+    found = _DECLARES.match(title)
+    version = found.group(1) if found else ""
+    final = bool(_FINAL.match(version))
+    if not final and not _DEVELOPMENT.match(version):
+        return version, [f"its title, {title!r}, is not `The package declares x.y.z` or "
+                         f"`The package declares x.y.z.dev0`"]
+    if not _COMMIT.match(base) or not _COMMIT.match(head):
+        raise Stop(f"the base {base!r} and the head {head!r} have to be commit ids")
+    problems = []
+    if branch != f"version/{version}":
+        problems.append(f"its branch is `{branch}`, where the release writes `version/{version}`")
+    git = ["git", "-C", str(root)]
+    start = run([*git, "merge-base", base, head]).strip()
+
+    def show(commit: str, path: Path) -> str:
+        return run([*git, "cat-file", "blob", f"{commit}:{path.as_posix()}"])
+
+    # `-z`: each status and each path end in a NUL, so the last of them is followed by nothing.
+    listed = run([*git, "diff", "--name-status", "--no-renames", "--ignore-submodules=none", "-z",
+                  start, head]).split("\0")[:-1]
+    changed = dict(zip(listed[1::2], listed[0::2], strict=True))
+    writes = [PYPROJECT, PACKAGE, OPENAPI, *([CHANGELOG] if final else [])]
+    removed = []
+    for name, did in changed.items():
+        path = Path(name)
+        if path in writes and did == "M":
+            continue
+        if final and did == "D" and path.parent == FRAGMENTS and _FRAGMENT.match(path.name):
+            removed.append(_FRAGMENT.match(path.name).group("ref"))
+            continue
+        problems.append(f"it {_DID.get(did[:1], 'changes')} `{name}`, which the release does "
+                        f"not write")
+    for path in writes:
+        if path.as_posix() not in changed:
+            problems.append(f"it does not change `{path.as_posix()}`, where the release writes "
+                            f"{version}")
+
+    with tempfile.TemporaryDirectory() as scratch:
+        for path in (PYPROJECT, PACKAGE):
+            (Path(scratch) / path).parent.mkdir(parents=True, exist_ok=True)
+            (Path(scratch) / path).write_text(show(start, path), encoding="utf-8")
+        try:
+            declare(Path(scratch), version)
+        except Stop:
+            problems.append(f"`{PYPROJECT.as_posix()}` or `{PACKAGE.as_posix()}` has no version "
+                            f"line at its base")
+        else:
+            for path in (PYPROJECT, PACKAGE):
+                if changed.get(path.as_posix()) == "M" and \
+                        (Path(scratch) / path).read_text(encoding="utf-8") != show(head, path):
+                    problems.append(f"`{path.as_posix()}` changes more than its version line, "
+                                    f"or sets it to another version than {version}")
+
+    if changed.get(OPENAPI.as_posix()) == "M":
+        try:
+            before, after = json.loads(show(start, OPENAPI)), json.loads(show(head, OPENAPI))
+        except ValueError:
+            before = after = None
+        if not isinstance(before, dict) or not isinstance(before.get("info"), dict):
+            problems.append(f"`{OPENAPI.as_posix()}` has no `info` at its base")
+        elif after != {**before, "info": {**before["info"], "version": version}}:
+            problems.append(f"`{OPENAPI.as_posix()}` changes more than `info.version`, or does "
+                            f"not set it to {version}")
+
+    if final and changed.get(CHANGELOG.as_posix()) == "M":
+        before, after = show(start, CHANGELOG), show(head, CHANGELOG)
+        lines = before.splitlines(keepends=True)
+        at = next((i for i, line in enumerate(lines) if line.startswith("## ")), len(lines))
+        intro, older = "".join(lines[:at]), "".join(lines[at:])
+        if len(after) <= len(intro) + len(older) or not after.startswith(intro) \
+                or not after.endswith(older):
+            problems.append(f"`{CHANGELOG.as_posix()}` changes more than one new section above "
+                            f"the ones it had")
+        else:
+            section = after[len(intro):len(after) - len(older)]
+            headings = [line for line in section.splitlines() if line.startswith("## ")]
+            if len(headings) != 1 or not re.match(
+                    rf"## {re.escape(version)} \(\d{{4}}-\d{{2}}-\d{{2}}\)\n", section):
+                problems.append(f"the section `{CHANGELOG.as_posix()}` gains is not one section "
+                                f"headed `## {version} (date)`")
+            for ref in removed:
+                reference = f"#{ref}" if ref.isdigit() else ref
+                if f"({reference})" not in section:
+                    problems.append(f"it removes the fragment of {reference}, and the new section "
+                                    f"of `{CHANGELOG.as_posix()}` does not carry it")
+    return version, problems
+
+
+def own_report(version: str, problems: list[str]) -> tuple[str, str]:
+    """The review's verdict on one of the release's own pull requests, and its report, from what
+    `own_pull_request` found."""
+    what = (f"what #{SCOPE} lists for `{version}`: the version line of `pyproject.toml` and "
+            f"`beeverforge/__init__.py`, and `info.version` in `docs/reference/openapi.json`"
+            + (", to that version; and one new section of `CHANGELOG.md`, carrying each fragment "
+               "it removes from `changes/`." if _FINAL.match(version) else ", to that version."))
+    read = ("Read from its commits by `scripts/nightly_release.py own`, without the model "
+            "(#1225). CI is not read here: the nightly release merges it only once every check "
+            "of its head has passed.")
+    if not problems:
+        return "pass", (f"**Verdict: pass.** One of the release's own pull requests, which holds "
+                        f"exactly {what}\n\n{read}")
+    found = "\n".join(f"- {problem}" for problem in problems)
+    return "changes_requested", (
+        f"**Verdict: changes requested.** One of the release's own pull requests may hold only "
+        f"{what} This one does not:\n\n{found}\n\n{read}")
+
+
 def _listed(run: Callable[[list[str]], str], workflow: str, *where: str, repo: str) -> dict | None:
     """The newest run of a workflow that `where` selects, or none yet."""
     found = json.loads(run(["gh", "run", "list", "--repo", repo, "--workflow", workflow, *where,
@@ -1457,6 +1598,13 @@ def main(argv: list[str] | None = None) -> int:
     opening.add_argument("version")
     opening.add_argument("--issue", default="", help="the release's tracking issue")
     opening.add_argument("--as", dest="author", default="", help="the release App's slug")
+    owning = commands.add_parser("own", help="the review of a release's own pull request, as "
+                                             "`key=value` lines")
+    owning.add_argument("--title", required=True, help="the pull request's title")
+    owning.add_argument("--branch", required=True, help="the pull request's head branch")
+    owning.add_argument("--base", required=True, help="the pull request's base commit")
+    owning.add_argument("--head", required=True, help="the pull request's head commit")
+    owning.add_argument("--root", default=".", help="the checkout that holds both commits")
     commands.add_parser("ci", help="main's CI is green on a commit").add_argument("sha")
     commands.add_parser("left", help="no fragment is left at a commit").add_argument("sha")
     commands.add_parser("published", help="the release workflow published a tag") \
@@ -1563,6 +1711,12 @@ def main(argv: list[str] | None = None) -> int:
             print(published(args.tag, repo=repo))
         elif args.command == "push":
             _command(["git", "push", "origin", args.ref])
+        elif args.command == "own":
+            # THE REPORT IS ONE LINE OF JSON, as the review's step outputs carry the model's.
+            version, problems = own_pull_request(args.title, args.branch, args.base, args.head,
+                                                 root=Path(args.root))
+            found, report = own_report(version, problems)
+            print(f"verdict={found}\nreport={json.dumps(report)}")
         elif args.command == "pull-request":
             where = ""
             if os.environ.get("GITHUB_RUN_ID"):
