@@ -264,6 +264,23 @@ def test_a_forge_that_refuses_the_body_write_does_not_stop_the_job_and_the_card_
     assert any("change notes were not published" in e.message for e in events.events)
 
 
+def test_a_forge_that_cannot_read_the_body_does_not_stop_the_job_and_the_card_says_so(
+        repo: Path, tmp_path: Path):
+    _, forge = _first_pass(repo, tmp_path, _Notes("NOTES-A first"))
+    before = forge.opened["body"]
+    forge.pr_body = lambda *, pr, repo="": None  # the read fails: the forge answers nothing
+    events = InMemoryEventSink()
+
+    runner = _runner(repo, FakeTracker(_ticket()), GATED, tmp_path, agent=_Notes("NOTES-B"),
+                     reviewer=FakeReviewer(), forge=forge, events=events)
+    result = runner.repair_ci("#1", "please change it", pr_url=PR, human=True)
+
+    assert result.state is JobState.PR_OPEN, "the failed read stopped the job"
+    assert forge.opened["body"] == before, "a body was written over a read that failed"
+    said = [e.message for e in events.events if "change notes were not published" in e.message]
+    assert said and "could not be read" in said[0], said
+
+
 def _read_from_file(tmp_path: Path, text: str) -> tuple[str, int] | None:
     """The notes as the machine reads them: a real file in a real workspace directory."""
     path = tmp_path / run_contract.PR_NOTES_FILE
