@@ -202,7 +202,9 @@ def test_an_unreadable_schedule_is_never_reported_as_on(monkeypatch):
 
     out = CliRunner().invoke(app, ["poller", "status"]).output
 
-    assert "UNKNOWN" in out
+    # the poller's own line: the deploy watches' line says UNKNOWN too when the engine is not
+    # read, so a bare "UNKNOWN" stayed true with the poller's line cut out
+    assert "poller: UNKNOWN" in out
     assert "poller: ON" not in out
 
 
