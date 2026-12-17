@@ -199,6 +199,31 @@ def test_a_SCHEDULE_CREATED_LONG_AGO_AND_NEVER_FIRED_is_stopped():
     assert (got.word, got.cause) == ("Stopped", "poller_stalled")
 
 
+def test_a_POLLER_JUST_SWITCHED_ON_AGAIN_is_judged_from_its_RESUME():
+    """It could not fire while it was paused. Seen at every install: paused for an hour and a half,
+    resumed, and for one round the floor said Stopped — the age of the last round before the pause,
+    judged as if the schedule had been on all along. `switched_ago_s` is the moment the resume
+    left on the schedule's note (`view.intake`)."""
+    paused_for_long = {"fired_ago_s": 5400, "next_in_s": 150}
+    assert floor.state(world(intake=paused_for_long), "acme").cause == "poller_stalled"
+    got = floor.state(world(intake={**paused_for_long, "switched_ago_s": 20}), "acme")
+    assert got.word == "Armed", f"a poller resumed twenty seconds ago reads as {got.line!r}"
+    # ...and one resumed that then stays silent is found all the same: late, then stopped
+    late = floor.state(world(intake={**paused_for_long, "switched_ago_s": 600}), "acme")
+    assert (late.word, late.cause) == ("Unknown", "poller_late")
+    dead = floor.state(world(intake={**paused_for_long, "switched_ago_s": 2400}), "acme")
+    assert (dead.word, dead.cause) == ("Stopped", "poller_stalled")
+    # no next tick is no poller, however recently it was switched on
+    none = floor.state(world(intake={**paused_for_long, "next_in_s": -5, "switched_ago_s": 20}),
+                       "acme")
+    assert (none.word, none.cause) == ("Stopped", "poller_stalled")
+    # never fired, created long ago, switched on a moment ago: starting, not stopped
+    fresh = floor.state(world(intake={"fired_ago_s": None, "num_actions": 0,
+                                      "created_ago_s": 9000, "next_in_s": 100, "fired_at": None,
+                                      "switched_ago_s": 30}), "acme")
+    assert fresh.word == "Armed"
+
+
 def test_an_UNREADABLE_INTAKE_is_never_rendered_as_armed():
     got = floor.state(world(intake={"known": False, "on": None}), "acme")
     assert got.word == "Unknown" and got.cause == "unread"

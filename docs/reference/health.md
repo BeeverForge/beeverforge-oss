@@ -136,7 +136,7 @@ An age is how long the thing has been so. A threshold of `0` turns that level of
 | `factory.worker` | the engine's list of workers polling the job queue, and when the worker last started (the build it announced to the shared state directory) | `pollers`, `last_seen_s`, `started_at` | **fail**: no worker polls the queue — jobs are accepted and never run. Restart the worker; its log says why it stopped. `started_at` moving often means it restarts: read its log. |
 | `factory.version` | the installed version, and the builds the core and the worker announced | `version`, `core_build`, `worker_build`, `agree` | **warn**: the two run different builds — one was not restarted after an install. Restart the one that is behind. |
 | `factory.registry` | the registered projects | `projects` | **unknown**: the registry cannot be read — every project check is missing. Check the registry file the core reads. |
-| `factory.poller` | the poller's schedule: switched on, firing on time, or paused, and since when | `state` (`live`, `starting`, `paused`, `late`, `dead`, `never-fired`, `no-interval`, `unread`), `fired_ago_s`, `every_s`, `paused_s` | **warn/fail** paused past its threshold: no card is picked up; `beeverforge poller status` shows the note, `beeverforge poller resume` resumes it. **warn** late, **fail** dead: the schedule fires into nothing — check the worker. |
+| `factory.poller` | the poller's schedule: switched on, firing on time, or paused, and since when ([below](#the-poller)) | `state` (`live`, `starting`, `paused`, `late`, `dead`, `never-fired`, `no-interval`, `unread`), `fired_ago_s`, `every_s`; while paused `paused_s` and `paused_from` (`note`, `last-tick` or null); after a resume `resumed_s` | **warn/fail** paused past its threshold: no card is picked up; `beeverforge poller status` shows the note, `beeverforge poller resume` resumes it. **unknown** paused, and nothing says since when. **warn** late, **fail** dead: the schedule fires into nothing — check the worker. |
 | `factory.lanes` | the jobs running against the deployment's job ceiling, and the oldest running one | `in_use`, `ceiling`, `oldest_running_s` | **warn/fail** a job has run past its threshold, or **fail** one is wedged: open it on the panel's floor, stop or skip it. **warn** ceiling 0: `BEEVERFORGE_MAX_CONCURRENT_JOBS` is 0. |
 | `factory.waiting` | jobs waiting on a person (a decision, a merge, an approval, a park) | `jobs`, `oldest_s` (since the job started) | **warn/fail**: somebody's answer is overdue — the panel's inbox lists each with its question. |
 | `factory.model_routes` | the newest answered model pass of each harness and model, from the metrics store | `routes`: `{harness/model: {last_success, age_s}}` | **warn**: no model has answered for that long — on a busy factory, the model route or its credential is failing (`beeverforge doctor <project>`, the agent credential line); on a quiet one, raise the threshold. **unknown**: nothing recorded yet, or the deployment keeps no readable metrics store. |
@@ -155,10 +155,51 @@ An age is how long the thing has been so. A threshold of `0` turns that level of
 | `project.pickup` | whether the poller takes this project's cards | `on` | never alarms; read it beside `project.todo`. |
 | `project.todo` | the cards in the column the poller takes work from | `cards`, `oldest_s` (since the card was last updated — a board does not record when a card entered a column) | **warn** while pickup is on: the queue does not move — `factory.lanes` and `project.box_proof` say why. |
 | `project.needs_action` | the cards handed back to a person (the board's Needs Action stage) | `cards`, `oldest_s` (as above) | **warn/fail**: a card waits on a person — the card says what it needs. |
-| `project.deploy` | the after-merge deploy watch of the newest merged job that has one, among the recent jobs | `last` (`deploying`, `deployed`, `deploy_failed`, `deploy_timeout`), `age_s` (since its merge) | **fail** red: the change merged and its deploy failed or never finished — the project's pipeline. |
+| `project.deploy` | the after-merge deploy watch of the newest merged job that has one, among the recent jobs — and, when that watch ended red, what the card's record says became of the card since ([below](#a-deploy-that-ended-red)) | `last` (`deploying`, `deployed`, `deploy_failed`, `deploy_timeout`), `age_s` (since its merge); for a red one `delivered` (true, false, or null when the record could not be read) and, once delivered, `run`, `run_sha`, `delivered_at` | **fail** red and not delivered: the change merged and its deploy failed or never finished — the project's pipeline. A later green run that contains the merge delivers the card and turns the check `ok` (`beeverforge act recheck_held -p <project>` looks now; the hourly round does it by itself). |
 | `project.box_proof` | whether the box the project's jobs run in is proven: the proof the poller's gate reads, and the hold the poller last announced for it (the freshness against the manifest is the poller's own check; a hold it announced shows here as `expired`) | `state` (`proven`, `expired`, `failed`, `unproven`, `not-gated` — a box this deployment does not gate on a proof), `at` | **fail** (pickup on) / **warn** (pickup off): no card of the project is taken — `beeverforge box prove <project>`. |
 | `project.readiness` | the readiness door's counters | `door`, `held`, `would_have_held`, `escaped`, `false_holds`, `caught`, `plans_recorded`, `plans_compared`, `plans_matched` | never alarms; the counters only grow — alarm on a change of `escaped` or `false_holds` if you want one. |
 | `project.notices` | the project's unanswered operator notices | `unanswered`, `oldest_s` | as `factory.notices`, for this project. |
+
+### The poller
+
+A pause is judged by its age, so the age has to be true. The engine keeps a schedule's switch and
+its note and no time for either, so `beeverforge poller pause` and `resume` (and the panel's and
+the API's `poller_pause` and `poller_resume`) write the moment at the end of the note they leave:
+`rolling to the next version [since 2026-12-16T21:04:05Z]`. Every reader here takes it off again,
+and `beeverforge poller status` shows the words alone.
+
+- `paused_from: "note"` — `paused_s` and `since` are that moment, exactly.
+- `paused_from: "last-tick"` — the pause recorded no time (it was made on the engine's own screen,
+  or by a version before this one). The schedule's last tick still bounds it: `paused_s` counts
+  from the first tick the schedule missed, one interval after its last, so the poller has been
+  paused for that long **at least** (the truth is less than one interval more). The sentence says
+  "at least".
+- `paused_from: null`, status `unknown` — paused, never fired, and no time on its note. Nothing can
+  date it: `beeverforge poller resume` it, and pause it again with `beeverforge poller pause` if
+  the hold is still wanted, which records one.
+
+A pause shorter than `poller_paused_warn_minutes` is `ok` and says "paused": a pause for an install
+does not alarm. A poller left paused reaches `warn`, then `fail`.
+
+After a resume the poller cannot have fired while it was paused, so whether it is firing is judged
+from the resume (`resumed_s`), not from the last round before the pause (`fired_ago_s`, which may
+be hours): `live` until it has been on for longer than two intervals without a tick, then `late`,
+then `dead`. A resume made on the engine's own screen records no time and is judged from the last
+tick: after a long pause it can read `dead` until the next round fires.
+
+### A deploy that ended red
+
+A merged job's row keeps the word its first deploy watch ended with. What became of the card
+afterwards is on the card's own record: the factory reads the pipeline's later runs each hour
+(`recheck_held`), and a green run whose commit contains the card's merge delivers the card, with
+that run as the proof; a person moving the card into Done delivers it too. So when the newest
+watched merge of a project is red, the check reads that one card's record:
+
+- delivered since — `ok`, `delivered: true`, and `run` and `run_sha` name the run that delivered it
+  (both null when a person did);
+- not delivered — `fail`, `delivered: false`, `since` the merge;
+- the record could not be read, or this deployment's store keeps none — `fail`, `delivered: null`,
+  and the sentence says it could not be read.
 
 ### The code map
 

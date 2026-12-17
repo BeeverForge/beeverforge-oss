@@ -20,8 +20,9 @@ import argparse
 import asyncio
 import logging
 import os
+import re
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -175,6 +176,39 @@ async def ensure_poller(*, every_minutes: int = 3, sandbox: str | None = None) -
         return f"kept {SCHEDULE_ID}"
 
 
+#: WHEN THE SWITCH WAS MOVED, WRITTEN WHERE THE SWITCH IS. The engine keeps a schedule's `paused`
+#: and its note, and no time for either: `info.last_updated_at` is not moved by a pause (seen on a
+#: deployment: None on a schedule paused for minutes, so a monitor could never tell a two-minute
+#: pause from a two-day one). The note is the one thing the pause and the resume write in the
+#: same call that moves the switch, so the time goes at its end, in a form a person reads on the
+#: engine's own screen too, and `read_note` takes it off again for every reader here. A switch
+#: moved anywhere else carries no stamp: nobody recorded when, and a reader is told so (`None`),
+#: never a guess.
+_SINCE = re.compile(r"\s*\[since (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)\]\s*$")
+
+
+def stamped(note: str, at: datetime) -> str:
+    """`note` with the moment the switch was moved at its end (`_SINCE`). A stamp the words already
+    end with is replaced: a note read back and handed in again says one time, the new one."""
+    words = read_note(note)[0]
+    stamp = f"[since {at.astimezone(UTC).strftime('%Y-%m-%dT%H:%M:%SZ')}]"
+    return f"{words} {stamp}" if words else stamp
+
+
+def read_note(note: object) -> tuple[str, datetime | None]:
+    """`(the words, when the switch was moved)` of a schedule's note: the words without the stamp
+    `stamped` wrote, and the stamp's time — None for a note that carries none."""
+    text = str(note or "")
+    found = _SINCE.search(text)
+    if not found:
+        return text, None
+    try:
+        at = datetime.strptime(found.group(1), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+    except ValueError:
+        return text, None       # shaped like a stamp and no date: a person's words, left whole
+    return text[:found.start()], at
+
+
 async def hold_poller(*, on: bool, note: str) -> dict:
     """Pause or resume the poller, and say what the state WAS.
 
@@ -193,18 +227,26 @@ async def hold_poller(*, on: bool, note: str) -> dict:
     it is the only record of WHY the queue is held; the ladder prints it beside the paused state.
     An unexplained pause is indistinguishable from an outage to the next person who looks.
 
-    Returns `{changed, was_on, note}`. `changed=False` on a no-op — pausing what is already paused
-    is a sentence, not an error, and the caller reports it without pretending to have acted."""
+    AND IT SAYS SINCE WHEN (`stamped`): the engine records no time for a pause or a resume, so
+    the one this call makes is written at the end of the note it leaves. The health answer judges
+    a pause by its age from it, and a resumed poller's silence from the resume, not from the last
+    round before the pause (`view.intake`, `ladder.poller_evidence`).
+
+    Returns `{changed, was_on, note}`, the note as a person wrote it, without the stamp.
+    `changed=False` on a no-op — pausing what is already paused is a sentence, not an error, and
+    the caller reports it without pretending to have acted."""
     client = await connect()
     handle = client.get_schedule_handle(SCHEDULE_ID)
     desc = await handle.describe()
     was_on = not desc.schedule.state.paused
     if was_on == on:
-        return {"changed": False, "was_on": was_on, "note": str(desc.schedule.state.note or "")}
+        return {"changed": False, "was_on": was_on,
+                "note": read_note(desc.schedule.state.note)[0]}
+    left = stamped(note, datetime.now(UTC))
     if on:
-        await handle.unpause(note=note)
+        await handle.unpause(note=left)
     else:
-        await handle.pause(note=note)
+        await handle.pause(note=left)
     return {"changed": True, "was_on": was_on, "note": note}
 
 

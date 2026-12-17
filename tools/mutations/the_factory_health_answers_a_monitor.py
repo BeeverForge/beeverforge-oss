@@ -1,4 +1,15 @@
-"""`GET /api/v1/health`: the guards a monitor relies on, each cut and seen to go red.
+"""The factory's health answers a monitor truthfully — proven by breaking it.
+
+THE CLAIMS (the three wrong readings a live proof found, 2026-12-17):
+
+  1. **A pause is judged by its true age**: from the time the pause itself recorded, or from the
+     first tick it missed; and when nothing can date it, `unknown` — never a `warn` no length of
+     pause turns into `fail`.
+  2. **A red deploy is red only while its card is undelivered**: delivered since by a later green
+     run, it is `ok` and names the run; a delivery of an earlier change is not this merge's, and
+     the kept answer about another card is never this card's.
+
+AND THE GUARDS ITS PUBLIC REVIEW ASKED FOR:
 
 ROW 1 is the zero threshold: `0` turns a level off on every threshold, and the worker's limit was
 the one that forgot it — a setting meant to silence the check made it fail for ever.
@@ -21,7 +32,59 @@ turns a map that stopped matching a minute ago into `fail` at once.
 
 TEST = "tests/test_the_factory_health_answers_a_monitor.py"
 
+HEALTH = "beeverforge/observability/factory_health.py"
+
 MUTATIONS = [
+    # ── 1. the pause ───────────────────────────────────────────────────────────────────────────
+    ("the time the pause recorded is not read", HEALTH,
+     "    if at is not None:\n"
+     "        return at.isoformat(), max(0.0, (now - at).total_seconds()), \"note\"\n", ""),
+
+    ("a pause that recorded no time is never dated", HEALTH,
+     "    if fired is None or not every:\n", "    if True:\n"),
+
+    ("the pause is counted from the last tick, not from the first one missed", HEALTH,
+     "    missed = fired + timedelta(seconds=float(every))\n", "    missed = fired\n"),
+
+    ("a pause nothing can date is a warning that never fails", HEALTH,
+     "            return Check(name, UNKNOWN, f\"the poller is paused and nothing says since when "
+     "(its \"\n",
+     "            return Check(name, WARN, f\"the poller is paused and nothing says since when "
+     "(its \"\n"),
+
+    ("a pause is never judged by its age", HEALTH,
+     "        status = _by_age(age, 60 * t[\"poller_paused_warn_minutes\"],\n"
+     "                         60 * t[\"poller_paused_fail_minutes\"])\n",
+     "        status = WARN\n"),
+
+    # ── 2. the deploy ──────────────────────────────────────────────────────────────────────────
+    ("a red deploy stays red after its card is delivered", HEALTH,
+     "    if told.get(\"delivered\"):\n        value.update(",
+     "    if False:\n        value.update("),
+
+    ("a red deploy nobody delivered reads as delivered", HEALTH,
+     "    if told.get(\"delivered\"):\n        value.update(",
+     "    if True:\n        value.update("),
+
+    ("the delivery of an earlier change stands for this merge", HEALTH,
+     "    if reading.step(history).now != reading.DELIVERED:\n",
+     "    if not any(reading.step_of(r.event, r.facts) == reading.DELIVERED\n"
+     "               for r in history.rows):\n"),
+
+    ("the kept answer about another card answers for this one", HEALTH,
+     "        if isinstance(got, dict) and got.get(\"card\") != card:\n", "        if False:\n"),
+
+    ("a watch that ended green is asked about in the cards' record", HEALTH,
+     "    if last is None or last.get(\"deploy\") not in _RED:\n", "    if last is None:\n"),
+
+    ("the run's link, which names the client's forge, reaches the answer", HEALTH,
+     "            \"run\": str(proof.get(\"run\") or \"\") or None,\n",
+     "            \"run\": str(proof.get(\"run_url\") or \"\") or None,\n"),
+
+    # THE REVIEW'S GUARDS (the public pull request for the endpoint): what to install without the
+    # engine's client, a failed read kept for its window, a zero threshold off, and the code map's
+    # "since when" counted from the last trusted reading.
+
     ("a worker threshold of 0 no longer turns the level off: the check fails for ever",
      "beeverforge/observability/factory_health.py",
      "    if limit and seen is not None and seen >= limit:\n",

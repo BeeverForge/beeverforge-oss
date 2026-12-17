@@ -28,7 +28,8 @@ reading for the next one. A blocking read runs on a daemon thread of its own, ne
 executor the gate needs (`health._off_the_loop`). Nothing here writes, clones, fetches, pauses or
 asks a model: the knowledge map is read from what the refresh recorded (`knowledge/freshness.py`),
 the board from one listing of it, the jobs and the poller from the engine reads the floor already
-shares (`floor/reading.py`), the box from the proof and the hold the poller keeps.
+shares (`floor/reading.py`), the box from the proof and the hold the poller keeps, and what became
+of a card whose deploy ended red from that one card's record (`lifecycle/record.py`).
 
 SAFE TO HAND A MONITOR. The answer carries counts, ages, states, commits, versions and the names of
 checks and projects. No credential, no person's words (not even the note an operator left on a
@@ -48,7 +49,7 @@ import shutil
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from beeverforge.observability import health
@@ -293,20 +294,6 @@ def _no_reader(exc: ImportError) -> RuntimeError:
     return RuntimeError(why_the_engine_cannot_be_read(exc))
 
 
-async def _read_paused_since() -> str | None:
-    """When the poller's schedule was last changed — a pause is a change — as ISO, or None."""
-    try:
-        from beeverforge.runtime.temporal import view
-        from beeverforge.runtime.temporal.schedule import SCHEDULE_ID
-    except ImportError as exc:
-        raise _no_reader(exc) from exc
-
-    client = await view.connect()
-    described = await client.get_schedule_handle(SCHEDULE_ID).describe()
-    at = getattr(getattr(described, "info", None), "last_updated_at", None)
-    return at.astimezone(UTC).isoformat() if at else None
-
-
 async def _read_worker() -> dict:
     """The workers polling the job queue, as the engine last saw them."""
     try:
@@ -441,6 +428,33 @@ def _read_models(projects: list) -> dict[str, str]:
             if answered and at > last.get(route, ""):
                 last[route] = at
     return last
+
+
+def _read_delivery(project, card: str) -> dict:
+    """What the card's own record (`lifecycle/record.py`) says became of `card` since its merge:
+    `{"card", "delivered", "at", "run", "run_sha"}`. `delivered` is True when the card's latest
+    step is its delivery — by a later green run of the watched pipeline that contains its merge
+    (`runtime/later_deploy.py`: then `run` and `run_sha` name it) or by a person's move into Done
+    — False when the record holds no delivery after the merge, and None on a deployment whose
+    store keeps no such record (nothing can say). Read from the metrics store, as the model routes
+    and the readiness counters are; the run's link stays out: it names the client's forge."""
+    from beeverforge.contracts.refs import canonical_ref
+    from beeverforge.lifecycle import reading, record
+
+    out = {"card": card, "delivered": None, "at": None, "run": None, "run_sha": None}
+    try:
+        sink = record.keyed_sink()
+    except record.Unrecordable:
+        return out
+    history = record.read(sink, project.name, canonical_ref(card))
+    if reading.step(history).now != reading.DELIVERED:
+        return {**out, "delivered": False}
+    row = next(r for r in reversed(history.rows)
+               if reading.step_of(r.event, r.facts) == reading.DELIVERED)
+    proof = row.facts.get("deploy") if isinstance(row.facts.get("deploy"), dict) else {}
+    return {**out, "delivered": True, "at": row.ts or None,
+            "run": str(proof.get("run") or "") or None,
+            "run_sha": str(proof.get("run_sha") or "")[:12] or None}
 
 
 def _read_notices(project) -> list[str]:
@@ -628,7 +642,35 @@ def registry_check(source: Any) -> Check:
     return Check(name, OK, f"{len(source)} project(s) registered", {"projects": len(source)})
 
 
-def poller_check(floor: Any, paused_since: Any, t: dict, now: datetime) -> Check:
+def _paused_since(intake: dict, now: datetime) -> tuple[str | None, float | None, str | None]:
+    """`(since, age in seconds, where from)` of a paused poller, from the two things that can say:
+
+    `note`: the moment the pause itself recorded, at the end of the note it left on the schedule
+    (`schedule.stamped`, read by `view.intake` as `switched_at`). Exact.
+
+    `last-tick`: a pause that recorded nothing (made on the engine's own screen, or before the
+    stamp existed) still leaves the schedule's last tick, and the pause is no older than that
+    tick. One interval after it is the first tick the schedule missed: the poller has picked
+    nothing up since then at least, and that is the age judged. It may be short of the truth by
+    less than one interval, never over it for a schedule that was firing until it was paused.
+
+    `(None, None, None)` when neither is there — a paused schedule that never fired, or whose
+    history could not be read. Never the schedule's `last_updated_at`: the engine does not move it
+    for a pause (seen on a deployment: None after minutes paused, so the age was never known, the
+    check warned the second the poller was paused and never reached `fail`)."""
+    from beeverforge.knowledge.freshness import utc
+
+    at = utc(intake.get("switched_at"))
+    if at is not None:
+        return at.isoformat(), max(0.0, (now - at).total_seconds()), "note"
+    fired, every = utc(intake.get("fired_at")), intake.get("every_s")
+    if fired is None or not every:
+        return None, None, None
+    missed = fired + timedelta(seconds=float(every))
+    return missed.isoformat(), max(0.0, (now - missed).total_seconds()), "last-tick"
+
+
+def poller_check(floor: Any, t: dict, now: datetime) -> Check:
     from beeverforge.floor.ladder import poller_evidence
 
     name = "factory.poller"
@@ -644,16 +686,27 @@ def poller_check(floor: Any, paused_since: Any, t: dict, now: datetime) -> Check
     if verdict == "unread":
         return Check(name, UNKNOWN, "the poller's schedule could not be read", value, threshold)
     if verdict == "paused":
-        since = paused_since if isinstance(paused_since, str) else None
-        age = _age(since, now)
-        value["paused_s"] = age
+        since, age, where = _paused_since(intake, now)
+        value["paused_s"], value["paused_from"] = age, where
+        why = ("no card is picked up — why is the note on its schedule "
+               "(`beeverforge poller status`)")
+        if age is None:
+            # PAUSED, AND NOTHING SAYS SINCE WHEN: `unknown`, which is never `ok` — not a `warn`
+            # that no length of pause could ever turn into `fail`
+            return Check(name, UNKNOWN, f"the poller is paused and nothing says since when (its "
+                                        f"note carries no time, and it has no tick to count "
+                                        f"from): {why}", value, threshold)
         status = _by_age(age, 60 * t["poller_paused_warn_minutes"],
                          60 * t["poller_paused_fail_minutes"])
-        if age is None:
-            status = WARN
-        return Check(name, status, f"the poller is paused ({_hours(age)}): no card is picked up — "
-                                   f"why is the note on its schedule (`beeverforge poller status`)",
-                     value, threshold, since=since)
+        said = (f"the poller is paused ({_hours(age)})" if where == "note" else
+                f"the poller is paused, for {_hours(age)} at least (the pause recorded no time; "
+                f"counted from the first tick it missed)")
+        return Check(name, status, f"{said}: {why}", value, threshold, since=since)
+    # SWITCHED ON AGAIN AFTER ITS LAST TICK: the silence was judged from the resume
+    # (`ladder.poller_evidence`), and the value says so beside the age of that tick
+    resumed, fired = intake.get("switched_ago_s"), intake.get("fired_ago_s")
+    if resumed is not None and (fired is None or resumed < fired):
+        value["resumed_s"] = resumed
     if verdict in ("live", "starting"):
         return Check(name, OK, "the poller runs and fires on its schedule", value, threshold)
     if verdict == "late":
@@ -927,26 +980,66 @@ def needs_action_check(source: Any, t: dict, now: datetime) -> Check:
 _RED = ("deploy_failed", "deploy_timeout")
 
 
-def deploy_check(floor: Any, project: str, now: datetime) -> Check:
+def _newest_watched(floor: Any, project: str) -> dict | None:
+    """The newest merged job of `project` whose after-merge deploy is watched, among the recent
+    jobs — None when there is none, or the job list was not read."""
+    if not isinstance(floor, dict) or floor.get("jobs") is None:
+        return None
+    watched = sorted((j for j in floor["jobs"] if j.get("project") == project and j.get("deploy")),
+                     key=lambda j: str(j.get("close_time") or j.get("start_time") or ""))
+    return watched[-1] if watched else None
+
+
+def _red_card(floor: Any, project: str) -> str:
+    """The card whose watched deploy is the project's newest and red — `""` when there is none:
+    the one card whose record the answer then reads (`_read_delivery`)."""
+    last = _newest_watched(floor, project)
+    if last is None or last.get("deploy") not in _RED:
+        return ""
+    return str(last.get("issue") or "")
+
+
+def deploy_check(floor: Any, project: str, now: datetime, delivery: Any = None) -> Check:
+    """The project's newest watched merge. RED ONLY WHILE ITS CARD IS RED AND UNDELIVERED.
+
+    A job's row keeps the word its FIRST watch ended with, for good (`view._deploy_state`). A card
+    that watch left red is delivered later — by a later green run of the same pipeline that
+    contains its merge (`runtime/later_deploy.py`, the hourly round's `recheck_held`), or by a
+    person — and that is written on the card's record, never on the job's row. Read from the row
+    alone the check stayed `fail` until another card of the project merged and deployed (seen on a
+    deployment: still red a quarter of an hour after the card was in Done with its proof), an
+    alarm with nothing left to fix. `delivery` is what the record says of that card
+    (`_read_delivery`); a record that could not be read leaves the red watch standing, and says
+    so."""
     name = "project.deploy"
     if isinstance(floor, Unread):
         return _unknown(name, floor, "the job list")
     if floor.get("jobs") is None:
         return Check(name, UNKNOWN, "the job list could not be read")
-    watched = sorted((j for j in floor["jobs"] if j.get("project") == project and j.get("deploy")),
-                     key=lambda j: str(j.get("close_time") or j.get("start_time") or ""))
-    if not watched:
+    last = _newest_watched(floor, project)
+    if last is None:
         return Check(name, OK, "no after-merge deploy is watched among the recent jobs",
                      {"last": None})
-    last = watched[-1]
     at = str(last.get("close_time") or last.get("start_time") or "") or None
     age = _age(at, now)
     value = {"last": last["deploy"], "age_s": age}
-    if last["deploy"] in _RED:
-        return Check(name, FAIL, f"the last after-merge deploy is red ({last['deploy']}), "
-                                 f"{_hours(age)} after its merge", value, since=at)
-    return Check(name, OK, f"the last after-merge deploy is {last['deploy']} "
-                           f"({_hours(age)} since its merge)", value)
+    if last["deploy"] not in _RED:
+        return Check(name, OK, f"the last after-merge deploy is {last['deploy']} "
+                               f"({_hours(age)} since its merge)", value)
+    told = delivery if isinstance(delivery, dict) else {}
+    value["delivered"] = told.get("delivered")
+    if told.get("delivered"):
+        value.update(run=told.get("run"), run_sha=told.get("run_sha"),
+                     delivered_at=told.get("at"))
+        how = (f"a later green run delivered its card (run {told['run']}, which contains the "
+               f"merge)" if told.get("run") else "its card was delivered since")
+        return Check(name, OK, f"the last after-merge deploy was red ({last['deploy']}) and "
+                               f"{how}", value)
+    said = (f"the last after-merge deploy is red ({last['deploy']}), {_hours(age)} after its "
+            f"merge")
+    if told.get("delivered") is None:
+        said += "; whether its card was delivered since could not be read"
+    return Check(name, FAIL, said, value, since=at)
 
 
 def box_check(row: Any) -> Check:
@@ -1053,16 +1146,31 @@ async def report(*, now: datetime | None = None) -> dict:
 
     read, *each = await asyncio.gather(factory(), *(per_project(p) for p in projects))
     floor = read["floor"]
-    paused_since: Any = None
-    if isinstance(floor, dict) and (floor.get("intake") or {}).get("on") is False:
-        paused_since = await _source("paused_since", _read_paused_since).get(left())
+
+    async def delivery(p) -> Any:
+        """What the card's record says of the card whose watched deploy is `p`'s newest and red
+        (`_read_delivery`); None when no watch of `p` is red, and nothing is read. Kept under the
+        project's name: a kept answer about another card — the project's newest watched merge
+        moved on — is dropped and read again."""
+        card = _red_card(floor, p.name)
+        if not card:
+            return None
+        source = _source(f"delivery:{p.name}",
+                         lambda: _on_a_thread(lambda: _read_delivery(p, card)))
+        got = await source.get(left())
+        if isinstance(got, dict) and got.get("card") != card:
+            source.forget()
+            got = await source.get(left())
+        return got
+
+    delivered = await asyncio.gather(*(delivery(p) for p in projects))
 
     factory_checks = [
         engine_check(read["engine"]),
         worker_check(read["worker"], read["version"], t, now),
         version_check(read["version"]),
         registry_check(registry),
-        poller_check(floor, paused_since, t, now),
+        poller_check(floor, t, now),
         lanes_check(floor, t, now),
         waiting_check(floor, t, now),
         model_routes_check(read["models"], t, now),
@@ -1074,7 +1182,7 @@ async def report(*, now: datetime | None = None) -> dict:
     factory_checks = [_with_since("factory", c, now) for c in factory_checks]
 
     scopes = []
-    for p, got in zip(projects, each, strict=True):
+    for p, got, told in zip(projects, each, delivered, strict=True):
         row = got["row"]
         checks = [
             knowledge_map_check(got["knowledge_map"], p, t, now),
@@ -1084,7 +1192,7 @@ async def report(*, now: datetime | None = None) -> dict:
             pickup_check(row),
             todo_check(got["board"], row, t, now),
             needs_action_check(got["board"], t, now),
-            deploy_check(floor, p.name, now),
+            deploy_check(floor, p.name, now, told),
             box_check(row),
             readiness_check(row),
             _notices("project.notices", [got["notices"]], t, now, "the project's inbox"),

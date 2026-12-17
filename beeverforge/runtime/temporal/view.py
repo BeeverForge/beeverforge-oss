@@ -1233,15 +1233,21 @@ async def intake(client: Client) -> dict:
     minutes fast would read a healthy three-minute poller as stalled, and a slow one would read a
     dead poller as fresh — the reassuring direction, which is the expensive one. ISO strings ride
     along for display only, never for arithmetic.
+
+    AND SINCE WHEN THE SWITCH IS WHERE IT IS: `switched_ago_s` and `switched_at`, read from the
+    stamp the pause or the resume left at the end of its note (`schedule.stamped`) — the engine
+    itself keeps no time for either. `note` is the words without it. None when the note carries
+    no stamp (the switch was moved on the engine's own screen, or by a version before the stamp):
+    nobody recorded when, and no reader may guess it from the schedule's other times.
     """
-    from beeverforge.runtime.temporal.schedule import SCHEDULE_ID
+    from beeverforge.runtime.temporal.schedule import SCHEDULE_ID, read_note
 
     #: The shape every branch returns, so a caller never has to ask whether a key is present.
     #: `None` is the answer for "this deployment's engine did not tell us", which is a different
     #: thing from zero and must stay tellable apart from it.
     unread = {"fired_ago_s": None, "next_in_s": None, "every_s": None,
               "num_actions": None, "running_now": None, "created_ago_s": None,
-              "fired_at": None, "next_at": None}
+              "fired_at": None, "next_at": None, "switched_ago_s": None, "switched_at": None}
 
     async def _one(schedule_id: str) -> dict:
         try:
@@ -1270,7 +1276,14 @@ async def intake(client: Client) -> dict:
             log.warning("could not read the cadence of %s (%s) — the switch still answers",
                         schedule_id, str(exc)[:120])
             cadence = dict(unread)
-        return {"known": True, "on": not state.paused, "note": str(state.note or ""), **cadence}
+        words, moved = read_note(state.note)
+        if moved is not None:
+            from datetime import UTC, datetime
+
+            # clamped at zero, as every age here is (`_cadence._ago`)
+            cadence = {**cadence, "switched_at": moved.isoformat(),
+                       "switched_ago_s": max(0.0, (datetime.now(UTC) - moved).total_seconds())}
+        return {"known": True, "on": not state.paused, "note": words, **cadence}
 
     out = await _one(SCHEDULE_ID)
     # THE OTHER TWO STANDING LOOPS (#24 item 6). Only the poller was proven alive; the product
