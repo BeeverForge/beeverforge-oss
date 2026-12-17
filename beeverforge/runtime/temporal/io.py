@@ -1044,6 +1044,10 @@ class HoldSyncInput(BaseModel):
     #: The card's own branch, for the diagnosis to read the code the pull request holds and not the
     #: main line (#1022). `""` for an input recorded before this field: the base, as before.
     branch: str = ""
+    #: THE WHOLE CAUSE of a job that failed past its retries (`RunResult.failure`), for the
+    #: diagnosis to read after the note, which is the short sentence. `""` for an input recorded
+    #: before this field and for every park that has none.
+    failure: str = ""
     #: WHAT THE BUILDER SAID IT LACKED, part by part (`RunResult.refinement_finding`, as a mapping),
     #: and WHY THE RUN DELIVERED NOTHING (`refinement.cause_of`) — for the end of a run that found
     #: its card needs refinement (`end_for_refinement`), which routes it by that cause and builds

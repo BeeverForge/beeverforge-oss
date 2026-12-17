@@ -705,6 +705,13 @@ async def _once_merged(project, issue, state: str, action: dict | None) -> tuple
     return state, action
 
 
+def _without_the_failure(park: dict | None) -> dict | None:
+    """What a parked job answers, without the whole text of the failure behind it."""
+    if not isinstance(park, dict) or "failure" not in park:
+        return park
+    return {name: value for name, value in park.items() if name != "failure"}
+
+
 async def _domain_state(client: Client, wf) -> tuple[str, dict | None, bool]:
     """The job's domain state, any operator ACTION it's parked on, and whether the workflow is
     genuinely LIVE. Running: a single-line park (impediment/rate-limit) surfaces its real state
@@ -718,7 +725,10 @@ async def _domain_state(client: Client, wf) -> tuple[str, dict | None, bool]:
     if true == WorkflowExecutionStatus.RUNNING:
         try:
             handle = client.get_workflow_handle(wf.id, run_id=wf.run_id)
-            act = await handle.query(JobWorkflow.awaiting_action)  # parked (impediment/pause)?
+            # parked (impediment/pause)? Without the whole text of a failure: a person is shown the
+            # note, and what a failing tool printed can quote a credential. Whoever diagnoses from
+            # it asks the job itself and scrubs it (`RunResult.failure`)
+            act = _without_the_failure(await handle.query(JobWorkflow.awaiting_action))
             if act:
                 return (act.get("state") or "on_hold"), act, True
             mw = await handle.query(JobWorkflow.awaiting_merge)  # PR open, in the merge watch?

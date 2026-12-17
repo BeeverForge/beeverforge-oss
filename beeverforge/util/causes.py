@@ -27,6 +27,8 @@ one of them meant reading the wrong one about a third of the time.
 
 from __future__ import annotations
 
+import re
+
 #: Messages that carry no information — a wrapper's fixed string, or nothing at all. Compared
 #: case-insensitively against the stripped text, and matched EXACTLY: a real message that merely
 #: contains one of these ("activity task failed after 3 attempts: 401 from nuget.org") is the
@@ -103,6 +105,57 @@ def describe(exc: BaseException, *, limit: int = 300) -> str:
         if text:
             return _cap(f"{type(link).__name__}: {text}", limit)
     return _cap(type(exc).__name__, limit)
+
+
+def describe_whole(exc: BaseException, *, limit: int = 4000) -> str:
+    """`describe`'s whole text: `Type: message` with its lines kept, bounded to `limit`, and CUT AT
+    THE FRONT when too long, so the END survives.
+
+    For the reader that diagnoses a failure, not the one that is shown it. A tool that fails puts
+    the reason last (git's list of ignored paths, a compiler's final error, a test run's summary),
+    so the cut `describe` makes — a line, a limit, the front kept — is the one that removes it. A
+    cut text begins with "…", so nobody reads the rest as the start."""
+    for link in _chain(exc):
+        text = _informative(link)
+        if text:
+            return _tail(f"{type(link).__name__}: {text}", limit)
+    return _tail(type(exc).__name__, limit)
+
+
+def _tail(text: str, limit: int) -> str:
+    """`text` bounded to `limit`, the END kept, cut at a line start.
+
+    The cut can fall inside a credential (`https://user:SECRET@host`, a token) or right after the
+    label that names it (`Bearer |value`, `password: |value`, where the space is not a clean
+    start: the label is what the scrub recognises, and the value alone is no longer a shape it
+    knows). ONLY A NEWLINE IS A CLEAN START: everything up to and including the first newline of
+    what is kept goes with the cut; with no newline, its first three words (half a label, the
+    label and the value after it), and on while the words dropped end in a label (`Authorization:
+    Bearer |value`); nothing but the mark when no more words are left."""
+    text = text.strip()
+    if len(text) <= limit:
+        return text
+    kept = text[-max(1, limit - 1):]
+    if text[-len(kept) - 1] != "\n":
+        line = kept.find("\n")
+        if line != -1:
+            kept = kept[line + 1:]
+        else:
+            words = list(re.finditer(r"\S+", kept))
+            before, drop = text[:len(text) - len(kept)], 3
+            while drop < len(words) and _ends_in_a_label(before + kept[:words[drop - 1].end()]):
+                drop += 1
+            kept = kept[words[drop].start():] if drop < len(words) else ""
+    return "…" + kept.lstrip()
+
+
+_LABEL = re.compile(r"(?i)(?:bearer|basic|digest|negotiate|token|password|passwd|secret|key"
+                    r"|authorization|[:=])\s*$")
+
+
+def _ends_in_a_label(text: str) -> bool:
+    """Whether `text` ends in what names a credential, so the word after it is its value."""
+    return _LABEL.search(text) is not None
 
 
 def _cap(text: str, limit: int) -> str:

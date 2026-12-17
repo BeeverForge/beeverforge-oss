@@ -326,6 +326,17 @@ def scrub_spend(text: str) -> str:
 _CREDENTIAL_SHAPES = re.compile(
     r"\b(?:gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{16,}"
     r"|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|sk-[A-Za-z0-9_-]{16,})")
+#: A PRIVATE KEY, WHOLE OR CUT. Its lines are base64 with no name and no prefix, so none of the
+#: shapes below knows them: the block from its BEGIN line to its END line (or to the end of the text
+#: when the END was cut away); the base64 lines before an END line whose BEGIN was cut away; and any
+#: run of three or more consecutive lines of 60 to 76 base64 characters, which is how a key whose
+#: BEGIN and END are both gone still looks. A hash, a commit id, a diff and a stack trace are
+#: shorter, or one line, or not made of base64 alone.
+_PEM_BLOCK = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*"
+                        r"PRIVATE KEY-----|\Z)", re.S)
+_PEM_TAIL = re.compile(r"(?:[A-Za-z0-9+/=]+[ \t]*\n)*[A-Za-z0-9+/=]*[ \t]*"
+                       r"-----END [A-Z0-9 ]*PRIVATE KEY-----")
+_BASE64_LINES = re.compile(r"(?:^[A-Za-z0-9+/]{60,76}={0,2}[ \t]*(?:\n|\Z)){3,}", re.M)
 _USERINFO = re.compile(r"(\b[a-zA-Z][a-zA-Z0-9+.-]*://)[^\s/@]+@")
 #: The value of an `Authorization` header after a one-token scheme named by HTTP or a forge
 #: (`Bearer`, `Basic`, `token`, `Bot`, `Negotiate`, `NTLM`), as a header, a `curl -H` or a JSON key
@@ -517,6 +528,10 @@ def scrub_credentials(text: str, *, userinfo: str = "") -> str:
     # A function, not a template: a template reads every backslash of `userinfo` as an escape or a
     # group (`re.sub("(a)", r"\1x\d", "a")` raises `bad escape \d`, Python 3.12), so the text
     # would depend on what the caller's marker happens to contain.
+    if "PRIVATE KEY-----" in text:                  # the block shapes need their own marker
+        text = _PEM_BLOCK.sub(WITHHELD_CREDENTIAL, text)
+        text = _PEM_TAIL.sub(WITHHELD_CREDENTIAL, text)
+    text = _BASE64_LINES.sub(WITHHELD_CREDENTIAL + "\n", text)
     text = _USERINFO.sub(lambda m: m.group(0) if userinfo and m.group(0)[len(m.group(1)):] == "git@"
                          else m.group(1) + userinfo, text)
     text = _AUTHORIZATION.sub(lambda m: (m.group(1) or m.group(2)) + WITHHELD_CREDENTIAL, text)

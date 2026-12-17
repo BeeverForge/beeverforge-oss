@@ -2955,6 +2955,23 @@ async def run_staged(*, project: str, by: Actor, token: str = "") -> Outcome:
 
 # ── diagnose — why is it parked, and what would move it ─────────────────────────────────────────
 
+async def _the_whole_failure_of(client, project: str, ref: str) -> str | None:
+    """The whole text of the failure a parked job carries, asked of the job itself: the job list
+    the panel reads leaves it out (`view._without_the_failure`), since a failing tool's output can
+    quote a credential. "" when the job has none, None when it cannot be asked; the diagnosis
+    scrubs it and says when it could not be read."""
+    from beeverforge.runtime.temporal import view as tv
+    from beeverforge.runtime.temporal.workflow import JobWorkflow
+
+    try:
+        park = await tv.job_handle(client, project, ref).query(JobWorkflow.awaiting_action)
+    except Exception as exc:  # noqa: BLE001 — the diagnosis goes on, and is told
+        log.warning("BEEVERFORGE_FAILURE_TEXT_UNREAD could not ask #%s on %s for the whole text "
+                    "of its failure (%s)", ref, project, str(exc)[:120])
+        return None
+    return str((park or {}).get("failure") or "") if isinstance(park, dict) else ""
+
+
 async def _diagnose(*, project: str, issue: str, by: Actor) -> Outcome:
     """The tech-lead's analysis of a parked job, produced on demand.
 
@@ -3013,7 +3030,9 @@ async def _diagnose(*, project: str, issue: str, by: Actor) -> Outcome:
         change = 0
     ho = await asyncio.to_thread(diagnosis.diagnose, found, issue=ref,
                                  state=str(job.get("state") or ""),
-                                 note=str(act.get("note") or ""),
+                                 note=diagnosis.with_the_whole_cause(
+                                     str(act.get("note") or ""),
+                                     await _the_whole_failure_of(client, found.name, ref)),
                                  branch=job_branch(ref, change=change))
     if ho is None:
         return refused(

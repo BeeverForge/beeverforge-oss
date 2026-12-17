@@ -7594,7 +7594,8 @@ def _do_diagnose(inp: HoldSyncInput) -> bool:
     # unpacks a repo and a number just to concatenate a vendor's URL shape by hand.
     ref = str(inp.issue).strip()
 
-    ho = diagnosis.diagnose(project, issue=inp.issue, state=inp.state, note=inp.note,
+    ho = diagnosis.diagnose(project, issue=inp.issue, state=inp.state,
+                            note=diagnosis.with_the_whole_cause(inp.note, inp.failure),
                             tracker=tracker, branch=inp.branch,
                             ci_log=_the_failing_log(project, inp))
     if ho is None:
@@ -10965,7 +10966,15 @@ async def techlead_watch(project_name: str) -> str:
                              # this since #140 and the rounds never read it, so a job minutes from
                              # resuming on its own was announced to a client as needing a decision
                              # — while the panel, reading the same payload, said the opposite.
-                             wakes_at=str(state.get("wakes_at") or "")))
+                             wakes_at=str(state.get("wakes_at") or ""),
+                             # THE WHOLE CAUSE of a job that failed past its retries: `note` is
+                             # the short sentence and the reason is at the END of this text. The
+                             # workflow wrote it and cannot scrub (a scrub reads this process's
+                             # secrets, which a replay must not), and a tool that failed quotes
+                             # its own command line, a remote's address with a token in it
+                             # included: so it is scrubbed here, where it is first read outside
+                             # the engine, and whoever reads `Parked.failure` next gets it clean.
+                             failure=_scrubbed_failure(state.get("failure"))))
 
     # THE PRODUCT ROLE'S EVENT, BESIDE THE TECH-LEAD'S ROUND: the round already listed who waits
     # at the merge gate, so asking costs nothing more — and the answer goes to the requester's
@@ -11326,6 +11335,16 @@ def _sig_of(finding, parked: list) -> str:
         if job.ticket == finding.ticket:
             return signature(job.note)
     return signature(finding.detail)
+
+
+def _scrubbed_failure(text) -> str:
+    """A park's whole failure text (`RunResult.failure`) with every credential withheld, or "" when
+    the park carries none. The workflow wrote the text and could not scrub it; this is where it is
+    first read outside the engine."""
+    from beeverforge.runtime.failure_evidence import scrubbed
+
+    whole = str(text or "").strip()
+    return scrubbed(whole) if whole else ""
 
 
 def _idle_minutes(parked: list, running: int) -> float:

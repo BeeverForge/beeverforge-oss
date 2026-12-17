@@ -117,6 +117,10 @@ class Parked:
     #: WHICH queued cards wait behind it, by ref, as the same round read them — so the finding
     #: says which cards, not only how many. Empty where `holds` is 0.
     behind: list[str] = field(default_factory=list)
+    #: THE WHOLE CAUSE of a job that failed past its retries, as the park's payload carries it
+    #: (`RunResult.failure`): `note` is the short sentence, and the reason is at the END of the
+    #: text. "" for a park that has none.
+    failure: str = ""
 
 
 @dataclass
