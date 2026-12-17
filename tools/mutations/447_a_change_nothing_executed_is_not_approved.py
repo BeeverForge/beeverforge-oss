@@ -41,6 +41,12 @@ MUTATIONS = [
      "    if (result.review is not None and _not_verified(result.review)\n"
      "            and not (check_settles and manifest.merge_verified_by)):\n",
      "    if False:\n"),
+    # re-pinned for #1200: the hold has one exception, a NAMED check that passed on the head, and
+    # the cut that reaches that clause runs against the test that pins it
+    ("a change nobody verified merges whenever a check is named, passed or not", POLICY,
+     "            and not (check_settles and manifest.merge_verified_by)):\n",
+     "            and not manifest.merge_verified_by):\n",
+     "tests/test_a_named_check_settles_not_verified_for_the_merge.py"),
     ("a review bypasses the evidence check", MACHINE,
      "        return settle(review, review_input.validations)\n",
      "        return review\n"),

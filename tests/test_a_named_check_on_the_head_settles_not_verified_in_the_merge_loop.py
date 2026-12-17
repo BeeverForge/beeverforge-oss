@@ -19,6 +19,7 @@ Platform actions this relies on, and how each failure is handled:
 
 from __future__ import annotations
 
+import asyncio
 import json
 import subprocess
 import uuid
@@ -62,8 +63,10 @@ class _Forge:
 
     checks_are_typed = True
 
-    def __init__(self, frames):
+    def __init__(self, frames, *, other="pass"):
         self.frames, self.reads, self.merges, self.merged = list(frames), 0, 0, False
+        #: how the OTHER required check stands on the head: `pass` | `fail` | `pending`
+        self.other = other
 
     @property
     def frame(self):
@@ -85,7 +88,7 @@ class _Forge:
     def pr_checks(self, *, pr):
         head, by_sha = self._states()
         on_head = by_sha.get(head, {})
-        rows = [{"name": LINT, "bucket": "pass", "state": "SUCCESS", "blocking": True,
+        rows = [{"name": LINT, "bucket": self.other, "state": self.other.upper(), "blocking": True,
                  "kind": "code"}]
         state = on_head.get(NAMED)
         # a required check nobody reported on this commit is still PENDING to the forge
@@ -96,11 +99,14 @@ class _Forge:
 
     def failed_ci_logs(self, *, pr):
         # a red check is repaired only on evidence (`contracts/checks.py`): the review's own log
+        if self.other == "fail":
+            return "FAILED lint: unused import"
         return "FAILED semantic review: the change does not do what the issue asks" \
             if self.pr_head_check(pr=pr, check=NAMED) == "failure" else ""
 
     def mergeable_state(self, *, pr):
-        return "clean" if self.pr_head_check(pr=pr, check=NAMED) == "success" else "blocked"
+        named = self.pr_head_check(pr=pr, check=NAMED) == "success"
+        return "clean" if named and self.other == "pass" else "blocked"
 
     def force_merge(self, *, pr):
         self.merges += 1
@@ -118,12 +124,18 @@ def _not_verified() -> ReviewResult:
 _REPAIRS: list[CiRepairInput] = []
 
 
-@activity.defn(name="run_job")
-async def _opens_a_pull_request_nobody_verified(inp: RunJobInput) -> RunResult:
-    return RunResult(
-        ticket_id=inp.issue, state=JobState.PR_OPEN, pr_url=PR, branch="beeverforge/9",
-        auto_merge=False, review=_not_verified(),
-        validations=[ValidationResult(name="test", command="t", exit_code=0, passed=True)])
+def _run_job_that_opens_a_pull_request_nobody_verified(**update):
+    """The `run_job` mock every test shares: a pull request the factory's own review marks NOT
+    VERIFIED, with `update` laid over the result (a protected hit, say). No module state is
+    rebound: each test hands its own to the worker."""
+    @activity.defn(name="run_job")
+    async def run_job(inp: RunJobInput) -> RunResult:
+        return RunResult(
+            ticket_id=inp.issue, state=JobState.PR_OPEN, pr_url=PR, branch="beeverforge/9",
+            auto_merge=False, review=_not_verified(),
+            validations=[ValidationResult(name="test", command="t", exit_code=0, passed=True)],
+            **update)
+    return run_job
 
 
 @activity.defn(name="repair_ci")
@@ -138,8 +150,9 @@ async def _title(inp) -> str:
     return "a ticket"
 
 
-def _mocks():
-    return [_opens_a_pull_request_nobody_verified, _repair_stops, _title, mock_stop_job,
+def _mocks(run_job=None):
+    return [run_job or _run_job_that_opens_a_pull_request_nobody_verified(), _repair_stops, _title,
+            mock_stop_job,
             mock_refresh_knowledge, mock_promote_staging, mock_release_prod,
             _seal()]
 
@@ -174,9 +187,9 @@ def on_the_worker(monkeypatch):
     return use
 
 
-async def _run(env, *, days=1):
+async def _run(env, *, days=1, run_job=None):
     async with Worker(env.client, task_queue=TQ, workflows=[JobWorkflow],
-                      activities=_mocks_with_real_ones()):
+                      activities=_mocks_with_real_ones(run_job)):
         h = await env.client.start_workflow(
             JobWorkflow.run, JobParams(project="p", issue="9", promote=False,
                                        merge_deadline_days=days),
@@ -184,13 +197,13 @@ async def _run(env, *, days=1):
         return await h.result()
 
 
-async def _parked(env, **kw):
+async def _parked(env, run_job=None):
     """The park a failing check ends in: the job waits for a person, so it is read where it
     waits (`awaiting_action`) and then stopped."""
     from tests.a_job_workflow_on_a_test_queue import _wait_parked
 
     async with Worker(env.client, task_queue=TQ, workflows=[JobWorkflow],
-                      activities=_mocks_with_real_ones() + _quiet_notifiers()):
+                      activities=_mocks_with_real_ones(run_job) + _quiet_notifiers()):
         h = await env.client.start_workflow(
             JobWorkflow.run, JobParams(project="p", issue="9", promote=False,
                                        merge_deadline_days=30),
@@ -221,8 +234,8 @@ def _quiet_notifiers():
     return [a, b, c, d]
 
 
-def _mocks_with_real_ones():
-    return _mocks() + [acts.check_pr_status, acts.read_ci_checks, acts.pr_mergeable_state,
+def _mocks_with_real_ones(run_job=None):
+    return _mocks(run_job) + [acts.check_pr_status, acts.read_ci_checks, acts.pr_mergeable_state,
                        acts.force_merge_pr, acts.settle_by_the_named_check]
 
 
@@ -268,34 +281,89 @@ async def test_a_failing_named_check_is_repaired_like_any_red_check(env, on_the_
     assert _REPAIRS, "a failing required check was not handed to the CI-repair path (#1135)"
 
 
-async def test_a_job_parked_on_not_verified_before_this_merges_on_its_next_poll(env, on_the_worker):
-    """UPGRADE OVER EXISTING DATA: the job's result is the one recorded before the field existed
-    (a human-path pull request, no marker, no migration). The first poll that sees the named check
-    passing on the head merges it."""
-    forge = on_the_worker(_Forge(_frames(
-        (HEAD, {HEAD: {NAMED: "pending"}}),
-        (HEAD, {HEAD: {NAMED: "success"}}))), merge_verified_by=NAMED)
-    got = await _run(env)
+async def test_a_job_parked_on_not_verified_merges_on_its_next_poll_once_the_check_is_named(
+        env, on_the_worker, monkeypatch):
+    """UPGRADE OVER EXISTING DATA: a job already waiting on NOT VERIFIED (no marker, no migration)
+    is parked first — the project names no check, the head's check passed, nothing merges — and
+    then resumed by naming it: its next poll merges it."""
+    forge = on_the_worker(_Forge(_frames((HEAD, {HEAD: {NAMED: "success"}}))))
+    named = Manifest(merge_policy="auto", review_mode="blocking", merge_verified_by=NAMED)
+    async with Worker(env.client, task_queue=TQ, workflows=[JobWorkflow],
+                      activities=_mocks_with_real_ones()):
+        h = await env.client.start_workflow(
+            JobWorkflow.run, JobParams(project="p", issue="9", promote=False,
+                                       merge_deadline_days=1),
+            id=f"wf-{uuid.uuid4()}", task_queue=TQ)
+        for _ in range(200):  # real time: the first poll has read the pull request and waits
+            if forge.reads:
+                break
+            await asyncio.sleep(0.05)
+        assert forge.reads and forge.merges == 0, "the job never reached its wait"
+        monkeypatch.setattr("beeverforge.loader.load_manifest", lambda _p, **_k: named)
+        got = await h.result()  # time skips to the next poll
     assert got.state == JobState.MERGED and forge.merges == 1
 
 
-async def test_a_protected_path_goes_to_a_person_whatever_the_check_says(env, on_the_worker,
-                                                                         monkeypatch):
+async def test_a_history_recorded_before_the_marker_replays(env, on_the_worker, monkeypatch):
+    """A job that waited on NOT VERIFIED before this change recorded no `patched` marker for the
+    named-check arm. Replayed through the real `patched()`, that history must replay with no
+    nondeterminism."""
+    from temporalio import workflow as tw
+    from temporalio.worker import Replayer
+
+    real = tw.patched
     forge = on_the_worker(_Forge(_frames((HEAD, {HEAD: {NAMED: "success"}}))),
                           merge_verified_by=NAMED)
+    with monkeypatch.context() as m:
+        m.setattr(tw, "patched",
+                  lambda name: False if name == "a-named-check-settles-not-verified"
+                  else real(name))
+        got = await _run_recording(env)
+    assert forge.merges == 0, "the old arm merged something only the new arm may"
+    assert got["state"] != "merged"
+    await Replayer(workflows=[JobWorkflow],
+                   data_converter=pydantic_data_converter).replay_workflow(got["history"])
 
-    @activity.defn(name="run_job")
-    async def touched(inp: RunJobInput) -> RunResult:
-        return (await _opens_a_pull_request_nobody_verified(inp)).model_copy(
-            update={"protected_hits": [".beeverforge/project.yaml"]})
 
-    global _opens_a_pull_request_nobody_verified
-    saved = _opens_a_pull_request_nobody_verified
-    _opens_a_pull_request_nobody_verified = touched
-    try:
-        got = await _run(env)
-    finally:
-        _opens_a_pull_request_nobody_verified = saved
+async def _run_recording(env):
+    async with Worker(env.client, task_queue=TQ, workflows=[JobWorkflow],
+                      activities=_mocks_with_real_ones()):
+        h = await env.client.start_workflow(
+            JobWorkflow.run, JobParams(project="p", issue="9", promote=False,
+                                       merge_deadline_days=1),
+            id=f"wf-{uuid.uuid4()}", task_queue=TQ)
+        res = await h.result()
+        return {"state": str(res.state.value), "history": await h.fetch_history()}
+
+
+async def test_a_protected_path_goes_to_a_person_whatever_the_check_says(env, on_the_worker):
+    forge = on_the_worker(_Forge(_frames((HEAD, {HEAD: {NAMED: "success"}}))),
+                          merge_verified_by=NAMED)
+    touched = _run_job_that_opens_a_pull_request_nobody_verified(
+        protected_hits=[".beeverforge/project.yaml"])
+    async with Worker(env.client, task_queue=TQ, workflows=[JobWorkflow],
+                      activities=_mocks_with_real_ones(touched) + _quiet_notifiers()):
+        h = await env.client.start_workflow(
+            JobWorkflow.run, JobParams(project="p", issue="9", promote=False,
+                                       merge_deadline_days=30),
+            id=f"wf-{uuid.uuid4()}", task_queue=TQ)
+        waiting = None
+        for _ in range(200):  # real time: the first poll reads the pull request and waits
+            waiting = await h.query(JobWorkflow.awaiting_merge)
+            if waiting and forge.reads:
+                break
+            await asyncio.sleep(0.05)
+        await h.terminate("done")
+    assert waiting and waiting["auto"] is False, f"the job did not park for a person: {waiting}"
+    assert forge.merges == 0
+
+
+@pytest.mark.parametrize("other", ["fail", "pending"])
+async def test_a_named_pass_does_not_merge_while_another_required_check_is_not_green(
+        env, on_the_worker, other):
+    forge = on_the_worker(_Forge(_frames((HEAD, {HEAD: {NAMED: "success"}})), other=other),
+                          merge_verified_by=NAMED)
+    got = await _run(env)
     assert got.state != JobState.MERGED and forge.merges == 0
 
 
@@ -329,3 +397,16 @@ def test_the_fake_forge_answers_as_the_github_row_does(by_sha, expected):
 
     assert _Gh("acme/app", token="t").pr_head_check(pr=PR, check=NAMED) == expected
 
+
+
+# ── the activity says `settled` for a pass on the head, and for nothing else ─────────────────────
+
+@pytest.mark.parametrize("state,said", [
+    ("success", "settled"), ("pending", "pending"), ("failure", "failure"), ("", "absent")])
+def test_only_a_pass_on_the_head_is_settled(on_the_worker, state, said):
+    on_the_worker(_Forge(_frames((HEAD, {HEAD: {NAMED: state} if state else {}}))),
+                  merge_verified_by=NAMED)
+    ask = acts.SettleByCheckInput(project="p", pr_url=PR, result=RunResult(
+        ticket_id="#9", state=JobState.PR_OPEN, pr_url=PR, review=_not_verified(),
+        validations=[ValidationResult(name="test", command="t", exit_code=0, passed=True)]))
+    assert acts._settled_by_the_named_check(ask) == said
