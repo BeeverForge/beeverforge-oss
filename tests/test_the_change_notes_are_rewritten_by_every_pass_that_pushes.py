@@ -19,6 +19,9 @@ import uuid
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
+from beeverforge.adapters.sandbox.stopping import JobStopped, Stop
 from beeverforge.adapters.sandbox.worktree import WorktreeSandbox
 from beeverforge.contracts import (
     AcceptanceCriterion,
@@ -371,6 +374,94 @@ def test_a_pass_stopped_halfway_publishes_nothing_and_the_next_pass_rewrites_the
 
     _later_pass(repo, tmp_path, _Notes("NOTES-NEXT"), forge)
     assert "NOTES-NEXT" in "\n".join(_section(forge.opened["body"], NOTES))
+
+
+def _branch_tip(tmp_path: Path) -> str:
+    return subprocess.run(
+        ["git", "--git-dir", str(tmp_path / "origin.git"), "rev-parse", "beeverforge/1"],
+        capture_output=True, text=True, check=True).stdout.strip()
+
+
+def test_a_pass_stopped_after_it_changed_the_code_publishes_nothing_and_the_next_pass_rewrites(
+        repo: Path, tmp_path: Path):
+    _, forge = _first_pass(repo, tmp_path, _Notes("NOTES-A first"))
+    before, tip = forge.opened["body"], _branch_tip(tmp_path)
+    stop = Stop()
+
+    class _StoppedMidway(_Notes):
+        """Changes the code and writes its notes; meanwhile a person stopped the job, and the
+        engine says so the next time the runner asks (`Stop.ask`), after the pass's commit."""
+
+        def repair(self, *, sandbox, workspace, context, failure_log):
+            res = self._pass(workspace)
+            stop.ask = lambda: "the job's workflow ended"
+            return res
+
+    runner = _runner(repo, FakeTracker(_ticket()), GATED, tmp_path,
+                     agent=_StoppedMidway("NOTES-HALF"), reviewer=FakeReviewer(), forge=forge)
+    runner.hears(stop)
+    with pytest.raises(JobStopped):
+        runner.repair_ci("#1", "please change it", pr_url=PR, human=True)
+
+    assert forge.opened["body"] == before, "a stopped pass wrote the pull request's body"
+    assert _branch_tip(tmp_path) == tip, "a stopped pass pushed"
+
+    _later_pass(repo, tmp_path, _Notes("NOTES-NEXT"), forge)
+    notes = "\n".join(_section(forge.opened["body"], NOTES))
+    assert "NOTES-NEXT" in notes and "NOTES-HALF" not in notes and "NOTES-A" not in notes
+
+
+# ── a CI repair: no person asked for it, and it is still a pass that pushes ─────────────────────
+
+def test_a_ci_repair_rewrites_the_notes(repo: Path, tmp_path: Path):
+    _, forge = _first_pass(repo, tmp_path, _Notes("NOTES-A first"))
+
+    _, result = _later_pass(repo, tmp_path, _Notes("NOTES-CI after the repair"), forge,
+                            human=False)
+
+    assert result.state is JobState.PR_OPEN, result.note
+    notes = "\n".join(_section(forge.opened["body"], NOTES))
+    assert "NOTES-CI after the repair" in notes and "NOTES-A" not in notes
+    assert "Written by CI repair" in notes
+
+
+class _Silences(_Notes):
+    """A CI repair that makes the check pass by silencing it, so the pass is held for a person."""
+
+    def _pass(self, workspace) -> AgentRunResult:
+        self.passes += 1
+        (Path(workspace.path) / f"change_{self.tag}_{self.passes}.py").write_text(
+            "V = 1  # noqa: E501\n")
+        _write_notes(workspace, self.notes[self.passes - 1])
+        return AgentRunResult(ok=True, summary=f"pass {self.passes} done", cost_usd=0.01)
+
+
+def test_a_ci_repair_held_for_silencing_a_gate_still_rewrites_the_notes(repo: Path,
+                                                                        tmp_path: Path):
+    _, forge = _first_pass(repo, tmp_path, _Notes("NOTES-A first"))
+
+    _, result = _later_pass(repo, tmp_path, _Silences("NOTES-HELD: silenced a line"), forge,
+                            human=False)
+
+    assert result.state is JobState.ON_HOLD and "needs human review" in result.note, result.note
+    notes = "\n".join(_section(forge.opened["body"], NOTES))
+    assert "NOTES-HELD: silenced a line" in notes and "NOTES-A" not in notes
+    assert "Written by CI repair" in notes
+
+
+# ── the `Cost:` row: the pass's own cost is added to the one row the body carries (#310) ────────
+
+def test_the_cost_row_grows_by_exactly_what_the_later_pass_cost(repo: Path, tmp_path: Path):
+    _, forge = _first_pass(repo, tmp_path, _Notes("NOTES-A first"))
+    stood = [r for r in forge.opened["body"].splitlines() if r.startswith(_COST_LINE)]
+    assert len(stood) == 1
+
+    _, result = _later_pass(repo, tmp_path, _Notes("NOTES-B"), forge)
+
+    assert result.total_cost_usd, "the later pass reported no cost, so nothing is pinned"
+    rows = [r for r in forge.opened["body"].splitlines() if r.startswith(_COST_LINE)]
+    first = float(stood[0][len(_COST_LINE):])
+    assert rows == [f"{_COST_LINE}{first + result.total_cost_usd:.4f}"], (stood, rows)
 
 
 def _body(notes: str, chars: int | None = None) -> str:
