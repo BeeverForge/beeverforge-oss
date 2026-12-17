@@ -122,6 +122,10 @@ class Cause:
     meta: str = ""
     pinned: bool = False
     actions: list[dict] = field(default_factory=list)
+    #: TRUE FOR A LINE'S STOP SEEN FROM THE WHOLE FLOOR WHILE ANOTHER LINE TAKES CARDS. It is still
+    #: said, pinned beside the headline under its line's name, and it can never lead: see
+    #: `causes`, "the factory is not its first line by name".
+    demoted: bool = False
 
     @property
     def word(self) -> str:
@@ -516,21 +520,42 @@ def causes(inputs: FloorInputs, project: str = "") -> list[Cause]:
         out.append(Cause(4, "poller_stalled",
                          "the poller has never fired — no worker is taking its ticks",
                          kind="stopped"))
+    line_stops: list[Cause] = []
     for p in rows:
         name = str(p.get("name") or "")
         box = p.get("box") or {}
         if p.get("enabled") is False:
-            out.append(Cause(4, "pickup_off",
-                             f"pickup for {name} is off — a card in TO-DO will not be taken, "
-                             f"whatever the engine is doing", kind="stopped", project=name,
-                             pinned=True,
-                             actions=[{"key": "enable", "label": "Turn pickup on",
-                                       "tone": "primary", "project": name}]))
+            line_stops.append(Cause(4, "pickup_off",
+                                    f"pickup for {name} is off — a card in TO-DO will not be "
+                                    f"taken, whatever the engine is doing", kind="stopped",
+                                    project=name, pinned=True,
+                                    actions=[{"key": "enable", "label": "Turn pickup on",
+                                              "tone": "primary", "project": name}]))
         elif box.get("gate"):
-            out.append(Cause(4, "box_gate",
-                             f"{name} will be refused — {box.get('detail') or box.get('gate')}",
-                             kind="stopped", project=name, pinned=True,
-                             cmd=f"beeverforge box prove {name}"))
+            line_stops.append(Cause(4, "box_gate",
+                                    f"{name} will be refused — "
+                                    f"{box.get('detail') or box.get('gate')}",
+                                    kind="stopped", project=name, pinned=True,
+                                    cmd=f"beeverforge box prove {name}"))
+    out.extend(line_stops)
+    # THE FACTORY IS NOT ITS FIRST LINE BY NAME. `state` sorts by `(rung, project)`, so with seven
+    # lines off the one that led the whole floor was the first of them in the alphabet: not the
+    # worst, not the oldest, and its "Turn pickup on" turned on one line of seven. The word was
+    # wrong too — `Stopped` is "no card will be picked up", and four lines would take theirs.
+    #
+    # So, from the whole floor, a line's stop leads only when NO line can take a card. While one
+    # can, each stays said (pinned, under its line's name — the cap never drops it) and none may
+    # lead; the headline is what the rest of the floor says. When every line of several is stopped
+    # the factory says so once, counted, and names none. A deployment of one line keeps naming it:
+    # there the floor and the line are the same thing. A cause that stops EVERY line (the poller,
+    # the engine) is not a line's and is not touched. A line's own scope needs no exception: there
+    # `rows` is that one line, so its stop is all of the lines and leads, named, as before.
+    if line_stops:
+        if len({c.project for c in line_stops}) < len(rows):
+            for c in line_stops:
+                c.demoted = True
+        elif len(rows) > 1:
+            out.append(_lines_stopped(line_stops, len(rows)))
 
     # ── 5. Needs you ────────────────────────────────────────────────────────────────────────────
     # `inbox is None` means the READ failed, not that nothing needs anybody — so the engine's own
@@ -709,10 +734,13 @@ def causes(inputs: FloorInputs, project: str = "") -> list[Cause]:
     # another product's, and this scope is not where its people read.
     held = [j for j in (inputs.jobs or []) if j.get("status") == "running"]
     full = inputs.slots is not None and len(held) >= inputs.slots
-    if (not out or all(c.rung >= 8 for c in out)) and not jobs_unread and full:
+    # A line's stop that may not lead (see "the factory is not its first line by name") does not
+    # stand in the way of the rest of the floor saying what it is.
+    blocked = any(c.rung < 8 and not c.demoted for c in out)
+    if not blocked and not jobs_unread and full:
         out.append(Cause(9, "slots_held", _slots_held(held, inputs.slots, project),
                          kind="clock" if inputs.slots else "stopped"))
-    elif (not out or all(c.rung >= 8 for c in out)) and not jobs_unread:
+    elif not blocked and not jobs_unread:
         if ev["verdict"] == "starting":
             out.append(Cause(9, "armed",
                              "nothing is running — the poller has just been created and its first "
@@ -730,6 +758,22 @@ def causes(inputs: FloorInputs, project: str = "") -> list[Cause]:
                              meta=(f"the poller last fired {_dur(ev.get('ago'))} ago{every}"
                                    if ev.get("at") else "")))
     return out
+
+
+def _lines_stopped(line_stops: list[Cause], total: int) -> Cause:
+    """Every line of a deployment of several will take no card: said once, counted, naming none.
+    Each line's own cause stays beside it, pinned, so the lines are still said by their names."""
+    pickup = sum(1 for c in line_stops if c.cause == "pickup_off")
+    gated = len(line_stops) - pickup
+    if not gated:
+        clause = (f"pickup is off on all {total} lines — a card in TO-DO will not be taken, "
+                  f"whatever the engine is doing")
+    elif not pickup:
+        clause = f"none of the {total} lines will take a card — the box of each will be refused"
+    else:
+        clause = (f"none of the {total} lines will take a card — pickup is off on {pickup}, "
+                  f"and the box of {gated} will be refused")
+    return Cause(4, "lines_stopped", clause, kind="stopped")
 
 
 def _slots_held(held: list[dict], slots: int, project: str) -> str:
@@ -760,7 +804,7 @@ DOWNSTREAM: dict[str, tuple[str, ...]] = {
 
 def state(inputs: FloorInputs, project: str = "") -> FloorState:
     """The floor's one answer, for one scope."""
-    found = sorted(causes(inputs, project), key=lambda c: (c.rung, c.project))
+    found = sorted(causes(inputs, project), key=lambda c: (c.demoted, c.rung, c.project))
     if not found:  # defensive: `causes` always appends Armed, so this is unreachable by design
         found = [Cause(9, "armed", "nothing is running", kind="armed")]
     win = found[0]
