@@ -335,6 +335,9 @@ THROUGH_A_MAPPING: dict[tuple[str, str], str] = {
         "by the preflight, which runs before the stack and its store exist",
     ("beeverforge/adapters/agent/claude_code.py", "credential_in"):
         "the same two mappings as `_pool_in`",
+    ("beeverforge/box_prove.py", "_token_not_handed"):
+        "`present` is what the BOX answered when asked which of these names it holds "
+        "(`Probes.env_in_box`), never a credential read from settings, and its value is not read",
     ("beeverforge/identity/local.py", "identify"):
         "`self._env` is the store's snapshot (`held(CLOSING_ENVS)`), or a mapping a caller hands in",
     ("beeverforge/identity/oidc.py", "get"):

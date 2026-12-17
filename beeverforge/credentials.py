@@ -1092,7 +1092,37 @@ def box_launch_credentials(project, kind: str,
                 f"and it did not answer on the worker — "
                 f"{credential_problem(ref) or 'nothing was launched'}")
         out[BOX_TOKEN_ENV[axis]] = token
+    out.update(_foundry_token_for(project))
     return out, references
+
+
+def _foundry_token_for(project) -> dict[str, str]:
+    """`{ANTHROPIC_FOUNDRY_AUTH_TOKEN: token}` when `project` chose the machine's identity for
+    Foundry by naming the variable in `box.env` and the deployment holds no value under that name,
+    else `{}` (#1236). RAISES `CredentialUnavailable` when the identity does not answer, for the
+    reason the axes above do: a box launched without its credential fails inside with a sentence
+    about the wrong thing.
+
+    A remote box holds the token it was launched with and nothing renews it (it must not reach the
+    identity that minted it), so a login's token, which lives about an hour, is the wrong source
+    for a remote box whose job runs longer — `docs/setup/foundry.md` says so."""
+    from beeverforge.adapters.credential import foundry
+    from beeverforge.adapters.credential_store.registry import lookup
+
+    names = getattr(getattr(project, "box", None), "env", None) or ()
+    if not foundry.chosen(names):
+        return {}
+    held = lookup(foundry.AUTH_TOKEN_ENV)
+    if held.value or held.refused:
+        return {}
+    minted = foundry.token()
+    if not minted:
+        raise CredentialUnavailable(
+            f"{getattr(project, 'name', '?')}'s `box.env` names {foundry.AUTH_TOKEN_ENV}, so the "
+            f"worker mints an Entra ID token for Foundry, and neither the identity this machine "
+            f"was given nor an `az` login answered for {foundry.AUDIENCE} — nothing was launched; "
+            f"see docs/setup/foundry.md")
+    return {foundry.AUTH_TOKEN_ENV: minted}
 
 
 def discover_forge_token(kind: str) -> str | None:

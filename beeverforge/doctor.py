@@ -3117,7 +3117,11 @@ def probes_for(project) -> Probes:
         # THE HARNESS SAYS WHAT IT AUTHENTICATES WITH (#582) — the one reading the preflight
         # asks too, where each kept a list: this one three names and an `if kind ==`, that one
         # two names, and a deployment on the token pool alone passed here and failed there.
-        from beeverforge.adapters.agent.registry import harness_credential, harness_refusals
+        from beeverforge.adapters.agent.registry import (
+            harness_credential,
+            harness_provider_credential,
+            harness_refusals,
+        )
         from beeverforge.adapters.agent.registry import harness_kind as _hk
         from beeverforge.adapters.credential_store.registry import Stored, stored_answer
 
@@ -3126,6 +3130,9 @@ def probes_for(project) -> Probes:
         # file is present, and the line says which reference answered.
         settings = Stored()
         reading = harness_credential(kind, settings)
+        # …UNLESS A PROVIDER SWITCH SENDS IT ELSEWHERE (#1236): a Foundry worker holds no Claude
+        # token and is not a worker with no credential
+        reading = harness_provider_credential(kind, settings) or reading
         # …AND EVERY NAME THE HARNESS READS, not only the walk's (review of #822): a pool that
         # answers ends the walk, and a refused file named like the token it travels under still
         # starves every job. The names are the harness's own, asked by walking it over nothing.
@@ -3141,9 +3148,37 @@ def probes_for(project) -> Probes:
         name, said, repair = reading
         if not name:
             return False, said, repair
+        if name == "CLAUDE_CODE_USE_FOUNDRY" and _chose_foundry_identity(project):
+            return _foundry_identity_answers()
         answered = stored_answer(name)[0]
         return True, (f"{name} is present" + (f" ({answered})" if answered else "")
                       + (f" — {said}" if said else "") + " (box prove verifies it works)")
+
+    def _foundry_identity_answers() -> tuple[bool, str] | tuple[bool, str, str]:
+        """WHETHER THE WORKER CAN MINT THE TOKEN THIS PROJECT CHOSE (#1236), by minting it: the
+        one check the worker's settings cannot make, and one that spends nothing. The line names
+        what answered and for how long, so an `az` login's hour is read before a pass meets it.
+        Said as a refusal when nothing answers: the pass would otherwise launch with no
+        credential, and the harness would say a sentence about a deployment name."""
+        import time
+
+        from beeverforge.adapters.credential import foundry
+
+        minted = foundry.token()
+        if not minted:
+            return (False,
+                    f"{project.name}'s `box.env` names {foundry.AUTH_TOKEN_ENV}, so the worker "
+                    f"mints an Entra ID token for {foundry.AUDIENCE}, and neither the identity "
+                    f"this machine was given nor an `az` login answered for it",
+                    "give the machine a managed identity (or `az login` where the worker runs), "
+                    "and give that identity the Foundry User role (formerly Azure AI User) or "
+                    "Cognitive Services User on the Foundry resource; with several user-assigned "
+                    "identities, name the one to use in AZURE_CLIENT_ID — "
+                    "docs/setup/foundry.md §1")
+        left = (foundry.expires_at(minted) or time.time()) - time.time()
+        return True, (f"an Entra ID token for {foundry.AUDIENCE}, minted from {foundry.source()}, "
+                      f"with {max(int(left // 60), 0)} min left — a pass is bounded by it "
+                      f"(box prove verifies the role)")
 
     def _forge() -> tuple[bool, str]:
         from beeverforge.adapters.forge.registry import build_forge
@@ -3454,6 +3489,16 @@ def probes_for(project) -> Probes:
         from beeverforge.adapters.sandbox.container import METADATA_ADDRESS, metadata_reached
         from beeverforge.adapters.sandbox.registry import installed_box_traits
 
+        # WHICH DECLARATION, because the way out differs: an axis gives its credential a stored
+        # secret, and a Foundry project names the key instead of the token (#1236).
+        guide = " and ".join(g for g, on in (
+            ("docs/setup/azure-devops.md §1", _axis_declares_a_machine_identity(project)),
+            ("docs/setup/foundry.md", _chose_foundry_identity(project))) if on)
+        otherwise = " or ".join(w for w, on in (
+            ("give the axis a stored secret instead of `identity: workload`",
+             _axis_declares_a_machine_identity(project)),
+            ("name ANTHROPIC_FOUNDRY_API_KEY in `box.env` instead of ANTHROPIC_FOUNDRY_AUTH_TOKEN",
+             _chose_foundry_identity(project))) if on)
         kind = _sandbox()
         traits = installed_box_traits(kind)
         if traits.remote:
@@ -3464,9 +3509,8 @@ def probes_for(project) -> Probes:
             return (False,
                     f"jobs run in the `{kind}` box, where the agent's code runs as this machine — "
                     f"it can ask {METADATA_ADDRESS} for the declared identity's token itself",
-                    "run jobs in the container box (BEEVERFORGE_SANDBOX=container) with the "
-                    "metadata endpoint blocked for its network, or give this axis a stored secret "
-                    "instead of `identity: workload` — docs/setup/azure-devops.md §1")
+                    f"run jobs in the container box (BEEVERFORGE_SANDBOX=container) with the "
+                    f"metadata endpoint blocked for its network, or {otherwise} — {guide}")
         network = getattr(getattr(project, "box", None), "network", None) or "bridge"
         reached, detail = metadata_reached(network)
         if reached is None and detail.startswith("something on"):
@@ -3481,7 +3525,7 @@ def probes_for(project) -> Probes:
                     f"block the address for that network on the host: `sudo iptables -I "
                     f"DOCKER-USER -s <SUBNET> -d {METADATA_ADDRESS}/32 -j DROP`, with the subnet "
                     f"`docker network inspect {network}` shows, made persistent the way this host "
-                    f"keeps its firewall; then run this again — docs/setup/azure-devops.md §1")
+                    f"keeps its firewall; then run this again — {guide}")
         if reached is None:
             return (False,
                     f"whether a box on `{network}` reaches this machine's metadata endpoint "
@@ -3498,7 +3542,7 @@ def probes_for(project) -> Probes:
                     f"block it for that network on the host, where the worker's own network keeps "
                     f"it: `sudo iptables -I DOCKER-USER -s {subnet} -d {METADATA_ADDRESS}/32 -j "
                     f"DROP`, made persistent the way this host keeps its firewall; then run this "
-                    f"again — docs/setup/azure-devops.md §1")
+                    f"again — {guide}")
         return (True, f"measured now: a container on the box's network `{network}` did not reach "
                       f"this machine's metadata endpoint ({METADATA_ADDRESS})", "")
 
@@ -4225,11 +4269,24 @@ def launcher_credentials_line(project) -> tuple[bool, str, str]:
 
 
 def _declares_a_machine_identity(project) -> bool:
-    """Whether any axis of `project` declares `identity: workload` (#373)."""
+    """Whether `project` runs as this machine's own identity: an axis declares `identity:
+    workload` (#373), or its `box.env` names the Foundry token the worker mints (#1236)."""
+    return _axis_declares_a_machine_identity(project) or _chose_foundry_identity(project)
+
+
+def _axis_declares_a_machine_identity(project) -> bool:
     from beeverforge.adapters.credential.registry import declared_identity
 
     return any(declared_identity(getattr(getattr(project, axis, None), "options", None) or {})[0]
                for axis in ("tracker", "forge"))
+
+
+def _chose_foundry_identity(project) -> bool:
+    """Whether `project` names `ANTHROPIC_FOUNDRY_AUTH_TOKEN` in its `box.env`, which is how a
+    Foundry project chooses an Entra ID token the worker mints over a key (#1236)."""
+    from beeverforge.adapters.credential import foundry
+
+    return foundry.chosen(getattr(getattr(project, "box", None), "env", None) or ())
 
 
 def _box_stages_input(kind: str) -> bool:

@@ -150,6 +150,37 @@ def credential_in(settings: Mapping[str, str]) -> tuple[str, str, str]:
     return "", f"none of {', '.join(CREDENTIALS)} is set", _REPAIR["none"]
 
 
+def foundry_credential_in(settings: Mapping[str, str]) -> tuple[str, str, str] | None:
+    """What this harness runs on when `settings` send it to Foundry (#1236): the token the
+    deployment supplies, else the key, in the order the CLI prefers them — and None when the
+    switch is off, so the reading above is the one that answers.
+
+    NOT PART OF `credential_in`, and that is the point: its names are the harness's credential
+    table (`CREDENTIALS`, walked by `registry.credential_names`, and refused by name when the store
+    refuses one), and the Foundry switch is no secret. THE SWITCH DECIDES, as it does for the route
+    (`routes.resolve_route`): a subscription token on the worker cannot turn it back into the
+    Anthropic API, so the credential is Foundry's and not the one a different route would read.
+
+    NEITHER SET IS A WORKER WITH A CREDENTIAL, NOT A WORKER WITHOUT ONE. A keyless deployment holds
+    no variable at all: a project that names `ANTHROPIC_FOUNDRY_AUTH_TOKEN` in its `box.env` is
+    handed an Entra ID token the worker mints. A setting cannot say whether the machine can mint
+    one — that takes a call, and this reading is made in places that cannot make it (the installer's
+    preflight runs before the stack has an identity) — so the doctor asks, for the projects that
+    chose it, and this names the setting that selects the route."""
+    from beeverforge.adapters.credential import foundry
+
+    switch = (settings.get("CLAUDE_CODE_USE_FOUNDRY") or "").strip().lower()
+    if switch in ("", "0", "false", "no"):
+        return None
+    for name in (foundry.AUTH_TOKEN_ENV, foundry.API_KEY_ENV):
+        if settings.get(name):
+            return name, "", ""
+    return ("CLAUDE_CODE_USE_FOUNDRY",
+            f"no Foundry key or token is set on the worker: a project that names "
+            f"{foundry.AUTH_TOKEN_ENV} in its `box.env` is handed an Entra ID token the worker "
+            f"mints, and any other has to hold credentials of its own in its box", "")
+
+
 def _refused_credentials() -> dict[str, str]:
     """`{name: why}` of every credential of this harness the store REFUSES — the pool, the token,
     the key — or `{}` (review of #822).

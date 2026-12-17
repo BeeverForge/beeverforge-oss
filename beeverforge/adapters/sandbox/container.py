@@ -50,6 +50,7 @@ from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
 
 from beeverforge import gitcredential, gitowner, gitpin
+from beeverforge.adapters.credential import foundry
 from beeverforge.adapters.sandbox.base import (
     DaemonTimedOut,
     OutputBuffer,
@@ -695,6 +696,15 @@ class ContainerSandbox(SandboxAdapter):
         for var in self.extra_env:
             if var not in seen and var not in withheld and (value := lookup(var).value):
                 seen[var] = value
+        # A PROJECT THAT NAMES THE FOUNDRY TOKEN IS HANDED ONE THE WORKER MINTS (#1236), when
+        # nothing the deployment holds answers for the name: a value the operator supplies is the
+        # credential, and a name the store refuses is refused, not replaced by an identity nobody
+        # was asked about. Asked at each exec with the rest, so every pass starts on a token that
+        # has room. The box is handed the VALUE; it never sees the identity that minted it.
+        if (foundry.AUTH_TOKEN_ENV in self.extra_env and foundry.AUTH_TOKEN_ENV not in seen
+                and not lookup(foundry.AUTH_TOKEN_ENV).refused
+                and (minted := foundry.token())):
+            seen[foundry.AUTH_TOKEN_ENV] = minted
         return seen
 
     def _passthrough_env(self) -> list[str]:
@@ -1067,6 +1077,8 @@ class ContainerSandbox(SandboxAdapter):
         passing = self._passthrough()
         for var in passing:
             env_flags += ["-e", var]
+        # A PASS NEVER OUTLIVES THE TOKEN IT CARRIES (#1236): the harness reads it once, at start.
+        timeout, bound = foundry.bound_pass(timeout, passing.get(foundry.AUTH_TOKEN_ENV))
         # A JOB'S `docker exec` CLIENT IN A GROUP OF ITS OWN (#44), as on the worktree box: a
         # person's stop kills the client at once, and `cleanup`'s `docker rm -f` — which `run()`'s
         # `finally` reaches as soon as the pass returns — takes the process inside the container.
@@ -1095,9 +1107,9 @@ class ContainerSandbox(SandboxAdapter):
                 **own_group(stop),
         )
         with adopted(stop, proc):
-            return run_and_stream(
+            return foundry.said_at_the_wall(run_and_stream(
                 proc, command=command, timeout=timeout, buffer=self._output, on_output=on_output,
-            )
+            ), bound)
 
     def tail(self) -> list[str] | None:
         """Never None: `docker exec` is a local subprocess and the daemon relays the container

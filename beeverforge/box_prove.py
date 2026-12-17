@@ -1150,6 +1150,17 @@ def prove(project: str, image: str, p: Probes, *,
     if present is None:
         proof.findings.append(Finding(
             "harness auth", True, f"the {route.name} route was not checked inside this box"))
+    elif _token_not_handed(route, present):
+        # THE PROJECT CHOSE AN IDENTITY AND THE BOX HOLDS NO TOKEN OF IT (#1236): the worker mints
+        # the value when it hands the box its environment, so an empty box means nothing answered.
+        # Said here, with its cause: the harness would run with no credential at all and answer
+        # with a sentence about a deployment name.
+        proof.findings.append(Finding(
+            "harness auth", False,
+            f"the project names {_TOKEN} in `box.env`, so the worker mints an Entra ID token for "
+            f"the box, and the box holds none: neither the identity this machine was given nor an "
+            f"`az` login answered for it",
+            _MINT_REMEDY))
     elif needed or others:
         # SAID, AND NOT A FAILURE, BECAUSE THE PROOF CANNOT TELL WHOSE SWITCH IT IS. On a person's
         # own machine it is theirs, and their jobs leave the route they chose. On a machine that
@@ -1180,7 +1191,8 @@ def prove(project: str, image: str, p: Probes, *,
                             "variables, the worker holds their values",
         ))
     else:
-        proof.findings.append(Finding("harness auth", True, f"the {route.name} route is complete"))
+        proof.findings.append(Finding(
+            "harness auth", True, f"the {route.name} route is complete{_credential_said(route)}"))
 
     # ── and does the harness actually ANSWER ─────────────────────────────────────────────────────
     #
@@ -1207,7 +1219,7 @@ def prove(project: str, image: str, p: Probes, *,
         elif asked[2] == "auth":
             # THE ONE CAUSE THAT IS ABOUT THIS DEPLOYMENT, and the only one where the next
             # sentence is true.
-            sign_in = _answer_auth_remedy(p, route)
+            sign_in = _answer_auth_remedy(p, route, asked[1])
             if needed:
                 # THE SWITCH BEFORE THE LOGIN (#472). Where this machine's own harness answers
                 # through the switch, "run it yourself and sign in" sends the person to a login
@@ -1473,8 +1485,67 @@ def _asks_the_harness(p: Probes, missing) -> bool:
     return p.harness_answers is not None and (not p.honours_image or not missing)
 
 
-def _answer_auth_remedy(p: Probes, route) -> str:
-    """The remedy when the harness refused the credential, chosen by the kind of box."""
+#: The variable a Foundry project names to be handed an Entra ID token the worker mints (#1236).
+_TOKEN = "ANTHROPIC_FOUNDRY_AUTH_TOKEN"
+
+_MINT_REMEDY = (
+    "give the machine the worker runs on a managed identity (or `az login` where it runs), and "
+    "give that identity the Foundry User role (formerly Azure AI User) or Cognitive Services User "
+    "on the Foundry resource; `beeverforge doctor` says which source answered and for how long — "
+    "docs/setup/foundry.md §1. Or name ANTHROPIC_FOUNDRY_API_KEY instead of the token")
+
+
+def _credential_said(route) -> str:
+    """` — with …` naming the credential a Foundry route takes, and nothing for a route that has
+    one way in. What was proven, said as what it is: "complete" reads the same over a key and over
+    an identity, and the two are repaired in different places (#1236)."""
+    return {
+        "key": " — it signs in with an API key (ANTHROPIC_FOUNDRY_API_KEY)",
+        "entra": f" — it signs in with an Entra ID token the worker mints from its own identity "
+                 f"({_TOKEN})",
+        "ambient": " — it signs in with the Entra ID credentials the box itself holds: `box.env` "
+                   "names neither a key nor the token",
+    }.get(getattr(route, "credential", ""), "")
+
+
+def _token_not_handed(route, present: dict[str, str]) -> bool:
+    """Whether `route` is a project's choice of the minted token and the box holds none."""
+    return (getattr(route, "credential", "") == "entra"
+            and not (present.get(_TOKEN) or "").strip())
+
+
+def _foundry_refusal(route, detail: str) -> str:
+    """The remedy for a Foundry refusal, by what Foundry said and by the credential in use.
+
+    A 401 AND A 403 ARE TWO REPAIRS (#1236). The token was not accepted (missing, expired, for
+    another audience) or it was and the identity has no role on the resource, and the second is the
+    one an operator who just disabled key access meets first: a key's refusal says nothing of
+    roles, and sending a key project to assign one is sending it to repair what is not broken."""
+    said = (detail or "").lower()
+    if route.credential == "key":
+        return ("the resource refused ANTHROPIC_FOUNDRY_API_KEY: check it is the resource's "
+                "current key, and that local authentication has not been disabled on the resource, "
+                "which answers every key with a 401 (docs/setup/foundry.md §3). A deployment "
+                "with key access off runs on an Entra ID token instead")
+    if route.credential != "entra":
+        return ""
+    if any(word in said for word in ("403", "forbidden", "permission", "authorization")):
+        return ("the token was accepted and the identity it was minted for has no role on the "
+                "Foundry resource: assign it Foundry User (formerly Azure AI User) or Cognitive "
+                "Services User on the resource, wait up to five minutes for the assignment to "
+                "apply, and run this again — `beeverforge doctor` names the source that answered; "
+                "docs/setup/foundry.md §1")
+    return ("the token was refused: it must be for https://ai.azure.com and unexpired (a pass is "
+            "bounded by the life its token has left, and an `az` login's lives about an hour); "
+            "`beeverforge doctor` says whether the worker can mint one and from what — "
+            "docs/setup/foundry.md")
+
+
+def _answer_auth_remedy(p: Probes, route, detail: str = "") -> str:
+    """The remedy when the harness refused the credential, chosen by the kind of box — and, on a
+    Foundry route, by what Foundry said (#1236)."""
+    if remedy := _foundry_refusal(route, detail):
+        return remedy
     if p.honours_image:
         return _image_auth_remedy(route.name)
     return (f"this box runs the harness as you, with the login on this machine — run "
