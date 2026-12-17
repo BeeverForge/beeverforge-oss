@@ -14,6 +14,7 @@ from datetime import timedelta
 import pytest
 
 from beeverforge.techlead import comment_watch, comments
+from beeverforge.util.bounded import BoundedDict
 from tests.test_a_card_that_stopped_unchanged_is_not_started_again import (  # noqa: F401
     ADMIN,
     ASKER,
@@ -62,8 +63,13 @@ async def _the_comments_answered(engine, project, monkeypatch, *, reply, looks: 
                       activities=card_comments.CARD_COMMENT_ACTIVITIES):
         for n in range(looks):
             if restarted and n:
+                # A RESTARTED WORKER FORGETS ALL IT HELD, the answers it saw running among it:
+                # only the engine's id rule then keeps an answer from being started twice. Kept,
+                # the running set alone skipped every comment, since each answer now waits for its
+                # turn and is still running at the next look, and the rule could be cut unseen.
                 comment_watch.forget()
                 monkeypatch.setattr(card_comments, "_STARTED", None)
+                monkeypatch.setattr(card_comments, "_RUNNING", BoundedDict(512))
             await engine.client.execute_workflow(
                 card_comments.CardCommentsWorkflow.run, id=f"look-{uuid.uuid4()}",
                 task_queue=TASK_QUEUE)
