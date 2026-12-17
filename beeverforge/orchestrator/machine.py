@@ -2362,9 +2362,15 @@ def _add_leaving_out(left_out: list[str]) -> str:
 
 def _leaving_the_outbox_out(add: str) -> str:
     """`_commit`'s `git add`, leaving out the outbox a card writes the documents it delivers into
-    the context repository in (T7, `delivery.OUTBOX`): filed there, never committed here."""
-    outbox = shlex.quote(f":(exclude){OUTBOX}")
-    return f"{add} {outbox}" if " -- . " in add else f"git add -A -- . {outbox}"
+    the context repository in (T7, `delivery.OUTBOX`): filed there, never committed here.
+
+    THE OUTBOX IS TAKEN OUT OF THE INDEX AFTER THE ADD, NOT EXCLUDED FROM IT. An exclude pathspec
+    for a path the repository's `.gitignore` already ignores makes `git add` exit 1 ("The following
+    paths are ignored by one of your .gitignore files"), and a commit that failed for that lost the
+    whole build for a harmless reason. `git reset -q -- <outbox>` is the same for every case: an
+    ignored outbox was never staged, one that is not ignored is unstaged, an absent one matches
+    nothing, and everything else the pass changed stays staged."""
+    return f"{add} && git reset -q -- {shlex.quote(OUTBOX)}"
 
 
 def _note_left_out(runner: JobRunner, ticket: Ticket, left_out: list[str]) -> None:
@@ -6829,7 +6835,9 @@ class JobRunner:
         if rc == 0:
             _note_left_out(self, ticket, left_out)
             return
-        words = " ".join((out or "").split())[:300] or "no output"
+        # THE END OF WHAT GIT SAID, NOT THE FRONT: its reason comes last, after any list of paths
+        said = " ".join((out or "").split())
+        words = (("…" + said[-1500:]) if len(said) > 1500 else said) or "no output"
         raise RuntimeError(
             f"git refused to commit the job's work in the box (exit {rc}: {words}), so nothing "
             "was committed; make git usable on this workspace in the box.")
