@@ -485,9 +485,39 @@ async def test_a_project_that_names_a_check_carries_the_result_only_to_settle_it
     assert len(sizes) > 10 and len(big) == 1, sorted(sizes)
 
 
-async def _run_recording(env, activities=None):
+def _verified() -> ReviewResult:
+    return ReviewResult(decision="approved", score=95, summary="ran it", acceptance=[
+        AcceptanceCheck(criterion="it works", status="passed", executed_by="test")])
+
+
+async def test_a_result_held_by_what_no_check_settles_is_asked_with_once(env, on_the_worker):
+    """NOT VERIFIED and a protected path: the check passed, the result is asked with once, the
+    answer is `held`, and no later poll carries it."""
+    forge = on_the_worker(_Forge(_frames((HEAD, {HEAD: {NAMED: "success"}}))),
+                          merge_verified_by=NAMED)
+    got = await _run_recording(env, run_job=_run_job_that_opens_a_pull_request_nobody_verified(
+        protected_hits=[".beeverforge/project.yaml"]))
+    sizes = _poll_sizes(got["history"])
+    assert got["state"] != "merged" and forge.merges == 0
+    assert len(sizes) > 10 and len([n for n in sizes if n >= A_SMALL_POLL]) == 1, sorted(sizes)
+
+
+@pytest.mark.parametrize("what,update", [
+    ("a change the review verified, held for a protected path",
+     {"review": _verified(), "protected_hits": [".beeverforge/project.yaml"]}),
+    ("a change the machine merges itself", {"auto_merge": True}),
+])
+async def test_a_result_no_check_may_settle_is_never_carried(env, on_the_worker, what, update):
+    on_the_worker(_Forge(_frames((HEAD, {HEAD: {NAMED: "success"}}))), merge_verified_by=NAMED)
+    got = await _run_recording(
+        env, run_job=_run_job_that_opens_a_pull_request_nobody_verified(**update))
+    sizes = _poll_sizes(got["history"])
+    assert sizes and max(sizes) < A_SMALL_POLL, (what, sorted(set(sizes)))
+
+
+async def _run_recording(env, activities=None, run_job=None):
     async with Worker(env.client, task_queue=TQ, workflows=[JobWorkflow],
-                      activities=activities or _mocks_with_real_ones()):
+                      activities=activities or _mocks_with_real_ones(run_job)):
         h = await env.client.start_workflow(
             JobWorkflow.run, JobParams(project="p", issue="9", promote=False,
                                        merge_deadline_days=1),
@@ -700,3 +730,63 @@ async def test_a_failed_ask_of_the_named_check_leaves_the_forges_own_word(on_the
     for ask in (MergeCheckInput(project="p", pr_url=PR, may_settle=True),
                 MergeCheckInput(project="p", pr_url=PR, may_settle=True, result=result)):
         assert await acts.pr_mergeable_state(ask) == "clean", ask
+
+
+def test_the_first_ask_says_passed_only_under_auto_for_a_named_check_on_the_head(
+        on_the_worker, monkeypatch):
+    on_the_worker(_Forge(_frames((HEAD, {HEAD: {NAMED: "success"}}))), merge_verified_by=NAMED)
+    assert acts._the_named_check_passed("p", PR) is True
+    monkeypatch.setattr("beeverforge.loader.load_manifest",
+                        lambda _p, **_k: Manifest(merge_policy="human", merge_verified_by=NAMED))
+    assert acts._the_named_check_passed("p", PR) is False, "a person merges under `human`"
+
+    def unreadable(_p, **_k):
+        raise ValueError("the manifest is not YAML")
+
+    monkeypatch.setattr("beeverforge.loader.load_manifest", unreadable)
+    assert acts._the_named_check_passed("p", PR) is False
+
+
+async def test_a_poll_the_watch_says_cannot_settle_is_the_forges_word(on_the_worker):
+    on_the_worker(_Forge(_frames((HEAD, {HEAD: {NAMED: "success"}}))), merge_verified_by=NAMED)
+    result = RunResult(ticket_id="#9", state=JobState.PR_OPEN, pr_url=PR, review=_not_verified(),
+                       validations=[ValidationResult(name="test", command="t", exit_code=0,
+                                                     passed=True)])
+    for ask in (MergeCheckInput(project="p", pr_url=PR),
+                MergeCheckInput(project="p", pr_url=PR, result=result)):
+        assert await acts.pr_mergeable_state(ask) == "clean", ask
+    assert await acts.pr_mergeable_state(
+        MergeCheckInput(project="p", pr_url=PR, may_settle=True)) == "passed"
+    assert await acts.pr_mergeable_state(MergeCheckInput(
+        project="p", pr_url=PR, may_settle=True, result=result)) == f"settled@{HEAD}"
+
+
+class _HeadReadAs(_Forge):
+    """A forge whose head read answers `head` while its frame's head is another commit."""
+
+    def __init__(self, frames, head):
+        super().__init__(frames)
+        self.head = head
+
+    def pr_head_sha(self, *, pr):
+        return self.head
+
+
+def _a_not_verified_result():
+    return RunResult(ticket_id="#9", state=JobState.PR_OPEN, pr_url=PR, review=_not_verified(),
+                     validations=[ValidationResult(name="test", command="t", exit_code=0,
+                                                   passed=True)])
+
+
+def test_the_check_is_asked_of_the_head_that_was_read(on_the_worker):
+    """Read once, asked of that commit: the SHA the merge is pinned to is the one the check
+    passed on, whatever the forge says of its head a moment later."""
+    on_the_worker(_HeadReadAs(_frames((HEAD, {OLD: {NAMED: "success"}})), head=OLD),
+                  merge_verified_by=NAMED)
+    assert acts._settled_by_the_named_check("p", PR, _a_not_verified_result()) == f"settled@{OLD}"
+
+
+def test_a_head_that_could_not_be_read_settles_nothing(on_the_worker):
+    on_the_worker(_HeadReadAs(_frames((HEAD, {HEAD: {NAMED: "success"}})), head=""),
+                  merge_verified_by=NAMED)
+    assert acts._settled_by_the_named_check("p", PR, _a_not_verified_result()) == "unreadable"

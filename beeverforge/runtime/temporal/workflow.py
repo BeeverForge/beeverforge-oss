@@ -1907,7 +1907,8 @@ class JobWorkflow:
         self._moves = 0
         self._landing_itself = False
         # THE NAMED CHECK SAID THIS RESULT IS HELD BY WHAT NO CHECK SETTLES (#1200): the watch
-        # stops handing its polls the word that it may settle
+        # stops handing its polls the word that it may settle, for the rest of the job. A person
+        # merges it, as they would have; nothing is merged for want of asking again.
         self._no_check_settles = False
 
     @workflow.signal
@@ -3123,7 +3124,7 @@ class JobWorkflow:
         for a poll without it). So a poll carries only the word that NOT VERIFIED alone holds the
         job (`a_check_may_settle`, of the result alone), and the result goes only on the ask made
         after the poll answered that the project's check passed on the head. A result held by
-        something no check settles is said once (`held`) and not asked again in this watch.
+        something no check settles is said once (`held`) and not asked again in this job.
 
         Commands follow recorded answers alone, so a history replays as it ran; the input is not
         compared on replay."""
@@ -3143,8 +3144,9 @@ class JobWorkflow:
             ))
         if said == HELD_WHATEVER_A_CHECK_SAYS:
             self._no_check_settles = True
-        # both words are said only of the forge's own `clean`, which every arm of the watch reads
-        return "clean" if said in (HELD_WHATEVER_A_CHECK_SAYS, THE_NAMED_CHECK_PASSED) else said
+        # `held` and `passed` reach the arms below as they are: only a job a person merges is
+        # asked them, and every arm but `behind`, `dirty` and the named check's own waits for it
+        return said
 
     async def _ci_merge_loop(self, params: JobParams, result: RunResult) -> RunResult:
         """Watch an open PR until it merges, reacting to CI (ADR-0004) — for BOTH paths:
@@ -3158,7 +3160,6 @@ class JobWorkflow:
         burns a worker or gets lost on a restart."""
         deadline = workflow.now() + timedelta(days=params.merge_deadline_days)
         self._quick_from, self._landing_itself = workflow.now(), False
-        self._no_check_settles = False  # a new watch asks the named check again (#1200)
         pr_url = result.pr_url or ""
         attempts = 0
         pause_resumes = 0

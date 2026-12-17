@@ -185,3 +185,19 @@ def test_the_core_refuses_to_merge_on_a_forge_that_cannot_pin_the_head():
     assert not forge.merged
     with pytest.raises(RuntimeError, match="head"):
         force_merge_at(_Gh(), PR, "")
+
+
+def test_the_core_asks_the_check_of_the_head_it_was_given():
+    forge = _Gh(statuses={OLD: [_status("c", "success")]}, head=HEAD)
+    assert head_check_of(forge, PR, "c") == "absent"
+    assert head_check_of(forge, PR, "c", head=OLD) == "success"
+
+
+def test_the_core_keeps_only_a_sha_for_a_head():
+    from beeverforge.adapters.forge.base import head_sha_of
+
+    class Odd:
+        def pr_head_sha(self, *, pr):
+            return "green"
+
+    assert head_sha_of(Odd(), PR) == ""

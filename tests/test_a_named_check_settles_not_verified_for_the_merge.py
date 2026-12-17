@@ -157,3 +157,11 @@ def test_a_check_may_not_settle_what_is_verified_or_a_persons(what, result):
     from beeverforge.orchestrator.merge_policy import a_check_may_settle
 
     assert a_check_may_settle(result) is False, what
+
+
+def test_a_check_may_not_settle_a_plan_that_holds_nothing():
+    from beeverforge.orchestrator.merge_policy import a_check_may_settle, the_plan_holds
+
+    verified = _planned(["test"], ["passed"])
+    assert not the_plan_holds(verified), "the premise: the plan verified it"
+    assert a_check_may_settle(verified) is False
