@@ -5555,8 +5555,13 @@ class JobRunner:
 
     def _code_changed(self, ws: Workspace, base: str) -> list[str] | None:
         """The files of the code repository this run changed — written or committed — outside the
-        outbox, or None when git could not say."""
-        exclude = shlex.quote(f":(exclude){OUTBOX}")
+        outbox, or None when git could not say.
+
+        NOR THE CHANGE NOTES FILE: the brief asks every pass for it, a card of documents included,
+        and it is the platform's note to a pull request, never a change. Counted, a card that wrote
+        only its notes was held as having "changed `.beeverforge/out/pr-notes.md` instead"."""
+        exclude = " ".join(shlex.quote(spec) for spec in (
+            f":(exclude){OUTBOX}", f":(exclude,literal){PR_NOTES_FILE}"))
         rc, status = self.sandbox.run(
             workspace=ws, timeout=120,
             command=f"git status --porcelain --untracked-files=all -- . {exclude}")
