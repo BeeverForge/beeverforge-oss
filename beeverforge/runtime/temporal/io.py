@@ -303,19 +303,18 @@ class SplitInput(BaseModel):
     child_criteria_required: bool = False
 
 
+#: What `pr_mergeable_state` answers, in place of `clean`/`unstable`, for a pull request the
+#: project's named check settles for the merge (#1200). The decision rides on an activity the loop
+#: already asks, so a history recorded before it replays the word it recorded.
+SETTLED_BY_THE_NAMED_CHECK = "settled"
+
+
 class MergeCheckInput(BaseModel):
     project: str
     pr_url: str
-
-
-class SettleByCheckInput(BaseModel):
-    """Ask whether the check a project names as the one that verifies a change (`merge_verified_by`,
-    #1200) settles a pull request the factory's own review could not verify. The job's own result
-    goes with it: the holds that stand whatever a check says are read off it."""
-
-    project: str
-    pr_url: str
-    result: RunResult
+    #: The job's own result, handed to `pr_mergeable_state` alone and only while the pull request
+    #: waits on a person (#1200): the holds a check cannot settle are read off it. None elsewhere.
+    result: RunResult | None = None
 
 
 class PrEndingInput(BaseModel):

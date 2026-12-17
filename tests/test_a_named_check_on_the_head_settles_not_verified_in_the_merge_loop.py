@@ -3,7 +3,8 @@ merges under `merge_policy: auto` when the check its manifest names (`merge_veri
 the pull request's HEAD commit, and only then.
 
 REAL: the workflow, the merge loop, and every merge-watch activity (`read_ci_checks`,
-`check_pr_status`, `pr_mergeable_state`, `settle_by_the_named_check`, `force_merge_pr`) with the
+`check_pr_status`, `pr_mergeable_state` — which answers whether the named check settles —
+and `force_merge_pr`) with the
 manifest they read. FAKED, by contract: the forge — `_Forge` below answers `pr_head_check` and the
 rest the way `GitHubForge` does, and `test_the_fake_forge_answers_as_the_github_row_does` runs the
 same scenarios through both.
@@ -36,7 +37,7 @@ from beeverforge.contracts import JobState, Manifest, ReviewResult, RunResult, V
 from beeverforge.contracts.review import AcceptanceCheck
 from beeverforge.review.evidence import settle
 from beeverforge.runtime.temporal import activities as acts
-from beeverforge.runtime.temporal.io import CiRepairInput, JobParams, RunJobInput
+from beeverforge.runtime.temporal.io import CiRepairInput, JobParams, MergeCheckInput, RunJobInput
 from beeverforge.runtime.temporal.workflow import JobWorkflow
 from tests.a_job_workflow_on_a_test_queue import (
     TQ,
@@ -63,8 +64,11 @@ class _Forge:
 
     checks_are_typed = True
 
-    def __init__(self, frames, *, other="pass"):
+    def __init__(self, frames, *, other="pass", mergeable=None):
         self.frames, self.reads, self.merges, self.merged = list(frames), 0, 0, False
+        #: pin what the forge says of mergeability (GitHub's `mergeStateStatus`, lowercased); by
+        #: default it follows the checks, as GitHub's does for required ones
+        self.mergeable = mergeable
         #: how the OTHER required check stands on the head: `pass` | `fail` | `pending`
         self.other = other
 
@@ -88,13 +92,16 @@ class _Forge:
     def pr_checks(self, *, pr):
         head, by_sha = self._states()
         on_head = by_sha.get(head, {})
-        rows = [{"name": LINT, "bucket": self.other, "state": self.other.upper(), "blocking": True,
-                 "kind": "code"}]
+        # checks of the repository's own Actions workflow: GitHub's row carries the workflow, so `code`
+        rows = [{"name": LINT, "bucket": self.other,
+                 "state": {"pass": "SUCCESS", "fail": "FAILURE", "pending": "PENDING"}[self.other],
+                 "blocking": True,
+                 "kind": "code", "url": ""}]
         state = on_head.get(NAMED)
         # a required check nobody reported on this commit is still PENDING to the forge
         bucket = {"success": "pass", "failure": "fail"}.get(state, "pending")
-        rows.append({"name": NAMED, "bucket": bucket, "state": state or "EXPECTED",
-                     "blocking": True, "kind": "code"})
+        rows.append({"name": NAMED, "bucket": bucket, "state": state.upper() if state else "EXPECTED",
+                     "blocking": True, "kind": "code", "url": ""})
         return rows
 
     def failed_ci_logs(self, *, pr):
@@ -105,6 +112,8 @@ class _Forge:
             if self.pr_head_check(pr=pr, check=NAMED) == "failure" else ""
 
     def mergeable_state(self, *, pr):
+        if self.mergeable is not None:
+            return self.mergeable
         named = self.pr_head_check(pr=pr, check=NAMED) == "success"
         return "clean" if named and self.other == "pass" else "blocked"
 
@@ -130,11 +139,11 @@ def _run_job_that_opens_a_pull_request_nobody_verified(**update):
     rebound: each test hands its own to the worker."""
     @activity.defn(name="run_job")
     async def run_job(inp: RunJobInput) -> RunResult:
-        return RunResult(
-            ticket_id=inp.issue, state=JobState.PR_OPEN, pr_url=PR, branch="beeverforge/9",
-            auto_merge=False, review=_not_verified(),
-            validations=[ValidationResult(name="test", command="t", exit_code=0, passed=True)],
-            **update)
+        return RunResult(**{
+            "ticket_id": inp.issue, "state": JobState.PR_OPEN, "pr_url": PR,
+            "branch": "beeverforge/9", "auto_merge": False, "review": _not_verified(),
+            "validations": [ValidationResult(name="test", command="t", exit_code=0, passed=True)],
+            **update})
     return run_job
 
 
@@ -236,7 +245,7 @@ def _quiet_notifiers():
 
 def _mocks_with_real_ones(run_job=None):
     return _mocks(run_job) + [acts.check_pr_status, acts.read_ci_checks, acts.pr_mergeable_state,
-                       acts.force_merge_pr, acts.settle_by_the_named_check]
+                       acts.force_merge_pr]
 
 
 def _frames(*steps):
@@ -262,6 +271,24 @@ async def test_a_pass_on_an_older_commit_only_does_not_merge(env, on_the_worker)
 
 async def test_a_check_absent_from_the_head_counts_as_not_passed(env, on_the_worker):
     forge = on_the_worker(_Forge(_frames((HEAD, {HEAD: {}}))), merge_verified_by=NAMED)
+    got = await _run(env)
+    assert got.state != JobState.MERGED and forge.merges == 0
+
+
+async def test_a_clean_pull_request_with_the_pass_on_an_older_commit_only_does_not_merge(
+        env, on_the_worker):
+    """The forge says `clean` (GitHub does, when the named check is not required there) while the
+    named check passed on an OLDER commit only: the head is what counts."""
+    forge = on_the_worker(_Forge(_frames((HEAD, {OLD: {NAMED: "success"}, HEAD: {}})),
+                                 mergeable="clean"), merge_verified_by=NAMED)
+    got = await _run(env)
+    assert got.state != JobState.MERGED and forge.merges == 0
+
+
+async def test_a_clean_pull_request_with_the_check_absent_from_the_head_does_not_merge(
+        env, on_the_worker):
+    forge = on_the_worker(_Forge(_frames((HEAD, {HEAD: {}})), mergeable="clean"),
+                          merge_verified_by=NAMED)
     got = await _run(env)
     assert got.state != JobState.MERGED and forge.merges == 0
 
@@ -304,30 +331,73 @@ async def test_a_job_parked_on_not_verified_merges_on_its_next_poll_once_the_che
     assert got.state == JobState.MERGED and forge.merges == 1
 
 
-async def test_a_history_recorded_before_the_marker_replays(env, on_the_worker, monkeypatch):
-    """A job that waited on NOT VERIFIED before this change recorded no `patched` marker for the
-    named-check arm. Replayed through the real `patched()`, that history must replay with no
-    nondeterminism."""
-    from temporalio import workflow as tw
+def _the_mergeable_state_as_it_was_before(forge):
+    """`pr_mergeable_state` as it ran before #1200: the forge's word, with no named check asked."""
+    @activity.defn(name="pr_mergeable_state")
+    async def before(inp: MergeCheckInput) -> str:
+        return forge.mergeable_state(pr=inp.pr_url)
+    return before
+
+
+def _before(forge):
+    """The worker's activities with the one that changed answered as it used to."""
+    return [*(a for a in _mocks_with_real_ones() if a is not acts.pr_mergeable_state),
+            _the_mergeable_state_as_it_was_before(forge)]
+
+
+async def test_a_history_recorded_before_the_change_replays(env, on_the_worker):
+    """A job that waited on NOT VERIFIED before this change recorded the old reading of every poll.
+    The decision is carried in an activity result, never a `patched` marker, so that history must
+    replay on the new code with no nondeterminism."""
     from temporalio.worker import Replayer
 
-    real = tw.patched
     forge = on_the_worker(_Forge(_frames((HEAD, {HEAD: {NAMED: "success"}}))),
                           merge_verified_by=NAMED)
-    with monkeypatch.context() as m:
-        m.setattr(tw, "patched",
-                  lambda name: False if name == "a-named-check-settles-not-verified"
-                  else real(name))
-        got = await _run_recording(env)
-    assert forge.merges == 0, "the old arm merged something only the new arm may"
-    assert got["state"] != "merged"
+    got = await _run_recording(env, _before(forge))
+    assert forge.merges == 0 and got["state"] != "merged"
     await Replayer(workflows=[JobWorkflow],
                    data_converter=pydantic_data_converter).replay_workflow(got["history"])
 
 
-async def _run_recording(env):
+async def test_a_run_parked_before_the_change_merges_on_the_new_code_without_a_new_marker(
+        env, on_the_worker):
+    """THE SAME RUN, CONTINUED. The old code polled a clean pull request and recorded `clean`; the
+    new worker replays that history and its next live poll must be able to merge. A `patched()`
+    gate would answer False on replay and keep answering it (memoised per id)."""
+    forge = on_the_worker(_Forge(_frames((HEAD, {HEAD: {NAMED: "success"}}))),
+                          merge_verified_by=NAMED)
+    # no cached workflows, so no sticky queue: the next worker is handed the task, not the dead one
+    async with Worker(env.client, task_queue=TQ, workflows=[JobWorkflow],
+                      activities=_before(forge), max_cached_workflows=0):
+        h = await env.client.start_workflow(
+            JobWorkflow.run, JobParams(project="p", issue="9", promote=False,
+                                       merge_deadline_days=1),
+            id=f"wf-{uuid.uuid4()}", task_queue=TQ)
+        for _ in range(200):  # real time: the old code has read a clean pull request and waits
+            if forge.reads:
+                break
+            await asyncio.sleep(0.05)
+        assert forge.reads and forge.merges == 0, "the old code merged, or never reached its wait"
     async with Worker(env.client, task_queue=TQ, workflows=[JobWorkflow],
                       activities=_mocks_with_real_ones()):
+        got = await h.result()  # a fresh worker: the whole history is replayed, then time skips
+    assert got.state == JobState.MERGED and forge.merges == 1
+
+
+async def test_a_project_that_names_no_check_adds_nothing_to_the_history_of_a_poll(
+        env, on_the_worker):
+    """Not asked on every poll: the answer rides on `pr_mergeable_state`, so a project naming no
+    check records the activities it always did, and no others."""
+    on_the_worker(_Forge(_frames((HEAD, {HEAD: {NAMED: "success"}}))))
+    got = await _run_recording(env)
+    kinds = {e.activity_task_scheduled_event_attributes.activity_type.name
+             for e in got["history"].events if e.HasField("activity_task_scheduled_event_attributes")}
+    assert "settle_by_the_named_check" not in kinds, kinds
+
+
+async def _run_recording(env, activities=None):
+    async with Worker(env.client, task_queue=TQ, workflows=[JobWorkflow],
+                      activities=activities or _mocks_with_real_ones()):
         h = await env.client.start_workflow(
             JobWorkflow.run, JobParams(project="p", issue="9", promote=False,
                                        merge_deadline_days=1),
@@ -399,6 +469,52 @@ def test_the_fake_forge_answers_as_the_github_row_does(by_sha, expected):
 
 
 
+# ── the fake forge's other two answers are the GitHub row too: mergeability and the checks ───────
+
+def _github_saying(*, state, rows, required):
+    """`GitHubForge` with `gh` answering what GitHub does: `mergeStateStatus`, the rows of
+    `gh pr checks`, and the names it says are required."""
+    class _Gh(GitHubForge):
+        def _gh(self, args, timeout=120, *, stdin=None):
+            def done(out):
+                return subprocess.CompletedProcess([], 0, stdout=out, stderr="")
+            if args[:2] == ["pr", "view"]:
+                return done(json.dumps({"mergeStateStatus": state}))
+            if "--required" in args:
+                return done(json.dumps([{"name": r["name"]} for r in rows if r["required"]]))
+            return done(json.dumps([{k: v for k, v in r.items() if k != "required"}
+                                    for r in rows]))
+    return _Gh("acme/app", token="t")
+
+
+#: (what is on the head, GitHub's rows for it, and what GitHub calls the pull request)
+_CHECK_SCENARIOS = [
+    pytest.param({HEAD: {NAMED: "success"}}, "pass", "SUCCESS", "CLEAN", id="named passed"),
+    pytest.param({HEAD: {NAMED: "failure"}}, "fail", "FAILURE", "BLOCKED", id="named failed"),
+    pytest.param({OLD: {NAMED: "success"}, HEAD: {}}, "pending", "EXPECTED", "BLOCKED",
+                 id="named passed on an older commit only"),
+]
+
+
+@pytest.mark.parametrize("by_sha,bucket,state,merge_state", _CHECK_SCENARIOS)
+def test_the_fake_forge_says_the_checks_and_the_mergeability_as_the_github_row_does(
+        by_sha, bucket, state, merge_state):
+    rows = [{"name": LINT, "bucket": "pass", "state": "SUCCESS", "link": "", "workflow": "ci",
+             "required": True},
+            {"name": NAMED, "bucket": bucket, "state": state, "link": "", "workflow": "ci",
+             "required": True}]
+    github = _github_saying(state=merge_state, rows=rows, required=True)
+    fake = _Forge(_frames((HEAD, by_sha)))
+    assert fake.pr_checks(pr=PR) == github.pr_checks(pr=PR)
+    assert fake.mergeable_state(pr=PR) == github.mergeable_state(pr=PR)
+
+
+def test_a_pinned_mergeability_is_what_github_says_of_a_clean_pull_request():
+    github = _github_saying(state="CLEAN", rows=[], required=True)
+    assert _Forge(_frames((HEAD, {})), mergeable="clean").mergeable_state(pr=PR) \
+        == github.mergeable_state(pr=PR) == "clean"
+
+
 # ── the activity says `settled` for a pass on the head, and for nothing else ─────────────────────
 
 @pytest.mark.parametrize("state,said", [
@@ -406,7 +522,21 @@ def test_the_fake_forge_answers_as_the_github_row_does(by_sha, expected):
 def test_only_a_pass_on_the_head_is_settled(on_the_worker, state, said):
     on_the_worker(_Forge(_frames((HEAD, {HEAD: {NAMED: state} if state else {}}))),
                   merge_verified_by=NAMED)
-    ask = acts.SettleByCheckInput(project="p", pr_url=PR, result=RunResult(
+    ask = RunResult(
         ticket_id="#9", state=JobState.PR_OPEN, pr_url=PR, review=_not_verified(),
-        validations=[ValidationResult(name="test", command="t", exit_code=0, passed=True)]))
-    assert acts._settled_by_the_named_check(ask) == said
+        validations=[ValidationResult(name="test", command="t", exit_code=0, passed=True)])
+    assert acts._settled_by_the_named_check("p", PR, ask) == said
+
+
+async def test_a_failed_ask_of_the_named_check_leaves_the_forges_own_word(on_the_worker, monkeypatch):
+    """The poll never fails because the named check could not be asked: it answers what the forge
+    said, and the job keeps waiting."""
+    on_the_worker(_Forge(_frames((HEAD, {HEAD: {NAMED: "success"}}))), merge_verified_by=NAMED)
+
+    def broken(*_a):
+        raise RuntimeError("the forge went away")
+
+    monkeypatch.setattr(acts, "_settled_by_the_named_check", broken)
+    result = RunResult(ticket_id="#9", state=JobState.PR_OPEN, pr_url=PR, review=_not_verified())
+    got = await acts.pr_mergeable_state(MergeCheckInput(project="p", pr_url=PR, result=result))
+    assert got == "clean"

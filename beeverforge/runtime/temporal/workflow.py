@@ -150,7 +150,6 @@ with workflow.unsafe.imports_passed_through():
         run_job,
         say_the_re_review,
         say_who_acts,
-        settle_by_the_named_check,
         settle_ticket,
         split_ticket,
         stop_job,
@@ -168,6 +167,7 @@ with workflow.unsafe.imports_passed_through():
     from beeverforge.runtime.temporal.io import (
         BREAKDOWN_ROUNDS,
         REVIEW_THREAD,
+        SETTLED_BY_THE_NAMED_CHECK,
         AdjustedInput,
         AdjustInput,
         AskInput,
@@ -218,7 +218,6 @@ with workflow.unsafe.imports_passed_through():
         ReviewPassInput,
         RunContentsInput,
         RunJobInput,
-        SettleByCheckInput,
         SplitInput,
         TicketRef,
         WhoActsInput,
@@ -3106,23 +3105,6 @@ class JobWorkflow:
             await workflow.wait_condition(
                 lambda: bool(self._pr_end) or (heard and self._gate is not None), timeout=nap)
 
-    async def _the_named_check_settles(self, params: JobParams, result: RunResult,
-                                       pr_url: str) -> bool:
-        """Whether the check this project names as verifying a change passed on the pull request's
-        head and nothing else holds the merge (#1200). Read-only; asked once per poll of a pull
-        request that is waiting on a person, and `False` for every project that names none."""
-        try:
-            got = await workflow.execute_activity(
-                settle_by_the_named_check,
-                SettleByCheckInput(project=params.project, pr_url=pr_url, result=result),
-                start_to_close_timeout=timedelta(minutes=2), retry_policy=_RETRY)
-        except Exception as exc:  # degrade, never crash: not asked is not settled
-            workflow.logger.warning(
-                "#%s: could not ask whether a named check settles the merge (%s) — it stays "
-                "with the person", params.issue, exc)
-            return False
-        return got == "settled"
-
     async def _ci_merge_loop(self, params: JobParams, result: RunResult) -> RunResult:
         """Watch an open PR until it merges, reacting to CI (ADR-0004) — for BOTH paths:
         - auto-merge: `--auto` (armed by the machine) merges once CI is green; we confirm it.
@@ -3383,11 +3365,21 @@ class JobWorkflow:
                         return answered
                 await self._rest(_CI_POLL, heard)  # let the re-pushed CI start before re-checking
             else:  # CI isn't failing — but the PR may still be unable to MERGE; keep it FRESH
+                # THE NAMED CHECK RIDES ON THIS READ (#1200): a pull request that waits on a person
+                # hands the activity the job's result, and it answers `settled` when the check the
+                # project names passed on the head and nothing else holds the merge. NOT a
+                # `patched()` gate and NOT an activity of its own: a gate memoises the answer a
+                # replay gave and never fires for a job already parked, and a second activity
+                # would grow the history of every project at every poll.
                 mstate = await self._or_it_ended(workflow.execute_activity(
                     pr_mergeable_state,
-                    MergeCheckInput(project=params.project, pr_url=pr_url),
+                    MergeCheckInput(project=params.project, pr_url=pr_url,
+                                    result=None if result.auto_merge else result),
                     start_to_close_timeout=timedelta(minutes=2), retry_policy=_RETRY,
                 ))
+                settled = mstate == SETTLED_BY_THE_NAMED_CHECK
+                if settled:
+                    mstate = "clean"  # it is the forge's `clean` first: every arm below reads that
                 if mstate == "behind":
                     # Busy-main starvation: other developers advanced the base, so auto-merge
                     # stalls. Bring the PR up to date so it can land — SELF-HEAL, bounded. Past
@@ -3433,10 +3425,7 @@ class JobWorkflow:
                     if act == "resume":
                         self._it_moves_soon()   # they say they cleared it: the branch was updated
                     continue  # 'resume' → re-check mergeability (human resolved the conflict)
-                elif (mstate in ("clean", "unstable") and not result.auto_merge
-                      and not unverified
-                      and workflow.patched("a-named-check-settles-not-verified")
-                      and await self._the_named_check_settles(params, result, pr_url)):
+                elif settled and not result.auto_merge and not unverified:
                     # A CHANGE THE FACTORY'S OWN REVIEW COULD NOT VERIFY, AND THE CHECK THE
                     # PROJECT NAMES AS ITS VERIFIER PASSED ON THE HEAD (#1200). It went to a person
                     # for that one reason and every other hold is clear; the check is the

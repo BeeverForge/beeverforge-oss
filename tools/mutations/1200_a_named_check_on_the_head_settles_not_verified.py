@@ -9,7 +9,9 @@ THE CLAIMS:
   4. **The hold is lifted only when a check is NAMED and the caller says it passed** — neither
      half alone (`check_settles and manifest.merge_verified_by`).
   5. **Only `success` is `settled`** (`_settled_by_the_named_check`).
-  6. **The merge loop's named-check arm** exists, and asks the activity before it merges.
+  6. **The merge loop's named-check arm** exists, and merges only on the word `settled`: of a job
+     a person would merge (`not result.auto_merge`), of a pull request checks have reported on
+     (`not unverified`), after the description is made current.
   7. **On a result with a plan (proof at the source), the check settles what the plan could not
      verify, and nothing it holds for a person**: a criterion found not met, a `manual-verify`.
 
@@ -19,6 +21,7 @@ Run: `python tools/mutate.py tools/mutations/1200_a_named_check_on_the_head_sett
 TEST = "tests/test_a_named_check_settles_not_verified_for_the_merge.py"
 HEADS = "tests/test_the_head_commits_check_is_read_from_the_forge.py"
 LOOP = "tests/test_a_named_check_on_the_head_settles_not_verified_in_the_merge_loop.py"
+GUARDS = "tests/test_the_named_check_arm_of_the_merge_loop_keeps_its_guards.py"
 CONTRACT = "tests/test_every_forge_answers_the_head_commits_check_in_the_same_words.py"
 GITHUB = "beeverforge/adapters/forge/github.py"
 BASE = "beeverforge/adapters/forge/base.py"
@@ -80,14 +83,48 @@ MUTATIONS = [
     ("a check that is still pending, failed or absent is said to have settled it", ACTS,
      '    return "settled" if on_the_head == "success" else on_the_head\n',
      '    return "settled"\n', LOOP),
-    ("the merge loop never asks whether a named check settles the merge", FLOW,
-     '                elif (mstate in ("clean", "unstable") and not result.auto_merge\n'
-     '                      and not unverified\n'
-     '                      and workflow.patched("a-named-check-settles-not-verified")',
-     '                elif (False and mstate in ("clean", "unstable") and not result.auto_merge\n'
-     '                      and not unverified\n'
-     '                      and workflow.patched("a-named-check-settles-not-verified")', LOOP),
-    ("the merge loop merges on a clean state without asking the named check", FLOW,
-     "                      and await self._the_named_check_settles(params, result, pr_url)):\n",
-     "                      and True):\n", LOOP),
+    ("the poll says `settled` whatever the activity answered", ACTS,
+     '    return SETTLED_BY_THE_NAMED_CHECK if said == "settled" else state\n',
+     '    return SETTLED_BY_THE_NAMED_CHECK\n', LOOP),
+    ("the poll asks the named check of a pull request the forge calls blocked too", ACTS,
+     '    if inp.result is None or state not in ("clean", "unstable"):\n',
+     '    if inp.result is None:\n', LOOP),
+    ("the poll never asks the named check", ACTS,
+     '    if inp.result is None or state not in ("clean", "unstable"):\n',
+     '    if True:\n', LOOP),
+    ("a failed ask of the named check fails the poll", ACTS,
+     '        activity.logger.warning("could not ask the named check on %s (%s)", inp.pr_url,\n'
+     '                                str(exc)[:160])\n        return state\n',
+     '        raise\n', LOOP),
+    ("the loop hands the poll no result, so nothing is ever settled", FLOW,
+     "result=None if result.auto_merge else result),",
+     "result=None),", LOOP),
+    ("the loop never reads the word `settled`", FLOW,
+     "                settled = mstate == SETTLED_BY_THE_NAMED_CHECK\n",
+     "                settled = False\n", LOOP),
+    ("`settled` is not read as the forge's `clean`: the self-heal never sees it", FLOW,
+     '                    mstate = "clean"  # it is the forge\'s `clean` first',
+     '                    pass  # it is the forge\'s `clean` first', GUARDS),
+    ("the named-check arm takes a job on the machine-merge path", FLOW,
+     "                elif settled and not result.auto_merge and not unverified:\n",
+     "                elif settled and not unverified:\n", GUARDS),
+    ("the named-check arm merges a pull request no check has reported on", FLOW,
+     "                elif settled and not result.auto_merge and not unverified:\n",
+     "                elif settled and not result.auto_merge:\n", GUARDS),
+    ("the named-check arm merges without making the description current", FLOW,
+     "                    # before a merge the policy makes, the description says what is true now\n"
+     "                    await self._the_description_is_current(params, result, pr_url)\n"
+     "                    merged_ok = await workflow.execute_activity(\n"
+     "                        force_merge_pr,\n"
+     "                        MergeCheckInput(project=params.project, pr_url=pr_url),\n"
+     "                        start_to_close_timeout=timedelta(minutes=2), retry_policy=_RETRY)\n"
+     "                    if merged_ok and await",
+     "                    merged_ok = await workflow.execute_activity(\n"
+     "                        force_merge_pr,\n"
+     "                        MergeCheckInput(project=params.project, pr_url=pr_url),\n"
+     "                        start_to_close_timeout=timedelta(minutes=2), retry_policy=_RETRY)\n"
+     "                    if merged_ok and await", GUARDS),
+    ("the named-check arm calls a merge landed without reading the pull request back", FLOW,
+     '                    if merged_ok and await self._pr_status(params, pr_url) == "merged":\n',
+     '                    if merged_ok:\n', GUARDS),
 ]

@@ -65,6 +65,7 @@ from beeverforge.runtime.card_repo import _checkout_key, _ref_repo, _runner_view
 from beeverforge.runtime.repairable import changed_paths, log_names_the_change, what_to_repair
 from beeverforge.runtime.temporal.io import (
     REVIEW_THREAD,
+    SETTLED_BY_THE_NAMED_CHECK,
     AdjustedInput,
     AdjustInput,
     AskInput,
@@ -121,7 +122,6 @@ from beeverforge.runtime.temporal.io import (
     RunContentsInput,
     RunJobInput,
     ScanInput,
-    SettleByCheckInput,
     SplitInput,
     StartJobsInput,
     TicketRef,
@@ -4358,7 +4358,22 @@ async def pr_mergeable_state(inp: MergeCheckInput) -> str:
     so the merge-watch can KEEP A BEHIND PR FRESH instead of waiting on a merge that never fires
     (busy-main starvation). Worker (gh + creds)."""
     forge = _forge_for(ProjectRegistry().get(inp.project))
-    return await asyncio.to_thread(lambda: forge.mergeable_state(pr=inp.pr_url))
+    state = await asyncio.to_thread(lambda: forge.mergeable_state(pr=inp.pr_url))
+    # THE NAMED CHECK, ASKED HERE AND NOT IN AN ACTIVITY OF ITS OWN (#1200). A pull request that
+    # waits on a person is read every poll for up to the merge deadline: a second activity would
+    # add its events to the history of every project, those naming no check included. And the
+    # answer replays as recorded (`clean` in a history from before), where a `patched()` gate
+    # memoises its first answer and never fires for a job already parked.
+    if inp.result is None or state not in ("clean", "unstable"):
+        return state
+    try:
+        said = await asyncio.to_thread(_settled_by_the_named_check, inp.project, inp.pr_url,
+                                       inp.result)
+    except Exception as exc:  # a read that fails settles nothing: the forge's own word stands
+        activity.logger.warning("could not ask the named check on %s (%s)", inp.pr_url,
+                                str(exc)[:160])
+        return state
+    return SETTLED_BY_THE_NAMED_CHECK if said == "settled" else state
 
 
 @activity.defn
@@ -4622,9 +4637,9 @@ def _run_review_pass(inp: ReviewPassInput, run_id: str | None = None) -> RunResu
     )
 
 
-def _settled_by_the_named_check(inp: SettleByCheckInput) -> str:
+def _settled_by_the_named_check(project_name: str, pr_url: str, result: RunResult) -> str:
     """One word on whether the project's named verifying check (`merge_verified_by`, #1200)
-    settles this pull request's NOT VERIFIED for the merge:
+    settles this pull request's NOT VERIFIED for the merge (asked by `pr_mergeable_state`):
 
         settled      named, passed on the head commit, and every other hold of
                      `should_auto_merge` is clear — the merge may go
@@ -4640,12 +4655,12 @@ def _settled_by_the_named_check(inp: SettleByCheckInput) -> str:
     from beeverforge.orchestrator.merge_policy import should_auto_merge
     from beeverforge.policy.profiles import resolve_profile
 
-    project = ProjectRegistry().get(inp.project)
+    project = ProjectRegistry().get(project_name)
     try:
         manifest = load_manifest(project)
     except Exception as exc:  # an unreadable manifest names no check
         activity.logger.warning("the manifest of %s could not be read to settle %s (%s)",
-                                inp.project, inp.pr_url, str(exc)[:160])
+                                project_name, pr_url, str(exc)[:160])
         return "unreadable"
     named = manifest.merge_verified_by
     if not named:
@@ -4655,25 +4670,12 @@ def _settled_by_the_named_check(inp: SettleByCheckInput) -> str:
         profile = resolve_profile(manifest.profile)
     except Exception as exc:  # a class that does not resolve is a hold, as in the policy
         activity.logger.warning("profile %r of %s did not resolve (%s)", manifest.profile,
-                                inp.project, str(exc)[:160])
+                                project_name, str(exc)[:160])
         return "held"
-    if not should_auto_merge(manifest, inp.result, profile=profile, check_settles=True):
+    if not should_auto_merge(manifest, result, profile=profile, check_settles=True):
         return "held"
-    on_the_head = head_check_of(_forge_for(project), inp.pr_url, named)
+    on_the_head = head_check_of(_forge_for(project), pr_url, named)
     return "settled" if on_the_head == "success" else on_the_head
-
-
-@activity.defn
-async def settle_by_the_named_check(inp: SettleByCheckInput) -> str:
-    """Read-only: does the check the project names as verifying a change settle NOT VERIFIED
-    for the merge (#1200)? See `_settled_by_the_named_check`. Never raises: a read that fails
-    answers `unreadable`, which settles nothing."""
-    try:
-        return await asyncio.to_thread(_settled_by_the_named_check, inp)
-    except Exception as exc:  # the contract output is a word, never an exception
-        activity.logger.warning("could not ask the named check on %s (%s)", inp.pr_url,
-                                str(exc)[:160])
-        return "unreadable"
 
 
 #: How much of what the first decision read a remote box is handed (K8). Past it nothing is
