@@ -7389,6 +7389,9 @@ class JobRunner:
             # nothing over whatever the pull request really says.
             log.warning("BEEVERFORGE_PR_BODY_UNREADABLE pr=%s — its review section and its Cost "
                         "line still read as they did", pr_url)
+            # A pass's notes are lost here as surely as by a refused write, so the card says so
+            self._notes_not_published(notes, ticket, "the pull request's description could not "
+                                                     "be read")
             return False
         rows = body.splitlines()
         cost_at = next((i for i in range(len(rows) - 1, -1, -1)
@@ -7448,12 +7451,18 @@ class JobRunner:
         else:
             log.warning("BEEVERFORGE_PR_BODY_REFUSED pr=%s — the pull request's review section "
                         "and Cost line still say what they said before this pass", pr_url)
-            if notes is not None and ticket is not None:
-                self._emit(ticket, "note",
-                           "the change notes were not published: the forge refused the pull "
-                           "request's description edit, so it still carries the notes of an "
-                           "earlier pass")
+            self._notes_not_published(notes, ticket, "the forge refused the pull request's "
+                                                     "description edit")
         return took
+
+    def _notes_not_published(self, notes: _NotesOf | None, ticket: Ticket | None,
+                             why: str) -> None:
+        """Say on the card that a pass's change notes did not reach the pull request, and `why`.
+        Only for a pass that has notes to say (`notes` given): the body still carries the notes of
+        an earlier pass, or none."""
+        if notes is not None and ticket is not None:
+            self._emit(ticket, "note", f"the change notes were not published: {why}, so the "
+                                       "pull request still carries the notes of an earlier pass")
 
     def _notes_of(self, ws: Workspace, first: PassAccount) -> _NotesOf:
         """What a pass that pushed says about the change notes (#1196): the file it left, or that it
