@@ -1,13 +1,17 @@
-"""#1200 — what the forge says about ONE named check on the pull request's HEAD commit.
+"""#1200 — what the forge says about ONE named check on the pull request's HEAD commit, and the
+merge pinned to that commit.
 
-The platform actions this reads, and what each failure means (the PR lists the same):
+The platform actions the GitHub row makes here, and what each failure means:
 
     read the head commit of the pull request      `gh pr view --json headRefOid`
     read that commit's statuses                   `gh api repos/<repo>/commits/<sha>/statuses`
     read that commit's check runs                 `gh api repos/<repo>/commits/<sha>/check-runs`
+    merge the pull request at that head           `gh pr merge --squash --admin
+                                                   --match-head-commit <sha>`
 
-Any of them failing is `unreadable`, never `absent` and never `success`: a failed lookup is
-unknown, and unknown is not passed.
+Any read failing is `unreadable`, never `absent` and never `success`: a failed lookup is unknown,
+and unknown is not passed. A head that could not be read is no head, and a merge with no head, or
+on a forge that cannot pin one, is refused. A refused merge raises, and the job stays where it was.
 """
 
 from __future__ import annotations

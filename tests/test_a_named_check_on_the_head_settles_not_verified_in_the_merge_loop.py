@@ -9,13 +9,18 @@ manifest they read. FAKED, by contract: the forge — `_Forge` below answers `pr
 rest the way `GitHubForge` does, and `test_the_fake_forge_answers_as_the_github_row_does` runs the
 same scenarios through both.
 
-Platform actions this relies on, and how each failure is handled:
+The platform actions the loop makes through the forge here, and how each failure is handled:
 
-    read the head commit's statuses / check runs   `pr_head_check`: a failure is `unreadable`, which
+    read the pull request's mergeability          `mergeable_state`: anything but `clean`
                                                    settles nothing — the job keeps waiting
-    merge the pull request                         `force_merge`: a refusal is read back as "not
-                                                   merged" and the next poll tries again, bounded
-                                                   by the merge deadline
+    read the head commit                          `pr_head_sha`: a failed read is no head, which
+                                                   settles nothing
+    read the head commit's statuses / check runs  `pr_head_check`, of that commit: a failure is
+                                                   `unreadable`, which settles nothing
+    merge the pull request at that head           `force_merge_pinned`: a refusal (a push moved
+                                                   the head) is read back as "not merged" and the
+                                                   next poll reads the new head, bounded by the
+                                                   merge deadline
 """
 
 from __future__ import annotations
