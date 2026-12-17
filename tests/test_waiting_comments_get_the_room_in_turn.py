@@ -247,9 +247,9 @@ async def test_a_burst_past_the_projects_cap_waits_on_its_cards_and_is_never_dro
     tracker = _tracker(deployment)
     for n in range(8):
         tracker.say(_card(deployment, title=f"Card {n}"), "What is next?", author=ASKER)
-    monkeypatch.setattr(card_comments, "_TURNS", None)
     monkeypatch.setattr(card_comments, "_STARTED", None)
     monkeypatch.setattr(card_comments, "_RUNNING", BoundedDict(8))
+    monkeypatch.setattr(card_comments, "_HELD_TOLD", BoundedDict(8))
     comment_watch.forget()
     live = comments.live_world
     monkeypatch.setattr(comments, "live_world", lambda p, t, **kw: live(
@@ -277,6 +277,15 @@ async def test_a_burst_past_the_projects_cap_waits_on_its_cards_and_is_never_dro
             task_queue=TASK_QUEUE)
         assert len(await started()) == 3, "the cap is the room one project can take"
         assert len(comment_watch._PLACES[deployment.name].owed) == 5, "the rest is read again"
+        # THE FIVE HELD ARE TOLD AT ONCE THAT THEY WERE READ, not when their turn to start comes
+        # (seen on a deployment: above the cap a person heard nothing for up to 84 seconds) —
+        # and the last of them with how many answers are ahead of it: the four held before it at
+        # the least, and the three being answered if they have not ended yet
+        held = [c.body for card in range(4, 9) for c in tracker.comments(str(card))
+                if "beeverforge:comment-read " in c.body]
+        assert len(held) == 5, "a comment held by the cap was left in silence"
+        assert any(f"{n} answers are ahead of yours" in held[-1] for n in (4, 5, 6, 7)), held[-1]
+        assert "beeverforge:comment-delayed " in held[-1], "told once: the delay's own mark"
         for _ in range(12):
             for ident in await started():
                 handle = engine.client.get_workflow_handle(ident)
@@ -288,5 +297,15 @@ async def test_a_burst_past_the_projects_cap_waits_on_its_cards_and_is_never_dro
             if len(await started()) == 8:
                 break
         assert len(await started()) == 8, "every comment of the burst was answered in the end"
+        for ident in ids:
+            handle = engine.client.get_workflow_handle(ident)
+            while (await handle.describe()).status is WorkflowExecutionStatus.RUNNING:
+                await engine.sleep(timedelta(seconds=30))
     told = [m for m, _closed in messages.asked(deployment.name) if "None is dropped" in m.text]
     assert len(told) == 1, "the burst is said once"
+    # nothing dropped, nothing twice: every comment was told once that it was read — the held
+    # ones by the look, never again by their own workflow — and answered once
+    for card in range(1, 9):
+        bodies = [c.body for c in tracker.comments(str(card))]
+        assert sum("beeverforge:comment-read " in b for b in bodies) == 1, card
+        assert sum("beeverforge:comment-answered " in b for b in bodies) == 1, card

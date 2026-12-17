@@ -65,7 +65,9 @@ from __future__ import annotations
 import contextvars
 import hashlib
 import logging
+import math
 import re
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -75,15 +77,15 @@ from beeverforge.techlead import comment_room
 
 log = logging.getLogger("beeverforge.techlead.comments")
 
-#: HOW MANY ANSWERS START IN ONE MINUTE: the bound is per minute and never per round, so a comment
-#: waits for its minute and is never left out. What waits is said to the operators
-#: (`tell_what_waits`), and its own acknowledgement counts the wait.
+#: HOW MANY ANSWERS START IN ONE MINUTE: the bound is a pace and never a ceiling per round, so a
+#: comment waits for its turn and is never left out. A turn is taken when it comes, by the project
+#: that has waited longest (`comment_room`): that many at once after a quiet minute, then one every
+#: `60 / PER_MINUTE` seconds. What waits is said to the operators (`tell_what_waits`), and its own
+#: acknowledgement says how many answers are ahead of it and about when its own comes.
 PER_MINUTE = 4
 #: How many are being answered at one time on one worker: each is an agent process and a checkout
 #: beside the jobs'. One that finds no room comes back (`BUSY`) and holds no worker slot meanwhile.
 AT_ONCE = 4
-#: The minutes an answer is promised in, from the minute its turn comes.
-ANSWER_MINUTES = 5
 #: How far back a comment is looked for: older than this it is not answered now.
 LOOKBACK = timedelta(days=3)
 #: How much of a comment is quoted to the Tech Lead.
@@ -136,8 +138,15 @@ class NotAnswered(RuntimeError):
     person in a chat; on a card it is not an answer, and the comment stays open."""
 
 
-#: Who gets in when there is room: arrival order, and round robin between projects (`comment_room`).
-_ROOM = comment_room.Room(AT_ONCE)
+def the_line(clock: Callable[[], float] = time.monotonic) -> comment_room.Room:
+    """The line of one worker: `AT_ONCE` answers at one time, `PER_MINUTE` turns a minute, on
+    `clock`."""
+    return comment_room.Room(AT_ONCE, per_minute=PER_MINUTE, clock=clock)
+
+
+#: Whose turn is next, and when: arrival order, round robin between projects, at the pace above
+#: (`comment_room`). Every comment stands in it from the look that read it to its answer.
+_ROOM = the_line()
 
 
 def read_mark(ident: str) -> str:
@@ -302,8 +311,10 @@ _SAID = {
         "waits_unconfirmed": ("I sent what {card} waits for to the card, and the card does not "
                               "hold it when I read it back: it is not recorded, and a person "
                               "should look."),
-        "ack": ("I read your comment on {card}. The answer comes here, on this card, in about "
-                "{minutes} minutes."),
+        "ahead": "{ahead} answers are ahead of yours.",
+        "comes_shortly": "The answer comes here, on this card, shortly.",
+        "comes_in_a_minute": "The answer comes here, on this card, in about a minute.",
+        "comes_in_minutes": "The answer comes here, on this card, in about {minutes} minutes.",
         "gave_up": "I could not work out an answer to your comment on {card}.",
         "more_wait": ("More comments were written on this project's cards than the Tech Lead "
                       "answers in one minute ({n}). None is left out: they are answered in the "
@@ -390,8 +401,10 @@ _SAID = {
         "waits_unconfirmed": ("Enviei ao cartão o que o {card} espera, e o cartão não o guarda "
                               "quando o leio de volta: não ficou registrado, e uma pessoa deve "
                               "olhar."),
-        "ack": ("Li o seu comentário no {card}. A resposta chega aqui, neste cartão, em cerca de "
-                "{minutes} minutos."),
+        "ahead": "Há {ahead} respostas à frente da sua.",
+        "comes_shortly": "A resposta chega aqui, neste cartão, em instantes.",
+        "comes_in_a_minute": "A resposta chega aqui, neste cartão, em cerca de um minuto.",
+        "comes_in_minutes": "A resposta chega aqui, neste cartão, em cerca de {minutes} minutos.",
         "gave_up": "Não consegui chegar a uma resposta para o seu comentário no {card}.",
         "more_wait": ("Foram escritos mais comentários nos cartões deste projeto do que o Tech "
                       "Lead responde em um minuto ({n}). Nenhum fica de fora: são respondidos na "
@@ -1508,31 +1521,72 @@ def _post(project, tracker, card: str, text: str) -> None:
     deferring_tracker(project, tracker).comment(card, text)
 
 
-def acknowledge(project, tracker, card: str, ident: str, *, wait: int = 0) -> bool:
-    """Say on the card that the comment was read and when its answer comes — `wait` minutes more
-    than `ANSWER_MINUTES` for one whose turn is later. No model. Whether it was said: once per
-    comment, by its mark, and never under an answer that is already there."""
+def delayed(ahead: int) -> bool:
+    """Whether a comment with `ahead` answers before it is DELAYED, and so told how many: its
+    answer will not start in the next round, the `PER_MINUTE` turns of one minute. Below that it
+    starts within the minute, and a count would be noise."""
+    return ahead >= PER_MINUTE
+
+
+def acknowledge(project, tracker, card: str, ident: str) -> bool:
+    """Say on the card that the comment was read and when its answer comes. No model. Whether it
+    was said: once per comment, by its mark, and never under an answer that is already there.
+
+    WHEN IS COUNTED FROM WHAT IS AHEAD OF IT IN THE LINE (`comment_room.Room.place`), never a
+    fixed promise — people were told "about 5 minutes" to "about 8" for answers that came in six
+    seconds to three minutes. Nothing ahead: no number, the answer comes shortly. Something ahead:
+    about how many minutes, a minute at the least. AND A COMMENT THAT IS DELAYED (`delayed`) IS
+    TOLD HOW MANY ANSWERS ARE AHEAD, here and once: the note carries the delay's mark too, so the
+    line its workflow would write when it finds the room busy (`say_it_is_delayed`) is not written
+    a second time."""
     pending, thread = _find(tracker, card, ident)
     if pending is None or ident in _marked(thread, _READ) | _marked(thread, _ANSWERED):
         return False
-    _post(project, tracker, card, "\n".join((
-        _say("ack", _language(project, pending.body), card=f"#{card}",
-             minutes=ANSWER_MINUTES + max(0, wait)), "", MARK, read_mark(ident))))
+    language = _language(project, pending.body)
+    ahead, seconds = _ROOM.place(str(getattr(project, "name", "") or ""), ident)
+    minutes = max(1, math.ceil(seconds / 60))
+    said = [_say("read", language, card=f"#{card}")]
+    marks = [MARK, read_mark(ident)]
+    if delayed(ahead):
+        said.append(_say("ahead", language, ahead=ahead))
+        marks.append(delayed_mark(ident))
+    said.append(_say("comes_shortly", language) if not ahead else
+                _say("comes_in_a_minute", language) if minutes == 1 else
+                _say("comes_in_minutes", language, minutes=minutes))
+    _post(project, tracker, card, "\n".join((" ".join(said), "", *marks)))
     return True
+
+
+def _busy(ahead: int) -> dict:
+    """What a comment whose turn has not come is answered. `ahead` IS FOR THE NOTE THAT THE ANSWER
+    IS DELAYED, which its workflow writes once when it is above none: a comment that starts within
+    the minute is not told a count."""
+    return {"state": BUSY, "ahead": ahead if delayed(ahead) else 0}
+
+
+def not_its_turn(project_name: str, ident: str) -> dict | None:
+    """`BUSY`, as `answer` says it, while it is not this comment's turn in the line — None when
+    it is, and then `answer` takes it. Asked first by the worker's step, with the project's name
+    alone: a comment waiting behind forty others asks every few seconds, and each ask reads the
+    line and nothing else — no registry, no tracker, no thread."""
+    ahead = _ROOM.waits(project_name, ident)
+    return None if ahead is None else _busy(ahead)
 
 
 def answer(project, tracker, card: str, ident: str, *,
            world: World | None = None) -> dict:
     """One try at the answer to one comment: `{"state": DONE, "text", "outcome", "merge_at"}`
-    (`Reply`) composed and NOT posted (`post_reply`), `BUSY` when this worker answers `AT_ONCE`
-    already, `AGAIN` when it could not be worked out now, `NOTHING` for a comment already answered
-    or no longer on the card."""
+    (`Reply`) composed and NOT posted (`post_reply`), `BUSY` when it is not this comment's turn
+    yet — this worker answers `AT_ONCE` already, the minute's turns are taken, or another
+    project's comment is before it (`comment_room`) — `AGAIN` when it could not be worked out
+    now, `NOTHING` for a comment already answered or no longer on the card."""
     from beeverforge.memory import store as loop_store
 
     name = str(getattr(project, "name", "") or "")
     ahead = _ROOM.enter(name, ident)
     if ahead is not None:
-        return {"state": BUSY, "ahead": ahead}
+        return _busy(ahead)
+    began, took = time.monotonic(), None
     try:
         pending, thread = _find(tracker, card, ident)
         if pending is None or ident in _marked(thread, _ANSWERED):
@@ -1543,12 +1597,13 @@ def answer(project, tracker, card: str, ident: str, *,
             return {"state": NOTHING}
         said = reply_to(project, world or live_world(
             project, tracker, language=_language(project, pending.body)), pending)
+        took = time.monotonic() - began     # an answer worked out: what the next one is told
     except Exception as exc:  # noqa: BLE001 — said by name, and tried again
         log.warning("%s project=%s card=%s (%s) — tried again", UNANSWERED, name, card,
                     str(exc)[:160])
         return {"state": AGAIN}
     finally:
-        _ROOM.leave()
+        _ROOM.leave(took=took)
     if not said.text.strip():
         log.warning("%s project=%s card=%s — the Tech Lead wrote nothing; tried again", UNANSWERED,
                     name, card)
@@ -1618,13 +1673,13 @@ def give_up(project, tracker, card: str, ident: str) -> None:
 
 
 def tell_what_waits(project, waits: list[tuple[str, int]]) -> None:
-    """The comments whose turn is a later minute, by card — in the log with each one's wait, and to
-    the operators once a day (`ops.notice` tells the same words once)."""
+    """The comments whose answer is delayed (`delayed`), by card — in the log with the minutes each
+    was told, and to the operators once a day (`ops.notice` tells the same words once)."""
     from beeverforge.ops import notice
 
     if not waits:
         return
-    log.warning("%s project=%s %d comment(s) wait for a later minute (%d are answered in one): %s",
+    log.warning("%s project=%s %d comment(s) wait for a later turn (%d are answered a minute): %s",
                 LEFT, getattr(project, "name", ""), len(waits), PER_MINUTE,
                 ", ".join(f"#{card} in {minutes} min" for card, minutes in waits[:20]))
     language = str(getattr(project, "language", "") or "en")

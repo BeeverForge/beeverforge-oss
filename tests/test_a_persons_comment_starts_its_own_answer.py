@@ -10,8 +10,9 @@ for is what leaves the machine (the model, the job on the engine). The same on a
 `test_ten_comments_on_a_board_of_250_cards_are_answered_in_minutes.py`:
   * what is read follows what was written, never the board;
   * a comment is told at once that it was read and when the answer comes, with no model;
-  * the bound is per minute: what is past it waits for its minute, is told when, and is said to the
-    operators; nothing is left out;
+  * the bound is a pace: what is past it waits for its turn, is told when, and is said to the
+    operators; nothing is left out (how the turns are given between projects is in
+    `test_comment_answers_take_turns_between_projects.py`);
   * never twice, after a restart, with two workers, with a ledger that cannot be written;
   * an order in the comment is carried out under its writer's own permission, or refused with its
     reason — the card's "send back for another pass", and "queue it";
@@ -50,8 +51,8 @@ def _a_worker_that_has_just_started(monkeypatch):
 
     comment_watch.forget()
     notice._reset_for_tests()
-    monkeypatch.setattr(card_comments, "_TURNS", None)
     monkeypatch.setattr(card_comments, "_STARTED", None)
+    card_comments._HELD_TOLD.clear()
     monkeypatch.setattr(card_state, "running_jobs", lambda: [])
     yield
     comment_watch.forget()
@@ -222,10 +223,12 @@ def test_a_comment_is_told_it_was_read_and_when_the_answer_comes_once(deployment
     tracker.say(card, "Pode começar o cartão, por favor, já está tudo decidido.", author=ASKER)
     one = _only(comment_watch.new(deployment, tracker))
 
-    assert comments.acknowledge(deployment, tracker, card, one.id, wait=2) is True
+    assert comments.acknowledge(deployment, tracker, card, one.id) is True
     [said] = _replies(tracker, card)
-    assert said.startswith(f"Li o seu comentário no #{card}. A resposta chega aqui")
-    assert "cerca de 7 minutos" in said
+    # nothing is ahead of it: no number, never a fixed promise of minutes
+    assert said.startswith(f"Li o seu comentário no #{card}. A resposta chega aqui, neste cartão, "
+                           f"em instantes.")
+    assert "minuto" not in said
     assert comments.acknowledge(deployment, tracker, card, one.id) is False, "said twice"
     assert len(_replies(tracker, card)) == 1
 
@@ -250,7 +253,7 @@ def test_the_card_read_shows_the_answer_and_no_longer_the_note_before_it(deploym
     comments.acknowledge(deployment, tracker, card, one.id)
     shown = _people_comments(tracker, card)
     assert [c["role"] for c in shown] == ["person", "techlead"]
-    assert "<!--" not in shown[1]["body"] and "in about 5 minutes" in shown[1]["body"]
+    assert "<!--" not in shown[1]["body"] and "on this card, shortly" in shown[1]["body"]
     comments.post_reply(deployment, tracker, card, one.id, "Yes, it is number 1.", "answered")
     assert [c["body"] for c in _people_comments(tracker, card)] == ["Is this next?",
                                                                    "Yes, it is number 1."]
@@ -344,19 +347,36 @@ def test_a_comment_written_with_the_shared_credential_is_answered_too(deployment
     assert got["outcome"] == "merge_asked" and len(seen.answered) == 1
 
 
-# ── the bound is per minute ────────────────────────────────────────────────────────────────────
+# ── the bound is a pace ────────────────────────────────────────────────────────────────────────
 
-def test_the_bound_is_per_minute_and_every_comment_has_its_minute():
-    turns = comment_watch.Turns(per_minute=4)
-    now = datetime(2026, 12, 14, 9, 10, 30, tzinfo=UTC)
-    assert [turns.take(now) for _ in range(10)] == [0, 0, 0, 0, 1, 1, 1, 1, 2, 2]
-    # ONE BOUND ACROSS LOOKS: what the next minute already holds is counted
-    assert [turns.take(now + timedelta(minutes=1)) for _ in range(3)] == [1, 1, 2]
-    assert turns.take(now + timedelta(minutes=9)) == 0
-    for _ in range(3):
-        turns.take(now + timedelta(minutes=9))
-    turns.give_back()
-    assert turns.take(now + timedelta(minutes=9)) == 0
+def test_the_bound_is_a_pace_and_every_comment_has_its_turn():
+    """`PER_MINUTE` turns after a quiet minute, then one every `60 / PER_MINUTE` seconds: nothing
+    is refused, and a quiet hour does not buy more than `PER_MINUTE` at once."""
+    now = [0.0]
+    line = comments.the_line(clock=lambda: now[0])
+    asked = [f"c{n}" for n in range(10)]
+    for ident in asked:
+        line.arrive("acme", ident)
+
+    def started() -> list[str]:
+        got = [c for c in asked if line.enter("acme", c) is None]
+        for c in got:
+            asked.remove(c)
+            line.leave()
+        return got
+
+    assert started() == ["c0", "c1", "c2", "c3"]
+    assert started() == [], "a fifth started in the same instant"
+    now[0] += 60 / comments.PER_MINUTE
+    assert started() == ["c4"], "one more turn every fifteen seconds"
+    now[0] += 60
+    assert started() == ["c5", "c6", "c7", "c8"], "a minute's turns, never more"
+    now[0] += 3600
+    assert started() == ["c9"]
+    for ident in ("d0", "d1", "d2", "d3", "d4"):
+        line.arrive("acme", ident)
+    asked += ["d0", "d1", "d2", "d3", "d4"]
+    assert started() == ["d0", "d1", "d2"], "a quiet hour bought more than a minute's turns"
 
 
 def test_what_waits_is_said_to_the_operators_once_and_every_card_is_named(deployment, caplog):

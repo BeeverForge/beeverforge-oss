@@ -1404,7 +1404,8 @@ class CardComment(BaseModel):
     project: str
     card: str
     comment: str
-    #: the minutes until its turn (`comment_watch.Turns`)
+    #: the minutes a comment started before 2026-12-17 was handed to wait for its turn; none is
+    #: started with any now — the turn is taken in the worker's line (`techlead/comment_room.py`)
     wait: int = 0
     #: for the note that its answer is delayed: how many answers come first
     ahead: int = 0

@@ -509,6 +509,20 @@ def _a_card_is_verified_before_the_lane_unless_the_test_meets_the_door(monkeypat
 
 
 @pytest.fixture(autouse=True)
+def _a_test_waits_for_no_turn_the_tests_before_it_took(monkeypatch) -> None:
+    """The line comments stand in for their answer lives for the process
+    (`techlead.comments._ROOM`), and its pace runs on the real clock: four turns, then one every
+    fifteen seconds. A test that answers a comment would be told it is not its turn yet because of
+    the comments the tests before it answered, and one that only acknowledges a comment would leave
+    it standing in the next test's line, counted as an answer ahead. So every test has a line of
+    its own with no pace; the pace is proven on a line whose clock the test moves
+    (`test_comment_answers_take_turns_between_projects.py`, `comments.the_line`)."""
+    from beeverforge.techlead import comment_room, comments
+
+    monkeypatch.setattr(comments, "_ROOM", comment_room.Room(comments.AT_ONCE))
+
+
+@pytest.fixture(autouse=True)
 def _the_streams_box_memo_starts_empty() -> None:
     """The panel stream's box-health memo (`api.app._box_memo`, #86) is module state: a stream test
     that ticks leaves a project's verdict behind for a minute of the next test's fake clock, and

@@ -431,8 +431,9 @@ class Project(BaseModel):
     #: HOW MANY OF THIS PROJECT'S COMMENTS ARE BEING ANSWERED OR WAIT AT ONCE
     #: (`CardCommentWorkflow`). A burst past it (a tool that mirrors hundreds of comments onto the
     #: cards) is not dropped and does not take the whole room: the comments past it stay on their
-    #: cards and are started, oldest first, as the ones before them end. The operators are told
-    #: once. 0 is no cap.
+    #: cards and are started, oldest first, as the ones before them end — each told there at once
+    #: that it was read and how many answers are ahead, and keeping its place in the line
+    #: (`techlead/comment_room.py`). The operators are told once. 0 is no cap.
     comments_waiting_cap: int = Field(default=40, ge=0)
 
     #: WHETHER ANOTHER DEPLOYMENT WORKS THIS PROJECT'S BOARD TOO (#749). On, every job claims its
