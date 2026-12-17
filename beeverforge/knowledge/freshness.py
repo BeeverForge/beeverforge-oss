@@ -151,7 +151,17 @@ def reading(bundle_dir: Path | None, checkout: Path, *, round_word: str, now: st
     if not trusted:
         before = previous or {}
         kept = before.get("stale_since") if before.get("trusted") is False else None
-        stale_since = min(at for at in (utc(kept), utc(behind_since), utc(now)) if at).isoformat()
+        since = behind_since
+        # A READING THAT WAS TRUSTED PROVES THE MAP MATCHED THE CODE AT ITS HEAD. A refresh that
+        # finds nothing mapped has moved publishes nothing, so `built_on` can stay days behind
+        # while the commits since touched only files the map does not cover; counting from
+        # `built_on` would date a map that stopped matching a minute ago back to the first of
+        # those commits, and answer `fail` at once. It went stale with a commit AFTER the head of
+        # the last trusted reading, so that is where the oldest commit is looked for.
+        if before.get("trusted") is True and before.get("head"):
+            _, after_trusted = _behind(checkout, str(before["head"]), head)
+            since = after_trusted or since
+        stale_since = min(at for at in (utc(kept), utc(since), utc(now)) if at).isoformat()
     return {
         "round": round_word,
         "read_at": now,

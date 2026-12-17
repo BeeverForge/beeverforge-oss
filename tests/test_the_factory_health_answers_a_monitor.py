@@ -301,6 +301,30 @@ def test_a_commit_that_moves_nothing_the_map_holds_leaves_it_trusted_and_says_ho
     assert "none moving what it maps" in check.said
 
 
+def test_a_map_that_stops_matching_after_days_of_unmapped_commits_is_stale_from_the_change(
+        code, tmp_path):
+    """Trusted, then commits that move nothing the map holds (the map is not rebuilt, so it stays
+    built on the old commit), then a change it maps: stale since THAT change, not since the first
+    unmapped commit days before — a map that stopped matching a moment ago is not `fail`."""
+    from beeverforge.knowledge import freshness
+
+    live = tmp_path / "live"
+    _publish(code, live)
+    (code / "NOTES.txt").write_text("not a source the map surveys\n")
+    _git(code, "add", "-A")
+    _git(code, "commit", "-q", "-m", "notes", when="2026-12-12T09:00:00+00:00")
+    trusted = freshness.reading(live, code, round_word="unchanged", now="2026-12-13T09:00:00+00:00")
+    assert trusted["trusted"] is True and trusted["behind"] == 1
+
+    (code / "shop" / "cart.py").write_text("def total():\n    return 2\n")
+    _git(code, "commit", "-q", "-am", "two", when="2026-12-16T11:30:00+00:00")
+    stale = freshness.reading(live, code, round_word="reading", now=NOW.isoformat(),
+                              previous=trusted)
+    assert stale["trusted"] is False and stale["behind"] == 2
+    assert stale["stale_since"] == "2026-12-16T11:30:00+00:00"
+    assert fh.knowledge_map_check(stale, _project(), T, NOW).status == fh.OK
+
+
 def test_the_record_round_trips_through_the_projects_journal_directory(code, tmp_path,
                                                                        monkeypatch):
     from beeverforge.knowledge import freshness
