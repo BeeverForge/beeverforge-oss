@@ -201,7 +201,7 @@ MUTATIONS = [
      "    return state\n", SIZE_HELD),
     ("the poll says the check passed though it is still pending", ACTS,
      '    return head_check_of(_forge_for(project), pr_url, manifest.merge_verified_by) == "success"\n',
-     '    return True\n', SIZE_NAMED),
+     '    return True\n', FIRST_ASK),
     ("the first ask says passed under `merge_policy: human`", ACTS,
      '    if not manifest.merge_verified_by or manifest.merge_policy != "auto":\n'
      '        return False\n',

@@ -165,3 +165,15 @@ def test_a_check_may_not_settle_a_plan_that_holds_nothing():
     verified = _planned(["test"], ["passed"])
     assert not the_plan_holds(verified), "the premise: the plan verified it"
     assert a_check_may_settle(verified) is False
+
+
+def test_a_check_may_not_settle_a_reading_verified_by_being_read():
+    """Nothing executed a reading, so the review's stance says NOT VERIFIED; reading it against the
+    criterion is its proof (K8), and the policy merges it without any check."""
+    from beeverforge.orchestrator.merge_policy import a_check_may_settle, verified_in_its_kind
+
+    review = settle(ReviewResult(decision="approved", score=95, summary="read", acceptance=[
+        AcceptanceCheck(criterion=CONTENT, status="passed", evidence="read the record")]), _PASS)
+    read = _result(review=review, reading_criteria=[CONTENT])
+    assert verified_in_its_kind(read), "the premise: verified in its kind"
+    assert a_check_may_settle(read) is False
