@@ -112,3 +112,70 @@ def test_the_core_keeps_only_the_five_words():
             return "green"
 
     assert head_check_of(Odd(), PR, "c") == "unreadable"
+
+
+# ── the head the check was read on is the head that merges (#1200) ──────────────────────────────
+
+def test_the_head_is_read_on_its_own():
+    assert _Gh(head=HEAD).pr_head_sha(pr=PR) == HEAD
+    assert _Gh(fail=("headRefOid",)).pr_head_sha(pr=PR) == ""
+    assert _Gh(head="not a sha").pr_head_sha(pr=PR) == ""
+
+
+def test_a_check_asked_of_a_given_head_is_read_on_that_commit_and_the_pull_request_is_not_read():
+    forge = _Gh(statuses={OLD: [_status("c", "success")]}, head=HEAD)
+    assert forge.pr_head_check(pr=PR, check="c", head=OLD) == "success"
+    assert not any(a[:2] == ["pr", "view"] for a in forge.asked), forge.asked
+    assert all(f"/commits/{OLD}/" in " ".join(a) for a in forge.asked), forge.asked
+
+
+def test_the_core_reads_the_head_and_a_forge_that_cannot_as_no_head():
+    from beeverforge.adapters.forge.base import head_sha_of
+
+    assert head_sha_of(_Gh(head=HEAD), PR) == HEAD
+    assert head_sha_of(object(), PR) == ""
+
+    class Boom:
+        def pr_head_sha(self, *, pr):
+            raise RuntimeError("nope")
+
+    assert head_sha_of(Boom(), PR) == ""
+
+
+def test_a_pinned_merge_tells_github_the_head_it_must_still_be():
+    forge = _Gh()
+    forge.force_merge_pinned(pr=PR, head=HEAD)
+    [merge] = [a for a in forge.asked if a[:2] == ["pr", "merge"]]
+    assert merge[merge.index("--match-head-commit") + 1] == HEAD, merge
+    assert "--admin" in merge and "--squash" in merge, merge
+
+
+def test_a_pinned_merge_github_refused_raises():
+    forge = _Gh(fail=("--match-head-commit",))
+    try:
+        forge.force_merge_pinned(pr=PR, head=HEAD)
+    except Exception as exc:  # noqa: BLE001 — any refusal: the job stays where it was
+        assert "merge" in str(exc)
+    else:
+        raise AssertionError("a refused pinned merge was taken as merged")
+
+
+def test_the_core_refuses_to_merge_on_a_forge_that_cannot_pin_the_head():
+    """A forge with no pinned merge is not merged unpinned: a push that lands between the read of
+    the check and the merge would go in unchecked."""
+    import pytest
+
+    from beeverforge.adapters.forge.base import force_merge_at
+
+    class Unpinned:
+        merged = False
+
+        def force_merge(self, *, pr):
+            self.merged = True
+
+    forge = Unpinned()
+    with pytest.raises(RuntimeError, match="head"):
+        force_merge_at(forge, PR, HEAD)
+    assert not forge.merged
+    with pytest.raises(RuntimeError, match="head"):
+        force_merge_at(_Gh(), PR, "")

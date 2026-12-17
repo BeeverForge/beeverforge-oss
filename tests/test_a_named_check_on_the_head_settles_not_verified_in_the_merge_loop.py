@@ -51,7 +51,7 @@ pytestmark = pytest.mark.owns_its_engine
 
 NAMED = "opus/semantic-review"
 PR = "https://github.com/acme/app/pull/7"
-OLD, HEAD = "a" * 40, "b" * 40
+OLD, HEAD, NEWER = "a" * 40, "b" * 40, "c" * 40
 #: the other required check, always green
 LINT = "lint"
 #: a check the branch does not require
@@ -66,8 +66,12 @@ class _Forge:
 
     checks_are_typed = True
 
-    def __init__(self, frames, *, other="pass", mergeable=None, optional=None):
+    def __init__(self, frames, *, other="pass", mergeable=None, optional=None, pushes=None):
         self.frames, self.reads, self.merges, self.merged = list(frames), 0, 0, False
+        #: a head pushed between the read of the check and the merge, or None
+        self.pushes = pushes
+        #: merges made with no head named; heads a pinned merge was refused at; heads merged at
+        self.unpinned, self.refused, self.merged_at = 0, [], []
         #: a check the branch does NOT require (`pass` | `fail` | `pending`), or None for none:
         #: GitHub calls a pull request whose required checks passed and whose optional one has not
         #: `UNSTABLE`, not `CLEAN`
@@ -90,10 +94,13 @@ class _Forge:
         self.reads += 1
         return "merged" if self.merged else "open"
 
-    def pr_head_check(self, *, pr, check):
-        head, by_sha = self._states()
+    def pr_head_sha(self, *, pr):
+        return self._states()[0]
+
+    def pr_head_check(self, *, pr, check, head=""):
+        now, by_sha = self._states()
         return {"success": "success", "pending": "pending", "failure": "failure"}.get(
-            by_sha.get(head, {}).get(check, ""), "absent")
+            by_sha.get(head or now, {}).get(check, ""), "absent")
 
     def pr_checks(self, *, pr):
         head, by_sha = self._states()
@@ -131,8 +138,28 @@ class _Forge:
         return "clean" if self.optional in (None, "pass") else "unstable"
 
     def force_merge(self, *, pr):
+        self._a_push_lands()
+        self.unpinned += 1
         self.merges += 1
         self.merged = True
+
+    def force_merge_pinned(self, *, pr, head):
+        """`gh pr merge --admin --match-head-commit <head>`: GitHub refuses it when the pull
+        request's head is no longer `head`."""
+        self._a_push_lands()
+        if head != self._states()[0]:
+            self.refused.append(head)
+            raise RuntimeError(f"gh pr merge --admin failed: head is not {head}")
+        self.merged_at.append(head)
+        self.merges += 1
+        self.merged = True
+
+    def _a_push_lands(self):
+        """A push that lands after the check was read and before the merge (`pushes`): the head
+        moves to it, and the named check passes there too, later."""
+        if self.pushes:
+            new, self.pushes = self.pushes, None
+            self.frames, self.reads = [(new, {new: {NAMED: "success"}})], 0
 
 
 def _not_verified() -> ReviewResult:
@@ -514,6 +541,39 @@ async def test_the_same_pull_request_merges_once_the_check_not_required_passed(e
                           merge_verified_by=NAMED)
     got = await _run(env)
     assert got.state == JobState.MERGED and forge.merges == 1
+
+
+async def test_the_merge_is_pinned_to_the_head_the_named_check_passed_on(env, on_the_worker):
+    forge = on_the_worker(_Forge(_frames((HEAD, {HEAD: {NAMED: "success"}}))),
+                          merge_verified_by=NAMED)
+    got = await _run(env)
+    assert got.state == JobState.MERGED
+    assert forge.merged_at == [HEAD] and forge.unpinned == 0, (forge.merged_at, forge.unpinned)
+
+
+async def test_a_head_pushed_after_the_check_was_read_is_not_merged_on_that_read(
+        env, on_the_worker):
+    """The check passed on HEAD; before the merge, NEWER was pushed. The merge pinned to HEAD is
+    refused, nothing lands unchecked, and the next poll reads the check on NEWER and merges that."""
+    forge = on_the_worker(_Forge(_frames((HEAD, {HEAD: {NAMED: "success"}})), pushes=NEWER),
+                          merge_verified_by=NAMED)
+    got = await _run(env)
+    assert forge.unpinned == 0, "a merge was made with no head named"
+    assert forge.refused == [HEAD], forge.refused
+    assert got.state == JobState.MERGED and forge.merged_at == [NEWER], forge.merged_at
+
+
+async def test_a_merge_with_no_head_on_a_forge_that_cannot_pin_it_is_refused(on_the_worker):
+    """`force_merge_pr` with a head merges at that head or not at all."""
+    class Unpinned:
+        merged = False
+
+        def force_merge(self, *, pr):
+            self.merged = True
+
+    forge = on_the_worker(Unpinned(), merge_verified_by=NAMED)
+    ok = await acts.force_merge_pr(MergeCheckInput(project="p", pr_url=PR, head=HEAD))
+    assert ok is False and not forge.merged
 
 
 # ── the fake forge is the GitHub row, on the questions this feature asks ─────────────────────────
