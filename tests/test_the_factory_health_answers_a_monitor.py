@@ -495,6 +495,34 @@ def test_without_the_engines_client_the_worker_is_unknown_and_the_log_says_what_
 
     assert _statuses(answer)["factory.worker"] == fh.UNKNOWN
     assert CLIENT_MISSING[:40] in caplog.text and "ModuleNotFoundError" not in caplog.text
+    # THE ANSWER SAYS WHAT TO INSTALL, as `/readyz` does: what is missing is a fact about the
+    # product, not a detail of the deployment, so it is the one cause the answer may carry.
+    worker = next(c for c in answer["factory"]["checks"] if c["name"] == "factory.worker")
+    assert CLIENT_MISSING in worker["said"]
+
+
+def test_without_the_engines_client_the_engine_is_unknown_never_failed():
+    """The readiness check says the engine cannot be read when its client is missing; nothing is
+    known about the engine then, so the health answer says `unknown` with the sentence, and a
+    monitor is not told the engine failed."""
+    from beeverforge.runtime.host import CLIENT_MISSING
+
+    missing = fh.engine_check({"ok": False, "detail": CLIENT_MISSING})
+    assert (missing.status, missing.said) == (fh.UNKNOWN, CLIENT_MISSING)
+    down = fh.engine_check({"ok": False, "detail": "the engine did not answer"})
+    assert down.status == fh.FAIL
+
+
+def test_a_worker_threshold_of_zero_turns_the_level_off():
+    """`0` turns a level off, as the reference page says for every threshold: a worker that polls
+    normally is `ok`, whatever its last poll's age, and the overall status does not turn to
+    `fail` because of a setting meant to silence it."""
+    t = dict(fh.thresholds(), worker_unseen_fail_seconds=0)
+    seen = (NOW - timedelta(minutes=5)).isoformat()
+    check = fh.worker_check({"pollers": 2, "last_seen": seen}, {}, t, NOW)
+    assert check.status == fh.OK
+    t = dict(fh.thresholds(), worker_unseen_fail_seconds=60)
+    assert fh.worker_check({"pollers": 2, "last_seen": seen}, {}, t, NOW).status == fh.FAIL
 
 
 def test_a_source_that_hangs_is_unknown_within_the_deadline_and_lands_for_the_next(monkeypatch):

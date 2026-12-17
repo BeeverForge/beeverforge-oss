@@ -160,10 +160,16 @@ def thresholds() -> dict[str, float]:
 # ── reading the sources, bounded and kept ───────────────────────────────────────────────────────
 
 class Unread:
-    """A source that gave no answer: `late` (not within the deadline) or `broken` (it raised)."""
+    """A source that gave no answer: `late` (not within the deadline) or `broken` (it raised).
 
-    def __init__(self, why: str) -> None:
+    `said` is a sentence that is SAFE TO SHOW, and is set for one cause only: the engine's client
+    is not installed. What to install is a fact about the product, not about the deployment, and
+    `/readyz` already says it in its body; every other raise stays in the log (it may hold a
+    path or a host), and the check says only that it could not be read."""
+
+    def __init__(self, why: str, said: str = "") -> None:
         self.why = why
+        self.said = said
 
     def __repr__(self) -> str:
         return f"Unread({self.why!r})"
@@ -200,6 +206,10 @@ class _Source:
         except Exception as exc:  # noqa: BLE001 — the cause goes to the log, never the answer
             log.warning("BEEVERFORGE_HEALTH_UNREAD a health source could not be read (%s: %s)",
                         type(exc).__name__, str(exc)[:200])
+            from beeverforge.runtime.host import CLIENT_MISSING
+
+            if isinstance(exc, RuntimeError) and str(exc) == CLIENT_MISSING:
+                return Unread("broken", said=CLIENT_MISSING)
             return BROKEN
 
     async def _ask(self, flight) -> Any:
@@ -505,6 +515,7 @@ class Check:
 
 def _unknown(name: str, source: Unread, what: str, threshold: Any = None) -> Check:
     said = (f"{what} did not answer within the deadline" if source is LATE or source.why == "late"
+            else f"{what} could not be read: {source.said}" if getattr(source, "said", "")
             else f"{what} could not be read — the core's log says why")
     return Check(name, UNKNOWN, said, threshold=threshold)
 
@@ -553,6 +564,13 @@ def engine_check(source: Any) -> Check:
         return _unknown(name, source, "the durable engine's check")
     if source.get("ok"):
         return Check(name, OK, "the durable engine answers", value={"answers": True})
+    from beeverforge.runtime.host import CLIENT_MISSING
+
+    # WITHOUT THE CLIENT NOTHING IS KNOWN ABOUT THE ENGINE, so it is `unknown`, never `fail`: an
+    # install that left out the `runtime` extra is told what to install, and a monitor does not
+    # page anybody about an engine that may well be running.
+    if source.get("detail") == CLIENT_MISSING:
+        return Check(name, UNKNOWN, CLIENT_MISSING, value={"answers": None})
     return Check(name, FAIL, str(source.get("detail") or health.SAID["engine"]),
                  value={"answers": False})
 
@@ -569,7 +587,9 @@ def worker_check(source: Any, version: Any, t: dict, now: datetime) -> Check:
     if not source.get("pollers"):
         return Check(name, FAIL, "no worker is polling the job queue: nothing runs a job",
                      value, threshold)
-    if seen is not None and seen >= limit:
+    # A LIMIT OF 0 TURNS THE LEVEL OFF, as every other threshold here (docs/reference/health.md):
+    # `_age` is never below 0, so without the guard a 0 would make the check fail for ever.
+    if limit and seen is not None and seen >= limit:
         return Check(name, FAIL, f"no worker has polled the job queue for {_hours(seen)}",
                      value, threshold)
     return Check(name, OK, "a worker polls the job queue"
