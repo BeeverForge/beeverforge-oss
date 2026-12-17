@@ -306,6 +306,21 @@ class PullRequestDetail(ReadModel):
     can_merge_here: bool | None = None
 
 
+class ColumnWindow(ReadModel):
+    """What one column of a board read shows and how much there is (T5): `shown` cards in it,
+    `total` in all (None when they could not be counted), the window — the last `days` days (None
+    for every card), at most `at_most`, from the `offset`-th newest — whether `more` follow, and
+    `said`, the sentence a header shows ("19 delivered in the last 14 days, 53 in all")."""
+
+    shown: int | None = None
+    total: int | None = None
+    days: int | None = None
+    at_most: int | None = None
+    offset: int | None = None
+    more: bool | None = None
+    said: str | None = None
+
+
 class BoardRead(ReadModel):
     """`/api/board/{project}` — `columns`/`cards` are `None` when the board could not be read.
 
@@ -322,6 +337,9 @@ class BoardRead(ReadModel):
     pickup_column: str | None = None
     backlog_column: str | None = None
     cards: list[BoardCard] | None = None
+    #: per column key (`done`), what the read shows and how much there is (T5); `done=all` and
+    #: `done_offset` page through every delivered card
+    windows: dict[str, ColumnWindow] | None = None
     poll_seconds: Number | None = None
     board: bool | None = None
     card: CardDetail | None = None
@@ -576,6 +594,9 @@ class MetricsRead(ReadModel):
     tasks: list[dict[str, Any]] | None = None
     totals: MetricsTotals | None = None
     autonomy: dict[str, Any] | None = None
+    #: the door before the lane, measured: ESCAPED and FALSE HOLDS and their rows
+    #: (`metrics_view.readiness_block`)
+    readiness: dict[str, Any] | None = None
 
 
 # ── the product's system layer ──────────────────────────────────────────────────────────────────
@@ -860,6 +881,49 @@ class VersionRead(ReadModel):
     image: ImageRead | None = None
     engine: EngineAddressRead | None = None
     addons: list[AddonRow] | None = None
+
+
+# ── the factory's health, for a monitor (`observability/factory_health.py`) ────────────────────
+
+class HealthCheck(ReadModel):
+    """One check: its stable dotted `name`, its `status` (`ok`, `warn`, `fail` or `unknown`), the
+    `value` it read, the `threshold` it was judged against, `since` when it is in that status, and
+    one plain sentence. `value` and `threshold` are each check's own object — `docs/reference/
+    health.md` names every key."""
+
+    name: str | None = None
+    status: str | None = None
+    value: Any = None
+    threshold: Any = None
+    since: str | None = None
+    said: str | None = None
+
+
+class HealthScope(ReadModel):
+    """The factory, or one project: the worst status of its checks, and the checks."""
+
+    name: str | None = None
+    status: str | None = None
+    checks: list[HealthCheck] | None = None
+
+
+class HealthCounts(ReadModel):
+    ok: int | None = None
+    warn: int | None = None
+    fail: int | None = None
+    unknown: int | None = None
+
+
+class HealthRead(ReadModel):
+    """`/api/v1/health` — the overall `status` (the worst of every check), the factory's checks and
+    the same checks for every registered project, in the shape `shape` names."""
+
+    shape: str | None = None
+    status: str | None = None
+    at: str | None = None
+    counts: HealthCounts | None = None
+    factory: HealthScope | None = None
+    projects: list[HealthScope] | None = None
 
 
 # ── the words the server owns ───────────────────────────────────────────────────────────────────

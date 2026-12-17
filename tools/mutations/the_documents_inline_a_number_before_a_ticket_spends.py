@@ -58,6 +58,7 @@ MUTATIONS = [
      "bytes: the over-reporting direction, silent and plausible, on the one number an operator "
      "trusts to decide whether their documents fit",
      "beeverforge/doctor.py",
-     "        per_role = inlined_document_bytes(manifest, pathlib.Path(root), profile=profile)",
-     "        per_role = inlined_document_bytes(manifest, pathlib.Path(root))"),
+     # RE-PINNED 2026-12-13: the measure is handed the product's design records too
+     "inlined_document_bytes(manifest, pathlib.Path(root), profile=profile,\n",
+     "inlined_document_bytes(manifest, pathlib.Path(root),\n"),
 ]

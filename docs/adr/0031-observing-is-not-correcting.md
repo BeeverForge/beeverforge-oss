@@ -68,7 +68,33 @@ release. This does not reverse the decision above: when the correction comes bac
 with a model reading the sentence, and it re-authors what it says over the agent then. Keeping a
 sentence nobody could reach was the built-reached-by-nothing class, not a reservation.
 
+*Addendum, 2026-12-14: the true positive appeared, and the correction is back.* A person confirmed
+what twelve cards wait for; the reply said the waits were recorded, over a proposal of other cards,
+and nothing was ever staged. `claims_a_write` had flagged it, among others that were true sentences.
+So, as the section above says it would be:
+
+- the word list only decides WHEN TO ASK. A model reads the sentence (`ProductRole.judge_claim`)
+  against what the platform recorded in that conversation, and answers `true`, `false` or `neither`;
+- only a plain `false` changes anything. An honest reference to an earlier write, a retraction, a
+  doubt, or a model that could not answer leave the reply as it is, and the log holds the verdict
+  (`BEEVERFORGE_PRODUCT_CLAIM_JUDGED`);
+- what changes first is the role's own reply: it is written again, told that nothing was written, and
+  most often proposes the act it had lost. The platform contradicts it in its own voice only when the
+  second reply still claims the write.
+
+The cost is one small model call for each reply the word list flags.
+
+*The same day, two sentences the record alone settles* (`product/known.py`): a reply that offers the
+agreement of a requirement whose document has a question open, and one that asks the person for a
+place the platform knows (where a design record goes, the repository of a product that has one).
+Words find the sentence; whether it is wrong is read off the document or the checkout, so no model is
+asked for a verdict, and with nothing open, or nothing known, the reply stands. The role writes it
+again with the fact in front of it, and only a second one that says the same has that sentence, and
+no other, replaced.
+
 ## Consequences
+
+*(Of the decision of 2026-07-30; the addendum above changes the first cost.)*
 
 **Good.** The client stops watching the platform argue with its own agent, and the agent stops
 being punished for correcting itself. Observability does not change: every claim is still seen.

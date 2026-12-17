@@ -1,0 +1,4 @@
+product: shop
+sources:
+  - acme/shop
+requirements_dir: requirements

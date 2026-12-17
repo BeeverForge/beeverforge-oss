@@ -194,6 +194,18 @@ class _ScriptedSizer:
         self.prompts.append(prompt)
         body = self._tracker._tickets.get(num, {}).get("body", "")
         verdict = self._verdict_fn(num, title, body)
+        # THE ONE PRE-FLIGHT CALL ALSO PLANS THE CARD (ready-before-the-lane): a script that says
+        # nothing of a plan gets one any tree verifies — each criterion proven by a new test at
+        # the repository's root — so the harness measures the sizing it scripts. ONE STEP PER
+        # CRITERION THE PLATFORM COUNTS: the card as this board reads it back (`get_ticket`), never
+        # a second reading of its body — a child that carries its own criteria (#1148) has more
+        # lines under the heading than this board's card has criteria
+        if "plan" not in verdict and "missing" not in verdict:
+            count = (len(self._tracker.get_ticket(num).acceptance_criteria)
+                     if num in self._tracker._tickets else 0) or 1
+            verdict = {**verdict, "missing": [], "plan": [
+                {"criterion": n, "creates": [f"test_criterion_{n}.py"],
+                 "check": f"new test: test_criterion_{n}.py"} for n in range(1, count + 1)]}
         text = "Assessment.\n```json\n" + json.dumps(verdict) + "\n```"
         return AgentRunResult(ok=True, summary=text, raw_output="")
 

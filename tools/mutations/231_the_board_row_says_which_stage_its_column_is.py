@@ -19,7 +19,9 @@ MUTATIONS = [
     # ── 1. THE DEFECT ITSELF: who is asked ─────────────────────────────────────────────────────
     ("THE DEFECT ITSELF: the gate goes back to reading one option name out of generic code, so "
      "every Jira card sits in a column nothing maps", CATALOG,
+     "    # whatever option IT documents (`adapters/board/base.py::Staged`).\n"
      "    key = stage_key(board, column)\n",
+     "    # whatever option IT documents (`adapters/board/base.py::Staged`).\n"
      "    from beeverforge.adapters.board.columns import key_for\n"
      "    key = key_for(column, "
      "renamed=(getattr(proj.tracker, \"options\", None) or {}).get(\"columns\"))\n"),

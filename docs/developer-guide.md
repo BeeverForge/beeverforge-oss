@@ -26,8 +26,9 @@ the last section says what is missing before they do.
 
 `beeverforge explain <checkout>` prints every block a planner or executor pass of that project is
 handed, one line each, in the order the job inlines them: where each comes from, and what the
-project's profile did to it. It reads a checkout on this machine and writes nothing — no harness,
-forge or network is called, and no card or registry is touched.
+project's profile did to it. It reads a checkout on this machine and writes nothing — no harness is
+called and no card is touched. When the checkout is a registered project's, the design records its
+product keeps in its context repository are read from there, as a job is lent them.
 
 The worked example in `docs/examples/profiled-project` is a small project with a profile and house
 rules:

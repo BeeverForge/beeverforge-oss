@@ -88,8 +88,10 @@ MUTATIONS = [
      "        facts={\"note\": tl_voice.say(tl_voice.NARRATION, \"ask.asked\", lang,\n"
      "                                    mention=\"\", questions=qs_text,"),
 
+    # re-pinned 2026-12-11 (ready-before-the-lane): a question about a card in the backlog has one
+    # of its own
     ("a card that names nobody is parked and asked anyway", ASKS,
-     "    if not requester:\n", "    if False:\n"),
+     "    if not requester:\n        try:\n", "    if False:\n        try:\n"),
 
     ("a contradiction goes to the person without its two passages", ASKS,
      "        if (judged is not None and judged.outcome == knowledge_ask.CONTRADICTORY\n",
@@ -107,16 +109,13 @@ MUTATIONS = [
      "    return \"> \" + _BLANKS.sub", "    return \"\" + _BLANKS.sub"),
 
     # ── the triggers ───────────────────────────────────────────────────────────────────────────
-    ("a card with other problems is asked about material as well", ACT,
-     "        if {p.kind for p in stops} == {_readiness.UNCITED_MATERIAL}:",
-     "        if True:"),
-
-    ("the uncited-material trigger is gone", ACT,
-     "        if {p.kind for p in stops} == {_readiness.UNCITED_MATERIAL}:",
-     "        if False:"),
-
+    # RETIRED 2026-12-11 (two rows): the pre-flight's material trigger is gone — a card that is
+    # not ready is routed by its cause before the lane (ready-before-the-lane), and the product
+    # owner is asked through `endings.route`, record first; `ready_before_the_lane.py` holds it.
+    # re-pinned 2026-12-11: an unclear sizing is the card's content, routed before the lane
     ("the unclear verdict is not asked about", ACT,
-     "    if verdict.verdict == \"unclear\" and verdict.questions:", "    if False:"),
+     "    if verdict.verdict == \"unclear\":\n        from beeverforge.product import contract",
+     "    if False:\n        from beeverforge.product import contract"),
 
     ("the requirement park is not asked about", ACT,
      "        if verdict_now.cause == CAUSE_REQUIREMENT_PARK and here is not None:",
@@ -127,7 +126,7 @@ MUTATIONS = [
 
     # ── the person's answer ────────────────────────────────────────────────────────────────────
     ("the person's answer is a fact about nothing, not a decision on the requirement", ASKS,
-     "        **({\"requirement\": int(number)} if number.isdigit() else {}))", "        )"),
+     "                                  where=where, requirement=number,\n", "                                  where=where,\n"),
 
     ("the person's answer is not written on the card", ASKS,
      "    write_the_answer_on_the_card(tracker, ref, question=question, answer=answer, who=who,\n"

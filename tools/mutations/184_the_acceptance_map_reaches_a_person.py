@@ -59,9 +59,11 @@ MUTATIONS += [
     # re-pinned 2026-10-04: the verdict query's projection is `verdict.of_result`, which the
     # workflow keeps and the worker that tells a pull request's requester reads too (#414)
     ("the verdict query drops the map again, so the gate renders nothing", V,
-     # re-pinned 2026-09-30 (#447): the projection also carries what executed each criterion
+     # re-pinned 2026-09-30 (#447): the projection also carries what executed each criterion;
+     # 2026-12-15: and each criterion's proof
      '        "acceptance": [{"criterion": (c.criterion or "")[:200], "status": c.status,\n'
      '                        "executed_by": getattr(c, "executed_by", None) or "",\n'
+     '                        "proof": getattr(c, "proof", None) or "",\n'
      '                        "would_verify": (getattr(c, "would_verify", None) or "")[:160]}\n'
      '                       for c in (getattr(review, "acceptance", None) or [])[:12]],\n',
      ""),

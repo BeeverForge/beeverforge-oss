@@ -229,7 +229,7 @@ def test_the_module_writes_the_pack_and_logs_the_measurement(tmp_path, monkeypat
     fake = SimpleNamespace(project=SimpleNamespace(name="acme"), _combined=str(root),
                            _workspace=lambda: None, _board_cards=lambda: None)
     monkeypatch.setattr(facts, "gather",
-                        lambda name, cards, read=None: ({"loops.md": "# loops\n" * 5},
+                        lambda name, cards, read=None, **_k: ({"loops.md": "# loops\n" * 5},
                                                         ["the board could not be read"]))
 
     with caplog.at_level("INFO", logger="beeverforge.product"):
@@ -250,7 +250,7 @@ def test_the_role_is_built_with_the_pack_written_first(tmp_path, monkeypatch):
     (root / "docs").mkdir(parents=True)
     (root / "code").mkdir()
     monkeypatch.setattr(facts, "gather",
-                        lambda name, cards, read=None: ({"board.md": "# board\n" * 5}, []))
+                        lambda name, cards, read=None, **_k: ({"board.md": "# board\n" * 5}, []))
     fake = SimpleNamespace(
         _agent=_Agent(), _corpus_note=lambda: "",
         project=SimpleNamespace(name="acme", product=None, language=""),

@@ -92,7 +92,7 @@ from beeverforge.memory.ledger import ACCEPTANCE, DECISION, DELIVERY, fold, open
 from beeverforge.memory.transcript import TRANSCRIPT_KIND
 from beeverforge.product import case as intake
 from beeverforge.product import channel as pc
-from beeverforge.product import engine, followup, staging, voice
+from beeverforge.product import engine, followup, queueing, staging, voice
 from beeverforge.product.authoring import WriteResult
 from beeverforge.product.config import ProductLink
 from beeverforge.product.corpus import ACCEPTED, DROPPED, SUPERSEDED, Corpus, Requirement
@@ -191,8 +191,10 @@ def table(monkeypatch) -> _Table:
 def ledger(monkeypatch) -> list:
     """The loop ledger as a list, append-only like the real one."""
     rows: list = []
-    monkeypatch.setattr(loop_store, "read", lambda project: list(rows))
-    monkeypatch.setattr(loop_store, "write", lambda project, loops: rows.extend(loops))
+    monkeypatch.setattr(loop_store, "read", lambda project, **_k: list(rows))
+    # the real `write` answers how many rows landed
+    monkeypatch.setattr(loop_store, "write",
+                        lambda project, loops, **_k: (rows.extend(loops), len(loops))[1])
     return rows
 
 
@@ -283,9 +285,14 @@ class _Module:
         self._record("confirmed", reply=reply, proposal=proposal)
         return self.verdict
 
+    #: what the role says when told an act it announced was not done — the same again for None
+    again = None
+
     def answer(self, question, *, context="", conversation="", pending="", intake=None):
         self._record("answer", question=question, conversation=conversation, pending=pending,
                      intake=intake)
+        if self.again and "THE PLATFORM DID NOT DO THE ACT" in conversation:
+            return self.again
         for phrase, said in self.replies.items():
             if phrase in question:
                 return said
@@ -333,6 +340,15 @@ class _Module:
     def note_fact(self, *, term, body, said_by, where=""):
         self._record("note_fact", term=term, body=body, said_by=said_by, where=where)
         return WriteResult(ok=True, ref="domain/fechamento.md")
+
+    # the board this module keeps: every card it is asked about waits in the backlog, in the order
+    # it was last given — what the reply is read back from (2026-12-13)
+    def where_cards_are(self, numbers):
+        return {n: (n, "backlog", "Backlog") for n in numbers}
+
+    def backlog_order(self):
+        return next((list(kw["numbers"]) for verb, kw in reversed(self.calls)
+                     if verb == "reorder"), [])
 
     def reorder(self, numbers, *, actor, board=None):
         self._record("reorder", numbers=list(numbers), actor=actor)
@@ -578,18 +594,22 @@ def test_a_transport_that_posted_the_buttons_is_told_to_say_nothing_more(table, 
     assert _staged() is not None
 
 
-def test_a_request_the_role_could_not_draft_is_answered_with_its_words_alone(table, ledger):
+def test_a_request_the_role_could_not_draft_says_nothing_was_proposed(table, ledger):
     """The role heard a request and the draft came back with nothing testable: nothing is staged
-    and the person gets the role's answer — never silence. `offer_draft` returns None for "nothing
-    to confirm", and None out of the handler would be a quiet nothing."""
+    and the person is told so — never silence. `offer_draft` returns None for "nothing to
+    confirm", and None out of the handler would be a quiet nothing.
+
+    CHANGED ON PURPOSE (2026-12-13): it was answered with the role's words alone, which announced
+    the requirement. The role is asked once to say it without the act; this one repeats itself, so
+    the platform's sentence stands alone — and nothing is drafted a second time."""
     project = _project()
     module = _Module(project, replies={"PDF": ASKED_FOR}, drafted=None)
     talk = _Conversation(project, module)
 
     reply = talk.say(REQUEST, user=CLIENT)
 
-    assert reply == ASKED_FOR.text
-    assert len(module.asked("draft")) == 1
+    assert reply == voice.acts_not_done(["request"], language=LANG, shape="unprepared")
+    assert len(module.asked("draft")) == 1 and len(module.asked("answer")) == 2
     assert _nothing_staged()
     assert talk.offers == []
 
@@ -1016,13 +1036,20 @@ def test_a_no_after_the_proposal_aged_out_is_answered_and_hears_so_in_one_line(t
 def test_with_a_delivery_open_a_late_yes_answers_the_delivery_not_the_expiry(table, ledger,
                                                                             monkeypatch):
     """The order `settle` calls load-bearing: the acceptance is read BEFORE the expiry, so with a
-    delivery waiting a bare "sim" answers "did it work?" — the delivery closes as `worked` and the
-    person does not hear about a proposal that expired."""
+    delivery waiting — and asked AFTER the proposal, the last thing asked here (K2,
+    `product/last_asked.py`) — a bare "sim" answers "did it work?": the delivery closes as `worked`
+    and the person does not hear about a proposal that expired."""
+    from beeverforge.memory import transcript
+    from beeverforge.product import last_asked
+
     project = _project()
     module = _asking(project)
     talk = _Conversation(project, module)
     talk.say(REQUEST, user=CLIENT)
     loop = _awaiting_acceptance(ledger)
+    transcript.record(project, thread=ROOM, role="agent", kind="announcement",
+                      text=followup.acceptance_question(loop, agent_name=AGENT, language=LANG),
+                      asks=last_asked.mark(last_asked.ACCEPTANCE, loop.subject))
     _age_out(monkeypatch)
 
     reply = talk.say("sim", user=CLIENT)
@@ -1132,6 +1159,12 @@ DECIDED = "o pró-labore entra como despesa fixa"
 UNDERSTOOD = "Entendi."
 
 
+def _alone(refused: str) -> str:
+    """What is said of an act refused before its yes: the platform's sentence, standing on its own.
+    The reply that announced the act is gone with its claim (2026-12-13)."""
+    return refused[:1].upper() + refused[1:]
+
+
 def _proposing(said: str, marker: str) -> dict:
     """The role's reply to a message containing `said`: its understanding and the act's marker,
     read by the role's own parser."""
@@ -1194,8 +1227,11 @@ def test_a_dictation_that_ends_in_a_question_mark_is_a_question_and_reaches_the_
                                                                                      ledger):
     """"anota que semana passada o sistema caiu?" is a rhetorical QUESTION. Noting a fact is the
     role's to propose now (#565), and a fact it proposes that ends in a question mark is still
-    refused by the branch: nothing is staged, and the role's answer is what the person gets — an
-    act that cannot be carried out must not swallow the message."""
+    refused by the branch: nothing is staged, and the message is answered — an act that cannot be
+    carried out must not swallow it.
+
+    CHANGED ON PURPOSE (2026-12-13): the answer was the reply that had announced the fact; the role
+    repeats it when asked again, so the platform says it was not prepared."""
     project = _project()
     said = "anota que semana passada o sistema caiu?"
     module = _Module(project, replies=_proposing(said, "[[FATO: semana passada o sistema caiu?]]"))
@@ -1203,8 +1239,8 @@ def test_a_dictation_that_ends_in_a_question_mark_is_a_question_and_reaches_the_
 
     reply = talk.say(said, user=CLIENT)
 
-    assert reply == UNDERSTOOD
-    assert module.asked("answer")[-1]["question"] == said
+    assert reply == voice.acts_not_done(["fact"], language=LANG, shape="unprepared")
+    assert module.asked("answer")[0]["question"] == said
     assert _nothing_staged()
 
 
@@ -1384,7 +1420,7 @@ def test_aligning_to_what_is_not_a_promise_is_refused_before_anybody_is_asked(re
 
     reply = talk.say(said, user=ADMIN)
 
-    assert reply == f"{UNDERSTOOD}\n\n{refusal}"
+    assert reply == _alone(refusal)
     assert _nothing_staged()
     assert not _writes(module)
 
@@ -1407,15 +1443,15 @@ def test_a_gesture_on_a_requirement_it_cannot_apply_to_is_refused_in_its_own_wor
                                                                                   ledger):
     """Agreeing to what is already agreed, reviving a retired text as a promise, dropping what is
     already off the table, recording a decision where nobody will look: each is refused by the
-    gesture's own sentence, under the role's reply that proposed it (#565), before anything is
-    staged or anybody is asked."""
+    gesture's own sentence, before anything is staged or anybody is asked. CHANGED ON PURPOSE
+    (2026-12-13): the sentence replaces the reply that announced the act, and stood under it."""
     project = _project()
     module = _Module(project, requirements=BASE, replies=_proposing(said, marker))
     talk = _Conversation(project, module)
 
     reply = talk.say(said, user=ADMIN)
 
-    assert reply == f"{UNDERSTOOD}\n\n{refused}"
+    assert reply == _alone(refused)
     assert _nothing_staged()
     assert not _writes(module)
 
@@ -1450,7 +1486,7 @@ def test_a_gesture_naming_a_requirement_the_base_does_not_have_is_told_so(gestur
     reply = talk.say(said, user=ADMIN)
 
     missing = voice.requirement_not_found(number=42, language=LANG)
-    assert reply == (f"{UNDERSTOOD}\n\n{missing}" if marker else f"{AGENT}: {missing}")
+    assert reply == (_alone(missing) if marker else f"{AGENT}: {missing}")
     assert _nothing_staged()
     assert not _writes(module)
     assert marker or "answer" not in module.verbs()
@@ -1834,16 +1870,20 @@ def test_an_order_for_the_backlog_is_read_back_top_first_and_written_on_a_yes(ta
 
 
 def test_a_reorder_read_with_no_order_stages_nothing(table, ledger):
-    """A reorder the role read without an order to write is not a proposal: nothing is staged
-    and the role's answer is the reply."""
+    """A reorder the role read without an order to write is not a proposal: nothing is staged.
+    Told so, the role asks what it needs, and that is the reply (CHANGED ON PURPOSE, 2026-12-13:
+    it was the first reply, whatever it claimed)."""
     project = _project()
-    empty = ProductAnswer(ok=True, text="Qual ordem você quer?", is_reorder=True, order=[])
+    empty = ProductAnswer(ok=True, text="Certo, mudei a ordem.", is_reorder=True, order=[])
+    asks = ProductAnswer(ok=True, text="Qual ordem você quer?")
     module = _Module(project, replies={"ordem": empty})
+    module.again = asks
     talk = _Conversation(project, module)
 
     reply = talk.say("muda a ordem do backlog", user=CLIENT)
 
-    assert reply == empty.text
+    unprepared = voice.acts_not_done(["order"], language=LANG, shape="unprepared")
+    assert reply == f"{asks.text}\n\n{unprepared}"
     assert _nothing_staged()
 
 
@@ -1866,7 +1906,9 @@ def test_a_start_the_model_recognised_proposes_the_queue_with_its_answer_in_fron
     done = talk.say("sim", user=ADMIN)
 
     assert module.asked("promote") == [{"numbers": ["12"], "actor": ADMIN}]
-    assert done == voice.queued(["12"], language=LANG, agent_name=AGENT)
+    # what was queued, then the queue read back — which this stand-in's board cannot be
+    assert done == (f"{voice.queued(['12'], language=LANG, agent_name=AGENT)}\n"
+                    f"{queueing.say('unread', LANG)}")
 
 
 def test_a_start_outranks_a_request_read_in_the_same_answer(table, ledger):
@@ -1901,13 +1943,13 @@ def test_a_start_with_nothing_ready_stages_nothing_and_says_so(table, ledger):
 
 
 def test_what_comes_next_typed_proposes_the_queue_without_the_model(table, ledger):
-    """"o que entra agora?" is the typed queue gesture: the board is read, the proposal staged,
+    """"monta a fila agora" is the typed queue gesture: the board is read, the proposal staged,
     no model turn — and the admin's yes promotes what was proposed."""
     project = _project()
     module = _Module(project)
     talk = _Conversation(project, module)
 
-    reply = talk.say("o que entra agora?", user=CLIENT)
+    reply = talk.say("monta a fila agora", user=CLIENT)
 
     assert reply == voice.queue_proposal(
         Readiness(), QueueProposal(items=[Proposed(ticket="12")]), titles={}, language=LANG,

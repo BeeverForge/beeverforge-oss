@@ -3,8 +3,8 @@
 
 Run:  .venv/bin/python tools/mutate.py tools/mutations/every_reader_of_the_start_check_asks_what_it_judged.py
 
-IN THE PRODUCTION CODE (rows 1 to 9): each way a reader can ignore the set is planted in a real
-reader. The queue request and the board read stop asking, and ask without reading; the Tech
+IN THE PRODUCTION CODE (the first rows): each way a reader can ignore the set is planted in a real
+reader. The queue request stops asking, and asks without reading; the Tech
 Lead's pack is rendered without the set, and stops asking for it; the watch stops asking for it,
 and stops asking the check at all (the pinned readers turn that red); the seam stops handing the
 set through.
@@ -19,7 +19,6 @@ TEST = "tests/test_every_reader_of_the_start_check_asks_what_it_judged.py"
 READING = "tests/the_start_check_readers.py"
 
 CATALOG = "beeverforge/actions/catalog.py"
-VIEW = "beeverforge/product/board_view.py"
 CONVERSATION = "beeverforge/techlead/conversation.py"
 ACTIVITIES = "beeverforge/runtime/temporal/activities.py"
 SIGHT = "beeverforge/techlead/sight.py"
@@ -39,21 +38,15 @@ MUTATIONS = [
      "        if not asked or ref not in found or ref not in judged:",
      "        if not asked or ref not in found:"),
 
-    ("the board read does not ask what the check judged", VIEW,
-     "                                  siblings=[*todo, *cards], judged=judged)",
-     "                                  siblings=[*todo, *cards])"),
-
-    ("the board read asks what the check judged and never reads it", VIEW,
-     "    unjudged = sorted(set(verdicts) - judged)\n    if unjudged:\n"
-     "        gaps.append(f\"{len(unjudged)} backlog card(s) were not checked: the project's checks \"\n"
-     "                    f\"could not be read\")\n"
-     "    verdicts = {ref: verdict for ref, verdict in verdicts.items() if ref in judged}\n",
-     ""),
+    # RETIRED 2026-12-14: "the board read does not ask what the check judged" and "…never reads
+    # it". The board and the product owner role's files take the conclusive verdicts alone from
+    # `sight.checked`, inside the check's own module, which this guard does not walk;
+    # `the_product_owner_asks_the_tech_lead_what_to_queue.py` cuts that function.
 
     ("the pack is rendered without what the check judged", CONVERSATION,
-     "        sees = {\"queue.md\": sight.render_queue(cards, verdicts, why=why, verdict_asked=asked,\n"
+     "                                               places=queue.places, unread=unread,\n"
      "                                               judged=judged),",
-     "        sees = {\"queue.md\": sight.render_queue(cards, verdicts, why=why, verdict_asked=asked),"),
+     "                                               places=queue.places, unread=unread),"),
 
     ("the pack does not ask which cards the check judged", CONVERSATION,
      "                                          language=language, judged=judged) if cards else []",

@@ -202,7 +202,10 @@ def engine(monkeypatch) -> _Engine:
 
 class _Drafter:
     """The model the pass is drafted with: hands back the drafts it was given, in order, and keeps
-    every prompt, so a test proves what the model was shown — and that it was not asked at all."""
+    every prompt, so a test proves what the model was shown — and that it was not asked at all.
+
+    THE ONE-WORD QUESTION ABOUT THE REPLY IS NO DRAFT: "the criterion I wrote" reads as a claim of
+    a write to the word list, so the model is asked whether it is one (`judge_claim`)."""
 
     name = "drafter"
 
@@ -210,6 +213,8 @@ class _Drafter:
         self.drafts, self.prompts = list(drafts), []
 
     def ask(self, *, sandbox, workspace, prompt, phase="ask"):
+        if "## The words that read as a claim" in prompt:
+            return AgentRunResult(ok=True, summary="true")
         self.prompts.append((phase, prompt))
         answer = self.drafts.pop(0) if self.drafts else "{}"
         return AgentRunResult(ok=True, summary=answer if isinstance(answer, str)
@@ -559,7 +564,7 @@ def test_past_the_budget_the_requester_hears_what_happens_next_and_nothing_is_sp
 
     said = _say(deployment, _Role(module, says=UNDERSTOOD, card=ref), TRIED)
 
-    assert said.startswith(UNDERSTOOD)
+    assert UNDERSTOOD not in said, "a pass is announced above the refusal (2026-12-13)"
     assert f"#{ref} has had the 3 extra passes this project allows for one change" in said
     assert "What happens next is a person's decision" in said and "Nothing more is spent" in said
     assert pc.find_waiting(KEY, KEY, project=deployment, person=ASKER)[1] is None, (
@@ -593,7 +598,7 @@ def test_somebody_who_did_not_ask_for_the_card_cannot_send_it_back(
     said = _say(deployment, _Role(_module(deployment, GOOD), says="I see.", card=ref), TRIED,
                 who=STRANGER)
 
-    assert f"only the person who asked for #{ref}" in said, said
+    assert f"Only the person who asked for #{ref}" in said and "I see." not in said, said
     assert job.signals == []
 
 

@@ -441,7 +441,7 @@ def test_the_map_is_of_what_the_product_declares_and_nothing_about_the_role(prod
 # ── the knowledge refresh runs it ───────────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize(("map_outcome", "runs"), [
-    ("published", True), ("unchanged", True), ("failed", True), ("no-repo", True),
+    ("published", True), ("unchanged", True), ("no-repo", True),
     ("off", False), ("no-context", False)])
 def test_the_knowledge_refresh_runs_the_layer_after_the_map(monkeypatch, map_outcome, runs):
     from beeverforge.runtime.temporal import activities as acts
@@ -455,6 +455,23 @@ def test_the_knowledge_refresh_runs_the_layer_after_the_map(monkeypatch, map_out
     out = asyncio.run(acts.refresh_knowledge(KnowledgeRefreshInput(project="quayside")))
     assert out == map_outcome
     assert order == (["map", "system"] if runs else ["map"])
+
+
+def test_a_map_that_failed_still_runs_the_layer_and_then_says_it_failed(monkeypatch):
+    """CHANGED ON PURPOSE: it answered "failed" as an outcome like any other, so the engine counted
+    the refresh as done and nobody tried it again."""
+    from temporalio.exceptions import ApplicationError
+
+    from beeverforge.runtime.temporal import activities as acts
+    from beeverforge.runtime.temporal.io import KnowledgeRefreshInput
+
+    order: list[str] = []
+    monkeypatch.setattr(acts, "_do_refresh_knowledge", lambda inp: "failed; no room on the disk")
+    monkeypatch.setattr(acts, "_refresh_the_system_layer",
+                        lambda inp: order.append("system") or "published")
+    with pytest.raises(ApplicationError, match="no room on the disk"):
+        asyncio.run(acts.refresh_knowledge(KnowledgeRefreshInput(project="quayside")))
+    assert order == ["system"]
 
 
 def test_a_failing_system_layer_never_fails_the_refresh(monkeypatch, caplog):

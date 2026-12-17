@@ -1045,7 +1045,7 @@ def _filing(registry, **overrides) -> SimpleNamespace:
         _born_in_the_queue=lambda tracker, board, **_k: None,
         # whether the card asked for names an agreed requirement, and is held for its breakdown
         # (#563 slice 18c) — this one names none, and is not this case's subject
-        _held_for_its_requirement=lambda text, ctx: None,
+        _ticket_refused=lambda name, described, card, ctx: None,
         # where it was asked — what this case is about; who confirmed it and the tracker travel
         # beside it to the card's door (#414)
         _open_delivery=lambda req, results, *, conversation="", requester="", **_kw:
@@ -1171,7 +1171,14 @@ _PRODUCERS = {"beeverforge/product/door.py", "beeverforge/product/events.py",
               "beeverforge/lifecycle/loops.py",
               # #994: an import that landed — the import itself tells it, after its one commit; a
               # transport hands over a folder and a yes, never what is said or to whom
-              "beeverforge/product/module.py"}
+              "beeverforge/product/module.py",
+              # the end of a run of the project's checks somebody asked for — the watch itself tells the
+              # conversation that asked; the sentence is the catalogue's, over the run as it was read
+              "beeverforge/runtime/temporal/card_tests.py",
+              # an operators' answer to a role's notice — the notice itself tells whoever raised it,
+              # in the conversation it came from; the sentence is the catalogue's
+              # (`operators_answered`), and the inbox hands over only which notice and which answer
+              "beeverforge/ops/notice.py"}
 
 
 @pytest.mark.whole_tree

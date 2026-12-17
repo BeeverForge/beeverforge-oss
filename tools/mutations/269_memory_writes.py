@@ -143,9 +143,11 @@ MUTATIONS = [
      "            if rel in files or (rel in folders and rel not in kept_dirs):",
      "            if rel in files:"),
 
+    # RE-PINNED 2026-12-14 (#1460): no view that cannot be made falls back to the shared one now,
+    # withheld documents or not; the cut is the fallback itself
     ("a view that cannot be made to its audience falls back to the shared one", MODULE,
-     "            if withheld:\n                log.warning(\"the view of %s could not be made",
-     "            if False:\n                log.warning(\"the view of %s could not be made"),
+     "            return self._an_empty_view(turns, \"the view could not be made\", len(withheld))",
+     "            return shared if shared is not None else str(docs)"),
 
     ("a view whose documents could not be judged hands over everything", MODULE,
      "        if withheld is None:\n            return self._an_empty_view(",

@@ -31,6 +31,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from beeverforge import gitcredential, gitowner, gitpin
+from beeverforge.contracts.refs import read_entries
+from beeverforge.contracts.ticket import WAITS_UNREAD
+from beeverforge.contracts.waiting import section as waiting_section  # noqa: F401 — its callers'
+from beeverforge.contracts.waiting import title_in as waiting_on_in  # noqa: F401 — name for it
+from beeverforge.contracts.waiting import whole_title_section
+from beeverforge.contracts.waiting import without as _without_the_waiting
 
 # the private regexes on purpose: reader and writers must share the ONE pattern object (see the
 # note on `_STATUS_RE` in corpus.py) — a copy here is how the two drifted the first time
@@ -199,6 +205,23 @@ class WriteResult:
     waiting_at: int = 0
     question: str = ""
     proposed: str = ""
+    #: A FRONT ONLY ITS WRITER CAN MEND (`cards.the_requesters` False): `retry` when the breakdown's
+    #: next round asks for it again (`ProductBreakdownWorkflow`), `notice` the operators' notice it
+    #: was told under when no round is left (`ops/notice.py`). Neither is the person's to act on.
+    retry: bool = False
+    notice: str = ""
+    #: WHAT THE CHECKS FOUND AGAINST A FRONT NOT FILED, word for word. Never in the sentence a
+    #: person is told (they can mend none of it); kept where the requirement is shown
+    #: (`unfiled.record`), and handed to the next breakdown, whose writer mends exactly that.
+    found: str = ""
+    #: THE PART A PERSON CONFIRMED THAT THE REQUIREMENT LACKS, which this result is for
+    #: (`product/lacking.py`), as they read it: what is filed for it may carry another title. ""
+    #: for every other front.
+    part: str = ""
+    #: THE CRITERION OF THE EXISTING CARD THAT COVERS `part`, quoted from that card (`ref`), when
+    #: the breakdown found the part already carded (`lacking.criterion_of`). "" for every other
+    #: result.
+    criterion: str = ""
 
     #: A BREAKDOWN'S FRONT THAT IS NOT A CARD FOR THE BUILDER (S3, #1021): its deliverable is a
     #: business document or a decision, which belongs with the requirements. Nothing was created on
@@ -968,7 +991,9 @@ def _requester_front_matter(who: str, forge: str = "", belongs_to: str = "",
                             depends_on: tuple[str, ...] | list[str] = (), *,
                             deliverable: str = "", manual_verify: bool = False,
                             proves_with: tuple[str, ...] = (), waits_by: str = "",
-                            waits_at: str = "") -> list[str]:
+                            waits_at: str = "", needs: tuple | list = (),
+                            deliverable_path: str = "", unread: list[str] | None = None
+                            ) -> list[str]:
     """`requester:` (and `requester_forge:`) as YAML front matter — the machine-readable half of
     `Pedido por`.
 
@@ -985,11 +1010,17 @@ def _requester_front_matter(who: str, forge: str = "", belongs_to: str = "",
     pickup reads it (`scan_todo`), where the prose `## Waiting on` is read by nobody. With
     `waits_by` it is A DECISION (#1025): written even when it is empty — the card waits for
     nothing, and no later read guesses otherwise — beside who decided and when (`waits_at`).
+    `unread` is what it waits for in words that name no card, under a key of its own
+    (`ticket.WAITS_UNREAD`): a card that carries them is written with nobody as having decided.
 
     THE READINESS KEYS (S1): `deliverable:` when the card delivers something other than code,
     `manual_verify: true` when a criterion is verified by a person, and `proves_with:` (one entry
     per criterion, in order) when any criterion names its check. Written only when set, so a card
-    that says none of them is the body it always was."""
+    that says none of them is the body it always was.
+
+    THE CONTRACT'S KEYS (ready-before-the-lane §2): `needs:` — one list per criterion, in order, of
+    what it relies on as resolvable references (`product/contract.py`) — when the writer declared
+    any, and `deliverable_path:` when the card writes a document at a path of the repository."""
     who = (who or "").strip()
     forge = (forge or "").strip()
     belongs_to = (belongs_to or "").strip()
@@ -998,6 +1029,8 @@ def _requester_front_matter(who: str, forge: str = "", belongs_to: str = "",
         [f"requester_forge: {json.dumps(forge, ensure_ascii=False)}"] if forge else []) + (
         [f"belongs_to: {json.dumps(belongs_to, ensure_ascii=False)}"] if belongs_to else []) + (
         [f"depends_on: {json.dumps(waits, ensure_ascii=False)}"] if waits or waits_by else [])
+    if unread:
+        keys.append(f"{WAITS_UNREAD}: {json.dumps(unread, ensure_ascii=False)}")
     if waits_by:
         from beeverforge.contracts.ticket import DECIDED_AT, DECIDED_BY
 
@@ -1010,6 +1043,11 @@ def _requester_front_matter(who: str, forge: str = "", belongs_to: str = "",
         keys.append("manual_verify: true")
     if any(proves_with):
         keys.append(f"proves_with: {json.dumps(list(proves_with), ensure_ascii=False)}")
+    declared = [list(n) if isinstance(n, (list, tuple)) else [] for n in needs or ()]
+    if declared:
+        keys.append(f"needs: {json.dumps(declared, ensure_ascii=False)}")
+    if (deliverable_path or "").strip():
+        keys.append(f"deliverable_path: {json.dumps(deliverable_path.strip(), ensure_ascii=False)}")
     if not keys:
         return []
     return ["---\n" + "\n".join(keys) + "\n---"]
@@ -1169,6 +1207,11 @@ _WRITES = {
             "escrito e enviado, mas o pedido de revisão não chegou a abrir. Nada foi reescrito — "
             "este pedido é sobre exatamente o que já estava salvo."),
         "staged_outside": "não gravei nada: {staged} ficaria fora do que este registro escreve",
+        "records_undeclared": "não arquivei nada: {repo} não declara uma pasta de registros de "
+                              "design que se possa usar ({why})",
+        "delivered_outside": "não arquivei nada: um documento entregue vai para `{folders}` de "
+                             "{repo}, em prosa, e {paths} não pode ir para lá",
+        "delivered_not_a_file": "não arquivei nada: `{path}` sai de {repo} ou é uma pasta",
         "fact_outside": "não registrei: o fato iria para `{path}`, fora de `domain/`",
         "fact_title": "Fato: {term}",
         "fact_intro": "Anotado numa conversa com {said_by}.",
@@ -1276,6 +1319,11 @@ _WRITES = {
             "pushed, but its review request never opened. Nothing was rewritten — this request is "
             "about exactly what was already saved."),
         "staged_outside": "I wrote nothing: {staged} would fall outside what this record writes",
+        "records_undeclared": "nothing was filed: {repo} declares no usable design records "
+                              "folder ({why})",
+        "delivered_outside": "nothing was filed: a delivered document goes under `{folders}` of "
+                             "{repo}, as prose, and {paths} may not go there",
+        "delivered_not_a_file": "nothing was filed: `{path}` leaves {repo} or is a folder",
         "fact_outside": "I did not record it: the fact would go to `{path}`, outside `domain/`",
         "fact_title": "Fact: {term}",
         "fact_intro": "Noted in a conversation with {said_by}.",
@@ -1396,6 +1444,8 @@ def norm_criterion(text: str) -> str:
 
 
 def must_be_true(requirement_body: str) -> list[str]:
+    from beeverforge.contracts.criteria import without_headings
+
     """The criteria a requirement lists under `What must be true`, one text per bullet — `[]` when
     it lists none. What a card's `## Source` link says the card executes (lot 3 S2)."""
     found = re.search(r"^##\s+What must be true\s*$(.*?)(?=^##\s|\Z)", requirement_body or "",
@@ -1409,16 +1459,21 @@ def must_be_true(requirement_body: str) -> list[str]:
             items.append(bullet.group(1))
         elif line.startswith((" ", "\t")) and items and line.strip():
             items[-1] += " " + line.strip()
-    return items
+    return without_headings(items, colon=False)
 
 
 def with_depends_on(body: str, refs: list[str] | tuple[str, ...], *, by: str, at: str = "",
-                    because: str = "") -> str:
+                    because: str = "", unread: list[str] | tuple[str, ...] = ()) -> str:
     """`body` with its fence saying what the card waits for — `refs` — as a DECISION (#1025):
     `depends_on` written even when it is empty (the lasting "nothing"), and beside it who decided
     (`by`), when (`at`) and the sentence it relied on (`because`, left out when there is none, so
-    an old reason never outlives the decision it explained). Every other key and every line after
-    the fence as it was (lot 3 S2). A body with no fence gains one.
+    an old reason never outlives the decision it explained). The words nobody could read as a card
+    (`ticket.WAITS_UNREAD`) end with the decision that says what it waits for, and so does the
+    section naming a part that had no card (`contracts/waiting.py`). Every other key and every
+    other line after the fence as it was (lot 3 S2). A body with no fence gains one.
+
+    `unread` are waits still in words beside `refs` (`with_wait_settled`): they are kept, and the
+    card is written with nobody as having decided.
 
     Raises `ValueError` when the fence cannot be read: a card whose front matter does not parse is
     body text to every reader, so writing a key into it would not be read either."""
@@ -1426,6 +1481,61 @@ def with_depends_on(body: str, refs: list[str] | tuple[str, ...], *, by: str, at
     from beeverforge.util import yaml_io
 
     waits = list(dict.fromkeys(str(r).strip() for r in refs or () if str(r).strip()))
+    # THE CARD'S BYTES AFTER THE FENCE ARE ITS OWN (the live check of 2026-12-15): its line
+    # endings stay what it was written with — only the fence is this writer's
+    text = body or ""
+    front: dict = {}
+    rest = text
+    if text.startswith("---"):
+        parts = text.split("---", 2)
+        if len(parts) == 3:
+            try:
+                loaded = yaml_io.load(parts[1]) or {}
+            except Exception as exc:  # noqa: BLE001 — named in the refusal
+                raise ValueError(f"the front matter of the card does not parse ({exc})") from exc
+            if not isinstance(loaded, dict):
+                raise ValueError("the front matter of the card is not a mapping")
+            front, rest = loaded, parts[2]
+    front.pop(WAITS_UNREAD, None)
+    rest = _without_the_waiting(rest)
+    for key in ("depends_on", DECIDED_BY, DECIDED_AT, DECIDED_BECAUSE):
+        front.pop(key, None)
+    front["depends_on"] = waits
+    if unread:
+        front[WAITS_UNREAD] = list(unread)
+    else:
+        front[DECIDED_BY] = " ".join(str(by or "").split())
+    if at and not unread:
+        front[DECIDED_AT] = str(at)
+    if " ".join(str(because or "").split()) and not unread:
+        # WHOLE, NEVER CUT HERE: a card's sentence is bounded where it is read (`waits.judged`),
+        # and a person's reason where it is dictated (`engine.DICTATED_LIMIT`, the row's refusal)
+        front[DECIDED_BECAUSE] = " ".join(str(because).split())
+    fence = "---\n" + yaml_io.dump(front, default_flow_style=False, sort_keys=False,
+                                   allow_unicode=True) + "---"
+    return fence + (rest if rest.startswith(("\n", "\r\n")) else "\n" + rest)
+
+
+def with_wait_settled(body: str, card, words: str, refs: list[str] | tuple[str, ...], *, by: str,
+                      at: str = "") -> str:
+    """`body`, which `card` is read from, with ONE of its waits that named no card — `words`, the
+    title of a part or the words of `ticket.WAITS_UNREAD` — written as the cards it is: `refs`,
+    beside the ones the card waits for already. The waits still in words stay, and the card stays
+    undecided while it has any. Raises `ValueError` as `with_depends_on` does."""
+    title = waiting_on_in(body)
+    left = [w for w in card.waits_unread if w != words]
+    text = with_depends_on(body, [*card.depends_on, *refs], by=by, at=at, because=words,
+                           unread=left)
+    return text.rstrip("\n") + waiting_section(title) if title in left else text
+
+
+def with_relevant_docs(body: str, paths: list[str] | tuple[str, ...]) -> str:
+    """`body` with `paths` added to its front matter's `relevant_docs` — the documents the card
+    relies on, read by the start check (`readiness`) and the builder (K3) — each once, every other
+    key and every line after the fence as it was. A body with no fence gains one. Raises
+    `ValueError` when the fence cannot be read, as `with_depends_on` does."""
+    from beeverforge.util import yaml_io
+
     text = (body or "").replace("\r\n", "\n")
     front: dict = {}
     rest = text
@@ -1439,18 +1549,121 @@ def with_depends_on(body: str, refs: list[str] | tuple[str, ...], *, by: str, at
             if not isinstance(loaded, dict):
                 raise ValueError("the front matter of the card is not a mapping")
             front, rest = loaded, parts[2]
-    for key in ("depends_on", DECIDED_BY, DECIDED_AT, DECIDED_BECAUSE):
-        front.pop(key, None)
-    front["depends_on"] = waits
-    front[DECIDED_BY] = " ".join(str(by or "").split())
-    if at:
-        front[DECIDED_AT] = str(at)
-    if " ".join(str(because or "").split()):
-        # WHOLE, NEVER CUT HERE: a sentence is bounded by whoever decides with it
-        front[DECIDED_BECAUSE] = " ".join(str(because).split())
+    kept = [str(p) for p in (front.get("relevant_docs") or []) if str(p).strip()]
+    front["relevant_docs"] = list(dict.fromkeys([*kept, *(str(p) for p in paths if p)]))
     fence = "---\n" + yaml_io.dump(front, default_flow_style=False, sort_keys=False,
                                    allow_unicode=True) + "---"
-    return fence + (rest if rest.startswith("\n") else "\n" + rest)
+    return fence + (rest if rest.startswith(("\n", "\r\n")) else "\n" + rest)
+
+
+def with_proves_with(body: str, kinds: list[str] | tuple[str, ...]) -> str:
+    """`body` with its front matter's `proves_with` set to `kinds` — one entry per criterion, in
+    order: what proves each (the stop of 2026-12-12, `readiness.kinds_to_write`) — every other key
+    and every line after the fence as it was. A body with no fence gains one. Raises `ValueError`
+    when the fence cannot be read, as `with_depends_on` does."""
+    from beeverforge.util import yaml_io
+
+    text = (body or "").replace("\r\n", "\n")
+    front: dict = {}
+    rest = text
+    if text.startswith("---"):
+        parts = text.split("---", 2)
+        if len(parts) == 3:
+            try:
+                loaded = yaml_io.load(parts[1]) or {}
+            except Exception as exc:  # noqa: BLE001 — named in the refusal
+                raise ValueError(f"the front matter of the card does not parse ({exc})") from exc
+            if not isinstance(loaded, dict):
+                raise ValueError("the front matter of the card is not a mapping")
+            front, rest = loaded, parts[2]
+    front["proves_with"] = [str(k) for k in kinds]
+    fence = "---\n" + yaml_io.dump(front, default_flow_style=False, sort_keys=False,
+                                   allow_unicode=True) + "---"
+    return fence + (rest if rest.startswith(("\n", "\r\n")) else "\n" + rest)
+
+
+def with_the_proofs_it_asks_for(body: str) -> str:
+    """`body` with `proves_with` written from its criteria's OWN WORDS (`criteria.proof_in_words`:
+    "proven by reading", `(proof: …)`) — the card a person confirmed, filed with the proof they
+    asked for, which the start check then reads as named and never replaces. Unchanged when no
+    criterion asks for one; and when the fence cannot be read, said in the log: the words are on
+    the card, and the start check reads them there too."""
+    from beeverforge.adapters.tracker.parse import parse_ticket_body
+    from beeverforge.contracts.criteria import proof_in_words
+
+    asked = [proof_in_words(c.text) for c in parse_ticket_body(
+        id="", title="", body=body or "", repo="").acceptance_criteria]
+    if not any(asked):
+        return body
+    try:
+        return with_proves_with(body, [p.spelled if p else "" for p in asked])
+    except ValueError as exc:
+        log.warning("BEEVERFORGE_CARD_PROOFS_NOT_WRITTEN (%s) — the start check reads them from "
+                    "the card's words", exc)
+        return body
+
+
+def proofs_follow_their_criteria(before: str, after: str) -> str:
+    """`after` — a card whose criteria were rewritten — with each proof beside its own criterion.
+
+    THE FENCE IS READ BY POSITION: a correction that drops the first criterion would hand its proof
+    to the second, and the proof a person asked for to one they never spoke of. A criterion the
+    card already held keeps the proof it named; any other has the one its words ask for, or none,
+    which the start check decides. Unchanged when the card named none and no words ask for one."""
+    from beeverforge.adapters.tracker.parse import parse_ticket_body
+    from beeverforge.contracts.criteria import proof_in_words
+
+    def read(body: str):
+        return parse_ticket_body(id="", title="", body=body or "", repo="").acceptance_criteria
+
+    had = {" ".join(c.text.split()).casefold(): c.verified_by or "" for c in read(before)}
+    now = []
+    for c in read(after):
+        # WHAT THE CARD NAMED for a criterion it keeps, then what its words ask: the start check's
+        # own order
+        asked = proof_in_words(c.text)
+        now.append(had.get(" ".join(c.text.split()).casefold())
+                   or (asked.spelled if asked else ""))
+    if not any(had.values()) and not any(now):
+        return after
+    try:
+        return with_proves_with(after, now)
+    except ValueError as exc:
+        log.warning("BEEVERFORGE_CARD_PROOFS_NOT_WRITTEN (%s) — the corrected card keeps the "
+                    "fence it had", exc)
+        return after
+
+
+def with_delivers(body: str, kind: str, *, no_path: bool = False) -> str:
+    """`body` with its front matter saying where what the card delivers goes (T7) — `delivers:
+    code|documents|both` — every other key and every line after the fence as it was. A body with
+    no fence gains one. `no_path` takes out the `deliverable_path` in the code repository, for a
+    document delivered somewhere else. Raises `ValueError` when the fence cannot be read, as
+    `with_depends_on` does, or when `kind` is not one of `DELIVERIES`."""
+    from beeverforge.contracts.ticket import DELIVERIES
+    from beeverforge.util import yaml_io
+
+    if kind not in DELIVERIES:
+        raise ValueError(f"{kind!r} is not where a card delivers ({', '.join(DELIVERIES)})")
+    text = (body or "").replace("\r\n", "\n")
+    front: dict = {}
+    rest = text
+    if text.startswith("---"):
+        parts = text.split("---", 2)
+        if len(parts) == 3:
+            try:
+                loaded = yaml_io.load(parts[1]) or {}
+            except Exception as exc:  # noqa: BLE001 — named in the refusal
+                raise ValueError(f"the front matter of the card does not parse ({exc})") from exc
+            if not isinstance(loaded, dict):
+                raise ValueError("the front matter of the card is not a mapping")
+            front, rest = loaded, parts[2]
+    front["delivers"] = kind
+    if no_path:
+        front.pop("deliverable_path", None)
+    fence = "---\n" + yaml_io.dump(front, default_flow_style=False, sort_keys=False,
+                                   allow_unicode=True) + "---"
+    return fence + (rest if rest.startswith(("\n", "\r\n")) else "\n" + rest)
 
 
 def requirement_a_card_executes(body: str) -> int | None:
@@ -1486,18 +1699,31 @@ def issue_body(draft: IssueDraft, *, requirement_path: str, docs_repo: str,
 
     `waits_by` (and `waits_at`) say the card's writer DECIDED what it waits for (#1025): the
     breakdown's cards are written decided, even when they wait for nothing. Without it the body is
-    the one it always was."""
+    the one it always was.
+
+    AN ENTRY OF THE DRAFT THAT NAMES NO CARD IS NEVER A DECISION (`contracts.refs.card_named`):
+    whoever wrote it, the card keeps the waits that are cards, keeps those words apart
+    (`ticket.WAITS_UNREAD`) and is written undecided, so its start settles them."""
+    from beeverforge.product.cards import TITLE_LIMIT
+
+    named, unread = read_entries(draft.depends_on or ())
     checks = tuple((draft.proves_with + [""] * len(draft.acceptance_criteria))
                    [:len(draft.acceptance_criteria)])
     # A DRAFT THAT GAVE NO ANSWER decided nothing, and its card is filed undecided — unless it
     # builds on a card of its own breakdown (`depends_on`): that wait is the writer's decision
     decided = draft.depends_on is not None or bool(depends_on)
+    if unread:
+        decided = False
     parts = [*_requester_front_matter(
                  requester, requester_forge, belongs_to,
-                 tuple(dict.fromkeys([*(depends_on or ()), *(draft.depends_on or ())])),
+                 tuple(dict.fromkeys([*(depends_on or ()), *named])), unread=unread,
                  deliverable=draft.deliverable,
                  manual_verify=any("manual" in c.lower() for c in checks), proves_with=checks,
-                 waits_by=waits_by if decided else "", waits_at=waits_at if decided else ""),
+                 waits_by=waits_by if decided else "", waits_at=waits_at if decided else "",
+                 needs=_needs_per_criterion(draft),
+                 deliverable_path=getattr(draft, "deliverable_path", "") or ""),
+             *([whole_title_section(draft.title_whole, TITLE_LIMIT)]
+               if getattr(draft, "title_whole", "") else []),
              f"## Objective\n\n{draft.objective.strip()}", ""]
     if draft.acceptance_criteria:
         parts += ["## Acceptance criteria", ""]
@@ -1531,30 +1757,17 @@ def issue_body(draft: IssueDraft, *, requirement_path: str, docs_repo: str,
     return "\n".join(parts)
 
 
-def waiting_section(waiting_on: str) -> str:
-    """The section a card of a breakdown ends with when it builds on a front of the same
-    requirement that was not filed (#487) — `""` when it waits on none. Filed in the Backlog, never
-    queued by the breakdown, it says on its face what it waits on, named whole, so nobody starts it
-    on a foundation that is not there."""
-    title = " ".join((waiting_on or "").split())
-    if not title:
-        return ""
-    return (f"\n\n## Waiting on\n\nThis card builds on “{title}”, a part of the same requirement "
-            f"that is not filed yet. Do not start it before that one is.")
-
-
-#: The title a card's `waiting_section` names, read back from the card's body (#487). It ends at
-#: the closing quote BEFORE the sentence that follows it, so a title that itself carries ” is read
-#: whole; `waiting_section` writes the title on one line.
-_WAITING_ON = re.compile(r"^## Waiting on[ \t]*\n+This card builds on “([^\n]+?)”, a part of ",
-                         re.MULTILINE)
-
-
-def waiting_on_in(body: str) -> str:
-    """The whole title of the front a card says it waits on (`waiting_section`) — `""` for a card
-    that waits on none (#487)."""
-    found = _WAITING_ON.search(body or "")
-    return " ".join(found.group(1).split()) if found else ""
+def _needs_per_criterion(draft) -> list[list[str]]:
+    """What each criterion of `draft` relies on, one list per criterion in order — `[]` when the
+    writer declared nothing (`IssueDraft.needs` empty), which writes no `needs:` key at all, so a
+    draft written before the contract renders the body it always did. A draft that declared some
+    criteria and not others gets an empty list for the rest: the writer was asked for every one."""
+    said = list(getattr(draft, "needs", None) or [])
+    if not said:
+        return []
+    count = len(draft.acceptance_criteria)
+    return [list(said[i]) if i < len(said) and isinstance(said[i], (list, tuple)) else []
+            for i in range(count)]
 
 
 #: How much of a proposal's diff the sweep reads to see which files it touches. A diff longer than
@@ -2012,7 +2225,8 @@ def ticket_body(*, described: str, reported_by: str, source: str, docs_repo: str
         # conversation, checked, judged and shown whole before the yes (`product/cards.py`). The
         # lines above stay the code's — who asked, where, and the marker `correct_card` reads —
         # because they are facts about the card, not text a model or a template may reword.
-        return "\n".join([*lines, "", card.strip()]).rstrip() + "\n"
+        return with_the_proofs_it_asks_for(
+            "\n".join([*lines, "", card.strip()]).rstrip() + "\n")
     lines += ["", f"## {said['what_was_asked']}", "",
               described.strip() or said["nothing_more"], "",
               f"## {said['before_starting']}", "",
@@ -2090,7 +2304,8 @@ def defect_body(*, restated: str, reported_by: str, severity: str, source: str,
             "",
             said["no_requirement_text"],
         ]
-    return "\n".join(lines)
+    body = "\n".join(lines)
+    return with_the_proofs_it_asks_for(body) if card.strip() else body
 
 
 def _staged_outside(checkout: Path, allowed, *, import_id: str = "") -> list[str]:
@@ -2451,11 +2666,72 @@ def file_document(*, docs_repo: str, clone_url: str, name: str, data: bytes, mes
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def file_delivered_documents(*, docs_repo: str, clone_url: str, documents: dict[str, str],
+                             message: str, base: str = "main",
+                             language: str | None = None) -> WriteResult:
+    """THE DOCUMENTS A CARD DELIVERS, filed into the context repository in ONE commit by the factory
+    (T7): each at the path it has there, written as the builder wrote it. `message` cites the card.
+
+    ONLY WHERE A DELIVERED DOCUMENT MAY GO, read from the base it lands on: the product's design
+    records folder (`records_folder` of its `product.yaml`) and its documents folder, prose only,
+    never the platform's directory (`delivery.refused`, then git's own staged list,
+    `_refused_staging`). A path refused writes nothing at all.
+
+    IDEMPOTENT: a document already there with the same text is not written again, and when every
+    one is, nothing is committed — `existed=True`, `ok`. So a retry after a push whose answer was
+    lost files nothing twice. `ref` is the commit the documents are on (the new one, or the base's
+    head when they were already there). A base that refuses a direct commit is said, and nothing
+    changed."""
+    from beeverforge.contracts.product import records_folder
+    from beeverforge.product.delivery import allowed_folders, refused
+    from beeverforge.product.loader import _read_docs_manifest
+
+    def change(tmp: Path):
+        docs, _error = _read_docs_manifest(tmp)
+        folder, unusable = records_folder(docs)
+        if unusable:
+            return "", WriteResult(ok=False, refusal=NOT_VALID, detail=_w(
+                language, "records_undeclared", repo=docs_repo, why=unusable))
+        bad = refused(documents, folder)
+        if bad:
+            return "", WriteResult(ok=False, refusal=NOT_VALID, detail=_w(
+                language, "delivered_outside", repo=docs_repo,
+                folders="/`, `".join(allowed_folders(folder)) + "/",
+                paths=", ".join(f"`{p}`" for p in bad[:3])))
+        for path, text in documents.items():
+            target = _inside(tmp, path)
+            if target is None or target.is_dir():
+                return "", WriteResult(ok=False, refusal=NOT_VALID, detail=_w(
+                    language, "delivered_not_a_file", path=path, repo=docs_repo))
+            if target.is_file() and target.read_text(encoding="utf-8", errors="replace") == text:
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(text, encoding="utf-8")
+            _git(["add", "--", path], cwd=tmp)
+        rc, out = _git(["diff", "--cached", "--quiet"], cwd=tmp)
+        if rc == 0:
+            return "", _ALREADY_FILED
+        staged = _refused_staging(tmp, allowed_folders(folder), docs_repo=docs_repo,
+                                  writer="file_delivered_documents")
+        return "", staged
+
+    found = _in_the_context_repository(docs_repo=docs_repo, clone_url=clone_url, base=base,
+                                       message=message, change=change, with_head=True)
+    return found
+
+
+#: What `file_delivered_documents`' change answers when every document is there already: no
+#: commit, and the head the documents are on as the reference (`_in_the_context_repository`).
+_ALREADY_FILED = WriteResult(ok=True, existed=True)
+
+
 def _in_the_context_repository(*, docs_repo: str, clone_url: str, base: str, message: str,
-                               change) -> WriteResult:
+                               change, with_head: bool = False) -> WriteResult:
     """One commit to the context repository: a shallow clone, `change(tmp) -> (ref, refusal)`,
     the commit and the push. `ref` is what the caller is told on success; a `refusal` is a
-    `WriteResult` that wrote nothing, said by the change itself in the person's language."""
+    `WriteResult` that wrote nothing, said by the change itself in the person's language — or
+    `_ALREADY_FILED`: there is nothing to commit, and that is the outcome asked for. `with_head`
+    answers the commit the change is on as `ref`, the base's own head when nothing was written."""
     tmp = Path(tempfile.mkdtemp(prefix="beeverforge-document-"))
     try:
         rc, out = _git(gitpin.pinned(["clone", "--no-local", "--depth", "1", "--branch", base,
@@ -2464,6 +2740,9 @@ def _in_the_context_repository(*, docs_repo: str, clone_url: str, base: str, mes
             return WriteResult(ok=False, refusal=NOT_REFUSED,
                                detail=f"could not clone {docs_repo}: {_tail(out)}")
         ref, refused = change(tmp)
+        if refused is _ALREADY_FILED:
+            return WriteResult(ok=True, existed=True, ref=_head_of(tmp) if with_head else ref,
+                               detail=f"already in {docs_repo} as it is")
         if refused is not None:
             return refused
         rc, out = _git(["commit", "-m", message], cwd=tmp)
@@ -2475,11 +2754,17 @@ def _in_the_context_repository(*, docs_repo: str, clone_url: str, base: str, mes
             return WriteResult(ok=False, refusal=NOT_REFUSED,
                                detail=f"the repository does not take a direct commit "
                                       f"({_scrub(out)[-120:]})")
-        return WriteResult(ok=True, ref=ref)
+        return WriteResult(ok=True, ref=_head_of(tmp) if with_head else ref)
     finally:
         import shutil
 
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _head_of(checkout: Path) -> str:
+    """The commit `checkout` is on, `""` when git cannot say."""
+    rc, out = _git(["rev-parse", "HEAD"], cwd=checkout)
+    return out.strip() if rc == 0 and re.fullmatch(r"[0-9a-f]{40,64}", out.strip()) else ""
 
 
 def _inside(root: Path, path: str) -> Path | None:

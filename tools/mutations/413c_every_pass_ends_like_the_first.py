@@ -39,8 +39,8 @@ MUTATIONS = [
      TABLE_TEST),
 
     ("the pass's message says nowhere to try it", EVENTS,
-     '                                                      link=_where_to_try(project, card)\n',
-     '                                                      link=""\n',
+     "                link=_where_to_try(project, card) if pass_number else \"\"))):\n",
+     "                link=\"\"))):\n",
      LIFE),
 
     ("the preview's link is asked for with the project instead of its name, and is never found",

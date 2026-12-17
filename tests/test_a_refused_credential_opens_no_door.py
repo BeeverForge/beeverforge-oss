@@ -899,6 +899,11 @@ def _worker_builds(b: Bench, name: str) -> None:
     assert _built_with_nothing(tracker), "the tracker took the minter, or the machine's login"
     assert _built_with_nothing(forge), "the forge took the minter, or the machine's login"
     _no_gh_started(b, forge, tracker)
+    # …and what a run published, read as bytes: a start of its own
+    started = _gh_trapped(b)
+    assert forge.artefact_files(run="7", artefact={"id": "1", "name": "a", "size": 1},
+                                timeout=1) is None
+    assert started == [], "an artefact was downloaded on the machine's own login"
 
 
 def _manual_start_scope(b: Bench, name: str) -> None:
@@ -1483,6 +1488,8 @@ def test_every_module_that_asks_the_store_is_a_consumer_here():
 #: to, and sees it start nothing (review of 1b5ec71d: the CI observer and board creation did).
 GH_STARTS = {
     ("beeverforge/adapters/forge/github.py", "GitHubForge._gh"): "the worker's tracker and forge",
+    ("beeverforge/adapters/forge/github.py", "GitHubForge._gh_bytes"):
+        "the worker's tracker and forge",
     ("beeverforge/adapters/tracker/github.py", "GitHubIssuesTracker._gh"):
         "the worker's tracker and forge",
     ("beeverforge/adapters/tracker/github.py", "GitHubIssuesTracker.update_body"):

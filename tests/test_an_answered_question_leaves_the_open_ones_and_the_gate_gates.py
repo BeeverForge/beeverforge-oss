@@ -246,8 +246,11 @@ def test_a_decision_in_the_conversation_asks_the_model_which_questions_it_settle
     assert _session(project, key).about["question"] == " / ".join(QUESTIONS[2:])
 
 
-def test_a_decision_in_another_conversation_asks_nothing_and_moves_nothing(docs_base,
-                                                                          monkeypatch):
+def test_a_decision_in_another_conversation_answers_the_questions_all_the_same(docs_base,
+                                                                              monkeypatch):
+    """CHANGED ON PURPOSE (2026-12-13): it asked nothing and moved nothing, so answers given in the
+    person's own conversation had to be given again in this one
+    (`test_an_open_question_is_closed_wherever_it_is_answered.py`)."""
     from beeverforge.product import confirm
 
     project = _project()
@@ -258,7 +261,7 @@ def test_a_decision_in_another_conversation_asks_nothing_and_moves_nothing(docs_
     confirm._confirm_decision(project, {"kind": "decision", "number": 1, "decision": "Euros.",
                                         "conversation": "some-chat", "channel": ""},
                               module=module, user=ADMIN, lang="en")
-    assert model.prompts == [] and open_questions(_text(docs_base)) == QUESTIONS
+    assert len(model.prompts) == 1 and open_questions(_text(docs_base)) == QUESTIONS[1:]
 
 
 def test_a_model_that_cannot_be_asked_records_the_decision_and_says_so_in_the_log(
@@ -338,7 +341,9 @@ def test_a_decision_in_the_conversation_that_settles_nothing_is_recorded_and_sai
     key = _gate(project)
     monkeypatch.setattr(sessions, "ask_the_model", _model({"settles": []}))
 
-    with caplog.at_level(logging.WARNING):
+    # an ordinary line since 2026-12-13: every decision on the requirement is asked about, and most
+    # answer no question
+    with caplog.at_level(logging.INFO, logger="beeverforge"):
         confirm._confirm_decision(
             project, {"kind": "decision", "number": 1, "decision": "Reminders on day 3.",
                       "conversation": key, "channel": ""},
@@ -391,18 +396,18 @@ def test_accept_refuses_while_the_gate_session_holds_open_questions(docs_base):
     refused = module.accept(1, actor=ADMIN)
 
     assert not refused.ok and refused.refusal == "questions_open"
-    assert refused.detail == ("REQ-0001 still has 4 open questions; settle them in Needs action "
+    assert refused.detail == ("REQ-0001 still has 4 open questions; settle them in Needs Business Review "
                               "first.")
     assert refused.thread == key
     assert "Status:** accepted" not in _text(docs_base), "nothing was written"
 
 
 @pytest.mark.parametrize("language,said", [
-    ("en", "REQ-0001 still has 2 open questions; settle them in Needs action first."),
+    ("en", "REQ-0001 still has 2 open questions; settle them in Needs Business Review first."),
     ("pt-BR", "O REQ-0001 ainda tem 2 perguntas em aberto; resolva-as primeiro em "
-              "*Needs action*."),
+              "*Needs Business Review*."),
     ("pt-PT", "O REQ-0001 ainda tem 2 perguntas em aberto; resolva-as primeiro em "
-              "*Needs action*."),
+              "*Needs Business Review*."),
 ])
 def test_the_refusal_is_said_in_the_persons_language(language, said):
     assert voice.questions_still_open(number=1, count=2, language=language) == said
@@ -410,7 +415,7 @@ def test_the_refusal_is_said_in_the_persons_language(language, said):
 
 def test_one_open_question_is_said_in_the_singular():
     assert voice.questions_still_open(number=1, count=1, language="en") == (
-        "REQ-0001 still has 1 open question; settle it in Needs action first.")
+        "REQ-0001 still has 1 open question; settle it in Needs Business Review first.")
 
 
 def test_accept_goes_through_once_the_questions_are_settled(docs_base):
@@ -499,7 +504,7 @@ async def test_product_requirement_says_why_the_accept_button_is_disabled(docs_b
     out = await actions.perform("product_requirement", by=_by(), project="books", number="1")
 
     assert out.ok and out.data["can_accept"] is False
-    assert out.data["why_not"] == "REQ-0001 still has 4 open questions; settle them in Needs action first."
+    assert out.data["why_not"] == "REQ-0001 still has 4 open questions; settle them in Needs Business Review first."
     assert out.data["gate_thread"] == key
 
     module.record_decision(1, decision="All of it.", actor=ADMIN, settles=QUESTIONS)
@@ -564,7 +569,7 @@ def test_the_chats_second_yes_on_a_requirement_with_open_questions_says_so_and_w
 
 # ── 8. a gate that cannot be advanced is said and does not undo the answer ────────────────────
 
-def test_a_registry_that_cannot_be_written_after_an_answer_is_logged_and_says_nothing_more(
+def test_a_registry_that_cannot_be_written_after_an_answer_is_logged_and_the_next_one_said(
         docs_base, monkeypatch, caplog):
     project = _project()
     module = _fresh(project, docs_base)
@@ -578,7 +583,8 @@ def test_a_registry_that_cannot_be_written_after_an_answer_is_logged_and_says_no
     with caplog.at_level("WARNING"):
         said = sessions.after_an_answer(project, module, 1, language="en")
 
-    assert said == ""
+    # the document says what is left, so the person is told (2026-12-13; it said nothing)
+    assert QUESTIONS[1] in said
     assert "BEEVERFORGE_GATE_NOT_ADVANCED" in caplog.text
 
 

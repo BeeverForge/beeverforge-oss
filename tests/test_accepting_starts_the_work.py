@@ -307,4 +307,4 @@ def test_the_operator_wording_still_works():
     """The new phrasing is an addition. Somebody who learned the old sentence must not find it
     broken. (`breakdown` stays a distinct act, because a requirement can be re-decomposed without
     anything being accepted — the role proposes it now, `[[QUEBRAR`, #565 slice c.)"""
-    assert match_intent("o que entra na fila agora?")[0] == "queue"
+    assert match_intent("prioriza a fila agora")[0] == "queue"

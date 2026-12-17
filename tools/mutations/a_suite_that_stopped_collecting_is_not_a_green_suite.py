@@ -131,8 +131,9 @@ MUTATIONS = [
     ("the CI-repair disarm branch stops reading the census, so the measurement is taken, paid for, "
      "and thrown away at the one gate on that path",
      "beeverforge/orchestrator/machine.py",
-     "            if supp or hits or unread or unreadable or lost_tests:",
-     "            if supp or hits or unread or unreadable:"),
+     # re-pinned 2026-12-15: the disarm reads a loosening of the checks too
+     "            if supp or loose or hits or unread or unreadable or lost_tests:",
+     "            if supp or loose or hits or unread or unreadable:"),
 
     ("the gate holds the merge and the pull request says nothing about it, so the person deciding "
      "cannot see WHICH tests stopped being collected — the signal that survives a count the noise "

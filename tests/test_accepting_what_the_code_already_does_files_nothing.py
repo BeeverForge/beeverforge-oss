@@ -58,9 +58,11 @@ AUTHORED, OBSERVED_N = 7, 12
 _OBSERVED_FILE = "0012-exports-the-ledger-as-csv.md"
 _AUTHORED_FILE = "0007-pacote-de-fecho.md"
 
-#: what the harness answers when it IS asked to break something down
+#: what the harness answers when it IS asked to break something down — a front as the Tech Lead
+#: writes it, its criterion naming its proof (proof at the source): one the floor refuses would be
+#: redrafted, and the count of model calls these tests read would be the redraft's, not the yes's
 _ONE_ISSUE = ('{"issues": [{"title": "Gerar o pacote de fecho", "objective": "o", '
-              '"acceptance_criteria": ["c"]}]}')
+              '"acceptance_criteria": ["c"], "proves_with": ["test"]}]}')
 
 
 @pytest.fixture(autouse=True)

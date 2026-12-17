@@ -118,6 +118,7 @@ def test_what_changes_between_turns_is_all_below_the_conversation(tmp_path):
     prefix = prompt[:prompt.index(CONVERSATION)]
 
     for volatile in ("# What THIS reply can and cannot do", "# The situation now",
+                     "# What is holding work now",
                      "# Requirements index", "## Question", "# What we have been told"):
         assert volatile not in prefix, volatile
 
@@ -130,7 +131,13 @@ def test_the_fixed_answer_prompt_is_about_ten_kilobytes():
     fixed = (AS_RECORDED / "prompts" / "answer.txt").read_text(encoding="utf-8")
     question = fixed.index("## Question")
 
-    assert question < 14_000, f"the fixed answer prompt is {question} characters (was 36,395)"
+    # 14,100: the record of every card (`record.md`) and the refused act (`acts/refused.md`) are
+    # one pointer each — what they say is in their files, which the role opens when it needs them.
+    # THE BOUND WAS FULL BEFORE THEM, AND IT DOES NOT GROW EACH TIME AN ITEM LANDS: the next
+    # addition takes its room from an act file (`acts.py::_FILES`), as these two did
+    # 14,200 since 2026-12-13, for two lines a person's conversation showed missing: the act that
+    # queues a NAMED card, and that a bare yes answers what was asked LAST
+    assert question < 14_200, f"the fixed answer prompt is {question} characters (was 36,395)"
 
 
 def test_a_tar_sized_turn_is_under_forty_kilobytes(tmp_path, capsys):
@@ -239,7 +246,7 @@ def test_the_prompt_tells_the_role_to_open_the_act_before_it_writes_the_marker(t
     prompt = _prompt(tmp_path)
 
     assert ".beeverforge-facts-product/acts/<act>.md" in prompt
-    assert "ONE ACT PER REPLY" in prompt
+    assert "EVERY ACT THEY ASKED FOR" in prompt
     assert "[[ACORDO: REQ-NNNN]]" in prompt
 
 

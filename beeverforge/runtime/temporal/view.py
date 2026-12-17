@@ -30,6 +30,7 @@ import copy
 import functools
 import logging
 import os
+import re
 import time
 from dataclasses import dataclass
 
@@ -428,6 +429,38 @@ def parse_job_id(wf_id: str, *, known_projects: list[str] | None = None
     return (project or None), (issue or None)
 
 
+#: The id a card's deploy watch runs under (`workflow._spawn_deploy_watch`): `deploy-` after the
+#: job's own prefix, then the project and the card, and `-<n>` for a later change of the card.
+_WATCH_ID = "deploy-"
+#: A later change's watch: a card that ends in a digit, then `-<n>`. A Jira key (`CONT-412`) does
+#: not match on its own hyphen: what stands before it does not end in a digit.
+_A_LATER_CHANGE = re.compile(r"(?P<card>.*\d)-(?P<change>\d+)")
+
+
+def parse_watch_id(wf_id: str, *, known_projects: list[str] | None = None
+                   ) -> tuple[str | None, str | None, int]:
+    """`beeverforge-deploy-acme-189` → `('acme', '189', 1)`, a later change's watch
+    `beeverforge-deploy-acme-189-2` → `('acme', '189', 2)`, and 0.7's `openfactory-deploy-…` the
+    same until 1.0. `(None, None, 0)` for an id of another shape.
+
+    THE PROJECT IS SPLIT OFF AS A JOB'S IS (`parse_job_id`, by the registered names, longest
+    first), and what is left is the card, with the change after it."""
+    from beeverforge.runtime.temporal import FORMER_WORKFLOW_ID_PREFIX
+
+    prefix = next((p + _WATCH_ID for p in (_WF_ID_PREFIX, FORMER_WORKFLOW_ID_PREFIX)
+                   if wf_id.startswith(p + _WATCH_ID)), None)
+    if prefix is None:
+        return None, None, 0
+    project, card = parse_job_id(_WF_ID_PREFIX + wf_id[len(prefix):],
+                                 known_projects=known_projects)
+    if not project or not card:
+        return None, None, 0
+    later = _A_LATER_CHANGE.fullmatch(card)
+    if later:
+        return project, later["card"], int(later["change"])
+    return project, card, 1
+
+
 _STATUS = {
     WorkflowExecutionStatus.RUNNING: "running",
     WorkflowExecutionStatus.COMPLETED: "completed",
@@ -518,9 +551,13 @@ def is_wedged(row: dict, *, live: bool) -> bool:
     THREE CONDITIONS, ALL LOAD-BEARING. `live` keeps a closed workflow from being offered a
     terminate. `action is None` is what separates wedged from WAITING: a job at a gate or in a
     park is the platform working, and it has its own verbs. The hours are the tech-lead's own
-    constant, so the alarm and the button cannot disagree about what stuck means."""
+    constant, so the alarm and the button cannot disagree about what stuck means.
+
+    NOR IS A MERGED ONE (`_once_merged`): its hours were spent waiting for a person, its change is
+    on the base, and a Stop offered over its last steps would end what delivers it."""
     return (bool(live)
             and (row.get("action") or None) is None
+            and row.get("state") != "merged"
             and _hours_since(row.get("start_time")) > _WEDGED)
 
 
@@ -655,6 +692,19 @@ async def _gate_refusal(client: Client, wf_id: str, run_id: str | None = None) -
         return ""
 
 
+async def _once_merged(project, issue, state: str, action: dict | None) -> tuple:
+    """`(state, action)`, read as `merged` when the card's record says the pull request this job
+    waits on has merged (`card_state.merged_by_its_record`): a job answers "awaiting the merge"
+    through its last steps, ten minutes after a person merged it, and every surface said the card
+    held the lane waiting for them. Asked only of a job at its merge."""
+    from beeverforge.runtime import card_state
+
+    if state in card_state.AT_ITS_MERGE and project and issue and await asyncio.to_thread(
+            card_state.merged_by_its_record, str(project), str(issue)):
+        return "merged", None
+    return state, action
+
+
 async def _domain_state(client: Client, wf) -> tuple[str, dict | None, bool]:
     """The job's domain state, any operator ACTION it's parked on, and whether the workflow is
     genuinely LIVE. Running: a single-line park (impediment/rate-limit) surfaces its real state
@@ -768,6 +818,10 @@ def _why(state: str, result: dict) -> str:
     supp = result.get("added_suppressions") or []
     review = result.get("review") or {}
     note = result.get("note")
+    if state == "merged" and result.get("merged_by_hand"):
+        who = result.get("merged_by") or "somebody the forge did not name"
+        return (f"Merged by {who} on the forge, outside this job — the merge policy held it for "
+                f"a person, and nothing here merged it.")
     if state == "merged":
         return ("Merged — every gate passed, the review didn't reject it, and the merge "
                 "policy allowed it.")
@@ -829,6 +883,7 @@ async def job_detail(client: Client, project: str, issue: str, namespace: str) -
         # look like an approved one). This is the same one-question-two-answers class as the floor
         # and the inbox (#164), and the poorer answer was on the deciding surface.
         state, action, _live = await _domain_state(client, desc)
+        state, action = await _once_merged(project, issue, state, action)
         out["state"] = state
         out["action"] = action
         out["refused"] = (await _gate_refusal(client, wf_id)
@@ -1290,14 +1345,15 @@ def _cadence(info, spec, unread: dict) -> dict:
 
 
 def _watcher_schedule_ids() -> list[str]:
-    """The per-project standing loops this deployment SHOULD have running."""
+    """The per-project standing loops this deployment SHOULD have running: a project's rounds follow
+    `rounds`, never its pickup (2026-12-13), so this reads what `schedule_project_rounds` reads."""
     from beeverforge.registry import ProjectRegistry
     from beeverforge.runtime.temporal.schedule import PRODUCT_SCHEDULE_PREFIX, WATCH_SCHEDULE_PREFIX
 
     ids: list[str] = []
     try:
         for p in ProjectRegistry().list():
-            if not p.enabled:
+            if getattr(p, "rounds", "on") == "off":
                 continue
             ids.append(f"{WATCH_SCHEDULE_PREFIX}-{p.name}")
             if getattr(p, "product", None) is not None:
@@ -1305,6 +1361,42 @@ def _watcher_schedule_ids() -> list[str]:
     except Exception as exc:  # noqa: BLE001 — an unreadable registry must not take the panel down
         log.warning("could not list the projects for the watcher check (%s)", exc)
     return ids
+
+
+#: THE DEPLOY WATCHES RUNNING NOW (ADR-0005): every card between its merge and its delivery whose
+#: deploy is watched. The job ends at the merge and abandons its watch, so the job list
+#: (`JobWorkflow`) never counts one; the watch's own workflow is what runs until it settles the
+#: card (`DeployWatchWorkflow._the_last_stage`), and what the panel reads for a merged job
+#: (`_deploy_state`).
+_WATCHING = 'WorkflowType = "DeployWatchWorkflow" AND ExecutionStatus = "Running"'
+
+
+async def list_watches(client: Client) -> list[dict]:
+    """Every deploy watch running now, the longest-watched first: one row per card between its
+    merge and its delivery — `project`, `issue`, `change` (1 for the card's first), `since` (ISO,
+    when the watch started: the merge) and `workflow_id`.
+
+    LISTED, NOT READ OFF THE JOB LIST: a job's row carries its watch's state only for the first
+    change (`_deploy_state` asks the first change's id) and only among the newest jobs the list
+    keeps, so a later change's watch and an older card's were in flight and unseen. A watch whose
+    id names no card is listed all the same, `project` and `issue` None: it is in flight whatever
+    it is called.
+
+    RAISES when the engine cannot be asked, bounded like every read here (`_within`): a caller says
+    "unread", never "none"."""
+    if left := unreachable_for():
+        raise _still_silent("the deploy watches", left)
+    return await _within("the deploy watches", _watching(client))
+
+
+async def _watching(client: Client) -> list[dict]:
+    known = _the_names_a_scan_files_its_rows_by()
+    rows: list[dict] = []
+    async for wf in client.list_workflows(_WATCHING):
+        project, issue, change = parse_watch_id(wf.id, known_projects=known)
+        rows.append({"workflow_id": wf.id, "project": project, "issue": issue, "change": change,
+                     "since": wf.start_time.isoformat() if wf.start_time else None})
+    return sorted(rows, key=lambda r: r["since"] or "")
 
 
 async def _enriched(client: Client, wf, namespace: str,
@@ -1315,6 +1407,8 @@ async def _enriched(client: Client, wf, namespace: str,
     row["state"], row["action"], live = await _domain_state(client, wf)
     if row["state"] == "gone":
         return None  # visibility still lists it but the workflow aged out — not a real card
+    row["state"], row["action"] = await _once_merged(row["project"], row["issue"], row["state"],
+                                                     row["action"])
     # The merge gate carries its refusal in `action`; the approval gate has no action, so
     # its refusal travels on the row.
     row["refused"] = (await _gate_refusal(client, wf.id, wf.run_id)

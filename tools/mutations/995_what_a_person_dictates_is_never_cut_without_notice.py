@@ -38,10 +38,11 @@ MUTATIONS = [
      '        reason = (captures.get("reason") or "").strip()[:300]\n'
      '        if len(reason) > DICTATED_LIMIT:'),
 
+    # RE-PINNED 2026-12-12: a close's entry is read in `engine._close_entry`
     ("a close's reason is cut at 300 before it is shown", ENGINE,
-     '        reason = (captures.get("reason") or "").strip()\n        if not number:',
-     '        reason = (captures.get("reason") or "").strip()[:300]\n'
-     '        if not number:', OTHER),
+     '    reason = (captures.get("reason") or "").strip()\n    if not number:',
+     '    reason = (captures.get("reason") or "").strip()[:300]\n'
+     '    if not number:', OTHER),
 
     ("a correction's text is cut at 2000 before it is shown", ENGINE,
      '        text = (captures.get("text") or "").strip()\n        new_title',
@@ -56,8 +57,8 @@ MUTATIONS = [
      '        reason = (captures.get("reason") or "").strip()\n        if False:'),
 
     ("a close's reason over the bound is asked about", ENGINE,
-     "            return None\n        if len(reason) > DICTATED_LIMIT:",
-     "            return None\n        if False:", OTHER),
+     '    if not number:\n        return None, ""\n    if len(reason) > DICTATED_LIMIT:',
+     '    if not number:\n        return None, ""\n    if False:', OTHER),
 
     ("a correction's text over the bound is asked about", ENGINE,
      "        if len(text) > DICTATED_LIMIT:", "        if False:", OTHER),

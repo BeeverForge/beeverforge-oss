@@ -180,7 +180,7 @@ def test_the_excerpt_and_the_checks_are_bounded_and_the_rest_counted():
     shown = [line for line in note.splitlines() if line.startswith("Failing check:")]
     assert len(shown) == ci_park.MOST_CHECKS
     assert "6 more failing check(s)" in note, note
-    assert len(note.splitlines()) <= 1 + ci_park.MOST_CHECKS * (1 + ci_park.EXCERPT_LINES) + 2
+    assert len(note.splitlines()) <= 1 + ci_park.MOST_CHECKS * (1 + ci_park.ERROR_LINES) + 2
     assert all(len(line) <= 400 for line in note.splitlines())
     assert "https://x/8" not in note and "check-3" in note, "the left-out ones are named, not linked"
     assert "check-8" not in note, "and only a few of them are named"
@@ -197,8 +197,8 @@ def test_a_decision_recorded_with_whole_logs_still_writes_a_bounded_note():
     old = CiDecision(verdict="failure", action="repair", checks=["c"],
                      failing=[_red("c", noisy, "https://x/c")])
     note = ci_park.note(2, old)
-    assert len(note.splitlines()) <= 1 + (1 + ci_park.EXCERPT_LINES)
-    assert note.count("##[error]boom") <= ci_park.EXCERPT_LINES
+    assert len(note.splitlines()) <= 1 + (1 + ci_park.ERROR_LINES)
+    assert note.count("##[error]boom") <= ci_park.ERROR_LINES
 
 
 def test_a_check_with_no_log_says_so_instead_of_inventing_one():

@@ -112,3 +112,21 @@ pilot starts showing honest numbers: 11 of the "delivered" cards were not produc
   board, all of it comes back. The default protects; the discipline is not automatic.
 - **Eleven endpoints stay live** until the cleanup goes through the product process. Declared
   deliberately: a shortcut here would repeat the very mistake this ADR corrects.
+
+## Amended (2026-12-12): what a role meets that only the operators can fix is told to them by the role
+
+The factory's own trouble reaches the factory, never the client — the rule behind the factory's
+board (`factory_board`, `ops/impediment.py`) — held for what a capability check can name, and not
+for what a role recognises in a conversation. Told of a platform defect, the product owner said to
+a business person that "someone who handles the factory's tooling needs to hear about it from you";
+the day before, in another project, "you'll need to find whoever has write access". Both roles now
+have an act for it (`[[AVISO_OPERADORES: …]]`, `ops/notice.py`), read leniently — what was seen is
+all it needs, over two lines or with a `;` of its own (`role.taken_notices`): the notice — what the role saw, the
+card or the conversation, the person's words, credentials scrubbed — goes at once, with no yes, to
+the `BEEVERFORGE_OPERATOR_NOTICE` log line, to the project's messages as an open question (the
+panel's inbox), to the project's channel when it is not the panel, and onto the card through its
+door when there is one; the same defect once a day, at most 20 a day per project. The person reads
+one line that it was reported, and an operator's answer in the inbox is told in the conversation it
+came from. Not the factory board: its impediments are a closed set of causes deduplicated by title,
+and a role's notice is free text. The prompts never send a person to the operators, and a guard
+holds every catalogued sentence to it.

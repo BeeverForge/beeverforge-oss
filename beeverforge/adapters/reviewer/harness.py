@@ -33,6 +33,8 @@ from beeverforge.adapters.reviewer.base import (
     ReviewInput,
     card_sections,
     constraint_sections,
+    criteria_for_the_reviewer,
+    document_sections,
     guideline_sections,
 )
 from beeverforge.adapters.sandbox.base import SandboxAdapter, Workspace
@@ -64,7 +66,7 @@ def build_review_prompt(ri: ReviewInput) -> str:
     no vendor). Shared by every reviewer implementation so a verdict means the same thing
     whichever harness produced it."""
     t = ri.ticket
-    crits = "\n".join(c.bullet() for c in t.acceptance_criteria) or "(none stated)"
+    crits = criteria_for_the_reviewer(t, ri.kinds)
     # A GATE THAT COULD NOT RUN IS NOT A GATE THE CODE FAILED, and this line is where the
     # difference reaches an INDEPENDENT reviewer — which is the one reader that must not be told
     # the diff broke something when nothing was checked. It is `_prompt` in `claude_code.py` too;
@@ -90,6 +92,7 @@ def build_review_prompt(ri: ReviewInput) -> str:
         parts.append(f"\n## From the parent card\n{t.from_parent}")
     parts.append(f"\n## Platform validation results\n{vals}")
     parts.extend(constraint_sections(ri.constraints))
+    parts.extend(document_sections(ri.documents, ri.documents_at))
     parts.extend(guideline_sections(ri.guidelines))
     parts.append("\n## Diff\n```diff\n" + ri.diff + "\n```")
     parts.append("\n" + _SCHEMA)

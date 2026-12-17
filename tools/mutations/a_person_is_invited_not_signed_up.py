@@ -130,6 +130,6 @@ MUTATIONS = [
 
     # RE-PINNED (#741): the row names `revoke` between the two.
     ("the shell reference forgets the command", CLI_DOC,
-     "| `beeverforge people invite \\| revoke \\| list` |",
+     "| `beeverforge people invite \\| revoke \\| name \\| list` |",
      "| `beeverforge approver-people` |"),
 ]

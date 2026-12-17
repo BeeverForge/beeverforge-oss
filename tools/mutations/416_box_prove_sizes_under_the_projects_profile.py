@@ -19,8 +19,8 @@ MUTATIONS = [
     ("box prove sizes the corpus with NO profile — the cut #370's re-review measured green: a "
      "`prototype` project is reported with `tdd.md`'s bytes it will never inline",
      BOX_PROVE,
-     "            per_role = inlined_document_bytes(manifest, repo, profile=profile)",
-     "            per_role = inlined_document_bytes(manifest, repo)"),
+     "            per_role = inlined_document_bytes(manifest, repo, profile=profile, records=records)",
+     "            per_role = inlined_document_bytes(manifest, repo, records=records)"),
 
     ("box prove resolves no profile at all, so the sizer is handed None for a project that "
      "declares one — the same wrong number reached one line earlier",

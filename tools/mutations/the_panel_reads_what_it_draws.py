@@ -31,9 +31,9 @@ MUTATIONS = [
      "                    \"proposal\": proposal_frame(reply.get(\"proposal\")),\n",
      ""),
 
+    # RE-PINNED 2026-12-12: what waits carries a batch beside the proposal (`_what_waits`)
     ("what waits does not carry its proposal", CHAT,
-     "    return {**waiting, \"proposal\": _proposal_waiting(project, conversation, person,\n"
-     "                                                      waiting[\"token\"])}\n",
+     "    return {**waiting, \"proposal\": proposal, **({\"batch\": batch} if batch else {})}\n",
      "    return waiting\n"),
 
     ("a proposal that cannot be read takes the buttons with it", CHAT,

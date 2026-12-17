@@ -549,7 +549,8 @@ def test_there_is_one_inverse_of_stage_key():
     assert inverses == ["stage_column"], inverses
     assert not hasattr(base, "column_for")
 
-    app = parsed(ROOT / "beeverforge" / "api" / "app.py")
+    # THE PANEL'S DONE IS ONE READ FOR BOTH BOARDS NOW (T5, `floor/delivered.py`)
+    app = parsed(ROOT / "beeverforge" / "floor" / "delivered.py")
     asked = [c for c in ast.walk(app) if isinstance(c, ast.Call) and isinstance(c.func, ast.Name)
              and c.func.id in ("stage_column", "column_for")]
     assert asked, "the panel's Done no longer asks the board what it calls the stage"
@@ -681,8 +682,9 @@ def test_the_product_role_names_a_column_only_through_its_two_keys():
         one: `column_name` from a gate, and that gate is the key the table places the event in
         (the filing's own `column` fact, `self.FILING_KEY`, or `_PLACED_BY`);
       · `stage_column` is asked for a gate and nothing else;
-      · the queue is named in `promote` alone; the backlog in `_filed_through_the_door` and
-        `reorder`, and the three filing writers file through `_filed_through_the_door` only.
+      · the queue is named in `promote` alone, and in `reorder` for the rank of cards already in
+        it; the backlog in `_filed_through_the_door` and `reorder`, and the three filing writers
+        file through `_filed_through_the_door` only.
 
     And the door's two hops after it, so the name the role asked for is the name the board gets:
     the executor hands a `Place` the `column_name` fact as the port's `name`, and the port's one
@@ -736,7 +738,9 @@ def test_the_product_role_names_a_column_only_through_its_two_keys():
                 f"board's answer for the key it places the card in ({placed_in or 'none'})")
             named.setdefault(gate, set()).add(fn.name)
 
-    assert named["QUEUE_KEY"] == {"promote"}, named
+    # `reorder` NAMES THE QUEUE TO RANK THE CARDS ALREADY IN IT (2026-12-13): `place_after` writes a
+    # place and moves no card, and what it ranks there is what the board's own read says is there
+    assert named["QUEUE_KEY"] == {"promote", "reorder"}, named
     assert named["FILING_KEY"] == {"_filed_through_the_door", "reorder"}, named
     assert filers == {"file_ticket", "file_defect", "_file_one"}, filers
 

@@ -355,11 +355,19 @@ post_merge_deploy:
 > `workflow_dispatch` e2e workflow in the repo and dropping e2e from the required checks.
 
 > **Why these matter (ADR-0002 → superseded on sizing by ADR-0013).** Sizing now happens
-> BEFORE any Fargate: the worker's pre-flight gate (`preflight: {enabled, code_check}`)
-> judges the ticket text (INVEST) and the real blast radius over a cached checkout — an
-> oversized ticket is SPLIT autonomously into `Plan Na/Nb` children (Backlog + notify), an
-> unsizable one parks with questions. The in-run plan gate remains as a second net during
-> the transition. Effort is governed by the TICKET-wide `effort_budget_turns` (default
+> BEFORE THE CARD TAKES ITS LANE (ADR-0013 amended 2026-12-11): at every start door the
+> worker's pre-flight (`preflight: {enabled, code_check}`) checks the card's contract and, for a
+> card nobody wrote by contract, makes ONE read-only call that judges the ticket (INVEST), decides
+> what it waits for and plans every criterion — a plan the platform verifies against the trees
+> before the card may start. The door stands in SHADOW until the project's registry entry says
+> `door: gate` ([below](#whether-the-door-before-the-lane-may-hold-a-card-door)): it judges and
+> records, and holds nothing for what it finds. An oversized ticket is SPLIT autonomously into `Plan Na/Nb` children
+> (Backlog + notify); an unsizable one goes back to the backlog awaiting refinement with the
+> product owner. `enabled: false` admits cards without that call (recorded as not rehearsed);
+> `code_check: false` keeps the call from exploring the checkout, and the platform still verifies
+> every citation against it. A pre-flight that cannot run starts nothing where the door is a
+> `gate`, and starts the card unjudged where it stands in shadow (its default). The in-run plan gate
+> remains as a second net during the transition. Effort is governed by the TICKET-wide `effort_budget_turns` (default
 > **400**, cumulative across executor + repairs + recoveries + resumes); a stop mid-work
 > triggers the autonomous recovery ladder (`recovery_max_attempts`, default **2**:
 > continue-session, then a fresh recovery pass) and ANY stop preserves the partial work
@@ -437,6 +445,34 @@ docs:
 | **constraints** | inviolable rules | each record inlined up to 8,000 characters, the deployment's prompt budget (`BEEVERFORGE_PROMPT_BUDGET`, default 160,000 bytes) filled newest first; every record not inlined, or cut, is named by path in the prompt | "money is Decimal", "writes emit an event" |
 | **guidelines** | house rules, small | inlined in the prompt, and the first thing the budget keeps; one that does not fit is named by path | "reads go through the cache layer", "100% coverage" |
 | **architecture** | large design docs | an index; read in full on demand | "docs/architecture/realtime-events.md — the WS push topology" |
+
+**The `constraints` glob names files, read the same by every reader.** `docs/adr/**` — or the
+folder itself, `docs/adr` — names every file under `docs/adr/`, nested folders included;
+`docs/adr/*.md` names the folder's own `.md` files. The builder, the review, the Documents area,
+`beeverforge records move` and the conformance check all resolve it with one function, so a glob
+the builder reads records from is never "no records" in Documents. A glob that names no record is
+said: the conformance check warns that it matches no files, and Documents shows it as a gap
+("the manifest declares the design records at `…`, and no record was found there").
+
+**Design records are product documents** (T7). A project whose product names a context repository
+keeps its records there, in the folder the context repository's `.beeverforge/product.yaml`
+declares (`records_dir`, `design-records/` by default), ids and file names kept. Its manifest then
+says so instead of naming a glob — the card `beeverforge records move <project>` files writes it,
+with the rest of the change that takes the records out of the code repository, after an operator
+has read its dry run:
+
+```yaml
+docs:
+  records: context          # the records live in the product's context repository
+```
+
+Every pass is lent them with the product's material, read only: the records the card, its
+requirement or its documents cite are in the prompt **whole and first**, and every other one is
+**named by title and path**, where the builder opens it — none is left out of a pass unnamed. The
+review reads the same. A card that asks for a design record (or names one in that folder) is
+delivered **into the context repository**: the builder writes it in its workspace's outbox, the
+review reads it, and the factory files it — no pull request, no merge, no deploy. A project with
+no context repository keeps `constraints:` and today's behaviour exactly.
 
 #### A size rule is its own key, not a guideline
 
@@ -524,13 +560,37 @@ The board scan runs as a **Temporal Schedule**. Create / update it (idempotent):
 ```bash
 python -m beeverforge.runtime.temporal.schedule --every-minutes 3 --sandbox fargate
 ```
-The same command also creates or refreshes each enabled project's tech-lead watch, knowledge
-refresh and card-question sweep, and the product sweep of each project with the product module;
+The same command also creates or refreshes the tech-lead watch, knowledge refresh and card-question
+sweep of each project whose `rounds` are on, whether or not its pickup is on (`enabled`), and the
+product sweep of each of them with the product module;
 the worker reconciles all of these again at boot, along with the retention and the previews' reaper.
 Every tick scans each project's **TO-DO** column and starts a job per card. Overlap
 policy SKIP + a 2-min per-poll timeout, so a stuck poll never blocks the next. Pause it in
 the Temporal Cloud UI (Schedules → `beeverforge-poller`) to halt pickup without stopping in-flight
 jobs.
+
+### Whether the door before the lane may hold a card: `door`
+
+Every start door checks a card before any job of it exists ([operations](operations.md#ready-before-the-lane-no-card-takes-a-lane-before-it-is-verified)).
+Whether that check may HOLD a card is the project's, in the registry and never the manifest (the
+agent edits the manifest, and a change must not be able to open its own door):
+
+```yaml
+- name: acme
+  door: gate     # the door may hold a card; omitted, or `shadow`: it judges and records, holds nothing
+```
+
+- **Omitted is `shadow`**: the door judges every card at every start, records the verdict it
+  would have given and lets the card by; what then happens to the card is counted against that
+  verdict (`would_have_held`, `false_holds`, `caught`, `escaped` on `/api/metrics` and
+  `/api/floor`). A run in shadow is exactly the run it would have been: a plan the door verified
+  is recorded and compared with what the run changed (`plans_recorded`, `plans_compared`,
+  `plans_matched`), and handed to the builder only at `gate`. A new gate starts as a witness: say
+  `gate` when its numbers on your own cards say so.
+- **Any other word is refused** when the project loads, with the reason: a typing mistake becomes
+  neither a gate nobody asked for nor a shadow somebody believes is a gate.
+- **What stopped a start before this door existed stops it in both**: what a card declares
+  against the start check, a card too large or that cannot be sized, a decided wait.
 
 ### How many cards of a project run at once: `lane`
 
@@ -556,8 +616,12 @@ project's own, in the registry and never the manifest (the agent edits the manif
   may start it now with `force=yes`: the answer says it was forced and the log carries
   `BEEVERFORGE_LANE_FORCED`. The floor is not lifted by it.
 - **A parked job holds its place** in the lane until somebody answers it (ADR-0010).
-- **With a lane above 1, cards that depend on each other do not run together.** A card whose
-  `depends_on` card is open (waiting in the column, running or parked) is not started beside it.
+- **A pull request a person holds holds the lane too, and it is said.** When cards have waited
+  behind it for `BEEVERFORGE_LANE_HELD_TELL_AFTER_HOURS` (default 4, bounded 1 to 72), its
+  requester hears how many wait, the first three, and that they accept the change or say what to
+  change; the operators read it on the card. Again every 24 hours, at most 7 times per wait.
+- **With a lane above 1, cards that depend on each other do not run together.** A card is not
+  started while a card its `depends_on` names is not delivered.
 - **Where it is said:** the floor read (`/api/floor`, `per_project.<project>.lane`) carries the
   lane, how many run, the card each waiting card waits behind and the parked cards that hold the
   lane.
@@ -599,9 +663,10 @@ How the column is ordered:
   on it stays in the column with it, and the worker's log names both on a
   `BEEVERFORGE_PICKUP_WAITS` line. The parts of a split card keep their order, whatever their
   labels.
-- **A card waits for the cards it names to close, with or without this setting.** A card whose
-  `depends_on` names a card that is still open (waiting in the column, running or parked) is not
-  started, whatever the number of slots; see `depends_on` in the operations guide. What this
+- **A card waits for the cards its `depends_on` decides, with or without this setting.** A card
+  whose `depends_on` names a card that is not delivered is not started, whatever the number of
+  slots; a card its text merely mentions holds nothing (#1025);
+  see `depends_on` in the operations guide. What this
   setting adds is the order among the cards that can start. A project's lane
   (`lane: 1`, the default; [above](#how-many-cards-of-a-project-run-at-once-lane)) still
   picks up a project's next card only when its running job has ended, and keeps the card this
@@ -697,7 +762,8 @@ in **each** deployment's registry entry (`shared_board: true`; off by default):
 
 **What is not claimed: the rounds.** The tech-lead's watch, the knowledge refresh, the card-question
 sweep and the product sweep are not cards; run them from one deployment by turning `rounds` off on
-the others (`project_set_rounds`, [the front-end API](reference/the-front-end-api.md)).
+the others (`project_set_rounds`, [the front-end API](reference/the-front-end-api.md)). The same
+switch decides who answers what people write on the cards: the deployment whose `rounds` are on.
 
 **A claim never outlives its job.** No clock decides who holds a card; the claim is released:
 
@@ -1058,9 +1124,11 @@ core hands it back and never reads it as which channel this is. The old keys —
 warning, until 0.5.0; where the new spelling is also present the old one is ignored, never merged.
 
 **In a room, the role answers what is addressed to it** (ADR-0051 D14): a mention, a reply
-inside a conversation it takes part in, or a direct conversation. What the people there say to
-each other is kept in the product's memory and found by `product_recall`, and it never starts a
-turn or reaches a prompt. On the panel's room the mention is `@po`, `@product` or the
+inside a conversation it takes part in, or a direct conversation — and every message in a
+conversation the platform opened to ask somebody something (a needs-action conversation), from the
+person asked or a product admin, whatever it mentions. What the people there say to each other is
+kept in the product's memory and found by `product_recall`, and it never starts a turn or reaches a
+prompt; its sender is acknowledged with `state: overheard` and how to ask the role (on the panel; a chat add-on posts nothing back). On the panel's room the mention is `@po`, `@product` or the
 `agent_name`; a message sent from the room's composer has `@po` written in for you; in your own
 conversations everything is for the role. The page lists them beside the room — each person has
 as many as they open (#335), and nobody else's is ever listed or readable.
@@ -1081,6 +1149,7 @@ product: myapp
 sources:
   - yourorg/myapp
 requirements_dir: requirements
+records_dir: design-records   # the product's design records (T7) — the default, once there
 ```
 
 **All three declarations have to agree.** The registry authorises; the source repo's only confirms
@@ -1394,6 +1463,12 @@ to match. Confirm?"* The yes corrects the card first, then sends one more pass o
   job keeps the budget it started with. Past it, nothing is refused bare: the requester is told a
   person decides now — the change goes in as it is, or is discarded and the card waits to be
   started again — and the floor's gate says the same and stops offering **Adjust**.
+- **The first pass may be the Tech Lead's.** When the review finds a criterion not met and says one
+  more pass can settle it (a missing test, a missing row, a statement the change does not meet), the
+  Tech Lead sends that pass itself, once, before the merge is put to a person, and the card says so.
+  It counts against the same `adjust_passes`; `0` turns it off. It sends none when a criterion needs
+  a person's decision, when the review did not say, or when the change touched a protected path.
+  Who merges does not change.
 - The draft is metered as `product_adjust_draft`, and every draft logs `BEEVERFORGE_ADJUST_DRAFTED`.
 - **A pull request that went to people, held on a question (#746).** When a check only a person
   settles (a required review, for example) holds a pull request that went to people, the job asks

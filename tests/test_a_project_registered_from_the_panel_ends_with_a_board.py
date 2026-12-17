@@ -236,17 +236,35 @@ def test_a_step_left_to_the_person_is_named_in_left(panel, tmp_path):
     assert answer["ok"] is True, "a skipped step is not a failure"
 
 
-def test_a_disabled_projects_rounds_are_said_and_not_left(panel, tmp_path, scheduled):
-    """A disabled project's rounds wait for its enable, by design: said, and never reported as
-    work `project init` would complete."""
+def test_a_disabled_projects_rounds_are_scheduled_all_the_same(panel, tmp_path, scheduled):
+    """A disabled project's rounds follow `rounds`, not its pickup (2026-12-13): they were skipped
+    until its enable, and a held card of a project whose pickup is off was never answered."""
     repo = om.a_repository(tmp_path)
     _register(panel, repo)
     assert panel.post("/api/projects/myapp/enabled", json={"enabled": False}).status_code == 200
+    scheduled.clear()
 
     answer = _register(panel, repo)
 
     schedules = _steps(answer)["schedules"]
-    assert schedules["state"] == "skipped" and "disabled" in schedules["said"], schedules
+    assert schedules["state"] == "done", schedules
+    assert scheduled == ["myapp"]
+    assert "schedules" not in answer["left"], answer
+
+
+def test_a_projects_rounds_that_are_off_are_said_and_not_left(panel, tmp_path, scheduled):
+    """A project whose rounds are off on this deployment gets none, said as skipped and never
+    reported as work `project init` would complete."""
+    repo = om.a_repository(tmp_path)
+    _register(panel, repo)
+    ProjectRegistry().set_rounds("myapp", "off")
+    scheduled.clear()
+
+    answer = _register(panel, repo)
+
+    schedules = _steps(answer)["schedules"]
+    assert schedules["state"] == "skipped" and "rounds are off" in schedules["said"], schedules
+    assert scheduled == []
     assert "schedules" not in answer["left"], answer
     assert "completes what is left" not in answer["message"], answer["message"]
 

@@ -36,15 +36,14 @@ MUTATIONS = [
     # ── 1. one event, to the room ──────────────────────────────────────────────────────────────
     ("one import is told again on every telling, so the room hears the same arrival twice",
      EVENTS,
-     "    return _once(project, _event_id(IMPORTED, project, ident), lambda: (",
-     "    return _once(project, _event_id(IMPORTED, project, ident, str(time.time())), lambda: ("),
+     "    return _once(project, _event_id(IMPORTED, project, ident), lambda: _in(\n",
+     "    return _once(project, _event_id(IMPORTED, project, ident"
+     ", str(time.time())), lambda: _in(\n"),
 
     ("the arrival is said in the conversation of whoever imported it, not to the product's room",
      EVENTS,
-     "    return _once(project, _event_id(IMPORTED, project, ident), lambda: (\n"
-     "        room_of(project),",
-     "    return _once(project, _event_id(IMPORTED, project, ident), lambda: (\n"
-     "        \"person:somebody\","),
+     "        project, room_of(project), lambda language: voice.imported(\n",
+     "        project, \"person:somebody\", lambda language: voice.imported(\n"),
 
     # ── 2. the briefing ────────────────────────────────────────────────────────────────────────
     ("the briefing forgets the import a week after it landed, while it is still a review to hold",

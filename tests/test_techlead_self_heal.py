@@ -32,7 +32,7 @@ def test_the_failure_is_classified_BEFORE_anybody_is_troubled():
     Measured inside the PARK PATH, not the whole file: the same activity names appear in the import
     block at the top, and comparing against those would pass no matter where the calls actually
     sit."""
-    park = WORKFLOW[WORKFLOW.index("if result.state in (JobState.NEEDS_REFINEMENT"):]
+    park = WORKFLOW[WORKFLOW.index("if result.state in _A_PARK and result.state != JobState.PAUSED"):]
     classified_at = park.index("verdict = classify(")
     for later in ('workflow.patched("park-marks-needs-action")',
                   'workflow.patched("park-techlead-diagnosis")',

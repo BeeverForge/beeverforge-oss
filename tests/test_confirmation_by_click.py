@@ -414,7 +414,9 @@ def test_every_staging_site_offers_the_buttons(site):
 
     src = Path("beeverforge/product/engine.py").read_text()
     where = src.index(site)
-    window = src[where:where + 1400]
+    # 2,600 since 2026-12-13: a card the person named and the proposal left out is said between
+    # the queue's proposal and its buttons
+    window = src[where:where + 2600]
     # `offer` is the engine's one helper for a staged proposal's options (it was
     # `offer_with_buttons` while the conversation posted them itself)
     assert re.search(r"\boffer\(", window), f"{site} never offers an interactive confirm"

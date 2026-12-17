@@ -45,14 +45,15 @@ MUTATIONS = [
 
     # ── the gate ──
     ("the click's line is recorded with no id", CONFIRM,
-     "                                    channel=where, message_id=said_id) or \"\"\n",
-     "                                    channel=where) or \"\"\n"),
+     "                                    actor=user, channel=where, message_id=said_id) or \"\"\n",
+     "                                    actor=user, channel=where) or \"\"\n"),
 
     # RE-PINNED 2026-10-04 (#457): the record now carries a `kind` too — the crash fallback is
     # recorded as the platform's own voice, the answer as an answer
     ("the click's answer is recorded as the reply to nothing", CONFIRM,
-     "                              channel=where, in_reply_to=said_id, kind=kind, received=arrived)\n",
-     "                              channel=where, kind=kind, received=arrived)\n"),
+     # re-pinned 2026-12-11: the record carries what the yes filed (K3)
+     "                              channel=where, in_reply_to=said_id, kind=kind, received=arrived,\n",
+     "                              channel=where, kind=kind, received=arrived,\n"),
 
     ("the page's id is ignored and a fresh one minted, so the page cannot find its answer",
      CONFIRM,
@@ -91,8 +92,8 @@ MUTATIONS = [
      "                          kind=ANNOUNCEMENT)\n"),
 
     ("the history hands the page no ids", CHAT,
-     '             "text": t.text, "ts": t.ts, "id": t.id, "in_reply_to": t.in_reply_to,\n',
-     '             "text": t.text, "ts": t.ts, "id": "", "in_reply_to": "",\n'),
+     '             "id": t.id, "in_reply_to": t.in_reply_to,\n',
+     '             "id": "", "in_reply_to": "",\n'),
 
     ("the echo is keyed by the words again, so an answer that only says the same thing is dropped",
      CHAT,

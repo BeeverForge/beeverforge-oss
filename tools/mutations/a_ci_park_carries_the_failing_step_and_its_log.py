@@ -63,8 +63,7 @@ MUTATIONS = [
      "    if False:\n"),
 
     ("the excerpt has no line bound", PARK,
-     "    shown = errors[:EXCERPT_LINES]\n",
-     "    shown = errors\n"),
+     "most_lines=ERROR_LINES, most_chars=1800,", "most_lines=10**6, most_chars=10**9,"),
 
     ("the failing step is read from the first line of the log, not from the error's", PARK,
      "    at = next((i for i, line in enumerate(lines) if ERROR_TOKEN in line), None)\n",
@@ -170,8 +169,8 @@ MUTATIONS = [
      BOUND_TEST),
 
     ("the history keeps the whole log of every failing check in `evidence`", ACTIVITIES,
-     "        made = for_the_history(decide(read_checks(forge, inp.pr_url)))\n",
-     "        made = decide(read_checks(forge, inp.pr_url))\n", BOUND_TEST),
+     "        made = _without_credentials_in(for_the_history(decide(read_checks(forge, inp.pr_url))))\n",
+     "        made = _without_credentials_in(decide(read_checks(forge, inp.pr_url)))\n", BOUND_TEST),
 
     ("the history's decision keeps what the table put in `evidence`", CHECKS,
      "    if not decision.evidence:\n        return decision\n    kept =",

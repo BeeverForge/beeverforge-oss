@@ -22,6 +22,7 @@ money. The proposal is the argument; a person's yes is the decision (ADR-0019 §
 
 from __future__ import annotations
 
+import logging
 import re
 
 from pydantic import BaseModel, Field, field_validator
@@ -29,11 +30,18 @@ from pydantic import BaseModel, Field, field_validator
 from beeverforge.contracts.refs import canonical_ref
 from beeverforge.product.triage import Ticket, has_criteria, stage_of
 
+log = logging.getLogger("beeverforge.product.queue")
+
 
 class Readiness(BaseModel):
     """The board's arithmetic: what is queued, what could be, and what is in the way."""
 
     in_progress: int = 0
+    #: WHICH cards are queued — never in what order they start (T6). The board read lists the
+    #: most recently updated card first, and that listing was read as the queue's order: the board
+    #: numbered a confirmed queue upside down and an ask to reorder judged and wrote by it. Sorted
+    #: by ref so no reader can mistake it for an order; the order cards start in is the pickup's
+    #: own, read once by `techlead/sight.py::queue` (`pickup_order.start_order`).
     todo: list[str] = Field(default_factory=list)
     #: backlog tickets that state something testable — the ones worth proposing
     ready: list[str] = Field(default_factory=list)
@@ -109,6 +117,9 @@ def readiness(tickets: list[Ticket], *, todo_key: str = "todo",
                 out.ready.append(t.number)
             else:
                 out.needs_refinement.append(t.number)
+    from beeverforge.contracts.refs import ref_sort_key
+
+    out.todo = sorted(out.todo, key=ref_sort_key)
     return _waiting_apart(out, tickets)
 
 
@@ -123,6 +134,16 @@ def _waiting_apart(out: Readiness, tickets: list[Ticket]) -> Readiness:
     out.waiting = [n for n in out.ready if n in held]
     out.ready = [n for n in out.ready if n not in held]
     return out
+
+
+#: HOW MANY CARDS ONE PROPOSAL HOLDS — what one yes of any act on several cards holds
+#: (`role.BATCH_LIMIT`). It was five, over a backlog of 175, and the sixth ready card was said to
+#: be past a limit of the recommendation all day; the ones past this are counted and asked for.
+PROPOSED_AT_ONCE = 20
+#: How many candidates the model reads whole; the ones after them it reads by title, so each can be
+#: proposed. Past `NAMED_CANDIDATES` a prompt only says how many more there are.
+READ_WHOLE = 40
+NAMED_CANDIDATES = 500
 
 
 class Proposed(BaseModel):
@@ -163,6 +184,11 @@ class QueueProposal(BaseModel):
     #: the sentence naming the cards left out because each waits on a front not filed (#487) —
     #: set by `propose_queue`, never by the role
     left_waiting: str = ""
+    #: the cards the person named that still wait in the backlog and are not in `items` — said to
+    #: them, with how to put one in (`queueing.left_out_text`)
+    named_left_out: list[str] = Field(default_factory=list)
+    #: how many cards could have been proposed, `items` included — the total a person is told
+    candidates: int = 0
 
 
 def waiting(candidates: list[Ticket], tickets: list[Ticket]) -> dict[str, str]:
@@ -175,9 +201,40 @@ def waiting(candidates: list[Ticket], tickets: list[Ticket]) -> dict[str, str]:
     would queue a card on a foundation that is not there — the run #576 saw parked a move later."""
     from beeverforge.product.authoring import waiting_on_in
 
-    on_the_board = {" ".join((t.title or "").split()) for t in tickets}
-    marked = {t.number: waiting_on_in(t.body) for t in candidates}
-    return {n: title for n, title in marked.items() if title and title not in on_the_board}
+    # A TITLE IS COMPARED AS A PERSON READS IT — spacing and case are not what names a front — and
+    # a card with no title carries none, never the empty one every unmarked card would match
+    on_the_board = {_as_titled(t.title) for t in tickets if _as_titled(t.title)}
+    marked = {t.number: waiting_on_in(t.body) for t in candidates
+              if not _a_person_decided_its_waits(t)}
+    return {n: title for n, title in marked.items()
+            if title and _as_titled(title) not in on_the_board}
+
+
+def _as_titled(title: str | None) -> str:
+    return " ".join(str(title or "").split()).casefold()
+
+
+def _a_person_decided_its_waits(ticket: Ticket) -> bool:
+    """Whether a PERSON decided what `ticket` waits for — which overrules the breakdown's title
+    mark (the call of 2026-12-12).
+
+    WHAT A CARD WAITS FOR IS A DECISION WRITTEN ON THE CARD (#1025), and a person's is the last
+    word on it. The breakdown writes its mark (`## Waiting on “<title>”`, #487) beside its own
+    decision, the Tech Lead's or the product role's, so those two hold the card until the front is
+    filed, as before. A person who then decides — "#78 waits on #123", through the waits act — has
+    named the card the front is: #78 was still left out of the queue for a title the board did not
+    carry, and the role said so. A card whose front matter cannot be read has no decision."""
+    from beeverforge.adapters.tracker.parse import parse_ticket_body
+    from beeverforge.contracts.ticket import PRODUCT_OWNER, TECH_LEAD
+
+    try:
+        decided = parse_ticket_body(id=f"#{ticket.number}", title=ticket.title or "",
+                                    body=ticket.body or "", repo="").waits_decided
+    except Exception as exc:  # noqa: BLE001 — an unreadable fence is no decision, said
+        log.info("BEEVERFORGE_QUEUE_WAITS_UNREAD card=#%s (%s) — its title mark holds it",
+                 ticket.number, str(exc)[:120])
+        return False
+    return decided is not None and decided.by not in (TECH_LEAD, PRODUCT_OWNER)
 
 
 def whole_batches(items: list[Proposed], limit: int) -> tuple[list[Proposed], list[Proposed]]:
@@ -273,10 +330,6 @@ def _opening(body: str) -> str:
     return ""
 
 
-#: A criterion's markdown checkbox, ticked or not.
-_CHECKBOX = re.compile(r"^\[[ xX]\]\s*")
-
-
 def what_it_asks(ticket: Ticket) -> list[str]:
     """A candidate in its own words, bounded: what it asks (its objective, or the opening of its
     body), the requirement it executes, and its first criteria — one line each, under the card.
@@ -300,8 +353,8 @@ def what_it_asks(ticket: Ticket) -> list[str]:
     if executes is not None:
         lines.append(f"  - executes: REQ-{executes:04d}")
     # THE CHECKBOX IS THE CARD'S MARKDOWN, NOT WHAT IT ASKS: every card the platform files writes
-    # its criteria as `- [ ] …`, and the parser keeps the box in the text
-    criteria = [_CHECKBOX.sub("", c.text).strip() for c in parsed.acceptance_criteria]
+    # its criteria as `- [ ] …`, and the parser reads each without its box
+    criteria = [c.text.strip() for c in parsed.acceptance_criteria]
     criteria = [c for c in criteria if c]
     lines += [f"  - criterion: {_cut(c, _CRITERION_CHARS)}" for c in criteria[:_CRITERIA_PER_CARD]]
     if len(criteria) > _CRITERIA_PER_CARD:
@@ -310,7 +363,8 @@ def what_it_asks(ticket: Ticket) -> list[str]:
 
 
 def proposal_prompt(*, readiness: Readiness, candidates: list[Ticket], limit: int,
-                    titles: dict[str, str] | None = None, total_candidates: int = 0) -> str:
+                    titles: dict[str, str] | None = None, total_candidates: int = 0,
+                    named: list[str] | None = None, by_title: list[Ticket] = ()) -> str:
     """What the role is asked, with the arithmetic already done for it.
 
     EACH CANDIDATE IS GIVEN IN ITS OWN WORDS, BOUNDED (#567): what it asks, the requirement it
@@ -336,7 +390,9 @@ def proposal_prompt(*, readiness: Readiness, candidates: list[Ticket], limit: in
     lines = [
         f"Right now — queued in TO-DO: {_named(readiness.todo, titles)}. "
         f"Being worked on: {readiness.in_progress or 'nothing'}. "
-        f"Propose what should start next, in order, at most {limit} items.",
+        f"Propose what should start next, in order, at most {limit} items. They join the queue "
+        "AFTER the cards already in it, which were authorised and keep their order: never propose "
+        "one of those.",
         "",
         "You are choosing what the product gains soonest — what unblocks other work, what finishes "
         "something half-delivered, what somebody is waiting on. Never order by technical "
@@ -354,7 +410,9 @@ def proposal_prompt(*, readiness: Readiness, candidates: list[Ticket], limit: in
     ]
     for t in candidates:
         lines += [f"- #{t.number}: {t.title}", *what_it_asks(t)]
-    hidden = max(0, (total_candidates or len(candidates)) - len(candidates))
+    # THE CANDIDATES PAST THE ONES READ WHOLE, by title: each can be proposed
+    lines += [f"- #{t.number}: {t.title}" for t in by_title]
+    hidden = max(0, (total_candidates or len(candidates)) - len(candidates) - len(by_title))
     if hidden:
         lines.append(
             f"- (+{hidden} more candidates left out for this prompt's budget, NOT for lack of "
@@ -374,5 +432,13 @@ def proposal_prompt(*, readiness: Readiness, candidates: list[Ticket], limit: in
             "Do not propose these. Mention in `note` if one of them looks more valuable than what "
             "you did propose, so a person can decide whether to fix it first.",
         ]
+    if named:
+        # WHAT THE PERSON ASKED FOR IS NOT AN OPINION TO WEIGH: a card they asked to start was held
+        # back as "internal clean-up", and the proposal they approved did not hold it
+        lines += ["", "## The cards the person named",
+                  f"The person named: {_named(named, titles)}. Every one of them they ask to start "
+                  f"is in `items`, at the place they gave it, whatever you think of the order — "
+                  f"say your reservation in its `why`. Leave one out only when THEIR words leave "
+                  f"it out."]
     lines += ["", _SCHEMA]
     return "\n".join(lines)

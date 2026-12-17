@@ -14,8 +14,11 @@ from beeverforge.orchestrator import context as ctx
 from beeverforge.orchestrator import operator_guidelines
 from beeverforge.runtime.temporal import activities as acts
 from beeverforge.runtime.temporal.io import PreflightInput
+from tests.a_rehearsed_plan import planned
 
-_FIT = '{"verdict": "fit", "reasons": "one change"}'
+# …WITH THE PLAN OF ITS ONE CRITERION, which the one pre-flight call now carries
+# (ready-before-the-lane): without it the platform would not verify the card
+_FIT = planned('{"verdict": "fit", "reasons": "one change"}', 1)
 
 
 class _Tracker:

@@ -198,10 +198,12 @@ def test_an_accepted_defect_placement_keeps_the_reply_clean(tmp_path):
 
 def test_a_refused_issue_placement_is_surfaced_per_item(tmp_path, caplog):
     """The sibling path (`_file_one`) had the same discarded bool."""
+    # the front as the Tech Lead writes it — its criterion names its proof, or the floor refuses
+    # it before the placement this test is about is ever tried
     mod, _ = _module(
         tmp_path,
         answer='{"issues": [{"title": "Gerar o pacote", "objective": "o", '
-               '"acceptance_criteria": ["c"]}]}')
+               '"acceptance_criteria": ["c"], "proves_with": ["test"]}]}')
 
     with caplog.at_level(logging.WARNING, logger="beeverforge.product"):
         results = mod.file_issues(

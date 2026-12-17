@@ -85,7 +85,7 @@ MUTATIONS = [
      "                        head=self._head(ws)))\n",
      "                    pass\n"),
     ("a pass line keeps its newlines", MACHINE,
-     '    words = " ".join(_without_credentials(final_text(res)).split())\n',
+     '    words = " ".join(_without_credentials(without_proven_by(final_text(res))).split())\n',
      "    words = _without_credentials(final_text(res)).strip()\n"),
     ("a pass line is cut at 2000 characters", MACHINE,
      "    cut = words[:AGENT_PASS_WORDS_MAX]\n",

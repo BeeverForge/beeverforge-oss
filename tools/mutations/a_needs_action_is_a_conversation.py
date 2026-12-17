@@ -178,7 +178,9 @@ MUTATIONS = [
      "    return {\"record\": said, \"shown\": shown, \"settles\": [],\n", GATE_TEST),
 
     ("a decision taken in the gate conversation asks which questions it settles", CONFIRM,
-     "    settles, spoken = _the_questions_it_settles(project, module, entry, lang)\n",
+     "    settles, spoken = action_sessions.settles_of(project, module, entry[\"number\"],\n"
+     "                                                 entry.get(\""
+     "decision\", \"\"), language=lang)\n",
      "    settles, spoken = [], {}\n", GATE_TEST),
 
     ("the gate session is not settled when no question is left", SESSIONS,
@@ -195,20 +197,25 @@ MUTATIONS = [
      "    if False:\n", GATE_TEST),
 
     ("accept does not look at the gate", MODULE,
-     "        if gate is not None and not force:\n",
-     "        if False:\n", GATE_TEST),
+     "        if gate is None:\n"
+     "            return None\n"
+     "        return WriteResult(ok=False, refusal=QUESTIONS_OPEN, thread=gate.thread,\n",
+     "        if True:\n"
+     "            return None\n"
+     "        return WriteResult(ok=False, refusal=QUESTIONS_OPEN, thread=gate.thread,\n", GATE_TEST),
 
     ("force is ignored by the module", MODULE,
-     "        if gate is not None and not force:\n",
-     "        if gate is not None:\n", GATE_TEST),
+     "        gate = None if force else action_sessions.gate_of(se"
+     "lf.project, int(req.number), req.body)\n",
+     "        gate = action_sessions.gate_of(self.project, int(req.number), req.body)\n", GATE_TEST),
 
     ("a forced acceptance is not written in the register", MODULE,
      "            if result.ok and not result.existed and gate is not None:\n",
      "            if False:\n", GATE_TEST),
 
     ("the refusal does not point at the conversation", MODULE,
-     "            return WriteResult(ok=False, refusal=QUESTIONS_OPEN, thread=gate.thread,\n",
-     "            return WriteResult(ok=False, refusal=QUESTIONS_OPEN,\n", GATE_TEST),
+     "        return WriteResult(ok=False, refusal=QUESTIONS_OPEN, thread=gate.thread,\n",
+     "        return WriteResult(ok=False, refusal=QUESTIONS_OPEN,\n", GATE_TEST),
 
     ("the action drops the force it was given", CATALOG,
      "        lambda: module.accept(num, actor=by.id, force=_said_yes(force)))",
@@ -220,8 +227,10 @@ MUTATIONS = [
 
     # ── step 26 fixes: the gate's refusals and sentences ───────────────────────────────────────
     ("an acceptance goes through with questions open", MODULE,
-     "        if gate is not None and not force:\n            return WriteResult(ok=False, refusal=QUESTIONS_OPEN,",
-     "        if False:\n            return WriteResult(ok=False, refusal=QUESTIONS_OPEN,", GATE_TEST),
+     "        held = self._held_back(req, actor=actor, force=force)\n"
+     "        if held is not None:\n"
+     "            return held\n",
+     "", GATE_TEST),
 
     ("an agreed requirement can be accepted again", CATALOG,
      "    if req.is_promise:\n        return {\"can_accept\": False, \"gate_thread\": \"\",",
@@ -264,9 +273,11 @@ MUTATIONS = [
      "    if len(moved) < len(wanted):\n",
      "    if False:\n", GATE_TEST),
 
-    ("a decision in the gate conversation that settles nothing is not said", CONFIRM,
-     "        if not settled:\n            log.warning(\"BEEVERFORGE_GATE_QUESTIONS_NOT_MATCHED",
-     "        if False:\n            log.warning(\"BEEVERFORGE_GATE_QUESTIONS_NOT_MATCHED", GATE_TEST),
+    ("a decision in the gate conversation that settles nothing is not said", SESSIONS,
+     "    if not settled:\n"
+     "        log.info(\"BEEVERFORGE_GATE_QUESTIONS_NOT_MATCHED",
+     "    if False:\n"
+     "        log.info(\"BEEVERFORGE_GATE_QUESTIONS_NOT_MATCHED", GATE_TEST),
 
     ("the next question is told in Brazilian to a reader in Portugal", VOICE,
      "    \"pt-PT\": \"Próxima pergunta do REQ-{number:04d}: {question}\",\n",

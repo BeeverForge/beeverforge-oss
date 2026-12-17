@@ -55,10 +55,10 @@ MUTATIONS = [
      "                        retry_policy=RetryPolicy(maximum_attempts=3),\n"
      "                    )\n            return []\n"),
     ("the telling of an unfinished breakdown tells what it filed", ACTIVITIES,
-     "    project = ProjectRegistry().get(inp.project)\n"
-     "    await _tell_the_breakdown(project, inp, None)\n    return True\n",
-     "    project = ProjectRegistry().get(inp.project)\n"
-     "    await _tell_the_breakdown(project, inp, [])\n    return True\n"),
+     "    await _tell_the_breakdown(project, inp, None)\n"
+     "    return True\n",
+     "    await _tell_the_breakdown(project, inp, [])\n"
+     "    return True\n"),
     ("a telling that failed costs the cards", ACTIVITIES,
      "    except Exception:  # noqa: BLE001 — the cards stand; only the telling failed, and says so",
      "    except ArithmeticError:  # noqa: BLE001"),
@@ -66,8 +66,9 @@ MUTATIONS = [
      "asked_for=inp.asked_for, language=inp.language or None)",
      "asked_for=inp.asked_for, language=None)"),
     ("the delivery loop is not told where the breakdown was asked", ACTIVITIES,
-     "                                   conversation=inp.conversation, requester=inp.requester)",
-     "                                   )"),
+     # re-pinned when the worker learned to hand the breakdown its rounds, on the next line
+     "                                   conversation=inp.conversation, requester=inp.requester,\n",
+     ""),
 
     # 3. the doors
     # RE-PINNED 2026-10-11 (#565 slice c): the role proposes the breakdown and the person's yes
@@ -80,8 +81,8 @@ MUTATIONS = [
      '                                 room="",\n'
      '                                 requester="", language=lang or "")'),
     ("a breakdown already running is said as started", CONFIRM,
-     "    return breakdown_begun(number=number, running=how == breaking.RUNNING, language=lang)",
-     "    return breakdown_begun(number=number, running=False, language=lang)"),
+     "    return (breakdown_begun(number=number, running=running, language=lang)\n",
+     "    return (breakdown_begun(number=number, running=False, language=lang)\n"),
     ("an engine that does not answer the gesture is a crash", CONFIRM,
      "    except Exception:  # noqa: BLE001 — an engine that does not answer is a sentence",
      "    except ArithmeticError:  # noqa: BLE001"),
@@ -96,8 +97,10 @@ MUTATIONS = [
     # 4. what the conversation is told
     ("an acceptance that filed nothing is told the breakdown sentence", CONFIRM,
      # RE-PINNED 2026-10-11 (review of #619): an unfinished breakdown is said first, on its own
-     '    if asked_for or any(getattr(r, "ok", False) for r in results):',
-     "    if True:"),
+     # …and when a card only its writer can mend reached the same sentence (`retry`, `notice`)
+     '    if asked_for or any(getattr(r, "ok", False) or getattr(r, "retry", False)\n'
+     '                        or getattr(r, "notice", "") for r in results):\n',
+     "    if True:\n"),
     ("the conversation is told in the project's language, not its own", CONFIRM,
      '    lang = language or getattr(project, "language", None)\n'
      "    if results is None:",

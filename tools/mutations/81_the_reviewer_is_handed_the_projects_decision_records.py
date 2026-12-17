@@ -30,9 +30,9 @@ MUTATIONS = [
      "                        constraints=[],"),
     ("the re-review after a review repair is handed no records",
      _MACHINE,
-     "                            ticket=ticket, diff=diff, validations=result.validations,\n"
+     "                            validations=result.validations,\n"
      "                            **self._review_constraints(ticket, diff, result.validations),",
-     "                            ticket=ticket, diff=diff, validations=result.validations,"),
+     "                            validations=result.validations,"),
     ("the review after a CI repair is handed no records",
      _MACHINE,
      "validations=validations,\n"
@@ -75,8 +75,8 @@ MUTATIONS = [
      "    for i in _fill_order(documents):\n        kept.add(i)\n",
      "    for i in range(len(documents)):\n        kept.add(i)\n"),
     ("a record left out is not named", _CONTEXT,
-     "        return texts + ([_not_shown(left_out)] if left_out else []) + notes\n",
-     "        return texts\n"),
+     "        return texts + ([_not_shown(left_out)] if left_out else []) + named + notes\n",
+     "        return texts + named + notes\n"),
     ("a record left out is named without its size", _CONTEXT,
      '    named = ", ".join(f"{d.path} ({d.chars_on_disk:,} characters)" for d in left_out)',
      '    named = ", ".join(d.path for d in left_out)'),

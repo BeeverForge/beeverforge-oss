@@ -76,7 +76,9 @@ MUTATIONS = [
     # ── 4. the wait belongs to the watch ───────────────────────────────────────────────────────
     ("the merge wait outlives the watch, so a job parked for a person still tells the panel it is "
      "being merged", WORKFLOW,
-     "        try:\n            return await self._ci_merge_loop(params, result)\n"
+     # RE-PINNED 2026-12-14: the watch is also left when the ending is seen by a question of its own
+     "                params, result.pr_url or \"\", status=self._pr_end) or result\n"
      "        finally:\n            self._merge_wait = None",
-     "        return await self._ci_merge_loop(params, result)", SLICE),
+     "                params, result.pr_url or \"\", status=self._pr_end) or result\n"
+     "        finally:\n            pass", SLICE),
 ]

@@ -18,35 +18,23 @@ puts in a result.
 
 from __future__ import annotations
 
-import re
-
 from beeverforge.adapters.forge.base import ERROR_TOKEN, error_anchored_excerpt
 from beeverforge.contracts.checks import CiDecision
 
 #: How many failing checks the note shows whole; the rest are counted.
 MOST_CHECKS = 3
-#: How many lines of one check's log the note shows.
+#: How many lines of one check's log the note shows when the log has no error line: its last ones.
 EXCERPT_LINES = 4
-#: The most a shown line keeps — a minified bundle's one line is not an excerpt.
-LINE_CHARS = 200
+#: AND WHEN IT HAS ERROR LINES: how many of them, each with the line before it (`failure_evidence`).
+ERROR_LINES = 12
 #: What the log is cut to before the lines are chosen (the helper's own budget).
 _LOG_CHARS = 6000
 #: The label that opens a check's block, which `short` and the screen find it by.
 LABEL = "Failing check:"
 
-_STAMP = re.compile(r"^\d{4}-\d\d-\d\dT[\d:.]+Z\s*")
-
 
 def first_line(attempts: int) -> str:
     return f"CI still failing after {attempts} repair attempt(s) — needs a human"
-
-
-def _text(line: str) -> str:
-    """One log line without the `<job>\\t<step>\\t<timestamp>` gh puts before it."""
-    parts = line.split("\t")
-    if len(parts) >= 3:
-        line = "\t".join(parts[2:])
-    return _STAMP.sub("", line).strip()[:LINE_CHARS]
 
 
 def failing_step(log: str) -> str:
@@ -66,18 +54,19 @@ def failing_step(log: str) -> str:
 
 
 def excerpt(log: str) -> list[str]:
-    """At most `EXCERPT_LINES` lines of the log that say why: its error lines, with the lines
-    before the first one when there are few, or the log's last lines when it has no error line."""
-    lines = [line for line in error_anchored_excerpt(log, _LOG_CHARS).split("\n") if line.strip()]
-    lines = [line for line in lines if not line.startswith("### ")]
-    errors = [i for i, line in enumerate(lines) if ERROR_TOKEN in line]
-    if not errors:
-        return [_text(line) for line in lines[-EXCERPT_LINES:]]
-    shown = errors[:EXCERPT_LINES]
-    before = max(0, EXCERPT_LINES - len(shown))
-    start = max(0, shown[0] - before)
-    keep = list(range(start, shown[0])) + shown
-    return [_text(lines[i]) for i in keep]
+    """The lines of the log that say why (`failure_evidence.telling_lines`): its error lines, up to
+    `ERROR_LINES` of them with the line before each, and the log's last `EXCERPT_LINES` lines when
+    it has none. A pipeline's own `##[error]` lines come first of all: the heading lines Azure
+    writes (`### <step>`) are not part of it. NOT SCRUBBED HERE — this runs in the workflow, which
+    must replay the same; the log was scrubbed where it was read (`read_ci_checks`)."""
+    from beeverforge.runtime import failure_evidence as ev
+
+    lines = [line for line in error_anchored_excerpt(log, _LOG_CHARS).split("\n")
+             if line.strip() and not line.startswith("### ")]
+    told = ev.telling_lines("\n".join(lines), most_lines=ERROR_LINES, most_chars=1800,
+                          scrub=False)
+    has_errors = ev.has_error_line("\n".join(lines))
+    return told if has_errors else told[-EXCERPT_LINES:]
 
 
 SAME_LOG = "  same log as above"

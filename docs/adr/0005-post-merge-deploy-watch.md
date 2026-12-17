@@ -83,3 +83,40 @@ Two forces shape the fix:
   `post_merge_deploy: { workflow: deploy.yml, env: dev, timeout_minutes: 30 }`.
 - **Not done (by design):** deploy auto-repair; prod-deploy watch (prod is tag-gated + human-
   approved, a different path).
+
+## Amended 2026-12-11 — a later green deploy that contains the merge delivers the card
+
+A card whose watched deploy failed, or was never seen to finish, waited in Needs Action until a
+person moved it, and its note asked "someone who runs the project's pipeline" to check the deploy
+and move the card. A later run of the same pipeline that carried the change went unnoticed, and a
+business requester was told to check an environment by hand.
+
+- **The platform checks.** For a card its watched deploy holds (`reading.held_by_its_deploy`), the
+  platform reads the pipeline's latest runs on the manifest's base branch and asks the forge, for
+  each green run, whether the run's commit contains the card's merge commit — ancestry, through
+  the forge port's optional `DeployHistoryForge` (`deploy_runs`, `contains`, `deploy_failure`;
+  GitHub's compare, Azure Repos' commit diff, git on the local forge). The first that does is the
+  proof: the card is delivered through its door (`delivered`, by the platform), the requester is
+  told, and the run, its commit and "contains the merge of this card" are on the card and its
+  record. A green run that does not contain the merge ends the look; a forge that cannot tell
+  delivers nothing.
+- **When.** In the Tech Lead's hourly round, in `recheck` on demand (asked first), when the product
+  owner role or the Tech Lead is asked about the project (at most every ten minutes), and once for
+  all by the operator row `recheck_held`, which lists what it found and did and is idempotent.
+- **Held by the record, or by the facts** (amended 2026-12-12: two cards merged before the record
+  existed were invisible to it). `recheck_held` also reads every card a needs-action column holds,
+  and every card named in `cards` wherever it sits, whose record holds no merge and whose real
+  state the facts say is merged (`card_state.of`); its own merged pull request stands for the
+  record's merge. The door delivers such a card from the Backlog or the queue only with the proof —
+  a later green run's commit that contains its merge (`card._proven`); a person's move never
+  carries one.
+- **Nobody is asked to verify a deployment.** The card says the change is merged, the deploy is
+  being looked at, and the factory delivers it itself. While the deploy keeps failing it is the
+  operators' problem: the failing watch tells them once with the failing stage, its link and the
+  end of its log (`deploy_failure_detail`); the card's record keeps the run, its link and the stage
+  (`facts["deploy"]`), never the raw log. A person's move into Done (#979) still delivers the card,
+  and the note names that act for whoever runs the factory only (after `after_merge.OPERATOR`): a
+  change can go live by a route no pipeline run shows, and then no later green run will deliver it.
+- **What the watch saw, never more.** A deploy never seen to finish is said as that — on the card,
+  to the operators (`for_operators(seen=…)`) and on the card's record (`DeployFailureInput.watched`)
+  — and is never recorded or told as failed, even when the forge could not be read.

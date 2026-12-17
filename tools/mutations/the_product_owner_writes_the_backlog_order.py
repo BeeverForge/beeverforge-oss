@@ -56,7 +56,8 @@ MUTATIONS = [
     ("the module never advances the anchor, so each card is placed at the top in turn and the "
      "order lands reversed",
      "beeverforge/product/module.py",
-     "                if placed:\n                    previous = str(number)",
+     # RE-PINNED 2026-12-13: one chain per column
+     "                if placed:\n                    previous[stage] = str(number)",
      "                if placed:\n                    pass"),
 
     # re-pinned 2026-10-04: the refusal is the voice's now, in the conversation's language (#497)

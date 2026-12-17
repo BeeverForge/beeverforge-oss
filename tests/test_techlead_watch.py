@@ -292,7 +292,7 @@ def test_a_problem_that_returns_is_reported_again():
 
 # ── the rounds exist WITHOUT Slack, and something actually creates them ─────────────────────────
 
-def test_the_watch_needs_no_channel_only_an_enabled_project():
+def test_the_watch_needs_no_channel_only_a_project_whose_rounds_are_on():
     """`if not project.channel_id: continue` was Slack as a precondition for a capability — the
     exact shape ADR-0038 forbids. A deployment with no Slack had no on-call rounds at all,
     silently; the panel then truthfully pinned a red "watcher unknown" pill that nobody could
@@ -309,7 +309,10 @@ def test_the_watch_needs_no_channel_only_an_enabled_project():
     tree = ast.parse(textwrap.dedent(inspect.getsource(schedule.ensure_techlead_watch)))
     attrs = {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)}
     assert "channel_id" not in attrs, "the watch is gated on a Slack channel again"
-    assert "enabled" in attrs, "a disabled project's floor is off — narrating it hourly is noise"
+    # CHANGED ON PURPOSE (2026-12-13): it asked for `enabled`, so a held card of a project whose
+    # pickup is off was never answered; the rounds follow their own switch. What it schedules is
+    # tested in `test_a_project_s_rounds_run_whatever_its_pickup_says.py`
+    assert "rounds" in attrs and "enabled" not in attrs, "the watch reads the pickup switch again"
 
 
 def test_the_worker_startup_ensures_the_watches():

@@ -92,3 +92,16 @@ things:
 
 What does not change: the floor frees at merge, and a park holds the floor.
 
+
+## Amended 2026-12-10 — the roles are told the lane, and the floor only as the ceiling
+
+**What a live or parked job costs is said as its project's lane.** The product owner role was told
+only the floor — "it holds one of this deployment's N job slots" — and asked why nothing moved it
+said "the other two slots are free" about a project whose one lane a parked card held. Whatever
+describes a live or parked job to the product owner role (`now.md`, `product/model.py`) and to the
+Tech Lead (`holds.md`, `techlead/sight.py`) now says, from one place (`runtime/lanes.py::told`):
+how many cards the project builds at a time, how many run, which card holds the lane and since when,
+the cards waiting behind it, and what frees it (an answer, `resume`, `skip`, or the running card's
+own end). The floor is said as the deployment's ceiling, and as full only when it is; no sentence
+counts its other slots as room for a project whose lane is full. A card awaiting refinement with the
+product owner holds no lane and is said as that.

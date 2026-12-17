@@ -74,7 +74,9 @@ MUTATIONS = [
      "    if False:\n        return f\"{opening} {issue}'s record holds no merge"),
     ("the deploy's hold is not asked, so a card at a production gate is delivered past its "
      "release", CATALOG,
+     "        return f\"{opening} {issue}'s record holds no merge of its pull request. {closing}\"\n"
      "    if not reading.held_by_its_deploy(history):\n",
+     "        return f\"{opening} {issue}'s record holds no merge of its pull request. {closing}\"\n"
      "    if False:\n"),
     ("a deployment with no record is told the card did not merge, not that nothing can say",
      CATALOG,
@@ -90,11 +92,11 @@ MUTATIONS = [
      "_a_telling(row)]\n",
      "             if str(getattr(row, \"event\", \"\") or \"\") not in MOVES_NOTHING]\n"),
     ("any merge is the job's settle, so a box's merge and a park read as a deploy's hold", READING,
-     '    return _settled(merge, "merged", "merged") and _settled(park, "parked", "on_hold")\n',
-     '    return merge.event == "merged" and _settled(park, "parked", "on_hold")\n'),
+     '    settled = [i for i, row in enumerate(moves) if _settled(row, "merged", "merged")]\n',
+     '    settled = [i for i, row in enumerate(moves) if row.event == "merged"]\n'),
     ("any park after the merge is the watch's, whoever parked it and why", READING,
-     '    return _settled(merge, "merged", "merged") and _settled(park, "parked", "on_hold")\n',
-     '    return _settled(merge, "merged", "merged") and park.event == "parked"\n'),
+     '            and _settled(after[0], "parked", "on_hold"))',
+     '            and after[0].event == "parked")'),
     ("a later change, or a reopen, does not end the merged reading", READING,
      '_WHICH_CHANGE = frozenset({"pr_opened", "merged", "reopened"})\n',
      '_WHICH_CHANGE = frozenset({"merged"})\n'),

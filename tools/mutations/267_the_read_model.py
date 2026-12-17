@@ -115,8 +115,9 @@ MUTATIONS = [
     # does. The cut the old label meant is the membership row below.
     ("a member's jobs are listed under every member of the product — acme-api#7 filed as "
      "acme-web#7", MODEL,
-     '    rows = [dict(r) for r in (reads.get("jobs") or []) if r.get("project") == name]',
-     '    rows = [dict(r) for r in (reads.get("jobs") or [])]'),
+     # RE-PINNED 2026-12-14: the rows are the engine's once read now (`card_state.read_now`)
+     '    rows = [dict(r) for r in (jobs or []) if r.get("project") == name]',
+     '    rows = [dict(r) for r in (jobs or [])]'),
 
     # ADDED 2026-09-24 with the re-label above: another product's registry project is taken for a
     # member, and its board, jobs, loops and release enter this product's model.

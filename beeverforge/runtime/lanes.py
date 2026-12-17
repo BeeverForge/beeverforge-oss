@@ -232,3 +232,112 @@ def reading(project: str, lane: int, jobs: list[dict], waits: dict[str, list[str
     return {"lane": lane, "running": len(live), "cards": cards, "waiting": waiting,
             "parked": [{"card": c, "said": said_holds(project, c, language=language)}
                        for c in parked]}
+
+
+# ── what the roles are told of a lane ───────────────────────────────────────────────────────────
+#
+# THE ROLES WERE TOLD THE FLOOR, NEVER THE LANE. What a live job costs reached the product owner
+# role as "one of this deployment's N job slots", and asked why nothing moved it answered "it is not
+# a capacity problem: #67 holds one of the three build slots, the other two are free" — about a
+# project whose lane is one, held by #67, with five cards behind it. Whatever describes a live or
+# parked job to the product owner role and to the Tech Lead says the project's lane, from here; the
+# floor only as the deployment's ceiling. ENGLISH, as every fact the roles read: it is read by a
+# model, which answers in the person's language.
+
+def told(project: str, lane: int, jobs: list[dict], waits: dict[str, list[str]], *,
+         slots: int, every_project: bool = True) -> dict:
+    """One project's lane as the roles read it: `lane` (how many of its cards it builds at once),
+    `running` (how many do), `holders` (each running card, `since` when it holds its place — the
+    park's own moment for a parked one — and whether it is `parked` on a person), `waiting` (the
+    cards the poller last left behind it), `full`, and the floor: `slots` (the deployment's
+    ceiling, every project together) and `in_flight` (its jobs running now — None when `jobs`
+    are this project's alone, `every_project=False`, and the floor's count is not known)."""
+    from beeverforge.floor.ladder import waits_on_a_person
+
+    live = [j for j in jobs if j.get("project") == project and j.get("status") == "running"]
+    holders = [{"card": str(j.get("issue")),
+                "since": str((j.get("action") or {}).get("parked_at") or j.get("start_time")
+                             or ""),
+                "parked": waits_on_a_person(j),
+                # merged, and its job still in its last steps: nobody is waited for
+                **({"merged": True} if j.get("state") == "merged" else {})}
+               for j in live if j.get("issue") not in (None, "")]
+    running = {h["card"] for h in holders}
+    return {"project": project, "lane": int(lane), "running": len(live),
+            "full": len(live) >= int(lane), "holders": holders,
+            "waiting": [str(c) for c in waits if str(c) not in running],
+            "slots": int(slots),
+            "in_flight": (sum(1 for j in jobs if j.get("status") == "running")
+                          if every_project else None)}
+
+
+def told_lines(lane: dict, *, card=None) -> list[str]:
+    """`told`, as the lines the roles read — about `card` when one is named (a job's own lines),
+    else about the project. Never says another slot of the floor is free for this project: the
+    floor is said as the deployment's ceiling, and as full only when it is."""
+    project = lane["project"]
+    size = lane["lane"]
+    cards = "one card" if size == 1 else f"{size} cards"
+    room = size - lane["running"]
+    state = ("the lane is full" if lane["full"] else
+             f"there is room in the lane for {room} more")
+    lines = [f"- {project}'s lane: it builds {cards} at a time, and {lane['running']} of its cards "
+             f"run now — {state}"]
+    for holder in lane["holders"]:
+        what = ("its change is merged and its job is doing its last steps: nobody is waited for"
+                if holder.get("merged") else
+                "parked, waiting on a person" if holder["parked"] else "being built")
+        mine = card is not None and str(holder["card"]) == str(card).lstrip("#")
+        lines.append(f"- {shown(holder['card'])} {'(this card) ' if mine else ''}holds a place in "
+                     f"the lane since {holder['since'] or 'a moment it did not say'} — {what}")
+    waiting = [shown(c) for c in lane["waiting"]]
+    lines.append(f"- waiting behind {'it' if lane['full'] else 'the lane'}: {', '.join(waiting)}"
+                 if waiting else f"- no card of {project} is waiting behind the lane")
+    parked = [h for h in lane["holders"] if h["parked"]]
+    frees = ("an answer to the parked card — `resume` with an instruction, or `skip` — or the "
+             "running card's own end" if parked else
+             "the running card's own end — merged, or stopped and answered")
+    lines.append(f"- what frees the lane: {frees}")
+    in_flight = lane.get("in_flight")
+    floor_full = in_flight is not None and lane["slots"] >= 1 and in_flight >= lane["slots"]
+    lines.append(
+        f"- the floor is the deployment's ceiling — {lane['slots']} jobs at once over every "
+        f"project" + (f", {in_flight} running now" if in_flight is not None else "")
+        + (" — and it is full too" if floor_full else "")
+        + f"; it is not {project}'s limit: a project's cards wait on its own lane, whatever the "
+          f"floor has")
+    return lines
+
+
+# ── a card that holds the lane while a person decides its merge (the stop of 2026-12-12) ───────
+
+#: THE KNOB: how long cards may wait behind a pull request a person holds before the requester and
+#: the operators are told — hours, the deployment's, bounded `HELD_TELL_BOUNDS`.
+HELD_TELL_ENV = "BEEVERFORGE_LANE_HELD_TELL_AFTER_HOURS"
+HELD_TELL_DEFAULT = 4.0
+HELD_TELL_BOUNDS = (1.0, 72.0)
+
+
+def held_tell_after_hours() -> float:
+    """`BEEVERFORGE_LANE_HELD_TELL_AFTER_HOURS`, bounded 1 to 72; the default, 4, when it is unset
+    or does not read as a number — said in the log, never a refusal."""
+    raw = os.environ.get(HELD_TELL_ENV, "").strip()
+    if not raw:
+        return HELD_TELL_DEFAULT
+    try:
+        hours = float(raw)
+    except ValueError:
+        log.warning("%s=%r is not a number of hours — %s is used", HELD_TELL_ENV, raw[:40],
+                    HELD_TELL_DEFAULT)
+        return HELD_TELL_DEFAULT
+    low, high = HELD_TELL_BOUNDS
+    return min(max(hours, low), high)
+
+
+def behind(project: str, card: str) -> list[str]:
+    """The cards the lane's record says wait behind `card` (`record`), in their order — `[]` when
+    none does or the record cannot be read."""
+    mine = str(card or "").strip().lstrip("#")
+    return [waiting for waiting, ahead in recorded(project).items()
+            if mine and mine in {str(a).strip().lstrip("#") for a in ahead}]
+

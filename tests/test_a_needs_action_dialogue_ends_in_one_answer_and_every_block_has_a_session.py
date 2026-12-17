@@ -429,3 +429,45 @@ async def test_a_stranger_does_not_see_a_requirements_session(world):
     out = await actions.perform("product_thread", by=by, project="acme", thread=key)
     assert not out.ok and out.code == actions.NOT_FOUND
     assert pytest is not None
+
+
+# ── 4. an answer in a requirement's conversation names the questions it settles ─────────────────
+
+def _gate(world, questions):
+    return sessions.open_requirement_session(
+        world.project, number=12, title="Late fees", questions=questions, requester=ANA,
+        language="en")
+
+
+def test_an_answer_in_a_requirements_conversation_is_composed_with_its_open_questions(
+        world, monkeypatch):
+    """Seen live: every answer a requester gave in a requirement's conversation crashed on a helper
+    that no longer existed, was staged as the bare words naming no question, and the same question
+    came back after every yes — a loop the person could not leave."""
+    from beeverforge.product import staging
+
+    key = _gate(world, ["Which currency?", "Who approves a refund?"])
+    reply = json.dumps({"settled": True, "record": "Euros; the finance lead approves.",
+                        "person": "Euros; o responsável financeiro aprova.", "settles": [1, 2]})
+    model = Model(reply)
+    monkeypatch.setattr(sessions, "ask_the_model", model)
+    ex, _ = _talk(world, key, "Euros, and the finance lead approves refunds.", [])
+
+    [prompt] = model.prompts
+    assert "Which currency?" in prompt and "Who approves a refund?" in prompt
+    entry = staging.pending_for(ex.key, project=world.project)
+    assert entry["settles"] == ["Which currency?", "Who approves a refund?"]
+
+
+def test_an_answer_that_could_not_be_composed_leaves_the_questions_to_the_document(
+        world, monkeypatch):
+    """The person's own words are staged, and naming no question they settle NOTHING: the yes
+    reads the requirement's document for the questions the answer settles."""
+    from beeverforge.product import staging
+
+    key = _gate(world, ["Which currency?"])
+    monkeypatch.setattr(sessions, "ask_the_model", Model(RuntimeError("the model is away")))
+    ex, _ = _talk(world, key, "Euros.", [])
+
+    entry = staging.pending_for(ex.key, project=world.project)
+    assert entry["text"] == "Euros." and "settles" not in entry

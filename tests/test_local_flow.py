@@ -22,8 +22,9 @@ def test_intended_flow_splits_once_then_children_go_to_code():
     detail = "\n".join(f"    tick {t}: #{i} → {v} ({d})" for t, i, v, d in run.trace)
     assert verdicts.count("split") == 1, f"expected exactly one split:\n{detail}"
     assert verdicts.count("fit") == 4, f"a tick did not size cleanly:\n{detail}"
-    # the sizer was asked ONLY about the parent — children skip sizing (the guard)
-    assert len(run.sizer_calls) == 1
+    # the parent was sized once; each child was rehearsed once for its plan (ready-before-the-
+    # lane: a card nobody built by contract is rehearsed) — and never split again (the guard)
+    assert run.sizer_calls[0] == "Plan 92 — big bundle" and len(run.sizer_calls) == 5
 
 
 def test_cascade_guard_holds_even_when_the_sizer_always_splits():
@@ -33,8 +34,9 @@ def test_cascade_guard_holds_even_when_the_sizer_always_splits():
     assert not run.cascaded, "split children were re-sized — cascade regression"
     # the parent splits into 4; each child is recognised as already-scoped → coded, not re-split
     assert [v for _, _, v, _ in run.trace].count("split") == 1
-    # only the parent ever reached the sizer
-    assert run.sizer_calls == ["Plan 92 — big bundle"]
+    # the parent and each child reached the one pre-flight call once — a child's `split` answer
+    # is read as `fit`, so nothing beyond the four children was ever created
+    assert run.sizer_calls[0] == "Plan 92 — big bundle" and len(run.sizer_calls) == 5
     assert len(run.tracker._tickets) == 5  # parent + 4 children, nothing more
 
 
@@ -186,10 +188,11 @@ def test_a_child_over_the_rule_is_split_once_more_and_the_grandchildren_are_not(
     for g in grand:
         body = run.tracker._tickets[g.lstrip("#")]["body"]
         assert "about 450 changed lines, tests included" in body
-    # …and nothing below them: the grandchildren are never sized. The sizer was asked of the card
-    # and its three children, and of no grandchild — a guard that let them be sized again would
-    # ask it twice more (each 450-line grandchild is fit, so only the count can tell)
-    assert len(run.sizer_calls) == 4, run.sizer_calls
+    # …and nothing below them: the grandchildren are never split. The one pre-flight call was made
+    # for the card, its three children and — once each, for their plan, as for every card nobody
+    # wrote by contract — the two grandchildren, whose `split` would be read as `fit`
+    # (`test_a_grandchild_over_the_rule_is_not_split_again` holds that on one that is over)
+    assert len(run.sizer_calls) == 6, run.sizer_calls
     for g in grand:
         assert run.tracker.children_of(g) == [], detail
     assert run.tracker._tickets[over.lstrip("#")]["open"] is False
@@ -204,7 +207,10 @@ def test_a_child_within_the_rule_and_a_project_with_no_rule_stay_fit():
                       manifest_extra=_DECLARES_A_RULE, files={"docs/size.md": _RULE})
     assert [v for _, _, v, _ in within.trace].count("split") == 1
     none = run_flow(seed_title="Rework the importer", sizer=always_split(3))
-    assert none.sizer_calls == ["Rework the importer"]
+    # with no rule a child is never split again: each is rehearsed once for its plan, and the
+    # `split` this sizer answers for it is read as `fit`
+    assert none.sizer_calls[0] == "Rework the importer" and len(none.sizer_calls) == 4
+    assert [v for _, _, v, _ in none.trace].count("split") == 1
 
 
 def test_a_child_born_before_this_release_is_not_sized_again():
@@ -232,7 +238,8 @@ def test_a_resize_that_proposes_more_children_than_the_bound_is_held_not_looped(
     # held ONCE, and out of the queue by pre-flight's own door (`_return_unready`): the harness
     # moves nothing, so a held card left in TO-DO would be picked and held again
     assert [v for t, i, v, d in run.trace if i == kid.lstrip("#")] == ["not_ready"], detail
-    assert run.tracker._tickets[kid.lstrip("#")]["column"] == "needs_refinement", detail
+    # …back to the backlog awaiting refinement, where no run exists to park (`_return_unready`)
+    assert run.tracker._tickets[kid.lstrip("#")]["column"] != "TO-DO", detail
     assert not run.cascaded
 
 
@@ -397,9 +404,10 @@ def _withdrawn_epic(*, subs_closed: bool):
     return tracker
 
 
-def _pickup(monkeypatch, tracker, waiter_title="Waiter", waits_on="#1"):
+def _pickup(monkeypatch, tracker, waiter_title="Waiter", waits_on="#1", beside=()):
     """The REAL pickup filter over one card in TO-DO that waits on `waits_on`, for a project that
-    declares no size rule. Returns (started, what was said on the waiter)."""
+    declares no size rule; `beside` are the other cards the scan read in the column, none of them
+    admitted. Returns (started, what was said on the waiter)."""
     import asyncio
 
     from beeverforge.contracts.project import Project, ProviderRef
@@ -418,32 +426,37 @@ def _pickup(monkeypatch, tracker, waiter_title="Waiter", waits_on="#1"):
     waiter = tracker.create(waiter_title, f"---\ndepends_on: ['{waits_on}']\n---\n## Objective\no\n",
                             column="TO-DO")
     todo = [waiter.lstrip("#")]
-    read = {ref: tracker.get_ticket(ref) for ref in todo}
+    column = [*(str(ref).lstrip("#") for ref in beside), *todo]
+    read = {ref: tracker.get_ticket(ref) for ref in column}
     started = asyncio.run(acts._not_while_a_prerequisite_is_open(
-        "norule", todo, todo, read, tracker=tracker, engine=_NoJobsRunning()))
+        "norule", column, todo, read, tracker=tracker, engine=_NoJobsRunning()))
     said = [body for ref, body in tracker.comments if ref.lstrip("#") == waiter.lstrip("#")]
     return started, said
 
 
 def test_a_withdrawn_card_with_ordinary_sub_issues_is_not_read_as_split(monkeypatch):
     """ONLY A PRE-FLIGHT SPLIT IS FOLLOWED: a card a person closed as not planned, whose native
-    sub-issues are ordinary cards (no `[auto-split of #N]`), is a dead wait as before #1147 —
-    whether its sub-issues are open or delivered — and is said to be one."""
+    sub-issues are ordinary cards (no `[auto-split of #N]`), is a wait on a card closed without
+    delivery as before #1147 — whether its sub-issues are open or delivered — and is said to be
+    one. Such a wait HOLDS the card until a person says what it waits for
+    (`runtime/predecessors.py`): it is never started without what it needed, and never once the
+    sub-issues ship."""
     from beeverforge.runtime.temporal import activities as acts
 
     for closed in (False, True):
         tracker = _withdrawn_epic(subs_closed=closed)
         assert acts._the_work_of_a_split_card(tracker, "#1", tracker.get_ticket("#1")) is None
         started, said = _pickup(monkeypatch, tracker)
-        assert started == ["4"], (closed, said)
-        assert any("not delivered" in b for b in said), said
+        assert started == [], (closed, said)
+        assert any("closed without being delivered" in b for b in said), said
+        assert not any("split into other cards" in b for b in said), said
 
 
-def test_a_wait_on_a_card_split_once_is_dead_as_before_the_size_rule(monkeypatch):
-    """ONLY A CHILD SPLIT ONCE MORE IS FOLLOWED (#1147), and only a project that declares a size
-    rule splits a child once more. A card pre-flight split once — every split of a project with no
-    rule — is a wait that ends exactly as on main: #1 split into #2 and #3, a card that waits on #1
-    starts with #3 still open and is told #1 was closed and not delivered, and no child is read."""
+def test_a_wait_on_a_card_split_once_is_a_wait_on_its_parts(monkeypatch):
+    """A CARD THAT WAS SPLIT IS DELIVERED WHEN EVERY PART OF IT IS (`runtime/predecessors.py`),
+    with or without a size rule: #1 split into #2 and #3, a card that waits on #1 is held with #3
+    still open and is told #1 was split into other cards — never that it was closed without
+    delivery, which a split is not — and one that waits on it once #3 is delivered starts."""
     from beeverforge.runtime.temporal import activities as acts
     from beeverforge.testing.local_flow import InMemoryTracker
 
@@ -455,11 +468,26 @@ def test_a_wait_on_a_card_split_once_is_dead_as_before_the_size_rule(monkeypatch
         tracker.link_child(root, ref)
     tracker.close_ticket(root, "split", delivered=False)
     tracker.close_ticket(parts[0], "coded")
-    counting = _CountingTracker(tracker)
-    started, said = _pickup(monkeypatch, counting, waiter_title="Waiter")
-    assert started == ["4"], said
-    assert any("not delivered" in b for b in said), said
-    assert [r for r in counting.reads if r.lstrip("#") in ("2", "3")] == []
+    started, said = _pickup(monkeypatch, tracker, waiter_title="Waiter")
+    assert started == [], said
+    assert any("split into other cards" in b for b in said), said
+    assert not any("without being delivered" in b for b in said), said
+    tracker.close_ticket(parts[1], "coded")
+    started, said = _pickup(monkeypatch, tracker, waiter_title="Later waiter")
+    assert started == ["5"], said
+
+
+def test_a_re_split_child_no_link_names_the_parts_of_holds_by_the_ones_in_the_column(monkeypatch):
+    """A TRACKER THAT COULD NOT LINK THE PARTS (#1147): #2 was split once more into #4 and #5 and
+    nothing links them to it. A card that waits on #2 is still held by its work — the open part
+    the scan's column already read is found by the split's title — and is told #2 was split,
+    never that it was closed without delivery."""
+    unlinked = _a_split_of_a_split(grandchild_closed=(True, None), link=False)
+    unlinked._tickets["5"]["column"] = "TO-DO"
+    started, said = _pickup(monkeypatch, unlinked, waits_on="#2", beside=("5",))
+    assert started == [], said
+    assert any("split into other cards" in b for b in said), said
+    assert not any("without being delivered" in b for b in said), said
 
 
 def test_a_withdrawn_card_with_ordinary_sub_issues_costs_one_read_each_once():

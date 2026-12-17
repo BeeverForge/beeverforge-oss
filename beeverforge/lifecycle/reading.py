@@ -156,6 +156,48 @@ def its_pull_request_merged(history) -> bool:
     return False
 
 
+#: What ends the wait for a delivery after a merge: the card was delivered, closed, discarded,
+#: removed or withdrawn, a new pull request is the card's change now, it was reopened, or a stage
+#: sent it back.
+_ENDS_THE_WAIT = frozenset({"delivered", "closed", "discarded", "removed", "withdrawn", "reopened",
+                            "pr_opened", "stage_rejected"})
+
+
+def merged_and_not_delivered(history) -> bool:
+    """Whether the record says the card's change MERGED and nothing since ended the wait for its
+    delivery: the newest of the merge (`merged`, `staged`) and of what ends that wait
+    (`_ENDS_THE_WAIT`) is a merge. READ FROM EVERY ROW, NOT FROM THE LATEST MOVE: the deploy
+    watch's park lands after the merge with `waiting_on_a_person`, and a move made on the vendor's
+    own screen after it — a `reordered` — changes nothing about the change being on the base. A
+    card with no record says False, which a caller reads as "the record does not say so"."""
+    for row in reversed(getattr(history, "rows", ()) or ()):
+        event = str(getattr(row, "event", "") or "")
+        if event in ("merged", "staged"):
+            return True
+        if event in _ENDS_THE_WAIT:
+            return False
+    return False
+
+
+def a_stage_is_still_to_come(history) -> bool:
+    """Whether the card's change is merged and A STAGE ITS PROJECT DECLARES AFTER THE MERGE has not
+    said so yet: `merged_and_not_delivered`, with the record's own word that something follows — the
+    job's telling (`stages_follow`), its settle of a card its watched deploy delivers, or a stage it
+    is on. A merge with nothing declared after it IS the delivery, so a record that stops at such a
+    merge says False: nothing is to come."""
+    if not merged_and_not_delivered(history):
+        return False
+    for row in reversed(getattr(history, "rows", ()) or ()):
+        event = str(getattr(row, "event", "") or "")
+        if event == "staged" or (event == "merged" and (
+                dict(getattr(row, "facts", {}) or {}).get("stages_follow")
+                or _settled(row, "merged", "merged"))):
+            return True
+        if event in _ENDS_THE_WAIT:
+            return False                    # an earlier change's rows say nothing of this one
+    return False
+
+
 def _a_telling(row) -> bool:
     """The job's telling that its pull request merged (`tell_the_requester_it_merged`): a `merged`
     that writes no column (`table.consequences`), and may be recorded before or after the deploy
@@ -169,25 +211,66 @@ def _settled(row, event: str, job_state: str) -> bool:
     (`settle_ticket`'s facts)."""
     facts = dict(getattr(row, "facts", {}) or {})
     return (str(getattr(row, "event", "") or "") == event
-            and str(getattr(row, "by", "") or "") == BY_THE_WORKFLOW
+            and (str(getattr(row, "by", "") or "") == BY_THE_WORKFLOW
+                 or bool(facts.get("merged_by")))     # a merge a person made, settled by the job
             and str(facts.get("job_state") or "") == job_state)
+
+
+#: What may be written on a card after its deploy watch parked it without the card being held any
+#: less: the watch ran again and parked it again (`recheck`), a question was asked or answered on
+#: it, a promise joined it.
+_AFTER_THE_PARK = frozenset({"parked", "question_asked", "question_answered"})
 
 
 def held_by_its_deploy(history) -> bool:
     """Whether the card is where its watched deploy left it, and that deploy was its LAST stage:
-    the record's latest move is the watch's park (`parked`, `on_hold`, by the workflow) and the
-    move before it is the job's settle at the merge (`merged`, by the workflow), which the job
-    writes only when the watched deploy is the last stage the project declares (`deploy_is_last`).
+    the job's settle at the merge (`merged`, by the workflow, which the job writes only when the
+    watched deploy is the last stage the project declares, `deploy_is_last`) is followed by the
+    watch's park (`parked`, `on_hold`, by the workflow) — and by nothing that moves the card
+    elsewhere.
 
-    THE JOB'S TELLING IS STEPPED OVER: it writes no column, and it lands before or after the watch's
-    park depending on which workflow the engine runs first. A promise moves nothing either
-    (`MOVES_NOTHING`). Anything else since the park — a re-queue, a stop, a move made on the
-    vendor's own screen, a delivery — means the card is no longer held there, and so does a merge
-    that was not the job's settle: a box's own merge, or a promotion chain's, whose last stage is a
-    production gate a person releases (`released`), never this."""
+    WHAT FOLLOWS THE PARK MAY BE ONLY MORE OF IT: the watch run again by `recheck` parks the card
+    again, and a question asked or answered on it changes nothing about where the deploy left it.
+    A card the first look of an operator's `recheck` had looked at was no longer held, and so was
+    never delivered by the later green run (the review of 2026-12-12). THE JOB'S TELLING IS STEPPED
+    OVER: it writes no column, and it lands before or after the watch's park depending on which
+    workflow the engine runs first. A promise moves nothing either (`MOVES_NOTHING`). Anything else
+    since the park — a re-queue, a stop, a move made on the vendor's own screen, a delivery —
+    means the card is no longer held there (`card_state.of` reads those from the facts), and so
+    does a merge that was not the job's settle: a box's own merge, or a promotion chain's, whose
+    last stage is a production gate a person releases (`released`), never this."""
     moves = [row for row in getattr(history, "rows", ()) or ()
              if str(getattr(row, "event", "") or "") not in MOVES_NOTHING and not _a_telling(row)]
-    if len(moves) < 2:
+    settled = [i for i, row in enumerate(moves) if _settled(row, "merged", "merged")]
+    if not settled:
         return False
-    merge, park = moves[-2], moves[-1]
-    return _settled(merge, "merged", "merged") and _settled(park, "parked", "on_hold")
+    after = moves[settled[-1] + 1:]
+    return (bool(after) and all(str(getattr(r, "event", "") or "") in _AFTER_THE_PARK
+                                for r in after)
+            and _settled(after[0], "parked", "on_hold"))
+
+
+def deploy_evidence(history) -> dict:
+    """What the card's record says of the deploy that did not go green — the failing stage, the run
+    and the telling lines of its log (`facts["deploy"]` of the watch's park) — as the latest row
+    that holds any. `{}` when none does: nothing was read, and the reader says its generic words."""
+    for row in reversed(tuple(getattr(history, "rows", ()) or ())):
+        deploy = (getattr(row, "facts", None) or {}).get("deploy")
+        if (isinstance(deploy, dict) and str(deploy.get("status") or "") != "success"
+                and any(deploy.get(k) for k in ("stage", "excerpt", "run_url"))):
+            return dict(deploy)
+    return {}
+
+
+def merged_unconfirmed(history) -> bool:
+    """Whether the job's settle at the merge (`merged`, by the workflow, written only when the
+    watched deploy is the card's LAST stage) is the card's latest move: the change is merged, and
+    nothing — no green watch's delivery, no park — says what became of its deploy.
+
+    A DEPLOY WATCH THAT DIED LEAVES NO PARK (seen on a deployment: a transient read error ended
+    the watch, and the card sat at its merge for a day, in no list and in no round, because
+    `held_by_its_deploy` needs the watch's park). The record then ends exactly here. The job's
+    telling and a promise are stepped over as there; a card held by its deploy is not this one."""
+    stands = [r for r in getattr(history, "rows", ()) or ()
+              if str(getattr(r, "event", "") or "") not in MOVES_NOTHING and not _a_telling(r)]
+    return bool(stands) and _settled(stands[-1], "merged", "merged")

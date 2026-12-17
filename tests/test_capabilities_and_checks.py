@@ -292,20 +292,25 @@ def _move_billing(bed: Bed) -> None:
 def test_a_concept_whose_code_moved_is_named_stale_in_the_prompt(bed):
     """The billing concept was published against bytes the billing service no longer has. The
     turn's check finds it against the code mounted for billing — not the manifest, which says
-    nothing moved — and the prompt names it, and the flow that cites the same file, as stale."""
+    nothing moved.
+
+    AMENDED 2026-12-14 (#1460, ADR-0052 D20 as amended): it, and the flow that cites the same file,
+    are left out of the turn's view rather than named one by one, and one line each says so and
+    which folders' code to read (`tests/test_no_reader_is_given_a_stale_description.py`)."""
     _move_billing(bed)
     harness = _Recording()
     bed.module(agent=harness).answer("is the freight on the invoice?")
     prompt = harness.prompts[0]
 
     assert "# Where the map is thin (checked against the code mounted for this turn)" in prompt
-    assert ("- `quayside-billing` — 'Invoicing a placed order' is STALE: it no longer matches the "
-            "code mounted this turn (stale: `billing/invoicing.py` — bytes moved") in prompt
-    assert ("- the flow 'An order is invoiced the moment it is placed' is STALE: it no longer "
-            "matches the code mounted this turn (stale: `billing/invoicing.py`") in prompt
-    # the concepts of the services whose code did not move are not named
-    assert "'Placing an order' is STALE" not in prompt
-    assert "'The freight calculation' is STALE" not in prompt
+    assert ("- 1 of 1 descriptions of quayside-billing do not match its code and were left out: "
+            "read the code for these areas: `billing/`") in prompt
+    assert ("- 1 of 1 descriptions of the flows across services do not match its code and were "
+            "left out: read the code for these areas: `billing/` of `quayside-billing`") in prompt
+    assert "is STALE" not in prompt
+    # the concepts of the services whose code did not move are not left out
+    assert "descriptions of quayside-orders" not in prompt
+    assert "descriptions of quayside-freight" not in prompt
 
 
 def test_a_stale_cited_concept_bounds_the_reading_and_is_named_in_the_answer(bed):

@@ -494,9 +494,10 @@ def test_preflight_loads_manifest_from_the_cache_not_registry_path(tmp_path, mon
 
 
 def test_preflight_never_resizes_a_split_child(tmp_path, monkeypatch):
-    # A ticket that is ITSELF a split child (its title carries the auto-split marker) must go
-    # straight to fit WITHOUT sizing — re-sizing recurses into a runaway cascade of
-    # ever-smaller Plan 92x tickets (the live incident). The sizer must NOT even be called.
+    # A ticket that is ITSELF a split child (its title carries the auto-split marker) is NEVER
+    # SPLIT AGAIN — re-sizing recursed into a runaway cascade of ever-smaller Plan 92x tickets
+    # (the live incident). It is still a card nobody wrote by contract, so it is rehearsed before
+    # the lane (ready-before-the-lane) — and a `split` answer for it is read as `fit`.
     from beeverforge.contracts import AcceptanceCriterion, Ticket
     from beeverforge.runtime.temporal.io import PreflightInput
 
@@ -528,12 +529,18 @@ def test_preflight_never_resizes_a_split_child(tmp_path, monkeypatch):
     monkeypatch.setattr(bot_mod, "forge_token", lambda: None)
     monkeypatch.setattr(factory_mod, "github_app_token_from_env", lambda: None)
 
-    def _boom():  # the sizer must never be constructed/called for a split child
-        raise AssertionError("sizer was called on a split child — should have skipped")
-    monkeypatch.setitem(harnesses.HARNESSES, "claude_code", lambda **kw: _boom())
+    from tests.a_rehearsed_plan import planned
+
+    # the rehearsal answers SPLIT, children and all — for a child that is never acted on
+    resplit = planned('{"verdict": "split", "reasons": "two outcomes", "children": '
+                      '[{"title": "a", "objective": "o", "criteria": ["c"]}, '
+                      '{"title": "b", "objective": "o2", "criteria": ["c2"]}]}', 1)
+    monkeypatch.setitem(harnesses.HARNESSES, "claude_code",
+                        lambda **kw: _FakeSizerAdapter(resplit))
 
     result = acts._do_preflight(PreflightInput(project="books", issue="385"))
     assert result.verdict == "fit" and result.degraded is None  # scoped already → straight to code
+    assert result.children == [], "a split child is never split again"
 
 
 def test_preflight_degrades_visibly_when_the_repo_is_unreachable(monkeypatch):

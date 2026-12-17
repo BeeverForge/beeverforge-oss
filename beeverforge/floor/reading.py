@@ -13,7 +13,7 @@ THREE CADENCES, BECAUSE THE READS COST WILDLY DIFFERENT AMOUNTS — measured, no
                                 `view.LIST_TTL_S` of it (#754). Safe every couple of seconds.
     slow   1+N+P schedule reads the poller's cadence, the build stamps, and the registry with
            + git per project    each project's box.
-                                `intake` describes the poller, one schedule per enabled project,
+                                `intake` describes the poller, one schedule per project with rounds,
                                 and one more for each project declaring a `product` — 2 reads for
                                 one project, 11 for five with products (measured 2026-09-16), one
                                 round trip after another. Doing that on the fast tick turns a
@@ -69,8 +69,12 @@ FAST: tuple[str, ...] = ("jobs",)
 SLOW: tuple[str, ...] = ("intake", "build", "projects")
 COSTLY: tuple[str, ...] = ("budget",)
 EVERYTHING: tuple[str, ...] = FAST + SLOW + COSTLY
+#: READ ONLY BY A CALLER THAT ASKS: the deploy watches, one listing, which the ladder does not
+#: judge — `beeverforge poller status` and the pause say them, because a card whose deploy is
+#: watched is in flight between its merge and its delivery, and its job is not.
+ON_ASK: tuple[str, ...] = ("watches",)
 
-_KNOWN = frozenset(EVERYTHING)
+_KNOWN = frozenset(EVERYTHING + ON_ASK)
 
 
 async def gather(client=None, *, want: tuple[str, ...] = FAST + SLOW,
@@ -100,7 +104,7 @@ async def gather(client=None, *, want: tuple[str, ...] = FAST + SLOW,
         raise ValueError(f"gather() cannot read {unknown} — known fields are {sorted(_KNOWN)}")
 
     got = FloorInputs(now=now or datetime.now(UTC), budget=budget)
-    needs_engine = bool({"jobs", "intake"} & set(want))
+    needs_engine = bool({"jobs", "intake", "watches"} & set(want))
 
     if needs_engine:
         client, got.connected, got.engine_address, got.engine_error = await _engine(client)
@@ -113,6 +117,8 @@ async def gather(client=None, *, want: tuple[str, ...] = FAST + SLOW,
         from beeverforge.runtime.temporal import max_concurrent_jobs
 
         got.slots = max_concurrent_jobs()
+    if "watches" in want and got.connected:
+        got.watches = await _watches(client)
     if "intake" in want and got.connected:
         got.intake = await _intake(client, now=got.now)
     # THE SLOW TIER LEAVES THE LOOP (#748), the rule `_budget_cached` follows since #240/#241:
@@ -148,7 +154,8 @@ async def gather(client=None, *, want: tuple[str, ...] = FAST + SLOW,
 #:
 #: MEASURED, NOT GUESSED (2026-09-16, driving `tv.intake` with a client that counts
 #: `get_schedule_handle(...).describe()`): one `intake` costs **1 + N + P** describes — one for the
-#: poller, one per enabled project's watch schedule, one more per project declaring a `product`.
+#: poller, one per project whose rounds are on (its watch schedule), one more per such project
+#: declaring a `product`.
 #: 1 project → 2, 3 → 4, 3 with products → 7, 5 with products → 11. They are SEQUENTIAL
 #: (`{sid: await _one(sid) for sid in ...}`), so that is that many round trips one after another.
 #: The panel asks for this on every engine frame, and the stream ticks every 2 seconds.
@@ -512,6 +519,18 @@ async def _jobs(client) -> list[dict] | None:
         return None
 
 
+async def _watches(client) -> list[dict] | None:
+    """The deploy watches running now (`view.list_watches`), or None when they could not be
+    listed: an unread list is never "no watch"."""
+    try:
+        from beeverforge.runtime.temporal import view as tv
+
+        return await tv.list_watches(client)
+    except Exception as exc:  # noqa: BLE001 — the floor degrades, it never 500s
+        log.warning("floor: could not list the deploy watches (%s)", str(exc)[:160])
+        return None
+
+
 async def _intake(client, *, now: datetime | None = None) -> dict | None:
     """The FLOOR's reader: `intake_cached`, degraded to unread rather than raised.
 
@@ -559,8 +578,44 @@ def _projects() -> list[dict] | None:
                      # the poller last left waiting behind what. The ladder joins the running
                      # count from the job list it reads.
                      "lane": lanes.lane_of(p), "lane_waits": lanes.recorded(p.name),
-                     "language": str(getattr(p, "language", "") or "")})
+                     "language": str(getattr(p, "language", "") or ""),
+                     # THE DOOR BEFORE THE LANE, MEASURED (ready-before-the-lane §4): ESCAPED and
+                     # FALSE HOLDS, for the people who run the deployment — None when the store
+                     # could not be read, which the floor leaves out rather than calling zero
+                     "readiness": _readiness_of(p),
+                     # …AND THE START CHECK, MEASURED (proof at the source): the holds at the
+                     # merge it could have known — None when the store could not be read
+                     "start_check": _escapes_of(p)})
     return rows
+
+
+def _readiness_of(project) -> dict | None:
+    """The two readiness counters of `project` (`runtime/ready.py::counters`), or None when they
+    could not be read — said in the log there."""
+    try:
+        from beeverforge.runtime import ready
+
+        counted = ready.counters(project)
+        # HOW THE DOOR STANDS, beside what it counted: "0 held" reads one way of a gate and
+        # another of a door that holds nothing
+        return None if counted is None else {**counted, "door": ready.mode_of(project)}
+    except Exception as exc:  # noqa: BLE001 — an unread counter is left out, never zero
+        log.warning("floor: the readiness counters of %s could not be read (%s)",
+                    getattr(project, "name", "?"), str(exc)[:160])
+        return None
+
+
+def _escapes_of(project) -> dict | None:
+    """The start check's escapes of `project` (`runtime/escapes.py::counters`), or None when they
+    could not be read — said in the log there."""
+    try:
+        from beeverforge.runtime import escapes
+
+        return escapes.counters(project)
+    except Exception as exc:  # noqa: BLE001 — an unread counter is left out, never zero
+        log.warning("floor: the start check's escapes of %s could not be read (%s)",
+                    getattr(project, "name", "?"), str(exc)[:160])
+        return None
 
 
 def _build() -> dict | None:

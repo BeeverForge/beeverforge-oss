@@ -607,7 +607,9 @@ def test_the_briefing_says_it_could_not_read_the_log_rather_than_that_there_is_n
 
 
 def _poller(monkeypatch, *, jobs):
-    """`floor.gather` answering a held poller and `jobs` — `None` when the list was unread."""
+    """`floor.gather` answering a held poller and `jobs` — `None` when the list was unread. The
+    deploy watches, which the status and the pause ask for beside the jobs, are read with them:
+    none, or unread when the jobs were."""
     from beeverforge.floor import reading as floor_reading
     from beeverforge.runtime.temporal import schedule
 
@@ -615,6 +617,7 @@ def _poller(monkeypatch, *, jobs):
 
     async def _gather(client=None, *, want=(), **_kw):
         return floor.FloorInputs(intake=intake, jobs=None if jobs is None else list(jobs),
+                                 watches=None if jobs is None else [],
                                  connected=jobs is not None)
 
     async def _hold(*, on, note):

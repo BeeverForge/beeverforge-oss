@@ -510,7 +510,7 @@ def test_the_already_asked_section_names_nobody(monkeypatch):
     from beeverforge.memory import store as loop_store
     from beeverforge.product.corpus import Requirement
 
-    monkeypatch.setattr(loop_store, "read", lambda project: [])
+    monkeypatch.setattr(loop_store, "read", lambda project, **_k: [])
     corpus = Corpus(requirements=[Requirement(number=7, slug="exportar-csv",
                                               title="Exportar CSV dos relatórios",
                                               path="0007-exportar-csv.md",

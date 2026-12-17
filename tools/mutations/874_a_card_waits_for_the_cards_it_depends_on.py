@@ -13,10 +13,11 @@ TEST = "tests/test_a_card_waits_for_the_cards_it_depends_on.py"
 ACTS = "beeverforge/runtime/temporal/activities.py"
 
 MUTATIONS = [
+    # re-pinned 2026-12-14: a circle of waits holds its cards like any other wait
     ("a running prerequisite no longer holds its dependent (the `d in running` clause)",
      ACTS,
-     "and ((d in in_column and not waits_back(d, me)) or d in running\n",
-     "and ((d in in_column and not waits_back(d, me))\n"),
+     '                if d in in_column or d in running or (d in found and not found[d].delivered)]\n',
+     '                if d in in_column or (d in found and not found[d].delivered)]\n'),
 
     ("only an ADMITTED prerequisite holds (`admitted` instead of `in_column`): a box-gated card "
      "holds nothing",
@@ -24,10 +25,8 @@ MUTATIONS = [
      "    in_column = {key(ref): ref for ref in open_refs}\n",
      "    in_column = {key(ref): ref for ref in admitted}\n"),
 
-    ("the cycle exemption is gone: a cycle of waits holds both cards for ever",
-     ACTS,
-     "(d in in_column and not waits_back(d, me))",
-     "(d in in_column)"),
+    # RETIRED 2026-12-14: the exemption is what started every card of a circle at once; the
+    # reversed claim is in `no_circle_of_waits_is_filed_nor_started.py`
 
     ("a running prerequisite of another spelling is not matched (refs not qualified alike)",
      ACTS,

@@ -19,8 +19,10 @@ after its slices were cut (amended 2026-10-04): a card joining a requirement's p
 one card's filing can carry, and which moves nothing (`MOVES_NOTHING`). The ADR's slice 4, #448
 slice 6 (amended 2026-10-05), decides the requester's loop past the pull request: `resumed`,
 `accepted`, `staged`, `stage_rejected` and `released`, with `merged` telling its requester and
-`delivered` allowed from a card the record holds merged or staged (`HELD`). Only `picked_up` is
-still undecided.
+`delivered` allowed from a card the record holds merged or staged (`HELD`). `picked_up` was the last
+undecided (amended 2026-12-13): a job began on the card — a fact the record keeps, which moves
+nothing (`MOVES_NOTHING`). `instructed` joined it (2026-12-15): a person's comment on a held card,
+read as an instruction — the one reading a start door lifts a hold by — which moves nothing either.
 """
 
 from __future__ import annotations
@@ -59,6 +61,8 @@ class CardEvent(StrEnum):
     REOPENED = "reopened"
     EDITED = "edited"
     PROMISED = "promised"
+    INSTRUCTED = "instructed"
+    AMENDED = "amended"
 
 
 class State(StrEnum):
@@ -169,9 +173,13 @@ ALLOWED: dict[CardEvent, frozenset[State]] = {
     # job still waits there is the engine's to answer (`catalog._card_move`), as for a close
     CardEvent.PROMOTED: frozenset({State.BACKLOG, State.TODO, State.WAITING_ON_A_PERSON}),
     # A PERSON RE-ARRANGES THE OPERATOR'S COLUMNS without spending: out of the queue, back to the
-    # backlog. Never out of the factory's columns — a card a job holds is ended by `stop`, `skip`
-    # or `discard`, which tell the job; a drag would leave it running with nothing telling it
-    CardEvent.REORDERED: frozenset({State.BACKLOG, State.TODO}),
+    # backlog. Never out of the factory's columns while a job holds the card — a card a job holds
+    # is ended by `stop`, `skip` or `discard`, which tell the job; a drag would leave it running
+    # with nothing telling it. AND OUT OF A PARK WHERE NO JOB IS (T1): a needs-action column also
+    # holds cards nothing is behind — no job, no question, no delivery to come — and such a card's
+    # real state is the backlog; whether a job holds it is the engine's to answer, asked by the
+    # rows before the door (`runtime/card_state.py`, `catalog._card_move`), as for `promoted`
+    CardEvent.REORDERED: frozenset({State.BACKLOG, State.TODO, State.WAITING_ON_A_PERSON}),
     # THE TEXT IS CORRECTED BEFORE THE FACTORY READS IT (#150): an agent works from the text it
     # read at pickup, so after it the card is the factory's and a correction is a comment. A card
     # corrected at the merge gate, judged again with its review marked out of date, is #448 slice 1
@@ -187,8 +195,11 @@ ALLOWED: dict[CardEvent, frozenset[State]] = {
     # one it was handed (a refusal or a pull request found already open happen before the first
     # progress mark), `running` is what its progress marks show, and a person's gate is where a
     # resumed job, a repair pass or a re-review starts from. Never a card that is gone: a job
-    # whose card was closed under it does not move it back onto the board.
-    CardEvent.REFUSED: frozenset({State.TODO, State.RUNNING, State.WAITING_ON_A_PERSON}),
+    # whose card was closed under it does not move it back onto the board. AND FROM THE BACKLOG
+    # (ready-before-the-lane): the door before the lane refuses a card the Tech Lead was asked to
+    # queue, before any job holds it — the card stays where it is, awaiting refinement on record.
+    CardEvent.REFUSED: frozenset({State.BACKLOG, State.TODO, State.RUNNING,
+                                  State.WAITING_ON_A_PERSON}),
     # A PULL REQUEST IS ONE EVENT, whoever hands it to the door: the box that opened it (or found
     # it already open), the merge watch and the hourly round that tell its requester (#401). One
     # rule for all three, the box's: TO-DO is right for it — a job re-picked from the queue finds
@@ -203,6 +214,23 @@ ALLOWED: dict[CardEvent, frozenset[State]] = {
     # is no longer to come, and a promise waiting on it waits for a transition it will not make
     CardEvent.PROMISED: frozenset({State.BACKLOG, State.TODO, State.RUNNING,
                                    State.WAITING_ON_A_PERSON, State.MERGED, State.STAGED}),
+    # A JOB BEGAN ON THE CARD (ADR-0055 amended 2026-12-13): from the queue, from the backlog when
+    # an admin started it by name, from its own progress mark when the job runs again, and from a
+    # park it resumes. Never a card that is done or gone, which no job works on
+    CardEvent.PICKED_UP: frozenset({State.BACKLOG, State.TODO, State.RUNNING,
+                                    State.WAITING_ON_A_PERSON, State.MERGED, State.STAGED}),
+    # A PERSON'S COMMENT ON A HELD CARD, READ AS AN INSTRUCTION (2026-12-15): the order reader of
+    # the Tech Lead's answer found that it supplies what was missing, corrects the card or tells
+    # the factory to run it again — never a question. Where a held card is: no job holds it, so
+    # the backlog, the queue a person dragged it to, or a needs-action column nothing is behind
+    CardEvent.INSTRUCTED: frozenset({State.BACKLOG, State.TODO, State.WAITING_ON_A_PERSON}),
+    # A SENTENCE OF THE CARD'S BODY THE PLATFORM BROUGHT UP TO DATE, wherever the card is (flow v3):
+    # the card said it builds on a part that was "not filed yet", and the part has a card. It is
+    # true of a card in the queue, one under a job and one delivered alike, and is never a reason
+    # to move one: a card that is done stays done. Not a card that is removed: no body to write
+    CardEvent.AMENDED: frozenset({State.BACKLOG, State.TODO, State.RUNNING,
+                                  State.WAITING_ON_A_PERSON, State.MERGED, State.STAGED,
+                                  State.DELIVERED, State.CLOSED}),
     # THE REQUESTER'S LOOP PAST THE PULL REQUEST (#448 slice 6, ADR-0055 amended 2026-10-05), on a
     # card the factory holds. A pass sent back from the merge gate or the last one; a yes recorded
     # against what was tried; the box at a production gate, and the round asking about it; a "not
@@ -240,7 +268,8 @@ WHERE_NO_BOARD_PLACES_IT: frozenset[CardEvent] = frozenset({
     CardEvent.WITHDRAWN, CardEvent.REMOVED, CardEvent.QUESTION_ANSWERED, CardEvent.PARKED,
     CardEvent.DELIVERED, CardEvent.ADJUSTED, CardEvent.FILED, CardEvent.PROMOTED,
     CardEvent.REORDERED, CardEvent.EDITED, CardEvent.QUESTION_ASKED, CardEvent.REFUSED,
-    CardEvent.PR_OPENED, CardEvent.MERGED, CardEvent.PROMISED, *READ_FROM_THE_RECORD})
+    CardEvent.PR_OPENED, CardEvent.MERGED, CardEvent.PROMISED, CardEvent.PICKED_UP,
+    CardEvent.INSTRUCTED, CardEvent.AMENDED, *READ_FROM_THE_RECORD})
 
 #: THE EVENTS THAT MOVE NOTHING (#414): what they record is a fact about the card's promises, never
 #: where the card is — no column, no write to the card, no snapshot to forget, and the state after
@@ -248,8 +277,15 @@ WHERE_NO_BOARD_PLACES_IT: frozenset[CardEvent] = frozenset({
 #: (`record.History.latest_move`), never one of these: the sweep supersedes an older transition's
 #: late effect only by a newer move, and an observed change is judged against the last move. A
 #: requirement's promise recorded on a card a moment after its filing must neither stand for where
-#: the card is nor strand the filing's placement, which the sweep would otherwise repair.
-MOVES_NOTHING: frozenset[CardEvent] = frozenset({CardEvent.PROMISED})
+#: the card is nor strand the filing's placement, which the sweep would otherwise repair. AND A JOB
+#: THAT BEGAN (`picked_up`): the column of a running card is the box's progress marks' to write, and
+#: a person who drags the card on the vendor's board is judged against where it was last placed.
+#: AND A COMMENT READ AS AN INSTRUCTION (`instructed`): a fact about what lifts a hold, which leaves
+#: the card where it is. AND A SENTENCE OF ITS BODY BROUGHT UP TO DATE (`amended`): the write is the
+#: caller's, the record says who made it and why, and the card stays where it was — delivered,
+#: closed or under a job.
+MOVES_NOTHING: frozenset[CardEvent] = frozenset({CardEvent.PROMISED, CardEvent.PICKED_UP,
+                                                 CardEvent.INSTRUCTED, CardEvent.AMENDED})
 
 #: THE ROWS THAT STOP AT A FAILED WRITE TO THE CARD — the one exception to "one effect failing
 #: does not stop the next" (`executor.apply`). A question waits only on a card that was parked for
@@ -259,6 +295,14 @@ MOVES_NOTHING: frozenset[CardEvent] = frozenset({CardEvent.PROMISED})
 #: follows the failed write is not applied, and nothing of the row converges: its caller went on
 #: without it.
 STOPS_AT_A_FAILED_WRITE: frozenset[CardEvent] = frozenset({CardEvent.QUESTION_ASKED})
+
+#: The fact a move to the backlog carries when a start door turned the card away unchanged
+#: (`runtime/endings.py`): the one move whose comment says why.
+TURNED_AWAY = "turned_away_unchanged"
+#: …and the fact a move to the backlog carries when a door before the lane found that the factory
+#: cannot do the card yet — a capability the deployment lacks (ready-before-the-lane): the digest
+#: its one comment, to the requester, was written for.
+CANNOT_YET = "cannot_yet"
 
 #: Who `by` is when nobody of ours made the change: the board sweep found it on the tracker, made
 #: in the vendor's own interface, and the record did not hold it (D8). The door judges such an
@@ -482,10 +526,14 @@ def _row(event: CardEvent, facts: Mapping[str, object]) -> tuple[Effect, ...]:
         # (`STOPS_AT_A_FAILED_WRITE`), so no question waits on a card that was not parked for it
         return (Comment(), Column("needs_refinement"), Loops("ask"), Forget())
     if event is CardEvent.REFUSED:
-        # THE FACTORY WILL NOT BUILD THE CARD AS WRITTEN (#414) — its spec or its plan gate said
-        # so, and the card goes back to a person to refine. The box said why on the card as it
-        # refused it; what follows here is the column and the snapshot
-        return (Column("needs_refinement"), *_said(facts), Forget())
+        # THE FACTORY WILL NOT BUILD THE CARD AS WRITTEN (#414) — its spec, its size or a run that
+        # changed nothing said so — AND REFINING IT IS THE PRODUCT OWNER'S, NEVER THE LANE'S: the
+        # card goes back to the BACKLOG awaiting refinement (its record holds the run's finding,
+        # `runtime/endings.py`), where it can be corrected through this door, and no job holds it.
+        # It went to Needs Action, under a parked job that held its project's lane for hours. The
+        # box said why on the card as it refused it; what follows here is the column and the
+        # snapshot
+        return (Column("backlog"), *_said(facts), Forget())
     if event is CardEvent.PR_OPENED:
         # THE CHANGE IS IN A PULL REQUEST (#414): on the merge gate's column when a person is the
         # blocker, in review when the factory is the one watching it. And WHEN A PERSON DECIDES
@@ -573,7 +621,15 @@ def _row(event: CardEvent, facts: Mapping[str, object]) -> tuple[Effect, ...]:
         # position is not a promise — what the requester hears next is the work's own news
         return (Place("todo"), Forget())
     if event is CardEvent.REORDERED:
-        return (Place("backlog"), Forget())
+        # A CARD A START DOOR TURNED AWAY, unchanged since it last ended without delivering, is
+        # told why ONCE per (card, digest) — the door's comment on the move that carries the digest
+        # (`runtime/endings.py::turn_away`); every other move to the backlog says nothing
+        # A CARD MOVED OUT OF A NEEDS-ACTION COLUMN WITH NOTHING BEHIND IT (T1) is told why, once,
+        # on that move (`card_state.settle`) — and so is one the factory cannot do yet
+        said = (Comment(),) if ((facts.get(TURNED_AWAY) or facts.get(CANNOT_YET)
+                                 or facts.get("settled"))
+                                and facts.get("note")) else ()
+        return (Place("backlog"), *said, Forget())
     if event is CardEvent.EDITED:
         # the note says which parts moved (`card_edit_note`), on every row — the door's comment
         return (Comment(), Forget())
@@ -587,6 +643,19 @@ def _row(event: CardEvent, facts: Mapping[str, object]) -> tuple[Effect, ...]:
         # answered its requester, and a reused card was told which requirement it now serves
         # (`module._reused_card`). It moves nothing (`MOVES_NOTHING`)
         return (Loops("open"),)
+    if event is CardEvent.PICKED_UP:
+        # A JOB BEGAN: the fact is what the record was missing, and nothing follows it — the box
+        # marks the column, and nobody is told a start
+        return ()
+    if event is CardEvent.INSTRUCTED:
+        # A COMMENT READ AS AN INSTRUCTION (2026-12-15): the fact is what the start door lifts a
+        # hold by (`runtime/endings.py`), and nothing follows it — the card stays where it is, and
+        # the Tech Lead's reply under the comment says what came of it
+        return ()
+    if event is CardEvent.AMENDED:
+        # THE BODY WAS WRITTEN BY THE CALLER (`act`) AND THE RECORD IS THE WHOLE OF THE ROW: no
+        # comment on a card that may be closed, no column, no snapshot to forget
+        return ()
     raise KeyError(f"no slice has decided what follows {event.value!r} — it is refused in every "
                    f"state until one does (ADR-0055 D2)")
 
@@ -615,8 +684,10 @@ def after(event: CardEvent, facts: Mapping[str, object] | None = None) -> State 
     if event is CardEvent.QUESTION_ANSWERED:
         before = str(facts.get("before") or "")
         return State.TODO if before in _STILL_PARKED else State(before)
-    if event in (CardEvent.PARKED, CardEvent.ADJUSTED, CardEvent.QUESTION_ASKED,
-                 CardEvent.REFUSED):
+    if event is CardEvent.REFUSED:
+        # awaiting refinement with the product owner, in the backlog — no job holds it
+        return State.BACKLOG
+    if event in (CardEvent.PARKED, CardEvent.ADJUSTED, CardEvent.QUESTION_ASKED):
         return State.WAITING_ON_A_PERSON
     if event is CardEvent.PR_OPENED:
         return State.WAITING_ON_A_PERSON if facts.get("needs_person") else State.RUNNING

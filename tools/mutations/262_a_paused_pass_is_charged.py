@@ -110,11 +110,12 @@ MUTATIONS = [
      "        return self._charged(RunResult(ticket_id=ticket.id, state=state, branch=branch, "
      "note=note,\n"
      "                                       retry_at=retry_at, resume_handle=handle,\n"
-     "                                       spent_turns=getattr(self, \"_turns\", 0)))\n",
-     "        return RunResult(ticket_id=ticket.id, state=state, branch=branch, note=note,\n"
-     "                         retry_at=retry_at, resume_handle=handle,\n"
-     "                         spent_turns=getattr(self, \"_turns\", 0),\n"
-     "                         agent_runs=getattr(self, \"_agent_runs\", []))\n"),
+     "                                       spent_turns=getattr(self, \"_turns\", 0),\n",
+     # re-pinned (T7): the pause carries the outbox on the lines after this one
+     "        return (RunResult(ticket_id=ticket.id, state=state, branch=branch, note=note,\n"
+     "                          retry_at=retry_at, resume_handle=handle,\n"
+     "                          agent_runs=getattr(self, \"_agent_runs\", []),\n"
+     "                          spent_turns=getattr(self, \"_turns\", 0),\n"),
 
     ("THE HOLD AS IT WAS: the rows by default, and the total only if the caller passed one",
      MACHINE,

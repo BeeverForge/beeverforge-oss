@@ -63,7 +63,10 @@ _PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
                  r".{0,30}\b(triagem|board|quadro|casa|house|triage)s?\b", re.IGNORECASE)),
     ("needs_action", re.compile(
         _START + r"(olh(a|ar|e)|v[êe]|ver|revis(a|ar|e)|check|look)\b"
-                 r".{0,30}\b(needs?[- ]action|impedimentos?|parad[ao]s?|bloquead[ao]s?)\b",
+                 r".{0,30}\b(needs?[- ]action|needs?[- ]business[- ]review"
+                 r"|needs?[- ]tech[- ]intervention|precisa(m)? de a[çc][ãa]o"
+                 r"|revis[ãa]o de neg[óo]cios?|interven[çc][ãa]o t[ée]cnica"
+                 r"|impedimentos?|parad[ao]s?|bloquead[ao]s?)\b",
         re.IGNORECASE)),
     # RETIRED 2026-10-10 (#565): `accept`, `decision` and `drop` are acts the role proposes —
     # `[[ACORDO: REQ-N]]`, `[[REGISTRO: REQ-N; …]]`, `[[DESCARTE: REQ-N; …]]`
@@ -92,16 +95,18 @@ _PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     # (`role.REQUIREMENT_ACTS`). What this row guarded — only what the person told the role to
     # note down, never a hypothesis discussed or a rhetorical question — is in that marker's
     # instruction; the branch it reached (`engine._run_intent`) still refuses a question.
-    # "o que entra agora?" — the product owner's own question, and the one that keeps a factory
-    # from sitting idle beside a full backlog.
-    # The queue-word group is REQUIRED. Optional, it made bare "o que fazemos" a trigger — so
-    # "o que fazemos com esse erro de ontem?" answered with a queue proposal ending in "Aprovo?",
-    # and STAGED a pending whose admin "sim" would promote tickets (spend money) in a thread where
-    # nobody mentioned the queue. A question about an incident must never arm the spend gate.
+    # "monta a fila", "propose the next queue" — ASKED FOR A PROPOSAL, IN THOSE WORDS.
+    #
+    # THE QUESTIONS LEFT THIS ROW (2026-12-14): "o que entra agora?", "próximos da fila?", "what's
+    # next in the queue?" matched it, and a person who asked what was authorised was answered with
+    # a queue to approve. A question goes to the role, which reads the queue and answers it
+    # (`acts.procedure("queue")`); asked what SHOULD come next, the role proposes it with its
+    # marker. The queue word stays REQUIRED: without it a question about yesterday's incident once
+    # ended in "Aprovo?", with a pending whose admin "sim" would spend.
     ("queue", re.compile(
-        _START + r"(?:(o )?que (entra|vem|fazemos|come[çc]amos)|pr[óo]xim[ao]s?|"
-                 r"sugere?|sugir|monta|prioriz\w*|what.s next|next up)\b"
-                 r".{0,30}\b(agora|seguir|fila|todo|to-?do|sequ[êe]ncia|next|queue)\b",
+        _START + r"(?:suger\w*|sugir\w*|mont[ae]r?|prioriz\w*|prop[õo](?:e|em|nha|r)"
+                 r"|suggest|propose|draft|prioriti[sz]e)\b"
+                 r".{0,30}\b(fila|todo|to-?do|sequ[êe]ncia|queue|sequence)\b",
         re.IGNORECASE)),
     # "pode começar?" / "vamos tocar isso" / "bora começar" — HOW A CLIENT ASKS FOR THE THING the
     # queue gesture above is named after. Every word in that pattern is operator vocabulary
@@ -147,6 +152,63 @@ _PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 _INTENTS: tuple[tuple[str, re.Pattern[str]], ...] = _PATTERNS
 
 
+# ── THE TWO LISTS A PERSON ASKS ABOUT, in question form ──────────────────────────────────────────
+#: A sentence that asks: it ends with "?", or it opens as a question or as "show me".
+_OPENS_A_QUESTION = re.compile(
+    r"^\W*(?:e |and |mas |but |ent[ãa]o |so )?" + _VOCATIVE +
+    r"(?:what|what's|which|who|is|are|any|anything|how many|show|list|tell|give|o que|qual|quais|"
+    r"quem|quantos|quantas|h[áa]|existe|existem|tem|temos|est[áa]|algum|alguma|mostra\w*|lista\w*|"
+    r"diz\w*|me d[áa])\b", re.IGNORECASE)
+_SENTENCES = re.compile(r"(?<=[.!?])\s+|\n+")
+
+#: Needs Tech Intervention, the board's column: by its name, or by what it holds. Read first:
+#: "needs tech intervention" has the word "needs" the other list uses too.
+_TECH = re.compile(
+    r"needs?[- ](?:an?\s+)?tech(?:nical)?[- ]intervention|interven[çc][ãa]o t[ée]cnica|"
+    r"(?:stuck|stopped|parked|halted)\s+(?:in|on|at)\s+(?:the\s+)?(?:factory|pipeline)|"
+    r"(?:parad[oa]s?|travad[oa]s?|presos?)\s+(?:na|em|d[ao])\s+f[áa]brica|"
+    r"f[áa]brica\b.{0,20}\b(?:parad[oa]|travad[oa]|presa?)", re.IGNORECASE)
+#: Needs Business Review, the product owner's list: by its name, by the name it had, and by what it
+#: holds: what is blocked, what waits for the person.
+_BUSINESS = re.compile(
+    r"needs?[- ](?:an?\s+)?business[- ]review|revis[ãa]o de neg[óo]cios?|"
+    r"(?:precisa|precisam|necessita|necessitam)\s+de\s+(?:uma\s+)?revis[ãa]o|"
+    r"needs?[- ]action|(?:precisa|precisam)\s+de\s+a[çc][ãa]o|"
+    r"\bblocked\b|\bbloquead[oa]s?\b|\bwhat(?:'s| is| are)?\s+(?:is\s+)?holding\b|"
+    r"\bwhat\s+needs\s+(?:me|my\b|a decision)|\bwaiting\s+(?:for|on)\s+me\b|"
+    r"(?:precisa|precisam|espera|esperam|aguarda|aguardam)\s+(?:de |por )?(?:mim|minha decis[ãa]o)|"
+    r"\bimpedimentos?\b", re.IGNORECASE)
+
+BUSINESS_REVIEW, TECH_INTERVENTION = "business_review", "tech_intervention"
+
+#: The names Needs Business Review had before, as a person still writes them.
+_OLD_BUSINESS_NAME = re.compile(r"needs?[- ]action|(?:precisa|precisam)\s+de\s+a[çc][ãa]o",
+                                re.IGNORECASE)
+
+
+def uses_the_old_name_of_the_business_list(text: str) -> bool:
+    """Whether a message that asks for the Needs Business Review list calls it by a name it had
+    before ("needs action"), so the facts can say that it is the same list."""
+    return asks_what_needs(text) == BUSINESS_REVIEW and bool(_OLD_BUSINESS_NAME.search(str(text)))
+
+
+def asks_what_needs(text: str) -> str:
+    """WHICH OF THE TWO LISTS A MESSAGE ASKS ABOUT, in the form of a question: `BUSINESS_REVIEW`
+    (Needs Business Review, the product owner's list, and what it was called before: "needs
+    action", "blocked", "what needs me"), `TECH_INTERVENTION` (the board's Needs Tech Intervention
+    column, what is stuck in the factory) or `""` for a message that asks about neither. Only a
+    sentence that asks — a "?" or how it opens — so "unblock #12" and "the export is blocked on
+    the vendor" ask nothing. The technical list is read first."""
+    for sentence in _SENTENCES.split(str(text or "")):
+        if not sentence.strip() or not (
+                sentence.rstrip(" \t*_\"'”»)").endswith("?") or _OPENS_A_QUESTION.search(sentence)):
+            continue
+        for kind, pattern in ((TECH_INTERVENTION, _TECH), (BUSINESS_REVIEW, _BUSINESS)):
+            if pattern.search(sentence):
+                return kind
+    return ""
+
+
 def _asks_rather_than_tells(text: str, end: int) -> bool:
     """Whether the gesture that ended at `end` sits inside a question — read by the floor's own
     gestures (`actions/floor_intents.py`), which still scan a message.
@@ -164,12 +226,25 @@ def _unquote(value: str) -> str:
     return value.strip().strip(_QUOTES).strip()
 
 
+#: A card as a message names one: `#33`, `DAR-7`, `acme/web#1` — never a bare number, which counts.
+_NAMES_A_CARD = re.compile(r"#\d{1,12}\b|\b[A-Z][A-Z0-9_]*-\d{1,12}\b")
+
+
 def match_intent(text: str) -> tuple[str, dict] | None:
     """`(intent, captures)` for the first row the message matches, or None."""
     body = text or ""
     for name, pattern in _INTENTS:
         m = pattern.search(body)
         if not m:
+            continue
+        if name == "needs_action" and asks_what_needs(body):
+            # A QUESTION ABOUT THE TWO LISTS IS ANSWERED FROM THE LIST ITSELF (`blockers_told`),
+            # not by the sweep that classifies the column's cards one by one
+            continue
+        if name == "queue" and _NAMES_A_CARD.search(body):
+            # A MESSAGE THAT NAMES A CARD IS ABOUT THAT CARD: "put #33 next in the queue" matched
+            # this shortcut and was answered with a proposal of what should start, which need not
+            # hold #33. It goes to the role, which has an act for a named card (`role.QUEUE_MARKER`)
             continue
         captures = {}
         for key, value in (m.groupdict() or {}).items():

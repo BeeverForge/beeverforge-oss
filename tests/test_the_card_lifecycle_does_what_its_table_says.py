@@ -213,7 +213,11 @@ def test_every_state_and_event_is_either_driven_through_the_door_or_refused(even
 
     if allowed(state, event, open_card=open_card) is None:
         assert moved.ok, moved.refused
-        assert ports.calls, "an allowed transition that wrote nothing"
+        # a job that began, and a comment read as an instruction, are the rows nothing follows
+        # (amended 2026-12-13, 2026-12-15): the record is the whole of each
+        assert ports.calls or event in (CardEvent.PICKED_UP, CardEvent.INSTRUCTED,
+                                        CardEvent.AMENDED), (
+            "an allowed transition wrote nothing")
     else:
         assert not moved.ok and moved.refused, "a refused transition said nothing"
         assert ports.calls == [], f"a refused transition wrote {ports.calls}"
@@ -463,7 +467,9 @@ def test_a_card_is_filed_and_moved_only_within_the_operators_two_columns():
                 f"{event} of a card the factory holds or finished")
     assert allowed(State.WAITING_ON_A_PERSON, CardEvent.PROMOTED) is None, (
         "a parked card no job waits on can no longer be queued again by hand")
-    assert allowed(State.WAITING_ON_A_PERSON, CardEvent.REORDERED) is not None
+    # A PARKED CARD NO JOB IS BEHIND GOES BACK TO THE BACKLOG (T1): its real state; whether a job
+    # holds it is the engine's, asked by the rows before the door, as for a promotion
+    assert allowed(State.WAITING_ON_A_PERSON, CardEvent.REORDERED) is None
     assert allowed(State.WAITING_ON_A_PERSON, CardEvent.EDITED) is not None
 
 
@@ -683,10 +689,17 @@ def test_a_promise_moves_nothing_and_opens_the_promise_it_carries():
     """`promised` is a fact about the card's promises, never about where it is: no write to the
     card, no column, no snapshot to forget — the state after is the state before, and on a card no
     board places it is still placed nowhere. What follows is the promise it carries, opened."""
-    assert MOVES_NOTHING == frozenset({CardEvent.PROMISED})
+    # AND A JOB THAT BEGAN (amended 2026-12-13): the start is a fact the story reads, and the column
+    # of a running card stays the box's progress marks' to write — nothing follows it at all. AND A
+    # COMMENT READ AS AN INSTRUCTION (2026-12-15): what a start door lifts a hold by, and no more.
+    # AND A SENTENCE OF THE BODY BROUGHT UP TO DATE (`amended`): the caller wrote it, the record
+    # says who and why
+    follows = {CardEvent.PROMISED: (Loops("open"),), CardEvent.PICKED_UP: (),
+               CardEvent.INSTRUCTED: (), CardEvent.AMENDED: ()}
+    assert MOVES_NOTHING == frozenset(follows)
     for event in MOVES_NOTHING:
         row = consequences(event, {"owed": {"subject": "7"}})
-        assert row == (Loops("open"),), row
+        assert row == follows[event], row
         assert not any(isinstance(e, (*WRITES_THE_CARD, Forget)) for e in row), row
         for state in ALLOWED[event]:
             assert after(event, {"before": state.value}) is state, state

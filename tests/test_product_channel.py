@@ -314,11 +314,15 @@ def test_a_QUESTION_is_answered_and_nothing_is_staged():
 
 
 def test_a_request_the_role_could_not_draft_still_gets_its_answer():
-    """A draft with nothing testable is refused upstream — the person must still hear something."""
+    """A draft with nothing testable is refused upstream — the person must still hear something:
+    the role's answer told again without the requirement it announced, and, from a role that says
+    the same twice, that none was prepared (CHANGED ON PURPOSE, 2026-12-13)."""
+    from beeverforge.product import voice
+
     mod = _AskingModule()                        # no draft configured → draft() returns not-ok
     reply = chat_turn(_project(), text="melhora os relatórios", user=CLIENT,
                       thread="t1", module=mod)
-    assert "Hoje não dá pra editar" in reply
+    assert reply == voice.acts_not_done(["request"], language="pt-BR", shape="unprepared")
     assert pc.find_waiting("t1", project=_project()) == (None, None)
 
 

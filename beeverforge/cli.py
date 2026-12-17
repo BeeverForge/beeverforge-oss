@@ -1650,8 +1650,8 @@ poller_app = typer.Typer(help="The schedule that picks cards up.")
 app.add_typer(poller_app, name="poller")
 
 
-def _poller_reading() -> tuple[dict, list[dict] | None]:
-    """The schedule's state and the jobs in flight, from ONE gather.
+def _poller_reading() -> tuple[dict, list[dict] | None, list[dict] | None]:
+    """The schedule's state, the jobs in flight and the deploys being watched, from ONE gather.
 
     Both questions are asked together because the answer to either alone misleads. "Paused" reads
     as "safe to roll" and is not — a pause holds NEW pickups and does nothing to a job already
@@ -1660,18 +1660,39 @@ def _poller_reading() -> tuple[dict, list[dict] | None]:
 
     THE JOB LIST IS `None` WHEN IT COULD NOT BE READ (#298), never `[]`. `got.jobs or []` printed
     "in flight: nothing" for an engine that did not answer — right after a pause, the one moment
-    an operator reads that line as clear to roll the deployment."""
+    an operator reads that line as clear to roll the deployment.
+
+    AND THE WATCHES, because a merged card's deploy is in flight and its job is not: the job ends
+    at the merge, and this said "in flight: nothing" while the watch that delivers the card was
+    still running (`view.list_watches`)."""
     from beeverforge.floor import reading as floor
 
-    got = asyncio.run(floor.gather(want=("intake", "jobs")))
-    return (got.intake or {"known": False, "on": None, "note": ""}), got.jobs
+    got = asyncio.run(floor.gather(want=("intake", "jobs", "watches")))
+    return (got.intake or {"known": False, "on": None, "note": ""}), got.jobs, got.watches
 
 
 def _in_flight(jobs: list[dict]) -> list[dict]:
     return [j for j in jobs if j.get("status") == "running"]
 
 
-def _say_flight(jobs: list[dict] | None, *, after_pause: bool = False) -> None:
+#: WHETHER A RESTART IS SAFE FOR WHAT IS IN FLIGHT, said on its line. A job waiting on a person
+#: runs nothing until they answer, and the engine resumes it where it stopped; a running build is
+#: cut off. A deploy watch is a durable workflow that only reads and waits: it resumes by itself.
+_RESTART_SAFE_PARKED = "restart: safe — it waits on a person, and resumes where it stopped"
+_RESTART_NOT_SAFE = "restart: NOT safe — a running build is cut off by a restart"
+_RESTART_SAFE_WATCH = "restart: safe — the watch resumes by itself"
+
+
+def _say_flight(jobs: list[dict] | None, watches: list[dict] | None, *,
+                after_pause: bool = False) -> None:
+    """What is in flight, in lines a script can read: `in flight: nothing` or `in flight: N
+    job(s)`, then `watching: N deploy(s)` — `UNKNOWN` where a list could not be read — and under
+    each, one line per thing with whether a restart is safe for it."""
+    _say_jobs(jobs, after_pause=after_pause)
+    _say_watches(watches)
+
+
+def _say_jobs(jobs: list[dict] | None, *, after_pause: bool) -> None:
     if jobs is None:
         # AN UNREAD LIST IS NOT A DRAINED FLOOR (#298): say what could not be read, and after a
         # pause say what that means for a roll — the same caution as a job that IS running.
@@ -1687,14 +1708,33 @@ def _say_flight(jobs: list[dict] | None, *, after_pause: bool = False) -> None:
         return
     typer.echo(f"in flight: {len(running)} job(s)")
     for job in running:
+        # WAITING ON A PERSON is the engine's own flag (`floor.ladder.waits_on_a_person`'s first
+        # half): a live run at a gate or parked. A wedged run is not: it may be inside its build
+        restart = _RESTART_SAFE_PARKED if job.get("attention") is True else _RESTART_NOT_SAFE
         typer.echo(f"    {job.get('project') or '?'} #{job.get('issue') or '?'}"
-                   f"  {job.get('state') or job.get('status') or ''}")
+                   f"  {job.get('state') or job.get('status') or ''}  {restart}")
     if after_pause:
         # THE SENTENCE THIS COMMAND EXISTS TO PRINT. An operator pauses in order to roll the
         # deployment, and a pause that reads as "drained" is how a job is interrupted by somebody
         # who believed the opposite. The hold is on PICKUP; these are already past it.
         typer.echo("  the pause holds NEW pickups only — these are already running. Wait for "
                    "them before rolling the deployment.")
+
+
+def _say_watches(watches: list[dict] | None) -> None:
+    """Every card between its merge and its delivery, as a deploy being watched since its merge
+    (`view.list_watches`) — a line the job list never had: the job ends at the merge."""
+    if watches is None:
+        typer.echo("watching: UNKNOWN — the deploy watches could not be read (is the engine "
+                   "reachable?)")
+        return
+    typer.echo(f"watching: {len(watches)} deploy(s)")
+    for watch in watches:
+        card = (f"{watch.get('project')} #{watch.get('issue')}" if watch.get("project")
+                else str(watch.get("workflow_id") or "?"))
+        change = f" (change {watch['change']})" if int(watch.get("change") or 1) > 1 else ""
+        typer.echo(f"    {card}{change}  deploy being watched since {watch.get('since') or '?'}"
+                   f"  {_RESTART_SAFE_WATCH}")
 
 
 def _describe_intake(intake: dict) -> None:
@@ -1745,9 +1785,9 @@ def poller_status() -> None:
     # a question about a process, for a reader whose remedy is an install, while `beeverforge
     # floor` on the same machine named the install. Same sentence, same exit code as its siblings.
     _refuse_without_the_client("the poller's schedule cannot be read", code=2)
-    intake, jobs = _poller_reading()
+    intake, jobs, watches = _poller_reading()
     _describe_intake(intake)
-    _say_flight(jobs)
+    _say_flight(jobs, watches)
 
 
 @poller_app.command("pause")
@@ -1770,7 +1810,7 @@ def poller_pause(
     else:
         typer.echo("poller: PAUSED — no card in TO-DO will be picked up anywhere")
         typer.echo(f'  note: "{reason}"')
-    _say_flight(outcome.data["in_flight"], after_pause=True)
+    _say_flight(outcome.data["in_flight"], outcome.data.get("watching"), after_pause=True)
 
 
 @poller_app.command("resume")
@@ -2296,6 +2336,177 @@ def migrate_cmd(
         raise typer.Exit(1)
 
 
+waits_app = typer.Typer(help="What the cards of a board wait for.")
+app.add_typer(waits_app, name="waits")
+
+
+@waits_app.command("repair")
+@speaks_plainly("repair what the cards wait for")
+def waits_repair_cmd(
+    name: str = typer.Argument(..., help="the registered project"),
+    is_: list[str] = typer.Option(None, "--is",  # noqa: B008 — typer's own idiom
+                                  metavar="CARD=CARD",
+                                  help="the part the first card waits on IS the second card "
+                                       "(\"12=34\"); repeat it for each part"),
+    apply: bool = typer.Option(False, "--apply",
+                               help="Write the waits that are known. Without it, a dry run"),
+) -> None:
+    """Give the cards that wait on a TITLE the card they wait for.
+
+    A breakdown files a card that builds on a part it could not file waiting on that part's title.
+    When the part is filed later, by hand or under another title, nothing on the board told the
+    cards behind it. This lists every such title, the cards that wait on it, and the card it is:
+    the one card of the same requirement that carries the title, or the one you name with `--is`,
+    which every card waiting on the same part then waits for.
+
+    A DRY RUN BY DEFAULT: nothing is written before `--apply`, and a title nobody can place is never
+    guessed. With `--apply`, each card's own decision gains the number, through the card's door and
+    with one comment on it. A card a person decided for, or already settled, is left as it is, so
+    running it again writes nothing twice."""
+    from beeverforge.product import unfiled_waits
+
+    project = _get_project(name)
+    said: dict[str, str] = {}
+    for entry in is_ or []:
+        waits, sep, is_card = entry.partition("=")
+        if not (sep and waits.strip() and is_card.strip()):
+            typer.echo(f"✗ --is takes two cards, as in \"12=34\": “{entry}” is not that. Nothing "
+                       f"was written.")
+            raise typer.Exit(2)
+        said[waits.strip()] = is_card.strip()
+    try:
+        found = unfiled_waits.repair(project, said=said, apply_it=apply)
+    except unfiled_waits.NotRepaired as exc:
+        typer.echo(f"✗ {exc}. Nothing was written.")
+        raise typer.Exit(1) from None
+    if not found:
+        typer.echo("No open card waits on a title.")
+        return
+    for line in unfiled_waits.repair_lines(found, applied=apply):
+        typer.echo(line)
+    if not apply:
+        typer.echo(f"Dry run: nothing was written. Run `beeverforge waits repair {name} --apply`, "
+                   f"with the same --is, once this has been read.")
+    elif any(one.refs and len(one.written) < len(one.part.waiting) for one in found):
+        raise typer.Exit(1)
+
+
+records_app = typer.Typer(help="A product's design records, where they live.")
+app.add_typer(records_app, name="records")
+
+
+@records_app.command("move")
+@speaks_plainly("move the design records")
+def records_move_cmd(
+    name: str = typer.Argument(..., help="the registered project"),
+    apply: bool = typer.Option(False, "--apply",
+                               help="Move them: one commit in the context repository and one "
+                                    "card in the project for the code repository's half. Without "
+                                    "it, a dry run"),
+) -> None:
+    """Move a project's design records from its code repository to its product's context
+    repository, where design records live (T7).
+
+    A DRY RUN BY DEFAULT: every record, where it goes (the folder the context repository's
+    `.beeverforge/product.yaml` declares, `design-records/` by default) and what cites it, the
+    card that will be filed, and every file of the code repository that cites them and stays,
+    grouped — the tests that open a moved file named as failing until adapted. Nothing is
+    written. Read it before `--apply`. With `--apply`: the records are committed into the context
+    repository by the factory, ids and file names kept, each saying where it came from; then ONE
+    card is filed in the project, through its door into the backlog: taking the records out of the
+    code repository is a change to that code, built by the builder under the project's gates and
+    review — it removes them, leaves one pointer file in their folder, makes the manifest say
+    `docs.records: context` and adapts what cites them. Nothing is pushed to the code repository.
+    Safe to run again: what is there already is not written twice, and the card is named, never
+    filed twice. A record whose id or name the context repository holds with other words, a
+    tracker that cannot be reached, or a board that would start the card by itself stops
+    `--apply` before anything is written."""
+    from beeverforge.onboarding import move_records
+
+    project = _get_project(name)
+    if move_records.is_this_machine(project):
+        typer.echo(f"✗ {name}'s repository is a checkout on this machine, and `records move` "
+                   f"reads it through a forge — move the records by hand; nothing was moved.")
+        raise typer.Exit(2)
+    found, moved = move_records.move(project, apply_it=apply)
+    for line in found.lines():
+        typer.echo(line)
+    if found.refused:
+        raise typer.Exit(1)
+    if moved is None:
+        if found.moves:
+            typer.echo(f"Dry run: nothing was written. Run `beeverforge records move {name} "
+                       f"--apply` once this has been read.")
+        return
+    # WHAT WAS WRITTEN WHERE, AND WHAT IS NOT DONE: a half-done move says it
+    for line in moved.lines(found):
+        typer.echo(line)
+    if not (moved.ok and moved.card) and (moved.context_commit or not moved.ok):
+        raise typer.Exit(1)
+
+
+@records_app.command("cards")
+@speaks_plainly("correct the cards that cite the design records")
+def records_cards_cmd(
+    name: str = typer.Argument(..., help="the registered project"),
+    apply: bool = typer.Option(False, "--apply",
+                               help="Correct each card, with one comment on it. Without it, a "
+                                    "dry run"),
+) -> None:
+    """The open cards that cite a design record by the path it had before it moved.
+
+    `records move` lists and corrects them as it moves the records; this does it for a project whose
+    records moved before, read from what each record says of where it came from. A DRY RUN BY
+    DEFAULT: each card, the paths it names and where each record is now; nothing is written. With
+    `--apply` each card names the record where it lives, in its text and its front matter, through
+    the card's door with one comment. A card being worked on is left as it is and said. Safe to run
+    again: a corrected card cites nothing by a former path."""
+    from beeverforge.onboarding import records_cited
+
+    project = _get_project(name)
+    try:
+        found = records_cited.after_an_earlier_move(project, apply_it=apply)
+    except records_cited.Unread as exc:
+        typer.echo(f"✗ {exc}. Nothing was written.")
+        raise typer.Exit(1) from None
+    for line in records_cited.lines(found, applied=apply):
+        typer.echo(line)
+    if found and not apply:
+        typer.echo(f"Dry run: nothing was written. Run `beeverforge records cards {name} --apply` "
+                   f"once this has been read.")
+    if any(card.why for card in found):
+        raise typer.Exit(1)
+
+
+@records_app.command("where")
+@speaks_plainly("list where the design records live")
+def records_where_cmd(
+    name: str = typer.Argument("", help="one registered project, or nothing for every one"),
+) -> None:
+    """Where each registered project keeps its design records — read only.
+
+    Design records are product documents and live in the product's context repository. For every
+    project it says which: IN THE CONTEXT REPOSITORY (`docs.records: context`, with how many),
+    IN THE CODE REPOSITORY (with how many, and the `records move <project>` dry run to read),
+    MOVE HALF DONE (in both: moved, and the card that takes them out of the code repository not
+    delivered yet — named, and no command to run), NONE, or COULD NOT BE READ — a repository that
+    does not clone or a manifest that does not load, said as that and never as none (the exit code
+    is then 1). Two shallow clones per project, removed afterwards; nothing is written, no card is
+    filed."""
+    from beeverforge import registry as _registry_module
+    from beeverforge.onboarding import records_where
+
+    projects = [_get_project(name)] if name else _registry_module.ProjectRegistry().list()
+    if not projects:
+        typer.echo("No project is registered — nothing to read.")
+        return
+    found = [records_where.where(p) for p in projects]
+    for line in records_where.lines(found):
+        typer.echo(line)
+    if any(w.state == records_where.UNREAD for w in found):
+        raise typer.Exit(1)
+
+
 @app.command("floor")
 def floor_cmd(
     project: str = typer.Argument("", help="one project, or nothing for the whole deployment"),
@@ -2498,8 +2709,9 @@ def explain_cmd(
 
     THE JOB'S OWN CODE ANSWERS. The rows are the trace `build_context` writes while it
     assembles a context for a blank card, so this cannot disagree with what a job inlines. It
-    reads a checkout and writes nothing: no harness, forge or network is called, and no card or
-    registry is touched."""
+    reads a checkout and writes nothing: no harness is called and no card is touched. For a
+    registered project's checkout the product's design records are read from its context
+    repository, as a job is lent them."""
     from beeverforge.orchestrator import explain as ex
 
     try:
@@ -3420,6 +3632,24 @@ def people_revoke(
     typer.echo(outcome.message)
 
 
+@people_app.command("name")
+def people_name(
+    person: str = typer.Argument(..., help="the login, spelled the way a project's `admins` "
+                                           "spell it"),
+    display: str = typer.Argument(..., help="the name a person reads, e.g. 'Ana Example'; two "
+                                            "logins given the same name are one person"),
+) -> None:
+    """Say what a login is called, so a refusal sends people to a name and never to an account.
+
+    A MAPPING ONTO THE `people_name` ROW, like the others (ADR-0039): the shell's login is who
+    gave the name, recorded on the row."""
+    outcome = _perform("people_name", person=person, display=display)
+    if not outcome.ok:
+        typer.echo(f"people name: {outcome.message}", err=True)
+        raise typer.Exit(code=1)
+    typer.echo(outcome.message)
+
+
 @people_app.command("list")
 def people_list() -> None:
     """Who is registered, and which invitations are still open."""
@@ -3895,8 +4125,29 @@ def _drive_one(view, issue: str, *, sandbox: str, image: str, review: bool = Tru
     )
 
     started = time.monotonic()
-    result = build_runner(view, issue, sandbox=sandbox, image=image, review=review).run(issue)
+    runner = build_runner(view, issue, sandbox=sandbox, image=image, review=review)
+    # WHAT PEOPLE SAID ON THE CARD SINCE ITS LAST RUN is this run's instruction here too (K7): a
+    # card that ended needing refinement, then was commented on and requeued, runs on the one
+    # machine with the comment, as the worker hands it (`endings.instruction_for`, never raises)
+    from beeverforge.runtime import endings
+
+    said = endings.instruction_for(view, issue, tracker=getattr(runner, "tracker", None))
+    # THE CARD'S START, ON ITS RECORD, as the worker writes it: never raises
+    from beeverforge.lifecycle.started import record_start
+
+    record_start(view, str(issue), tracker=getattr(runner, "tracker", None))
+    result = runner.run(issue, **({"said_since": said} if said else {}))
     the_outcomes_go_through_the_door(view, issue, result)
+    # WHAT THE RUN CHANGED IS COMPARED WITH THE PLAN ITS DOOR RECORDED, here as on the worker
+    # (`ready.compared`, mechanical: no model). A measure never costs a finished run its result
+    try:
+        from beeverforge.runtime import ready
+
+        ready.compared(view, issue, result)
+    except Exception as exc:  # noqa: BLE001 — said by name; the run's result stands
+        log.warning("BEEVERFORGE_PLAN_NOT_COMPARED %s#%s — the plan recorded for the card was "
+                    "not compared with what its run changed (%s)", getattr(view, "name", "?"),
+                    issue, str(exc)[:200])
     state = getattr(result.state, "value", str(result.state))
     record_job(project=view.name, issue=str(issue),
                ts=datetime.now(UTC).isoformat(), state=state,
@@ -3934,9 +4185,13 @@ def run(
     image: str = typer.Option(None, help="Base image for --sandbox container (default: the "
                                          "project's box.image, else BEEVERFORGE_SANDBOX_IMAGE)"),
     review: bool = typer.Option(True, help="Run the independent reviewer (D-5)"),
+    force: bool = typer.Option(False, "--force",
+                               help="start the card even when the factory did not verify it "
+                                    "before the lane (recorded in the log)"),
 ) -> None:
     """Drive one ticket through the state machine."""
     project = _with_its_code(_get_project(name), "running a ticket")
+    _verified_before_the_lane(project, issue, force=force)
     # C-18 HERE TOO. This called `build_runner(project, …)` with the raw registry entry, so a card
     # naming its own repository was edited in the DEFAULT one. The durable path applied the view;
     # the CLI did not — and the CLI is what an operator uses to try the platform, and what an
@@ -3962,6 +4217,50 @@ def run(
     typer.echo(result.model_dump_json(indent=2))
     if result.state not in _DONE_STATES:
         raise typer.Exit(1)
+
+
+def _verified_before_the_lane(project, issue: str, *, force: bool) -> None:
+    """THE ATTENDED START ASKS THE SAME DOORS (ready-before-the-lane): a card whose last run ended
+    without delivering and that nothing changed since is not run here either (`endings.held_for`,
+    the card's history), nor a card the pre-flight does not verify — its contract, else its
+    rehearsal — which was routed by its cause; the shell is told why. `--force` runs it as it is,
+    recorded (`endings.FORCED`, `ready.FORCED_NOT_READY`)."""
+    from beeverforge.runtime import endings, ready
+
+    try:
+        from beeverforge.runtime.temporal.activities import _tracker_for
+    except ModuleNotFoundError as exc:
+        # THE PRE-FLIGHT IS THE ENGINE'S OWN CODE: an install without the runtime extra cannot
+        # check a card before the lane, and says so — it never runs one unchecked by itself
+        typer.echo(f"#{issue} could not be checked before the lane on this install "
+                   f"({exc.name} is not installed: the runtime extra carries the pre-flight)."
+                   + ("" if force else " Pass --force to run it as it is."), err=True)
+        if not force:
+            raise typer.Exit(1) from None
+        return
+    tracker = _tracker_for(project)
+    try:
+        held = endings.held_for(project, tracker.get_ticket(issue), tracker=tracker)
+    except Exception as exc:  # noqa: BLE001 — a card that cannot be read is checked by the door
+        typer.echo(f"#{issue} could not be read to ask how it last ended ({exc})", err=True)
+        held = None
+    if held is not None and not force:
+        typer.echo(f"#{issue} is not started: {endings.said(held, language=project.language)} "
+                   f"Pass --force to run it as it is.", err=True)
+        raise typer.Exit(1)
+    if held is not None:
+        endings.forced(project, issue, held, "the command line")
+    answer = ready.before_the_lane(project, issue, by="the command line")
+    if answer.ok:
+        return
+    said = answer.said or answer.could_not_run or "it was not verified"
+    never = answer.split or bool(answer.circle)
+    if never or not force:
+        typer.echo(f"#{issue} is not started: {said}"
+                   + ("" if never else " Pass --force to run it as it is."), err=True)
+        raise typer.Exit(1)
+    ready.force(project, issue, by="the command line",
+                digest=endings.digest(tracker.get_ticket(issue)))
 
 
 @app.command("poll")
@@ -4956,7 +5255,7 @@ def product_baseline_cmd(
 @product_app.command("queue")
 def product_queue_cmd(
     name: str = typer.Argument(..., help="A registered project"),
-    limit: int = typer.Option(5, "--limit", help="How many to propose"),
+    limit: int = typer.Option(20, "--limit", help="How many to propose"),
 ) -> None:
     """What should start next, in order — and why not the others. Writes nothing."""
     outcome = _perform("product_queue", project=name, limit=limit)

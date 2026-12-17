@@ -58,8 +58,9 @@ UNREAD = ("tests/test_a_parked_job_whose_card_left_the_board_can_be_skipped.py::
 MUTATIONS = [
     # ── 1. the next pass ends it ──────────────────────────────────────────────────────────────
     ("a resume runs the agent again on a pull request a person already merged", WORKFLOW,
-     "                if result is None and self._job_pr and workflow.patched(",
-     "                if False and workflow.patched(", MERGED),
+     # RE-PINNED 2026-12-14: an ending already seen is acted on whatever the marker says
+     "                if result is None and self._job_pr and (self._pr_end or workflow.patched(",
+     "                if False and (self._pr_end or workflow.patched(", MERGED),
 
     ("the workflow forgets the pull request its results named, so it has nothing to read",
      WORKFLOW,
@@ -83,7 +84,7 @@ MUTATIONS = [
      '        when = ", outside this job,"\n', BOT_NOTE),
 
     ("the note no longer says the merge was the factory's own account", WORKFLOW,
-     "        if mine is True:\n", "        if False:\n", BOT_NOTE),
+     "        if mine is True:\n            by += ", "        if False:\n            by += ", BOT_NOTE),
 
     ("the activity never says whether the factory's account merged it", ACTIVITIES,
      '    return {"who": who, "by_the_factory": (who.lower() == login) if who and login else '
@@ -104,17 +105,19 @@ MUTATIONS = [
      '                    f"PR {pr} rebased onto {base} but validations then failed — needs a '
      'human",\n                    JobState.ON_HOLD, branch=branch,\n', REBASED),
 
+    # re-pinned 2026-12-15: `closedBy` is read through `_identity_named`, then read again
     ("Azure DevOps never says who completed or abandoned a pull request", AZURE,
-     '        return str(who.get("displayName") or who.get("uniqueName") or "")\n',
-     '        return ""\n', AZURE_BY),
+     '        who = _identity_named(data.get("closedBy"))\n',
+     '        who = ""\n', AZURE_BY),
 
     ("Azure DevOps names whoever last touched an active pull request", AZURE,
-     '        if str(data.get("status") or "").lower() not in ("completed", "abandoned"):\n',
+     '        if status not in ("completed", "abandoned"):\n',
      "        if False:\n", AZURE_BY),
 
+    # re-pinned 2026-12-15: a close without a merge is named by its event after this
     ("GitHub never says who merged a pull request", GITHUB,
-     '        return str(((data or {}).get("mergedBy") or {}).get("login") or "")\n',
-     '        return ""\n', MERGED_BY),
+     '        merged = str(((data or {}).get("mergedBy") or {}).get("login") or "")\n',
+     '        merged = ""\n', MERGED_BY),
 
     # ── 2. a card the door would not move does not stop an ending ─────────────────────────────
     ("skip sends a card in Done or the backlog through the door again, which refuses it", CATALOG,

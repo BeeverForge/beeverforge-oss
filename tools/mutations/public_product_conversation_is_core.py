@@ -48,7 +48,8 @@ _ENGINE_SETTLE = (
     "    settled = settle(ex.project, text=ex.text, user=ex.user, thread=ex.thread, "
     "module=ex.module,\n"
     "                     channel=ex.channel, fingerprint=ex.fingerprint, on_it=ex.on_it, "
-    "via=ex.via)\n")
+    "via=ex.via,\n"
+    "                     asked=ex.last_asked)\n")  # re-pinned 2026-12-11 (K2: what was last asked)
 
 MUTATIONS = [
     # RE-PINNED 2026-09-24: moved to engine.py — the panel's turn is the engine's turn
@@ -107,11 +108,11 @@ MUTATIONS = [
     # RE-PINNED 2026-09-24: moved to engine.py
     ("a typed yes no longer performs the staged proposal",
      ENGINE,
-     "        return Settled(confirm_staged(project, key=waiting_key, entry=waiting,\n"
-     "                                      fingerprint=fingerprint, module=module, user=user,\n"
-     "                                      lang=lang, on_it=on_it, via=via),\n"
-     "                       waiting)\n",
-     "        return Settled(None, waiting)\n"),
+     # re-pinned 2026-12-12: the yes carries what it restated of the person's message
+     "        said = confirm_staged(project, key=waiting_key, entry=waiting, fingerprint=fingerprint,\n"
+     "                              module=module, user=user, lang=lang, on_it=on_it, via=via,\n"
+     "                              restated=restated)\n",
+     "        said = None\n"),
     ("a channel package grows the product role's work back",
      BOT,
      "",
@@ -171,8 +172,11 @@ MUTATIONS = [
     # RE-PINNED 2026-09-24: moved to engine.py
     ("the shared stage keeps the transport to itself — confirm's gate says 'slack' again",
      ENGINE,
-     "                                      lang=lang, on_it=on_it, via=via),\n",
-     "                                      lang=lang, on_it=on_it),\n"),
+     # re-pinned 2026-12-12 (the yes carries what it restated)
+     "                              module=module, user=user, lang=lang, on_it=on_it, via=via,\n"
+     "                              restated=restated)\n",
+     "                              module=module, user=user, lang=lang, on_it=on_it,\n"
+     "                              restated=restated)\n"),
     # RE-PINNED 2026-09-24: moved to engine.py
     ("the rejection's gate keeps the transport to itself — a requester's no is stamped 'slack'",
      ENGINE,
@@ -260,8 +264,11 @@ MUTATIONS = [
     # RE-PINNED 2026-09-24: moved to engine.py
     ("the stage tells confirm's gate 'panel' for a yes typed anywhere — the reviewer's cut C",
      ENGINE,
-     "                                      lang=lang, on_it=on_it, via=via),\n",
-     "                                      lang=lang, on_it=on_it, via=\"panel\"),\n"),
+     # re-pinned 2026-12-12 (the yes carries what it restated)
+     "                              module=module, user=user, lang=lang, on_it=on_it, via=via,\n"
+     "                              restated=restated)\n",
+     "                              module=module, user=user, lang=lang, on_it=on_it, "
+     "via=\"panel\",\n                              restated=restated)\n"),
     # RE-PINNED 2026-09-24: moved to engine.py
     ("the stage tells the rejection's gate 'panel' for a no typed anywhere — the reviewer's "
      "cut D",

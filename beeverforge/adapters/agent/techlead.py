@@ -17,6 +17,12 @@ from __future__ import annotations
 
 from beeverforge.adapters.agent.base import (
     AgentContext,
+    _brief_nonce,
+    delivery_section,
+    numbered_criterion,
+    product_section,
+    said_since_section,
+    unread_waits_section,
     waits_section,
 )
 from beeverforge.adapters.agent.roles import role_prompt
@@ -106,7 +112,13 @@ def _ticket_text(context: AgentContext) -> str:
         parts += ["## Size rule (binding — read this before any other sizing text)",
                   context.size_rule, ""]
     parts += [f"# Ticket {t.id}: {t.title}", "", "## Objective", t.objective]
-    if t.acceptance_criteria:
+    if t.acceptance_criteria and context.number_the_criteria:
+        # NUMBERED AS THE PLATFORM COUNTS THEM (ready-before-the-lane): the rehearsal's plan says
+        # "criterion N", and the platform verifies criterion N — a list of bullets was counted
+        # differently by each when a criterion carried bullets of its own
+        parts += ["", "## Acceptance criteria (numbered as the platform counts them)"] + [
+            numbered_criterion(n, c.text) for n, c in enumerate(t.acceptance_criteria, start=1)]
+    elif t.acceptance_criteria:
         parts += ["", "## Acceptance criteria"] + [c.bullet() for c in t.acceptance_criteria]
     if t.in_scope:
         parts += ["", "## In scope"] + [f"- {x}" for x in t.in_scope]
@@ -116,4 +128,15 @@ def _ticket_text(context: AgentContext) -> str:
         parts += ["", "## Context", t.context]
     # WHAT IT WAITS FOR, WHEN NOBODY DECIDED (#1025): asked in this call, never a second one
     parts += waits_section(context.waits_to_judge)
+    # …AND WHICH CARDS IT MEANS, WHERE ITS WRITER LEFT WORDS THAT NAME NONE — in this call too
+    parts += unread_waits_section(context, _brief_nonce(context, ""))
+    # …AND WHAT THE BUILDER WILL BE LENT OF THE PRODUCT (ready-before-the-lane): the rehearsal plans
+    # from exactly the builder's reach, so it is told where the documents are and the requirement
+    # the card executes, as the builder's own brief tells it
+    parts += product_section(context.product, _brief_nonce(context, ""))
+    # …AND WHAT PEOPLE SAID ON THE CARD SINCE ITS LAST RUN ENDED — the instruction the builder's
+    # brief carries: the rehearsal reads what the builder will, or it calls it missing
+    parts += said_since_section(context.said_since, _brief_nonce(context, ""))
+    # …AND WHERE A CARD THAT DELIVERS DOCUMENTS WRITES THEM, as the builder's brief says it
+    parts += delivery_section(context.delivery)
     return "\n".join(parts)

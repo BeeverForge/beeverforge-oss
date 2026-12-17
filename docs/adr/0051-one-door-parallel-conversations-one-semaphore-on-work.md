@@ -360,6 +360,22 @@ catch-all for what no confirmation captured, never the path a confirmed decision
 *Why:* each of these is shared state the *Context* found unprotected; the semaphore covers the
 product's record, and these are the rest.
 
+**Amended (2026-12-12): one staged entry may carry several decisions of one kind.** A person with a
+consolidated list of a dozen dependency corrections was told the role could put one forward per
+reply, and answered "yes" and "next" twelve times: the prompt said "one act per reply", the reply's
+reader staged the first marker and dropped the rest, and the staging holds one entry per person in a
+conversation. The staging is unchanged — one entry, one token, one yes, and the last-asked rule
+(`product/last_asked.py`) still settles the one proposal it asked. What changed is what one entry
+holds: every marker of one kind in a reply (`role.BATCHED_ACTS` — what a card waits for, a close)
+is one entry of kind `batch`, at most `role.BATCH_LIMIT` (20) items, each exactly the entry its
+single act would stage. The proposal lists every card and its decision before the question, and
+names the cards past the bound, which come after the yes. The yes performs each item by its own
+act's executor, through its own card's door with its own note (`confirm._confirm_batch`), and says
+what was written card by card; a card refused, broken or refused by the semaphore never costs the
+others theirs, and the last is staged again alone for the next yes. A close whose card carries what
+its survivor does not is never put in a list: it is asked on its own (#567). The page is handed the
+batch whole (`Reply.batch`, the `reply` and `staged` frames' `batch`).
+
 ### D12 — One turn engine
 
 One implementation, with explicit stages that can each be tested on their own:
@@ -396,6 +412,22 @@ prompt**.
 
 *Why:* a role that reads every line of a busy room pays for chatter on every turn — the cost D3
 avoids by keeping conversations apart.
+
+**Amended (2026-12-11): a conversation the platform opened to ask somebody is a conversation with
+the role.** A needs-action conversation (#1033) is stored as a shared conversation, `room:<id>`, so
+the room rule read a person's answer there — written with no mention, because nobody mentions
+whoever asked them a question — as overheard: kept, no turn, nothing came back, twice. The proof of
+the feature had called the role's row directly, where calling the row names the role; the panel's
+socket, which says `mentioned=false` for a room message that names nobody, was never exercised.
+There is now a fourth way a message is addressed, **`asked`**: the conversation is one the platform
+opened to ask somebody something, and the message is from a person who may answer in it (the person
+asked, by the id the platform knows them by or as the tracker names them, or a product admin —
+`action_sessions.may_answer`, the same rule that decides who may open it). It is decided at the
+door from what the conversation IS — its registry — never from a flag a page sends, and it holds
+settled or not. And **no door answers with silence**: a message a real room only overhears is
+acknowledged as overheard (`state: overheard`, with the sentence saying how to ask the role), and
+the door says so itself when the message can only be kept and the conversation is slow to say where
+it stands.
 
 ### D15 — The panel is a chat
 

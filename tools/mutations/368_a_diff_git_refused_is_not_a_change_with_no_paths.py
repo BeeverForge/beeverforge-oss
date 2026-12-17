@@ -31,8 +31,9 @@ MUTATIONS = [
 
     ("the CI-repair disarm stops reading the refusal, so the armed auto-merge stands on a push "
      "whose paths nobody checked", MACHINE,
-     "            if supp or hits or unread or unreadable or lost_tests:",
-     "            if supp or hits or unreadable or lost_tests:"),
+     # re-pinned 2026-12-15: the disarm reads a loosening of the checks too
+     "            if supp or loose or hits or unread or unreadable or lost_tests:",
+     "            if supp or loose or hits or unreadable or lost_tests:"),
 
     ("the knowledge gate's own handler is gone, so the generic one cuts the sentence at 120 "
      "characters and the remedy never reaches the person", MACHINE,

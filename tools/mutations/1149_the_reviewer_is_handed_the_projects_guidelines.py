@@ -36,10 +36,13 @@ MUTATIONS = [
      "            measure=lambda texts: sum(len(t.encode()) for t in texts))"),
     ("the records are fitted first and the guidelines into what remains",
      _MACHINE,
+     # re-pinned: the records are fitted with the product's design records the job was lent
      "        guidelines = guidelines_for(self.manifest, self.repo_path, bare)\n"
      "        constraints = records_for(self.manifest, self.repo_path,\n"
-     "                                  bare.model_copy(update={\"guidelines\": guidelines}))\n",
-     "        constraints = records_for(self.manifest, self.repo_path, bare)\n"
+     "                                  bare.model_copy(update={\"guidelines\": guidelines}),\n"
+     "                                  records=getattr(self, \"_lent_records\", None))\n",
+     "        constraints = records_for(self.manifest, self.repo_path, bare,\n"
+     "                                  records=getattr(self, \"_lent_records\", None))\n"
      "        guidelines = guidelines_for(self.manifest, self.repo_path,\n"
      "                                    bare.model_copy("
      "update={\"constraints\": constraints}))\n"),
@@ -55,9 +58,10 @@ MUTATIONS = [
      "                        constraints=[],"),
     ("the re-review after a review repair is handed no guidelines",
      _MACHINE,
-     "                            ticket=ticket, diff=diff, validations=result.validations,\n"
+     # re-pinned: the review reads the change with the documents it delivers
+     "                            validations=result.validations,\n"
      "                            **self._review_constraints(ticket, diff, result.validations),",
-     "                            ticket=ticket, diff=diff, validations=result.validations,"),
+     "                            validations=result.validations,"),
     ("the review after a CI repair is handed no guidelines",
      _MACHINE,
      "validations=validations,\n"

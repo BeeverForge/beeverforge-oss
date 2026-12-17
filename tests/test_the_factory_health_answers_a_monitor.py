@@ -1,0 +1,750 @@
+"""`GET /api/v1/health`: the factory's state in one answer a monitor can poll and alarm on.
+
+WHAT IS PROVEN HERE:
+
+  · every check says `ok`, `warn`, `fail` and `unknown` where its threshold and its source say so,
+    and a source that could not be read is `unknown`, never `ok`;
+  · a source that does not answer gives `unknown` WITHIN the deadline, and its read lands in the
+    window for the next answer;
+  · the overall status is the worst one, in `RANK`'s order;
+  · the answer names no secret: a token planted in the environment, and in the text of a source
+    that broke, never reaches it;
+  · a code map that stopped matching its code turns `project.knowledge_map` to `warn`, then `fail`,
+    with the commits it lacks counted from a real repository; a rebuilt one is `ok` again;
+  · a paused poller shows as paused, and alarms by how long;
+  · the route is the panel's floor read: 401 with no credential, 403 for a product credential,
+    and its body is the model it declares.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import subprocess
+import time
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from beeverforge.observability import factory_health as fh
+from tests import the_git_bed
+
+git_bed = the_git_bed.git_bed
+
+NOW = datetime(2026, 12, 16, 12, 0, tzinfo=UTC)
+T = dict(fh.DEFAULTS)
+
+
+def ago(**delta) -> str:
+    return (NOW - timedelta(**delta)).isoformat()
+
+
+@pytest.fixture(autouse=True)
+def _fresh():
+    fh.forget()
+    yield
+    fh.forget()
+
+
+# ── every check, every verdict ──────────────────────────────────────────────────────────────────
+
+def _floor(*, jobs=(), slots=1, intake=None) -> dict:
+    return {"connected": True, "jobs": list(jobs), "slots": slots,
+            "intake": intake if intake is not None else
+            {"known": True, "on": True, "every_s": 180, "fired_ago_s": 30, "next_in_s": 150,
+             "fired_at": ago(seconds=30)}}
+
+
+def _project(**kw) -> SimpleNamespace:
+    return SimpleNamespace(**{"name": "shop", "rounds": "on", "product": None, **kw})
+
+
+CASES = [
+    # (what, the check, the status it must say)
+    ("engine answers", lambda: fh.engine_check({"ok": True}), fh.OK),
+    ("engine silent", lambda: fh.engine_check({"ok": False, "detail": "x"}), fh.FAIL),
+    ("engine late", lambda: fh.engine_check(fh.LATE), fh.UNKNOWN),
+    ("worker polls", lambda: fh.worker_check({"pollers": 1, "last_seen": ago(seconds=5)}, {}, T,
+                                             NOW), fh.OK),
+    ("no worker", lambda: fh.worker_check({"pollers": 0, "last_seen": None}, {}, T, NOW), fh.FAIL),
+    ("worker gone quiet", lambda: fh.worker_check({"pollers": 1, "last_seen": ago(minutes=10)},
+                                                  {}, T, NOW), fh.FAIL),
+    ("worker unread", lambda: fh.worker_check(fh.BROKEN, {}, T, NOW), fh.UNKNOWN),
+    ("builds agree", lambda: fh.version_check({"version": "1", "agree": True}), fh.OK),
+    ("builds differ", lambda: fh.version_check({"version": "1", "agree": False}), fh.WARN),
+    ("version unread", lambda: fh.version_check(fh.BROKEN), fh.UNKNOWN),
+    ("registry", lambda: fh.registry_check([_project()]), fh.OK),
+    ("registry unread", lambda: fh.registry_check(fh.BROKEN), fh.UNKNOWN),
+    ("poller live", lambda: fh.poller_check(_floor(), None, T, NOW), fh.OK),
+    ("poller dead", lambda: fh.poller_check(_floor(intake={
+        "known": True, "on": True, "every_s": 180, "fired_ago_s": 7200, "next_in_s": 0,
+        "fired_at": ago(hours=2)}), None, T, NOW), fh.FAIL),
+    ("poller unread", lambda: fh.poller_check(_floor(intake={"known": False}), None, T, NOW),
+     fh.UNKNOWN),
+    ("lanes idle", lambda: fh.lanes_check(_floor(), T, NOW), fh.OK),
+    ("lanes long job", lambda: fh.lanes_check(_floor(jobs=[
+        {"status": "running", "start_time": ago(hours=5)}]), T, NOW), fh.WARN),
+    ("lanes very long job", lambda: fh.lanes_check(_floor(jobs=[
+        {"status": "running", "start_time": ago(hours=11)}]), T, NOW), fh.FAIL),
+    ("lanes wedged", lambda: fh.lanes_check(_floor(jobs=[
+        {"status": "running", "start_time": ago(hours=1), "wedged": True}]), T, NOW), fh.FAIL),
+    ("lanes unread", lambda: fh.lanes_check({"jobs": None}, T, NOW), fh.UNKNOWN),
+    ("nobody waited on", lambda: fh.waiting_check(_floor(), T, NOW), fh.OK),
+    ("waits a day", lambda: fh.waiting_check(_floor(jobs=[
+        {"status": "running", "attention": True, "start_time": ago(hours=30)}]), T, NOW), fh.WARN),
+    ("waits days", lambda: fh.waiting_check(_floor(jobs=[
+        {"status": "running", "attention": True, "start_time": ago(days=4)}]), T, NOW), fh.FAIL),
+    ("waiting unread", lambda: fh.waiting_check(fh.LATE, T, NOW), fh.UNKNOWN),
+    ("models answer", lambda: fh.model_routes_check({"claude_code/opus": ago(hours=1)}, T, NOW),
+     fh.OK),
+    ("models quiet", lambda: fh.model_routes_check({"claude_code/opus": ago(days=3)}, T, NOW),
+     fh.WARN),
+    ("no model recorded", lambda: fh.model_routes_check({}, T, NOW), fh.UNKNOWN),
+    ("disk fine", lambda: fh.disk_check({"disk_used": 50, "disk_total": 100}, T), fh.OK),
+    ("disk filling", lambda: fh.disk_check({"disk_used": 85, "disk_total": 100}, T), fh.WARN),
+    ("disk full", lambda: fh.disk_check({"disk_used": 95, "disk_total": 100}, T), fh.FAIL),
+    ("disk unread", lambda: fh.disk_check(fh.BROKEN, T), fh.UNKNOWN),
+    ("memory fine", lambda: fh.memory_check({"memory_total": 100, "memory_available": 60}, T),
+     fh.OK),
+    ("memory tight", lambda: fh.memory_check({"memory_total": 100, "memory_available": 10}, T),
+     fh.WARN),
+    ("memory out", lambda: fh.memory_check({"memory_total": 100, "memory_available": 2}, T),
+     fh.FAIL),
+    ("memory unmeasured", lambda: fh.memory_check({"memory_total": None}, T), fh.UNKNOWN),
+    ("no notice", lambda: fh._notices("factory.notices", [[]], T, NOW, "x"), fh.OK),
+    ("notice a day old", lambda: fh._notices("factory.notices", [[ago(hours=30)]], T, NOW, "x"),
+     fh.WARN),
+    ("notice days old", lambda: fh._notices("factory.notices", [[ago(days=4)]], T, NOW, "x"),
+     fh.FAIL),
+    ("notices unread", lambda: fh._notices("factory.notices", [fh.BROKEN], T, NOW, "x"),
+     fh.UNKNOWN),
+    ("one inbox unread", lambda: fh._notices("factory.notices", [[], fh.BROKEN], T, NOW, "x"),
+     fh.UNKNOWN),
+    ("project inbox empty", lambda: fh._notices("project.notices", [[]], T, NOW, "x"), fh.OK),
+    ("project notice days old", lambda: fh._notices("project.notices", [[ago(days=4)]], T, NOW,
+                                                    "x"), fh.FAIL),
+    ("project inbox unread", lambda: fh._notices("project.notices", [fh.LATE], T, NOW, "x"),
+     fh.UNKNOWN),
+    ("no product", lambda: fh.context_index_check(None, T, NOW), fh.OK),
+    ("index fresh", lambda: fh.context_index_check({"refreshed_at": ago(hours=2),
+                                                    "outcome": "refreshed"}, T, NOW), fh.OK),
+    ("index behind", lambda: fh.context_index_check({"refreshed_at": ago(hours=20),
+                                                     "outcome": "refreshed"}, T, NOW), fh.WARN),
+    ("index stopped", lambda: fh.context_index_check({"refreshed_at": ago(days=3),
+                                                      "outcome": "refreshed"}, T, NOW), fh.FAIL),
+    ("index failed last", lambda: fh.context_index_check({"refreshed_at": ago(hours=2),
+                                                          "outcome": "failed"}, T, NOW), fh.WARN),
+    ("index never", lambda: fh.context_index_check({"refreshed_at": None}, T, NOW), fh.UNKNOWN),
+    ("board reads", lambda: fh.board_check({"board": True, "columns": 5}), fh.OK),
+    ("no board", lambda: fh.board_check({"board": False}), fh.OK),
+    ("board refused", lambda: fh.board_check({"board": True, "columns": None}), fh.FAIL),
+    ("board late", lambda: fh.board_check(fh.LATE), fh.UNKNOWN),
+    ("board without columns", lambda: fh.board_check({"board": True, "columns": None,
+                                                      "columnless": True}), fh.FAIL),
+    ("forge answers", lambda: fh.forge_check(True), fh.OK),
+    ("forge refuses", lambda: fh.forge_check(False), fh.FAIL),
+    ("forge unread", lambda: fh.forge_check(fh.BROKEN), fh.UNKNOWN),
+    ("pickup on", lambda: fh.pickup_check({"enabled": True}), fh.OK),
+    ("pickup off", lambda: fh.pickup_check({"enabled": False}), fh.OK),
+    ("pickup unread", lambda: fh.pickup_check({"enabled": None}), fh.UNKNOWN),
+    ("todo empty", lambda: fh.todo_check({"board": True, "columns": 4, "todo": []},
+                                         {"enabled": True}, T, NOW), fh.OK),
+    ("todo stuck", lambda: fh.todo_check({"board": True, "columns": 4, "todo": [ago(days=3)]},
+                                         {"enabled": True}, T, NOW), fh.WARN),
+    ("todo while pickup off", lambda: fh.todo_check({"board": True, "columns": 4,
+                                                     "todo": [ago(days=3)]},
+                                                    {"enabled": False}, T, NOW), fh.OK),
+    ("todo unread", lambda: fh.todo_check({"board": True, "columns": None}, {"enabled": True}, T,
+                                          NOW), fh.UNKNOWN),
+    ("needs action fresh", lambda: fh.needs_action_check({"board": True, "columns": 4,
+                                                          "needs_action": [ago(hours=1)]}, T,
+                                                         NOW), fh.OK),
+    ("needs action a day", lambda: fh.needs_action_check({"board": True, "columns": 4,
+                                                          "needs_action": [ago(hours=30)]}, T,
+                                                         NOW), fh.WARN),
+    ("needs action days", lambda: fh.needs_action_check({"board": True, "columns": 4,
+                                                         "needs_action": [ago(days=4)]}, T,
+                                                        NOW), fh.FAIL),
+    ("needs action late", lambda: fh.needs_action_check(fh.LATE, T, NOW), fh.UNKNOWN),
+    ("deploy green", lambda: fh.deploy_check(_floor(jobs=[
+        {"project": "shop", "deploy": "deployed", "close_time": ago(hours=1)}]), "shop", NOW),
+     fh.OK),
+    ("deploy red", lambda: fh.deploy_check(_floor(jobs=[
+        {"project": "shop", "deploy": "deployed", "close_time": ago(hours=5)},
+        {"project": "shop", "deploy": "deploy_failed", "close_time": ago(hours=1)}]), "shop",
+        NOW), fh.FAIL),
+    ("no deploy watched", lambda: fh.deploy_check(_floor(), "shop", NOW), fh.OK),
+    ("deploys unread", lambda: fh.deploy_check({"jobs": None}, "shop", NOW), fh.UNKNOWN),
+    ("box proven", lambda: fh.box_check({"enabled": True, "box": {"state": "proven"}}), fh.OK),
+    ("box expired, pickup on", lambda: fh.box_check({"enabled": True,
+                                                     "box": {"state": "expired"}}), fh.FAIL),
+    ("box expired, pickup off", lambda: fh.box_check({"enabled": False,
+                                                      "box": {"state": "expired"}}), fh.WARN),
+    ("box unread", lambda: fh.box_check({"box": {"state": "unknown"}}), fh.UNKNOWN),
+    ("box not gated", lambda: fh.box_check({"enabled": True, "box": {"state": "not-gated"}}),
+     fh.OK),
+    ("box failed", lambda: fh.box_check({"enabled": True, "box": {"state": "failed"}}), fh.FAIL),
+    ("readiness counted", lambda: fh.readiness_check({"readiness": {"door": "shadow",
+                                                                    "held": 2}}), fh.OK),
+    ("readiness unread", lambda: fh.readiness_check({"readiness": None}), fh.UNKNOWN),
+]
+
+
+@pytest.mark.parametrize(("what", "check", "status"), CASES, ids=[c[0] for c in CASES])
+def test_every_check_says_its_status(what, check, status):
+    said = check()
+    assert said.status == status, (what, said)
+    assert said.said and said.name.count(".") == 1
+    assert said.name in fh.FACTORY_CHECKS + fh.PROJECT_CHECKS
+
+
+def test_every_named_check_has_ok_warn_or_fail_and_unknown_above():
+    """Each name the answer can carry is exercised by at least an `ok` (or a fact that cannot be
+    worse) and an `unknown` in `CASES` — a check added without its cases fails here."""
+    seen: dict[str, set[str]] = {}
+    for _what, check, status in CASES:
+        seen.setdefault(check().name, set()).add(status)
+    for name in fh.FACTORY_CHECKS + fh.PROJECT_CHECKS:
+        if name in ("project.knowledge_map", "factory.poller"):
+            continue        # proven below, against a record and a paused schedule
+        assert fh.UNKNOWN in seen.get(name, set()), name
+        assert fh.OK in seen.get(name, set()), name
+
+
+# ── the code map, read against a real repository ────────────────────────────────────────────────
+
+def _git(repo: Path, *args: str, when: str = "2026-12-15T10:00:00+00:00") -> str:
+    # THE PROCESS'S OWN ENVIRONMENT, with who and when on top: the suite's git config rides in it
+    # (`tests/conftest.py`), and a git started without it runs its automatic maintenance
+    env = {**os.environ, "GIT_AUTHOR_DATE": when, "GIT_COMMITTER_DATE": when,
+           "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid",
+           "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid"}
+    return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True,
+                          check=True, env=env).stdout.strip()
+
+
+@pytest.fixture
+def code(tmp_path, git_bed) -> Path:
+    """A small code repository of one commit on `main`, from the bed
+    (`the_git_bed.a_served_tree`)."""
+    src = tmp_path / "plain"
+    (src / "shop").mkdir(parents=True)
+    (src / "shop" / "__init__.py").write_text("")
+    (src / "shop" / "cart.py").write_text("def total():\n    return 1\n")
+    return the_git_bed.a_served_tree(git_bed, src, tmp_path / "code")
+
+
+def _publish(repo: Path, dest: Path) -> None:
+    from beeverforge.knowledge.bundle import build_bundle, write_bundle_dir
+
+    head = _git(repo, "rev-parse", "HEAD")
+    write_bundle_dir(build_bundle(repo, commit=head, generated_at=NOW.isoformat()), dest,
+                     force=True)
+
+
+def test_a_merge_outside_the_factory_turns_the_map_stale_and_a_rebuild_turns_it_back(code,
+                                                                                    tmp_path):
+    from beeverforge.knowledge import freshness
+
+    live = tmp_path / "live"
+    _publish(code, live)
+    built_on = _git(code, "rev-parse", "HEAD")
+    fresh = freshness.reading(live, code, round_word="reading", now=NOW.isoformat())
+    assert fresh["trusted"] is True and fresh["behind"] == 0 and fresh["built_on"] == built_on
+    project = _project()
+    assert fh.knowledge_map_check(fresh, project, T, NOW).status == fh.OK
+
+    # a merge made by a person on the forge: the map the readers hold no longer matches
+    (code / "shop" / "cart.py").write_text("def total():\n    return 2\n")
+    _git(code, "commit", "-q", "-am", "two", when="2026-12-15T09:00:00+01:00")
+    stale = freshness.reading(live, code, round_word="reading", now=NOW.isoformat(),
+                              previous=fresh)
+    assert stale["trusted"] is False and stale["behind"] == 1
+    assert stale["cause"] == freshness.CODE_MOVED
+    # since the commit it lacks landed — in UTC, whatever offset its committer wrote
+    assert stale["stale_since"] == "2026-12-15T08:00:00+00:00"
+
+    one_day_on = NOW + timedelta(hours=4)       # 28 h since the merge: warn
+    said = fh.knowledge_map_check({**stale, "read_at": one_day_on.isoformat()}, project, T,
+                                  one_day_on)
+    assert said.status == fh.WARN, said
+    assert said.value["behind"] == 1 and said.value["trusted"] is False
+    assert said.since == "2026-12-15T08:00:00+00:00"
+    days_on = NOW + timedelta(days=3)
+    assert fh.knowledge_map_check({**stale, "read_at": days_on.isoformat()}, project, T,
+                                  days_on).status == fh.FAIL
+
+    # the refresh rebuilds it: up to date again
+    _publish(code, live)
+    rebuilt = freshness.reading(live, code, round_word="published", now=NOW.isoformat(),
+                                previous=stale)
+    assert rebuilt["trusted"] is True and rebuilt["behind"] == 0 and rebuilt["stale_since"] is None
+    assert fh.knowledge_map_check(rebuilt, project, T, NOW).status == fh.OK
+
+
+def test_a_commit_that_moves_nothing_the_map_holds_leaves_it_trusted_and_says_how_far(code,
+                                                                                     tmp_path):
+    from beeverforge.knowledge import freshness
+
+    live = tmp_path / "live"
+    _publish(code, live)
+    (code / "NOTES.txt").write_text("not a source the map surveys\n")
+    _git(code, "add", "-A")
+    _git(code, "commit", "-q", "-m", "notes")
+    said = freshness.reading(live, code, round_word="unchanged", now=NOW.isoformat())
+    assert said["trusted"] is True and said["behind"] == 1 and said["stale_since"] is None
+    check = fh.knowledge_map_check(said, _project(), T, NOW)
+    assert check.status == fh.OK and check.value["behind"] == 1
+    assert "none moving what it maps" in check.said
+
+
+def test_a_map_that_stops_matching_after_days_of_unmapped_commits_is_stale_from_the_change(
+        code, tmp_path):
+    """Trusted, then commits that move nothing the map holds (the map is not rebuilt, so it stays
+    built on the old commit), then a change it maps: stale since THAT change, not since the first
+    unmapped commit days before — a map that stopped matching a moment ago is not `fail`."""
+    from beeverforge.knowledge import freshness
+
+    live = tmp_path / "live"
+    _publish(code, live)
+    (code / "NOTES.txt").write_text("not a source the map surveys\n")
+    _git(code, "add", "-A")
+    _git(code, "commit", "-q", "-m", "notes", when="2026-12-12T09:00:00+00:00")
+    trusted = freshness.reading(live, code, round_word="unchanged", now="2026-12-13T09:00:00+00:00")
+    assert trusted["trusted"] is True and trusted["behind"] == 1
+
+    (code / "shop" / "cart.py").write_text("def total():\n    return 2\n")
+    _git(code, "commit", "-q", "-am", "two", when="2026-12-16T11:30:00+00:00")
+    stale = freshness.reading(live, code, round_word="reading", now=NOW.isoformat(),
+                              previous=trusted)
+    assert stale["trusted"] is False and stale["behind"] == 2
+    assert stale["stale_since"] == "2026-12-16T11:30:00+00:00"
+    assert fh.knowledge_map_check(stale, _project(), T, NOW).status == fh.OK
+
+
+def test_a_trusted_map_judged_stale_at_the_same_code_is_stale_from_that_reading_not_from_days_ago(
+        code, tmp_path):
+    """No new commit, yet the map is no longer trusted (an upgraded generator, or the round's own
+    judgement): it went stale after the last trusted reading, so it is `ok` for its first day and
+    never dated back to an unmapped commit days old."""
+    from beeverforge.knowledge import freshness
+
+    live = tmp_path / "live"
+    _publish(code, live)
+    (code / "NOTES.txt").write_text("not a source the map surveys\n")
+    _git(code, "add", "-A")
+    _git(code, "commit", "-q", "-m", "notes", when="2026-12-12T09:00:00+00:00")
+    read_at = "2026-12-16T11:00:00+00:00"
+    trusted = freshness.reading(live, code, round_word="unchanged", now=read_at)
+    assert trusted["trusted"] is True and trusted["behind"] == 1
+
+    stale = freshness.reading(live, code, round_word="reading", now=NOW.isoformat(),
+                              previous=trusted, served_why="older-generator")
+    assert stale["trusted"] is False and stale["head"] == trusted["head"]
+    assert stale["stale_since"] == read_at
+    assert fh.knowledge_map_check(stale, _project(), T, NOW).status == fh.OK
+
+
+def test_the_record_round_trips_through_the_projects_journal_directory(code, tmp_path,
+                                                                       monkeypatch):
+    from beeverforge.knowledge import freshness
+
+    monkeypatch.setenv("BEEVERFORGE_LOG_DIR", str(tmp_path / "logs"))
+    project = SimpleNamespace(name="shop", repo_path="")
+    assert freshness.read(project) is None
+    live = tmp_path / "live"
+    _publish(code, live)
+    freshness.note(project, live, code, round_word=freshness.READING)
+    kept = freshness.read(project)
+    assert kept["trusted"] is True and kept["head"] == _git(code, "rev-parse", "HEAD")
+    freshness.note_not_kept(project, "off")
+    assert freshness.read(project)["round"] == "off"
+    assert fh.knowledge_map_check(freshness.read(project), _project(), T, NOW).status == fh.OK
+
+
+def test_the_refresh_records_what_it_found_and_a_round_that_dies_leaves_the_map_stale(
+        tmp_path, monkeypatch):
+    """The worker's own refresh (`activities._do_refresh_knowledge`) writes the record the core
+    reads: published and trusted after a round; a merge made outside the factory, then a round that
+    dies before it rebuilds, leaves the reading taken at its start — the map behind by that merge."""
+    import beeverforge.knowledge as knowledge
+    from beeverforge.knowledge import freshness
+    from beeverforge.runtime.temporal.io import KnowledgeRefreshInput
+    from tests.test_knowledge_pipeline import _client_repo, _context_repo, _patch_activity
+    from tests.test_knowledge_pipeline import _git as git
+
+    monkeypatch.setenv("BEEVERFORGE_LOG_DIR", str(tmp_path / "logs"))
+    remote, work = _client_repo(tmp_path)
+    context = _context_repo(tmp_path, with_docs=False)
+    acts = _patch_activity(monkeypatch, tmp_path, remote, context)
+    inp = KnowledgeRefreshInput(project="p")
+    project = SimpleNamespace(name="p", repo_path="", rounds="on")
+
+    assert acts._do_refresh_knowledge(inp).startswith("published")
+    kept = freshness.read(project)
+    assert kept["round"] == "published" and kept["trusted"] is True and kept["behind"] == 0
+    assert fh.knowledge_map_check(kept, project, T, datetime.now(UTC)).status == fh.OK
+
+    (work / "core" / "rules.py").write_text("def decide(x):\n    return -x\n")
+    git(work, "commit", "-qam", "a merge made on the forge")
+    git(work, "push", "-q", "origin", "main")
+
+    def dies(*_a, **_k):
+        raise RuntimeError("the round died mid-way")
+
+    builds = knowledge.build_bundle
+    monkeypatch.setattr(knowledge, "build_bundle", dies)
+    assert acts._do_refresh_knowledge(inp).startswith("failed")
+    stale = freshness.read(project)
+    assert stale["round"] == freshness.READING
+    assert stale["trusted"] is False and stale["behind"] == 1
+    assert stale["cause"] == freshness.CODE_MOVED
+    later = datetime.now(UTC) + timedelta(hours=30)
+    said = fh.knowledge_map_check({**stale, "read_at": later.isoformat()}, project, T, later)
+    assert said.status == fh.WARN and said.value["behind"] == 1
+
+    monkeypatch.setattr(knowledge, "build_bundle", builds)
+    assert acts._do_refresh_knowledge(inp).startswith("published")
+    assert freshness.read(project)["trusted"] is True
+
+
+def test_a_map_nobody_recorded_is_unknown_and_an_old_reading_warns():
+    project = _project()
+    assert fh.knowledge_map_check(None, project, T, NOW).status == fh.UNKNOWN
+    assert fh.knowledge_map_check(fh.BROKEN, project, T, NOW).status == fh.UNKNOWN
+    old = {"round": "unchanged", "trusted": True, "behind": 0, "read_at": ago(hours=20)}
+    said = fh.knowledge_map_check(old, project, T, NOW)
+    assert said.status == fh.WARN and "not running" in said.said
+    # a project whose rounds are off is read only after a merge: an old reading is not an alarm
+    assert fh.knowledge_map_check(old, _project(rounds="off"), T, NOW).status == fh.OK
+    assert fh.knowledge_map_check({**old, "trusted": None}, project, T, NOW).status == fh.UNKNOWN
+
+
+# ── the poller ──────────────────────────────────────────────────────────────────────────────────
+
+def test_a_paused_poller_shows_paused_and_alarms_by_how_long():
+    paused = _floor(intake={"known": True, "on": False, "note": "held by a person's words"})
+    brief = fh.poller_check(paused, ago(minutes=10), T, NOW)
+    assert brief.status == fh.OK and "paused" in brief.said and brief.value["state"] == "paused"
+    assert fh.poller_check(paused, ago(minutes=45), T, NOW).status == fh.WARN
+    long = fh.poller_check(paused, ago(hours=3), T, NOW)
+    assert long.status == fh.FAIL and long.since == ago(hours=3)
+    # the note an operator left is a person's words: never in the answer
+    assert "person's words" not in json.dumps(long.as_dict())
+    # paused and nobody can say since when: not ok
+    assert fh.poller_check(paused, None, T, NOW).status == fh.WARN
+
+
+# ── the whole answer ────────────────────────────────────────────────────────────────────────────
+
+def _stub_sources(monkeypatch, *, projects=(), **over):
+    """Every source answered by a stub; `over` replaces one by name."""
+    async def engine():
+        return {"ok": True}
+
+    async def floor():
+        return _floor()
+
+    async def worker():
+        return {"pollers": 1, "last_seen": datetime.now(UTC).isoformat()}
+
+    stubs = {
+        "_read_engine": engine, "_read_floor": floor, "_read_worker": worker,
+        "_read_project_row": lambda p: {"name": p.name, "enabled": True,
+                                        "box": {"state": "proven"},
+                                        "readiness": {"door": "shadow"}},
+        "_read_registry": lambda: list(projects),
+        "_read_version": lambda: {"version": "1", "agree": True},
+        "_read_host": lambda: {"disk_used": 1, "disk_total": 10, "memory_total": 10,
+                               "memory_available": 9},
+        "_read_models": lambda _projects: {"claude_code/opus": datetime.now(UTC).isoformat()},
+        "_read_notices": lambda _p: [],
+        "_read_knowledge_map": lambda _p: {"round": "unchanged", "trusted": True, "behind": 0,
+                                           "read_at": datetime.now(UTC).isoformat()},
+        "_read_context_index": lambda _p: None,
+        "_read_board": lambda _p: {"board": True, "columns": 4, "todo": [], "needs_action": []},
+        "_read_forge": lambda _p: True,
+    }
+    stubs.update(over)
+    for name, stub in stubs.items():
+        monkeypatch.setattr(fh, name, stub)
+
+
+def _statuses(answer: dict, scope: str = "factory") -> dict[str, str]:
+    if scope == "factory":
+        checks = answer["factory"]["checks"]
+    else:
+        checks = next(s for s in answer["projects"] if s["name"] == scope)["checks"]
+    return {c["name"]: c["status"] for c in checks}
+
+
+def test_a_healthy_factory_is_ok_with_the_same_checks_for_every_project(monkeypatch):
+    _stub_sources(monkeypatch, projects=[_project(name="shop"), _project(name="desk")])
+    answer = asyncio.run(fh.report())
+    assert answer["shape"] == fh.SHAPE and answer["status"] == fh.OK, answer
+    assert [c["name"] for c in answer["factory"]["checks"]] == list(fh.FACTORY_CHECKS)
+    for scope in answer["projects"]:
+        assert [c["name"] for c in scope["checks"]] == list(fh.PROJECT_CHECKS)
+        for check in scope["checks"]:
+            assert set(check) == {"name", "status", "value", "threshold", "since", "said"}
+            assert check["since"]            # every check says since when
+    assert answer["counts"]["ok"] == len(fh.FACTORY_CHECKS) + 2 * len(fh.PROJECT_CHECKS)
+
+
+def test_the_overall_status_is_the_worst(monkeypatch):
+    stale = {"round": "reading", "trusted": False, "behind": 2, "cause": "code-moved",
+             "stale_since": (datetime.now(UTC) - timedelta(days=5)).isoformat(),
+             "read_at": datetime.now(UTC).isoformat()}
+    _stub_sources(monkeypatch, projects=[_project(name="shop")],
+                  _read_host=lambda: {"disk_used": 85, "disk_total": 100, "memory_total": 10,
+                                      "memory_available": 9},
+                  _read_knowledge_map=lambda _p: stale)
+    answer = asyncio.run(fh.report())
+    assert _statuses(answer)["factory.disk"] == fh.WARN
+    assert answer["factory"]["status"] == fh.WARN
+    assert _statuses(answer, "shop")["project.knowledge_map"] == fh.FAIL
+    assert answer["projects"][0]["status"] == fh.FAIL
+    assert answer["status"] == fh.FAIL
+    assert fh._worst([fh.OK, fh.UNKNOWN]) == fh.UNKNOWN
+    assert fh._worst([fh.UNKNOWN, fh.WARN]) == fh.WARN
+
+
+def test_without_the_engines_client_the_worker_is_unknown_and_the_log_says_what_to_install(
+        monkeypatch, caplog):
+    """The two reads that ask the engine themselves (its workers, when the poller was paused) are
+    made on an install without the `runtime` extra too: each raises the sentence every surface
+    says about it, the check answers `unknown`, and the log never holds a raw
+    `ModuleNotFoundError`."""
+    import builtins
+    import logging
+
+    from beeverforge.runtime.host import CLIENT_MISSING
+
+    real = builtins.__import__
+
+    def _without(name, globals=None, locals=None, fromlist=(), level=0):
+        if name.split(".")[0] == "temporalio" or name.startswith("beeverforge.runtime.temporal"):
+            raise ModuleNotFoundError("No module named 'temporalio'", name="temporalio")
+        return real(name, globals, locals, fromlist, level)
+
+    the_workers = fh._read_worker
+    _stub_sources(monkeypatch, _read_worker=the_workers)
+    with monkeypatch.context() as patched, caplog.at_level(logging.WARNING, logger=fh.log.name):
+        patched.setattr(builtins, "__import__", _without)
+        for read in (fh._read_worker, fh._read_paused_since):
+            with pytest.raises(RuntimeError) as said:
+                asyncio.run(read())
+            assert str(said.value) == CLIENT_MISSING
+        answer = asyncio.run(fh.report())
+
+    assert _statuses(answer)["factory.worker"] == fh.UNKNOWN
+    assert CLIENT_MISSING[:40] in caplog.text and "ModuleNotFoundError" not in caplog.text
+    # THE ANSWER SAYS WHAT TO INSTALL, as `/readyz` does: what is missing is a fact about the
+    # product, not a detail of the deployment, so it is the one cause the answer may carry.
+    worker = next(c for c in answer["factory"]["checks"] if c["name"] == "factory.worker")
+    assert CLIENT_MISSING in worker["said"]
+
+
+def test_without_the_engines_client_every_check_of_the_job_list_says_what_to_install(monkeypatch):
+    """The floor's own reader runs for real here: without the client it would hand back empty
+    jobs and no error, and the poller, lanes, waiting and deploy checks said only that the list
+    could not be read. Each now says what to install."""
+    from beeverforge.runtime import host
+    from beeverforge.runtime.host import CLIENT_MISSING
+
+    _stub_sources(monkeypatch, projects=[_project(name="shop")], _read_floor=fh._read_floor)
+    monkeypatch.setattr(host, "the_client", lambda: False)
+    answer = asyncio.run(fh.report())
+    assert answer["projects"], "the deploy check must be read for a project"
+    checks = {c["name"]: c for c in answer["factory"]["checks"]}
+    for name in ("factory.poller", "factory.lanes", "factory.waiting"):
+        assert checks[name]["status"] == fh.UNKNOWN, name
+        assert CLIENT_MISSING in checks[name]["said"], name
+    for project in answer["projects"]:
+        deploy = next(c for c in project["checks"] if c["name"] == "project.deploy")
+        assert deploy["status"] == fh.UNKNOWN and CLIENT_MISSING in deploy["said"]
+
+
+def test_a_source_that_raised_is_kept_for_its_window_and_read_again_after(monkeypatch):
+    """A monitor polling fast while the engine is down asks it once per window, not once per
+    poll; after the window it is asked again."""
+    clock = [1000.0]
+    monkeypatch.setattr(fh, "_clock", lambda: clock[0])
+    calls = []
+
+    async def _fails():
+        calls.append(1)
+        raise RuntimeError("down")
+
+    source = fh._Source(_fails, lambda: 60.0)
+    assert asyncio.run(source.get(1.0)) is fh.BROKEN
+    assert asyncio.run(source.get(1.0)) is fh.BROKEN
+    assert len(calls) == 1
+    clock[0] += 61
+    asyncio.run(source.get(1.0))
+    assert len(calls) == 2
+
+
+def test_without_the_engines_client_the_engine_is_unknown_never_failed():
+    """The readiness check says the engine cannot be read when its client is missing; nothing is
+    known about the engine then, so the health answer says `unknown` with the sentence, and a
+    monitor is not told the engine failed."""
+    from beeverforge.runtime.host import CLIENT_MISSING
+
+    missing = fh.engine_check({"ok": False, "detail": CLIENT_MISSING})
+    assert (missing.status, missing.said) == (fh.UNKNOWN, CLIENT_MISSING)
+    down = fh.engine_check({"ok": False, "detail": "the engine did not answer"})
+    assert down.status == fh.FAIL
+
+
+def test_a_worker_threshold_of_zero_turns_the_level_off():
+    """`0` turns a level off, as the reference page says for every threshold: a worker that polls
+    normally is `ok`, whatever its last poll's age, and the overall status does not turn to
+    `fail` because of a setting meant to silence it."""
+    t = dict(fh.thresholds(), worker_unseen_fail_seconds=0)
+    seen = (NOW - timedelta(minutes=5)).isoformat()
+    check = fh.worker_check({"pollers": 2, "last_seen": seen}, {}, t, NOW)
+    assert check.status == fh.OK
+    t = dict(fh.thresholds(), worker_unseen_fail_seconds=60)
+    assert fh.worker_check({"pollers": 2, "last_seen": seen}, {}, t, NOW).status == fh.FAIL
+
+
+def test_a_source_that_hangs_is_unknown_within_the_deadline_and_lands_for_the_next(monkeypatch):
+    monkeypatch.setenv(fh.DEADLINE_VARIABLE, "0.5")
+    calls = []
+
+    def slow_board(_p):
+        calls.append(1)
+        time.sleep(1.5)
+        return {"board": True, "columns": 4, "todo": [], "needs_action": []}
+
+    _stub_sources(monkeypatch, projects=[_project(name="shop")], _read_board=slow_board)
+
+    async def twice():
+        started = time.monotonic()
+        first = await fh.report()
+        took = time.monotonic() - started
+        await asyncio.sleep(1.5)              # the read still in flight lands in the window
+        return first, took, await fh.report()
+
+    first, took, second = asyncio.run(twice())
+    assert took < 1.4, f"the answer waited {took:.2f}s for a source that hangs"
+    shop = _statuses(first, "shop")
+    assert shop["project.board"] == fh.UNKNOWN
+    assert shop["project.todo"] == fh.UNKNOWN and shop["project.needs_action"] == fh.UNKNOWN
+    late = next(c for c in first["projects"][0]["checks"] if c["name"] == "project.board")
+    assert "within the deadline" in late["said"]
+    assert shop["project.forge_access"] == fh.OK      # the source beside it is not held
+    assert _statuses(second, "shop")["project.board"] == fh.OK
+    assert len(calls) == 1, "the second answer read the board again inside its window"
+
+
+def test_a_source_is_read_once_per_window(monkeypatch):
+    calls = []
+
+    def host():
+        calls.append(1)
+        return {"disk_used": 1, "disk_total": 10, "memory_total": 10, "memory_available": 9}
+
+    _stub_sources(monkeypatch, _read_host=host)
+
+    async def three():
+        for _ in range(3):
+            await fh.report()
+
+    asyncio.run(three())
+    assert len(calls) == 1
+
+
+PLANTED = "ghp_PLANTEDsecret0123456789abcdefABCDEF"
+
+
+def test_the_answer_names_no_secret_even_from_a_source_that_broke_saying_it(monkeypatch):
+    for var in ("BEEVERFORGE_BOT_TOKEN", "BEEVERFORGE_PANEL_TOKEN", "BEEVERFORGE_GH_TOKEN"):
+        monkeypatch.setenv(var, PLANTED)
+
+    def leaky(_p):
+        raise RuntimeError(f"https://x-access-token:{PLANTED}@forge.example/acme/shop.git refused")
+
+    _stub_sources(monkeypatch, projects=[_project(name="shop")], _read_board=leaky,
+                  _read_forge=leaky)
+    answer = asyncio.run(fh.report())
+    assert PLANTED not in json.dumps(answer)
+    assert _statuses(answer, "shop")["project.board"] == fh.UNKNOWN
+
+
+def test_thresholds_are_settings_and_a_bad_one_is_ignored(monkeypatch):
+    monkeypatch.setenv(fh.THRESHOLDS_VARIABLE,
+                       "disk_warn_percent=50, no_such_key=3, disk_fail_percent=abc")
+    t = fh.thresholds()
+    assert t["disk_warn_percent"] == 50
+    assert t["disk_fail_percent"] == fh.DEFAULTS["disk_fail_percent"]
+    assert "no_such_key" not in t
+    assert fh.disk_check({"disk_used": 60, "disk_total": 100}, t).status == fh.WARN
+
+
+def test_every_threshold_and_check_is_documented():
+    doc = (Path(__file__).resolve().parents[1] / "docs" / "reference" / "health.md").read_text(
+        encoding="utf-8")
+    for key, default in fh.DEFAULTS.items():
+        assert f"`{key}`" in doc, key
+        assert f"`{key}` | {default:g}" in doc, f"{key}: the default the page states"
+    for name in fh.FACTORY_CHECKS + fh.PROJECT_CHECKS:
+        assert f"`{name}`" in doc, name
+    for variable in (fh.WINDOW_VARIABLE, fh.REMOTE_WINDOW_VARIABLE, fh.DEADLINE_VARIABLE,
+                     fh.THRESHOLDS_VARIABLE):
+        assert variable in doc, variable
+
+
+# ── the route ───────────────────────────────────────────────────────────────────────────────────
+
+@pytest.fixture
+def gated(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    for var in ("BEEVERFORGE_PANEL_TOKENS", "BEEVERFORGE_PRODUCT_TOKEN", "BEEVERFORGE_IDENTITY"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("BEEVERFORGE_PANEL_TOKEN", "the-operator")
+    monkeypatch.setenv("BEEVERFORGE_PRODUCT_TOKENS", "the-analyst:bia")
+    from beeverforge.api.app import app
+
+    return TestClient(app)
+
+
+def test_the_route_is_a_floor_read_and_answers_its_declared_model(gated, monkeypatch):
+    from beeverforge.api import read_models
+
+    _stub_sources(monkeypatch, projects=[_project(name="shop")])
+    assert gated.get(fh.PATH).status_code == 401
+    refused = gated.get(fh.PATH, headers={"Authorization": "Bearer the-analyst"})
+    assert refused.status_code == 403
+    got = gated.get(fh.PATH, headers={"Authorization": "Bearer the-operator"})
+    assert got.status_code == 200, got.text
+    assert got.headers.get("cache-control") == "no-store"
+    body = got.json()
+    assert read_models.HealthRead.model_validate(body).model_dump(
+        mode="json", exclude_unset=True) == body
+    assert body["status"] == fh.OK and body["projects"][0]["name"] == "shop"
+    assert "the-operator" not in got.text
+
+
+def test_the_box_is_read_from_the_proof_and_the_hold_the_poller_announced(tmp_path, monkeypatch):
+    """The proof directory and the poller's own hold marker — never a checkout (`_box_of`)."""
+    from beeverforge import box_prove
+
+    monkeypatch.setenv("BEEVERFORGE_SANDBOX", "container")
+    monkeypatch.setattr(box_prove, "_proof_dir", lambda: tmp_path)
+    project = _project(name="shop")
+    assert fh._box_of(project)["state"] == "unproven"
+    (tmp_path / "shop.json").write_text(json.dumps({"image": "img", "ok": True,
+                                                    "at": "2026-12-16T10:00:00+00:00"}))
+    assert fh._box_of(project)["state"] == "proven"
+    # the marker the poller writes when it announces a hold (`announce_gate`), here by hand: the
+    # announcement itself also speaks on the project's channel, which is not this test's business
+    box_prove._announced_file("shop", tmp_path).write_text("image")
+    assert fh._box_of(project)["state"] == "expired"
+    box_prove.clear_gate_announcement("shop", root=tmp_path)
+    assert fh._box_of(project)["state"] == "proven"

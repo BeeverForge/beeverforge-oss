@@ -69,7 +69,7 @@ from beeverforge.knowledge.system.render import (
 )
 from beeverforge.knowledge.system.text import load_yaml
 from beeverforge.loader import load_manifest
-from beeverforge.onboarding import preview_infer, preview_propose
+from beeverforge.onboarding import move_records, preview_infer, preview_propose, records_where
 from beeverforge.onboarding.infer import _load_yaml as _load_pipeline
 from beeverforge.orchestrator import context, explain
 from beeverforge.orchestrator.machine import JobRunner
@@ -78,7 +78,12 @@ from beeverforge.preflight import _probe_sandbox_image
 from beeverforge.preview.product import _declares_preview, read_docs
 from beeverforge.preview.read import prescan
 from beeverforge.product import onboard as product_onboard
-from beeverforge.product.authoring import with_depends_on
+from beeverforge.product.authoring import (
+    with_delivers,
+    with_depends_on,
+    with_proves_with,
+    with_relevant_docs,
+)
 from beeverforge.product.capabilities import parse_capability
 from beeverforge.product.cards import Rubric
 from beeverforge.product.evaluation.battery import BatteryRefused, load_battery
@@ -343,6 +348,27 @@ def _bundle(tmp: Path, text: str, mp) -> object:
     return bundle.read_bundle_dir(tmp)
 
 
+#: A manifest whose records the move would take: what reaches `move_records.manifest_after` past
+#: its line search, so the document under test is the one the door is asked to read (T7)
+_RECORDS_BLOCK = "docs:\n  constraints: docs/adr/*.md\n"
+
+
+def _move_plan(tmp: Path, text: str, mp) -> object:
+    """What `records move` plans from a code repository whose manifest is `text` (T7): the
+    refusal, naming the file, with nothing written — the plan only reads."""
+    _put(tmp / "code" / namespace.MANIFEST, text)
+    (tmp / "context").mkdir()
+    return move_records.plan(_Project(), code=tmp / "code", context=tmp / "context",
+                             code_repo="acme/api", context_repo="acme/docs").refused
+
+
+def _where_it_reads(tmp: Path, text: str, mp) -> object:
+    """What `records where` says of a project whose code repository's manifest is `text` (T7):
+    COULD NOT BE READ, with why — never none."""
+    _put(tmp / "code" / namespace.MANIFEST, text)
+    return records_where.read(_Project(), code=tmp / "code", context=None).why
+
+
 def _seed(tmp: Path, text: str, mp) -> object:
     return seed_registry(seed=_put(tmp / "seed.yaml", text), live=tmp / "live" / "projects.yaml")
 
@@ -373,6 +399,9 @@ READERS: dict[str, Reader] = {
                ceiling=True),
     "beeverforge/knowledge/okf.py::parse_concept":
         Reader(lambda tmp, t, mp: okf.parse_concept(_fenced(t)), absent=None),
+    # a concept's front matter read to write a fingerprint into it: one it cannot read is left
+    "beeverforge/knowledge/okf.py::with_sources":
+        Reader(lambda tmp, t, mp: okf.with_sources(_fenced(t), []), absent=None),
     "beeverforge/knowledge/okf.py::parse_manifest":
         Reader(lambda tmp, t, mp: okf.parse_manifest(t), absent=None),
     # the writers' strict reader: a manifest it cannot read is refused by name, never `None`
@@ -396,6 +425,12 @@ READERS: dict[str, Reader] = {
     "beeverforge/onboarding/infer.py::_load_yaml":
         Reader(lambda tmp, t, mp: _load_pipeline(_put(tmp / ".gitlab-ci.yml", t)), absent=None,
                loader="counting"),
+    # T7: the move reads the code repository's manifest to plan, and again to edit it — a manifest
+    # it cannot read refuses the move by the file's name, with nothing written
+    "beeverforge/onboarding/move_records.py::plan": Reader(_move_plan),
+    "beeverforge/onboarding/records_where.py::read": Reader(_where_it_reads),
+    "beeverforge/onboarding/move_records.py::manifest_after":
+        Reader(lambda tmp, t, mp: move_records.manifest_after(t + _RECORDS_BLOCK)[1]),
     "beeverforge/onboarding/preview_infer.py::_declared":
         Reader(lambda tmp, t, mp: preview_infer._declared(_put(tmp / namespace.MANIFEST, t)
                                                       .parent.parent), absent=(None, None)),
@@ -438,6 +473,19 @@ READERS: dict[str, Reader] = {
     "beeverforge/product/authoring.py::with_depends_on":
         Reader(lambda tmp, t, mp: _raised(lambda: with_depends_on(_fenced(t), ["7"], by="techlead"),
                                          ValueError)),
+    # each criterion's kind written in the card's fence before it runs, refused by name the same way
+    "beeverforge/product/authoring.py::with_proves_with":
+        Reader(lambda tmp, t, mp: _raised(lambda: with_proves_with(_fenced(t), ["reading"]),
+                                      ValueError)),
+    # K3: the card's fence rewritten to carry `relevant_docs`, refused by name the same way
+    "beeverforge/product/authoring.py::with_relevant_docs":
+        Reader(lambda tmp, t, mp: _raised(lambda: with_relevant_docs(_fenced(t), ["docs/a.md"]),
+                                      ValueError)),
+    # T7: the card's fence rewritten to carry `delivers`, refused by name the same way; the start
+    # check then says it on the card instead, and the card's body stays as it was
+    "beeverforge/product/authoring.py::with_delivers":
+        Reader(lambda tmp, t, mp: _raised(lambda: with_delivers(_fenced(t), "documents"),
+                                      ValueError)),
     "beeverforge/product/capabilities.py::parse_capability":
         Reader(lambda tmp, t, mp: parse_capability(_fenced(t), path="c/a.md")[1][0].message),
     "beeverforge/product/cards.py::Rubric.parse":

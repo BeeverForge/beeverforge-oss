@@ -30,7 +30,7 @@ import hashlib
 import logging
 import re
 from dataclasses import dataclass, field
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
 log = logging.getLogger("beeverforge.product.documents")
 
@@ -323,10 +323,18 @@ def _source(path: str, line: dict | None) -> dict:
     return {"kind": UPLOADED, "thread": "", "conversation": False}
 
 
+def _ingested_name(path: str, line: dict, record) -> str:
+    """The title the ingestion read from the document, else its file name — what a card or a
+    requirement that uses it names."""
+    return str(getattr(record, "title", "") or line.get("title") or PurePosixPath(path).name)
+
+
 def _summary(path: str, line: dict, record, prov: dict | None) -> dict:
+    """One document's row. Its `name` is THE TITLE THE PERSON AGREED TO when it was filed on their
+    yes (K3, kept in its provenance), and the ingested one otherwise."""
     name = PurePosixPath(path).name
     return {"id": doc_id(path), "path": path, "file": name,
-            "name": str(getattr(record, "title", "") or line.get("title") or name),
+            "name": str((prov or {}).get("title") or _ingested_name(path, line, record)),
             "type": str(line.get("type") or "") or "unknown",
             "size": int(line.get("size") or 0), "pages": getattr(record, "pages", None),
             "added_by": str((prov or {}).get("by") or ""),
@@ -348,10 +356,74 @@ def _provenance(project) -> tuple[dict, list[str]]:
         return {}, ["who added each document could not be read"]
 
 
+def _records_dir(project) -> str:
+    """The folder of the product's context repository its design records live in (T7,
+    `product_material.records_dir_in`) — `""` when it keeps none there or it cannot be read."""
+    try:
+        from beeverforge.product.module import ProductModule
+        from beeverforge.runtime.product_material import records_dir_in
+
+        ctx = ProductModule(project, via="api").context()
+        root = getattr(ctx, "docs_path", "") or ""
+        return records_dir_in(Path(root), project=str(getattr(project, "name", "") or "")) \
+            if root else ""
+    except Exception as exc:  # noqa: BLE001 — every document is then listed as a document
+        log.info("the records folder of %s could not be read (%s)",
+                 getattr(project, "name", "?"), str(exc)[:120])
+        return ""
+
+
+def _delivered_by(card: str, titles: dict[str, str]) -> dict | None:
+    ref = str(card or "").strip().lstrip("#")
+    return {"ref": ref, "title": titles.get(ref, "")} if ref else None
+
+
+def _as_a_kind(row: dict, path: str, records_dir: str, prov: dict | None,
+               titles: dict[str, str]) -> dict:
+    """A document of the context repository with its KIND (T4): a design record when it sits in
+    the records folder, with its number, and the card that delivered it from its provenance."""
+    from beeverforge.product import design_records, records
+
+    kind = design_records.kind_in_context(path, records_dir)
+    number = records.number_of(PurePosixPath(path).name) if kind == design_records.RECORD else None
+    return {**row, "kind": kind, "number": design_records.shown_number(number),
+            "read_only": False,
+            "delivered_by": _delivered_by(str((prov or {}).get("card") or ""), titles)}
+
+
+def _from_the_code(row: dict, uses: Uses, titles: dict[str, str]) -> dict:
+    """A design record an unmoved project keeps in its code repository, as a row of the ONE list:
+    read only, with the card whose job added it (`design_records.listed`)."""
+    used = usage(row["path"], row["name"], row["text"], uses)
+    return {"id": row["id"], "path": row["path"], "file": row["file"], "name": row["name"],
+            "type": row["type"], "size": row["size"], "pages": None, "added_by": "",
+            "added_at": "", "date": "", "audience": "internal",
+            "source": {"kind": "delivered" if row["delivered_by"] else "repository",
+                       "thread": "", "conversation": False},
+            "readable": True, "reason": "", "kind": row["kind"], "number": row["number"],
+            "read_only": True, "delivered_by": _delivered_by(row["delivered_by"], titles),
+            "requirements": len(used["requirements"]), "cards": len(used["cards"])}
+
+
+def _found(row: dict, text: str, query: str) -> bool:
+    from beeverforge.product import design_records
+
+    return design_records.matches({**row, "text": text}, query)
+
+
 def product_documents(project, *, store=None, uses: Uses | None = None,
-                      provenance: dict | None = None) -> dict:
+                      provenance: dict | None = None, q: str = "", records=None,
+                      records_dir: str | None = None) -> dict:
     """Every document of the product — see the module. RAISES `OSError`/`ValueError` when the
-    document index cannot be read: the caller says so, and it is never "no documents"."""
+    document index cannot be read: the caller says so, and it is never "no documents".
+
+    ONE LIST (T4): each row has its `kind` — `design_record` for one in the context repository's
+    records folder, with its `number` ("ADR-0037") and `delivered_by: {ref, title}` from its
+    provenance, else `document` — and an unmoved project's records, read only from the code
+    repository (`design_records.listed`), join the same list. `q` finds any of them by number or
+    by words. `records` is those rows `(rows, gaps)` and `records_dir` the records folder, as the
+    caller read them (the `product_documents` row does): left out, no code repository is read and
+    the folder is the platform's default — this function reads no repository of its own."""
     store = store or _store(project)
     index = store.index()
     gaps: list[str] = []
@@ -361,16 +433,39 @@ def product_documents(project, *, store=None, uses: Uses | None = None,
     if uses is None:
         uses = gather_uses(project)
     gaps += uses.gaps
+
+    from beeverforge.contracts.product import records_folder
+
+    folder = records_folder(None)[0] if records_dir is None else records_dir
+    titles = {str(n): str(t) for n, t, _b in uses.cards}
     rows = []
     table = ids(index.get("paths") or {})
     for path, line in sorted((index.get("paths") or {}).items()):
         record = store.get(path, line["digest"]) if line.get("digest") else None
         row = {**_summary(path, line, record, provenance.get(path)), "id": table[path]}
-        used = usage(path, row["name"], getattr(record, "text", "") or "", uses)
+        text = getattr(record, "text", "") or ""
+        row = _as_a_kind(row, path, folder, provenance.get(path), titles)
+        if q and not _found(row, text, q):
+            continue
+        # what uses it is read by the document's own title, never the agreed one (K3)
+        used = usage(path, _ingested_name(path, line, record), text, uses)
         row["requirements"], row["cards"] = len(used["requirements"]), len(used["cards"])
         rows.append(row)
+    listed, said = records if records is not None else ([], [])
+    gaps += said
+    # A RECORD HELD IN BOTH PLACES IS LISTED ONCE, FROM THE CONTEXT REPOSITORY: while `records
+    # move` is half done — filed into the context, the card that takes them out of the code not
+    # yet delivered — every pass reads it from there (`orchestrator/context.py`, REPLACED), and so
+    # does this list. Asked of the whole index, never of what `q` kept
+    from beeverforge.product import design_records
+
+    moved = {PurePosixPath(p).name for p in (index.get("paths") or {})
+             if design_records.kind_in_context(p, folder) == design_records.RECORD}
+    rows += [_from_the_code(r, uses, titles) for r in listed
+             if r["file"] not in moved and (not q or _found(r, r["text"], q))]
     return {"project": str(getattr(project, "name", "") or ""), "documents": rows,
-            "total": len(rows), "checked_at": index.get("checked_at"), "gaps": gaps}
+            "total": len(rows), "checked_at": index.get("checked_at"), "gaps": gaps,
+            "query": q}
 
 
 def product_document(project, ident: str, *, store=None, uses: Uses | None = None,
@@ -378,6 +473,10 @@ def product_document(project, ident: str, *, store=None, uses: Uses | None = Non
     """One document: its summary, its text as blocks (the ones a card quotes marked `quoted_by`) and
     who uses it. None when the product holds no document with this id. RAISES as
     `product_documents` does."""
+    from beeverforge.product import design_records
+
+    if str(ident or "").startswith(design_records.ID_PREFIX):
+        return _a_record(project, str(ident), uses=uses)
     store = store or _store(project)
     index = store.index()
     paths = index.get("paths") or {}
@@ -392,7 +491,7 @@ def product_document(project, ident: str, *, store=None, uses: Uses | None = Non
     record = store.get(path, line["digest"]) if line.get("digest") else None
     text = str(getattr(record, "text", "") or "")
     row = {**_summary(path, line, record, provenance.get(path)), "id": ids(paths)[path]}
-    used = usage(path, row["name"], text, uses)
+    used = usage(path, _ingested_name(path, line, record), text, uses)
     blocks = blocks_of(text)
     for block in blocks:
         held = _norm(_block_text(block))
@@ -405,6 +504,25 @@ def product_document(project, ident: str, *, store=None, uses: Uses | None = Non
                 getattr(record, "requirements", []) or []),
             "cards_cited": list(getattr(record, "cards", []) or []),
             "summary": str(getattr(record, "summary", "") or "")}
+
+
+def _a_record(project, ident: str, *, uses: Uses | None = None, records=None) -> dict | None:
+    """One design record of an unmoved project's code repository, read only — its text as blocks,
+    who uses it and the card that delivered it. None when no listed record has this id."""
+    from beeverforge.product import design_records
+
+    listed, said = records if records is not None else design_records.listed(project)
+    found = next((r for r in listed if r["id"] == ident), None)
+    if found is None:
+        return None
+    if uses is None:
+        uses = gather_uses(project)
+    titles = {str(n): str(t) for n, t, _b in uses.cards}
+    return {**_from_the_code(found, uses, titles), "blocks": blocks_of(found["text"]),
+            "truncated": False,
+            "used_by": usage(found["path"], found["name"], found["text"], uses),
+            "gaps": [*uses.gaps, *said], "requirements_cited": [], "cards_cited": [],
+            "summary": ""}
 
 
 def documents_citing(project, number: int, *, store=None,

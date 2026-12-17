@@ -28,7 +28,7 @@ import logging
 import re
 import uuid
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -263,7 +263,148 @@ def _left_where_it_is(seen, issue: str) -> str:
 
 
 async def _resume(*, project: str, issue: str, by: Actor, choice: str = "") -> Outcome:
+    """"Retry from the top": the parked job carries on — or, ON A CARD NO JOB HOLDS (T1), the card
+    goes back to the queue through the start doors (`_back_to_the_queue`), and the answer says
+    what the card really is and what the Tech Lead answered. Never "not parked" about a card
+    whose way out is the queue."""
+    if not choice:
+        sent = await _back_to_the_queue(project, issue, by=by, floor=True)
+        if sent is not None:
+            return sent
     return await _signal_parked(project=project, issue=issue, by=by, action="resume", choice=choice)
+
+
+async def _real_state(proj, ref: str, board, *, thread: list | None = None):
+    """The card's real state (`card_state.of`, T1), the engine asked through THIS module's own
+    client (`_job_on_the_card`) — the one every row here asks whether a job holds a card.
+    `thread` is the card's thread when the caller already read it."""
+    import asyncio
+
+    from beeverforge.runtime import card_state
+
+    live = await _live_on_the_card(proj.name, ref)
+    return await asyncio.to_thread(card_state.of, proj, ref, board=board, live=live,
+                                   thread=thread)
+
+
+async def _live_on_the_card(project: str, ref: str) -> dict:
+    """The engine's answer for one card, for `card_state.of`'s `live` (T1): `{}` no job,
+    `{"unreadable": True}`, or the job running and what it waits on. ASKED OF THE ENGINE THIS
+    MODULE REACHES (`_connected`) FIRST, as every row that signals a job does; a deployment that
+    declares no engine at all has no job anywhere (`--no-engine`, #243) — an answer — while an
+    engine that could not be reached is unreadable."""
+    from beeverforge.runtime.temporal import connection
+    from beeverforge.runtime.temporal import view as tv
+
+    client, bad = await _connected()
+    if bad:
+        try:
+            connection.address()
+        except connection.EngineNotDeclared:
+            return {}
+        return {"unreadable": True}
+    handle = tv.job_handle(client, project, ref)
+    try:
+        described = await handle.describe()
+    except Exception as exc:  # noqa: BLE001 — an engine that cannot answer is a state
+        if _looks_missing(exc):
+            return {}
+        log.info("BEEVERFORGE_CARD_STATE_UNREAD the engine did not describe the job for %s#%s (%s)",
+                 project, ref,
+                 str(exc)[:120])
+        return {"unreadable": True}
+    if str(tv.status_label(described.status)) != "running":
+        return {}
+    waiting = await _what_it_is_waiting_on(handle)
+    if waiting:
+        what, how = waiting
+        return {"running": True, "parked": True, "waiting_on": what, "answer_it": how}
+    return {"running": True}
+
+
+async def _back_to_the_queue(project: str, issue: str, *, by: Actor,
+                             write=None, floor: bool = False, precheck=None):
+    """What "retry", "resume with an instruction" and "send back to work" mean on a card NO JOB
+    HOLDS (T1, `runtime/card_state.py`) — or None for a card a live job holds, whose park answers
+    as it always did, and for one whose state could not be read, a merged change whose delivery is
+    to come, or a question that waits: those keep their own doors. ONLY A CARD THE BOARD PLACES
+    before the factory or in a needs-action column: a card on no column, or in a column a job
+    works in, keeps the doors it always had.
+
+    `write` writes the instruction (the module's `write_the_instruction`, for a send-back); its
+    refusal is handed back as the module's `WriteResult` for the caller to render. `precheck`
+    answers the refusals that need no write (who may, what was given): it runs BEFORE the card is
+    moved, so a send-back a person is refused has moved nothing and written nothing.
+
+    IN THIS ORDER: the card's real state, said first; a card a needs-action column holds with
+    nothing behind it is moved to the backlog through its door, with one comment (`settle`); the
+    instruction and the narrower bar are written on the card as the person's (`edited`, the
+    module's `write_the_instruction`); then the start doors, through the Tech Lead's ask to queue
+    (`techlead_asks.ask_queue`) — the unchanged hold, the start check, the move — whose answer is
+    said whole, a refusal included.
+
+    THE ENGINE IS ASKED WHERE THE ROW'S OTHER HALF ASKS IT: the floor's `resume` through this
+    module's client (`_real_state`), the product page's send-back through the job list every
+    product-side reader of a park reads (`card_state.of`, `parked._jobs`)."""
+    import asyncio
+
+    from beeverforge.product import techlead_asks
+    from beeverforge.product.voice import back_to_the_queue_said
+    from beeverforge.runtime import card_state
+
+    try:
+        proj, tracker, board, bad = _board_pair(project)
+    except Exception as exc:  # noqa: BLE001 — the row's own door answers, as before
+        log.info("[%s] the board of #%s could not be read to ask its real state (%s)", project,
+                 issue, str(exc)[:120])
+        return None
+    if bad:
+        return None
+    ref = str(issue or "").strip().lstrip("#")
+    state = (await _real_state(proj, ref, board) if floor else
+             await asyncio.to_thread(card_state.of, proj, ref, board=board))
+    from beeverforge.adapters.board.columns import WAITING_ON_A_PERSON_KEYS
+
+    if state.live or state.kind in (card_state.UNREADABLE, card_state.MERGED, card_state.ASKED,
+                                    card_state.UNKNOWN, card_state.CLOSED,
+                                    card_state.AWAITING_ACCEPTANCE):
+        return None
+    if state.stage not in ("backlog", "todo", *WAITING_ON_A_PERSON_KEYS):
+        return None
+    lang = getattr(proj, "language", None)
+    if precheck is not None:
+        refusal = await asyncio.to_thread(precheck)
+        if refusal is not None:
+            return refusal
+    said = [back_to_the_queue_said("state", language=lang,
+                                   state=card_state.said(state, language=lang))]
+    if state.stranded:
+        now = await asyncio.to_thread(card_state.settle, proj, state, by=str(by.id or by),
+                                      tracker=tracker, board=board)
+        if not now:
+            said.append(back_to_the_queue_said("unmoved", language=lang, column=state.column))
+            return refused(CONFLICT, " ".join(said), project=proj.name, issue=ref,
+                           state=state.facts())
+        said.append(back_to_the_queue_said("moved", language=lang, column=state.column))
+    if write is not None:
+        written = await asyncio.to_thread(write)
+        if not written.ok:
+            return written
+        said.append(back_to_the_queue_said("written", language=lang))
+    try:
+        world = await _live_world(proj, by)
+        answer = await techlead_asks.ask_queue(world, ref, by=by.id or str(by))
+    except Exception as exc:  # noqa: BLE001 — answered, never silent
+        log.warning("BEEVERFORGE_ASK_QUEUE_FAILED [%s] the Tech Lead could not answer the ask to "
+                    "queue #%s (%s)", proj.name,
+                    ref, str(exc)[:160])
+        answer = {"ok": False, "outcome": "unreadable",
+                  "said": "I could not read the board just now, so it is not queued yet."}
+    said.append(str(answer.get("said") or ""))
+    text = " ".join(x for x in said if x)
+    data = {"project": proj.name, "issue": ref, "state": state.facts(),
+            "queue": {k: v for k, v in answer.items() if k != "said"}}
+    return done(text, **data) if answer.get("ok") else refused(CONFLICT, text, **data)
 
 
 async def _skip(*, project: str, issue: str, by: Actor) -> Outcome:
@@ -310,9 +451,269 @@ async def _skip(*, project: str, issue: str, by: Actor) -> Outcome:
         said["it"] = await _signal_parked(project=project, issue=issue, by=by, action="skip")
         return said["it"]
 
+    # AN ENDING WITHOUT DELIVERY, ON THE CARD'S RECORD (`runtime/endings.py`): a start door does
+    # not start it again as it is
+    ended = await asyncio.to_thread(_ended, proj, issue, tracker, "skipped", by=by,
+                                    why=await asyncio.to_thread(_what_it_stood_at, proj, issue))
     moved = await _through_the_door(proj, issue, CardEvent.SKIPPED, by=by, act=signal,
-                                    tracker=tracker, board=board)
+                                    tracker=tracker, board=board, facts=ended)
     return _refusal_of(moved) or _after_the_door(moved, said["it"])
+
+
+async def _settle_stranded(*, project: str, by: Actor, apply: object = False) -> Outcome:
+    """Every card a needs-action column holds with NOTHING BEHIND IT — no job, no question
+    waiting, no delivery to come — moved to its real state, the backlog, through its door with one
+    comment saying why (T1, `card_state.settle`); every other card there listed with what holds
+    it. ONE READ OF THE ENGINE for them all. IDEMPOTENT: a settled card is in the backlog, and a
+    second run moves nothing and says so. An engine that could not be read moves nothing.
+
+    A DRY RUN UNLESS `apply` (seen on a deployment: two merged cards older than the record were
+    moved as "not started" before anybody saw the list): it says what it would move and why, and
+    writes only when asked. A card whose state the facts do not settle (`card_state.UNKNOWN`) is
+    never moved — it is listed with what could not be read."""
+    import asyncio
+
+    from beeverforge.adapters.board.base import stage_key
+    from beeverforge.adapters.board.columns import WAITING_ON_A_PERSON_KEYS
+    from beeverforge.runtime import card_state
+
+    proj, tracker, board, bad = _board_pair(project)
+    if bad:
+        return bad
+    if board is None:
+        return refused(INVALID, f"{proj.name} has no board, so no column holds a card.")
+    placed = await asyncio.to_thread(board.columns)
+    if placed is None:
+        return refused(UNAVAILABLE, f"{proj.name}'s board could not be read just now; nothing "
+                                    f"was moved.")
+    rows = await asyncio.to_thread(card_state.running_jobs)
+    if rows is None:
+        return refused(UNAVAILABLE, "the engine could not be asked which cards a job holds, so "
+                                    "nothing was moved.")
+    lang = getattr(proj, "language", None)
+    applying = _said_yes(apply)
+    moved, stays, failed = [], [], []
+    for ref, column in placed.items():
+        key = stage_key(board, column)
+        if key not in WAITING_ON_A_PERSON_KEYS:
+            continue
+        state = await asyncio.to_thread(card_state.of, proj, ref, board=board, rows=rows,
+                                        column=(column, key), tracker=tracker)
+        row = {"ref": str(ref), "kind": state.kind, "why": state.why,
+               "said": card_state.said(state, language=lang)}
+        if state.stranded and not applying:
+            moved.append({**row, "column": card_state.backlog_name(board)})
+        elif state.stranded:
+            now = await asyncio.to_thread(card_state.settle, proj, state, by=str(by.id or by),
+                                          tracker=tracker, board=board)
+            # A MOVE THAT DID NOT HAPPEN IS NOT A CARD THAT "STAYS WHERE SOMETHING HOLDS IT":
+            # nothing holds it — it could not be moved, and the door's refusal is in the log
+            (moved if now else failed).append({**row, "column": now or column})
+        else:
+            stays.append({**row, "column": column})
+    verb = "moved" if applying else "would move"
+    lines = [f"#{c['ref']}: {c['said']}" + (f" — {c['why']}" if c["why"] else "")
+             + (f" → {c['column']}" if c in moved else
+                f" (could not be moved: still in {c['column']})" if c in failed else
+                f" (stays in {c['column']})")
+             for c in [*moved, *failed, *stays]]
+    head = (f"{len(moved)} card(s) {verb} to the backlog, {len(stays)} stay where something "
+            f"holds them" if moved else
+            "nothing to do: no card in a needs-action column is stranded" if not failed else "")
+    if failed:
+        head = (head + "; " if head else "") + (
+            f"{len(failed)} card(s) could not be moved ("
+            + ", ".join(f"#{c['ref']}" for c in failed) + "), and nothing holds them: they are "
+            "still in their column — see the log (BEEVERFORGE_CARD_NOT_SETTLED)")
+    if moved and not applying:
+        head += " — a dry run: nothing was written; run it again with apply=true to move them"
+    data = {"project": proj.name, "moved": moved, "stays": stays, "failed": failed,
+            "applied": applying}
+    if failed:
+        return refused(FAILED, "\n".join([head, *lines]), **data)
+    return done("\n".join([head, *lines]), **data)
+
+
+def _ended(proj, issue: str, tracker, outcome: str, *, by: Actor, why: str) -> dict:
+    """The facts of a person's ending that delivered nothing — a skip or a stop — as the card's
+    door records them (`runtime/endings.py`). Never raises: a card that cannot be read is stamped
+    with no digest, which a start door judges as it always did."""
+    from beeverforge.runtime import endings
+
+    return {endings.ENDED: endings.stamp_for(proj, issue, tracker=tracker, outcome=outcome,
+                                             reason=why, by=str(by))}
+
+
+def _what_it_stood_at(project, issue: str) -> str:
+    """The reason the job's journal last gave for where it stands — what a skip was skipped from —
+    or `""` when the journal holds none or cannot be read."""
+    import json
+
+    from beeverforge.paths import events_file
+
+    try:
+        lines = events_file(project, issue).read_text().splitlines()
+    except OSError:
+        return ""
+    for raw in reversed(lines):
+        try:
+            event = json.loads(raw)
+        except ValueError:
+            continue
+        reason = str(((event.get("data") or {}).get("reason")) or "").strip()
+        if event.get("kind") == "state" and reason:
+            return reason
+    return ""
+
+
+# ── a refinement is the product owner's: the parks a former build left on the lanes ────────────
+
+async def _end_refinement_parks(*, by: Actor, project: str = "") -> Outcome:
+    """ONE TIME, AFTER THE UPGRADE THAT ENDS A REFINEMENT INSTEAD OF PARKING IT
+    (`runtime/endings.py`): every job still PARKED AS NEEDS REFINEMENT — a park with no decision
+    to answer, made by the former build — is ended and its lane freed, and its card goes back to
+    the backlog awaiting refinement with its last finding, through its door, and to the product
+    owner (`endings.route`: the park's note, and the builder's finding part by part when the park
+    carries one). The card is marked first, so the job's own skip finds it in the backlog and
+    records nothing more.
+
+    IDEMPOTENT: a park already ended is no longer listed, and a card already marked for that park
+    is answered from its record (the transition's id is the park's). LISTS WHAT IT DID, card by
+    card, and what it could not do, with why; `project` narrows it to one project."""
+    import asyncio
+    import hashlib
+
+    from beeverforge.contracts import refinement
+    from beeverforge.credentials import bot_identity
+    from beeverforge.registry import ProjectRegistry
+    from beeverforge.runtime import endings
+    from beeverforge.runtime.temporal import activities as pickup
+    from beeverforge.runtime.temporal import view as tv
+    from beeverforge.runtime.temporal.workflow import JobWorkflow
+
+    client, bad = await _connected()
+    if bad:
+        return bad
+    registry = ProjectRegistry()
+    names = [p.name for p in registry.list()]
+    if project and project not in names:
+        return refused(NOT_FOUND, f"no project named {project!r} is registered.")
+    ended, failed = [], []
+    async for wf in client.list_workflows(
+            'WorkflowType="JobWorkflow" AND ExecutionStatus="Running"'):
+        name, issue = tv.parse_job_id(wf.id, known_projects=names)
+        if not name or not issue or (project and name != project):
+            continue
+        try:
+            parked = await client.get_workflow_handle(wf.id).query(JobWorkflow.awaiting_action)
+        except Exception as exc:  # noqa: BLE001 — a job that cannot be asked is listed, untouched
+            failed.append({"project": name, "card": issue, "why": f"not asked ({str(exc)[:80]})"})
+            continue
+        if not (isinstance(parked, dict) and parked.get("state") == "needs_refinement"
+                and parked.get("kind") == "impediment" and not parked.get("decision")):
+            continue
+        if refinement.owner_of(str(parked.get("refinement_cause") or "")) != (
+                refinement.PRODUCT_OWNER):
+            # a park about the RUN that only carries that state: its cause is the operators', and
+            # it is theirs to resume, never a card to send to the product owner
+            continue
+        found = registry.get(name)
+        tracker = pickup._tracker_for(found)
+        reason = str(parked.get("note") or "")
+        finding = refinement.parts_of(parked.get("refinement_finding"))
+        key = hashlib.sha256(f"{name}|{issue}|{parked.get('parked_at')}".encode()).hexdigest()
+        # MARKED FIRST, ASKED AFTER THE JOB ENDED: one route, in two steps, so a job that could
+        # not be ended leaves a marked card and no question about a lane that is still held
+        marked = await asyncio.to_thread(
+            endings.route, found, issue, cause=str(parked.get("refinement_cause") or ""),
+            reason=reason,
+            finding=finding, tracker=tracker, event_id=f"refused-migrated-{key[:20]}",
+            box_said=False, by=str(by), asking=None, at=str(parked.get("parked_at") or ""))
+        try:
+            await tv.act_job(client, name, issue, action="skip")
+        except Exception as exc:  # noqa: BLE001 — the card is marked; the lane is said held
+            failed.append({"project": name, "card": issue,
+                           "why": f"marked, but its job could not be ended ({str(exc)[:80]})"})
+            continue
+        asked = await asyncio.to_thread(
+            endings.ask_the_product_owner, found, tracker, marked.ticket, reason,
+            finding=finding, cause=marked.cause, twice=marked.twice, comment=tracker.comment,
+            now=pickup._now_iso, event_id=lambda what, k=key: f"{what}-migrated-{k[:20]}",
+            poster=bot_identity().login or "")
+        ended.append({"project": name, "card": issue, "finding": reason[:200],
+                      "needed": (finding or {}).get("needed", ""),
+                      "marked": marked.awaiting, "asked": asked})
+        log.warning("BEEVERFORGE_REFINEMENT_PARK_ENDED %s #%s — its lane is free and the card "
+                    "awaits refinement with the product owner (%s)", name, issue, by)
+    tv.forget_jobs()
+    if not ended and not failed:
+        return done("No job is parked needing refinement — nothing to do.", ended=[], failed=[])
+    lines = [f"{e['project']} #{e['card']}: ended, its lane free; back in the backlog awaiting "
+             f"refinement with the product owner"
+             + ("" if e["marked"] else " (its card could not be marked: see the log)")
+             for e in ended]
+    lines += [f"{f['project']} #{f['card']}: {f['why']}" for f in failed]
+    return done(f"{len(ended)} parked refinement(s) ended.\n" + "\n".join(lines),
+                ended=ended, failed=failed)
+
+
+# ── a needs-action conversation settles when what it blocked moved on: what moved before ────────
+
+async def _settle_needs_action_moved_on(*, by: Actor, project: str = "") -> Outcome:
+    """ONE TIME, AFTER THE UPGRADE THAT SETTLES A NEEDS-ACTION CONVERSATION AT THE CARD'S DOOR (K4):
+    the door settles one the moment its card moves on, never on a poll, so a card that moved before
+    that build — queued, started, delivered, closed, corrected — left its conversation open for
+    ever. Each OPEN one is read (`action_sessions.settle_what_already_moved`): a move its card's
+    record holds since it was asked, or the card closed or delivered where it is now, settles it
+    with the door's own line; a requirement accepted or dropped now settles its own.
+
+    IDEMPOTENT: a settled conversation is not read again, and a second run says "nothing to do".
+    LISTS WHAT IT SETTLED AND WHAT IT LEFT, with why; `project` narrows it to one project."""
+    import asyncio
+
+    from beeverforge.product import action_sessions
+    from beeverforge.registry import ProjectRegistry
+
+    registry = ProjectRegistry()
+    projects = [p for p in registry.list() if getattr(p, "product", None) is not None]
+    if project:
+        if project not in {p.name for p in registry.list()}:
+            return refused(NOT_FOUND, f"no project named {project!r} is registered.")
+        projects = [p for p in projects if p.name == project]
+    settled, left, failed = [], [], []
+    for proj in projects:
+        try:
+            done_here, left_here = await asyncio.to_thread(
+                action_sessions.settle_what_already_moved, proj, by=str(by.id or by),
+                language=getattr(proj, "language", None))
+        except Exception as exc:  # noqa: BLE001 — a product whose registry is unread is listed
+            log.warning("BEEVERFORGE_NEEDS_ACTION_UNREAD product=%s (%s)", proj.name,
+                        str(exc)[:160])
+            failed.append({"project": proj.name, "why": f"not read ({str(exc)[:120]})"})
+            continue
+        settled += [{"project": proj.name, "thread": s.thread, "card": s.card,
+                     "requirement": s.requirement, "how": s.how} for s in done_here]
+        left += [{"project": proj.name, "thread": s.thread, "card": s.card,
+                  "requirement": s.requirement, "why": s.why} for s in left_here]
+
+    def _named(e: dict) -> str:
+        return (f"{e['project']} #{e['card']}" if e["card"]
+                else f"{e['project']} REQ-{e['requirement']}" if e["requirement"]
+                else f"{e['project']} {e['thread']}")
+
+    lines = [f"{_named(s)}: settled — {s['how']}" for s in settled]
+    lines += [f"{_named(e)}: left open — {e['why']}" for e in left]
+    lines += [f"{f['project']}: {f['why']}" for f in failed]
+    if failed and not settled and len(failed) == len(projects):
+        # EVERY PRODUCT RAISED: nothing was read, so nothing can be said to be "nothing to do"
+        return refused(UNAVAILABLE, "\n".join([
+            f"Could not read {len(failed)} product(s); nothing was settled and nothing is known "
+            f"to be left.", *lines]))
+    head = (f"{len(settled)} needs-action conversation(s) settled." if settled
+            else "Nothing to do: no open needs-action conversation is about something that moved "
+                 "on." if not failed else
+            f"Nothing settled, and {len(failed)} product(s) could not be read.")
+    return done("\n".join([head, *lines]), settled=settled, left=left, failed=failed)
 
 
 # ── dismiss — a held job whose workflow has ended (#653) ─────────────────────────────────────────
@@ -637,16 +1038,37 @@ async def _scan(*, project: str, by: Actor) -> Outcome:
     tracker = pickup._tracker_for(proj)
     cards: dict[str, object] = {}
     open_refs = await pickup._open_refs(tracker, todo, read=cards)
+    # ONE ORDER AT EVERY START DOOR, the poller's own (`activities.scan_todo`): how the card last
+    # ended, then what it waits for, then the lane.
+    #
+    # A CARD UNCHANGED SINCE ITS LAST RUN ENDED WITHOUT DELIVERING IS NOT STARTED HERE EITHER
+    # (`runtime/endings.py`): the poller's own filter, turning it away to the backlog with one
+    # comment, before what it waits for is asked and before the lane counts it
+    asked = [ref for ref in open_refs if ref not in already]
+    kept = set(await pickup.not_unchanged_since_it_ended(proj, asked, cards, tracker=tracker,
+                                                         board=board, by=str(by)))
+    turned_away = [ref for ref in asked if ref not in kept]
+    # …nor one whose authorisation a person took back and that the board has not moved yet
+    authorised_still = await pickup._not_taken_back(
+        proj, [ref for ref in open_refs if ref not in turned_away])
     ready = set(await pickup._not_while_a_prerequisite_is_open(
-        proj.name, open_refs, list(open_refs), cards, tracker=tracker, engine=client))
-    waiting_on_a_card = {ref for ref in open_refs if ref not in ready}
+        proj.name, open_refs, authorised_still, cards, tracker=tracker, engine=client))
+    waiting_on_a_card = {ref for ref in open_refs
+                         if ref not in ready and ref not in turned_away}
 
+    #: what the answer says of the cards this scan turned away, on every way out below: a card
+    #: moved back to the backlog with a comment is never left out of the answer of what moved it
+    away = ("" if not turned_away else
+            " Not started, unchanged since each last ended without delivering — back in the "
+            "backlog and told why on the card: "
+            + ", ".join("#" + r.lstrip("#") for r in turned_away) + ".")
     if slots <= 0:
         held = (f"{proj.name} already runs {mine} of its lane of {lane}"
                 if mine >= lane else f"Floor busy ({running_all} in flight)")
         return done(
-            f"{held} — TO-DO will be picked up one at a time as each finishes.",
-            started=[], skipped=todo, todo=todo, running=running,
+            f"{held} — TO-DO will be picked up one at a time as each finishes.{away}",
+            started=[], skipped=[t for t in todo if t not in turned_away], todo=todo,
+            running=running, turned_away=turned_away,
         )
 
     # Resolved ONCE, against the sandbox JobParams will ACTUALLY use — the same default_factory
@@ -668,6 +1090,13 @@ async def _scan(*, project: str, by: Actor) -> Outcome:
     # counts BOTH fresh starts AND AlreadyStarted skips against the floor.
     started, skipped = [], []
     claimed = 0
+    #: the cards this scan did not start because the door before the lane did not verify them —
+    #: each routed by its cause, or to be checked again (ready-before-the-lane)
+    not_ready: list[str] = []
+    #: …and the ones somebody took out of the queue while they were being checked
+    taken_out: list[str] = []
+    from beeverforge.runtime import authorised
+    from beeverforge.runtime import ready as _ready
     try:
         for issue in todo:
             if issue in already:
@@ -680,8 +1109,26 @@ async def _scan(*, project: str, by: Actor) -> Outcome:
             if issue in waiting_on_a_card:
                 skipped.append(issue)  # its prerequisite is open: it starts when that is delivered
                 continue
+            if issue in turned_away:
+                skipped.append(issue)  # unchanged since it ended without delivering: told why
+                continue
             if claimed >= slots:
                 skipped.append(issue)  # deferred — floor full, a later scan/tick picks it up
+                continue
+            # READY BEFORE THE LANE (ready-before-the-lane): the pickup's own door, asked before
+            # any job of the card exists — a card it does not verify was routed by its cause, and
+            # takes no lane; the next card in board order is asked instead
+            answer = await asyncio.to_thread(_ready.before_the_lane, proj, issue, by=str(by))
+            if not answer.ok:
+                skipped.append(issue)
+                not_ready.append(issue)
+                continue
+            # …AND STILL IN THE QUEUE: taken out while it was being checked, it does not start
+            if why := await asyncio.to_thread(authorised.still_queued, proj, issue, board=board):
+                log.warning("BEEVERFORGE_PICKUP_NOT_AUTHORISED %s#%s is not started: %s",
+                            proj.name, issue, why)
+                skipped.append(issue)
+                taken_out.append(issue)
                 continue
             try:
                 await client.start_workflow(
@@ -714,9 +1161,16 @@ async def _scan(*, project: str, by: Actor) -> Outcome:
             held = (f"{proj.name}'s lane of {lane} holds them"
                     if lane - mine <= floor_free else "one at a time")
             msg += f" — {len(skipped)} left in TO-DO ({held})."
+    elif turned_away or not_ready or taken_out or waiting_on_a_card:
+        msg = "Nothing was started."
     else:
         msg = "All TO-DO items are already running."
-    return done(msg, started=started, skipped=skipped, todo=todo, running=running)
+    unverified = ("" if not not_ready else
+                  " Not started, not verified before the lane — each told why, or checked again "
+                  "at the next pickup: " + ", ".join("#" + r.lstrip("#") for r in not_ready)
+                  + ".")
+    return done(msg + away + unverified, started=started, skipped=skipped, todo=todo,
+                running=running, turned_away=turned_away, not_ready=not_ready)
 
 
 # ── start — one job for one ticket ──────────────────────────────────────────────────────────────
@@ -769,10 +1223,24 @@ async def _start(*, project: str, issue: str, by: Actor, sandbox: str = "",
 
     if why := await asyncio.to_thread(start_scope_refusal, found, issue):
         return refused(CONFLICT, why)
+    # A CARD UNCHANGED SINCE ITS LAST RUN ENDED WITHOUT DELIVERING IS NOT STARTED BY NAME EITHER
+    # (`runtime/endings.py`): it is turned away to the backlog with one comment, and only a product
+    # admin's `force=yes` starts it as it is — recorded in the log and said in the answer
+    bad, as_it_is = await _unchanged_since_it_ended(found, issue, by=by, force=_said_yes(force))
+    if bad is not None:
+        return bad
+    # …AND IT IS VERIFIED BEFORE IT TAKES THE LANE (ready-before-the-lane): the door every start
+    # asks before a job exists; only a product admin's `force=yes` starts a card it did not verify,
+    # as it is — recorded, and counted as a false hold if it is delivered
+    bad, unverified = await _not_verified_before_the_lane(found, issue, by=by,
+                                                          force=_said_yes(force))
+    if bad is not None:
+        return bad
 
     if durable:
         return await _start_durable(found, issue, by=by, sandbox=sandbox, promote=promote,
-                                    force=_said_yes(force))
+                                    force=_said_yes(force), as_it_is=as_it_is,
+                                    unverified=unverified)
 
     # A SHARED BOARD'S CARD IS CLAIMED BY ITS DURABLE JOB (#749). The detached `beeverforge run`
     # claims nothing, so on a board another deployment works it could work a card that deployment
@@ -818,8 +1286,92 @@ async def _start(*, project: str, issue: str, by: Actor, sandbox: str = "",
         [sys.executable, "-m", "beeverforge.cli", "run", found.name, issue, "--sandbox", sandbox],
         stdout=out, stderr=out,
     )
-    return done(f"#{issue}: started ({sandbox}) — {by} asked. Follow it at {log_dir}.{unchecked}",
-                project=found.name, issue=issue, sandbox=sandbox, durable=False)
+    return done(f"#{issue}: started ({sandbox}) — {by} asked. Follow it at {log_dir}.{unchecked}"
+                + (f" {as_it_is}" if as_it_is else "") + (f" {unverified}" if unverified else ""),
+                project=found.name, issue=issue, sandbox=sandbox, durable=False,
+                forced_unchanged=bool(as_it_is), forced_not_ready=bool(unverified))
+
+
+async def _unchanged_since_it_ended(found, issue: str, *, by: Actor,
+                                    force: bool) -> tuple[Outcome | None, str]:
+    """`(refusal, note)` for a start by name of a card whose last run ended without delivering and
+    that nothing changed since (`runtime/endings.py`): refused with the earlier reason and its date
+    — or, for a card awaiting refinement, the refinement sentence — and turned away to the backlog
+    with one comment. `force=yes` from a product admin starts it as it is: `note` says so and the
+    log records it (`endings.FORCED`). NEVER REFUSES ON WHAT IT COULD NOT READ: a history, a card
+    or a thread that cannot be read is said in the log and the start goes on."""
+    import asyncio
+
+    from beeverforge.runtime import endings
+    from beeverforge.runtime.temporal import activities as pickup
+
+    history = await asyncio.to_thread(endings.history_of, found, issue)
+    if history is None or not endings.streak(history):
+        return None, ""
+    tracker = pickup._tracker_for(found)
+    try:
+        ticket = await asyncio.to_thread(tracker.get_ticket, issue)
+    except Exception as exc:  # noqa: BLE001 — a card that cannot be read starts as it would
+        log.info("%s#%s could not be read to ask how it last ended (%s) — it is started as it "
+                 "would be", found.name, issue, str(exc)[:120])
+        return None, ""
+    held = await asyncio.to_thread(endings.held_for, found, ticket, tracker=tracker,
+                                   history=history)
+    if held is None:
+        return None, ""
+    language = getattr(found, "language", None)
+    if not force:
+        await asyncio.to_thread(endings.turn_away, found, held, tracker=tracker, by=str(by))
+        return refused(CONFLICT, endings.said(held, language=language),
+                       unchanged_since=held.last.at, outcome=held.last.outcome,
+                       awaiting_refinement=held.refinement), ""
+    if not _a_product_admin(found, by):
+        return refused(DENIED, f"only a product admin of {found.name} (`product.admins`) may start "
+                               f"a card as it is, unchanged since it last ended without "
+                               f"delivering."), ""
+    return None, endings.forced(found, issue, held, str(by))
+
+
+async def _not_verified_before_the_lane(found, issue: str, *, by: Actor,
+                                        force: bool) -> tuple[Outcome | None, str]:
+    """`(refusal, note)` for a start by name of a card the door before the lane did not verify
+    (`runtime/ready.py::before_the_lane`): refused with what it lacks — already routed by its cause
+    — or with why it could not be checked. A product admin's `force=yes` starts it as it is: the
+    start is recorded as a verdict of its own (`ready.force`), the log says it
+    (`ready.FORCED_NOT_READY`), and the answer says so. A card split at the door has nothing left
+    to start."""
+    import asyncio
+
+    from beeverforge.runtime import endings
+    from beeverforge.runtime import ready as _ready
+    from beeverforge.runtime.temporal import activities as pickup
+
+    answer = await asyncio.to_thread(_ready.before_the_lane, found, issue, by=str(by))
+    if answer.ok:
+        return None, ""
+    said = answer.said or answer.could_not_run or "it was not verified"
+    if answer.split:
+        return refused(CONFLICT, f"#{issue} was judged too large and split at its start: "
+                                 f"{said}", split=True), ""
+    if answer.circle:
+        # NOT EVEN BY FORCE: none of these cards can be delivered first, and what ends it is a
+        # person's decision about what one of them waits for
+        return refused(CONFLICT, f"#{issue} is not started: {said}", not_ready=True,
+                       circle=list(answer.circle)), ""
+    if not force:
+        return refused(CONFLICT, f"#{issue} is not started: {said}", not_ready=True,
+                       could_not_run=bool(answer.could_not_run)), ""
+    if not _a_product_admin(found, by):
+        return refused(DENIED, f"only a product admin of {found.name} (`product.admins`) may "
+                               f"start a card the factory did not verify."), ""
+    try:
+        ticket = await asyncio.to_thread(pickup._tracker_for(found).get_ticket, issue)
+        digest = endings.digest(ticket)
+    except Exception as exc:  # noqa: BLE001 — a forced start the card cannot back is refused
+        return refused(CONFLICT, f"#{issue} could not be read to start it as it is ({exc})"), ""
+    await asyncio.to_thread(_ready.force, found, issue, by=str(by), digest=digest)
+    return None, (f"#{issue} was started as it is, though the factory did not verify it, "
+                  f"because {by} forced it.")
 
 
 async def _the_lane_of_a_start(client, found, issue: str, *, by: Actor,
@@ -865,7 +1417,8 @@ async def _the_lane_of_a_start(client, found, issue: str, *, by: Actor,
 
 
 async def _start_durable(found, issue: str, *, by: Actor, sandbox: str, promote: bool,
-                         force: bool = False) -> Outcome:
+                         force: bool = False, as_it_is: str = "",
+                         unverified: str = "") -> Outcome:
     from beeverforge.adapters.sandbox.registry import durable_refusal
     from beeverforge.factory import resolve_box_image
     from beeverforge.runtime.claims import shared_board
@@ -907,9 +1460,11 @@ async def _start_durable(found, issue: str, *, by: Actor, sandbox: str, promote:
             return refused(CONFLICT, f"a job for #{issue} is already running.")
         raise
     return done(f"#{issue}: durable job started ({wf_id}) — {by} asked."
-                + (f" {forced_note}" if forced_note else ""),
+                + (f" {forced_note}" if forced_note else "")
+                + (f" {as_it_is}" if as_it_is else "") + (f" {unverified}" if unverified else ""),
                 project=found.name, issue=issue, sandbox=sandbox, durable=True,
-                workflow_id=wf_id, forced=bool(forced_note))
+                workflow_id=wf_id, forced=bool(forced_note), forced_unchanged=bool(as_it_is),
+                forced_not_ready=bool(unverified))
 
 
 # ── a preview of the product, on demand (ADR-0050 D6; the design on #265, §5.5) ─────────────────
@@ -1124,23 +1679,27 @@ async def _enable(*, project: str, by: Actor, enabled: bool = True) -> Outcome:
     state = "enabled" if enabled else "disabled"
     tail = ("new tickets in TO-DO will be picked up." if enabled
             else "nothing new will be picked up; jobs already running are unaffected.")
-    # The project's rounds follow the switch at once, not at the next worker boot. The switch is
-    # already made: an engine that cannot be reached is said, and the boot reconcile converges.
+    if not enabled:
+        # THE ROUNDS ARE ANOTHER SWITCH (`rounds`, 2026-12-13). Turning pickup off deleted them, so
+        # a comment on a held card of the project was never answered although its rounds were on.
+        if found.rounds != "off":
+            tail += (" Its scheduled rounds keep running: they follow their own setting "
+                     "(`project_set_rounds`), not its pickup.")
+        return done(f"{found.name} is {state} — {tail} ({by})",
+                    project=found.name, enabled=False)
+    # A project whose rounds are on and which lacks one gets it at once, not at the next worker
+    # boot. The switch is already made: an engine that cannot be reached is said, and the boot
+    # reconcile converges.
     from beeverforge.runtime.temporal import schedule
 
     try:
-        if enabled:
-            await schedule.schedule_project_rounds(found.name)
-        else:
-            await schedule.retire_project_rounds(found.name)
+        await schedule.schedule_project_rounds(found.name)
     except Exception as exc:  # the registry write stands; the boot reconciles
-        log.warning("could not %s %s's rounds (%s)", "schedule" if enabled else "retire",
-                    found.name, exc)
-        tail += (f" Its tech-lead, knowledge and card-question rounds could not be "
-                 f"{'scheduled' if enabled else 'retired'} now (the engine said: {exc}); the "
+        log.warning("could not schedule %s's rounds (%s)", found.name, exc)
+        tail += (f" Its scheduled rounds could not be scheduled now (the engine said: {exc}); the "
                  f"next worker boot does it.")
     return done(f"{found.name} is {state} — {tail} ({by})",
-                project=found.name, enabled=bool(enabled))
+                project=found.name, enabled=True)
 
 
 # ── project_set_rounds — are this project's scheduled rounds run HERE ────────────────────────────
@@ -1173,7 +1732,7 @@ async def _project_set_rounds(*, project: str, by: Actor, rounds: str = "") -> O
             else "none of its scheduled rounds run on this deployment; pickup is unchanged.")
     try:
         if word == "on":
-            await schedule.schedule_project_rounds(found.name, enabled=found.enabled)
+            await schedule.schedule_project_rounds(found.name)
         else:
             await schedule.retire_project_rounds(found.name, product=True)
     except Exception as exc:  # the write stands; the boot reconciles
@@ -1639,9 +2198,38 @@ async def _review(*, project: str, issue: str, by: Actor) -> Outcome:
         return bad
     return done(
         f"#{issue}: reading the pull request again for {by} — it changes no code, and the verdict "
-        f"on the card is replaced by what this pass finds. The gate re-opens when it is done.",
+        f"on the card is replaced by what this pass finds. What it finds is said on the card, and "
+        f"the project's merge policy is asked again on it; the gate re-opens when it is done.",
         project=project, issue=issue, answer="review", pr_url=(gate or {}).get("pr_url"),
         by=str(by))
+
+
+async def _run_card_tests(*, project: str, issue: str, by: Actor) -> Outcome:
+    """Run the project's pipeline on the current version for the evidence of a card's tests
+    (`runtime/test_evidence.py`) — asked for by name, or the Tech Lead's offer taken. What it comes
+    to is told on the card and in the project's messages.
+
+    NOTHING IS SPENT FOR WHAT IS ALREADY HELD: a card whose named tests a run already holds is
+    answered with that run. And never a pipeline the project declares as its deploy."""
+    import asyncio
+
+    from beeverforge.runtime import test_evidence
+
+    found, bad = _project(project)
+    if bad:
+        return bad
+    language = getattr(found, "language", None)
+    held = await asyncio.to_thread(test_evidence.of_card, found, issue)
+    if held.whole:
+        return done(test_evidence.told(held, language=language), project=found.name, issue=issue,
+                    started=False)
+    if not held.pipeline:
+        return refused(CONFLICT, test_evidence.told(held, language=language))
+    begun, said = await asyncio.to_thread(lambda: test_evidence.start(
+        found, issue, pipeline=held.pipeline, branch=held.branch, by=by.id, display=str(by),
+        language=language))
+    return (done(said, project=found.name, issue=issue, started=True, pipeline=held.pipeline)
+            if begun else refused(UNAVAILABLE, said))
 
 
 async def _recheck(*, project: str, issue: str, by: Actor) -> Outcome:
@@ -1682,6 +2270,22 @@ async def _recheck(*, project: str, issue: str, by: Actor) -> Outcome:
         return refused(CONFLICT, f"#{issue}'s pull request is not merged, so there is no deploy "
                                  f"to check. If a check on it is what holds the job, `resume` "
                                  f"reads it again.")
+    # A LATER GREEN RUN THAT CONTAINS THE MERGE DELIVERS IT NOW (T3): asked first, on demand, as
+    # the Tech Lead's round asks it every hour
+    _p, tracker, board, bad = _board_pair(project)
+    bad_pair, proven = bad, {}
+    if not bad:
+        proven = await _delivered_by_a_later_run(proj, tracker, board, str(issue), by=by)
+        if proven["delivered"]:
+            return done(f"#{issue}: {proven['said']}", project=proj.name, issue=str(issue),
+                        pr_url=str(pr), by=str(by), delivered=True, proof=proven["proof"])
+    try:
+        expects = ([] if bad_pair else
+                   await asyncio.to_thread(_what_its_run_must_have, tracker, str(issue)))
+    except Exception as exc:  # noqa: BLE001 — a watch that does not know what to look for is none
+        return refused(UNAVAILABLE, f"#{issue} could not be read for what its run must have "
+                                    f"published ({first_message(exc, limit=120)}) — nothing was "
+                                    f"started.")
     client, bad = await _connected()
     if bad:
         return bad
@@ -1695,14 +2299,20 @@ async def _recheck(*, project: str, issue: str, by: Actor) -> Outcome:
                              workflow=watch.workflow, env=watch.env,
                              timeout_minutes=watch.timeout_minutes,
                              url=getattr(watch, "url", "") or "",
-                             delivers=not getattr(manifest, "environments", None)),
+                             delivers=not getattr(manifest, "environments", None),
+                             expects=expects),
             id=f"beeverforge-deploy-{proj.name}-{issue}-recheck-{uuid.uuid4().hex[:8]}",
             task_queue=TASK_QUEUE)
     except Exception as exc:  # noqa: BLE001
         return refused(FAILED, f"the deploy watch could not be started "
                                f"({first_message(exc, limit=140)}) — nothing was checked.")
+    # WHY THE LOOK AT A LATER RUN DID NOT DELIVER IT is said before the fresh watch is: that look
+    # was made first, and an answer that only says "reading again" hides what it found
+    earlier = "" if bad_pair else str(proven.get("why") or "").rstrip(".")
     return done(f"#{issue}: reading the {watch.env} deploy ({watch.workflow}) on its merge commit "
-                f"again for {by} — what it finds is said on the card's channel.",
+                f"again for {by} — what it finds is said on the card's channel."
+                + ("" if bad_pair else " No later green run was found to contain it"
+                   + (f": {earlier}" if earlier else "") + "."),
                 project=proj.name, issue=str(issue), pr_url=str(pr), by=str(by))
 
 
@@ -1947,8 +2557,10 @@ async def _stop(*, project: str, issue: str, by: Actor, reason: str = "") -> Out
             + (f" {claim['said']}" if claim["said"] else ""),
             project=found.name, issue=issue, by=str(by), reason=why, freed=True, settled=False,
             worker=worker)
+    stood_at = why or await asyncio.to_thread(_what_it_stood_at, found, issue)
+    ended = await asyncio.to_thread(_ended, found, issue, tracker, "stopped", by=by, why=stood_at)
     moved = await _through_the_door(found, issue, CardEvent.STOPPED, by=by, why=why,
-                                    act=terminate, tracker=tracker, board=board)
+                                    act=terminate, tracker=tracker, board=board, facts=ended)
     bad = _refusal_of(moved)
     if bad:
         return bad
@@ -1960,8 +2572,9 @@ async def _stop(*, project: str, issue: str, by: Actor, reason: str = "") -> Out
     worker, told = _what_the_worker_hears(described, now=_now())
     return _after_the_door(moved, done(
         f"#{issue}: the engine ended its workflow on {by}'s stop — the floor is free. {told}. "
-        f"This does not resume: the ticket goes back to the board and a fresh job starts from "
-        f"the beginning, so whatever that run had in flight is gone."
+        f"This does not resume: the ticket goes back to the board, and a fresh job starts from "
+        f"the beginning once the card changes, a person says on it what the next run should do, "
+        f"or a product admin starts it as it is — whatever that run had in flight is gone."
         + (f" {claim['said']}" if claim["said"] else ""),
         project=found.name, issue=issue, by=str(by), reason=why, freed=True, settled=settled,
         worker=worker))
@@ -3015,6 +3628,12 @@ async def _filed_by_requirement(proj) -> tuple[dict[int, dict], dict]:
     except Exception:  # the list stands without the not-filed counts, and the log says why
         log.warning("the fronts not filed for %s could not be read", proj.name, exc_info=True)
         left_out = {}
+    try:
+        outcomes = await asyncio.to_thread(unfiled.outcomes, proj)
+    except Exception:  # the list stands without what became of the parts, and the log says why
+        log.warning("what became of the missing parts of %s could not be read", proj.name,
+                    exc_info=True)
+        outcomes = {}
     tickets, stages = None, {}
     try:
         read, error = await asyncio.to_thread(board.read_board, proj, limit=0)
@@ -3030,7 +3649,7 @@ async def _filed_by_requirement(proj) -> tuple[dict[int, dict], dict]:
         log.warning("the board of %s could not be read, so each requirement's cards are left "
                     "out of the list", proj.name, exc_info=True)
         tickets, stages = None, {}
-    return (filed_for(tickets, stages, left_out),
+    return (filed_for(tickets, stages, left_out, outcomes),
             nothing_filed(None if tickets is None else []))
 
 
@@ -3375,6 +3994,205 @@ async def _product_pending(*, project: str, by: Actor) -> Outcome:
                 count=len(rows) + len(stopped), unread=unread, measured_on=_measured_on(by))
 
 
+async def _product_blockers(*, project: str, by: Actor, language: str = "") -> Outcome:
+    """Everything that holds the product's work now, one item per cause, with who acts on each.
+
+    READ FROM THE FACTS EVERY TIME (`product/blockers.py`), and whole for anybody with product
+    access: an act the reader may not take says who may. A source that could not be read is named
+    in `unread`, and the sentence then never says that nothing is blocked."""
+    import asyncio
+
+    _module, proj, bad = _product_module(project, by=by)
+    if bad:
+        return bad
+    from beeverforge.product import blockers
+
+    spoken = str(language or "").strip() or None
+    found = await asyncio.to_thread(lambda: blockers.now(proj, language=spoken, by=by))
+    return done(blockers.said(found, language=spoken or getattr(proj, "language", None)),
+                project=proj.name, **found.as_data(spoken or getattr(proj, "language", None)))
+
+
+async def _product_outside(*, project: str, what: str, by: Actor, where: str = "", who: str = "",
+                           text: str = "", card: str = "", requirement: str = "") -> Outcome:
+    """Write down that somebody OUTSIDE has to do something before work goes on
+    (`product/outside.py`): it is listed with who can do it and the text to send them, until a
+    person says that it is done. It changes no card and starts nothing."""
+    import asyncio
+
+    _module, proj, bad = _product_module(project, by=by)
+    if bad:
+        return bad
+    from beeverforge.product import outside
+
+    if not str(what or "").strip():
+        return refused(INVALID, "say what somebody outside has to do.")
+    try:
+        one, new = await asyncio.to_thread(lambda: outside.needed(
+            proj, what=what, where=where, who=who, text=text, card=card, requirement=requirement,
+            by=by.id or str(by)))
+    except Exception as exc:  # noqa: BLE001 — never said as recorded when it was not
+        return _not_recorded(proj, exc)
+    language = getattr(proj, "language", None)
+    return done(outside.said("new" if new else "there", one, project=proj),
+                project=proj.name, id=one.id, new=new, forward=one.forward(proj, language=language))
+
+
+def _not_recorded(proj, exc: Exception) -> Outcome:
+    from beeverforge.product import outside
+
+    log.warning("BEEVERFORGE_OUTSIDE_UNRECORDED project=%s (%s)", proj.name, str(exc)[:160])
+    return refused(UNAVAILABLE, outside.said("not_recorded", project=proj),
+                   project=proj.name)
+
+
+async def _product_outside_done(*, project: str, id: str, by: Actor) -> Outcome:
+    """What somebody outside had to do is done, on this person's word — and the card it held is
+    looked at again.
+
+    WHO MAY is who may send stopped work back (`ProductModule.may_resume_parked`), because that is
+    what follows. The action is closed first, with who said so and when; then a card that stands
+    stopped is sent on by what holds it (`_sent_on`). A card of the queue needs nothing: the next
+    pickup reads it. What the card's row answered is said whole, a refusal included, and the
+    action stays closed either way: it was done."""
+    import asyncio
+
+    module, proj, bad = _product_module(project, by=by)
+    if bad:
+        return bad
+    from beeverforge.product import outside
+
+    if not module.may_resume_parked(by.id, vouched=_vouched(by)):
+        return refused(DENIED, outside.said("denied", project=proj),
+                       project=proj.name)
+    try:
+        one = await asyncio.to_thread(lambda: outside.done(proj, id, by=by.id or str(by)))
+    except Exception as exc:  # noqa: BLE001 — never said as closed when it was not
+        return _not_recorded(proj, exc)
+    if one is None:
+        return refused(NOT_FOUND, outside.said("gone", project=proj),
+                       project=proj.name)
+    said, data = [outside.said("done", one, project=proj)], {}
+    state = await _stands_stopped(proj, one.card) if one.card else None
+    if state is not None:
+        back = await _sent_on(project, proj, one, state, by=by)
+        said.append(str(back.message or ""))
+        data = {"card": one.card, "resumed": bool(back.ok)}
+    return done(" ".join(x for x in said if x), project=proj.name, id=one.id, **data)
+
+
+async def _stands_stopped(proj, card: str):
+    """`card`'s state when it is stopped where only an act starts it again — a job held on a person
+    (`briefing.held_at`, at whatever gate), or a needs-action column with nothing behind it — else
+    None. None too when its state could not be read: it is then sent nowhere, and it stays
+    listed."""
+    import asyncio
+
+    from beeverforge.runtime import card_state
+
+    try:
+        state = await asyncio.to_thread(card_state.of, proj, card)
+    except Exception as exc:  # noqa: BLE001 — the action is closed; the card is as it was
+        log.warning("BEEVERFORGE_OUTSIDE_CARD_UNREAD project=%s card=%s (%s)", proj.name, card,
+                    str(exc)[:160])
+        return None
+    return state if state.kind == card_state.PARKED or state.stranded else None
+
+
+async def _sent_on(project: str, proj, one, state, *, by: Actor) -> Outcome:
+    """A stopped card, sent on once what was outside is done — BY WHAT HOLDS IT, as the one
+    definition names it (`briefing.held_at`, carried as `CardState.gate`).
+
+    SEEN ON A DEPLOYMENT: a card held at its merge was handed to the resume of a park, which lists
+    parks alone, and the person read that the card was not stopped; nothing went on.
+
+      a park, a question, a limit   resumed with what was done as its instruction
+                                    (`_product_resume_parked`, which says a question's options);
+      its merge                     its pull request read again as it stands and the merge decided
+                                    by the project's policy (the gate's `review`, #181): it writes
+                                    nothing and merges nothing the policy would not;
+      its production approval       said, with who answers it: a release is a person's word;
+      nothing can advance it        said, with who stops it;
+      a column with no job          back to the queue, as before (`_product_resume_parked`)."""
+    from beeverforge.product import outside
+
+    gate = state.gate if state.kind == "parked" else ""
+    if gate == "merge":
+        _gate, bad = await _answer_gate(project=project, issue=one.card, by=by, answer="review")
+        if bad:
+            return bad
+        return done(outside.said("at_merge", one, project=proj), project=proj.name,
+                    issue=one.card, answer="review")
+    if gate in ("approval", "wedged"):
+        return refused(CONFLICT, outside.said(f"at_{gate}", one, project=proj),
+                       project=proj.name, issue=one.card)
+    return await _product_resume_parked(
+        project=project, number=one.card, by=by,
+        instruction=outside.said("instruction", one, project=proj))
+
+
+async def _product_outside_ask_again(*, project: str, id: str, by: Actor) -> Outcome:
+    """Whoever is outside is asked again: the action takes today's date and goes on waiting, and
+    the text to send them is answered again. It decides nothing, so product access is enough."""
+    import asyncio
+
+    _module, proj, bad = _product_module(project, by=by)
+    if bad:
+        return bad
+    from beeverforge.product import outside
+
+    language = getattr(proj, "language", None)
+    try:
+        one = await asyncio.to_thread(lambda: outside.ask_again(proj, id, by=by.id or str(by)))
+    except Exception as exc:  # noqa: BLE001 — never said as dated when it was not
+        return _not_recorded(proj, exc)
+    if one is None:
+        return refused(NOT_FOUND, outside.said("gone", project=proj),
+                       project=proj.name)
+    return done(outside.said("again", one, project=proj), project=proj.name,
+                id=one.id, asked=one.asked, forward=one.forward(proj, language=language))
+
+
+#: The two answers an operator gives a notice, and the word the messages keep for each.
+_NOTICE_ANSWERS = {"resolved": "approve", "not_ours": "reject"}
+
+
+async def _notice_answer(*, project: str, id: str, answer: str, by: Actor) -> Outcome:
+    """Answer a notice a role raised to the operators (`ops/notice.py`), by its id — the inbox's two
+    buttons, for whoever reads it in the list of what holds the product. Who raised it is told."""
+    import asyncio
+
+    proj, bad = _project(project)
+    if bad:
+        return bad
+    from beeverforge.memory import messages
+    from beeverforge.ops import notice
+    from beeverforge.product.voice import operators_answered
+
+    word = _NOTICE_ANSWERS.get(str(answer or "").strip())
+    if word is None:
+        return refused(INVALID, f"a notice is answered with {' or '.join(_NOTICE_ANSWERS)}.")
+    try:
+        one = next((n for n in await asyncio.to_thread(notice.unanswered, proj)
+                    if n["id"] == str(id or "").strip()), None)
+        if one is None:
+            return refused(NOT_FOUND, f"no notice {id} waits for an answer.", project=proj.name)
+        if not await asyncio.to_thread(lambda: messages.answer(
+                proj.name, token=one["token"], answer=word, by=by.id or str(by))):
+            raise RuntimeError("the messages did not take the answer")
+    except Exception as exc:  # noqa: BLE001 — never said as answered when it was not
+        log.warning("BEEVERFORGE_NOTICE_ANSWER_UNRECORDED project=%s id=%s (%s)", proj.name, id,
+                    str(exc)[:160])
+        return refused(UNAVAILABLE, "the answer could not be recorded, so nothing was decided — "
+                                    "try again", project=proj.name)
+    await asyncio.to_thread(lambda: notice.answered(
+        proj, token=one["token"], answer=word, by=by.id or str(by)))
+    return done(operators_answered(one["id"], resolved=word == notice.RESOLVED,
+                                   card=str(one.get("card") or ""),
+                                   language=getattr(proj, "language", None)),
+                project=proj.name, id=one["id"], answer=answer)
+
+
 def _waiting_said(proj, *, staged: int,
                   stopped: list[dict] | None) -> tuple[str, str, list[dict]]:
     """`product_pending`'s sentence, the one saying the parked cards could not be read (`""` when
@@ -3579,7 +4397,13 @@ async def _product_answer(*, project: str, token: str, answer: str, by: Actor,
         # THE WRITE RAISED ON THE WORKER (#187): the person heard "something broke", and the
         # caller gets a failure with a reference its own line names
         return _failed(text, did="answer the staged proposal", project=proj.name)
-    return done(text, project=proj.name, token=tok, answer=said, outcome=outcome)
+    # WHAT THE YES PERFORMED, card by card (the review of the fix of 2026-12-12), as the chat
+    # frame carries it
+    from beeverforge.memory.transcript import performed_rows
+
+    return done(text, project=proj.name, token=tok, answer=said, outcome=outcome,
+                filed=list(raw.get("filed") or []),
+                performed=performed_rows(raw.get("performed")))
 
 
 def _workflow_safe(token: str) -> str:
@@ -4018,16 +4842,13 @@ def _shared_conversation(proj, thread: str):
 
 def _may_read_it(proj, by: Actor, item) -> bool:
     """Whether `by` reads the shared conversation `item`: any of the project's, but a needs-action
-    conversation only for the person asked and the product's admins (`shared.may_read`)."""
-    from beeverforge.product.module import may_act
-
+    conversation only for the person asked and the product's admins — the one rule the door also
+    reads who a message there is for by (`action_sessions.may_answer`)."""
     if item.kind != "action":
         return True
-    from beeverforge.product import shared
+    from beeverforge.product.action_sessions import may_answer
 
-    return shared.may_read(item, by.id, admin=may_act(proj, by.id, via=getattr(by, "via", "")
-                                                      or "api"),
-                           identity=_tracker_identity(proj, by))
+    return may_answer(proj, item, by.id, via=getattr(by, "via", "") or "api")
 
 
 def _may_manage(proj, by: Actor, item) -> bool:
@@ -4411,18 +5232,22 @@ async def _product_file_attachment(*, project: str, by: Actor, attachment: str,
 # document, and the writes — a person adds one, an admin says who may read it or deletes it. The
 # reads compose what the product keeps (`product/documents_view.py`) and write nothing.
 
-async def _product_documents(*, project: str, by: Actor) -> Outcome:
+async def _product_documents(*, project: str, by: Actor, q: str = "") -> Outcome:
     """Every document of the product, with who added it, its audience and source, and how many
-    requirements and cards use it. An index that cannot be read is said, never "no documents"."""
+    requirements and cards use it — ONE LIST, a design record a kind in it with its number and the
+    card that delivered it (T4); `q` finds any by number or by words. An index that cannot be read
+    is said, never "no documents"."""
     import asyncio
 
     _module, proj, bad = _product_module(project, by=by)
     if bad:
         return bad
-    from beeverforge.product import documents_view
+    from beeverforge.product import design_records, documents_view
 
     try:
-        listed = await asyncio.to_thread(documents_view.product_documents, proj)
+        listed = await asyncio.to_thread(lambda: documents_view.product_documents(
+            proj, q=str(q or ""), records=design_records.listed(proj),
+            records_dir=documents_view._records_dir(proj)))
     except (OSError, ValueError) as exc:
         log.warning("[%s] could not read the documents (%s)", proj.name, exc)
         return refused(UNAVAILABLE, "I could not read the product's documents just now — try "
@@ -4541,6 +5366,8 @@ async def _product_document_audience(*, project: str, id: str, audience: str,  #
         return bad
     from beeverforge.product import documents_view
 
+    if (read_only := _a_record_of_the_code(id)) is not None:
+        return read_only
     path, _line, why = await asyncio.to_thread(_document_at, proj, str(id or ""))
     if why:
         return why
@@ -4552,6 +5379,20 @@ async def _product_document_audience(*, project: str, id: str, audience: str,  #
     moved = result.ref or path
     return done(f"{documents_view.canonical(path)} is now read by {wanted}.", project=proj.name,
                 id=documents_view.doc_id(moved), path=moved, audience=wanted)
+
+
+def _a_record_of_the_code(ident: str) -> Outcome | None:
+    """THE REFUSAL FOR A DESIGN RECORD READ FROM THE CODE REPOSITORY: Documents lists it beside the
+    context repository's documents, read only (`read_only`), and no door of the documents area
+    writes it — deleting or re-audiencing it would act on a file of the context repository, or on
+    none, for a record that lives in the code and changes through a card."""
+    from beeverforge.product import design_records
+
+    if not str(ident or "").startswith(design_records.ID_PREFIX):
+        return None
+    return refused(INVALID, "that is a design record read from the code repository, and it is read "
+                            "only here: it changes through a card, or moves with `beeverforge "
+                            "records move`. Nothing was changed.")
 
 
 def _uses_said(name: str, used: dict) -> str:
@@ -4583,6 +5424,8 @@ async def _product_document_delete(*, project: str, by: Actor, id: str = "",  # 
         return refused(INVALID, "say which document to delete — and say yes: nothing was deleted.")
     if not may_act(proj, by.id, via=getattr(by, "via", "") or "api"):
         return refused(DENIED, "deleting a document is a product admin's to do — ask one.")
+    if (read_only := _a_record_of_the_code(id)) is not None:
+        return read_only
     try:
         one = await asyncio.to_thread(documents_view.product_document, proj, str(id or ""))
     except (OSError, ValueError) as exc:
@@ -5104,7 +5947,7 @@ async def _product_say(*, project: str, message: str = "", by: Actor, thread: st
         return done(ack.text or "", project=proj.name, measured_on=_measured_on(by), thread=key,
                     id=ack.id, state=ack.state, ahead=ack.ahead, duplicate=ack.duplicate,
                     replies=[], acknowledged=ack.text, pending=True, asks=False, token="",
-                    approve="", reject="")
+                    approve="", reject="", language=ack.language)
     ack, replies = await door.converse(said_it, project=proj, client=client)
     if not ack.accepted:
         log.error("the door refused a message for %s: %s", proj.name, ack.reason)
@@ -5131,6 +5974,46 @@ async def _product_say(*, project: str, message: str = "", by: Actor, thread: st
                 # THE WHOLE REQUIREMENT behind a short proposal, for a page to show collapsed
                 proposal=(answer.proposal.framed()
                           if answer is not None and answer.proposal else None))
+
+
+async def _reopen_acceptance(*, project: str, by: Actor, requirement: str = "",
+                             why: str = "") -> Outcome:
+    """REOPEN AN ACCEPTANCE SETTLED BY MISTAKE (K2 of the call of 2026-12-11): a person's "yes"
+    to another question was read as "it worked" for a delivery, and the ledger says the delivery
+    was accepted. The acceptance of `requirement` ("8", "REQ-0008") opens again with what the
+    closed one carried — where it was asked, of whom — and the question is asked again there
+    (`followup.reopen_acceptance`); the mistaken close stays in the append-only ledger.
+
+    IDEMPOTENT, AND SAYS WHAT IT DID: an acceptance still open is left and said so ("nothing to
+    do"), one never asked is said so, and a RELEASE's verdict — which went through the card's door
+    and may have put software in front of users — is refused: reopening a question undoes no
+    release. A product admin, or the CLI (`_a_product_admin`)."""
+    module, proj, bad = _product_module(project, by=by)
+    if bad:
+        return bad
+    del module
+    if not _a_product_admin(proj, by):
+        return refused(DENIED, "only a product admin reopens an acceptance — ask one of them.",
+                       project=proj.name)
+    named = str(requirement or "").strip()
+    if not named:
+        return refused(INVALID, "name the requirement whose acceptance to reopen — "
+                                "requirement=8, or REQ-0008.")
+    import asyncio
+
+    from beeverforge.product import followup
+
+    got = await asyncio.to_thread(
+        followup.reopen_acceptance, proj, named, by=str(by.id or ""), language="en",
+        why=str(why or "").strip() or f"reopened by {by.id} with reopen_acceptance")
+    if got.state in (followup.UNREAD, followup.NOT_WRITTEN):
+        return refused(UNAVAILABLE, got.said, project=proj.name)
+    if got.state == followup.A_RELEASE:
+        return refused(CONFLICT, got.said, project=proj.name)
+    log.warning("BEEVERFORGE_REOPEN_ACCEPTANCE project=%s subject=%s by=%s state=%s", proj.name,
+                got.subject, str(by.id or ""), got.state)
+    return done(got.said, project=proj.name, state=got.state, subject=got.subject, was=got.was,
+                asked=got.asked)
 
 
 async def _product_stop(*, project: str, by: Actor, thread: str = "",
@@ -5394,7 +6277,7 @@ async def _floor_say_as_an_intent(said: str, *, project: str, by: Actor,
     intent, captures = matched
     from beeverforge import actions as _acts
 
-    if confirm_first and intent in ("requeue", "recheck", "reorder"):
+    if confirm_first and intent in ("requeue", "recheck", "reorder", "tests"):
         # AT ONCE: the person typed the verb and the card, and their words are the confirmation.
         if intent == "reorder":
             numbers = list(captures.get("numbers") or [])
@@ -5404,11 +6287,11 @@ async def _floor_say_as_an_intent(said: str, *, project: str, by: Actor,
                               {"performed": "product_reorder"}, row="product_reorder", by=by)
         ref = str(captures.get("ref") or "").lstrip("#")
         row, extra = (("card_move", {"column": "todo"}) if intent == "requeue"
-                      else ("recheck", {}))
+                      else (FLOOR_ROWS[intent], {}))
         outcome = await _acts.perform(row, by=by, project=project, issue=ref, **extra)
         return _said_done(intent, f"#{ref}", outcome, project,
                           {"performed": row, "issue": ref}, row=row, by=by)
-    if intent in ("requeue", "recheck", "reorder"):
+    if intent in ("requeue", "recheck", "reorder", "tests"):
         return None  # only reachable with the confirmation switched off, which nothing does
     # A JOB THAT IS NOT AT A GATE IS NOT IN THE MERGE-WAIT LIST (#127). `stop` exists precisely for
     # the job no gate can reach, so resolving it through "what is waiting on a human" would refuse
@@ -5783,6 +6666,30 @@ async def _with_the_work_filed(accepted: Outcome, *, project: str, number: int,
     """
     filed: list[dict] = []
     try:
+        if by.via == "panel":
+            # THE PANEL ANSWERS AT ONCE, AND THE CARDS ARE WRITTEN AFTER IT. The breakdown is the
+            # model writing and judging every card — measured at about three minutes — and this
+            # door used to hold the click's HTTP request open the whole time. Somewhere between
+            # the browser and the factory a connection that says nothing for about a minute and a
+            # half is cut, and the page then reported "not done" about an acceptance that had been
+            # recorded and had filed its cards. So the breakdown is only STARTED here, on the
+            # worker and under the requirement's one workflow id (`breaking.start`, the call the
+            # conversation already makes), and the answer says it is running. The cards are told
+            # in the conversation the requirement was written in — the product's room when it
+            # names none — and are on the requirement's own read (`cards`) when they land.
+            #
+            # THE OTHER DOORS KEEP WAITING, deliberately. The command line is a process that
+            # exits with its answer, and wants the filed list to print; nothing there times out.
+            # The conversation does not come through this action at all (`confirm.py` starts the
+            # same workflow itself and answers "started").
+            #
+            # A START THAT FAILS is still caught below and logged under its code: it is quick, so
+            # it can still be said in the answer, and a failure of the breakdown ITSELF is told
+            # by its workflow (`product_breakdown_did_not_finish`) and logged on the worker.
+            started = await _breakdown_started_for_the_panel(project, number, by=by, proj=proj)
+            data = {**accepted.data, "project": project, "number": number, "filed": [],
+                    "nothing_to_build": False, "running": True}
+            return done(f"{accepted.message} {_the_started_breakdown(number, started)}", **data)
         # `asked_for=False`: nobody typed a request for this — it is the acceptance's own second
         # act, and saying so is what lets the module refuse a reading of the code (#182).
         filed = await _broken_down_on_the_worker(project=project, number=number, by=by,
@@ -5821,6 +6728,41 @@ async def _with_the_work_filed(accepted: Outcome, *, project: str, number: int,
     return done(f"{accepted.message} I could not turn it into units of work "
                 f"{f'({detail}) ' if detail else ''}— the agreement is recorded either way, and "
                 f"asking me to break it down will try again.", **data)
+
+
+async def _breakdown_started_for_the_panel(project: str, number: int, *, by: Actor, proj=None,
+                                           asked_for: bool = False):
+    """Start the requirement's breakdown on the worker and return at once: `breaking.STARTED`, or
+    `breaking.RUNNING` when one of the same requirement was already running and nothing was
+    started (the engine runs one execution per requirement, so the cards are never filed twice).
+    RAISES when the engine cannot be reached.
+
+    WHERE IT IS TOLD. The workflow says what it filed in a conversation, and the panel's click
+    has none of its own, so it is the one the requirement was written in or, failing that, the
+    product's room — otherwise the page would have nothing to hear the cards arrive on."""
+    import asyncio
+
+    from beeverforge.product import breaking
+    from beeverforge.product.events import room_of
+
+    conversation, room = await asyncio.to_thread(_where_it_was_written, project, number)
+    if not conversation and proj is not None:
+        conversation = room = await asyncio.to_thread(room_of, proj)
+    return await breaking.start(proj if proj is not None else project, number, actor=by.id,
+                                asked_for=asked_for, conversation=conversation, room=room)
+
+
+def _the_started_breakdown(number: int, started: str) -> str:
+    """What the acceptance says when it answered before its cards were written: that they are
+    being written now, and that they will be said where the requirement was agreed."""
+    from beeverforge.product import breaking
+
+    if started == breaking.RUNNING:
+        return (f"A breakdown of requirement {number} was already running, so this did not start "
+                f"another; its cards will be on the board when it ends.")
+    return (f"The cards for requirement {number} are being written now; they will be on the "
+            f"board, and said here, when they are ready. Starting any of it is still a person's "
+            f"decision.")
 
 
 def _breakdown_said(proj, number: int, filed: list[dict]) -> str:
@@ -5954,7 +6896,7 @@ def _the_running_breakdown(number: int, filed: list[dict] | None) -> str:
 
 
 async def _product_break_down(*, project: str, number: str, by: Actor,
-                              yes: object = False) -> Outcome:
+                              missing: object = None, yes: object = False) -> Outcome:
     """Turn one ACCEPTED requirement into units of work because a person asked for it (#182).
 
     THE DOOR THE PAGE AND THE COMMAND LINE DID NOT HAVE. "Break requirement 7 into tasks" was a
@@ -5974,8 +6916,14 @@ async def _product_break_down(*, project: str, number: str, by: Actor,
     authority, and whether the number names a promise at all. Each would otherwise cost a workflow
     start to be told no, and the last one in the module's own words — a proposal, a retired text
     and an unconfirmed reading of the code are three different next steps (`_not_a_promise`).
+
+    `missing` NAMES THE PARTS THE REQUIREMENT LACKS (`product/lacking.py`), and the breakdown files
+    those alone: written down where it reads them before it starts, and said when one has a card
+    already. What cannot be read as titles is refused: it is never the whole breakdown.
     """
     import asyncio
+
+    from beeverforge.product import lacking, unfiled
 
     module, proj, bad = _product_module(project, by=by)
     if bad:
@@ -5988,6 +6936,11 @@ async def _product_break_down(*, project: str, number: str, by: Actor,
             INVALID,
             f"nothing was filed: breaking requirement {num} down runs an agent and opens cards on "
             f"{proj.name}'s board. That needs `yes`.", project=proj.name, number=num)
+    titles = lacking.as_given(missing)
+    if titles is None:
+        return refused(
+            INVALID, "nothing was filed: `missing` is the title of each part the requirement "
+                     "lacks, a list or one per line.", project=proj.name, number=num)
 
     from beeverforge.product.module import _not_a_promise, may_act, unauthorized_message
 
@@ -6007,13 +6960,29 @@ async def _product_break_down(*, project: str, number: str, by: Actor,
     if not requirement.is_promise:
         return refused(INVALID, _not_a_promise(num, requirement), project=proj.name, number=num)
 
+    named = await asyncio.to_thread(_the_parts_named, module, proj, requirement, titles)
+    if isinstance(named, Outcome):
+        return named
+    carried, kept = named
     try:
+        if by.via == "panel":
+            # THE PANEL ANSWERS AT ONCE, as an acceptance does (`_with_the_work_filed`): this row
+            # sits beside Accept on the same requirement and waited on the same minutes of model
+            # work with the click's request open, until a silent connection was cut and the page
+            # said "not done" about a breakdown that went on to file its cards. Here it is only
+            # STARTED, under the requirement's one id, so it still runs once; a start that fails
+            # is answered by the handler below, as an engine that is down always was. The command
+            # line and the other doors keep waiting for the cards.
+            started = await _breakdown_started_for_the_panel(proj.name, num, by=by, proj=proj,
+                                                             asked_for=True)
+            return done(_the_started_breakdown(num, started) + kept, project=proj.name,
+                        number=num, filed=[], running=True)
         filed = await _broken_down_on_the_worker(project=proj.name, number=num, by=by,
                                                  asked_for=True)
     except _AlreadyBreakingDown as running:
         data = {"project": proj.name, "number": num, "filed": running.filed or [],
                 "running": True}
-        said = _the_running_breakdown(num, running.filed)
+        said = _the_running_breakdown(num, running.filed) + kept
         if running.filed is not None and not any(r.get("ok") for r in running.filed):
             # THE RUNNING ONE FILED NOTHING: its fronts' one refusal, or a failure with a
             # reference, through the same mapping as this row's own (#908; on a647d604 a 500
@@ -6034,15 +7003,55 @@ async def _product_break_down(*, project: str, number: str, by: Actor,
                        project=proj.name, number=num, reference=reference)
 
     data = {"project": proj.name, "number": num, "filed": filed}
+    # WHAT BECAME OF EACH PART RECORDED AS MISSING, one outcome each, from what the breakdown kept
+    parts = await asyncio.to_thread(unfiled.outcomes_said, proj, num,
+                                    language=getattr(proj, "language", None))
+    carried += (" " + parts) if parts else ""
     made = [r for r in filed if r.get("ok")]
     if made:
         # THE SAME RENDERING AS THE ACCEPTANCE AND THE CONVERSATION (#564): a front not filed is
         # named beside the ones that were, never dropped because another one landed
-        return done(await asyncio.to_thread(_breakdown_said, proj, num, filed), **data)
+        return done(await asyncio.to_thread(_breakdown_said, proj, num, filed) + carried, **data)
     detail = next((r.get("detail") for r in filed if not r.get("ok") and r.get("detail")), "")
     why = f": {detail}" if detail else " — the breakdown produced no unit of work"
-    return _none_done(filed, f"nothing was filed for requirement {num}{why.rstrip('.')}.",
-                      did="break the requirement down", **data)
+    if any(r.get("part") for r in filed):
+        # EACH PART NAMED, WITH WHY IT HAS NO CARD: one sentence would leave the others unsaid
+        said = await asyncio.to_thread(_breakdown_said, proj, num, filed) + carried
+    else:
+        said = f"nothing was filed for requirement {num}{why.rstrip('.')}." + carried
+    return _none_done(filed, said, did="break the requirement down", **data)
+
+
+def _the_parts_named(module, proj, requirement, titles: list[str]) -> tuple[str, str] | Outcome:
+    """The parts of `requirement` a caller named, written down for its breakdown: what to say of
+    the ones that have a card already, and what to say when a breakdown was running — or the
+    outcome that ends it here: every one has its card, or they could not be written down, and then
+    nothing starts. Nothing is written down for a requirement with no card, whose breakdown is of
+    all of it."""
+    from beeverforge.product import lacking, unfiled
+    from beeverforge.product.voice import parts_already_there, parts_have_cards, parts_kept
+
+    if not titles:
+        return "", ""
+    number, lang = requirement.number, getattr(proj, "language", None)
+    lacks = lacking.asked(proj, module, requirement, titles)
+    if lacks is None or lacks.whole:
+        return "", ""
+    if not lacks.parts:
+        return done(parts_have_cards(lacks.carried, number=number, language=lang),
+                    project=proj.name, number=number, filed=[])
+    try:
+        unfiled.name(proj, number, lacks.parts, language=lang)
+    except Exception:  # noqa: BLE001 — a ledger that took nothing is an answer, not a crash
+        reference = failure_reference()
+        log.exception("BEEVERFORGE_PRODUCT_PARTS_NOT_KEPT reference=%s project=%s req=%s — the "
+                      "breakdown was not started", reference, proj.name, number)
+        return refused(FAILED, f"nothing was filed for requirement {number}: the parts it lacks "
+                               f"could not be written down, so its breakdown was not started. "
+                               f"Asking again is safe.",
+                       project=proj.name, number=number, reference=reference)
+    said = (" " + parts_already_there(lacks.carried, language=lang)) if lacks.carried else ""
+    return said, " " + parts_kept(language=lang)
 
 
 async def _product_drop(*, project: str, number: str, by: Actor, reason: str = "",
@@ -6139,7 +7148,7 @@ async def _product_release(*, project: str, issue: str, by: Actor,
         f"the record.", project=proj.name, issue=ref, approver=by.id))
 
 
-async def _product_queue(*, project: str, by: Actor, limit: object = 5) -> Outcome:
+async def _product_queue(*, project: str, by: Actor, limit: object = 20) -> Outcome:
     """What should start next, in order — and why each one, and why not the others.
 
     TWO ANSWERS, KEPT APART, because they are different kinds of claim. The readiness is
@@ -6154,7 +7163,7 @@ async def _product_queue(*, project: str, by: Actor, limit: object = 5) -> Outco
     if bad:
         return bad
     try:
-        want = max(1, min(50, int(str(limit).strip() or 5)))
+        want = max(1, min(50, int(str(limit).strip() or 20)))
     except ValueError:
         return refused(INVALID, f"{limit!r} is not a number of tickets to propose.")
 
@@ -6415,12 +7424,17 @@ async def _product_board(*, project: str, by: Actor, card: str = "") -> Outcome:
     read and `[]` when it was read and is empty."""
     import asyncio
 
+    from beeverforge.techlead.comments import answered_here
+
     module, proj, bad = _product_module(project, by=by)
     if bad:
         return bad
     _proj, tracker, board, bad = _board_pair(project)
     if bad:
         return bad
+
+    # THE CARD'S THREAD, READ ONCE for its people's comments and its real state (#478)
+    kept: dict = {}
 
     def _read() -> dict:
         from beeverforge.adapters.board.base import stage_key
@@ -6458,7 +7472,11 @@ async def _product_board(*, project: str, by: Actor, card: str = "") -> Outcome:
                           "body": raw, "state": state, "column": column or "",
                           "opened_by_product": opened,
                           "owed": _owed_line(proj, by, wanted, column=column or "", board=board),
-                          "comments": _people_comments(tracker, wanted),
+                          "comments": _people_comments(tracker, wanted, thread=(
+                              kept.setdefault("thread", _the_thread(tracker, wanted)))),
+                          # WHETHER THE TECH LEAD ANSWERS THEM (T2): the page says "the Tech Lead
+                          # will answer here" only where its round runs
+                          "comments_answered": answered_here(proj),
                           **card_view(proj, tracker, board, wanted, opened_by=opened,
                                       column=column, state=state)}
         return {"cards": cards, "card": detail}
@@ -6488,6 +7506,12 @@ async def _product_board(*, project: str, by: Actor, card: str = "") -> Outcome:
     # A CARD WHOSE WORK STOPPED AND WAITS ON A PERSON (#482): what the stop means, and what this
     # viewer may do about it — the module says (`ProductModule.parked_view`)
     read["card"] = await asyncio.to_thread(_with_its_park, module, proj, shown, by)
+    # WHAT THE CARD REALLY IS, AND ITS WAY OUT (T1): the controls follow the card's state, never
+    # its column — a card no job holds is sent back to the queue with an instruction
+    if read["card"] and read["card"].get("readable") and read["card"].get("open"):
+        read["card"] = {**read["card"], "state": _real_state_facts(
+            proj, await _real_state(proj, read["card"]["ref"], board,
+                                    thread=kept.get("thread")))}
     count ="could not be read" if read["cards"] is None else f"{len(read['cards'])} open"
     return done(f"{proj.name}'s board — {count}", project=proj.name, **read)
 
@@ -6500,19 +7524,35 @@ async def _product_board(*, project: str, by: Actor, card: str = "") -> Outcome:
 # rows the panel's buttons and the Tech Lead's typed instructions already reach (`card_move`,
 # `product_reorder`), so the card's one door and the admin gate are applied once.
 
+#: How a move the Tech Lead makes at a person's ask names them on the card's record.
+_THROUGH_THE_TECH_LEAD = "{person}, through the Tech Lead"
+
+
 def _tech_lead_actor(by: Actor) -> Actor:
-    """The Tech Lead as an actor: an admin of the floor, named, on the transport the ask came by.
-    The person's own credential is never lent to the move — they may ASK, and the Tech Lead acts."""
-    return Actor(id="techlead", display="the Tech Lead", via=getattr(by, "via", "") or "api",
+    """The Tech Lead as an actor: an admin of the floor, on the transport the ask came by, NAMED
+    BY WHO ASKED. The person's own credential is never lent to the move — they may ASK, and the
+    Tech Lead acts — but the card's record says whose ask it was: "Ana, through the Tech Lead".
+
+    SEEN ON A DEPLOYMENT: a chain of cards queued at a person's ask was recorded as queued by "the
+    Tech Lead (via product)", one card after another, and who had authorised them was nowhere. The
+    Tech Lead's own move — nobody asked it — stays its own."""
+    person = "" if str(getattr(by, "id", "") or "") in ("", "techlead") else (
+        str(getattr(by, "display", "") or "") or str(by.id))
+    return Actor(id="techlead", display=_THROUGH_THE_TECH_LEAD.format(person=person)
+                 if person else "the Tech Lead", via=getattr(by, "via", "") or "api",
                  admin=True, scopes=None)
 
 
 class _LiveWorld:
     """What the Tech Lead needs of the factory to answer a request (`product/techlead_asks.py`)."""
 
-    def __init__(self, proj, tracker, board, by: Actor):
+    def __init__(self, proj, tracker, board, by: Actor, *, language: str = ""):
         self.proj, self.tracker, self.board, self.by = proj, tracker, board, by
-        self.language = str(getattr(proj, "language", "") or "en")
+        #: THE LANGUAGE THE ANSWER IS SAID IN — the one who asked speaks, the project's when they
+        #: named none — beside the one the project's cards and doors write in (`records`)
+        self.records = str(getattr(proj, "language", "") or "en")
+        self.language = str(language or "") or self.records
+        self._queue = None  # the queue as last read; forgotten by every write to the board
 
     def now(self) -> str:
         from beeverforge.product.techlead_asks import stamp
@@ -6535,17 +7575,42 @@ class _LiveWorld:
             raise RuntimeError(stage.cannot_tell)
         return stage.key
 
-    def todo(self) -> list:
+    def _read_queue(self):
+        """The queue in the order its cards will start (`sight.queue`, T6), read once per write."""
         from beeverforge.techlead import sight
 
-        cards, why = sight.todo_cards(self.proj, tracker=self.tracker)
-        if cards is None:
+        if self._queue is None:
+            self._queue = sight.queue(self.proj, tracker=self.tracker)
+        if self._queue.cards is None:
+            why, self._queue = self._queue.why, None
             raise RuntimeError(why)
-        return cards
+        return self._queue
+
+    def todo(self) -> list:
+        return self._read_queue().cards
+
+    def places(self) -> dict:
+        return self._read_queue().places
+
+    def column(self) -> list[str]:
+        """The queue's cards in the board's own order, which is what a move writes."""
+        return list(self._read_queue().column)
 
     def verdict(self, card):
+        """THE DOOR BEFORE THE LANE, ASKED BEFORE THE CARD IS QUEUED (ready-before-the-lane): the
+        contract, else the rehearsal — the same door every start asks, so a card queued here is
+        one the pickup starts without asking a model again (its verdict holds while its text and
+        the trees do). None when it is verified; otherwise what it lacks, already routed by its
+        cause (the product owner asked, the operators told, its wait decided)."""
+        from beeverforge.product import techlead_asks
+        from beeverforge.runtime import ready
         from beeverforge.techlead import sight
+        from beeverforge.techlead.sight import NotReady
 
+        # THE START CHECK, WITH WHAT IT JUDGED, FIRST — AS BEFORE THE DOOR, AND IN SHADOW TOO. The
+        # door below starts a card it could not judge (in shadow it holds nothing, and a pre-flight
+        # that ran without the project's checks still answers "fit"), which is right for a start
+        # and wrong for a sentence: the Tech Lead SAYS "ready" of the card it queues.
         judged: set[str] = set()
         found, asked = sight.judge(self.proj, [card], tracker=self.tracker, language=self.language,
                                    siblings=[*self.todo(), card], judged=judged)
@@ -6556,24 +7621,100 @@ class _LiveWorld:
             # NEITHER IS ONE THAT RAN WITHOUT THE PROJECT'S CHECKS (fourth round): with the
             # manifest out of reach `judge` clears the card and leaves it out of `judged`, and a
             # criterion no check can prove was never looked at. Only a conclusive verdict queues.
-            from beeverforge.product import techlead_asks
-
             log.warning("BEEVERFORGE_QUEUE_UNCHECKED [%s] the start check did not run for #%s "
                         "(%s) — the card is not queued", self.proj.name, ref,
                         "readiness module absent" if not asked
                         else "the check failed for it" if ref not in found
                         else "the project's checks could not be read, so it was not judged")
             return techlead_asks.unchecked(card, self.language)
-        return found[ref]
+        if found[ref] is not None:
+            return found[ref]
+        answer = ready.before_the_lane(self.proj, ref, by="the Tech Lead")
+        if answer.could_not_run:
+            # the door could not run either: in shadow it would start the card unjudged
+            # (`ok` with `could_not_run`), and the Tech Lead still does not call it ready
+            log.warning("BEEVERFORGE_QUEUE_UNCHECKED [%s] the start check did not run for #%s "
+                        "(%s) — the card is not queued", self.proj.name, ref,
+                        answer.could_not_run[:160])
+            return techlead_asks.unchecked(card, self.language)
+        if answer.ok:
+            return None
+        # THE DOOR SAYS IT IN THE LANGUAGE IT WRITES ON THE CARD: whole when that is the asker's,
+        # else said again in theirs from what it recorded, and the rest where it is written
+        return NotReady(ref=ref, title=str(getattr(card, "title", "") or ""),
+                        reason=(answer.said if self.language == self.records
+                                else ready.said_in(self.proj, ref, answer, self.language)),
+                        kinds=(answer.kind or "not_ready",), about=((),))
+
+    async def state_of(self, ref: str):
+        """The card's REAL state (T1, `runtime/card_state.py`) — what a needs-action column holds
+        it for: a live job, or nothing at all — the engine asked through the rows' own client."""
+        return await _real_state(self.proj, ref, self.board)
+
+    def unchanged(self, card) -> str:
+        """Why `card` is not queued as it is — its last run ended without delivering and nothing
+        changed since, or it awaits refinement with the product owner (`runtime/endings.py`) — or
+        `""` when nothing of the kind holds it. Said on the card once, by the door's own move."""
+        from beeverforge.runtime import endings
+
+        held = endings.held_for(self.proj, card, tracker=self.tracker)
+        if held is None:
+            return ""
+        endings.turn_away(self.proj, held, tracker=self.tracker, board=self.board,
+                          by=str(_tech_lead_actor(self.by)))
+        return endings.said(held, language=self.language)
 
     async def move_to_todo(self, ref: str):
         from beeverforge import actions as _acts
         from beeverforge.adapters.board.base import stage_column
 
         column = stage_column(self.board, "todo") if self.board is not None else ""
+        self._queue = None
         out = await _acts.perform("card_move", by=_tech_lead_actor(self.by),
                                   project=self.proj.name, issue=ref, column=column or "TO-DO")
-        return out.ok, out.message
+        if out.ok or self.language.partition("-")[0] == "en":
+            return out.ok, out.message
+        # an action's sentence is in English: the log keeps it, the person reads their own
+        from beeverforge.product import techlead_asks
+
+        log.info("[%s] the move of #%s to the queue was refused (%s)", self.proj.name, ref,
+                 str(out.message)[:200])
+        return False, techlead_asks.why_not_moved("refused", self.language)
+
+    async def move(self, ref: str, *, before: str = "", after: str = ""):
+        """ONE CARD MOVED, the others left where they are (T6): `ref` placed in the pickup
+        column right before `before` — after the card above it in the column, or at the top — or
+        right after `after`, through the board's own `place_after`. The column is the board's
+        order (`sight.queue`'s `column`), the one the pickup reads; nothing else is written."""
+        import asyncio
+
+        column = [r for r in self._read_queue().column if r != ref]
+        if after:
+            anchor = after
+        else:
+            at = column.index(before) if before in column else 0
+            anchor = column[at - 1] if at > 0 else None
+        self._queue = None
+        return await asyncio.to_thread(self._place_one, ref, anchor)
+
+    def _place_one(self, ref: str, anchor: str | None):
+        from beeverforge.adapters.board.base import Rankable, stage_column
+        from beeverforge.product import techlead_asks
+        from beeverforge.product.board import forget_board
+
+        board = self.board
+        if board is None or not isinstance(board, Rankable):
+            return False, techlead_asks.why_not_moved("cannot-rank", self.language)
+        try:
+            url = str(self.tracker.ticket_url(ref) or "")
+        except Exception as exc:  # noqa: BLE001 — a placement is repairable; an invented URL is not
+            log.info("[%s] no URL for #%s to place it by (%s)", self.proj.name, ref, str(exc)[:80])
+            url = ""
+        placed = board.place_after(issue=str(ref), issue_url=url, after=anchor,
+                                   column=stage_column(board, "todo"))
+        forget_board(self.proj.name)
+        return (True, "") if placed else (
+            False, techlead_asks.why_not_moved("not-placed", self.language, card=ref))
 
     async def reorder(self, refs: list[str]):
         """The queue in the order given, ranked in the TO-DO column through the board's own
@@ -6581,15 +7722,17 @@ class _LiveWorld:
         nothing: the cards are already queued, and the Tech Lead decided."""
         import asyncio
 
+        self._queue = None
         return await asyncio.to_thread(self._rank_the_queue, refs)
 
     def _rank_the_queue(self, refs: list[str]):
         from beeverforge.adapters.board.base import Rankable, stage_column
+        from beeverforge.product import techlead_asks
         from beeverforge.product.board import forget_board
 
         board = self.board
         if board is None or not isinstance(board, Rankable):
-            return False, f"{self.proj.name}'s board cannot rank cards"
+            return False, techlead_asks.why_not_moved("cannot-rank", self.language)
         column = stage_column(board, "todo")
         previous = None
         for ref in refs:
@@ -6600,7 +7743,7 @@ class _LiveWorld:
                          str(exc)[:80])
                 url = ""
             if not board.place_after(issue=str(ref), issue_url=url, after=previous, column=column):
-                return False, f"the board did not place #{ref}"
+                return False, techlead_asks.why_not_moved("not-placed", self.language, card=ref)
             previous = str(ref)
         forget_board(self.proj.name)
         return True, ""
@@ -6629,19 +7772,22 @@ class _LiveWorld:
         return loop_store.write(self.proj.name, rows)
 
 
-async def _live_world(proj, by: Actor):
-    """The Tech Lead's world for `proj`, with the tracker and the board resolved."""
+async def _live_world(proj, by: Actor, *, language: str = ""):
+    """The Tech Lead's world for `proj`, with the tracker and the board resolved, answering in
+    `language` (the project's when none is named)."""
     import asyncio
 
     _proj, tracker, board, bad = await asyncio.to_thread(_board_pair, proj.name)
     if bad:
         raise RuntimeError(bad.message)
-    return _LiveWorld(proj, tracker, board, by)
+    return _LiveWorld(proj, tracker, board, by, language=language)
 
 
-async def _product_board_columns(*, project: str, by: Actor) -> Outcome:
+async def _product_board_columns(*, project: str, by: Actor, show_all: object = False,
+                                 done_offset: object = 0) -> Outcome:
     """The board for the product area — Backlog (with the readiness verdict), To do (in queue order,
-    with what each waits for), Building, Review, Needs action and Done — and the project's lane.
+    with what each waits for), Building, Review, Needs Tech Intervention and Done — and the
+    project's lane.
     WRITES NOTHING; the product owner SEES the board (`product/board_view.py`)."""
     import asyncio
 
@@ -6658,20 +7804,68 @@ async def _product_board_columns(*, project: str, by: Actor) -> Outcome:
             jobs = await floor_reading._jobs(client)
     except Exception as exc:  # noqa: BLE001 — the lane then says it was not read
         log.info("[%s] the lane could not be read for the board (%s)", proj.name, str(exc)[:120])
+    try:
+        offset = max(0, int(str(done_offset or 0).strip() or 0))
+    except ValueError:
+        return refused(INVALID, f"{done_offset!r} is not a number of delivered cards to skip.")
+    everything = _said_yes(show_all)
     board = await asyncio.to_thread(
         lambda: board_view.product_board(
             proj, jobs=jobs, language=str(getattr(proj, "language", "") or "en"),
-            sessions=action_sessions.open_by_card(proj)))
+            sessions=action_sessions.open_by_card(proj), done_offset=offset,
+            show_all=everything))
     if not board["read"]:
         return refused(UNAVAILABLE, board["why"] or "the board could not be read just now.",
                        project=proj.name)
     return done(f"{proj.name}'s board — {sum(board['counts'].values())} cards", **board)
 
 
-async def _product_ask_queue(*, project: str, card: str, by: Actor) -> Outcome:
+async def _product_card_story(*, project: str, number: str, by: Actor) -> Outcome:
+    """What happened to one card, from its lifecycle record, for all time (T5): started, stopped
+    and why, merged and which pull request, deployed or not, delivered, closed — each with when, by
+    whom and its link; a fact the record does not hold is `null` and said as not recorded."""
+    import asyncio
+
+    from beeverforge.contracts.refs import canonical_ref
+    from beeverforge.lifecycle import record, story
+
+    _module, proj, bad = _product_module(project, by=by)
+    if bad:
+        return bad
+    ref = canonical_ref(number)
+    if not ref:
+        return refused(INVALID, "say which card.")
+    try:
+        sink = record.keyed_sink()
+    except record.Unrecordable as exc:
+        # LOGGED, AND SAID IN WORDS: the cause is the operators', the sentence the person's
+        log.warning("BEEVERFORGE_CARD_STORY_UNRECORDED project=%s card=%s (%s)", proj.name, ref,
+                    str(exc)[:160])
+        return refused(UNAVAILABLE, "this deployment keeps no record of what happened to a "
+                                    "card, so its story cannot be told here; the card's own "
+                                    "history on the tracker is where it would be.")
+    try:
+        history = await asyncio.to_thread(record.read, sink, proj.name, ref)
+    except Exception as exc:  # noqa: BLE001 — said: an unread record is not an empty one
+        log.warning("[%s] the record of #%s could not be read (%s)", proj.name, ref, exc)
+        return refused(UNAVAILABLE, f"the record of #{ref} could not be read just now.")
+    told = story.story(history, card=ref)
+    missing = ", ".join(told.missing)
+    said = (f"#{ref}: now {told.where or 'not recorded'}"
+            + (f"; not recorded: {missing}" if missing else ""))
+    # BESIDE THE STORY, ROWS A READER DRAWS: the core's words and order, never the panel's
+    language = getattr(proj, "language", None)
+    return done(said, project=proj.name, card=ref, story=told.facts(),
+                rows=story.rows(told, language=language),
+                where=story.where_said(told, language=language),
+                missing=story.missing_said(told, language=language))
+
+
+async def _product_ask_queue(*, project: str, card: str, by: Actor, language: str = "") -> Outcome:
     """Ask the Tech Lead to queue a card. It decides with its own authority and answers in place:
     queued (and its number in the queue), or not queued with the plain reason — and a question only
-    a person can settle becomes a needs-action conversation."""
+    a person can settle becomes a needs-action conversation. `language` is the asker's, the
+    project's when not given: the product owner quotes the answer inside its own sentence."""
     _module, proj, bad = _product_module(project, by=by)
     if bad:
         return bad
@@ -6681,19 +7875,21 @@ async def _product_ask_queue(*, project: str, card: str, by: Actor) -> Outcome:
     from beeverforge.product import techlead_asks
 
     try:
-        world = await _live_world(proj, by)
+        world = await _live_world(proj, by, language=str(language or "").strip())
     except Exception as exc:  # noqa: BLE001 — answered, never silent
         log.warning("[%s] the Tech Lead could not read the board for a queue request (%s)",
                     proj.name, exc)
-        return refused(UNAVAILABLE, "I could not read the board just now, so I changed nothing.")
+        return refused(UNAVAILABLE, techlead_asks.could_not_read(
+            str(language or "").strip() or getattr(proj, "language", None)))
     answer = await techlead_asks.ask_queue(world, ref, by=by.id or str(by))
     return done(answer["said"], project=proj.name, card=ref, **answer)
 
 
 async def _product_ask_reorder(*, project: str, card: str, by: Actor, before: str = "",
-                               after: str = "") -> Outcome:
+                               after: str = "", language: str = "") -> Outcome:
     """Ask the Tech Lead to move a queued card before or after another one. It refuses when the card
-    would go before one it waits for, and says why; otherwise it reorders the queue."""
+    would go before one it waits for, and says why; otherwise it reorders the queue. `language` is
+    the asker's, as it is for `product_ask_queue`."""
     _module, proj, bad = _product_module(project, by=by)
     if bad:
         return bad
@@ -6703,11 +7899,12 @@ async def _product_ask_reorder(*, project: str, card: str, by: Actor, before: st
     from beeverforge.product import techlead_asks
 
     try:
-        world = await _live_world(proj, by)
+        world = await _live_world(proj, by, language=str(language or "").strip())
     except Exception as exc:  # noqa: BLE001 — answered, never silent
         log.warning("[%s] the Tech Lead could not read the board for a reorder request (%s)",
                     proj.name, exc)
-        return refused(UNAVAILABLE, "I could not read the board just now, so I changed nothing.")
+        return refused(UNAVAILABLE, techlead_asks.could_not_read(
+            str(language or "").strip() or getattr(proj, "language", None)))
     answer = await techlead_asks.ask_reorder(world, ref, before=str(before or ""),
                                              after=str(after or ""), by=by.id or str(by))
     return done(answer["said"], project=proj.name, card=ref, **answer)
@@ -6736,17 +7933,61 @@ async def _product_requests(*, project: str, by: Actor, limit: object = 20) -> O
     return done(f"{len(listed)} request(s) to the Tech Lead", project=proj.name, requests=listed)
 
 
-def _people_comments(tracker, ref: str) -> list[dict] | None:
-    """The card's latest comments written by people (#482), the tech-lead's triage left out
-    (`board.said_by_people`) — `None` when its thread could not be read."""
-    from beeverforge.product.board import said_by_people
+def _real_state_facts(proj, state) -> dict:
+    """The card's real state as the product card draws it (T1): `card_state.CardState.facts()`,
+    with `said` — the state in the project's language — and `way_out`: `queue` for a card no job
+    holds ("send back to the queue", with an instruction), `answer` for a park a person answers,
+    `""` where the card's own flow moves it (a job running, a delivery to come, a question
+    waiting, a state that could not be read)."""
+    from beeverforge.runtime import card_state
 
+    way_out = ("answer" if state.kind == card_state.PARKED else
+               "queue" if state.kind in (card_state.NOT_STARTED, card_state.ENDED,
+                                         card_state.AWAITING_REFINEMENT) else "")
+    return {**state.facts(), "way_out": way_out,
+            "said": card_state.said(state, language=getattr(proj, "language", None))}
+
+
+def _the_thread(tracker, ref: str) -> list | None:
+    """A card's whole thread, read ONCE for every reader of one card read — None when it could not
+    be read (the tracker's quota, #478)."""
     try:
         thread = tracker.comments(ref)
     except Exception:  # the card stands without its thread, and says it was not read
         log.info("the product view could not read the thread of card %r", ref, exc_info=True)
         return None
-    return said_by_people(thread)
+    return None if thread is None else list(thread)
+
+
+def _people_comments(tracker, ref: str, *, thread: list | None = None) -> list[dict] | None:
+    """The card's latest comments written by people (#482), the tech-lead's triage left out
+    (`board.said_by_people`) — and the Tech Lead's REPLIES to them (T2, `techlead/comments.py`),
+    in the order they were written, each with `role`: `"person"` or `"techlead"`. `None` when its
+    thread could not be read. `thread` is the thread the caller already read."""
+    from beeverforge.product.board import PEOPLE_SAID, said_by_people
+    from beeverforge.product.model import scrub_credentials
+    from beeverforge.techlead.comments import is_a_reply, superseded, without_marks
+
+    if thread is None:
+        thread = _the_thread(tracker, ref)
+    if thread is None:
+        return None
+    people = {(c["author"], c["created_at"]) for c in said_by_people(thread, limit=10_000) or []}
+    out = []
+    done = superseded(thread)      # "I read it, the answer comes", once the answer is there
+    for c in thread or []:
+        author = str(getattr(c, "author", "") or "")
+        body = str(getattr(c, "body", "") or "")
+        at = str(getattr(c, "created_at", "") or "")
+        if body in done:
+            continue
+        if is_a_reply(body):
+            out.append({"author": author, "body": scrub_credentials(without_marks(body)),
+                        "created_at": at, "role": "techlead"})
+        elif (author, at) in people:
+            out.append({"author": author, "body": scrub_credentials(body), "created_at": at,
+                        "role": "person"})
+    return out[-PEOPLE_SAID * 2:]
 
 
 def _with_its_park(module, proj, shown: dict | None, by: Actor) -> dict | None:
@@ -6950,7 +8191,24 @@ async def _product_resume_parked(*, project: str, number: str, by: Actor, instru
     if not ref:
         return refused(INVALID, "say which card.")
     bar = [line.strip().lstrip("-*").strip() for line in str(criteria or "").splitlines()]
+    # A CARD NO JOB HOLDS IS SENT BACK TO THE QUEUE, with the instruction written on it (T1):
+    # "nothing to send back" was the answer about a card whose way out was exactly this
     vouched = _vouched(by)
+    sent = await _back_to_the_queue(
+        project, ref, by=by,
+        precheck=lambda: module.the_instruction_refused(
+            ref, actor=by.id, instruction=str(instruction or ""), criteria=[c for c in bar if c],
+            vouched=vouched),
+        write=lambda: module.write_the_instruction(
+            ref, actor=by.id, instruction=str(instruction or ""), criteria=[c for c in bar if c],
+            vouched=vouched))
+    from beeverforge.product.authoring import WriteResult
+
+    if isinstance(sent, WriteResult):
+        return _write_outcome(sent, did=f"write the instruction on #{ref}", project=project,
+                              issue=ref, through="product")
+    if sent is not None:
+        return sent
     result = await asyncio.to_thread(
         lambda: module.resume_parked(ref, actor=by.id, instruction=str(instruction or ""),
                                      criteria=[c for c in bar if c], vouched=vouched))
@@ -7020,10 +8278,27 @@ async def _product_record_decision(*, project: str, number: str, decision: str, 
     if not _said_yes(yes):
         return refused(INVALID, f"nothing was recorded on requirement {num} without `yes`.")
     where = f"{by} ({getattr(by, 'via', '') or 'api'})"
-    result = await asyncio.to_thread(
-        lambda: module.record_decision(num, decision=said, actor=by.id, where=where))
-    return _write_outcome(result, did=f"recorded a decision on requirement {num}",
-                          project=proj.name)
+    from beeverforge.product import action_sessions
+    from beeverforge.product.module import may_act
+
+    def write():
+        # AN ANSWER TO AN OPEN QUESTION CLOSES IT THROUGH THIS DOOR TOO (2026-12-13): the questions
+        # are the requirement's, not a conversation's. Asked only for somebody whose decision is
+        # recorded: the refusal below costs no model call
+        lang = getattr(proj, "language", None)
+        settles, spoken = action_sessions.settles_of(
+            proj, module, num, said, language=lang) if may_act(
+                proj, by.id, via=getattr(module, "_via", "api")) else ([], {})
+        result = module.record_decision(num, decision=said, actor=by.id, where=where,
+                                        **({"settles": settles} if settles else {}))
+        follow = (action_sessions.after_an_answer(proj, module, num, language=lang, spoken=spoken,
+                                                  by=by.id) if settles and result.ok else "")
+        return result, follow
+
+    result, follow = await asyncio.to_thread(write)
+    outcome = _write_outcome(result, did=f"recorded a decision on requirement {num}",
+                             project=proj.name)
+    return replace(outcome, message=f"{outcome.message}\n\n{follow}") if follow else outcome
 
 
 async def _product_confirm_capability(*, project: str, capability: str, by: Actor,
@@ -7313,6 +8588,14 @@ async def _card_create(*, project: str, title: str, by: Actor, body: str = "",
         bad = await asyncio.to_thread(_born_in_the_queue, proj, tracker, board)
         if bad:
             return bad
+    # …AND WHAT IT WOULD WAIT FOR, by the rule every door that writes a wait asks
+    # (`waits_written`): a card opened with a fence naming a card the board lacks is not opened.
+    # It has no number yet, so it is named by its title — which a card on the board may already
+    # wait on, as a part not filed yet: the rule judges the board with this card in it
+    bad = await asyncio.to_thread(_its_waits_refused, proj, tracker, "", "", body or "",
+                                  named=f"“{name}”", title=name)
+    if bad is not None:
+        return bad
 
     def _open() -> str:
         # THE REQUESTER IS WHOEVER FILED IT (ADR-0049 D7). A row whose namespace is the platform's
@@ -7348,6 +8631,28 @@ async def _card_create(*, project: str, title: str, by: Actor, body: str = "",
     said, gate = _as_pickup_would(line, await asyncio.to_thread(_pickup_says, tracker, ref))
     out = done(said, project=proj.name, issue=str(ref), url=tracker.ticket_url(ref), **gate)
     return out if moved.refused else _after_the_door(moved, out)
+
+
+def _its_waits_refused(proj, tracker, number: str, before: str, after: str, *,
+                       named: str = "", title: str = "") -> Outcome | None:
+    """The refusal of a card's text that adds a wait the card cannot have — a circle, the card
+    itself, a card the board does not hold — in the words of every door that refuses one; None
+    when it may be written (`product/waits_written.py`). The board is read, whole and through
+    this row's tracker, only when the text adds a wait."""
+    from beeverforge.product.board import read_board
+    from beeverforge.product.waits_written import a_wait_refused
+    from beeverforge.runtime import circles
+
+    said = a_wait_refused(number, before, after, named=named, title=title,
+                          board=lambda: read_board(proj, tracker=tracker, limit=0, fresh=True),
+                          default_repo=circles.repo_of(proj),
+                          language=getattr(proj, "language", None))
+    if said is None:
+        return None
+    named = {"issue": number} if number else {}
+    if said.unread:
+        return refused(UNAVAILABLE, said.said, project=proj.name, **named)
+    return refused(INVALID, said.said, project=proj.name, **named)
 
 
 def _born_in_the_queue(proj, tracker, board) -> Outcome | None:
@@ -7455,9 +8760,27 @@ async def _card_move(*, project: str, issue: str, column: str, by: Actor) -> Out
             return refused(CONFLICT, f"{issue} is in {stage.column!r} and its job is still "
                                      f"waiting on {job.waiting_on or 'a person'} — answer it with "
                                      f"{how}; queueing the card would not reach that job.")
+        # NO JOB IS NOT NO REASON (ADR-0055, T1): a question waiting on its answer holds the card
+        # too — moved either way, the question is asked of nobody — and so does a state that could
+        # not be read. A MERGED CHANGE'S CARD IS NOT HELD HERE: a person may move it back to the
+        # queue or the backlog (the card's record keeps the merge and the delivery is still read),
+        # which `tests/test_a_merged_card_held_by_its_deploy_is_delivered_by_a_person.py` holds
+        from beeverforge.runtime import card_state
+
+        state = await _real_state(proj, str(issue).lstrip("#"), board)
+        if state.kind in (card_state.ASKED, card_state.UNREADABLE):
+            why = card_state.said(state, language=getattr(proj, "language", None))
+            return refused(CONFLICT, f"{issue} stays in {stage.column!r}: {why} — it is not moved "
+                                     f"by hand while that holds.")
+        if state.kind == card_state.AWAITING_ACCEPTANCE:
+            why = card_state.said(state, language=getattr(proj, "language", None))
+            return refused(CONFLICT, f"{issue} stays in {stage.column!r}: {why} — it is not moved "
+                                     f"by hand while that holds.")
         return None
 
-    parked = event is CardEvent.PROMOTED and stage.key in WAITING_ON_A_PERSON_KEYS
+    # OUT OF A PARK, EITHER WAY, ONLY WHEN NO JOB WAITS THERE: to the queue, or back to the
+    # backlog where a card nothing is behind belongs (T1)
+    parked = stage.key in WAITING_ON_A_PERSON_KEYS
     moved = await _through_the_door(proj, issue, event, by=by, act=no_job_waits if parked else None,
                                     tracker=tracker, board=board, stage=stage)
     bad = _refusal_of(moved)
@@ -7626,6 +8949,197 @@ async def _delivered_by_hand(proj, tracker, board, issue: str, *, column: str,
         f"moved {issue} to {column} on {proj.name}'s board ({by}) — delivered: its change is "
         f"live, whoever asked for it is told, and the card says who said so",
         project=proj.name, issue=str(issue), column=column, delivered=True))
+
+
+#: The platform as the one that delivers a card a later green run proves (T3).
+_THE_PLATFORM = "the platform"
+
+
+async def _delivered_by_a_later_run(proj, tracker, board, issue: str, *,
+                                    by: Actor | None = None,
+                                    held_by_the_facts: bool = False) -> dict:
+    """Whether a later green run of the watched pipeline contains the merge of `issue`, a card its
+    watched deploy left undelivered — and if so, the card DELIVERED through its door with the proof
+    on its record and on the card, and its requester told (T3, `runtime/later_deploy.py`).
+    `{"card", "delivered": bool, "said", "proof", "failing", "why"}`. NEVER RAISES: a forge or a
+    record that cannot answer is `why`, and the card is looked at again next round.
+
+    ASKED IN THIS ORDER: the card is held by its deploy (its record's latest move is the watch's
+    park after the job's merge, `reading.held_by_its_deploy`); its merge commit; the pipeline's
+    latest runs on the default branch; whether each green one contains the merge. The door's
+    `delivered` then takes it, as the green watch's does: `Loops("deliver")` tells whoever
+    asked.
+
+    `held_by_the_facts`: a card whose record holds no merge — it predates the record — that the
+    facts outside it say is merged (`card_state.of`, `_recheck_held`): its own merged pull request
+    stands for the record's merge, and a card with none is not delivered."""
+    import asyncio
+
+    from beeverforge.contracts.refs import canonical_ref
+    from beeverforge.lifecycle import CardEvent, reading
+    from beeverforge.namespace import job_branch
+    from beeverforge.runtime import later_deploy
+    from beeverforge.util.causes import first_message
+
+    ref = canonical_ref(issue)
+    out = {"card": ref, "delivered": False, "said": "", "proof": None, "failing": None, "why": ""}
+    history, unread = await asyncio.to_thread(_the_cards_record, proj, ref)
+    if history is None and not held_by_the_facts:
+        return {**out, "why": unread}
+    if (not held_by_the_facts and not reading.held_by_its_deploy(history)
+            and not reading.merged_unconfirmed(history)):
+        return {**out, "why": "its deploy does not hold it"}
+    try:
+        _p, manifest, forge = await asyncio.to_thread(_forge_and_manifest, proj.name)
+    except Exception as exc:  # noqa: BLE001 — said; looked at again next round
+        return {**out, "why": f"the project's manifest could not be read "
+                              f"({first_message(exc, limit=120)})"}
+    watch = getattr(manifest, "post_merge_deploy", None)
+    if watch is None:
+        return {**out, "why": "the project declares no deploy to watch"}
+    try:
+        pr = await asyncio.to_thread(forge.pr_for_head, job_branch(ref))
+        merge = await asyncio.to_thread(forge.merge_commit_sha, pr=pr) if pr else None
+    except Exception as exc:  # noqa: BLE001 — said; looked at again next round
+        return {**out, "why": f"the forge did not answer about its pull request "
+                              f"({first_message(exc, limit=120)})"}
+    if held_by_the_facts and not merge:
+        return {**out, "why": "no merged pull request of its own was found on the forge"}
+    branch = (getattr(manifest, "base_branch", "") or "main")
+    # A CRITERION THAT NAMES AN ARTEFACT IS MET ONLY BY A RUN THAT HAS IT (proof at the source):
+    # what the card expects is read from the card, and a card that cannot be read is not delivered
+    try:
+        expected = await asyncio.to_thread(_what_its_run_must_have, tracker, ref)
+    except Exception as exc:  # noqa: BLE001 — said; looked at again next round
+        return {**out, "why": f"the card could not be read for what its run must have published "
+                              f"({first_message(exc, limit=120)})"}
+    found = await asyncio.to_thread(later_deploy.look, forge, merge_sha=merge or "",
+                                    workflow=watch.workflow, branch=branch, expected=expected,
+                                    language=getattr(proj, "language", None))
+    out.update(failing=found.failing, why=found.why)
+    if found.proof is None:
+        return out
+    note = later_deploy.delivered_note(found.proof, env=watch.env,
+                                       language=getattr(proj, "language", None))
+    who = by or Actor(id=_THE_PLATFORM, display=_THE_PLATFORM, via="platform", admin=True,
+                      scopes=None)
+    stage = await asyncio.to_thread(_stage, proj, board, ref)
+
+    async def no_job_waits() -> Outcome | None:
+        job = await _job_on_the_card(proj.name, ref)
+        if job.cannot_tell:
+            return refused(CONFLICT, job.cannot_tell)
+        if job.running:
+            return refused(CONFLICT, f"#{ref} has a job on it again; it is not delivered from "
+                                     f"under that job.")
+        return None
+
+    moved = await _through_the_door(
+        proj, ref, CardEvent.DELIVERED, by=who,
+        why="a later green deploy contains the merge of this card",
+        facts={"note": note, "job_state": "done",
+               "deploy": {"status": "success", **found.proof.facts()}},
+        act=no_job_waits, tracker=tracker, board=board,
+        stage=None if stage.cannot_tell else stage)
+    bad = _refusal_of(moved)
+    if bad:
+        return {**out, "why": bad.message}
+    await asyncio.to_thread(_journal_the_delivery, proj, ref, by=who, note=note)
+    log.info("BEEVERFORGE_DELIVERED_BY_A_LATER_RUN %s#%s run=%s sha=%s contains merge=%s",
+             proj.name, ref, found.proof.run, found.proof.sha[:12], found.proof.merge[:12])
+    return {**out, "delivered": True, "said": note, "proof": found.proof.facts()}
+
+
+def _what_its_run_must_have(tracker, issue: str) -> list:
+    """What the watched run must have published for the criteria of `issue` that name it
+    (`criteria.expected_artefacts`), as the watch is handed it. RAISES when the card cannot be
+    read: an unread card is not one that expects nothing."""
+    from beeverforge.contracts.criteria import expected_artefacts
+    from beeverforge.contracts.run import ExpectedArtefact
+
+    return [ExpectedArtefact(criterion=n, names=names)
+            for n, names in expected_artefacts(tracker.get_ticket(issue))]
+
+
+async def _recheck_held(*, project: str, by: Actor, cards: object = "") -> Outcome:
+    """Every card of `project` its watched deploy left undelivered, read again (T3): each one a
+    later green run of the pipeline contains is delivered, with the proof; each other one listed
+    with the newest failing run and why it could not be decided. IDEMPOTENT: a delivered card is
+    no longer held. The Tech Lead's hourly round runs it, and an operator once after the upgrade.
+
+    HELD BY THE RECORD, OR BY THE FACTS (seen on a deployment: two cards merged before the record
+    existed were invisible here). Besides the cards the record holds at their deploy
+    (`reading.held_by_its_deploy`), every card a needs-action column holds — and every card named
+    in `cards`, wherever it sits, the Backlog included — whose record holds no merge and whose
+    real state the facts say is merged (`card_state.of`: its merged pull request, the platform's
+    note) is read the same way, its own merged pull request standing for the merge."""
+    import asyncio
+
+    from beeverforge.adapters.board.base import stage_key
+    from beeverforge.adapters.board.columns import WAITING_ON_A_PERSON_KEYS
+    from beeverforge.contracts.refs import canonical_ref
+    from beeverforge.lifecycle import reading, record
+    from beeverforge.runtime import card_state
+
+    proj, tracker, board, bad = _board_pair(project)
+    if bad:
+        return bad
+    try:
+        sink = record.keyed_sink()
+        histories = await asyncio.to_thread(record.cards, sink, proj.name)
+    except Exception as exc:  # noqa: BLE001 — an unread record is not "none held"
+        log.warning("BEEVERFORGE_RECHECK_HELD_UNREAD project=%s (%s)", proj.name, str(exc)[:160])
+        return refused(UNAVAILABLE, f"the cards' record of {proj.name} could not be read, so "
+                                    f"nothing was checked.")
+    # HELD BY ITS DEPLOY (the watch's park), OR MERGED AND NEVER CONFIRMED (a watch that died leaves
+    # no park: the record ends at the merge) — each is read against the later runs
+    held = [card for card, history in histories.items()
+            if reading.held_by_its_deploy(history) or reading.merged_unconfirmed(history)]
+    named = [canonical_ref(c) for c in re.split(r"[\s,]+", str(cards or "")) if c.strip()]
+    waiting: list[str] = []
+    if board is not None:
+        placed = await asyncio.to_thread(board.columns) or {}
+        waiting = [canonical_ref(ref) for ref, column in placed.items()
+                   if stage_key(board, column) in WAITING_ON_A_PERSON_KEYS]
+    # EVERY CARD A NEEDS-ACTION COLUMN HOLDS, AND EVERY CARD NAMED, that the record's own rule does
+    # not hold at its deploy is read by its real state (`card_state.of`): a merge the record holds
+    # that something else was written after (a vendor-screen move, a re-queue) is as merged as one
+    # it never held, and a card left out of the look is a card no round ever delivers. A card
+    # named is always answered, whatever its record holds.
+    looked = [c for c in dict.fromkeys([*named, *waiting]) if c not in held]
+    by_the_facts: list[str] = []
+    not_held: list[dict] = []
+    rows = await asyncio.to_thread(card_state.running_jobs) if looked else []
+    for card in looked:
+        if rows is None:
+            if card in named:
+                not_held.append({"card": card, "why": "the engine could not be asked whether a "
+                                                      "job holds it"})
+            continue
+        state = await asyncio.to_thread(card_state.of, proj, card, board=board, rows=rows,
+                                        tracker=tracker)
+        if state.kind == card_state.MERGED:
+            by_the_facts.append(card)
+        elif card in named:
+            not_held.append({"card": card, "why": card_state.said(
+                state, language=getattr(proj, "language", None))
+                + (f" — {state.why}" if state.why else "")})
+    found = [await _delivered_by_a_later_run(proj, tracker, board, card, by=None)
+             for card in held]
+    found += [await _delivered_by_a_later_run(proj, tracker, board, card, by=None,
+                                              held_by_the_facts=True)
+              for card in by_the_facts]
+    held = [*held, *by_the_facts]
+    delivered = [f for f in found if f["delivered"]]
+    lines = [f"#{f['card']}: " + (f["said"] if f["delivered"] else
+                                  "still waits for a green deploy that contains it"
+                                  + (f" ({f['why']})" if f["why"] else ""))
+             for f in found]
+    lines += [f"#{n['card']}: not held by its deploy — {n['why']}" for n in not_held]
+    head = (f"{len(held)} card(s) held by their deploy: {len(delivered)} delivered by a later "
+            f"green run" if held else "nothing to do: no card is held by its deploy")
+    return done("\n".join([head, *lines]), project=proj.name, held=found,
+                delivered=[f["card"] for f in delivered], not_held=not_held)
 
 
 def _journal_the_delivery(proj, issue: str, *, by: Actor, note: str) -> None:
@@ -8028,8 +9542,9 @@ async def _card_edit(*, project: str, issue: str, by: Actor, title: str = "",
                        f"the description. Rename it in the tracker's own screen, or send this "
                        f"edit without a title.")
 
-    def _plan() -> tuple[bool, list[str]]:
-        """`(whether the title moves, the sections of the body that do)`.
+    def _plan() -> tuple[bool, list[str], str, str]:
+        """`(whether the title moves, the sections of the body that do, the body as it stands, the
+        title the card will have)`.
 
         ONLY WHAT MOVED IS WRITTEN, AND NAMED (#150). The panel's form sends the title and the
         whole body on every save, so writing what was sent recorded every save as a rewrite of
@@ -8041,12 +9556,12 @@ async def _card_edit(*, project: str, issue: str, by: Actor, title: str = "",
 
         current = tracker.get_ticket(issue)
         renamed = bool(wanted_title and wanted_title != (current.title or "").strip())
-        sections = (changed_sections(getattr(current, "raw", "") or "", wanted_body)
-                    if wanted_body else [])
-        return renamed, sections
+        before = getattr(current, "raw", "") or ""
+        sections = changed_sections(before, wanted_body) if wanted_body else []
+        return renamed, sections, before, wanted_title if renamed else (current.title or "")
 
     try:
-        renamed, sections = await asyncio.to_thread(_plan)
+        renamed, sections, before, title = await asyncio.to_thread(_plan)
     except Exception as exc:  # noqa: BLE001 — the card could not be read, so nothing was written
         return refused(UNAVAILABLE, f"nothing was changed on {issue}: {exc}")
     if not renamed and not sections:
@@ -8054,6 +9569,13 @@ async def _card_edit(*, project: str, issue: str, by: Actor, title: str = "",
                 f"sent ({by})")
         said, gate = _as_pickup_would(line, await asyncio.to_thread(_pickup_says, tracker, issue))
         return done(said, project=proj.name, issue=str(issue), changed="", **gate)
+    # A WAIT THE TEXT ADDS IS ASKED OF THE RULE EVERY OTHER DOOR ASKS, before the door: typed into
+    # the card's fence, it closed a circle the split's correction refuses (`waits_written`)
+    if sections:
+        bad = await asyncio.to_thread(_its_waits_refused, proj, tracker, str(issue), before,
+                                      wanted_body, title=title)
+        if bad is not None:
+            return bad
 
     landed: dict[str, object] = {"changed": [], "failure": ""}
     # THE NOTE IS THE WRITE'S TO NAME: which parts moved is known only once the write ran, inside
@@ -8499,9 +10021,31 @@ async def _pr_merge(*, project: str, pr: str, by: Actor) -> Outcome:
                 project=found.name, pr=pr, by=str(by))
 
 
-async def _card_comment(*, project: str, issue: str, message: str, by: Actor) -> Outcome:
-    """Say something on a card, in the person's own name."""
+async def _the_comment_is_read_now(proj) -> None:
+    """Start the read that answers people's comments (`runtime/temporal/card_comments.py`) with the
+    comment itself, instead of at its next minute. BEST EFFORT: the comment is on the card whatever
+    the engine says, and the minute's own read finds it."""
     import asyncio
+
+    from beeverforge.listeners import ENGINE
+    from beeverforge.techlead.comments import answered_here
+
+    if not answered_here(proj) or not ENGINE.declared():
+        return
+    try:
+        from beeverforge.runtime.temporal.schedule import read_the_comments_now
+
+        await asyncio.wait_for(read_the_comments_now(), timeout=3)
+    except Exception as exc:  # noqa: BLE001 — said; the next minute's read answers it
+        log.info("BEEVERFORGE_TL_COMMENTS_NOT_STARTED project=%s (%s) — the comment is read within "
+                 "the minute", proj.name, str(exc)[:160])
+
+
+async def _card_comment(*, project: str, issue: str, message: str, by: Actor) -> Outcome:
+    """Say something on a card, in the person's own name. Where the project's comments are answered
+    (`comments.answered_here`), the comment starts its own answer."""
+    import asyncio
+    import inspect
 
     proj, tracker, _board, bad = _board_pair(project)
     if bad:
@@ -8517,7 +10061,10 @@ async def _card_comment(*, project: str, issue: str, message: str, by: Actor) ->
         # counts — and the sweep would chase them for something they had already written.
         say_as = getattr(tracker, "say", None)
         if say_as is not None:
-            say_as(issue, said, author=by.id)
+            # WHAT THIS DOOR KNOWS OF THE WRITER, kept with their words: an order in the comment is
+            # carried out under it (`TicketComment.operator`). A row that keeps none is not told
+            knows = "operator" in inspect.signature(say_as).parameters
+            say_as(issue, said, author=by.id, **({"operator": _vouched(by)} if knows else {}))
         else:
             tracker.comment(issue, said)
 
@@ -8525,6 +10072,7 @@ async def _card_comment(*, project: str, issue: str, message: str, by: Actor) ->
         await asyncio.to_thread(_say)
     except Exception as exc:  # noqa: BLE001 — see `_card_create`
         return refused(UNAVAILABLE, f"nothing was posted on {issue}: {exc}")
+    await _the_comment_is_read_now(proj)
     return done(f"said it on {issue} ({by})", project=proj.name, issue=str(issue))
 
 
@@ -9994,6 +11542,34 @@ async def _people_invite(*, person: str, by: Actor, display: str = "",
                 expires_at=invitation.expires_at, product=scoped, board=boarded)
 
 
+async def _people_name(*, person: str, display: str, by: Actor) -> Outcome:
+    """Say what a login is called, so a sentence that sends somebody to people says them by name.
+
+    THE PLATFORM KEEPS NO DISPLAY NAME OF A TRACKER ACCOUNT: the accounts people use on the board
+    have no registration here, a tracker names its commenters only in its own answers, and a
+    registration may say only the login. So the name is told once, by an administrator, as a row of
+    the people store: two logins given one name are one person in every sentence, and a login
+    nobody named is still said as it is. WHO GAVE IT IS RECORDED, as on an invitation."""
+    from beeverforge.identity import people as _people
+    from beeverforge.observability.query import StoreUnreadable
+
+    why = _people.sink_is_durable()
+    if why:
+        return refused(UNAVAILABLE, why)
+    try:
+        said = _people.PeopleStore().name(str(person or ""), str(display or ""),
+                                          by=str(by.id or "").strip())
+    except StoreUnreadable as exc:
+        return refused(UNAVAILABLE, f"the people store cannot be read, so nothing was named — "
+                                    f"{exc}")
+    if said:
+        return refused(INVALID, said, person=str(person or "").strip())
+    shown = " ".join(str(display).split())
+    return done(f"{str(person).strip()} is now said as {shown} wherever the approvers or the "
+                f"operators are named", person=str(person).strip(), display=shown,
+                by=(by.id or "").strip())
+
+
 async def _people_revoke(*, person: str, by: Actor) -> Outcome:
     """Take a person off this deployment: their registration, every session they hold, and any
     invitation still open for them (#741).
@@ -10080,7 +11656,9 @@ async def _poller_hold(*, on: bool, by: Actor, note: object) -> Outcome:
     A PAUSE SAYS WHAT IS STILL RUNNING. It holds NEW pickups only, and an operator pauses in order
     to roll the deployment — so a pause that reads as "drained" is how a job is interrupted by
     somebody who believed the opposite. `in_flight` is the running jobs, and `None` when the job
-    list could not be read (#298): an unread list is not a drained floor."""
+    list could not be read (#298): an unread list is not a drained floor. `watching` is the deploy
+    watches running (`view.list_watches`), `None` when they could not be listed: a merged card's
+    deploy is in flight while its job is not, and a restart is safe for it."""
     from beeverforge.runtime import host
     from beeverforge.util.causes import first_message
 
@@ -10113,7 +11691,8 @@ async def _poller_hold(*, on: bool, by: Actor, note: object) -> Outcome:
                 else "the poller was already on. Nothing was changed")
         return done(said, changed=result["changed"], was_on=result["was_on"],
                     note=result["note"], intake=intake)
-    jobs = (await floor.gather(want=("jobs",))).jobs
+    got = await floor.gather(want=("jobs", "watches"))
+    jobs, watches = got.jobs, got.watches
     running = None if jobs is None else [j for j in jobs if j.get("status") == "running"]
     said = ("the poller is paused — no card in TO-DO will be picked up anywhere"
             if result["changed"] else
@@ -10126,8 +11705,14 @@ async def _poller_hold(*, on: bool, by: Actor, note: object) -> Outcome:
                  f"running: wait for them before rolling the deployment")
     else:
         said += ". Nothing is in flight"
+    if watches is None:
+        said += (". The deploy watches could not be read, so this cannot say whether a merged "
+                 "card's deploy is still being watched")
+    elif watches:
+        said += (f". {len(watches)} deploy(s) of merged cards are being watched — a restart is "
+                 f"safe for them: a watch resumes by itself")
     return done(said, changed=result["changed"], was_on=result["was_on"], note=result["note"],
-                in_flight=running)
+                in_flight=running, watching=watches)
 
 
 async def _poller_pause(*, by: Actor, note: object = "") -> Outcome:
@@ -11120,6 +12705,50 @@ def _said_mapping(mapping: dict[str, str | None]) -> str:
             + (f"; unmapped: {', '.join(unmapped)}" if unmapped else ""))
 
 
+async def _board_rename_column(*, project: str, key: str, name: str, by: Actor) -> Outcome:
+    """Rename the column of one stage on a board that already exists — a one-off, run once per
+    project after an upgrade that gave a stage's column a new default name.
+
+    THE STAGE KEY STAYS, SO EVERY CARD STAYS: a local board changes the name on its column row
+    (cards point at the key), an Azure Boards board changes the board column's name and leaves the
+    work item states it maps alone. IDEMPOTENT: a column already called `name` is said so, and that
+    is ok. REFUSED when another column already has the name, when the stage is unknown, and on a
+    board kind whose adapter cannot rename a column — each with the sentence that says why."""
+    import asyncio
+
+    from beeverforge.adapters.board.columns import BOARD_ORDER, ColumnRenameRefused
+
+    proj, _tracker, board, bad = _board_pair(project)
+    if bad:
+        return bad
+    if board is None:
+        return refused(INVALID, f"{proj.name} has no board configured — there is no column to "
+                                f"rename.")
+    stage = (key or "").strip().lower()
+    wanted = (name or "").strip()
+    if stage not in BOARD_ORDER:
+        return refused(INVALID, f"{key!r} is not a stage; the stages are {', '.join(BOARD_ORDER)}.")
+    if not wanted:
+        return refused(INVALID, "say the new name of the column (`name`).")
+    if not callable(getattr(board, "rename_column", None)):
+        return refused(UNAVAILABLE, f"{proj.name}'s board is a {type(board).__name__} and this "
+                                    f"platform cannot rename its columns; rename the column on the "
+                                    f"board itself, and the stage {stage} keeps meaning the same.")
+    before = await asyncio.to_thread(board.columns)
+    try:
+        old = await asyncio.to_thread(lambda: board.rename_column(key=stage, name=wanted))
+    except ColumnRenameRefused as exc:
+        return refused(CONFLICT, f"{proj.name}: {exc}")
+    after = await asyncio.to_thread(board.columns)
+    if old is None:
+        return done(f"{proj.name}'s {stage} column is already called {wanted!r} — nothing to "
+                    f"change ({by})", project=proj.name, key=stage, name=wanted, changed=False)
+    return done(f"renamed {proj.name}'s {stage} column from {old!r} to {wanted!r} ({by}); "
+                f"{len(after or {})} card(s) on the board, each in the column it was in",
+                project=proj.name, key=stage, name=wanted, was=old, changed=True,
+                cards_before=len(before or {}), cards_after=len(after or {}))
+
+
 async def _project_board_columns(*, project: str, by: Actor) -> Outcome:
     """A project's board as the platform reads it: its kind and address, the columns the board
     reports, the stage each of them is, and the column that dispatches work.
@@ -12109,7 +13738,11 @@ def _the_manifest_step(project, *, local: bool,
     over, which would follow a link the person made to a path only root can write. A manifest
     already there is already there whatever the read says; a read git or gitowner refuses when
     one is to be written is a failed step with its reason, never a quiet `main`."""
-    from beeverforge.onboarding.starter import scaffold_manifest
+    from beeverforge.onboarding.starter import (
+        RECORDS_IN_CODE_SAID,
+        RECORDS_IN_CONTEXT_SAID,
+        scaffold_manifest,
+    )
     from beeverforge.util.causes import first_message
 
     name, where = project.name, project.repo_path
@@ -12141,7 +13774,13 @@ def _the_manifest_step(project, *, local: bool,
         unread, base_branch = _the_branch_the_checkout_is_on(checkout)
         if unread:
             return _step("manifest", STEP_FAILED, unread), "main"
-        scaffold = scaffold_manifest(Path(where).expanduser()).replace(
+        # DESIGN RECORDS ARE PRODUCT DOCUMENTS: with a context repository (the one this run makes,
+        # or the one the registry names) the manifest says they live there and declares no records
+        # folder of its own; without one it declares them in this repository, as it always did
+        has_context = local or bool((getattr(getattr(project, "product", None), "docs_repo", "")
+                                     or "").strip())
+        scaffold = scaffold_manifest(Path(where).expanduser(),
+                                     records_in_context=has_context).replace(
             "base_branch: main", f"base_branch: {base_branch}")
         if local:
             # THE SOURCE SAYS WHOSE CONTEXT IT IS: the product module reads the pair from both
@@ -12167,7 +13806,8 @@ def _the_manifest_step(project, *, local: bool,
         return _step("manifest", STEP_FAILED, f"manifest: {first_message(exc, limit=300)}"), \
             base_branch
     return _step("manifest", STEP_DONE, f"wrote {dest}" + (
-        f" (base_branch: {base_branch})" if base_branch != "main" else ""),
+        f" (base_branch: {base_branch})" if base_branch != "main" else "")
+        + f"; {RECORDS_IN_CONTEXT_SAID if has_context else RECORDS_IN_CODE_SAID}",
         path=str(dest)), base_branch
 
 
@@ -12584,6 +14224,49 @@ CATALOG: dict[str, ActionSpec] = {
                         "fix needed first — then resuming LOOPS and `skip` is the honest answer",
         ),
         ActionSpec(
+            name="notice_answer",
+            summary="answer a notice a role raised to the operators: solved, or not the "
+                    "factory's to solve; whoever raised it is told",
+            run=_notice_answer,
+            refuses=(INVALID, NOT_FOUND, UNAVAILABLE),
+            required=("project", "id", "answer"),
+            params={"id": "the notice's id, as its line says it",
+                    "answer": "`resolved` or `not_ours`"},
+            needs_code=False,
+            needs_admin=True,
+        ),
+        ActionSpec(
+            name="recheck_held",
+            summary="read again every card its watched deploy left undelivered: one a later "
+                    "green run of the pipeline contains is delivered with the proof; the rest "
+                    "are listed with the newest failing run",
+            run=_recheck_held,
+            refuses=(CONFLICT, NOT_FOUND, UNAVAILABLE),
+            required=("project",),
+            optional=("cards",),
+            params={"cards": "card numbers to read wherever they sit, the Backlog included, "
+                             "comma-separated — e.g. `23,38`; without it, the cards the record "
+                             "holds at their deploy and every card in a needs-action column"},
+            needs_code=False,
+            choose_when="once after the upgrade, and whenever a merged card sits in Needs Action "
+                        "after its deploy failed; the Tech Lead's round runs it every hour",
+        ),
+        ActionSpec(
+            name="settle_stranded",
+            summary="list every card a needs-action column holds with nothing behind it — no "
+                    "job, no question, no delivery to come — and, with apply=true, move it to the "
+                    "backlog saying why; list the rest with what holds them",
+            run=_settle_stranded,
+            refuses=(INVALID, NOT_FOUND, UNAVAILABLE, FAILED),
+            required=("project",),
+            optional=("apply",),
+            params={"apply": "`true` to move the cards it lists; without it the action only says "
+                             "what it would move and why"},
+            needs_code=False,
+            choose_when="once, after an upgrade, or when a card sits in Needs Action with no job "
+                        "behind it; it is idempotent",
+        ),
+        ActionSpec(
             name="skip",
             summary="abandon a parked job and free the floor for the next ticket",
             run=_skip,
@@ -12592,6 +14275,31 @@ CATALOG: dict[str, ActionSpec] = {
             choose_when="for a parked job a re-run cannot advance, and for an ORPHANED one "
                         "(ticket closed, workflow still holding the line). The ticket is left for "
                         "its owner rather than thrown away",
+        ),
+        ActionSpec(
+            name="end_refinement_parks",
+            summary="end every job a former build left PARKED as needs refinement — its lane "
+                    "freed, its card back in the backlog awaiting refinement with the product "
+                    "owner, with its last finding",
+            run=_end_refinement_parks,
+            refuses=(NOT_FOUND, UNAVAILABLE),
+            optional=("project",),
+            needs_code=False,
+            choose_when="once, after the upgrade that ends a refinement instead of parking it; "
+                        "running it again changes nothing and says so",
+        ),
+        ActionSpec(
+            name="settle_needs_action_moved_on",
+            summary="settle every open needs-action conversation whose card moved on (queued, "
+                    "started, delivered, closed, corrected, resumed) or whose requirement was "
+                    "accepted or dropped before the door settled it — with the door's own line; "
+                    "lists what it settled and what it left, with why",
+            run=_settle_needs_action_moved_on,
+            refuses=(NOT_FOUND, UNAVAILABLE),
+            optional=("project",),
+            needs_code=False,
+            choose_when="once, after the upgrade that settles a needs-action conversation when "
+                        "what it blocked moves on; running it again changes nothing and says so",
         ),
         ActionSpec(
             name="dismiss",
@@ -12791,6 +14499,17 @@ CATALOG: dict[str, ActionSpec] = {
                         "so again",
         ),
         ActionSpec(
+            name="run_card_tests",
+            summary="run the project's pipeline on the current version for the evidence of a "
+                    "card's tests, and tell what it came to on the card",
+            run=_run_card_tests,
+            refuses=(NOT_FOUND, CONFLICT, UNAVAILABLE),
+            required=("project", "issue"),
+            choose_when="when somebody asks for the evidence that a card's tests pass and no run "
+                        "holds each test's own result. It runs on the project's own build service "
+                        "and never a pipeline that deploys",
+        ),
+        ActionSpec(
             name="discard",
             summary="close the PR without merging and free the floor — the branch is untouched",
             run=_discard,
@@ -12811,9 +14530,11 @@ CATALOG: dict[str, ActionSpec] = {
             optional=("reason",),
             choose_when="for a job nothing else can reach — wedged, holding the floor with no "
                         "gate and no park to answer. It does NOT resume: the ticket goes back to "
-                        "the board and a fresh job starts from the beginning, losing whatever that "
-                        "run had in flight. Never for a job that is WAITING on somebody; that is "
-                        "the platform working and it has its own verb",
+                        "the board, losing whatever that run had in flight, and a fresh job starts "
+                        "from the beginning once the card changes or a person says on it what the "
+                        "next run should do (a product admin may start it as it is with "
+                        "force=yes). Never for a job that is WAITING on somebody; that is the "
+                        "platform working and it has its own verb",
         ),
         ActionSpec(
             name="claim_release",
@@ -12869,7 +14590,7 @@ CATALOG: dict[str, ActionSpec] = {
             # what a typed instruction or a staged proposal can perform: the operator grammar and
             # the floor's matcher, whose refusals come back as this row's own
             relays=("resume", "skip", "review", "merge", "adjust", "discard", "stop",
-                    "card_move", "product_reorder", "recheck"),
+                    "card_move", "product_reorder", "recheck", "run_card_tests"),
             required=("project", "question"),
             needs_admin=False,
         ),
@@ -13031,6 +14752,61 @@ CATALOG: dict[str, ActionSpec] = {
             run=_product_pending,
             refuses=(INVALID, NOT_FOUND, UNAVAILABLE, FAILED),
             required=("project",),
+            needs_admin=False,
+        ),
+        ActionSpec(
+            name="product_blockers",
+            scope=PRODUCT,
+            needs_code=False,
+            summary="everything that holds the product's work now, and who acts on each",
+            run=_product_blockers,
+            refuses=(INVALID, NOT_FOUND, UNAVAILABLE),
+            required=("project",),
+            optional=("language",),
+            needs_admin=False,
+        ),
+        ActionSpec(
+            name="product_outside",
+            scope=PRODUCT,
+            needs_code=False,
+            summary="write down what somebody outside has to do before work goes on: it is listed "
+                    "with who can do it and the text to send them, until somebody says it is done",
+            run=_product_outside,
+            refuses=(INVALID, NOT_FOUND, UNAVAILABLE),
+            required=("project", "what"),
+            optional=("where", "who", "text", "card", "requirement"),
+            params={"what": "what has to be done, in one sentence",
+                    "where": "the system or the place it has to be done in",
+                    "who": "who can do it",
+                    "text": "the text to send them, when you have one; the platform writes it "
+                            "otherwise",
+                    "card": "the card it holds", "requirement": "the requirement it holds"},
+            # IT RECORDS WHAT IS MISSING and starts nothing: product access is enough
+            needs_admin=False,
+        ),
+        ActionSpec(
+            name="product_outside_done",
+            scope=PRODUCT,
+            needs_code=False,
+            summary="say that what somebody outside had to do is done: it leaves the list with "
+                    "your name, and the card it held goes back to work",
+            run=_product_outside_done,
+            refuses=(INVALID, DENIED, NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),
+            required=("project", "id"),
+            params={"id": "the action's id, as `product_blockers` lists it"},
+            # THE MODULE DECIDES WHO, as for a stopped card sent back to work: `may_resume_parked`
+            needs_admin=False,
+        ),
+        ActionSpec(
+            name="product_outside_ask_again",
+            scope=PRODUCT,
+            needs_code=False,
+            summary="ask somebody outside again: a new date on what they have to do, and the text "
+                    "to send them",
+            run=_product_outside_ask_again,
+            refuses=(INVALID, NOT_FOUND, UNAVAILABLE),
+            required=("project", "id"),
+            params={"id": "the action's id, as `product_blockers` lists it"},
             needs_admin=False,
         ),
         ActionSpec(
@@ -13236,6 +15012,9 @@ CATALOG: dict[str, ActionSpec] = {
             run=_product_documents,
             refuses=(INVALID, NOT_FOUND, UNAVAILABLE),
             required=("project",),
+            optional=("q",),
+            params={"q": "what to find — a design record's number in any spelling (`ADR-0037`, "
+                         "`37`) or a few words of its title or text; empty lists every document"},
             needs_admin=False,
         ),
         ActionSpec(
@@ -13374,7 +15153,10 @@ CATALOG: dict[str, ActionSpec] = {
             run=_product_break_down,
             refuses=(INVALID, DENIED, NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),
             required=("project", "number"),
-            optional=("yes",),
+            optional=("missing", "yes"),
+            params={"missing": "the title of each part the requirement lacks, a list or one per "
+                               "line: the breakdown then files those alone; without it, the "
+                               "whole requirement is broken down"},
         ),
         ActionSpec(
             name="product_close_card",
@@ -13479,6 +15261,23 @@ CATALOG: dict[str, ActionSpec] = {
             choose_when="when a card the product role opened from a request or a defect says the "
                         "wrong thing and the factory has not taken it up — the board refuses to "
                         "edit those cards, and this is the product owner's way to change one",
+        ),
+        ActionSpec(
+            name="reopen_acceptance",
+            scope=PRODUCT,
+            summary="reopen the acceptance of a delivery that was settled by mistake — a yes to "
+                    "another question read as \"it worked\" — and ask it again where it was "
+                    "asked; idempotent, and says what it did",
+            run=_reopen_acceptance,
+            refuses=(INVALID, DENIED, NOT_FOUND, CONFLICT, UNAVAILABLE),
+            required=("project", "requirement"),
+            optional=("why",),
+            params={"why": "one sentence saying what the answer that settled it was really "
+                           "about — it is kept with the reopening"},
+            needs_admin=False,
+            needs_code=False,
+            choose_when="when the ledger says a delivery was accepted (or rejected) by an answer "
+                        "that was meant for another question; a release is never reopened here",
         ),
         ActionSpec(
             name="product_correct_split",
@@ -13604,11 +15403,17 @@ CATALOG: dict[str, ActionSpec] = {
             scope=PRODUCT,
             needs_code=False,
             summary="the board for the product area: Backlog with its readiness, To do in queue "
-                    "order with what each waits for, Building, Review, Needs action, Done — and "
-                    "the project's lane",
+                    "order with what each waits for, Building, Review, "
+                    "Needs Tech Intervention, Done — and the project's lane",
             run=_product_board_columns,
             refuses=(INVALID, NOT_FOUND, UNAVAILABLE),
             required=("project",),
+            optional=("show_all", "done_offset"),
+            params={"show_all": "`true` to page through every delivered card, where Done shows "
+                                "only its newest",
+                    "done_offset": "with `show_all`, how many delivered cards to skip, newest "
+                                   "first — `0` for the first page, then the `offset` the last "
+                                   "page answered plus what it showed"},
             needs_admin=False,
         ),
         ActionSpec(
@@ -13620,6 +15425,18 @@ CATALOG: dict[str, ActionSpec] = {
             run=_product_ask_queue,
             refuses=(INVALID, NOT_FOUND, UNAVAILABLE),
             required=("project", "card"),
+            optional=("language",),
+            needs_admin=False,
+        ),
+        ActionSpec(
+            name="product_card_story",
+            scope=PRODUCT,
+            needs_code=False,
+            summary="what happened to one card, from its record, for all time: started, stopped "
+                    "and why, merged, deployed or not, delivered, closed",
+            run=_product_card_story,
+            refuses=(INVALID, NOT_FOUND, UNAVAILABLE),
+            required=("project", "number"),
             needs_admin=False,
         ),
         ActionSpec(
@@ -13631,7 +15448,7 @@ CATALOG: dict[str, ActionSpec] = {
             run=_product_ask_reorder,
             refuses=(INVALID, NOT_FOUND, UNAVAILABLE),
             required=("project", "card"),
-            optional=("before", "after"),
+            optional=("before", "after", "language"),
             needs_admin=False,
         ),
         ActionSpec(
@@ -13791,6 +15608,21 @@ CATALOG: dict[str, ActionSpec] = {
                            "refused the floor by name",
                 "board": "`yes` to scope them to the board — whoever runs it, refused the "
                          "product owner's area by name",
+            },
+        ),
+        ActionSpec(
+            name="people_name",
+            summary="say what a login is called — a tracker account nobody registered here — so "
+                    "refusals name the person, once, and not the account",
+            run=_people_name,
+            refuses=(INVALID, UNAVAILABLE),
+            required=("person", "display"),
+            installation=True,
+            params={
+                "person": "the login, spelled the way a project's `admins` spell it, e.g. "
+                          "`aexample`",
+                "display": "the name a person reads, e.g. `Ana Example`; two logins given the "
+                           "same name are one person",
             },
         ),
         ActionSpec(
@@ -14020,6 +15852,21 @@ CATALOG: dict[str, ActionSpec] = {
                 "memory": "the memory limit of each service, e.g. `2g`",
                 "clear_env": "`true` to drop every run-time name before adding these",
             },
+        ),
+        ActionSpec(
+            name="board_rename_column",
+            summary="rename the column of one stage on a project's existing board; the stage "
+                    "and every card stay where they are",
+            run=_board_rename_column,
+            refuses=(INVALID, NOT_FOUND, CONFLICT, UNAVAILABLE),
+            required=("project", "key", "name"),
+            # NOT AN INSTALLATION ROW: it writes the project's board, not the installation; the
+            # administrator's like the rest, `needs_admin` by default
+            needs_code=False,
+            choose_when="once per project after an upgrade that renamed a stage's default column "
+                        "(`needs_action` is now called Needs Tech Intervention); safe to repeat",
+            params={"key": "the stage whose column is renamed, e.g. `needs_action`",
+                    "name": "the column's new name, e.g. `Needs Tech Intervention`"},
         ),
         ActionSpec(
             name="project_board_columns",

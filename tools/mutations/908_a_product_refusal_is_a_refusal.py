@@ -211,8 +211,8 @@ MUTATIONS = [
      '        return _none_done([], detail or "nothing could be reordered, and the module said "\n',
      NEVER_500 + "::test_a_reorder_the_person_may_not_make_answers_403_not_500"),
     ("a breakdown whose every front was refused answers FAILED again", CATALOG,
-     "    return _none_done(filed, f\"nothing was filed for requirement {num}{why.rstrip('.')}.\",\n",
-     "    return _none_done([], f\"nothing was filed for requirement {num}{why.rstrip('.')}.\",\n",
+     "    return _none_done(filed, said, did=\"break the requirement down\", **data)\n",
+     "    return _none_done([], said, did=\"break the requirement down\", **data)\n",
      NEVER_500 + "::test_a_breakdown_whose_every_front_was_refused_answers_that_refusal"),
 
     # 5b. #752's slice refusals (review round 1, point 1): another project's card is a refusal
@@ -301,12 +301,12 @@ MUTATIONS = [
      "        if False:\n",
      NEVER_500 + "::test_each_decision_the_filing_makes_before_it_writes_names_its_word_not_a_"
      "failure[filing_held_queue]"),
+    # re-pinned 2026-12-14: with what the checks found
     ("R3.1: a front the review blocked is a failure again", MODULE,
-     # re-pinned (#476): the refused front's result is built in `_not_vetted` now
-     "    return WriteResult(ok=False, refusal=NOT_VALID,\n"
-     '                       detail=breakdown_said("not_vetted",',
-     "    return WriteResult(ok=False, refusal=NOT_REFUSED,\n"
-     '                       detail=breakdown_said("not_vetted",',
+     # re-pinned (#476): the refused front's result is built in `_not_vetted` now — and again when
+     # it went to who can mend it: the site's refusal is the writer's, told to the operators
+     '    return WriteResult(ok=False, refusal=NOT_VALID, notice=told.id, found=str(why),\n',
+     '    return WriteResult(ok=False, refusal=NOT_REFUSED, notice=told.id, found=str(why),\n',
      NEVER_500 + "::test_each_decision_the_filing_makes_before_it_writes_names_its_word_not_a_"
      "failure[not_vetted]"),
 

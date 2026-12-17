@@ -48,7 +48,11 @@ from tests.the_tree_read_once import parsed
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 #: The calls that carry words out of this process to a person.
-SURFACES = {"notify", "_notify", "_say_on_ticket", "_coord_say", "comment", "close_ticket"}
+SURFACES = {"notify", "_notify", "_say_on_ticket", "_coord_say", "comment", "close_ticket",
+            # the comment said once on a card, through the forge's queue (`activities.
+            # _say_on_the_card`): the pre-flight's "did not run" goes out through it since
+            # ready-before-the-lane, once per reason and not on every poll
+            "_say_on_the_card"}
 
 #: What renders a catalogue entry. A site whose argument reaches one of these has asked.
 LOCALIZED = {"say", "_say", "_pick", "pick"}

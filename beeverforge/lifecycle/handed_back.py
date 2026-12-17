@@ -19,7 +19,8 @@ THE SPLIT, AND WHERE IT IS HELD.
                 outcome written from the box fails it (`test_the_card_lifecycle_has_one_door.py`)
 
 WHAT EACH OUTCOME IS, in the card's life (`OUTCOMES`): a pull request is `pr_opened`, a merge
-`merged`, Done `delivered`, a card the factory will not build as written `refused`, a production
+`merged`, Done `delivered`, a card the factory will not build as written `refused` (back in the
+backlog awaiting refinement, its finding on its record: `runtime/endings.py`), a production
 gate `staged` (#448 slice 6 — a park until then), and every other stop that waits on a person
 `parked` — a hold, a block, a failure. A release that lands is the delivery at the last declared
 stage; `released` is the person's yes before it, given through the door by whoever releases.
@@ -113,15 +114,38 @@ def apply(project, card: str, result, *, event_id: str = "", tracker=None) -> li
             log.warning("BEEVERFORGE_CARD_OUTCOME_UNKNOWN card=%s state=%s — the box handed back "
                         "a state that is no outcome; nothing applied", card, back.state)
             continue
+        if event is CardEvent.REFUSED and not _the_product_owners(result):
+            # AN END WHOSE CAUSE IS NOT THE PRODUCT OWNER'S IS NEVER RECORDED AS A REFINEMENT
+            # (`contracts/refinement.py`): a capability the deployment lacks or a broken
+            # environment is a park about the run, whatever state the box named it with
+            event = CardEvent.PARKED
         # the reason as the record's own, bounded like the workflow's notes: a merge the forge
         # refused carries the forge's whole sentence, and the box already wrote it on the card
         why = str(back.reason or "")[:400]
         facts: dict[str, object] = {"job_state": back.state.value, "note": "", "reason": why}
+        if event is CardEvent.PARKED and back.state is JobState.NEEDS_REFINEMENT:
+            # A PARK ABOUT THE RUN THAT ONLY CARRIES THE REFINEMENT STATE (just above): its card is
+            # on hold, never "needs refinement" — nothing records it as one (ADR-0055)
+            facts["job_state"] = JobState.ON_HOLD.value
         if back.needs_person is not None:
             facts["needs_person"] = back.needs_person
         own = f"{event_id}-{index}" if event_id else ""
         if event is CardEvent.PR_OPENED:
             facts.update(_at_the_gate(project, card, result, back, own))
+        if event in (CardEvent.PR_OPENED, CardEvent.MERGED):
+            facts.update(the_repair(result))
+        if event is CardEvent.REFUSED:
+            # AN ENDING WITHOUT DELIVERY, ON THE CARD'S RECORD: the run found the card needs
+            # refinement, and what it found — the builder's finding part by part when it gave one,
+            # and the cause the run declared — when, and what the card read are kept, so a start
+            # door does not start it again as it is (`runtime/endings.py`)
+            from beeverforge.contracts import refinement
+            from beeverforge.runtime import endings
+
+            facts[endings.ENDED] = endings.stamp_for(
+                project, card, tracker=tracker, outcome=endings.REFINEMENT, reason=why, by=BY,
+                finding=getattr(result, "refinement_finding", None),
+                cause=refinement.cause_of(result))
         if event is CardEvent.STAGED:
             # WHICH STAGE AND WHERE A PERSON LOOKS, as the box read them from the manifest (#122)
             facts.update(stage=str(getattr(result, "look_stage", "") or ""),
@@ -141,6 +165,28 @@ def apply(project, card: str, result, *, event_id: str = "", tracker=None) -> li
             back.event_id = moved.event_id
         moved_all.append(moved)
     return moved_all
+
+
+def _the_product_owners(result) -> bool:
+    """Whether the cause `result` declares for delivering nothing is the product owner's — true
+    for one that declares none, as every refusal was."""
+    from beeverforge.contracts import refinement
+
+    cause = str(getattr(result, "refinement_cause", "") or "")
+    return refinement.owner_of(cause) == refinement.PRODUCT_OWNER
+
+
+def the_repair(result) -> dict:
+    """THE WORKSPACE'S REPAIR ON THE CHANGE'S RECORD (`contracts.run.SetupRepair`): what failed,
+    what the builder's one turn changed, its commit and the pull request it is part of — on the
+    `pr_opened` and `merged` rows of the card, which the card's story and the product owner read.
+    `{}` for a run that needed none."""
+    repair = getattr(result, "setup_repair", None)
+    if repair is None:
+        return {}
+    pr_url = str(getattr(result, "pr_url", "") or "")
+    return {"setup_repair": {**repair.model_dump(mode="json"), "pr_url": pr_url,
+                             "said": repair.said(pr_url=pr_url)}}
 
 
 def _at_the_gate(project, card: str, result, back, own: str) -> dict:

@@ -68,7 +68,11 @@ from beeverforge.runtime.temporal.io import (
     RunJobInput,
     TicketRef,
 )
-from beeverforge.runtime.temporal.workflow import DeployWatchWorkflow, JobWorkflow
+from beeverforge.runtime.temporal.workflow import (
+    DeployWatchWorkflow,
+    JobWorkflow,
+    KnowledgeRefreshWorkflow,
+)
 from tests.the_chat_turn import chat_turn
 
 LANG, AGENT, ROOM = "en", "Nina", "acme"
@@ -190,7 +194,7 @@ def _column(board, ref: str) -> str:
     """Where the card is: an open card in the column the board lists it in; a card closed as
     delivered in Done, where the local row closes it since #500 (#506), as the hosted rows do —
     the board lists open cards only."""
-    for name in ("Backlog", "To Do", "In progress", "In review", "Needs Action", "Done"):
+    for name in ("Backlog", "To Do", "In progress", "In review", "Needs Tech Intervention", "Done"):
         if ref in [str(r).lstrip("#") for r in board.items_in_status(name)]:
             return name
     from beeverforge.adapters.board_db import connect
@@ -393,7 +397,8 @@ async def _job(env, ref: str, *, approve: bool = False, watch: bool = True,
     from gate_answers import approve_prod
     from temporalio.worker import Worker
 
-    async with Worker(env.client, task_queue=TQ, workflows=[JobWorkflow, DeployWatchWorkflow],
+    async with Worker(env.client, task_queue=TQ,
+                      workflows=[JobWorkflow, DeployWatchWorkflow, KnowledgeRefreshWorkflow],
                       activities=_activities()):
         h = await env.client.start_workflow(
             JobWorkflow.run, JobParams(project=ROOM, issue=ref, merge_deadline_days=3650,
@@ -492,9 +497,13 @@ async def test_a_deploy_green_at_the_watchs_first_look_leaves_the_card_done(
 
 
 @pytest.mark.parametrize("probes,status,said", [
-    ([{"status": "failure", "run_url": "u/9"}], "failure", "The staging deploy failed"),
+    # CHANGED BY T3, ON PURPOSE: the note says the change is merged, what the deploy did, that the
+    # people who run the factory are looking at it and that the factory checks a later deploy
+    # itself — and a deploy never seen to finish is never said to have failed
+    ([{"status": "failure", "run_url": "u/9"}], "failure",
+     "The change is merged. The staging deploy failed"),
     ([{"status": "pending", "run_url": "u/7"}], "timeout",
-     "The staging deploy was not seen to finish within 5 minutes"),
+     "The change is merged. The staging deploy was not seen to finish within 5 minutes"),
 ], ids=["failed", "never seen"])
 @pytest.mark.owns_its_engine
 async def test_a_deploy_that_fails_or_is_never_seen_delivers_nothing(
@@ -510,6 +519,9 @@ async def test_a_deploy_that_fails_or_is_never_seen_delivers_nothing(
     assert _settled() == [JobState.MERGED.value, JobState.ON_HOLD.value], _LOG
     [held] = [e for e in _LOG if e[0] == "settle" and e[1] == JobState.ON_HOLD.value]
     assert held[2].startswith(said) and "not on staging" in held[2], held[2]
+    assert "nobody needs to verify anything" in held[2], held[2]
+    if status == "timeout":
+        assert "fail" not in held[2], held[2]
     # held through the card's door — its `parked`, as the box's own park is (#414) — and said there
     assert held[2] in [c.body for c in tracker.comments(f"#{ref}")]
     # THE JOB'S END AND THE WATCH'S ARE TWO WORKFLOWS: since its merge telling is a transition of
@@ -517,7 +529,7 @@ async def test_a_deploy_that_fails_or_is_never_seen_delivers_nothing(
     # first look may be journalled first — what each journal says is the claim, not their order
     assert sorted(_journalled()) == sorted([JobState.MERGED.value, JobState.ON_HOLD.value])
     assert _told() == [(KEY, _went_in(ref, stages=True))], "something was announced as delivered"
-    assert _column(board, ref) == "Needs Action"
+    assert _column(board, ref) == "Needs Tech Intervention"
     assert ("notified", status) in _LOG, "the watch stopped saying it where it always did"
 
 
@@ -558,7 +570,7 @@ async def test_a_held_card_is_delivered_by_the_act_its_note_names_once_the_chang
     _PROBES[:] = probes
     result, watched, _, _ = await _job(env, ref)
     assert result.state is JobState.MERGED and watched == status
-    assert _column(board, ref) == "Needs Action"
+    assert _column(board, ref) == "Needs Tech Intervention"
     [held] = [e[2] for e in _LOG if e[0] == "settle" and e[1] == JobState.ON_HOLD.value]
 
     name, params = _the_act_named_in(held)

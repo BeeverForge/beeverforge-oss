@@ -76,6 +76,8 @@ services:
   # this is the default.
   temporal-db:
     image: postgres:16
+    # Comes back by itself after a crash or a reboot, and stays stopped when a person stops it.
+    restart: unless-stopped
     environment:
       POSTGRES_USER: temporal
       POSTGRES_PASSWORD: temporal
@@ -89,6 +91,8 @@ services:
 
   temporal:
     image: temporalio/auto-setup:1.25.2
+    # Comes back by itself after a crash or a reboot, and stays stopped when a person stops it.
+    restart: unless-stopped
     depends_on:
       temporal-db: {condition: service_healthy}
     environment:
@@ -132,6 +136,8 @@ services:
 
   temporal-ui:
     image: temporalio/ui:2.59.0
+    # Comes back by itself after a crash or a reboot, and stays stopped when a person stops it.
+    restart: unless-stopped
     # 2.58.1 IS THE FLOOR, AND `tests/test_the_engines_ui_opens_in_current_browsers.py` HOLDS IT.
     # 2.31.2, which this file pinned before #929, answers every request and still shows a BLANK page
     # in Chrome 158 and later (stable 2026-11-17) and the browsers built on it: its page's policy is
@@ -265,6 +271,13 @@ services:
     # after 39 hours, against a `pids.max` of 17,435, and could no longer start a thread. The image
     # carries `tini -s` as well, for a runtime that starts it with no init at all.
     init: true
+    # COMES BACK BY ITSELF: after a crash (the worker died of SIGBUS on 2026-12-15 and stayed down
+    # until somebody noticed) and after the machine restarts. `unless-stopped`, and not `always`:
+    # a person's `docker stop` or `docker compose stop` keeps it stopped, even across a reboot.
+    # A crash loop is bounded by Docker's own back-off, 100 ms doubling up to a minute between
+    # tries, reset once a container has stayed up for ten seconds.
+    # `tests/test_the_factory_comes_back_by_itself_after_a_crash.py` holds it.
+    restart: unless-stopped
     image: ghcr.io/beeverforge/beeverforge-worker:${BEEVERFORGE_VERSION:-main}
     build:
       context: .
@@ -535,6 +548,8 @@ services:
     command: ["python", "-m", "beeverforge.cli", "serve", "--host", "0.0.0.0", "--port", "8787"]
     # An init as PID 1, as on the worker (#532): the panel's git work orphans the same children.
     init: true
+    # Comes back by itself after a crash or a reboot, and stays stopped when a person stops it.
+    restart: unless-stopped
     # A NAME THE WORKER CAN ADDRESS (ADR-0050 D7): a preview's exposed services sit on that unit's
     # own internal edge network, and the worker — which holds the socket, where the core holds
     # none — connects this container to it at start and disconnects it at the end. The worker's
@@ -646,6 +661,8 @@ services:
     image: ghcr.io/beeverforge/beeverforge-panel:v0.1.1@sha256:a250cb0e5d7d7c82a08daac666d4751756c9fc8f8b5a1d154b5b2dd297558ffc
     # An init as PID 1, as on every service that runs one of our images (#532).
     init: true
+    # Comes back by itself after a crash or a reboot, and stays stopped when a person stops it.
+    restart: unless-stopped
     # OFF UNTIL A DEPLOYMENT TURNS IT ON, and turned on by rows, never by a profile (ADR-0059 D7,
     # "Considered and rejected"). Zero replicas alone still PULLS the image on `up`; `never` beside
     # it is what keeps a deployment that did not ask from downloading it — measured for ADR-0059 D7

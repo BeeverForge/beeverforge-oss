@@ -58,7 +58,7 @@ def _prompt_of(rules=None) -> str:
         raise _Asked(prompt)
 
     role = SimpleNamespace(_prompt=lambda instruction, body, schema="": f"{instruction}\n{body}",
-                           _ask=_ask)
+                           _ask=_ask, records_rule="")
     requirement = SimpleNamespace(number=66, title="Questionário", path="0066.md", body="b")
     with pytest.raises(_Asked) as asked:
         ProductRole.issues_for(role, sandbox=None, workspace=None, requirement=requirement,
@@ -465,7 +465,7 @@ def test_the_real_workspace_mounts_what_the_breakdown_reads(bed, monkeypatch):
         raise _Asked("the role was asked")
 
     monkeypatch.setattr(module_, "may_act", lambda *a, **k: True)
-    monkeypatch.setattr(mod, "_read_board", lambda: ([], ""))
+    monkeypatch.setattr(mod, "_read_board", lambda **k: ([], ""))
     monkeypatch.setattr(mod, "_role", lambda **k: SimpleNamespace(issues_for=issues_for))
     requirement = SimpleNamespace(number=1, title="Quote", path="0001.md", body="b")
     with pytest.raises(_Asked):

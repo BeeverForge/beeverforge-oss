@@ -70,7 +70,8 @@ PACKAGE = ROOT / "beeverforge"
 #: its set through.
 READERS = {
     "beeverforge/actions/catalog.py::_LiveWorld.verdict",
-    "beeverforge/product/board_view.py::_product_board",
+    # `board_view._product_board` left on 2026-12-14: it and the product owner role's files read the
+    # backlog's check from `sight.checked`, which answers the conclusive verdicts alone
     "beeverforge/runtime/temporal/activities.py::_queued_cards_that_will_stop",
     "beeverforge/techlead/conversation.py::_whole_factory",
 }

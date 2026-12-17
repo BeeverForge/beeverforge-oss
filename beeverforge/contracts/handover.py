@@ -1,0 +1,138 @@
+"""The builder's hand-over: which test proves each criterion, as data (proof at the source).
+
+WHAT THE END COULD NOT TELL. A card whose criteria are proven by tests was proven, at its end, by
+every gate passing and its change adding or changing SOME test: one test of one criterion proved
+twelve. Only the builder knows which test it wrote for which criterion, and it said so in prose, to
+a person, or not at all.
+
+THE BLOCK. Beside the decision and the missing-material blocks, the builder's role
+(`org_defaults/roles/executor.md`, "Name the test that proves each criterion") ends its final
+message with the last fenced json block carrying `proven_by`:
+
+    {"proven_by": {"1": "tests/test_refunds.py::test_unknown_order", "3": ["web/list.test.ts"]}}
+
+Criteria are counted from 1, as the brief lists them; a name is a file from the repository's root,
+or `file::test`. WHAT IT CLAIMS IS CHECKED, NEVER TRUSTED: the platform looks for each name at the
+head of the change (`look`, `looked`), and `review/plan.py::verify` asks whether a gate that passed
+runs it. So the block moves nothing by itself: a name that is not there proves nothing.
+
+TOLERANT, NEVER RAISING, like the other two: a malformed block is no block (`None`), and a criterion
+nobody named is the end's to ask for, once.
+
+PURE: text and command lines in, names and answers out.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import shlex
+from collections.abc import Sequence
+
+from beeverforge.contracts.criteria import is_a_test_path
+
+#: The key the block is written under: the one word that tells it from any other json in a message.
+PROVEN_BY = "proven_by"
+#: How many tests one criterion's proof may name, and how long a name may be: they ride in the
+#: job's history, and a criterion that needs more than these names the file that holds them.
+NAMES_PER_CRITERION = 3
+NAME_MAX = 200
+
+_BLOCK = re.compile(r"(?<![ \t])[ \t]*```(?:json)?\s*(\{.*?\})\s*```[ \t]*\n?", re.DOTALL)
+_CRITERION = re.compile(r"^\s*(?:criterion)?\s*#?(\d{1,3})\s*$", re.IGNORECASE)
+
+
+def _load(raw: str) -> dict | None:
+    """The block `raw` holds when it is this one, else None."""
+    try:
+        data = json.loads(raw)
+    except (ValueError, TypeError):
+        return None
+    found = data.get(PROVEN_BY) if isinstance(data, dict) else None
+    return found if isinstance(found, dict) else None
+
+
+def _name(value: object) -> str:
+    """One name as it is looked for: on one line, without the quoting a message dresses it in."""
+    text = " ".join(str(value or "").split()).strip("`'\" ")
+    return text.removeprefix("./")[:NAME_MAX]
+
+
+def parse_proven_by(text: str) -> dict[int, list[str]] | None:
+    """`{criterion, from 1: [its tests]}` from the LAST fenced json block of `text` carrying
+    `proven_by` — `{}` for a block that names nothing, None when there is no such block."""
+    for raw in reversed(_BLOCK.findall(text or "")):
+        block = _load(raw)
+        if block is None:
+            continue
+        out: dict[int, list[str]] = {}
+        for key, said in block.items():
+            number = _CRITERION.match(str(key))
+            names = [n for n in map(_name, said if isinstance(said, list) else [said]) if n]
+            if number and int(number.group(1)) >= 1 and names:
+                out[int(number.group(1))] = list(dict.fromkeys(names))[:NAMES_PER_CRITERION]
+        return out
+    return None
+
+
+def without_proven_by(text: str) -> str:
+    """`text` without the platform's own block: the pull request carries the builder's account of
+    its work, and each criterion's test is said where the plan is."""
+    return _BLOCK.sub(lambda m: "" if _load(m.group(1)) is not None else m.group(0),
+                      text or "").rstrip()
+
+
+# ── is it there ─────────────────────────────────────────────────────────────────────────────────
+
+#: What every line the look prints starts with, so a shell's own words are never an answer.
+LOOKED = "beeverforge-named-test"
+
+
+def in_the_file(name: str) -> tuple[str, list[str]]:
+    """`(the file, the spellings its test may have in it)` for a name: `file` alone has none to
+    look for. `file::TestA::test_b[case]` is written `test_b` in the file; a dotted name
+    (`RefundTests.Unknown_order`) by its last part, a title with a path (`refunds > lists`) too."""
+    path, _, inner = name.partition("::")
+    inner = inner.rpartition("::")[2].strip()
+    if inner.endswith("]") and "[" in inner:
+        inner = inner[:inner.index("[")]
+    inner = inner.removesuffix("()").strip()
+    if not inner:
+        return path.strip(), []
+    last = re.split(r"\s+[>›]\s+", inner)[-1].strip()
+    if not re.search(r"\s", last):
+        last = last.rpartition(".")[2] or last
+    return path.strip(), list(dict.fromkeys(x for x in (inner, last) if x))
+
+
+def may_be_a_test(name: str) -> bool:
+    """Whether `name` could name a test of the repository at all: a path inside it that is a test
+    file — or any file of it, when the test in it is named too (a language that keeps its tests
+    beside its code)."""
+    path, inner = in_the_file(name)
+    if not path or path.startswith(("/", "~")) or ".." in path.split("/"):
+        return False
+    return bool(inner) or is_a_test_path(path)
+
+
+def look(names: Sequence[str]) -> str:
+    """ONE command that asks git, at the head of the change, for each of `names`: whether its file
+    is there, and whether the test it names is written in it. It writes nothing, and every name is
+    quoted: a name is an agent's text."""
+    asks = []
+    for i, name in enumerate(names):
+        path, inner = in_the_file(name)
+        at = shlex.quote(f"HEAD:{path}")
+        wanted = " ".join(f"-e {shlex.quote(x)}" for x in inner)
+        there = (f"git show {at} 2>/dev/null | grep -qF {wanted}" if inner else "true")
+        asks.append(f'[ "$(git cat-file -t {at} 2>/dev/null)" = blob ] && {there} '
+                    f"&& echo '{LOOKED} {i}'")
+    return "; ".join([*asks, f"echo '{LOOKED} end'"])
+
+
+def looked(out: str, count: int) -> list[bool] | None:
+    """What `look` answered for `count` names, in order — None when it did not finish: a look that
+    was cut short says nothing about the names it did not reach."""
+    said = {line.split(" ", 1)[1].strip() for line in (out or "").splitlines()
+            if line.startswith(LOOKED + " ")}
+    return [str(i) in said for i in range(count)] if "end" in said else None

@@ -30,7 +30,12 @@ from beeverforge.product.role import IssueDraft
 
 STORAGE, HISTORY, EXPORT = ("Store every delivered version", "Show the history of versions",
                             "Export the list of clients")
-WHY = "the criterion cites a code the requirement does not name"
+WHY = "the requirement does not say which code the criterion cites"
+#: A REFUSAL THE SUMMARY SAYS WITH ITS CAUSE: the requester's — what the requirement leaves open
+#: (`cards.the_requesters`). A refusal only the card's writer can mend is said as the next round's,
+#: or the operators', and is proven in `test_a_card_only_its_writer_can_mend_is_never_the_persons_
+#: task.py`.
+REFUSED_FOR_THE_PERSON = cards.Problem(WHY, "open_question")
 #: 120 characters each, over any cut the report used to make
 LONG_A = ("Store every delivered version of the monthly report with its totals per category, "
           "its author, and the day it was sent in")
@@ -100,7 +105,8 @@ def _breakdown(tmp_path, monkeypatch, fronts, *, refused=(), read_board=None):
     tracker = _Tracker()
     mod, requirement = _module(tmp_path, monkeypatch, tracker, fronts, read_board=read_board)
     monkeypatch.setattr(mod, "_vetter", lambda req, tr: (
-        lambda draft: (None, WHY) if draft.title in refused else (draft, "")))
+        lambda draft: (None, REFUSED_FOR_THE_PERSON) if draft.title in refused
+        else (draft, "")))
     results = mod.file_issues(requirement, actor="<@U1>", tracker=tracker, board=None)
     return results, tracker, mod
 
@@ -225,7 +231,8 @@ def test_an_open_question_refusal_asks_it_with_a_proposed_answer(tmp_path, monke
     monkeypatch.setattr(cards, "in_a_room", lambda project, harness, phase: (lambda p: ""))
     front = IssueDraft(title="Export the list of clients as CSV", objective=(
         "The list of clients can be downloaded as a CSV file."), acceptance_criteria=[
-            "Downloading the list of clients gives a CSV with one line per client"], cites=66)
+            "Downloading the list of clients gives a CSV with one line per client"],
+        proves_with=["test"], cites=66)
     tracker = _Tracker()
     mod, requirement = _module(tmp_path, monkeypatch, tracker, [front])
 
@@ -327,7 +334,7 @@ def _with_history_on_the_board(tmp_path, monkeypatch):
     mod, requirement = _module(tmp_path, monkeypatch, tracker,
                                [_front(STORAGE), _front(HISTORY, 1)])
     monkeypatch.setattr(mod, "_vetter", lambda req, tr: (
-        lambda draft: (None, WHY) if draft.title == STORAGE else (draft, "")))
+        lambda draft: (None, REFUSED_FOR_THE_PERSON) if draft.title == STORAGE else (draft, "")))
     return mod.file_issues(requirement, actor="<@U1>", tracker=tracker, board=None), tracker
 
 
@@ -380,8 +387,9 @@ RENAMED = "Keep each delivered version"
 def test_the_proposal_says_how_to_release_a_card_whose_front_came_back_renamed(tmp_path,
                                                                                monkeypatch):
     """The refused front is often asked again under another title, so no card on the board ever
-    carries the title the mark names. The sentence leaving the card out says its remedy — take
-    the "Waiting on" section out of the card — and a card without it is offered again."""
+    carries the title the mark names. The sentence leaving the card out says its remedy — which
+    card the part is, or the breakdown again — and never to delete the wait; a card without one is
+    offered again."""
     from beeverforge.product.queue import waiting
     from beeverforge.product.triage import Ticket
     from beeverforge.product.voice import queue_left_waiting
@@ -395,9 +403,10 @@ def test_the_proposal_says_how_to_release_a_card_whose_front_came_back_renamed(t
     left = waiting([card], board)
     said = queue_left_waiting(left, language="en")
     assert said == (f"I left out #1000001, waiting on '{STORAGE}', which is not filed yet. If it "
-                    "was filed under another title, take the “Waiting on” section out of the "
-                    "card and I will offer it again."), said
-    assert "“Waiting on”" in queue_left_waiting(left, language="pt-BR")
+                    "is on the board under another title, tell me its number and I write on the "
+                    "card which one it waits for. If it has no card yet, ask for the "
+                    "requirement's breakdown again: only what is missing is filed."), said
+    assert "me diga o número dele" in queue_left_waiting(left, language="pt-BR")
 
     unmarked = card.model_copy(update={"body": card.body.split("\n\n## Waiting on")[0]})
     assert waiting([unmarked], board) == {}

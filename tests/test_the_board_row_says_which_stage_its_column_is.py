@@ -457,7 +457,7 @@ def test_the_local_board_HONOURS_the_option_its_refusal_names(local):
     board = build_board(project)
 
     assert board.column_names() == ["Backlog", "A Fazer", "In progress", "In review",
-                                    "Needs Review", "Needs Action", "Entregue"]
+                                    "Needs Review", "Needs Tech Intervention", "Entregue"]
     assert board.pickup_column() == "A Fazer"
     assert stage_key(board, "A Fazer") == "todo" and stage_key(board, "Entregue") == "done"
     assert _act("card_close", project="acme", issue=_local_card(project, "Entregue"),

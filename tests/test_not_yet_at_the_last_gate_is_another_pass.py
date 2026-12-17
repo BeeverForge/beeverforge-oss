@@ -241,7 +241,7 @@ def _at_the_last_gate(deployment, tracker, board, engine, job: _Parked | None = 
     from beeverforge.product import events, followup
     from beeverforge.product.speaker import sealed
 
-    card = _waiting_card(tracker, board, column="Needs Action")
+    card = _waiting_card(tracker, board, column="Needs Tech Intervention")
     parked = engine.holds(card, job or _Parked())
     room = events.room_of(deployment)
     loop_store.write(deployment.name, [
@@ -861,7 +861,10 @@ async def _watches_started(history) -> list[str]:
 
     return [e.start_child_workflow_execution_initiated_event_attributes.workflow_id
             for e in history.events
-            if e.event_type == EventType.EVENT_TYPE_START_CHILD_WORKFLOW_EXECUTION_INITIATED]
+            if e.event_type == EventType.EVENT_TYPE_START_CHILD_WORKFLOW_EXECUTION_INITIATED
+            # a merge starts the code map's refresh on its own too, which is no watch
+            and e.start_child_workflow_execution_initiated_event_attributes.workflow_type.name
+            == "DeployWatchWorkflow"]
 
 
 def _marked(history, patch: str) -> bool:
@@ -1119,7 +1122,7 @@ def worker_side(monkeypatch):
         def repair_ci(issue, ci_log, pr_url="", human=False):
             return RunResult(ticket_id=issue, state=JobState.PR_OPEN, pr_url=pr_url)
 
-        def review_pr(issue, pr_url=""):
+        def review_pr(issue, pr_url="", decided_from=None):
             return RunResult(ticket_id=issue, state=JobState.PR_OPEN, pr_url=pr_url)
 
         return SimpleNamespace(run=run, repair_ci=repair_ci, review_pr=review_pr,

@@ -191,8 +191,8 @@ OUTSIDE_THE_LOG = {
         "probe": "the probe a healthcheck runs, a process of its own (`python -m "
                  "beeverforge.observability.health`) whose stderr `docker inspect` shows"},
     "beeverforge/runtime/boxed_job.py": dict.fromkeys(
-        ("_options", "_no_identity", "_a_count", "run_boxed", "run_ci_repair", "run_review_pass",
-         "_emit"),
+        ("_options", "_no_identity", "_a_count", "_said", "run_boxed", "run_ci_repair",
+         "run_review_pass", "_emit"),
         "the program a remote box runs (`python -m beeverforge.runtime.boxed_job`), reached from "
         "its `main` only: its stdout is the box's log, whose result line the host parses"),
     "beeverforge/runtime/temporal/schedule.py": {
@@ -515,6 +515,10 @@ LINE_LEVELS = {
      "BEEVERFORGE_READINESS_WARNING: "): SAID_FOR_THE_RECORD,
     ("beeverforge/runtime/temporal/activities.py", "_what_stops_it",
      "BEEVERFORGE_READINESS_DEGRADED: could not ask whether "): NEVER_SILENT,
+    # the door before the lane: a card somebody changed while it was being checked keeps the
+    # verdict of the text that was judged, and its job ends without a pass — never silent
+    ("beeverforge/runtime/temporal/activities.py", "_read_again",
+     "BEEVERFORGE_CARD_CHANGED_UNDER_THE_DOOR "): NEVER_SILENT,
     ("beeverforge/adapters/sandbox/container.py", "ContainerSandbox._start",
      "BEEVERFORGE: removing the leftover box "): NEVER_SILENT,
     ("beeverforge/adapters/sandbox/container.py", "ContainerSandbox._start",

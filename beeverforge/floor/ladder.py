@@ -84,6 +84,9 @@ class FloorInputs:
     """
 
     jobs: list[dict] | None = None            # runtime.temporal.view.list_jobs rows
+    #: the deploy watches running now, one per card between its merge and its delivery
+    #: (`runtime.temporal.view.list_watches` rows) — read only when asked for (`reading.ON_ASK`)
+    watches: list[dict] | None = None
     intake: dict | None = None                # runtime.temporal.view.intake
     build: dict | None = None                 # the build-stamp agreement report
     projects: list[dict] | None = None        # name / enabled / box{state,gate,detail}
@@ -799,6 +802,28 @@ def _walk(inputs: FloorInputs) -> tuple[dict, dict]:
             per[name]["lane"] = lanes.reading(name, int(p["lane"]), inputs.jobs,
                                               p.get("lane_waits") or {},
                                               language=p.get("language"))
+        # THE DOOR BEFORE THE LANE, MEASURED (ready-before-the-lane §4): what escaped it and what
+        # it held for nothing — left out when the counters could not be read
+        if isinstance(p.get("readiness"), dict):
+            said = p["readiness"]
+            per[name]["readiness"] = {"escaped": said.get("escaped", 0),
+                                      "false_holds": said.get("false_holds", 0),
+                                      "held": said.get("held", 0),
+                                      "would_have_held": said.get("would_have_held", 0),
+                                      "caught": said.get("caught", 0),
+                                      # the verified plans, measured: recorded, compared with
+                                      # the change their run made, and matched by it
+                                      "plans_recorded": said.get("plans_recorded", 0),
+                                      "plans_compared": said.get("plans_compared", 0),
+                                      "plans_matched": said.get("plans_matched", 0),
+                                      "door": said.get("door", ""),
+                                      "rows": list(said.get("rows") or [])[:10]}
+        # …AND THE START CHECK BESIDE IT, MEASURED (proof at the source): every hold at the merge
+        # it could have known — left out when the counter could not be read
+        if isinstance(p.get("start_check"), dict):
+            said = p["start_check"]
+            per[name]["start_check"] = {"escaped": int(said.get("escaped", 0)),
+                                        "rows": list(said.get("rows") or [])[:10]}
         bucket = {"ok": "armed" if one.cause == "armed" else "working", "clock": "clock",
                   "warn": "needs", "err": "stopped", "unknown": "unknown"}[one.level]
         census[bucket] += 1

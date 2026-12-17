@@ -19,7 +19,7 @@ from __future__ import annotations
 import logging
 from types import SimpleNamespace
 
-from beeverforge.product import confirm
+from beeverforge.product import cards, confirm
 from beeverforge.product.role import IssueDraft
 
 STORAGE, HISTORY, EXPORT = ("Guardar cada versão entregue", "Mostrar o histórico de versões",
@@ -44,6 +44,13 @@ class _Tracker:
 
     def get_ticket(self, ref: str):
         return SimpleNamespace(title="", state="open", raw="")
+
+
+#: A REFUSAL THE SUMMARY SAYS WITH ITS CAUSE: the requester's — what the requirement leaves open
+#: (`cards.the_requesters`). One only the card's writer can mend is said as the next round's, or
+#: the operators' (`test_a_card_only_its_writer_can_mend_is_never_the_persons_task.py`).
+REFUSED_FOR_THE_PERSON = cards.Problem("o requisito não diz qual código o critério cita",
+                                       "open_question")
 
 
 def _front(title: str, *builds_on: int) -> IssueDraft:
@@ -71,7 +78,7 @@ def _breakdown(tmp_path, monkeypatch, fronts, *, refused=()):
         requirements_dir="requirements"))
     monkeypatch.setattr(mod, "_open_delivery", lambda *a, **k: None)
     monkeypatch.setattr(mod, "_vetter", lambda req, tr: (
-        lambda draft: (None, "o critério cita um código que o requisito não nomeia")
+        lambda draft: (None, REFUSED_FOR_THE_PERSON)
         if draft.title in refused else (draft, "")))
     monkeypatch.setattr(module_, "may_act", lambda *a, **k: True)
 
@@ -110,7 +117,7 @@ def test_the_others_still_go_ahead_and_the_reply_names_every_front_not_opened(tm
 
     assert tracker.created == [HISTORY, EXPORT]
     assert reply.startswith("2 de 3 registrados."), reply
-    assert f"Não registrei: '{STORAGE}', porque o critério cita" in reply, reply
+    assert f"Não registrei: '{STORAGE}', porque o requisito não diz" in reply, reply
     assert f"Esperando por ela: '{HISTORY}'." in reply, reply
 
 
@@ -122,8 +129,8 @@ def test_every_front_the_review_refuses_is_named_in_the_summary(tmp_path, monkey
 
     assert tracker.created == [EXPORT]
     assert reply.startswith("1 de 3 registrados."), reply
-    assert f"Não registrei: '{STORAGE}', porque o critério cita" in reply, reply
-    assert f"Não registrei: '{HISTORY}', porque o critério cita" in reply, reply
+    assert f"Não registrei: '{STORAGE}', porque o requisito não diz" in reply, reply
+    assert f"Não registrei: '{HISTORY}', porque o requisito não diz" in reply, reply
 
 
 def test_a_row_with_no_front_names_every_front_not_opened_as_before():
@@ -167,7 +174,7 @@ def test_a_waiting_front_the_review_refuses_is_its_own_front_not_filed(tmp_path,
 
     assert tracker.created == [EXPORT]
     assert [r.waiting_on for r in results] == ["", "", HISTORY]
-    assert f"'{HISTORY}', porque o critério cita um código que o requisito não nomeia. " \
+    assert f"'{HISTORY}', porque o requisito não diz qual código o critério cita. " \
            f"Esperando por ela: '{EXPORT}'." in reply, reply
 
 
@@ -181,18 +188,20 @@ def test_a_front_on_one_that_landed_and_one_that_did_not_waits_on_the_one_not_fi
     assert results[2].waiting_on == HISTORY
 
 
-def test_fronts_that_build_on_one_another_in_a_circle_are_filed_in_their_own_order(
-        tmp_path, monkeypatch, caplog):
+def test_fronts_that_build_on_one_another_in_a_circle_are_not_filed(tmp_path, monkeypatch, caplog):
+    """No card of it can be delivered first. How its writer is asked, and what becomes of the rest of
+    the breakdown, is in `test_no_circle_of_waits_is_filed_nor_started.py`."""
     with caplog.at_level(logging.INFO, logger="beeverforge.product"):
         results, tracker, _reply = _breakdown(
             tmp_path, monkeypatch, [_front(STORAGE, 2), _front(HISTORY, 1)])
 
-    assert tracker.created == [STORAGE, HISTORY]
+    assert tracker.created == [] and [r.ok for r in results] == [False, False]
     assert "in a circle" in caplog.text
 
 
 def test_a_position_outside_its_own_breakdown_is_read_as_no_dependency_and_logged(caplog):
-    """The decomposition's own answer, read: a front builds only on another of the SAME list."""
+    """The decomposition's own answer, read: a front builds only on one of the SAME list. Its own
+    position is kept: it is a circle of one, which its writer is asked about."""
     import json
 
     from tests.test_product_role import _call, _req, _role
@@ -207,8 +216,8 @@ def test_a_position_outside_its_own_breakdown_is_read_as_no_dependency_and_logge
     with caplog.at_level(logging.INFO, logger="beeverforge.product.role"):
         res = _call(role, "issues_for", requirement=_req(66), sources=[])
 
-    assert [i.builds_on for i in res.issues] == [[], [1]]
-    assert "builds on [1, 7]; read as []" in caplog.text
+    assert [i.builds_on for i in res.issues] == [[1], [1]]
+    assert "builds on [1, 7]; read as [1]" in caplog.text
     assert '"builds_on": [int]' in harness.prompts[0], "the decomposition is never asked"
 
 
@@ -246,7 +255,7 @@ def test_a_position_written_as_a_whole_float_is_read_and_a_fraction_is_not():
 
 
 def test_ordering_the_fronts_does_not_edit_them():
-    """A circle is filed in its own order without stripping what each front said it builds on."""
+    """A circle keeps its own order without stripping what each front said it builds on."""
     from beeverforge.product.module import _filing_order
 
     fronts = [_front(STORAGE, 2), _front(HISTORY, 1)]

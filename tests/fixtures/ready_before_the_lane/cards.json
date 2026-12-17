@@ -1,0 +1,143 @@
+[
+ {
+  "ref": "101",
+  "title": "Round invoice totals to two decimals",
+  "state": "closed",
+  "outcome": "delivered",
+  "criteria": [],
+  "body": "## Objective\n\nInvoice totals are rounded to two decimals.\n\n## Acceptance criteria\n\n- [ ] A total of 10.005 is shown as 10.01.\n\n## Source\n\nExecutes **REQ-0007** in `acme/invoices-context` \u2014 `requirements/0007-show-the-invoice-totals.md`.\n",
+  "comments": []
+ },
+ {
+  "ref": "102",
+  "title": "Apply the regional tax rates",
+  "state": "open",
+  "outcome": "stopped: the builder could not find the rates",
+  "criteria": [],
+  "body": "## Objective\n\nEach invoice line is taxed for its region.\n\n## Acceptance criteria\n\n- [ ] Each line is taxed at the rate the regional table gives for its region.\n\n## Source\n\nExecutes **REQ-0007** in `acme/invoices-context` \u2014 `requirements/0007-show-the-invoice-totals.md`.\n",
+  "comments": [
+   {
+    "at": "2026-11-02T10:00:00+00:00",
+    "author": "requester-1",
+    "body": "The table, as agreed:\n\n| region | rate |\n|---|---|\n| north | 21% |\n| south | 13% |\n| islands | 7% |\n"
+   }
+  ]
+ },
+ {
+  "ref": "103",
+  "title": "Export the totals as a spreadsheet",
+  "state": "open",
+  "outcome": "stopped: the exporter the card names was never written",
+  "criteria": [],
+  "body": "## Objective\n\nA finance person downloads the month's totals as a spreadsheet.\n\n## Acceptance criteria\n\n- [ ] The month's totals download as a spreadsheet with one row per invoice, written by the exporter in `src/export/xlsx_writer.py`.\n\n## Source\n\nExecutes **REQ-0007** in `acme/invoices-context` \u2014 `requirements/0007-show-the-invoice-totals.md`.\n",
+  "comments": []
+ },
+ {
+  "ref": "104",
+  "title": "Show the totals per customer",
+  "state": "closed",
+  "outcome": "delivered",
+  "criteria": [],
+  "body": "---\ndepends_on: []\ndepends_on_decided_by: \"tech-lead\"\nproves_with: [\"new test: tests/test_per_customer.py\"]\nneeds: [[\"requirement:Rules\", \"code:src/invoices/totals.py\"]]\n---\n## Objective\n\nA customer sees the totals of their own invoices.\n\n## Acceptance criteria\n\n- [ ] The totals are grouped by customer, and a customer sees only their own.\n\n## Source\n\nExecutes **REQ-0007** in `acme/invoices-context` \u2014 `requirements/0007-show-the-invoice-totals.md`.\n",
+  "comments": []
+ },
+ {
+  "ref": "105",
+  "title": "Archive the invoices older than ten years",
+  "state": "open",
+  "outcome": "stopped: the archive policy was never filed",
+  "criteria": [],
+  "body": "---\ndepends_on: []\ndepends_on_decided_by: \"tech-lead\"\nproves_with: [\"new test: tests/test_archive.py\"]\nneeds: [[\"context:documents/archive-policy.md\"]]\n---\n## Objective\n\nInvoices older than ten years are archived as the policy says.\n\n## Acceptance criteria\n\n- [ ] Every invoice the archive policy names is archived, and no other.\n\n## Source\n\nExecutes **REQ-0007** in `acme/invoices-context` \u2014 `requirements/0007-show-the-invoice-totals.md`.\n",
+  "comments": []
+ },
+ {
+  "ref": "106",
+  "title": "Word the invoice footer",
+  "state": "closed",
+  "outcome": "delivered",
+  "criteria": [],
+  "body": "## Objective\n\nThe invoice footer says how to pay and by when.\n\n## Acceptance criteria\n\n- [ ] The footer reads as the product's footer wording says.\n\n## Source\n\nExecutes **REQ-0007** in `acme/invoices-context` \u2014 `requirements/0007-show-the-invoice-totals.md`.\n",
+  "comments": []
+ },
+ {
+  "ref": "107",
+  "title": "Send a late-payment reminder",
+  "state": "open",
+  "outcome": "stopped: the reminder cadence was a business decision nobody had taken",
+  "criteria": [],
+  "body": "## Objective\n\nA customer whose invoice is late is reminded to pay.\n\n## Acceptance criteria\n\n- [ ] A reminder is sent when an invoice is late.\n\n## Source\n\nExecutes **REQ-0007** in `acme/invoices-context` \u2014 `requirements/0007-show-the-invoice-totals.md`.\n",
+  "comments": []
+ },
+ {
+  "ref": "108",
+  "title": "Round the totals half up",
+  "state": "closed",
+  "outcome": "delivered",
+  "criteria": [],
+  "body": "## Objective\n\nA total is rounded half up to two decimals.\n\n## Acceptance criteria\n\n- [ ] A total of `2.675` is shown as **2.68**.\n\n## Source\n\nExecutes **REQ-0007** in `acme/invoices-context` \u2014 `requirements/0007-show-the-invoice-totals.md`.\n",
+  "comments": []
+ },
+ {
+  "ref": "109",
+  "title": "Record the rounding decision",
+  "state": "closed",
+  "outcome": "delivered",
+  "criteria": [],
+  "body": "## Objective\n\nThe team finds why totals are rounded half up.\n\n## Acceptance criteria\n\n- [ ] A decision record in the repository's docs says totals are rounded half up, and why.\n- [ ] No test is removed.\n\n## Source\n\nExecutes **REQ-0007** in `acme/invoices-context` \u2014 `requirements/0007-show-the-invoice-totals.md`.\n",
+  "comments": []
+ },
+ {
+  "ref": "110",
+  "title": "Close the totals dialog",
+  "state": "closed",
+  "outcome": "delivered",
+  "criteria": [],
+  "body": "## Objective\n\nA person closes the totals dialog.\n\n## Acceptance criteria\n\n- [ ] The totals dialog shows a Close button, and the button closes it.\n\n## Source\n\nExecutes **REQ-0007** in `acme/invoices-context` \u2014 `requirements/0007-show-the-invoice-totals.md`.\n",
+  "comments": []
+ },
+ {
+  "ref": "111",
+  "title": "Print the invoice on the office printer",
+  "state": "open",
+  "outcome": "stopped: a person had to look at the printed page, and nobody had agreed to",
+  "criteria": [],
+  "body": "## Objective\n\nAn invoice prints on one page.\n\n## Acceptance criteria\n\n- [ ] The printed invoice fits one page of the office printer.\n\n## Source\n\nExecutes **REQ-0007** in `acme/invoices-context` \u2014 `requirements/0007-show-the-invoice-totals.md`.\n",
+  "comments": []
+ },
+ {
+  "ref": "112",
+  "title": "Show the totals on the invoice page",
+  "state": "closed",
+  "outcome": "delivered",
+  "criteria": [],
+  "body": "## Objective\n\nA customer sees the totals on the invoice page.\n\n## Acceptance criteria\n\n- [ ] The invoice page shows the totals, and the customer list of #104 links to it.\n\n## Source\n\nExecutes **REQ-0007** in `acme/invoices-context` \u2014 `requirements/0007-show-the-invoice-totals.md`.\n",
+  "comments": []
+ },
+ {
+  "ref": "113",
+  "title": "Export the archive index",
+  "state": "open",
+  "outcome": "stopped: it is written against the archive another card had not delivered",
+  "criteria": [],
+  "body": "## Objective\n\nFinance downloads the index of archived invoices.\n\n## Acceptance criteria\n\n- [ ] The index lists every invoice the archive of #105 holds.\n\n## Source\n\nExecutes **REQ-0007** in `acme/invoices-context` \u2014 `requirements/0007-show-the-invoice-totals.md`.\n",
+  "comments": []
+ },
+ {
+  "ref": "114",
+  "title": "Number the invoice pages",
+  "state": "closed",
+  "outcome": "delivered",
+  "criteria": [],
+  "body": "## Objective\n\nA printed invoice says which page of how many it is.\n\n## Acceptance criteria\n\n- [ ] Every page of an invoice shows its number and the number of pages.\n\n## Source\n\nExecutes **REQ-0007** in `acme/invoices-context` \u2014 `requirements/0007-show-the-invoice-totals.md`.\n",
+  "comments": []
+ },
+ {
+  "ref": "115",
+  "title": "Word the payment reminder",
+  "state": "open",
+  "outcome": "stopped: the builder could not open the product's documents then",
+  "criteria": [],
+  "body": "## Objective\n\nThe payment reminder ends with the same wording as the invoice footer.\n\n## Acceptance criteria\n\n- [ ] The reminder ends as the product's footer wording says.\n\n## Source\n\nExecutes **REQ-0007** in `acme/invoices-context` \u2014 `requirements/0007-show-the-invoice-totals.md`.\n",
+  "comments": []
+ }
+]

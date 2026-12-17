@@ -229,8 +229,10 @@ MUTATIONS = [
      "        log.warning(\"%s %s #%s started beyond its lane of %d (%d running) — forced from the \"\n",
      "        log.info(\"%s %s #%s started beyond its lane of %d (%d running) — forced from the \"\n"),
     ("the force the caller gave never reaches the start", CATALOG,
-     "promote=promote,\n                                    force=_said_yes(force))\n",
-     "promote=promote,\n                                    force=False)\n"),
+     # re-pinned 2026-12-10: the start also carries what a forced restart said
+     # re-pinned 2026-12-11 (ready-before-the-lane): a forced start beside it is the door's
+     "promote=promote,\n                                    force=_said_yes(force), as_it_is=as_it_is,\n",
+     "promote=promote,\n                                    force=False, as_it_is=as_it_is,\n"),
     ("the force the caller gave never reaches a detached start", CATALOG,
      "                                                      force=_said_yes(force))\n        if bad",
      "                                                      force=False)\n        if bad"),
@@ -238,16 +240,23 @@ MUTATIONS = [
     # 4b. the button holds a card for what it depends on, as the poller does
     ("TODAY'S DEFECT: the button starts a dependent card beside its prerequisite", CATALOG,
      "            if issue in waiting_on_a_card:\n", "            if False:\n"),
+    # RE-PINNED 2026-12-10 (both): the button asks how a card last ended BEFORE what it waits
+    # for, so the cards it turned away are no longer asked about their waits
     ("the button finds no card waiting on a card", CATALOG,
-     "    waiting_on_a_card = {ref for ref in open_refs if ref not in ready}\n",
+     "    waiting_on_a_card = {ref for ref in open_refs\n"
+     "                         if ref not in ready and ref not in turned_away}\n",
      "    waiting_on_a_card = set()\n"),
     ("the button does not ask its own engine which jobs run", CATALOG,
-     "cards, tracker=tracker, engine=client))\n", "cards, tracker=tracker, engine=None))\n"),
+     "authorised_still, cards, tracker=tracker, engine=client))\n    waiting_on_a_card",
+     "authorised_still, cards, tracker=tracker, engine=None))\n    waiting_on_a_card"),
 
     # 6. the board says it
+    # re-pinned 2026-12-10: the roles' reading of the lane (`told`) filters the same way below it
     ("the board reads another project's jobs as this lane's", LANES,
-     '    live = [j for j in jobs if j.get("project") == project and j.get("status") == "running"]\n',
-     '    live = [j for j in jobs if j.get("status") == "running"]\n'),
+     '    live = [j for j in jobs if j.get("project") == project and j.get("status") == "running"]\n'
+     '    cards = [str(j.get("issue")) for j in live if j.get("issue") not in (None, "")]\n',
+     '    live = [j for j in jobs if j.get("status") == "running"]\n'
+     '    cards = [str(j.get("issue")) for j in live if j.get("issue") not in (None, "")]\n'),
     ("a parked card is not said to hold the lane", LANES,
      '    parked = [str(j.get("issue")) for j in live if waits_on_a_person(j)\n',
      '    parked = [str(j.get("issue")) for j in live if False and waits_on_a_person(j)\n'),

@@ -80,8 +80,9 @@ _RELEASED_BY_CALLER = {
         "between the clone and the push is a refusal that would otherwise leak it. Same shape, "
         "same reason, as conversation.clone_repo and diagnosis._checkout above.",
     ("beeverforge/runtime/product_material.py", "lend"):
-        "whoever asked for it, via product_material.give_back() — the product's documents are lent "
-        "to a job's box for the whole run, so the export outlives the call "
+        "JobRunner._give_back_the_product(), from the `finally` of `run` and `repair_ci` and from "
+        "every way out of their `prepare`, via product_material.give_back() — the product's "
+        "documents are lent to the job's box for the whole run, so the export outlives the call "
         "that made it. `give_back` deletes only a directory named with "
         "its PREFIX, after making it writable again.",
     ("beeverforge/product/workspace.py", "compose"):
@@ -164,6 +165,10 @@ def test_the_declared_exemptions_still_exist():
 #: Every module-level dict that gets written by key, and what bounds it. A cache with no bound in
 #: a process that never restarts is a slow leak; a cache bounded "by nature" must say by what.
 _CACHES = {
+    # how many scans in a row could not read a card another one waits for (`runtime/predecessors.py`)
+    ("beeverforge/runtime/temporal/activities.py", "_UNREAD_LOOKS"):
+        "a `BoundedDict(1024)`: one per waiting card and the card it could not read, taken out the "
+        "first time it is read",
     # lot 6 — the conversations a summary is being written for, in this process, right now
     ("beeverforge/memory/thread.py", "_BUSY"):
         "a key is added only after one of `_SLOTS` (2) bounded-semaphore slots is taken and removed "
@@ -233,6 +238,21 @@ _CACHES = {
         "bounded by the registry, never by traffic",
     ("beeverforge/runtime/slack/people.py", "_RESOLVED"): "one per GitHub login in the org",
     ("beeverforge/product/board.py", "_SNAPSHOT"): "one per project — bounded by the registry",
+    # the health answer (`/api/v1/health`), which takes nothing from its caller: the sources it
+    # reads and the status each check was last seen in, and the bad pairs of its one setting
+    ("beeverforge/observability/factory_health.py", "_SOURCES"):
+        "one per source of the factory (a closed set in the code) and six per registered project "
+        "— bounded by the registry, never by traffic; NOT a BoundedDict, because evicting a "
+        "source whose read is in flight would let a second read of it start",
+    ("beeverforge/observability/factory_health.py", "_SEEN"):
+        "one per check of the factory and per check of each registered project — bounded by the "
+        "code and the registry, never by traffic",
+    ("beeverforge/observability/factory_health.py", "_SAID_ABOUT"):
+        "one per unreadable pair of `BEEVERFORGE_HEALTH_THRESHOLDS` — bounded by the environment, "
+        "never by traffic",
+    ("beeverforge/product/unfiled_waits.py", "_NOT_IN_CORPUS"): (
+        "the requirement numbers already said in the log as not read yet; emptied at "
+        "`_SAID_KEPT` (256) entries, so it never holds more"),
     # #266 slice 2 — one lock per project's cached view, so two turns never compose it at once.
     ("beeverforge/product/module.py", "_VIEW_LOCKS"):
         "one lock per project's composed view root — bounded by the registry",
@@ -293,10 +313,33 @@ _CACHES = {
     # #1015 — what a card was told it waits for, said once per process; an evicted entry costs one
     # read of the card's thread, never a repeated comment
     ("beeverforge/runtime/temporal/activities.py", "_WAITS_SAID"): "BoundedDict(4096)",
+    ("beeverforge/runtime/temporal/card_comments.py", "_RUNNING"): "BoundedDict(512)",
     # #1025 — how many times the Tech Lead's judgement failed to decide a card's wait, per process;
     # an evicted entry counts the tries again from one, and the person is asked a few polls later
     ("beeverforge/runtime/temporal/activities.py", "_JUDGE_TRIES"): "BoundedDict(4096)",
     ("beeverforge/runtime/temporal/activities.py", "_NOT_A_SPLIT"): "BoundedDict(4096)",
+    # a card's history that could not be read, said in the log once per process; an evicted key
+    # is only said once more
+    ("beeverforge/runtime/endings.py", "_SAID_UNREAD"): "BoundedDict(2048)",
+    # what one commit of a context repository holds, as the start check asks it; a commit's tree
+    # never changes, and an evicted entry is listed once more
+    ("beeverforge/runtime/product_material.py", "_REACH"): "BoundedDict(16)",
+    # ready-before-the-lane — the newest verdict of each card, per process (the store is the
+    # record; an evicted card is read from it again, or rehearsed again where it keeps none), the
+    # one line about a store that cannot keep them, the doors in a row a rehearsal could not run
+    # (an evicted card counts from one again: the operators are told a few doors later), and what
+    # the operators were told (an evicted sentence is said once more)
+    ("beeverforge/runtime/ready.py", "_LATEST"): "BoundedDict(2048)",
+    ("beeverforge/runtime/ready.py", "_SAID"): "BoundedDict(64)",
+    ("beeverforge/runtime/ready.py", "_TRIED"): "BoundedDict(4096)",
+    ("beeverforge/runtime/ready.py", "_TOLD"): "BoundedDict(4096)",
+    # when the roles last read a project's held cards again (T3); an evicted project is read again
+    # one turn early, which is one more look at the forge
+    ("beeverforge/runtime/later_deploy.py", "_READ_AT"): "BoundedDict(256)",
+    ("beeverforge/techlead/comment_watch.py", "_PLACES"): "BoundedDict(512)",
+    # an unmoved project's design records as Documents lists them (T4), kept a few minutes; an
+    # evicted project reads its code repository's records once more
+    ("beeverforge/product/design_records.py", "_CACHE"): "BoundedDict(64)",
     # #1086 — the Tech Lead's rounds with the product role a ledger write lost, by project, until a
     # write takes them; an evicted project's rounds can be asked once more, as after a restart
     ("beeverforge/runtime/temporal/asks.py", "_UNCOUNTED"): "BoundedDict(256)",
@@ -305,6 +348,8 @@ _CACHES = {
     ("beeverforge/adapters/agent/registry.py", "NATIVE_REVIEWERS"):
         "one per harness kind — bounded by the HARNESSES table",
     ("beeverforge/ops/impediment.py", "_LAST"): "BoundedDict(256)",
+    # when a project's repositories last answered; an evicted project is asked one turn early
+    ("beeverforge/product/blockers.py", "_ANSWERED"): "BoundedDict(256)",
     # #493's review — the cause of each item the product role could not read, logged once; an
     # evicted item only logs its cause once more
     ("beeverforge/product/readable.py", "_LOGGED"): "BoundedDict(512)",
@@ -322,6 +367,8 @@ _CACHES = {
     ("beeverforge/product/case.py", "_CASES"): "BoundedDict(64), each bucket _MAX_CASES = 500",
     ("beeverforge/product/case.py", "_LOADED"): "BoundedDict(64)",
     ("beeverforge/product/case.py", "_THREAD_PROJECT"): "BoundedDict(512)",
+    # the call of 2026-12-12: the notices this process filed, so a repeat costs no store read
+    ("beeverforge/ops/notice.py", "_FILED"): "BoundedDict(512)",
     # what the forge said about a card's preview, reused for a minute (#265)
     ("beeverforge/preview/demand.py", "_CACHE"): "BoundedDict(512)",
     # which preview proposal is open, asked of the forge when a card is read (#265 slice 4)

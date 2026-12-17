@@ -109,7 +109,7 @@ def table(monkeypatch, tmp_path) -> _Table:
 def ledger(monkeypatch) -> list:
     """The loop ledger as a list, append-only like the real one."""
     rows: list = []
-    monkeypatch.setattr(loop_store, "read", lambda project: list(rows))
+    monkeypatch.setattr(loop_store, "read", lambda project, **_k: list(rows))
     monkeypatch.setattr(loop_store, "write", lambda project, loops: rows.extend(loops))
     return rows
 

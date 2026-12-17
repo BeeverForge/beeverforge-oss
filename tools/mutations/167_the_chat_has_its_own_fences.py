@@ -26,12 +26,13 @@ MUTATIONS = [
      '_CHAT_TIMEOUT = int(os.environ.get("BEEVERFORGE_CHAT_TIMEOUT", "3600"))'),
 
     ("the chat takes the executor's 200-turn cap again", CC,
-     '            "--max-turns", str(_CHAT_MAX_TURNS if phase == "chat" else self.max_turns),',
-     '            "--max-turns", str(self.max_turns),'),
+     # re-pinned 2026-12-11 (ready-before-the-lane): the pre-flight's own budget sits between
+     '            "--max-turns", str(_CHAT_MAX_TURNS if phase == "chat"\n',
+     '            "--max-turns", str(self.max_turns if phase == "chat"\n'),
 
     ("…and the reverse: an execution pass is capped at conversation length", CC,
-     '            "--max-turns", str(_CHAT_MAX_TURNS if phase == "chat" else self.max_turns),',
-     '            "--max-turns", str(_CHAT_MAX_TURNS),'),
+     '                               else self.max_turns),',
+     '                               else _CHAT_MAX_TURNS),'),
 
     ("the phase never reaches the command builder, so the fences are decoration", CC,
      "                            phase=phase, prompt_path=prompt_path,\n",

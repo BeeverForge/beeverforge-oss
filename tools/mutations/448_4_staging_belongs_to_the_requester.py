@@ -151,8 +151,9 @@ MUTATIONS = [
      "loop)\n",
      ""),
     ("one release asked in two places is read as two", MODULE,
-     "        ambiguous = named is None and len({_question_of(x) for x in open_acc}) > 1\n",
-     "        ambiguous = named is None and len(open_acc) > 1\n"),
+     # re-pinned 2026-12-11: the acceptance asked last is no ambiguity either (K2)
+     "                     and len({_question_of(x) for x in open_acc}) > 1)\n",
+     "                     and len(open_acc) > 1)\n"),
     ("naming a release with two copies is read as a guess", MODULE,
      "    return candidates[0] if len({_question_of(x) for x in candidates}) == 1 else None\n",
      "    return candidates[0] if len(candidates) == 1 else None\n"),
@@ -185,8 +186,9 @@ MUTATIONS = [
      '             if (x.context or {}).get("conversation")}\n'),
     # re-pinned 2026-10-05: #448 slice 6 — the room's question is the asking's act
     ("a room post that did not land still opens the question", ACTIVITIES,
-     '            return None if _product_post(channel, project, cfg, text) else "not landed"\n',
-     '            return None if [_product_post(channel, project, cfg, text)] else "not landed"\n'),
+     # re-pinned 2026-12-11: the post says what it asks (K2)
+     "            return None if _product_post(channel, project, cfg, text, asks=asks) else \\\n",
+     "            return None if [_product_post(channel, project, cfg, text, asks=asks)] else \\\n"),
 
     # ── in their words, and a known kind ─────────────────────────────────────────────────────
     ("an unknown address is written as if there were one", VOICE,
@@ -194,9 +196,10 @@ MUTATIONS = [
      "              else _pick(_STAGED_NOWHERE, language))\n",
      "    middle = _pick(_STAGED_TRY, language).format(where=where)\n"),
     ("the event is not a kind the module knows", EVENTS,
-     # re-pinned 2026-10-04: `tried` joined it (#448 slice 4); 2026-10-21: `imported` (#994)
-     "         READY_FOR_YOU, MERGED, STAGED, TRIED, IMPORTED)\n",
-     "         READY_FOR_YOU, MERGED, TRIED, IMPORTED)\n"),
+     # re-pinned 2026-10-04: `tried` joined it (#448 slice 4); 2026-10-21: `imported` (#994);
+     # 2026-12-12: `lane_held`
+     "         READY_FOR_YOU, MERGED, STAGED, TRIED, IMPORTED, LANE_HELD)\n",
+     "         READY_FOR_YOU, MERGED, TRIED, IMPORTED, LANE_HELD)\n"),
     # ── who puts it in front of everyone (slice 4, the rest) ─────────────────────────────────
     ("the requester's yes never releases, even where the project lets it", ENGINE,
      '    if not admin and not (theirs and getattr(project, "release_by_requester", False) '
@@ -263,9 +266,9 @@ MUTATIONS = [
      "    release_by_requester: bool = False\n",
      "    release_by_requester: bool = True\n"),
     ("the requester's yes is not a kind the module knows", EVENTS,
-     # re-pinned 2026-10-21: `imported` joined the kinds after it (#994)
-     "         READY_FOR_YOU, MERGED, STAGED, TRIED, IMPORTED)\n",
-     "         READY_FOR_YOU, MERGED, STAGED, IMPORTED)\n"),
+     # re-pinned 2026-10-21: `imported` joined the kinds after it (#994); 2026-12-12: `lane_held`
+     "         READY_FOR_YOU, MERGED, STAGED, TRIED, IMPORTED, LANE_HELD)\n",
+     "         READY_FOR_YOU, MERGED, STAGED, IMPORTED, LANE_HELD)\n"),
 
     # ── "not yet" is another pass: the conversation ──────────────────────────────────────────
     ("a not-yet at the last gate is answered with a promise again", ENGINE,
@@ -445,10 +448,11 @@ MUTATIONS = [
     ("the run is built for the first change", ACTIVITIES,
      "image=inp.image, review=inp.review,\n        repo_key=repo_key, change=inp.change,\n",
      "image=inp.image, review=inp.review,\n        repo_key=repo_key,\n", WORKER),
+    # re-pinned 2026-12-11: the call now also hands the run what lifted the card's hold (K7)
     ("the run's words never reach the runner", ACTIVITIES,
-     "                        another_pass=inp.another_pass)  # #448 slice 4: the card's next "
+     "                        another_pass=inp.another_pass,  # #448 slice 4: the card's next "
      "change",
-     "                        )  # #448 slice 4: the card's next change", WORKER),
+     "                        # #448 slice 4: the card's next change", WORKER),
     ("an adjust on a later change repairs the first change's branch", ACTIVITIES,
      "                           sandbox=inp.sandbox, attempt=inp.attempt, change=inp.change)",
      "                           sandbox=inp.sandbox, attempt=inp.attempt)", WORKER),
@@ -478,9 +482,10 @@ MUTATIONS = [
      "                        change=params.change,  # #448 slice 4: the branch of this change\n",
      "", INPUTS),
     ("a re-review on a later change is asked for the first change's branch", WORKFLOW,
+     # re-pinned 2026-12-11: the input carries what the first decision read after it (K8)
      "                                sandbox=params.sandbox, attempt=self._review_passes,\n"
-     "                                change=params.change),",
-     "                                sandbox=params.sandbox, attempt=self._review_passes),",
+     "                                change=params.change,\n",
+     "                                sandbox=params.sandbox, attempt=self._review_passes,\n",
      INPUTS),
     ("an adjust on a later change is asked for the first change's branch", WORKFLOW,
      '                        source=REVIEW_THREAD if threads else "", by=who,\n'
@@ -502,9 +507,10 @@ MUTATIONS = [
      "        if params.change and workflow.patched(_A_LATER_CHANGE_WATCHES_ITS_OWN_DEPLOY):\n",
      "        if params.change:\n", OLD_WATCH),
     ("the engine refusing a deploy watch reads as a re-run", WORKFLOW,
-     "        except WorkflowAlreadyStartedError:\n",
-     "        except Exception:\n", NOT_STARTED),
+     # RE-PINNED 2026-12-14: a second start is refused the same way now (the code map's flight)
+     "        except WorkflowAlreadyStartedError:\n            # ALREADY WATCHING",
+     "        except Exception:\n            # ALREADY WATCHING", NOT_STARTED),
     ("a deploy watch already running reads as the engine refusing", WORKFLOW,
-     "        except WorkflowAlreadyStartedError:\n",
-     "        except ZeroDivisionError:\n", NOT_STARTED),
+     "        except WorkflowAlreadyStartedError:\n            # ALREADY WATCHING",
+     "        except ZeroDivisionError:\n            # ALREADY WATCHING", NOT_STARTED),
 ]

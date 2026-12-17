@@ -168,7 +168,8 @@ async def test_the_acceptance_says_the_running_breakdown_and_its_cards(monkeypat
     engine = _Running(FILED)
     monkeypatch.setattr(catalog, "_connected", _returns(engine))
 
-    out = await catalog._with_the_work_filed(_accepted(), project="acme", number=7, by=_actor())
+    out = await catalog._with_the_work_filed(_accepted(), project="acme", number=7,
+                                             by=_actor(via="cli"))
 
     assert out.ok and out.message.startswith("accepted requirement 7."), out.message
     assert "already running" in out.message and "acme#41, acme#42" in out.message, out.message
@@ -184,7 +185,8 @@ async def test_a_running_breakdown_that_cannot_be_read_is_said_on_the_board_not_
 
     monkeypatch.setattr(catalog, "_connected", _returns(_Running(RuntimeError("deadline"))))
 
-    out = await catalog._with_the_work_filed(_accepted(), project="acme", number=7, by=_actor())
+    out = await catalog._with_the_work_filed(_accepted(), project="acme", number=7,
+                                             by=_actor(via="cli"))
 
     assert out.ok, out.message
     assert "already running" in out.message and "on the board when it ends" in out.message
@@ -212,7 +214,8 @@ async def test_the_explicit_door_says_the_running_breakdown_never_that_nothing_w
 
     monkeypatch.setattr(catalog, "_connected", _returns(_Running(FILED)))
 
-    out = await catalog._product_break_down(project="acme", number="7", by=_actor(), yes=True)
+    out = await catalog._product_break_down(project="acme", number="7", by=_actor(via="cli"),
+                                           yes=True)
 
     assert out.ok, out.message
     assert "already running" in out.message and "acme#41, acme#42" in out.message, out.message
@@ -230,7 +233,8 @@ async def test_a_running_breakdown_that_filed_nothing_is_said_with_its_reason(mo
                 "detail": "the board refused the card."}]
     monkeypatch.setattr(catalog, "_connected", _returns(_Running(refused)))
 
-    out = await catalog._product_break_down(project="acme", number="7", by=_actor(), yes=True)
+    out = await catalog._product_break_down(project="acme", number="7", by=_actor(via="cli"),
+                                           yes=True)
 
     assert not out.ok and out.code == catalog.FAILED, (out.code, out.message)
     assert "already running" in out.message, out.message

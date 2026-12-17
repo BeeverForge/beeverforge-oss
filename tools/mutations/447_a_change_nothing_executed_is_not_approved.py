@@ -20,9 +20,10 @@ MUTATIONS = [
     ("a bare gate name in prose counts as a citation", EVIDENCE,
      'CITATION = re.compile(r"\\bgate:\\s*`?([A-Za-z0-9_.\\-]+)`?", re.IGNORECASE)\n',
      'CITATION = re.compile(r"\\b(?:gate:\\s*)?`?([A-Za-z0-9_.\\-]+)`?", re.IGNORECASE)\n'),
+    # re-pinned 2026-12-12: a planned test or gate is executed by the plan (proof at the source)
     ("a passed criterion counts as verified whatever executed it", VERDICT,
-     '        if status == "passed" and str(check.get("executed_by") or "").strip():\n',
-     '        if status == "passed":\n'),
+     '        elif executed and (status == "passed" or proof in ("test", "gate")):\n',
+     '        elif status == "passed" or proof in ("test", "gate"):\n'),
     # ── the stance is computed ─────────────────────────────────────────────────────────────────
     ("the reviewer's decision word decides again", VERDICT,
      "    if not_verified(verdict):\n",
@@ -38,10 +39,16 @@ MUTATIONS = [
      '    if tally["failed"]:\n'),
     # ── every surface ──────────────────────────────────────────────────────────────────────────
     ("a change nobody verified merges by itself", POLICY,
-     "    if result.review is not None and _not_verified(result.review):\n",
-     "    if False:\n"),
+     # re-pinned 2026-12-11 (K8): a reading verified by being read is the one exception
+     # re-pinned 2026-12-12: the hold of a result with no plan (proof at the source)
+     "    elif (result.review is not None and _not_verified(result.review)\n"
+     "            and not verified_in_its_kind(result)):\n",
+     "    elif (False\n            and not verified_in_its_kind(result)):\n"),
+    # re-pinned 2026-12-12: settled against the plan too (proof at the source)
     ("a review bypasses the evidence check", MACHINE,
-     "        return settle(review, review_input.validations)\n",
+     # re-pinned 2026-12-13: every reading is settled in `_settled`
+     "        return self._settled(review_input.ticket, review,\n"
+     "                             review_input.validations if ran is None else ran)\n",
      "        return review\n"),
     ("the pull request heads with the reviewer's word over no evidence", MACHINE,
      "        unverified = not unread and _verdict.not_verified(r.model_dump())\n",

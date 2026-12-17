@@ -59,6 +59,11 @@ log = logging.getLogger("beeverforge.identity")
 #: — `tests/test_a_person_is_invited_not_signed_up.py` holds that no example registry names one.
 KIND = "person"
 PROJECT = "_deployment_"
+#: The rows that say what a LOGIN is called (`people_name`), a kind of their own: they are
+#: permanent (a name does not lapse) and must not compete with the accounts for `READ_LAST`.
+NAME_KIND = "person_name"
+#: How many name rows a read keeps: one per act of an operator, a number nobody reaches.
+NAMES_READ = 5000
 
 #: How long a link stays redeemable. A week: an invitation is sent to a person, and people are
 #: away for a week; longer, and a link in an old email is a door somebody forgot they opened.
@@ -151,7 +156,8 @@ def _read_rows() -> list[dict]:
     return records_of_kind(PROJECT, KIND, limit=READ_LAST, must_answer=True)
 
 
-def _write_row(event: str, extra: dict, *, expires_at: int | None = None) -> bool:
+def _write_row(event: str, extra: dict, *, expires_at: int | None = None,
+               kind: str = KIND) -> bool:
     """One event row. Returns whether it LANDED — the null sink says False, honestly, and a
     caller that minted a link must not hand it to a person when nothing recorded it.
 
@@ -165,12 +171,19 @@ def _write_row(event: str, extra: dict, *, expires_at: int | None = None) -> boo
     from beeverforge.observability.registry import deployment_metrics_sink
 
     return bool(deployment_metrics_sink().record(MetricRecord(
-        project=PROJECT, kind=KIND, role=event,
+        project=PROJECT, kind=kind, role=event,
         ticket=f"{event}.{os.getpid()}.{next(_SEQ)}",
         ts=datetime.now(UTC).isoformat(),
         expires_at=expires_at,
         extra={"event": event, **extra},
     )))
+
+
+def _read_name_rows() -> list[dict]:
+    """Every `person_name` row, oldest first. RAISES when the store will not answer."""
+    from beeverforge.observability.query import records_of_kind
+
+    return records_of_kind(PROJECT, NAME_KIND, limit=NAMES_READ, must_answer=True)
 
 
 def sink_is_durable() -> str:
@@ -192,18 +205,22 @@ def sink_is_durable() -> str:
 class PeopleStore:
     """Registered people, pending invitations and live sessions, folded from the sink."""
 
-    def __init__(self, *, read=None, write=None, now=None) -> None:
+    def __init__(self, *, read=None, write=None, now=None, read_names=None) -> None:
         self._read = read or _read_rows
         self._write = write or _write_row
+        self._read_names = read_names or _read_name_rows
         self._now = now or time.time
         #: The fold, once per store — a provider is built per request and asks three questions
         #: of it (is anybody registered, where is the login, whose session is this); three
         #: reads of the same rows would be three queries for one answer.
         self._snap: Snapshot | None = None
 
-    def _record(self, event: str, extra: dict, *, expires_at: int | None = None) -> bool:
+    def _record(self, event: str, extra: dict, *, expires_at: int | None = None,
+                kind: str = KIND) -> bool:
         self._snap = None
-        return bool(self._write(event, extra, expires_at=expires_at))
+        # a row of the accounts' own kind is written as it always was; another kind is said
+        more = {} if kind == KIND else {"kind": kind}
+        return bool(self._write(event, extra, expires_at=expires_at, **more))
 
     # ── reads ──
 
@@ -301,6 +318,42 @@ class PeopleStore:
             for h, s in list(snap.sessions.items()):
                 if s.person_id == ident:
                     del snap.sessions[h]
+
+    def names(self) -> dict[str, str]:
+        """`{a login, case folded: what an operator said it is called}`, the last word of each.
+        RAISES when the rows cannot be read: a name nobody could read is not "no name"."""
+        out: dict[str, str] = {}
+        for row in self._read_names():
+            extra = row.get("extra") if isinstance(row, dict) else None
+            if not isinstance(extra, dict):
+                continue
+            login = str(extra.get("id") or "").strip()
+            display = " ".join(str(extra.get("display") or "").split())
+            if login and display:
+                out[login.casefold()] = display
+        return out
+
+    def name(self, login: str, display: str, *, by: str = "") -> str:
+        """Say what `login` is called — a tracker account that has no registration here, or one
+        whose registration says only the login. `""` when it is recorded, or a sentence saying
+        why not. The last name given wins, and a name is not tied to an account: it is said of a
+        LOGIN, wherever a list of logins is turned into people (`as_people`)."""
+        login = str(login or "").strip()
+        display = " ".join(str(display or "").split())
+        if not login or any(c.isspace() for c in login):
+            return "name the login — one word, spelled the way the project's `admins` spell it"
+        if not display:
+            return f"say what {login} is called: a name a person reads, in place of the login"
+        if not str(by or "").strip():
+            return "a name records who gave it, and nobody did"
+        landed = self._record("named", {
+            "id": login, "display": display, "by": str(by).strip(),
+            "named_at": datetime.fromtimestamp(int(self._now()), UTC).isoformat(),
+        }, kind=NAME_KIND)
+        if not landed:
+            return "the name was not recorded — the metrics sink kept nothing, so the login " \
+                   "would still be said as it is"
+        return ""
 
     def people(self) -> list[Person]:
         return sorted(self.snapshot().people.values(), key=lambda p: p.id)
@@ -442,3 +495,36 @@ class PeopleStore:
             return "the withdrawal was not recorded — the metrics sink kept nothing, so the " \
                    "person would still be let in"
         return ""
+
+
+def as_people(logins, *, store: PeopleStore | None = None) -> list[str]:
+    """THE LOGINS A LIST HOLDS, SAID AS THE PEOPLE THEY ARE: each login's display name — the one an
+    operator gave the login (`people_name`), else the people store's — two logins of one person as
+    one name, and a login nobody could name kept as it is.
+    Every sentence that sends a person to the approvers or the operators names them through here,
+    so a business user reads a name and never an account. A store that cannot be read gives the
+    logins, said in the log: a name is never made up."""
+    wanted = [str(x).strip() for x in logins or () if str(x).strip()]
+    store = store or PeopleStore()
+    try:
+        shown = {p.id.casefold(): " ".join(p.display.split())
+                 for p in store.people() if p.display.strip()}
+    except Exception as exc:  # noqa: BLE001 — the logins are said, and never a guess
+        log.warning("BEEVERFORGE_PEOPLE_UNREAD the people store could not be read for names (%s): "
+                    "the logins are said as they are", str(exc)[:160])
+        shown = {}
+    # WHAT AN OPERATOR SAID A LOGIN IS CALLED comes first: the accounts people use on the tracker
+    # have no registration here, and a registration may say only the login (`people_name`)
+    named_by_an_operator = getattr(store, "names", None)
+    if named_by_an_operator is not None:
+        try:
+            shown.update(named_by_an_operator())
+        except Exception as exc:  # noqa: BLE001 — what is not read is not a name
+            log.warning("BEEVERFORGE_PEOPLE_NAMES_UNREAD the names given to logins could not be "
+                        "read (%s): the registered names are used, and a login nobody registered "
+                        "is said as it is", str(exc)[:160])
+    named: dict[str, str] = {}
+    for login in wanted:
+        name = shown.get(login.casefold(), login)
+        named.setdefault(name.casefold(), name)
+    return list(named.values())

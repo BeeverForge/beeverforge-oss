@@ -17,7 +17,7 @@ import time
 from collections.abc import Callable
 from datetime import datetime
 
-from beeverforge.adapters.board.columns import CANONICAL_COLUMNS
+from beeverforge.adapters.board.columns import CANONICAL_COLUMNS, legacy_spellings
 from beeverforge.adapters.github_cli import LoginRefused, credential_of, nothing_named, refused
 from beeverforge.adapters.rate_limit import RateLimited, rate_limited
 from beeverforge.adapters.tracker.base import Budget, BudgetUnreadable
@@ -43,6 +43,8 @@ log = logging.getLogger("beeverforge.tracker.github_project")
 #: options (`set_status`), never off this dict.
 DEFAULT_COLUMNS: dict[str, str] = dict(CANONICAL_COLUMNS)
 
+_PARK = CANONICAL_COLUMNS["needs_action"]
+
 # framework state -> board Status option name — the DEFAULT rendering, kept because callers and
 # tests read it as the canonical answer for an unconfigured board.
 STATUS_MAP: dict[JobState, str] = {
@@ -60,18 +62,18 @@ STATUS_MAP: dict[JobState, str] = {
     # you must never hide among the ones you haven't started. The "why" is in the ticket's
     # comment. (A rate-limit PAUSED job auto-resumes and isn't mapped here — it stays "In
     # progress".) Falls back to Backlog if the board has no such column (set_status no-ops).
-    JobState.NEEDS_REFINEMENT: "Needs Action",
-    JobState.ON_HOLD: "Needs Action",
-    JobState.BLOCKED: "Needs Action",  # parked on a DecisionRequest — options are in the ticket
-    JobState.FAILED: "Needs Action",
-    JobState.NEEDS_WORKFLOW_CHANGE: "Needs Action",  # a person applies the dropped workflow patch
+    JobState.NEEDS_REFINEMENT: _PARK,
+    JobState.ON_HOLD: _PARK,
+    JobState.BLOCKED: _PARK,  # parked on a DecisionRequest — options are in the ticket
+    JobState.FAILED: _PARK,
+    JobState.NEEDS_WORKFLOW_CHANGE: _PARK,  # a person applies the dropped workflow patch
     JobState.MERGED: "In review",  # merged → deploying/verifying, still overseen
     JobState.STAGING_VERIFYING: "In review",
     # A PRODUCTION GATE IS A PERSON (#166) — `view.ATTENTION_STATES` has always named it, so the
     # floor said "Needs you" while this board said "In review" about the one gesture that puts
     # software in front of real users. Kept in step with `STATE_KEYS` by the guard that caught
     # this edit one-sided.
-    JobState.AWAITING_PROD_APPROVAL: "Needs Action",
+    JobState.AWAITING_PROD_APPROVAL: _PARK,
     JobState.PROD_VERIFYING: "In review",
     JobState.DONE: "Done",
     # A human took it off the floor. Open work nobody is working on — not shipped, not waiting.
@@ -991,7 +993,10 @@ class GitHubProjectBoard:
         caller that may only ever use Backlog passes the literal, and cannot reach TO-DO by
         picking a different state."""
         self._ensure_meta()
-        option = self._option_ids.get(name) or (
+        # A board not yet renamed still carries the old spelling of a park's option: found by it.
+        option = self._option_ids.get(name) or next(
+            (self._option_ids[old] for old in legacy_spellings(name) if old in self._option_ids),
+            None) or (
             self._option_ids.get(self._columns["backlog"])
             if name == self._columns["needs_action"] else None)
         # BACK TO GITHUB'S OWN SHAPE, here at the entrance (C-05). The port hands this adapter the

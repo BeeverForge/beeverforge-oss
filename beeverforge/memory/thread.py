@@ -171,7 +171,7 @@ def reading(turns: list[Turn], cut: Cut | None, *, threshold: int = THRESHOLD) -
 
 
 def render(got: Reading, *, heading: str = "", agent_name: str = "", you: str = "",
-           somebody: str = "", stamp=None) -> str:
+           somebody: str = "", stamp=None, platform: tuple[str, ...] = ()) -> str:
     """The prompt block of one conversation: its heading, the summary and the notes when the
     oldest part was folded, what the budget left out when it had to, and then the turns, a line
     each (`transcript.render_lines`). "" when there is nothing to say.
@@ -181,9 +181,10 @@ def render(got: Reading, *, heading: str = "", agent_name: str = "", you: str = 
     if got.cut is None:
         # no summary: the conversation as `transcript.render` has always printed it
         return transcript.render(got.verbatim, agent_name=agent_name, heading=heading, you=you,
-                                 somebody=somebody, stamp=stamp, left_out=got.left_out)
+                                 somebody=somebody, stamp=stamp, left_out=got.left_out,
+                                 platform=platform)
     lines = transcript.render_lines(got.verbatim, agent_name=agent_name, you=you,
-                                    somebody=somebody, stamp=stamp)
+                                    somebody=somebody, stamp=stamp, platform=platform)
     out = [heading or "## The conversation so far (oldest first)"]
     upto = (stamp(got.cut.through) if stamp else "") or got.cut.through
     out += [SUMMARY_LINE.format(turns=got.cut.turns, upto=upto), got.cut.summary]
@@ -218,7 +219,8 @@ def fold_span(turns: list[Turn], cut: Cut | None) -> tuple[list[Turn], list[Turn
 
 def _prompt_for(cut: Cut | None, folded: list[Turn]) -> str:
     lines = transcript.render_lines(
-        [Turn(role=t.role, ts=t.ts, actor=t.actor, text=_shown(t.text)) for t in folded],
+        [Turn(role=t.role, ts=t.ts, actor=t.actor, text=_shown(t.text),
+              performed=getattr(t, "performed", ())) for t in folded],
         agent_name="assistant", somebody="person",
         stamp=lambda ts: f"{when(ts):%Y-%m-%d %H:%M}")
     before = ""

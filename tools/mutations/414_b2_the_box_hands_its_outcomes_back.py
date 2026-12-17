@@ -112,8 +112,9 @@ MUTATIONS = [
      "                           event_id=_this_activitys_event(\"parked\"))"),
 
     ("the workflow drops the id of the park the worker applied", WORKFLOW_PY,
-     "                                          event_id=recorded_park(parked)),\n",
-     "                                          ),\n",
+     # re-pinned 2026-12-11 (ready-before-the-lane): the cause, the finding and the cost follow it
+     "                                          event_id=recorded_park(parked),\n",
+     "",
      WORKFLOW),
 
     ("the worker applies nothing the box handed back", ACTIVITIES,
@@ -121,10 +122,13 @@ MUTATIONS = [
      "    if True:\n        return result\n    try:\n"),
 
     # RE-PINNED (#44): the call now hands the runner the job's stop as well
+    # RE-PINNED: the result then goes on to be compared with the plan its door recorded
     ("run_job no longer applies its box's outcomes", ACTIVITIES,
-     "        lambda: _the_worker_applies(inp.project, inp.issue, applied,\n"
-     "                                    _do_run_job(inp, run_id, watch=watch, stop=stop)),\n",
-     "        lambda: _do_run_job(inp, run_id, watch=watch, stop=stop),\n"),
+     "        lambda: _its_plan_is_compared(inp.project, inp.issue, _the_worker_applies(\n"
+     "            inp.project, inp.issue, applied, _do_run_job(inp, run_id, watch=watch, "
+     "stop=stop))),\n",
+     "        lambda: _its_plan_is_compared(inp.project, inp.issue, _do_run_job(\n"
+     "            inp, run_id, watch=watch, stop=stop)),\n"),
 
     ("repair_ci no longer applies its box's outcomes", ACTIVITIES,
      "        lambda: _the_worker_applies(inp.project, inp.issue, applied, "
@@ -173,10 +177,12 @@ MUTATIONS = [
      "    CardEvent.MERGED: frozenset({State.WAITING_ON_A_PERSON}),\n"),
 
     # re-pinned 2026-10-04: B1's question parks the card on the same line (#414)
+    # re-pinned 2026-12-10: a refusal leaves the card in the backlog, awaiting refinement
     ("a refusal leaves the card nowhere the table knows", TABLE,
-     "    if event in (CardEvent.PARKED, CardEvent.ADJUSTED, CardEvent.QUESTION_ASKED,\n"
-     "                 CardEvent.REFUSED):\n",
-     "    if event in (CardEvent.PARKED, CardEvent.ADJUSTED, CardEvent.QUESTION_ASKED):\n"),
+     "    if event is CardEvent.REFUSED:\n"
+     "        # awaiting refinement with the product owner, in the backlog — no job holds it\n"
+     "        return State.BACKLOG\n",
+     ""),
 
     # re-pinned 2026-10-04: the row announces what the card completes since B1 (#414)
     ("a delivery the box said comments an empty line on the card", TABLE,

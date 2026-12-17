@@ -161,6 +161,13 @@ EXCLUDED: tuple[Exclusion, ...] = (
                "/api/board/{project}:card.finished", "/api/board/{project}:card.removes",
                "/api/board/{project}:card.open")),
     Exclusion(
+        what="how much of a column the board shows — its window, its page, how many there are in "
+             "all — and the sentence its header says about it",
+        why="a screen's window over the cards, not a fact the role lacks: the role reads every "
+            "card's story from the cards' record, for all time (`record.md`, T5), and says how "
+            "many were delivered from it, never from what one board read happened to show.",
+        paths=("/api/board/{project}:windows*",)),
+    Exclusion(
         what="a sealed person or conversation — the digests a decision loop keeps of whom it was "
              "asked and where",
         why="kept only to be COMPARED, never read (#266 slice 4): the model uses them to say "
@@ -721,7 +728,12 @@ def _one_member(model: ProductModel, member, reads: dict, loops_seen=None) -> No
     unread = reads.get("jobs") is None
     # ANOTHER PRODUCT'S JOB NEVER ENTERS: the engine lists the deployment's, and only the ones
     # whose registry project is this member are kept.
-    rows = [dict(r) for r in (reads.get("jobs") or []) if r.get("project") == name]
+    # AND A JOB AT A MERGE THAT HAPPENED IS A MERGED CARD (`card_state.read_now`), asked now — the
+    # reading the Tech Lead and the board are handed. The job goes on saying it waits for a person
+    from beeverforge.runtime import card_state
+
+    jobs = None if unread else card_state.read_now(member, list(reads.get("jobs") or []))
+    rows = [dict(r) for r in (jobs or []) if r.get("project") == name]
     live = [r for r in rows if r.get("status") == "running"]
     finished = [r for r in rows if r.get("status") != "running"]
     details = reads.get("details") or {}
@@ -729,6 +741,9 @@ def _one_member(model: ProductModel, member, reads: dict, loops_seen=None) -> No
     threads = _threads(member, board.get("cards"), live, model)
     for row in rows:
         detail = details.get((name, str(row.get("issue") or "")))
+        if isinstance(detail, dict) and row.get("state") == "merged" \
+                and detail.get("state") in card_state.AT_ITS_MERGE:
+            detail = card_state.merged_row(detail)
         row["detail"] = withhold(detail, DETAIL_ROUTE) if isinstance(detail, dict) else None
     if len(finished) > FINISHED_DETAILS:
         model.gaps.append(f"{name}: the detail of {len(finished) - FINISHED_DETAILS} older "
@@ -742,8 +757,24 @@ def _one_member(model: ProductModel, member, reads: dict, loops_seen=None) -> No
     if floor is None:
         model.gaps.append(f"{name}: the floor's verdict could not be read — whether the factory "
                           f"is working on it is unknown")
+    awaiting = _awaiting_refinement(member, model)
+    for ref, said in (awaiting or {}).items():
+        if ref in cards:
+            cards[ref]["awaiting_refinement"] = said
+    # WHAT ITS LAST RUN WAS LENT OF THE PRODUCT'S DOCUMENTS, AND WHEN (K5)
+    for ref, card in cards.items():
+        lent = _lent_to(member, ref)
+        if lent:
+            card["lent"] = lent
     model.now[name] = {
         "floor": floor,
+        # THE PROJECT'S LANE (#1031), beside the floor: what holds this project's cards is its
+        # lane, and the floor is only the deployment's ceiling — `None` when the jobs were not read
+        "lane": None if unread else _lane_told(member, jobs or []),
+        # WHAT EACH CARD THE FACTORY HAS TAKEN IS, NOW: one sentence each, by the one reading
+        "states": _states_of(member, board, jobs, threads),
+        # the cards awaiting refinement with the product owner: they hold no lane
+        "awaiting_refinement": awaiting,
         # WHETHER THE ENGINE ANSWERED — the job card's own first word; `jobs` being `None` says
         # the same thing, and this says it where a reader looks.
         "connected": not unread,
@@ -755,6 +786,8 @@ def _one_member(model: ProductModel, member, reads: dict, loops_seen=None) -> No
         "board": board,
         "finished": None if unread else [scrub(r) for r in finished],
         "release": _release_of(member, model),
+        # WHAT HAPPENED TO EVERY CARD, FROM ITS RECORD, FOR ALL TIME (T5): never a windowed board
+        "record": _record_of(member, model),
     }
     for ref, thread in threads.items():
         if ref in cards:
@@ -769,6 +802,125 @@ def _one_member(model: ProductModel, member, reads: dict, loops_seen=None) -> No
     people.update(str(v) for v in (getattr(member, "people", None) or {}).values() if v)
 
 
+#: How many of the floor's newest jobs `_engine_reads` lists: a list this long may have left a
+#: running one out, and the cards' states are then read off the running jobs alone.
+JOBS_LISTED = 50
+#: How many cards' states are read for one message. The ones past it keep their column, and the file
+#: says that their state was not read.
+STATES_READ = 40
+
+
+def _states_of(member, board: dict, jobs: list[dict] | None, threads: dict) -> dict[str, dict]:
+    """`{ref: {"kind", "said", "column"}}` for each card the factory has taken and not delivered —
+    one in a column between the queue and Done, or one a job runs on — as `card_state.of` reads
+    it NOW: the one reading the doors, the Tech Lead and the board answer from. A card in the
+    backlog, in the queue or delivered is said whole by its place, and is not asked about. A state
+    that could not be read is said as that, and one past `STATES_READ` as not read."""
+    from types import SimpleNamespace
+
+    from beeverforge.runtime import card_state
+
+    stages = board.get("stage_of") or {}
+    rows = jobs
+    if jobs is not None and len(jobs) >= JOBS_LISTED:
+        rows = card_state.running_jobs()
+    live = {str(r.get("issue") or "") for r in rows or []
+            if r.get("project") == member.name and r.get("status") == "running"}
+    taken = [(c["ref"], c["column"], stages.get(c["column"], "")) for c in board.get("cards") or []
+             if c.get("state") != "closed" and (c["ref"] in live or stages.get(c["column"], "")
+                                                not in ("", "backlog", "todo", "done"))]
+    out: dict[str, dict] = {}
+    tracker = _tracker_of(member) if taken else None
+    for ref, column, stage in taken[:STATES_READ]:
+        thread = threads.get(ref)
+        try:
+            state = card_state.of(
+                member, ref, rows=rows, live={"unreadable": True} if rows is None else None,
+                column=(column, stage), tracker=tracker,
+                thread=None if thread is None else [SimpleNamespace(**c) for c in thread])
+            out[ref] = {"kind": state.kind, "column": column,
+                        "said": card_state.said(state, language="en")}
+        except Exception as exc:  # noqa: BLE001 — one card's state costs that card's
+            log.warning("[%s] the state of %s could not be read (%s)", member.name, ref,
+                        str(exc)[:160])
+            out[ref] = {"kind": card_state.UNREADABLE, "column": column,
+                        "said": f"what #{ref} is now could not be read"}
+    for ref, column, _stage in taken[STATES_READ:]:
+        out[ref] = {"kind": card_state.UNREADABLE, "column": column,
+                    "said": f"what #{ref} is now was not read for this message"}
+    return out
+
+
+def _record_of(member, model) -> str | None:
+    """Every card of `member` as its lifecycle record tells it (`lifecycle.story.told`, T5) —
+    started, stopped and why, merged and which pull request, deployed or not, delivered, closed —
+    complete and for all time; `""` on a deployment that keeps no record, None (said as a gap)
+    when the record could not be read."""
+    from beeverforge.lifecycle import record, story
+
+    try:
+        sink = record.keyed_sink()
+    except record.Unrecordable:
+        return ""
+    try:
+        return story.told(record.cards(sink, member.name), project=member.name)
+    except Exception as exc:  # noqa: BLE001 — said as a gap, never as "nothing happened"
+        log.warning("[%s] the read model could not read the cards' record (%s)", member.name,
+                    str(exc)[:160])
+        model.gaps.append(f"{member.name}: what happened to each card could not be read from its "
+                          f"record — say it is not known, never that nothing happened")
+        return None
+
+
+def _lane_told(member, jobs: list[dict]) -> dict | None:
+    """`member`'s lane as the roles are told it (`lanes.told`), or None when it cannot be said."""
+    try:
+        from beeverforge.runtime import lanes
+        from beeverforge.runtime.temporal import max_concurrent_jobs
+
+        return lanes.told(member.name, lanes.lane_of(member), jobs, lanes.recorded(member.name),
+                          slots=max_concurrent_jobs())
+    except Exception as exc:  # noqa: BLE001 — the lane is one line of the facts
+        log.warning("[%s] the read model could not say the project's lane (%s)", member.name, exc)
+        return None
+
+
+def _lent_to(member, ref: str) -> dict | None:
+    """What `ref`'s last run was lent of the product's documents (`product_material.last_lent`),
+    or None."""
+    from beeverforge.runtime import product_material
+
+    return product_material.last_lent(member, ref)
+
+
+def lent_line(lent: dict | None) -> str:
+    """The line of a card's view that says what its last run was lent, and when (K5): a document
+    filed after that moment is not in that run, and the next run will have it. "" for none."""
+    if not lent or not lent.get("commit"):
+        return ""
+    when = str(lent.get("at") or "?")
+    return (f"- its last run was lent the product's documents at commit "
+            f"`{str(lent['commit'])[:12]}`, as they were at {when}: a document filed after that "
+            f"is not in that run, and the next run will have it")
+
+
+def _awaiting_refinement(member, model: ProductModel) -> dict[str, str] | None:
+    """The cards of `member` awaiting refinement with the product owner, each with what its last
+    run found (`runtime/endings.py`) — `{}` on a deployment that keeps no record, None (said as a
+    gap) when the record could not be read."""
+    from beeverforge.runtime import endings
+
+    try:
+        found = endings.awaiting_in(member)
+    except endings.Unreadable as exc:
+        log.warning("[%s] the read model could not read the cards' record (%s)", member.name, exc)
+        model.gaps.append(f"{member.name}: which cards await refinement with the product owner "
+                          f"could not be read — it is unknown, not none")
+        return None
+    # IN ENGLISH, as every fact the role reads (#535): it answers in the person's language
+    return {ref: endings.said_awaiting(ending, language="en") for ref, ending in found.items()}
+
+
 # ── the reads, each the one the panel makes ────────────────────────────────────────────────────
 
 def _board_of(member, model: ProductModel) -> dict:
@@ -777,7 +929,11 @@ def _board_of(member, model: ProductModel) -> dict:
     `/api/board/{project}` reads the same two ports and asks the same `column_view` (#229) — and
     each card's requester."""
     from beeverforge.product.board import read_board
+    from beeverforge.runtime import later_deploy
 
+    # A MERGED CARD A LATER GREEN DEPLOY CONTAINS IS DELIVERED BEFORE THE ROLE READS THE BOARD (T3):
+    # "was #N delivered?" is answered after the platform looked, never with "please check"
+    later_deploy.read_again(member)
     tickets, error = read_board(member, limit=0)
     out: dict = {"board": True, "columns": None, "cards": None}
     if error:
@@ -804,6 +960,96 @@ def _board_of(member, model: ProductModel) -> dict:
     if out["board"] and out["columns"] is None:
         model.gaps.append(f"{member.name}: the board's column names could not be read — the "
                           f"cards still say where each one sits")
+    from beeverforge.product.board import stages_for
+
+    out["stage_of"] = stages_for(member, tickets) if out["board"] else {}
+    found = _queue_read(member, model) if out["board"] else None
+    out["queue"] = _queue_of(member, model, found) if found is not None else None
+    out["standing"] = _standing_of(member, tickets, found, model) if out["board"] else None
+    return out
+
+
+def _queue_read(member, model: ProductModel):
+    """`sight.queue` out of the board read — None, said as a gap, when it could not be read."""
+    from beeverforge.techlead import sight
+
+    found = sight.queue(member, from_the_board=True)
+    if found.cards is None:
+        model.gaps.append(f"{member.name}: the order the queued cards will start in could not be "
+                          f"read ({found.why}) — do not say which card starts next")
+        return None
+    return found
+
+
+def _standing_of(member, tickets, queued, model: ProductModel) -> dict | None:
+    """WHAT IS AUTHORISED TO BE BUILT AND WHAT IS NOT, three lists apart (2026-12-14): the queue
+    (`queued`, waiting cards included), the backlog cards that may be approved, and the ones that
+    cannot start or could not be judged — by THE ONE READING of whether a card can start
+    (`runtime/startable.py`), over the start check the board page shows (`sight.checked`). A card
+    refused by the start check and unchanged since, awaiting refinement, waiting in words that
+    name no card, in a circle, or with nothing testable written on it, is not ready, with why: the
+    role read eighteen cards as ready to approve, and five of them could not start. A card that
+    only waits for another may be approved: it starts by itself once that one is delivered.
+    None, said as a gap, when the backlog could not be checked: never "nothing is ready"."""
+    from beeverforge.product.board import stages_for
+    from beeverforge.runtime import startable
+    from beeverforge.techlead import sight
+
+    try:
+        stages = stages_for(member, tickets)
+        refs = [str(t.number) for t in tickets
+                if t.state == "open" and stages.get(t.column) == "backlog"]
+        found = sight.checked(member, tickets, refs, todo=getattr(queued, "cards", None) or (),
+                              language="en")
+        judged = startable.of(member, tickets, refs, stages=stages, checked=found.verdicts,
+                              language="en")
+    except Exception as exc:  # noqa: BLE001 — a gap, never an empty backlog
+        log.warning("BEEVERFORGE_PRODUCT_STANDING_UNREAD project=%s (%s)", member.name,
+                    str(exc)[:160])
+        model.gaps.append(f"{member.name}: which backlog cards are ready to be approved could not "
+                          f"be checked — it is not known, never that none is")
+        return None
+    titles = {str(t.number): str(t.title or "") for t in tickets}
+
+    def card(ref: str, **more) -> dict:
+        return {"ref": ref, "title": titles.get(ref, ""), **more}
+
+    def of(ref: str) -> startable.Startable:
+        return judged.get(canonical_ref(ref)) or startable.Startable(ref=ref)
+
+    held = {r for r in refs if of(r).holds}
+    return {"ready": [card(r, waits=list(of(r).whys[0].cards) if of(r).whys else [])
+                      for r in refs if r not in held and r in found.verdicts
+                      and not of(r).unknown],
+            "not_ready": [card(r, why=of(r).said()) for r in refs if r in held],
+            "unchecked": [card(r, why=startable._say("unknown", "en") if of(r).unknown else "")
+                          for r in refs if r not in held
+                          and (r not in found.verdicts or of(r).unknown)]}
+
+
+def _queue_of(member, model: ProductModel, found=None) -> list[dict] | None:
+    """The queue IN THE ORDER ITS CARDS WILL START (`sight.queue`, the pickup's own — T6): each
+    card with its number, or the cards it waits for instead. Read out of the board read, with no
+    read per card. None, said as a gap, when it could not be read — never an empty queue."""
+    found = found if found is not None else _queue_read(member, model)
+    if found is None:
+        return None
+    out = []
+    for card in found.cards:
+        ref = str(card.id).lstrip("#")
+        place = found.place(ref)
+        out.append({"ref": ref, "title": str(card.title or ""),
+                    "position": getattr(place, "position", None),
+                    "held_by": list(getattr(place, "held_by", ()) or ()),
+                    "needs_label": list(getattr(place, "needs_label", ()) or ()),
+                    # WHAT A START DOOR WILL TURN IT AWAY FOR (`runtime/startable.py`): no number
+                    "turned_away": str(getattr(place, "turned_away", "") or ""),
+                    # …and what it was said from, so a reader says it in the person's language
+                    "turned_why": [w.data() for w in getattr(place, "turned_why", ()) or ()]})
+    # A QUEUED CARD THAT COULD NOT BE READ IS LISTED BY ITS REFERENCE (the call of 2026-12-12),
+    # its place said as not known — never left out of the list for what could not be read of it
+    out += [{"ref": str(ref).lstrip("#"), "title": "", "position": None, "held_by": [],
+             "needs_label": [], "unread": True} for ref in getattr(found, "unread", ()) or ()]
     return out
 
 
@@ -1019,6 +1265,7 @@ def _requirements(corpus, model: ProductModel) -> list[dict] | None:
     """The product's requirements, every one, with who asked (kept as the person id it records)."""
     if corpus is None:
         return None
+    from beeverforge.product import known
     from beeverforge.product.corpus import requester_identity
 
     out = []
@@ -1028,7 +1275,8 @@ def _requirements(corpus, model: ProductModel) -> list[dict] | None:
             model.people.add(asked)
         out.append({"number": r.number, "title": r.title or r.slug, "status": r.status,
                     "superseded_by": r.superseded_by, "affects": list(r.affects or []),
-                    "path": str(r.path), "asked_by": asked})
+                    "path": str(r.path), "asked_by": asked,
+                    "open_questions": len(known.open_before_agreeing(r))})
     return out
 
 
@@ -1121,6 +1369,9 @@ def render(model: ProductModel, *, speaker: str = "",
         "history.md": _render_history(model, names),
         "board.md": _render_board(model, names),
     }
+    told = [str((model.history.get(m) or {}).get("record") or "") for m in model.members]
+    if any(told):
+        files["record.md"] = "\n".join(t for t in told if t)
     if model.requirements is not None:
         files["requirements.md"] = _render_requirements(model, names)
     if model.documents is not None:
@@ -1219,7 +1470,10 @@ WAITS_ON = {
     "merging": "its checks — it merges by itself when they pass",
     "repairing": "the agent — a pass is repairing it right now",
     "running": "the agent — it is being built",
+    "merged": "nobody — its change is merged and its job is doing its last steps",
 }
+#: The states of `WAITS_ON` in which nobody is waited for.
+WAITS_ON_NOBODY = frozenset({"running", "repairing", "merged"})
 
 
 def _render_now(model: ProductModel, names: Names) -> str:
@@ -1228,7 +1482,15 @@ def _render_now(model: ProductModel, names: Names) -> str:
              f"{_members_said(model)}. Every line is the platform's own reading: the floor's "
              "verdict, the engine's state and its reason, the tech-lead's diagnosis as it wrote "
              "it. Translate it for the person you are talking to; never diagnose it again — the "
-             "tech-lead's word is the one account of why a job stopped.", ""]
+             "tech-lead's word is the one account of why a job stopped.", "",
+             "WHAT A CARD IS is said under \"Each card the factory has taken, now\": read for this "
+             "message by the reading the Tech Lead and the board answer from. A column's name, a "
+             "comment or an earlier message of yours never overrides it.", "",
+             "HOW THE FACTORY DOES A THING is said only when these files say it; what they do not "
+             "say is \"not known yet\", never a guess. Two things often asked: when a person "
+             "completes or abandons a pull request on the forge, the factory reads it by itself "
+             "and nobody has to tell it; and a merged card whose deploy is watched is delivered "
+             "when that deploy is seen to finish well.", ""]
     for member in model.members:
         now = model.now.get(member) or {}
         lines += [f"## {member}", "", "### The floor"]
@@ -1237,6 +1499,14 @@ def _render_now(model: ProductModel, names: Names) -> str:
             lines.append("- the floor could not be read — say so; do not call the factory idle")
         else:
             lines += _data(floor)
+        states = now.get("states") or {}
+        lines += ["", "### Each card the factory has taken, now"]
+        lines += [f"- {member}: {found['said']} (its column: {found['column'] or 'none'})"
+                  for _ref, found in sorted(states.items(), key=lambda kv: _ref_key(kv[0]))]
+        if not states:
+            lines.append("- none: no card is between the queue and delivered"
+                         if (model.history.get(member) or {}).get("board", {}).get("cards")
+                         is not None else "- the board could not be read, so it is not known")
         lines += ["", "### Jobs on the floor",
                   f"- connected: {_value(bool(now.get('connected')))} — whether the engine "
                   "answered for this message"]
@@ -1246,14 +1516,31 @@ def _render_now(model: ProductModel, names: Names) -> str:
         elif not jobs:
             lines.append("- no job is on the floor for this project")
         for job in jobs or []:
-            lines += _render_job(member, job, live=True)
+            lines += _render_job(member, job, live=True, lane=now.get("lane"))
+        lines += ["", "### The project's lane"]
+        if now.get("lane") is None:
+            lines.append("- the lane could not be read (the jobs were not read) — never say how "
+                         "many of its cards may run, and never count the floor's slots for it")
+        else:
+            lines += _lane_lines(now["lane"])
+        awaiting = now.get("awaiting_refinement")
+        if awaiting is None:
+            lines += ["", "### Awaiting refinement with the product owner",
+                      "- the cards' record could not be read — which cards await refinement is "
+                      "unknown, not none"]
+        elif awaiting:
+            lines += ["", "### Awaiting refinement with the product owner",
+                      "- these cards are in the backlog because a run found they need refining; "
+                      "they hold no lane, and none starts until it is corrected or a person says "
+                      "on it what the next run should do"]
+            lines += [f"- {member}#{ref}: {said}" for ref, said in awaiting.items()]
         lines += ["", "### What waits on whom"]
         lines += _waits(member, now, names)
         lines.append("")
     return "\n".join(lines) + "\n"
 
 
-def _render_job(member: str, job: dict, *, live: bool) -> list[str]:
+def _render_job(member: str, job: dict, *, live: bool, lane: dict | None = None) -> list[str]:
     detail = job.get("detail") or {}
     state = str(detail.get("state") or job.get("state") or "")
     title = str(job.get("title") or detail.get("title") or "").strip()
@@ -1262,7 +1549,7 @@ def _render_job(member: str, job: dict, *, live: bool) -> list[str]:
     if live and state in WAITS_ON:
         lines.append(f"- waits on: {WAITS_ON[state]}")
     if live and job.get("status") == "running":
-        lines += _holds_a_slot(job)
+        lines += _holds_the_lane(job, lane)
     why = str(detail.get("why") or "").strip()
     if why:
         lines.append(f"- why (the engine's own reason): {why}")
@@ -1283,26 +1570,31 @@ def _render_job(member: str, job: dict, *, live: bool) -> list[str]:
     return lines
 
 
-def _holds_a_slot(job: dict) -> list[str]:
-    """What a live job costs everybody else, and what its deadline does (#660).
+def _lane_lines(lane: dict, *, card=None) -> list[str]:
+    from beeverforge.runtime import lanes
 
-    A PARKED JOB STILL HOLDS ITS SLOT. The deployment runs `max_concurrent_jobs()` jobs at once,
-    and a job parked for a person counts against that number until somebody answers it. In
-    journey 0 the role was told "#4 waits on a person to refine the card" and nothing else, so,
-    asked why the To Do cards were not moving, it said it could not say. And a park's `wakes_at`
-    reached it as a bare date it read as "the card wakes up by itself", when an impediment's
-    deadline SETS THE CARD ASIDE (`skip`) and frees the slot."""
-    from beeverforge.runtime.temporal import max_concurrent_jobs
+    return lanes.told_lines(lane, card=card)
 
-    slots = max_concurrent_jobs()
-    lines = [f"- it holds one of this deployment's {slots} job slot{'s' if slots != 1 else ''}: "
-             "while every slot is held, no card on any project starts — the cards in TO-DO wait "
-             "behind it"]
+
+def _holds_the_lane(job: dict, lane: dict | None) -> list[str]:
+    """What a live job costs the rest of its PROJECT, and what its deadline does (#660, #1031).
+
+    A PARKED JOB STILL HOLDS ITS PLACE IN ITS PROJECT'S LANE, until somebody answers it. The role
+    was told only the deployment's floor ("one of this deployment's N job slots"), and asked why
+    nothing moved it said "the other two slots are free" about a project whose ONE lane the parked
+    card held, five cards behind it. So it is told the lane — how many cards the project builds at
+    a time, how many run, which card holds it and since when, what waits behind it, what frees it
+    — and the floor only as the deployment's ceiling (`lanes.told_lines`). And a park's
+    `wakes_at` reached it as a bare date it read as "the card wakes up by itself", when an
+    impediment's deadline SETS THE CARD ASIDE (`skip`) and frees its place."""
+    lines = (_lane_lines(lane, card=job.get("issue")) if lane is not None else
+             ["- its project's lane could not be read — say so; never count the floor's slots as "
+              "room for this project's cards"])
     act = job.get("action") or {}
     if act.get("wakes_at") and act.get("at_deadline") == "skip":
         lines.append(f"- if nobody answers it by {act['wakes_at']}, the platform sets the card "
-                     "aside then (`skip`) and frees its slot — it does not wake up and carry on "
-                     "by itself")
+                     "aside then (`skip`) and frees its place in the lane — it does not wake up "
+                     "and carry on by itself")
     elif act.get("wakes_at") and act.get("at_deadline") == "resume":
         lines.append(f"- it resumes by itself at {act['wakes_at']} if nobody answers it first")
     return lines
@@ -1315,7 +1607,7 @@ def _waits(member: str, now: dict, names: Names) -> list[str]:
     lines: list[str] = []
     for job in now.get("jobs") or []:
         state = str((job.get("detail") or {}).get("state") or job.get("state") or "")
-        if state in WAITS_ON and state not in ("running", "repairing"):
+        if state in WAITS_ON and state not in WAITS_ON_NOBODY:
             lines.append(f"- {member}#{job.get('issue')} waits on {WAITS_ON[state]}")
     loops = now.get("loops")
     if loops is None:
@@ -1433,12 +1725,18 @@ def _delivered(member: str, cards: dict, finished, names: Names) -> list[str]:
 
 # ── the board, whole ──
 
+def _past_rule() -> str:
+    from beeverforge.product.board_claims import PAST_RULE
+
+    return PAST_RULE
+
+
 def _render_board(model: ProductModel, names: Names) -> str:
     lines = ["# The board, whole", "",
              f"Every card of the product `{model.key}` — {_members_said(model)} — as read for this "
              "message: no window, every column, every state, with labels, assignees and who asked "
              "(as \"its requester\"). A card absent from THIS file is absent from the reading, "
-             "which is not the same as absent from the product.", ""]
+             "which is not the same as absent from the product.", "", _past_rule(), ""]
     for member in model.members:
         board = (model.history.get(member) or {}).get("board") or {}
         lines += [f"## {member}", ""]
@@ -1457,14 +1755,98 @@ def _render_board(model: ProductModel, names: Names) -> str:
                                        else "(could not be read)" if columns is None
                                        else "(none)"),
                       *_stage_lines(board), ""]
+        lines += _queue_lines(board)
+        lines += _standing_lines(board)
         by_column: dict[str, list] = {}
         for card in sorted(cards, key=lambda c: _ref_key(c["ref"])):
             by_column.setdefault(card.get("column") or "(no column)", []).append(card)
         for column, in_column in sorted(by_column.items(), key=lambda kv: -len(kv[1])):
             lines += [f"### {column} ({len(in_column)})", ""]
-            lines += [_board_line(card, names) for card in in_column]
+            states = (model.now.get(member) or {}).get("states") or {}
+            lines += [_board_line(card, names, states.get(card["ref"])) for card in in_column]
             lines.append("")
     return "\n".join(lines) + "\n"
+
+
+def _queue_lines(board: dict) -> list[str]:
+    """The queue in the order its cards will start (T6) — the order and the numbers the board and
+    the Tech Lead say, so the role says them too. Nothing for a board with no queue read."""
+    queue = board.get("queue")
+    if queue is None:
+        return []
+    lines = ["### The queue, in the order the cards will start", "",
+             "No. 1 starts next. This is the factory's own order: say it, with these numbers, and "
+             "never the order of the column listing below. A card that waits for another has no "
+             "number until that card is delivered, and a card the factory does not pick up for "
+             "lacking a required label has none until a person labels it.", ""]
+    if not queue:
+        lines.append("Nothing is queued.")
+    for card in queue:
+        title = f" — {card['title']}" if card.get("title") else ""
+        if card.get("unread"):
+            lines.append(f"- #{card['ref']}{title}: could not be read for this message — its "
+                         "place in the queue is not known; it IS queued")
+        elif card.get("turned_away"):
+            lines.append(f"- #{card['ref']}{title}: will not start as it is, so it has no "
+                         f"number — {card['turned_away']}")
+        elif card.get("held_by"):
+            waits = ", ".join(f"#{str(w).lstrip('#')}" for w in card["held_by"])
+            lines.append(f"- #{card['ref']}{title}: waits for {waits} (no number until then)")
+        elif card.get("needs_label"):
+            from beeverforge.runtime.pickup_order import said_needs_label
+
+            lines.append(f"- #{card['ref']}{title}: no number — it "
+                         f"{said_needs_label(card['needs_label'])}")
+        elif card.get("position") is None:
+            # NEVER "No. None": a card the order has no place for is said to have none known
+            lines.append(f"- #{card['ref']}{title}: its place in the queue is not known; it IS "
+                         "queued")
+        else:
+            lines.append(f"- No. {card['position']}: #{card['ref']}{title}")
+    return [*lines, ""]
+
+
+def _standing_lines(board: dict) -> list[str]:
+    """What a person has authorised and what still waits for them (`_standing_of`), with the totals
+    — the answer to "what still needs my approval?", which is never a proposal."""
+    lines = ["### What is authorised, and what is not", "",
+             "Asked what is queued, what comes next or what still needs approval, answer from "
+             "here, with these totals, and propose nothing.", ""]
+    queue, standing = board.get("queue"), board.get("standing")
+    if queue is not None:
+        starts = sum(1 for c in queue if c.get("position"))
+        turned = sum(1 for c in queue if c.get("turned_away") and not c.get("position"))
+        one = len(queue) == 1
+        lines.append(f"- {len(queue)} card{' is' if one else 's are'} authorised: in the queue, "
+                     f"above — {starts} in line to start, {len(queue) - starts - turned} waiting "
+                     f"for another card or a label"
+                     + (f", {turned} that will not start as it is" if turned else "")
+                     + ". A card that waits is authorised too, and needs no other yes")
+    if standing is None:
+        return [*lines, ""] if queue is not None else []
+    for head, key, none in (
+            ("Ready, and not approved", "ready", "No card of the backlog is ready to approve."),
+            ("Not ready, so not approvable yet", "not_ready", ""),
+            ("Could not be checked: say so, never that it is ready", "unchecked", "")):
+        cards = standing[key]
+        if not cards and not none:
+            continue
+        lines += ["", f"#### {head} ({len(cards)})", ""]
+        if not cards:
+            lines.append(none)
+        for c in cards:
+            more = "".join((
+                f": once queued it waits for {', '.join(_hash(w) for w in c['waits'])}"
+                if c.get("waits") else "",
+                " — a person holds it" if c.get("a_person") else "",
+                f": {' '.join(str(c['why']).split())[:200]}" if c.get("why") else ""))
+            lines.append(f"- #{c['ref']} — {c['title'] or '(untitled)'}{more}")
+    return [*lines, ""]
+
+
+def _hash(ref) -> str:
+    text = str(ref).strip()
+    return text if "#" in text else f"#{text}"
 
 
 def _stage_lines(board: dict) -> list[str]:
@@ -1481,11 +1863,13 @@ def _stage_lines(board: dict) -> list[str]:
     return lines
 
 
-def _board_line(card: dict, names: Names) -> str:
+def _board_line(card: dict, names: Names, now: dict | None = None) -> str:
     state = card.get("state") or ""
     reason = card.get("state_reason") or ""
     tag = f" [{state}{':' + reason if reason else ''}]" if state else ""
     parts = [f"- #{card['ref']}{tag}" + (f" — {card['title']}" if card.get("title") else "")]
+    if now:
+        parts.append(f"now: {now['said']}")
     if card.get("labels"):
         parts.append("labels: " + ", ".join(card["labels"]))
     if card.get("assignees"):
@@ -1515,7 +1899,8 @@ def _card_files(model: ProductModel, member: str, names: Names) -> dict[str, str
     loops = (model.now.get(member) or {}).get("loops") or []
     return {f"{CARDS_DIR}/{member}-{_card_file(c['ref'])}.md":
             _render_card(member, c, [j for j in jobs if str(j.get("issue")) == c["ref"]],
-                         [lp for lp in loops if str(lp.get("subject")) == c["ref"]], names)
+                         [lp for lp in loops if str(lp.get("subject")) == c["ref"]], names,
+                         now=((model.now.get(member) or {}).get("states") or {}).get(c["ref"]))
             for c in cards.values()}
 
 
@@ -1558,7 +1943,7 @@ def _pull_requests_of_finished(project: str, finished: list[dict]) -> None:
             row["pr_urls"] = urls
 
 
-def _waits_line(card: dict, names: Names) -> str:
+def _waits_line(card: dict, names: Names | None = None) -> str:
     """WHAT THE CARD WAITS FOR, AND WHY (#1025): its decision — never a card its text only names —
     with who decided it, when and from which sentence, and the act that changes it, so the role
     answers "why does it not start?" with the cause and offers the door. The Tech Lead and the
@@ -1566,29 +1951,60 @@ def _waits_line(card: dict, names: Names) -> str:
     from beeverforge.adapters.tracker.parse import parse_ticket_body
     from beeverforge.contracts.refs import ref_label
     from beeverforge.contracts.ticket import PRODUCT_OWNER, TECH_LEAD
-    from beeverforge.runtime.waits import cause, waits_of
+    from beeverforge.runtime.waits import cause, unread_of, waits_of
 
     ref = ref_label(card["ref"])
     parsed = parse_ticket_body(id=ref, title=str(card.get("title") or ""),
                                body=str(card.get("body") or ""), repo="")
     act = (f"a person changes it with [[ESPERA: {ref}; <the cards it waits for, or nenhum>]], "
            "never by asking the factory's owner")
-    if parsed.waits_decided is None:
+    waits, unread = waits_of(parsed), unread_of(parsed)
+    if parsed.waits_decided is None and not unread:
         return (f"- waits for: nothing — nobody decided what it waits for, and a card its text "
                 f"names is no wait; {act}")
-    waits = waits_of(parsed)
     decision = parsed.waits_decided
-    if decision.by and decision.by not in (TECH_LEAD, PRODUCT_OWNER):
-        mine = names.speaker and _bare(decision.by) == _bare(names.speaker)
+    if decision is not None and decision.by and decision.by not in (TECH_LEAD, PRODUCT_OWNER):
+        mine = (names is not None and names.speaker
+                and _bare(decision.by) == _bare(names.speaker))
         decision = decision.model_copy(update={"by": YOU if mine else SOMEONE})
-    said = cause(decision, card=ref, waits_for=waits, language="en")
-    shown = ", ".join(ref_label(w) for w in waits) if waits else "no other card"
+    said = cause(decision, card=ref, waits_for=waits, language="en", unread=unread)
+    none = "a card that could not be read" if unread else "no other card"
+    shown = ", ".join(ref_label(w) for w in waits) if waits else none
+    replaced = _replaced_title(card)
     return (f"- waits for: {shown} — {said} "
-            f"({act})")
+            f"({act})"
+            + (f"\n- it was filed waiting on the part “{replaced}”: the decision above replaced "
+               "that. It holds nothing, and nobody has to take it out of the card"
+               if replaced else ""))
+
+
+def _replaced_title(card: dict) -> str:
+    """The part a card was filed waiting on by its title, once a person decided what the card waits
+    for: the text stays on the card and holds nothing (`parse._waits_for_no_card`) — `""` for any
+    other card. THE ROLE READ THAT TEXT AS A WAIT: it told a person their decisions would not free
+    the cards, and asked for the text to be deleted on the board card by card."""
+    from beeverforge.adapters.tracker.parse import parse_ticket_body
+    from beeverforge.contracts.waiting import title_in
+
+    body = str(card.get("body") or "")
+    title = title_in(body)
+    if not title:
+        return ""
+    parsed = parse_ticket_body(id=str(card["ref"]), title=str(card.get("title") or ""), body=body,
+                               repo="")
+    return "" if parsed.waits_decided is None or title in parsed.waits_unread else title
+
+
+def _what_it_says(card: dict) -> str:
+    """The card's text for the role, without the sentence a person's decision replaced."""
+    from beeverforge.contracts.waiting import without
+
+    body = str(card.get("body") or "")
+    return (without(body) if _replaced_title(card) else body) or "(the card has no body)"
 
 
 def _render_card(member: str, card: dict, jobs: list[dict], loops: list[dict],
-                 names: Names) -> str:
+                 names: Names, *, now: dict | None = None) -> str:
     pulls: list[str] = []
     for job in jobs:
         for source in (job.get("action") or {}, job.get("detail") or {}, job):
@@ -1600,6 +2016,7 @@ def _render_card(member: str, card: dict, jobs: list[dict], loops: list[dict],
              f"- ref: {card['ref']}",
              f"- state: {card.get('state') or '?'}"
              + (f" ({card['state_reason']})" if card.get("state_reason") else ""),
+             *([f"- now: {now['said']}"] if now else []),
              f"- column: {card.get('column') or '(no column)'}",
              f"- labels: {', '.join(card.get('labels') or []) or '(none)'}",
              f"- assignees: {', '.join(card.get('assignees') or []) or '(none)'}",
@@ -1609,7 +2026,11 @@ def _render_card(member: str, card: dict, jobs: list[dict], loops: list[dict],
              f"- updated at: {card.get('updated_at') or '?'}",
              "- pull requests: " + (", ".join(pulls) if pulls else "(none linked)"),
              _waits_line(card, names),
-             "", "## What it says", "", card.get("body") or "(the card has no body)", "",
+             *([lent_line(card.get("lent"))] if lent_line(card.get("lent")) else []),
+             *([f"- {card['awaiting_refinement']} — it holds no lane, and it starts again once it "
+                "is corrected or a person says on it what the next run should do"]
+               if card.get("awaiting_refinement") else []),
+             "", "## What it says", "", _what_it_says(card), "",
              "## Its thread"]
     if "comments" not in card:
         lines.append("(not read for this message — see the manifest)")
@@ -1666,13 +2087,16 @@ def _render_pull(member: str, url: str, pull: dict) -> str:
 
 
 def _render_requirements(model: ProductModel, names: Names) -> str:
+    from beeverforge.product import known
+
     lines = ["# The requirements, with who asked", "",
              "Every requirement of the product, superseded ones too, with the person who asked "
              "said as \"its requester\" — or \"you\" when it is the person you are talking to. "
              "Never name them: the requirement's file records who, for whoever maintains it.", "",
              "| req | status | title | affects | asked by | file |", "|---|---|---|---|---|---|"]
     for r in model.requirements or []:
-        status = (r["status"] if r.get("superseded_by") is None
+        status = (known.status_said(r["status"], r.get("open_questions", 0))
+                  if r.get("superseded_by") is None
                   else f"superseded-by {int(r['superseded_by']):04d}")
         lines.append(f"| REQ-{int(r['number']):04d} | {status} | {r['title']} | "
                      f"{', '.join(r.get('affects') or []) or '—'} | "

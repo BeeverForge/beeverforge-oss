@@ -917,7 +917,10 @@ def test_the_conversational_turn_CARRIES_ITS_MEMORY():
     assert "pending=" in converse and "_proposal_summary" in converse, (
         "what is still staged does not reach the prompt — the role can describe a corpus that "
         "does not include the draft it is holding")
-    assert "record_decisions" in converse, (
+    # RECORDED WITH THE REPLY THAT IS SAID since 2026-12-13, no longer in `converse`: one that
+    # claimed an act not done is replaced, and its questions were put to nobody
+    assert "_record_the_decisions(" in _engine_fn("_acted") and (
+        "record_decisions(" in _engine_fn("_record_the_decisions")), (
         "a request made of a human opens no loop, so nobody is ever reminded")
 
 

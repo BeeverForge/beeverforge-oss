@@ -67,9 +67,10 @@ MUTATIONS = [
      f"{TEST}::test_the_requirements_read_carries_filed_counts_and_no_report_text"),
     # RE-PINNED 2026-12-02 (review of #861): the read takes `unfiled.left_out`, a front's title
     # and short cause, where it took the count of `open_fronts`' sentences
+    # re-pinned 2026-12-14: what the checks found is kept beside it
     ("the read carries the breakdown's sentences again", UNFILED,
-     '    return [_entry({"front": getattr(r, "front", ""), "why": getattr(r, "because", "")})',
-     '    return [_entry({"front": getattr(r, "front", ""), "why": getattr(r, "detail", "")})',
+     '                    "why": getattr(r, "because", ""), "found": getattr(r, "found", "")})\n',
+     '                    "why": getattr(r, "detail", ""), "found": getattr(r, "found", "")})\n',
      f"{TEST}::test_the_read_says_why_each_front_was_not_filed_and_never_in_the_sentence"),
     ("a board that cannot be read costs the whole list", CATALOG,
      "    except Exception:  # the list stands without the cards, and the log says why",
@@ -92,16 +93,17 @@ MUTATIONS = [
 
     # 3b. why a front was not filed
     ("a front left out keeps neither its title nor its cause", UNFILED,
-     '                                      "why": json.dumps(_why_not_filed(results),',
-     '                                      "why": json.dumps([{} for _ in fronts],',
+     '        "why": json.dumps([entry for _, entry in parts], ensure_ascii=False)})\n',
+     '        "why": json.dumps([{} for _ in parts], ensure_ascii=False)})\n',
      f"{TEST}::test_a_front_not_filed_keeps_its_title_and_its_short_cause"),
     ("a front whose cause was not kept is left out of the count", UNFILED,
-     "    return {number: [_entry(why[i] if i < len(why) else None) for i in range(len(fronts))]",
-     "    return {number: [_entry(kept) for kept in why]",
+     "            entry = _entry(why[i] if i < len(why) else None)\n",
+     "            if i >= len(why):\n                continue\n            entry = _entry(why[i])\n",
      f"{TEST}::test_a_front_whose_cause_was_never_kept_is_still_counted"),
     ("the read says how many fronts were left out and not why", CATALOG,
-     "    return (filed_for(tickets, stages, left_out),",
-     "    return (filed_for(tickets, stages, {n: [{} for _ in f] for n, f in left_out.items()}),",
+     "    return (filed_for(tickets, stages, left_out, outcomes),",
+     "    return (filed_for(tickets, stages, {n: [{} for _ in f] for n, f in left_out.items()},\n"
+     "                      outcomes),",
      f"{TEST}::test_the_read_says_why_each_front_was_not_filed_and_never_in_the_sentence"),
     ("the row does not show why", PAGE,
      "      +reqNotFiledWhy(r);\n", "      ;\n",

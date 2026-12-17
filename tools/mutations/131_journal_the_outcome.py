@@ -19,8 +19,10 @@ MUTATIONS = [
 
     ("the normal ending records a guess instead of the result",
      "beeverforge/runtime/temporal/workflow.py",
-     "        await self._journal_outcome(params, result.state.value, result.note or \"\",",
-     '        await self._journal_outcome(params, "done", result.note or "",'),
+     # re-pinned 2026-12-10: an ending for refinement is journalled as itself beside the result
+     "        await self._journal_outcome(params, AWAITING_REFINEMENT if refined else "
+     "result.state.value,",
+     '        await self._journal_outcome(params, "done",'),
 
     ("the new command loses its replay gate",
      "beeverforge/runtime/temporal/workflow.py",

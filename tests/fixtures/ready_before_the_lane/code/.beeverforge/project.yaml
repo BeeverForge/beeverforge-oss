@@ -1,0 +1,5 @@
+version: 1
+base_branch: main
+validate:
+  test: pytest -q
+  lint: ruff check .

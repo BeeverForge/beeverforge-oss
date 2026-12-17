@@ -52,8 +52,12 @@ MUTATIONS = [
      "                         or item.about.get(\"card\") not in by_ref)):\n"),
 
     ("a block that cleared and returned stays settled", SESSIONS,
-     "                                      and item.about.get(\"settled_where\") != \"cleared\")\n",
+     "                                      and not _settled_by_a_move(item))\n",
      "                                      )\n"),
+
+    ("a block a person answered is asked again", SESSIONS,
+     "    return bool(item.about.get(\"settled_at\")) and where in {*MOVED_ON.values(), \"cleared\"}\n",
+     "    return bool(item.about.get(\"settled_at\"))\n"),
 
     ("a card with nobody to ask opens a soon session", SESSIONS,
      "            if not requester:\n",

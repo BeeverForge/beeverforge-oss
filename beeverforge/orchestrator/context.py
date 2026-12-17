@@ -25,10 +25,13 @@ from pathlib import Path
 import yaml
 
 from beeverforge.adapters.agent.base import (
+    CONTEXT_RECORDS,
     PROMPT_BUDGET_VARIABLE,
     AgentContext,
     DocumentFit,
+    DocumentsDelivery,
     InlinedDocument,
+    ProductInReach,
     _fill_order,
     _size,
 )
@@ -37,6 +40,7 @@ from beeverforge.knowledge import load_agent_knowledge
 from beeverforge.orchestrator import operator_guidelines
 from beeverforge.orchestrator.size_rule import read_size_rule, rule_block
 from beeverforge.policy.profiles import ResolvedProfile
+from beeverforge.product.readiness import docs_folders, document_in_the_repository
 from beeverforge.util import yaml_io
 
 _log = logging.getLogger("beeverforge.orchestrator.context")
@@ -81,16 +85,13 @@ def prompt_budget(env: dict[str, str] | None = None) -> int | None:
 
 
 def _md_files(repo: Path, glob: str | None) -> list[Path]:
-    if not glob:
-        return []
-    # A trailing "**" means "everything under here, recursively" — but pathlib matches a
-    # bare trailing "**" inconsistently across Python versions (3.11 yields the files under
-    # it; 3.12+ yields only directories, so the files silently vanish and constraints load
-    # empty — this once turned CI red on 3.12 while green on 3.11). Normalize it to the
-    # explicit "**/*", which reliably yields files (incl. those directly in the dir) on both.
-    if glob.endswith("/**") or glob == "**":
-        glob += "/*"
-    return sorted(p for p in repo.glob(glob) if p.is_file() and p.suffix == ".md")
+    """The `.md` files a manifest glob names — resolved by THE ONE RESOLVER of `docs.constraints`
+    (`records.declared`), which every reader of the glob shares. A trailing `**` once turned CI red
+    on 3.12 here (it yields only folders there); normalised in one place, it is normalised for
+    Documents, the move and the conformance check too."""
+    from beeverforge.product.records import declared
+
+    return [p for p in declared(repo, glob) if p.suffix == ".md"]
 
 
 ORG_DEFAULTS_DIR = Path(__file__).resolve().parent.parent / "org_defaults"
@@ -490,18 +491,79 @@ def _doc_summary(path: Path) -> str:
 
 
 def _constraint_documents(manifest: Manifest, repo_path: Path,
-                          trace: list[Traced] | None = None) -> list[InlinedDocument]:
+                          trace: list[Traced] | None = None,
+                          records=None) -> list[InlinedDocument]:
     """The project's declared decision records as a pass inlines them: each cut at
     `_MAX_DOC_CHARS`, traced when a trace is asked for. The ONE reader — `build_context` and
-    `review_constraints` both come here (#81)."""
+    `review_constraints` both come here (#81).
+
+    `records` is the product's design records as the run was lent them from its context repository
+    (T7, `product_material.lent_records`): the ones the card cites come FIRST, whole and never left
+    out (`InlinedDocument.cited`); a record of the code repository whose file name is one of them
+    was moved there, and the lent copy is the one read."""
+    moved = records.names if records is not None else set()
     documents = []
+    if records is not None:
+        for record in records.cited:
+            documents.append(_kept(trace, CONTEXT_RECORDS, record.path, InlinedDocument(
+                source=CONTEXT_RECORDS, path=record.path, open_at=records.open_at(record),
+                text=record.text, chars_on_disk=len(record.text), cited=True)))
     for p in _md_files(repo_path, manifest.docs.constraints):
         relative = p.relative_to(repo_path).as_posix()
+        if p.name in moved:
+            _dropped(trace, "docs.constraints", relative, REPLACED,
+                     f"read from the product's context repository ({records.folder}/{p.name})")
+            continue
         documents.append(_kept(trace, "docs.constraints", relative,
                                _read(p, source="docs.constraints", name=relative,
                                      open_at=relative)))
     return documents
 
+
+def _with_moved_records_followed(ticket, records):
+    """`ticket` naming each design record that moved where it is now — for the one question of
+    whether the card delivers a document of the CODE repository: a card that cites
+    `docs/adr/0037-x.md` was read as one that writes it there."""
+    if records is None or not records.moved:
+        return ticket
+
+    def now(text):
+        for was, is_at in records.moved:
+            text = str(text or "").replace(was, is_at)
+        return text
+
+    return ticket.model_copy(update={
+        "title": now(ticket.title), "objective": now(ticket.objective),
+        "in_scope": [now(x) for x in ticket.in_scope],
+        "acceptance_criteria": [c.model_copy(update={"text": now(c.text)})
+                                for c in ticket.acceptance_criteria]})
+
+
+def records_index(records) -> list[str]:
+    """The product's design records a pass does NOT inline, each `<where the box opens it> —
+    <title>` (T7), and a last line counting those past the bound that were not read — every record
+    named, none left out of a pass unnamed. `[]` when the records are not in the context
+    repository."""
+    if records is None:
+        return []
+    root = f"{records.open_root.rstrip('/')}/" if records.open_root else ""
+    # FIRST, THE ONES THE CARD NAMES WHERE THEY NO LONGER ARE: a builder that looked for the path
+    # the card cites found nothing there, and could write the record again
+    lines = [f"`{was}`, which this card names, moved: it is `{root}{now}`. Read it there; nothing "
+             f"is written at `{was}` in the code repository" for was, now in records.moved]
+    lines += [f"`{records.open_at(r)}` — {r.title}" for r in records.others]
+    if records.not_read:
+        lines.append(f"…and {records.not_read} more under `{records.open_root.rstrip('/')}/"
+                     f"{records.folder}/`, not read for this brief: list the folder")
+    return lines
+
+
+#: What a pass says in the log when the manifest keeps the design records in the product's context
+#: repository and the pass was not lent them.
+RECORDS_NOT_LENT = (
+    "docs.records says the design records are in the product's context repository, and "
+    "this pass was not lent them — the agent runs WITHOUT them; see the product material "
+    "lines above (BEEVERFORGE_PRODUCT_MATERIAL_*).")
 
 #: `review_constraints`' default: the budget is the operator's, read as the brief reads it.
 _THE_OPERATORS = object()
@@ -523,7 +585,8 @@ def _not_shown(left_out: list[InlinedDocument]) -> str:
 
 def review_constraints(manifest: Manifest, repo_path: Path, *,
                        measure: Callable[[list[str]], int] = _records_alone,
-                       budget: int | None | object = _THE_OPERATORS) -> list[str]:
+                       budget: int | None | object = _THE_OPERATORS,
+                       records=None) -> list[str]:
     """The decision records the reviewer checks the change against (#81, ADR-0001 D-9): the texts
     `build_context` resolves from `docs.constraints`, each cut the same way.
 
@@ -538,32 +601,50 @@ def review_constraints(manifest: Manifest, repo_path: Path, *,
     Records are tried in the order the brief fills them (`_fill_order`: within one source the last
     first, so a numbered record that amends an earlier one is the one kept), each kept while the
     whole still fits, the notice naming the rest included in every trial. A budget turned off
-    keeps every record."""
-    return _fit(_constraint_documents(manifest, repo_path), measure, budget)
+    keeps every record.
+
+    THE PRODUCT'S DESIGN RECORDS, WHEN ITS CONTEXT REPOSITORY KEEPS THEM (`records`): the ones
+    the card cites first, whole and always kept, and every other one named by title and path in a
+    last entry the budget never removes."""
+    return _fit(_constraint_documents(manifest, repo_path, records=records), measure, budget,
+                named=_records_named(records))
 
 
 def _fit(documents: list[InlinedDocument], measure: Callable[[list[str]], int],
-         budget: int | None | object, unread: list[str] | None = None) -> list[str]:
+         budget: int | None | object, unread: list[str] | None = None, *,
+         named: list[str] | None = None) -> list[str]:
     """`documents` kept in the order the brief fills them while `measure` of the whole stays within
     `budget`; the notice naming what was left out, and `unread` (documents that could not be read,
-    each already said), included in every trial. A budget turned off keeps every document."""
+    each already said), included in every trial. A budget turned off keeps every document. A
+    document the card cites is always kept, and `named` — the entry that names the documents not
+    handed whole — is a last entry the budget never removes."""
+    named = list(named or [])
     if budget is _THE_OPERATORS:
         budget = prompt_budget()
     notes = [_unread_notice(unread)] if unread else []
     if budget is None:
-        return [d.text for d in documents] + notes
-    kept: set[int] = set()
+        return [d.text for d in documents] + named + notes
+    kept: set[int] = {i for i, d in enumerate(documents) if d.cited}
 
     def chosen() -> list[str]:
         texts = [d.text for i, d in enumerate(documents) if i in kept]
         left_out = [d for i, d in enumerate(documents) if i not in kept]
-        return texts + ([_not_shown(left_out)] if left_out else []) + notes
+        return texts + ([_not_shown(left_out)] if left_out else []) + named + notes
 
     for i in _fill_order(documents):
         kept.add(i)
         if measure(chosen()) > budget:
             kept.discard(i)
     return chosen()
+
+
+def _records_named(records) -> list[str]:
+    """The review's entry naming the product's design records it is not handed whole."""
+    lines = records_index(records)
+    if not lines:
+        return []
+    return ["The product's other design records, in its context repository, not shown here — "
+            "named by where they are and their title: " + "; ".join(lines)]
 
 
 def _unread_notice(unread: list[str]) -> str:
@@ -634,6 +715,8 @@ def build_context(
     knowledge_path: Path | None = None, knowledge_bundle_dir: Path | None = None,
     profile: ResolvedProfile | None = None, reference_root: str | None = None,
     trace: list[Traced] | None = None, operator_root: str | None = None,
+    product: ProductInReach | None = None, records=None,
+    delivery: DocumentsDelivery | None = None,
 ) -> AgentContext:
     """The context a pass carries. `trace`, when given, receives one `Traced` per document the
     cascade considered, in the order the brief inlines them — the constraints, then every
@@ -644,14 +727,30 @@ def build_context(
     brief fills them under is the operator's (`prompt_budget()`, ADR-0056); raises
     `PromptBudgetError` when that setting cannot be read. `operator_root` is where THIS box can open
     the operator's directory — the box's `guidelines_path` answer — and None pins the operator tier,
-    because a document the agent cannot open must not be left out."""
+    because a document the agent cannot open must not be left out.
+
+    `product` is the product's context repository as the runner lent it to this job's box
+    (`runtime/product_material.py`), carried as it is; and the context says why the card's
+    deliverable is a document in the repository when it is one (`document`), so the brief points the
+    builder at its role's section for that (builder-has-the-product, rules 1 and 2).
+
+    `records` is the product's design records as that box was lent them (T7,
+    `product_material.lent_records`): the cited ones whole and first, the others named
+    (`records_index`); None reads the code repository's as always. `delivery` is what the card
+    delivers into the context repository and where the builder writes it, None for code."""
     budget = prompt_budget()
-    constraints = _constraint_documents(manifest, repo_path, trace)
+    constraints = _constraint_documents(manifest, repo_path, trace, records=records)
+    if getattr(manifest.docs, "records", None) == "context" and records is None:
+        # THE MANIFEST SAYS ITS RECORDS ARE IN THE PRODUCT'S CONTEXT REPOSITORY, and this pass was
+        # not lent them: said, never a pass that quietly runs without the constitution
+        _log.warning(RECORDS_NOT_LENT)
+        _dropped(trace, "docs.records", "context", UNREACHABLE)
     # A declared doc-role that resolves to zero files is almost always a bug (bad glob or
     # missing docs), and it degrades the agent SILENTLY — it just runs with less project
     # knowledge. Surface it (→ stdout → CloudWatch) instead of swallowing it. (This is how
     # a Python-3.12 glob change once dropped every project's constraints unnoticed.)
-    if manifest.docs.constraints and not constraints:
+    if manifest.docs.constraints and not [d for d in constraints if d.source != CONTEXT_RECORDS] \
+            and not (records is not None and records.names):
         _log.warning(
             "docs.constraints %r matched no .md files — the agent runs WITHOUT the "
             "project's constraints (ADRs); check the path/glob.", manifest.docs.constraints
@@ -785,6 +884,11 @@ def build_context(
         doc_index="\n".join(index_lines),
         knowledge_map=knowledge_map,
         allowed_tools=_DEFAULT_TOOLS,
+        product=product,
+        document=document_in_the_repository(
+            _with_moved_records_followed(ticket, records), docs_folders(manifest)),
+        records_index=records_index(records),
+        delivery=delivery,
     )
 
 
@@ -800,7 +904,8 @@ def _inlined_bytes(texts: list[str]) -> int:
 
 
 def inlined_document_bytes(manifest: Manifest, repo_path: Path, *,
-                           profile: ResolvedProfile | None = None) -> dict[str, int]:
+                           profile: ResolvedProfile | None = None,
+                           records=None) -> dict[str, int]:
     """The BYTES each declared document role would inline into every agent pass, AFTER the same
     `_MAX_DOC_CHARS` truncation `build_context` applies — because that is what actually reaches the
     prompt (#7). One entry per role, always present (0 when the role names nothing), so a per-role
@@ -820,10 +925,16 @@ def inlined_document_bytes(manifest: Manifest, repo_path: Path, *,
     OVER-report — the false-alarm direction `inlined_document_overflow`'s exemption exists to
     prevent — and one that adds guidelines makes it UNDER-report, staying silent on a real
     overflow. Resolve it as the executor does (`resolve_profile(manifest.profile,
-    project_dir=root)`, `machine.py:906`) and hand it here."""
+    project_dir=root)`, `machine.py:906`) and hand it here.
+
+    `records` is the product's design records where they live (`product_material.records_at_rest`):
+    a record of the code repository whose name is one of them moved, and no pass inlines it from
+    here (`_constraint_documents`)."""
     repo = Path(repo_path)
+    moved = records.names if records is not None else set()
     constraints = [
         p.read_text()[:_MAX_DOC_CHARS] for p in _md_files(repo, manifest.docs.constraints)
+        if p.name not in moved
     ]
     operator = operator_guidelines.gather()
     framework = [d.text for d in
@@ -890,20 +1001,21 @@ _BLANK_CARD = Ticket(id="", title="", objective="", repo="")
 
 def blank_card_fit(manifest: Manifest, repo_path: Path, *,
                    profile: ResolvedProfile | None = None,
-                   operator_root: str | None = None) -> DocumentFit:
+                   operator_root: str | None = None, records=None) -> DocumentFit:
     """What the prompt budget makes of this project's documents on a BLANK card (#364): the fit
     the brief of every ticket starts from, by the brief's own `fit_documents`. A card's words, its
     plan and a knowledge map only take room from it. Raises `PromptBudgetError` as `build_context`
-    does; the profile and the operator root are owed by the caller as `inlined_document_bytes`
-    owes the profile."""
+    does; the profile, the operator root and the product's design records are owed by the caller
+    as `inlined_document_bytes` owes the profile."""
     from beeverforge.adapters.agent.base import fit_documents
 
     return fit_documents(build_context(manifest, Path(repo_path), _BLANK_CARD, knowledge_map="",
-                                       profile=profile, operator_root=operator_root))
+                                       profile=profile, operator_root=operator_root,
+                                       records=records))
 
 
 def prompt_floor_bytes(manifest: Manifest, repo_path: Path, *,
-                       profile: ResolvedProfile | None = None) -> int:
+                       profile: ResolvedProfile | None = None, records=None) -> int:
     """The BYTES, quoted the way the shell will carry them, of the prompt a pass hands its CLI for
     this project and a BLANK card — the floor every ticket's prompt stands on (#418).
 
@@ -920,13 +1032,14 @@ def prompt_floor_bytes(manifest: Manifest, repo_path: Path, *,
     does (ADR-0056) — and `_argv_bytes` measures what `stage_prompt` measures. What it leaves out
     is what no diagnostic can read before a ticket exists — the card's words, its plan and the
     knowledge map (`knowledge_map=""` loads none). The note says how much room those have left
-    instead of inventing a ticket to fill it. The profile is owed
-    by the caller exactly as `inlined_document_bytes` owes it."""
+    instead of inventing a ticket to fill it. The profile and the
+    product's design records are owed by the caller exactly as `inlined_document_bytes` owes
+    them."""
     from beeverforge.adapters.agent.base import _argv_bytes, ticket_brief
     from beeverforge.adapters.agent.roles import role_prompt
 
     context = build_context(manifest, Path(repo_path), _BLANK_CARD, knowledge_map="",
-                            profile=profile)
+                            profile=profile, records=records)
     brief = ticket_brief(context)
     return max(_argv_bytes(f"{role_prompt(role)}\n\n{brief}")
                for role in _PASSES_THAT_INLINE_THE_DOCUMENTS)

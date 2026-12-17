@@ -16,8 +16,11 @@ stopped. A Python thread cannot be cancelled, so the turn carries ONE object eve
                turn was given up, and does nothing otherwise, and outside a turn.
   `wrote`      counts a write of the running turn, from the door it goes through (the product's
                record, the ledger, the message store, the plans, the cases, the card door, the
-               knowledge inbox), from a confirmed act, and once for a retried turn, which cannot
-               rule a write out: what the line a stopped turn says reads, so it never says
+               knowledge inbox, the operators' notice, the documents a card delivers, `records
+               move`, the door before the lane, an impediment's card — every door, as
+               `tests/test_every_door_a_write_goes_through_counts_it_on_the_turn.py` walks them),
+               from a confirmed act and each card of a batch, and once for a retried turn, which
+               cannot rule a write out: what the line a stopped turn says reads, so it never says
                "nothing was recorded" after one. Free, and nothing, outside a turn.
 
 `TurnStopped` IS A `BaseException`, as `JobStopped` is, and for its reason: the turn is full of

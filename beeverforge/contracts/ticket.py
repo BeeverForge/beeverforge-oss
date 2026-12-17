@@ -15,6 +15,15 @@ class AcceptanceCriterion(BaseModel):
     # Optional pointer to the test/evidence expected to satisfy it. The reviewer
     # maps criteria to evidence; the platform runs the tests independently.
     verified_by: str | None = None
+    #: WHAT THE CRITERION RELIES ON, AS RESOLVABLE REFERENCES (ready-before-the-lane §2): `code:`
+    #: a path of the code repository, `context:` a document of the product's context repository
+    #: (`@<commit>` when the writer pinned one), `requirement:` a section of the requirement the
+    #: card executes, `card:#N` another card's delivery (a wait), `attachment:` a file filed with
+    #: the requirement, `body:` a passage of the card's own body (`product/contract.py` resolves
+    #: each). None: the writer declared nothing (a card written by hand, or before the field);
+    #: `[]`: it declared that the criterion relies on nothing outside the card. The default keeps a
+    #: payload serialised before this field existed valid.
+    needs: list[str] | None = None
 
     def bullet(self) -> str:
         """The criterion as ONE markdown bullet, however many lines it has.
@@ -38,6 +47,9 @@ PRODUCT_OWNER = "product-owner"
 DECIDED_BY = "depends_on_decided_by"
 DECIDED_AT = "depends_on_decided_at"
 DECIDED_BECAUSE = "depends_on_because"
+#: …and WHAT ITS WRITER SAID IT WAITS FOR IN WORDS THAT NAME NO CARD, kept apart from `depends_on`
+#: with nobody written as having decided, until somebody says which cards they mean.
+WAITS_UNREAD = "depends_on_unread"
 
 
 class WaitsDecision(BaseModel):
@@ -56,6 +68,12 @@ class WaitsDecision(BaseModel):
     at: str = ""
     #: the sentence of the card the decision relied on, or the reason the person gave
     because: str = ""
+
+
+#: WHERE WHAT A CARD DELIVERS GOES (T7), as `Ticket.delivers` spells it: a change of the code
+#: repository by its pull request, documents filed into the product's context repository, or both.
+CODE, DOCUMENTS, BOTH = "code", "documents", "both"
+DELIVERIES = (CODE, DOCUMENTS, BOTH)
 
 
 class Ticket(BaseModel):
@@ -83,6 +101,10 @@ class Ticket(BaseModel):
     #: waits for nothing", which no later read or poll undoes. The default keeps a payload
     #: serialised before this field existed (a Temporal history from an older worker) valid.
     waits_decided: WaitsDecision | None = None
+    #: What the card waits for in words that name no card (`WAITS_UNREAD`), as its writer left them:
+    #: they hold nothing, the card is undecided while it carries them, and at its start somebody
+    #: says which cards they mean (`runtime/waits.py::unread_of`).
+    waits_unread: list[str] = Field(default_factory=list)
 
     # Human-curated pointers to reference docs relevant to this ticket. ADRs are
     # loaded regardless; this is for the large architecture docs (D-9).
@@ -92,11 +114,24 @@ class Ticket(BaseModel):
     #: front matter; None when nobody did (a card written by hand, or before the field existed).
     #: `product/readiness.py` reads it: a card whose deliverable is not code is not for the builder.
     deliverable: str | None = None
+    #: WHERE THE CARD'S DOCUMENT IS WRITTEN IN THE CODE REPOSITORY, when its writer declared one
+    #: (`deliverable_path:` in the front matter): an analysis, an ADR, a mapping the builder writes
+    #: as a document (`readiness.document_in_the_repository`). The contract checks it has a place —
+    #: a path inside the repository whose folder exists (`product/contract.py`). None: not declared.
+    deliverable_path: str | None = None
+    #: WHERE WHAT THE CARD DELIVERS GOES (T7) — `code` (a pull request in the code repository),
+    #: `documents` (filed into the product's context repository: no pull request, no merge, no
+    #: deploy) or `both` — as the card says it in its front matter (`delivers:`), written before it
+    #: starts by the start check or its writer (`product/delivery.py`). None when the card does not
+    #: say: the run decides from the card by the same rule, before the builder starts.
+    delivers: str | None = None
     #: THE CARD CARRIES A CRITERION A PERSON VERIFIES (`manual_verify:` in the front matter), and
-    #: the person who accepted that, once per card (`manual_verify_accepted_by:`). The card does not
-    #: start before one did; each criterion's own check is its `verified_by`.
+    #: the person who accepted that, once per card (`manual_verify_accepted_by:`), and when
+    #: (`manual_verify_accepted_at:`, None on a card accepted before it was written). The card
+    #: does not start before one did; each criterion's own check is its `verified_by`.
     manual_verify: bool = False
     manual_verify_accepted_by: str | None = None
+    manual_verify_accepted_at: str | None = None
 
     #: WHERE THE TRACKER KEEPS THE CARD — never read as the repository a pull request lives in
     #: (#403). A GitHub issue lives in a repository, so there the two coincide; the local board
@@ -166,6 +201,15 @@ class Ticket(BaseModel):
 
     raw: str = ""  # the original board body, kept for the executor's full context
 
+
+#: WHY A PERSON'S WORDS ON A CARD INSTRUCT ITS NEXT RUN — the people whose word may send the card
+#: back to work (`ProductModule.may_send_back`) and the one who answered the card's own question,
+#: as the builder's brief says each. A CLOSED SET: a comment with any other standing, or none, is
+#: CONTEXT and never an instruction (`runtime/endings.py` decides it, `adapters/agent/base.py`
+#: renders it).
+REQUESTER, PRODUCT_ADMIN, ANSWERED = "requester", "product-admin", "answered"
+INSTRUCTS = {REQUESTER: "who asked for this card", PRODUCT_ADMIN: "a product admin",
+             ANSWERED: "who answered this card's question"}
 
 #: The value the factory writes when nobody was recorded — never a person.
 NOBODY = ("não registrado", "nao registrado", "not recorded", "unknown", "")

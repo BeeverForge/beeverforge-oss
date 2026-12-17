@@ -32,9 +32,9 @@ MUTATIONS = [
 
     ("the nap after a repair does not wake for an answer, so a click waits out the poll and the "
      "next repair's reads", WORKFLOW,
-     "        with contextlib.suppress(TimeoutError):\n"
-     "            await workflow.wait_condition(lambda: self._gate is not None, timeout=nap)\n",
-     "        await workflow.sleep(nap)\n"),
+     # RE-PINNED 2026-12-14: the nap also wakes for the pull request's ending
+     "                lambda: bool(self._pr_end) or (heard and self._gate is not None), timeout=nap)\n",
+     "                lambda: bool(self._pr_end), timeout=nap)\n"),
 
     ("the nap after a branch update is a plain sleep again", WORKFLOW,
      "                    await self._rest(_CI_POLL, heard)  # let the update re-trigger CI\n",

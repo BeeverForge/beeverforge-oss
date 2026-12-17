@@ -40,10 +40,9 @@ MUTATIONS = [
     ("the channel stages the draft as a DEFECT, so the yes files a broken promise for something "
      "nobody said was broken",
      "beeverforge/product/engine.py",
-     '    replaced = remember(ex.key, {"kind": "ticket", "title": title,\n'
-     '                                 "described": ex.text.strip()[:1500],',
-     '    replaced = remember(ex.key, {"kind": "defect", "title": title,\n'
-     '                                 "described": ex.text.strip()[:1500],'),
+     # RE-PINNED 2026-12-13: the words are read once, for its refusal and for the staging
+     '    replaced = remember(ex.key, {"kind": "ticket", **asked, "seq": ex.seen,',
+     '    replaced = remember(ex.key, {"kind": "defect", **asked, "seq": ex.seen,'),
 
     ("the ticket kind is not registered, so a yes on a staged card falls through to the default "
      "— a requirement draft",

@@ -154,18 +154,33 @@ class LocalTracker:
                                 (self.project, bare)).fetchone() is None:
                     return None
                 rows = conn.execute(
-                    "SELECT author, body, created_at FROM comments "
+                    "SELECT author, body, created_at, by_operator FROM comments "
                     "WHERE project = ? AND ref = ? ORDER BY seq ASC", (self.project, bare)
                 ).fetchall()
         except Exception:  # noqa: BLE001 — a file that cannot be opened is "could not look"
             log.warning("could not read the comments on %s — answering 'could not look' rather "
                         "than 'there are none'", canonical_ref(ref), exc_info=True)
             return None
-        out = [TicketComment(author=r["author"], body=r["body"], created_at=r["created_at"])
-               for r in rows]
+        out = [TicketComment(author=r["author"], body=r["body"], created_at=r["created_at"],
+                             operator=bool(r["by_operator"])) for r in rows]
         # AFTER the read, and the most recent ones: `limit` on this port means "the tail I can
         # afford to put in a prompt", and the oldest-first order is preserved within it.
         return out[-limit:] if limit and limit > 0 else out
+
+    def commented_since(self, since: str) -> list[str] | None:
+        """The cards somebody other than this platform commented on at or after `since`
+        (`SaysWhatWasCommented`) — one indexed read, whatever the size of the board."""
+        try:
+            with connect(self._db) as conn:
+                rows = conn.execute(
+                    "SELECT DISTINCT c.ref FROM comments c JOIN cards k ON k.project = c.project "
+                    "AND k.ref = c.ref WHERE c.project = ? AND c.created_at >= ? "
+                    "AND c.author != ? ORDER BY c.ref",
+                    (self.project, since, BOT_AUTHOR)).fetchall()
+        except Exception:  # noqa: BLE001 — see `comments`: unreadable is not empty
+            log.warning("could not read what was said on %s's board", self.project, exc_info=True)
+            return None
+        return [str(r["ref"]) for r in rows]
 
     def list_tickets(self, *, state: str = "all", updated_since: str = "",
                      limit: int = 0) -> list[TicketSummary] | None:
@@ -261,14 +276,19 @@ class LocalTracker:
                             cursor=f"{tail['updated_at']}|{tail['ref']}" if tail else "")
 
     def find_ticket(self, *, title: str) -> str | None:
-        """The newest card with exactly this title, or `None`. Used for split idempotency, where
-        a false match would silently reuse somebody else's card."""
+        """The newest OPEN card with exactly this title, or `None`. Used for split idempotency,
+        where a false match would silently reuse somebody else's card.
+
+        OPEN, as the port says and every hosted row answers: this row answered the newest card of
+        any state, so the card the factory had closed about its own trouble was found as the open
+        one — closed again by every check that passed, forty times on one card, and read as "still
+        open" when the trouble came back, which then was filed nowhere."""
         wanted = (title or "").strip()
         if not wanted:
             return None
         with connect(self._db) as conn:
             row = conn.execute(
-                "SELECT ref FROM cards WHERE project = ? AND title = ? "
+                "SELECT ref FROM cards WHERE project = ? AND title = ? AND state = 'open' "
                 "ORDER BY ref DESC LIMIT 1", (self.project, wanted)).fetchone()
         return f"#{row['ref']}" if row else None
 
@@ -369,23 +389,26 @@ class LocalTracker:
             conn.execute("UPDATE cards SET updated_at = ? WHERE project = ? AND ref = ?",
                          (when, self.project, bare))
 
-    def say(self, ref: str, body: str, *, author: str) -> None:
+    def say(self, ref: str, body: str, *, author: str, operator: bool = False) -> None:
         """A PERSON's comment, in their own name — what the panel and `beeverforge act` write.
 
         Separate from `comment()` rather than a parameter on it, because the difference is the one
         the answer sweep turns on: an answer counts only when its author is the requester and is
         not the platform's own posting identity, and a single method with an optional author is a
-        method somebody will call without one."""
+        method somebody will call without one.
+
+        `operator` is the word of the door that took the comment: it admitted this person as an
+        operator (`TicketComment.operator`)."""
         bare = _number(ref)
         when = now_iso()
         with connect(self._db, write=True) as conn:
             row = conn.execute("SELECT MAX(seq) AS top FROM comments WHERE project = ? AND ref = ?",
                                (self.project, bare)).fetchone()
             conn.execute(
-                "INSERT INTO comments(project, ref, seq, author, body, created_at) "
-                "VALUES (?,?,?,?,?,?)",
+                "INSERT INTO comments(project, ref, seq, author, body, created_at, by_operator) "
+                "VALUES (?,?,?,?,?,?,?)",
                 (self.project, bare, int(row["top"] or 0) + 1, (author or "").strip(),
-                 body or "", when))
+                 body or "", when, 1 if operator else 0))
             conn.execute("UPDATE cards SET updated_at = ? WHERE project = ? AND ref = ?",
                          (when, self.project, bare))
 

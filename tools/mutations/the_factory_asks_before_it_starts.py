@@ -34,12 +34,9 @@ MUTATIONS = [
      '    return (all(v == "fresh" for v in concepts.values())\n',
      '    return (all(v in ("fresh", "stale", "missing") for v in concepts.values())\n'),
 
-    # re-pinned 2026-10-04: the park is the card door's `question_asked` (#414), read back from
-    # its outcome
-    ("a park that did not land is treated as a park",
-     "beeverforge/runtime/temporal/activities.py",
-     '        if parked.startswith("failed"):\n',
-     "        if False:\n"),
+    # RETIRED 2026-12-11: the gather parks no card any more (ready-before-the-lane, ADR-0048
+    # amended): its question is one about a card in the backlog, and the card is routed back to the
+    # backlog awaiting refinement — `ready_before_the_lane.py` holds that claim.
 
     ("the bot that opened the card is asked the question",
      "beeverforge/contracts/ticket.py",
@@ -69,11 +66,8 @@ MUTATIONS = [
      "async def gather_context",
      "    finally:\n        pass\n\n\n@activity.defn\nasync def gather_context"),
 
-    # ADR-0048 §7, wired after the slice shipped: the answer retires the bundle's questions
-    ("the open questions' keys do not travel with the loop — nothing can retire them",
-     "beeverforge/runtime/temporal/activities.py",
-     '                     "gap_keys": "\\n".join(gp.key for gp in open_qs),\n',
-     '                     "gap_keys": "",\n'),
+    # RETIRED 2026-12-11: no loop is opened for the gather's question (ready-before-the-lane): the
+    # needs-action conversation holds it, and the bundle's open questions ride the question itself.
 
     ("the answer retires nothing in the bundle",
      "beeverforge/runtime/temporal/activities.py",

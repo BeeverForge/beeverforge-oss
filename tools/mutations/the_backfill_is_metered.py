@@ -49,8 +49,9 @@ MUTATIONS = [
 
     ("semantic_pass_for builds the recorder and binds nothing",
      "beeverforge/onboarding/onboard.py",
-     "            on_run=meter.note)\n",
-     "            on_run=None)\n"),
+     # RE-PINNED 2026-12-14: the bound ask is held to its round (`knowledge/rounds.bounded`)
+     "workspace=room, on_run=meter.note),\n",
+     "workspace=room, on_run=None),\n"),
 
     # re-pinned 2026-09-07: #76 moved the sentence into the per-source loop and this row went
     # unmatched — the plan was refused whole, and nothing here ran until it was noticed

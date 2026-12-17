@@ -190,6 +190,10 @@ class Answer:
     #: while `MetricRecord.role` has listed `chat` as a valid value since it was written. A number
     #: nobody records is a number nobody can tighten a budget against.
     spend: dict[str, object] | None = None
+    #: WHY THE TEXT IS NOT AN ANSWER: `"agent"` (the run failed) or `"empty"` (it wrote nothing).
+    #: `text` is then an apology for a person in a chat, never an answer for a card: a caller that
+    #: posts the text where an answer belongs reads this first.
+    failed: str = ""
 
 
 def _spent(res) -> dict[str, object]:
@@ -225,7 +229,9 @@ def _record_chat_spend(project, spend: dict[str, object]) -> None:
 
 
 def answer(project, question: str, *, cap: int | None = None,
-           can: tuple[str, ...] = (), thread: str = "") -> Answer:
+           can: tuple[str, ...] = (), thread: str = "",
+           in_its_own_room: bool = False, about_card: str = "",
+           language: str | None = None) -> Answer:
     """The tech-lead's read-only answer about THIS project.
 
     Gathers a live factory-state snapshot from Temporal plus a shallow checkout of the repository
@@ -243,19 +249,37 @@ def answer(project, question: str, *, cap: int | None = None,
     actor came through, never re-derived here. This module has no idea who is asking and must not
     acquire one: authority resolved down here would be authority invented down here, which is the
     rule `_floor_say_as_an_intent` states for the same seam. Empty falls back to resume/skip.
+
+    `in_its_own_room` is for a caller that bounds its own answers at one time
+    (`techlead/comments._ROOM`): it does not stand in the chat's line, nor the chat in its.
+
+    `about_card` is for an answer about ONE card (a comment on it): the facts the model is handed
+    hold that card, the cards it waits for, and nothing else of the factory — a card asked about
+    was answered with the failed deliveries of the cards beside it, which nobody asked about.
+
+    `language` is the language of the person being answered, when the caller knows it (a comment
+    read as Portuguese on an English project): every line the platform says under the answer to
+    that person follows it. What is written for the operators keeps its own. Without it, the
+    project's.
     """
+    if in_its_own_room:
+        return _answer(project, question, cap=cap, can=tuple(can), thread=thread,
+                       about_card=about_card, language=language)
     with _ANSWER_SEM:
-        return _answer(project, question, cap=cap, can=tuple(can), thread=thread)
+        return _answer(project, question, cap=cap, can=tuple(can), thread=thread,
+                       about_card=about_card, language=language)
 
 
 def _answer(project, question: str, *, cap: int | None, can: tuple[str, ...] = (),
-            thread: str = "") -> Answer:
+            thread: str = "", about_card: str = "", language: str | None = None) -> Answer:
 
     from beeverforge.adapters.agent import build_techlead
     from beeverforge.adapters.sandbox.base import Workspace
     from beeverforge.adapters.sandbox.registry import judging_worktree
 
     jobs = gather_jobs(project)
+    if about_card:
+        jobs = jobs_about(project, jobs, about_card)
     snapshot = state_snapshot(jobs)
     if not jobs:
         # Distinguish "no jobs" from "could not reach Temporal": the snapshot already reads as the
@@ -300,7 +324,8 @@ def _answer(project, question: str, *, cap: int | None, can: tuple[str, ...] = (
     # THE WHOLE FACTORY AND THE PRODUCT'S RECORD (#1026): the queue with each card's start
     # verdict, what waits for what, what each stop holds, and what the product recorded. Each is a
     # file in the pack or a named gap in its manifest; none can cost the answer.
-    sees, record, sight_gaps = _whole_factory(project, jobs) if cloned else ({}, None, [])
+    sees, record, sight_gaps = (_whole_factory(project, jobs)
+                                if cloned and not about_card else ({}, None, []))
     try:
         facts = pack.write_pack(tmp, floor=snapshot, board=_board_block(jobs), thread=thread,
                                 comments=_comment_files(jobs), verdicts=_verdict_files(jobs),
@@ -343,7 +368,8 @@ def _answer(project, question: str, *, cap: int | None, can: tuple[str, ...] = (
     except Exception as exc:  # noqa: BLE001 — the tech-lead must always reply, agent trouble or not
         log.exception("the tech-lead could not answer a question about %s",
                       getattr(project, "name", "?"))
-        return Answer(f"Sorry — I couldn't work that out just now ({str(exc)[:120]}).")
+        return Answer(f"Sorry — I couldn't work that out just now ({str(exc)[:120]}).",
+                      failed="agent")
     finally:
         # Every question clones the repository into a fresh tmp dir. Without this, each one leaks a
         # full checkout on the worker's finite disk until the task dies of a full volume.
@@ -355,13 +381,127 @@ def _answer(project, question: str, *, cap: int | None, can: tuple[str, ...] = (
         scratch.discard(tmp)
 
     if not text:
-        return Answer("Sorry — I couldn't produce an answer for that one.", spend=spend)
+        return Answer("Sorry — I couldn't produce an answer for that one.", spend=spend,
+                      failed="empty")
+    # WHAT ONLY THE OPERATORS CAN FIX IS TOLD TO THEM, before any other tag is read: the sweep in
+    # `extract_suggestion` takes every tag it does not know
+    text, told = tell_the_operators(project, text, question=question, thread=thread,
+                                    language=language)
+    # …AND WHAT SOMEBODY OUTSIDE HAS TO DO IS WRITTEN DOWN, with the text to send them
+    text, outside = write_what_is_outside(project, text, language=language)
+    told = [*told, *outside]
+    # …AND THE EVIDENCE OF A CARD'S TESTS, read and written by the platform under the answer
+    text, evidence, run = with_the_test_evidence(project, text, can=can, language=language)
     prose, suggestion = extract_suggestion(text, can=can)
+    suggestion = suggestion or run
     if cap is not None and len(prose) > cap:
         prose = prose[:cap].rstrip() + " …(truncated)"
+    if told or evidence:
+        prose = "\n\n".join(x for x in (prose.strip(), *evidence, *told) if x)
     return Answer(prose, suggestion, spend=spend)
 
 
+#: THE TECH LEAD'S TAG for the evidence of a card's tests: the platform reads the runs and writes
+#: what they hold under the answer (`runtime/test_evidence.py`), as it does for the product owner.
+_TEST_EVIDENCE_RE = re.compile(r"\[\[\s*TEST_EVIDENCE:\s*(?P<cards>(?:(?!\]\]|\[\[)[^\n])+?)\s*"
+                               r"\]\]", re.IGNORECASE)
+#: The act that runs the project's pipeline for it (`actions/catalog.py`).
+_RUN_TESTS = "run_card_tests"
+
+
+def with_the_test_evidence(project, text: str, *, can: tuple[str, ...] = (),
+                           language: str | None = None
+                           ) -> tuple[str, list[str], tuple[str, str] | None]:
+    """`(text without its evidence tags, the evidence of each card they name, the run to propose)`
+    — the run only for an asker who may start it (`can`), and for the first card whose results no
+    run holds."""
+    from beeverforge.contracts.refs import refs_written
+    from beeverforge.product.role import TESTS_PER_REPLY
+    from beeverforge.runtime import test_evidence
+
+    cards = list(dict.fromkeys(c for m in _TEST_EVIDENCE_RE.finditer(text or "")
+                               for c in refs_written(m.group("cards"))))[:TESTS_PER_REPLY]
+    if not cards:
+        return text, [], None
+    language = language or getattr(project, "language", None)
+    may_run = _RUN_TESTS in can
+    found = [test_evidence.of_card(project, card) for card in cards]
+    run = next((one.card for one in found if one.offers), "") if may_run else ""
+    return (_TEST_EVIDENCE_RE.sub("", text).strip(),
+            [test_evidence.told(one, language=language, may_run=may_run) for one in found],
+            (_RUN_TESTS, run) if run else None)
+
+
+#: A NOTICE-SHAPED TAG no reader took — what is left of `[[AVISO_OPERADORES` after the product
+#: owner's own lenient reader (`role.taken_notices`) took every notice it could read: one
+#: closed — up to its `]]` and NEVER ACROSS ANOTHER TAG'S `[[` (the
+#: second review of the fix: run to the next tag's `]]`, it swallowed the `[[SUGGEST …]]` after
+#: it, and the approvable action was lost without a word)…
+_NOTICE_CLOSED = re.compile(r"\[\[\s*AVISO_OPERADORES(?:(?!\]\]|\[\[)[^\n]|\n(?!\s*\n))*\]\]",
+                            re.IGNORECASE)
+#: …and one left open: to the end of its line, as the product owner's net strips one
+#: (`role._UNCLOSED_MARKER_RE`) — the line after it may be the answer's own prose.
+_LEFT_OPEN = re.compile(r"\[\[\s*AVISO_OPERADORES[^\n]*", re.IGNORECASE)
+
+
+def tell_the_operators(project, text: str, *, question: str = "", thread: str = "",
+                       language: str | None = None) -> tuple[str, list[str]]:
+    """`(text without its notices, the line said for each)` — every `[[AVISO_OPERADORES: …]]` the
+    Tech Lead's answer carries, told to the factory's operators at once (`ops/notice.py`): what it
+    saw, the card, and the asker's words. The Tech Lead, like the product owner, told a person to
+    "find whoever has write access" for a blocker only the operators could lift. At most two."""
+    from beeverforge.ops import notice
+    from beeverforge.product.role import said_lost, taken_notices
+    from beeverforge.product.voice import acts_not_done
+
+    # WHAT A PERSON READS FOLLOWS THEIR LANGUAGE: the line said for each notice and the one on the
+    # card are the asker's; the project's is only what nobody said
+    language = language or getattr(project, "language", None)
+    # READ AS THE PRODUCT OWNER READS IT (the sandbox check of 2026-12-12): what was seen is all a
+    # notice needs, over two lines or with a `;` of its own
+    found, rest = taken_notices(text or "")
+    lines: list[str] = []
+    for said in found:
+        made = notice.notify(project, seen=said["seen"], words=question, card=said["card"],
+                             conversation=thread, by=notice.TECH_LEAD, language=language)
+        if made.said and made.said not in lines:
+            lines.append(made.said)
+    # ONE IT COULD NOT READ IS SAID AS NOT DONE, through the product owner's own classed line
+    # (`role.said_lost`, the review of the fix): never swept while the answer claims it
+    lost = False
+    for pattern, how in ((_NOTICE_CLOSED, "techlead"), (_LEFT_OPEN, "techlead-unclosed")):
+        def swept(match: re.Match[str], how: str = how) -> str:
+            nonlocal lost
+            lost = said_lost(match.group(0), how=how) == "report" or lost
+            return ""
+
+        rest = pattern.sub(swept, rest)
+    if lost:
+        lines.append(acts_not_done(["report"], language=language))
+    return rest.strip(), lines
+
+
+#: One the parser left: it does not say what has to be done, or was left open.
+_OUTSIDE_LEFT = re.compile(r"\[\[\s*DE_FORA(?:(?:(?!\]\]|\[\[)[^\n]|\n(?!\s*\n))*\]\]|[^\n]*)",
+                           re.IGNORECASE)
+
+
+def write_what_is_outside(project, text: str, *, language: str | None = None
+                          ) -> tuple[str, list[str]]:
+    """`(text without them, the line said for each)` — every `[[DE_FORA: …]]` the Tech Lead's answer
+    carries, written down at once (`product/outside.py`), read as the product owner's are. One that
+    could not be read is said as not done."""
+    from beeverforge.product import outside
+    from beeverforge.product.role import said_lost, taken_outside
+    from beeverforge.product.voice import acts_not_done
+
+    language = language or getattr(project, "language", None)
+    found, rest = taken_outside(text or "")
+    lines = outside.written(project, found, by="techlead", language=language)
+    left = _OUTSIDE_LEFT.search(rest)
+    if left and said_lost(left.group(0), how="techlead"):
+        lines.append(acts_not_done(["outside"], language=language))
+    return _OUTSIDE_LEFT.sub("", rest).strip(), lines
 
 
 def _whole_factory(project, jobs: list[dict]) -> tuple[dict[str, str], Path | None, list[str]]:
@@ -371,7 +511,8 @@ def _whole_factory(project, jobs: list[dict]) -> tuple[dict[str, str], Path | No
 
     gaps: list[str] = []
     try:
-        cards, why = sight.todo_cards(project)
+        queue = sight.queue(project)
+        cards, why = queue.cards, queue.why
         language = getattr(project, "language", None)
         judged: set[str] = set()
         not_ready = sight.queue_not_ready(project, cards or [], tracker=tracker_for(project),
@@ -381,23 +522,56 @@ def _whole_factory(project, jobs: list[dict]) -> tuple[dict[str, str], Path | No
         queued = [str(c.id).lstrip("#") for c in cards or []]
         parked_rows = [{"issue": j.get("issue"), "title": j.get("title", ""),
                         "waiting": waiting_on(j)} for j in jobs if parked(j)]
+        unread = getattr(queue, "unread", ())
         sees = {"queue.md": sight.render_queue(cards, verdicts, why=why, verdict_asked=asked,
+                                               places=queue.places, unread=unread,
                                                judged=judged),
-                "dependencies.md": sight.render_edges(cards),
+                "dependencies.md": sight.render_edges(cards, unread=unread),
                 "holds.md": sight.render_holds(parked_rows, queued,
                                                why="" if cards is not None else
                                                "the queue could not be read, so what is held is "
-                                               "not known")}
+                                               "not known", lane=sight.lane_of(project, jobs),
+                                               awaiting=sight.awaiting_refinement(project))}
         if cards is None:
             gaps.append(f"the TO-DO queue could not be read ({why}) -- this is NOT an empty queue")
+        # WHAT HAPPENED TO EVERY CARD, FROM ITS RECORD (T5): the Tech Lead answers "was #N
+        # delivered?" from the card's lifecycle record, for all time, never from a windowed board
+        told = _the_record(project)
+        if told is None:
+            gaps.append("what happened to each card could not be read from its record -- it is "
+                        "not known, never 'nothing happened'")
+        elif told:
+            sees["record.md"] = told
     except Exception as exc:  # noqa: BLE001 -- the answer matters more than the queue file
         log.warning("could not read the whole factory for %s (%s)",
                     getattr(project, "name", "?"), str(exc)[:160])
         sees = {}
         gaps.append("the queue, its dependencies and what the stops hold could not be read -- "
                     "this is NOT 'nothing is queued'")
+    # A MERGED CARD A LATER GREEN DEPLOY CONTAINS IS DELIVERED BEFORE THE TECH LEAD ANSWERS (T3)
+    from beeverforge.runtime import later_deploy
+
+    later_deploy.read_again(project)
     record, record_gaps = sight.product_record_for(project)
     return sees, record, gaps + record_gaps
+
+
+def _the_record(project) -> str | None:
+    """Every card's story from its lifecycle record (`lifecycle.story.told`, T5) — `""` on a
+    deployment that keeps no record, None when it could not be read (said by the caller)."""
+    from beeverforge.lifecycle import record, story
+
+    try:
+        sink = record.keyed_sink()
+    except record.Unrecordable:
+        return ""
+    try:
+        name = str(getattr(project, "name", "") or "")
+        return story.told(record.cards(sink, name), project=name)
+    except Exception as exc:  # noqa: BLE001 -- said as a gap by the caller
+        log.warning("the cards' record of %s could not be read (%s)",
+                    getattr(project, "name", "?"), str(exc)[:160])
+        return None
 
 
 def _verb_block(verbs) -> str:
@@ -519,11 +693,15 @@ def _bundle_for(project, *, source: Path | None = None) -> tuple[Path | None, li
     is stale" can be a fact rather than a promise. `source` is optional only so a caller with no
     checkout is not lied to by a check that could not be made.
 
-    A STALE BUNDLE IS KEPT AND NAMED, NOT DROPPED. The module map is thrown away whole when stale
-    because it is regenerated in a quarter of a second; a concept cost a model call under a budget
-    the project declared, and one moved file must not cost the tech-lead the other thirty-nine.
-    The pack carries the bundle and its README names, by title, the concepts that no longer match
-    — which is the gaps section doing exactly what it exists for.
+    A STALE BUNDLE IS KEPT, ITS STALE DESCRIPTIONS ARE NOT (amended 2026-12-14, #1460). The module
+    map is thrown away whole when stale because it is regenerated in a quarter of a second; a
+    concept cost a model call under a budget the project declared, and one moved file must not cost
+    the tech-lead the other thirty-nine. So the bundle is kept — and every description the check
+    finds stale or missing is removed from this fetched copy, with the index's links to it, before
+    the pack copies it (`knowledge/reader_view.py`, the function every reader uses). The pack's
+    gaps section carries the one line that says how many were left out and which folders' code to
+    read instead. It used to keep them and name them by title, which handed the tech-lead a file
+    it opened and believed; knowledge of the code that is out of date is worse than none.
 
     WHY THIS ROLE FETCHES IT AND THE PRODUCT ROLE DOES NOT. The context repository is already
     mounted for the product role, so the concepts are on its disk before it is asked anything.
@@ -574,11 +752,14 @@ def _bundle_for(project, *, source: Path | None = None) -> tuple[Path | None, li
         return None, [_BUNDLE_GAP]
     if got.path is None or source is None:
         return got.path, []
-    from beeverforge.knowledge.check import check_concepts, stale_bundle_gap
+    from beeverforge.knowledge.check import check_concepts
+    from beeverforge.knowledge.reader_view import reader_view
 
     report = check_concepts(got.path, source)
     log.info("knowledge bundle for %s: %s", getattr(project, "name", "?"), report.summary())
-    gap = stale_bundle_gap(report)
+    # THE FETCHED COPY IS THIS READER'S OWN (`fetch_bundle`): what does not match the checkout
+    # leaves it here, and the published bundle is never touched
+    gap = reader_view(got.path, report, source=repo).line()
     return got.path, [gap] if gap else []
 
 
@@ -652,6 +833,21 @@ def _guidance(can: tuple[str, ...] = ()) -> str:
     "the stale verdict, changing no code. The other two are a person reading the diff, and a "
     "repair pass spent on a NAMED change. A re-review is a paid model pass, so offer it as a "
     "choice with that cost said out loud, never as a formality on a verdict that is current.\n"
+    "- A DEFECT ONLY THE FACTORY'S OPERATORS CAN FIX — of the platform, a credential or a "
+    "permission it lacks, a pipeline, registry or branch rule it cannot change — goes to them "
+    "through you: end with [[AVISO_OPERADORES: <what you saw, naming the card>; <the card>]] on "
+    "its own line. "
+    "They are told at once, with no yes, and the platform says so under your answer. Never tell "
+    "the person to report it, nor to find whoever has access.\n"
+    "- WORK THAT WAITS FOR SOMEBODY OUTSIDE THE FACTORY — an action in a system you have no access "
+    "to, which the operators cannot take either — is written down by you: end with [[DE_FORA: "
+    "<what has to be done>; <where>; <who can do it>; <the card>]] on its own line. The platform "
+    "writes the text to send them under your answer, and lists it until somebody says it is "
+    "done.\n"
+    "- ASKED FOR THE EVIDENCE THAT A CARD'S TESTS PASS — the run, its commit, its date, the tests "
+    "and their results — end with [[TEST_EVIDENCE: #NN]] on its own line. The platform reads the "
+    "runs and writes what they hold under your answer, and offers to run the project's pipeline "
+    "when none holds them. Say none of those facts yourself, and never that there is no evidence.\n"
     "- ALWAYS name each task by its TITLE, not just the number (the reader may be on mobile): "
     "e.g. '#69 Plan 88.1 — Spreadsheet import', never just '#69'.\n"
     "- WHAT YOU CAN ACTUALLY DO for the person asking, and it is only this list — an action that "
@@ -1259,6 +1455,23 @@ async def _verdicts(client, jobs: list[dict]) -> dict[str, dict]:
     return out
 
 
+def jobs_about(project, jobs: list[dict], card: str) -> list[dict]:
+    """The jobs of `card` and of the cards it waits for, out of `jobs`: what an answer about one
+    card is told of the factory. The card's waits are read from the tracker; a read that fails
+    leaves the card's own job alone, said in the log, and never every job."""
+    from beeverforge.contracts.refs import canonical_ref
+
+    wanted = {canonical_ref(card)}
+    try:
+        from beeverforge.runtime.waits import waits_of
+
+        wanted |= {canonical_ref(w) for w in waits_of(tracker_for(project).get_ticket(f"#{card}"))}
+    except Exception as exc:  # noqa: BLE001 — the card's own job is still said
+        log.info("the waits of #%s could not be read for an answer about it (%s)", card,
+                 str(exc)[:120])
+    return [j for j in jobs if canonical_ref(str(j.get("issue") or "")) in wanted]
+
+
 def gather_jobs(project) -> list[dict]:
     """This project's live jobs, each ENRICHED with what a human sees: the ticket's real state and
     title from the TRACKER, its BOARD column, and what the factory's own review and gates found.
@@ -1294,6 +1507,12 @@ def gather_jobs(project) -> list[dict]:
     except Exception as exc:  # noqa: BLE001 — a Temporal hiccup must not sink the answer
         log.warning("could not read job state for %s: %s", getattr(project, "name", "?"), exc)
         return []
+
+    # A JOB AT A MERGE THAT HAPPENED IS A MERGED CARD (`card_state.read_now`): the reading the
+    # product owner role and the board are handed
+    from beeverforge.runtime import card_state
+
+    jobs = card_state.read_now(project, jobs)
 
     # THE TWO READS ARE INSIDE A GUARD AND THE TEMPORAL READ IS ITS OWN. `answer()` calls this
     # OUTSIDE the try that catches agent trouble, so anything escaping here answers a person's

@@ -13,7 +13,7 @@ the model that understood both had no act to hand them to. The claims, each a ro
      rest counted, and a change waiting on the person outranks it; an act that did not parse is
      lost loudly;
   2. the engine stages the act through the branch the pattern reached, the role's reply in front
-     of the question and of a refusal; a second act is said to wait, in front of a question only;
+     of the question; a second act is said to wait, in front of a question only;
      a drop's question shows the reason that will be written;
   3. one way in: a sentence alone no longer acts, and every kind the confirmation executes is
      proposed by a marker or listed as still reached by a sentence;
@@ -49,22 +49,30 @@ MUTATIONS = [
      "        value = value[1:-1].strip()",
      "    value = value.strip(\"\".join(_QUOTE_PAIRS) + \"\".join(_QUOTE_PAIRS.values())).strip()"),
     ("a reply that is only the act is told as a harness that returned nothing", ROLE,
-     "    return ProductAnswer(ok=bool(text) or act is not None, text=text, raw=raw,",
-     "    return ProductAnswer(ok=bool(text), text=text, raw=raw,"),
+     # re-pinned 2026-12-11: a reply that only reopens an acceptance is an answer too (K2);
+     # re-pinned 2026-12-12: …and one that only tells the operators (`notices`), or says an act
+     # was not done (`lost_acts`)
+     # re-pinned 2026-12-14: …and one that only puts cards in the queue (`starts`)
+     "    return ProductAnswer(ok=bool(text) or act is not None or starts or bool(reopen)\n",
+     "    return ProductAnswer(ok=bool(text) or bool(reopen) or bool(notices)\n"),
     ("a second act in one reply is staged over the first", ROLE,
      "    act = None if (adjusted or accepted) or not acts else acts[0]",
      "    act = None if (adjusted or accepted) or not acts else acts[-1]"),
     ("the acts a reply carried past the first are not counted", ROLE,
-     "                         acts_not_staged=len(acts) - 1 if act else 0,",
+     # RE-PINNED 2026-12-12: the count is of the acts of another kind than a batch's
+     # RE-PINNED 2026-12-14: and a start of the agreed work beside another act is one of them
+     "                         acts_not_staged=(len(others) + (starts and not beside)) if act else 0,",
      "                         acts_not_staged=0,"),
     ("an act on a requirement is read beside a change waiting on the person", ROLE,
      "    act = None if (adjusted or accepted) or not acts else acts[0]",
      "    act = None if not acts else acts[0]"),
+    # RE-PINNED 2026-12-12: the net is one place (`role._sweep`), for a marker balanced or left
+    # open alike — one row, which the tests of both shapes hold
     ("an act that did not parse is dropped in silence", ROLE,
-     "    lost = [x for x in markers if _ACT_SHAPED_RE.match(x)]",
-     "    lost = []"),
-    ("an act left open is dropped in silence", ROLE,
-     "        _say_lost_acts(unclosed)\n", ""),
+     # re-pinned 2026-12-12: the act is read in `lost_act`, the one place both roles name it
+     "    return LOST_ACT_OF.get(plain)", "    return None"),
+    # RETIRED 2026-12-12: "an act left open is dropped in silence" — the open marker goes through
+    # the same line of `_sweep` as the balanced one, which the row above cuts
 
     # 2. the engine
     ("the engine ignores an act the role proposed", ENGINE,
@@ -78,9 +86,10 @@ MUTATIONS = [
      '                                "later": later},',
      '                                "preamble": "",\n'
      '                                "later": later},'),
+    # re-pinned 2026-12-14: what is left out is named, with why (`engine._later`)
     ("a second act is left unstaged without a word to the person", ENGINE,
-     '                 if getattr(answer, "acts_not_staged", 0) else "")',
-     '                 if False else "")'),
+     '    return f"{said}\\n\\n" if said else ""\n',
+     '    return ""\n'),
     ("the second act is said to wait where nothing was staged", ENGINE,
      '                                "preamble": f"{answer.text}\\n\\n" if answer.text else "",\n'
      '                                "later": later},',
@@ -90,15 +99,14 @@ MUTATIONS = [
     ("the second act's wait is never said", ENGINE,
      '    asking = preamble + captures.get("later", "")',
      "    asking = preamble"),
-    ("a refusal after a proposed act is said in the pattern's voice, the role's reply lost",
-     ENGINE,
-     "        if preamble:\n            return preamble + sentence",
-     "        if False:\n            return preamble + sentence"),
-    ("a requirement the base does not have is said without the role's reply", ENGINE,
+    # A REFUSAL IS SAID WITHOUT THE REPLY since 2026-12-13
+    # (`the_reply_never_claims_an_act_the_platform_did_not_do.py`), and without the role's name
+    ("a requirement the base does not have is said behind the role's name", ENGINE,
      '                                                   "" if preamble else name, lang)\n'
-     "        if instead:\n            return preamble + instead\n        if req.is_promise:",
-     '                                                   "" if preamble else name, lang)\n'
-     "        if instead:\n            return instead\n        if req.is_promise:", PINNED),
+     "        if instead:\n            return undone(preamble, instead)\n        if req.is_promise:",
+     "                                                   name, lang)\n"
+     "        if instead:\n            return undone(preamble, instead)\n        if req.is_promise:",
+     PINNED),
     ("a drop's question hides the reason that will be written", ENGINE,
      "                                was_a_promise=was_a_promise, reason=reason, language=lang)",
      "                                was_a_promise=was_a_promise, language=lang)"),
@@ -119,11 +127,12 @@ MUTATIONS = [
     ("the decision's instruction stops ruling out one still being discussed", "beeverforge/product/acts.py",
      '"them (that is [[DECISAO: …]]), nor for one still being discussed.\\n\\n"',
      '"them (that is [[DECISAO: …]]).\\n\\n"', DECISION),
-    ("the prompt stops asking for one act per reply", "beeverforge/product/acts.py",
-     ' ONE ACT PER REPLY: when they ask "\n'
-     '            "for two at once, end with the first and say in your reply that the other'
-     ' comes after "\n'
-     '            "they answer this one.\\n\\n"',
+    # re-pinned 2026-12-14: the rule is a marker for EVERY act asked for, never one at a time
+    ("the prompt stops asking for a marker for every act", "beeverforge/product/acts.py",
+     ' EVERY ACT THEY ASKED FOR has its "\n'
+     '            "marker, all in one reply: the platform stages what one proposal holds and names'
+     ' the "\n'
+     '            "rest — never say you can do one thing at a time.\\n\\n"',
      '\\n\\n"'),
     ("the alignment sends the person on before the agreement is answered", VOICE,
      # RE-PINNED 2026-10-11 (#565 slice b): the alignment is proposed too, so the sentence asks to

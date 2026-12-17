@@ -96,7 +96,13 @@ def _loop(extra: dict) -> Loop | None:
         return None
 
 
-def read(project: str, *, scan=None) -> list[Loop]:
+class LedgerUnreadable(RuntimeError):
+    """The loop ledger would not answer. Raised by `read(..., strict=True)` for the caller that
+    must not mistake an outage for "nothing was ever recorded" or for "done": a reply sent once per
+    comment (an unread ledger answered nothing, never everything again), a reopening, a close."""
+
+
+def read(project: str, *, scan=None, strict: bool = False) -> list[Loop]:
     """Every loop row for a project, oldest first — read by INDEX, not by scanning the table.
 
     An unreadable ledger returns nothing AND SAYS SO. Silence here would mean every remedy looks
@@ -107,7 +113,10 @@ def read(project: str, *, scan=None) -> list[Loop]:
     swallowed to `[]` below this, so the `except` was unreachable and the log line it exists to
     emit had never been written. Degrading here is still the right call — an agent pass that stops
     because the memory is down is worse than one that proceeds without it — but it is now a choice
-    this function makes rather than one made for it by a layer that told it nothing."""
+    this function makes rather than one made for it by a layer that told it nothing.
+
+    `strict` IS FOR A CALLER THAT ACTS ON THE ABSENCE OF A ROW: an unreadable ledger raises
+    `LedgerUnreadable` (after the same log line) instead of reading as empty."""
     try:
         if scan is None:
             from beeverforge.observability.query import records_of_kind
@@ -127,6 +136,8 @@ def read(project: str, *, scan=None) -> list[Loop]:
         log.error(
             "COULD NOT READ THE LOOP LEDGER for %s (%s) — the agents will act correctly but with "
             "no memory: every remedy will look untried and every question unasked", project, exc)
+        if strict:
+            raise LedgerUnreadable(f"the loop ledger of {project} could not be read") from exc
         if _RAISES.get():
             raise
         return []

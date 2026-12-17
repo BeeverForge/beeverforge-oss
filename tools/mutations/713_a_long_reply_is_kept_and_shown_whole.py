@@ -64,8 +64,10 @@ MUTATIONS = [
      "beeverforge/memory/thread.py",
      # RE-PINNED 2026-12-09 (lot 6): what the read left out is `thread.reading`'s, handed to the
      # block by `thread.render` — the row cuts that hand-over
-     "                                 somebody=somebody, stamp=stamp, left_out=got.left_out)",
-     "                                 somebody=somebody, stamp=stamp, left_out=(0, 0))", LEFT_OUT),
+     # RE-PINNED 2026-12-12: the platform's labels follow it (what a yes performed)
+     "                                 somebody=somebody, stamp=stamp, left_out=got.left_out,\n",
+     "                                 somebody=somebody, stamp=stamp, left_out=(0, 0),\n",
+     LEFT_OUT),
 
     ("the window counts nothing it left out", TRANSCRIPT,
      "            left_turns, left_chars = left_turns + 1, left_chars + len(turn.text)\n",

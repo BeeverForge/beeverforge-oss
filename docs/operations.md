@@ -101,6 +101,18 @@ The headless agent is **not** a black box, and stalls fail loudly:
 - **Explicit permissions.** `--permission-mode acceptEdits` + `--allowedTools`:
   anything outside the grant is denied, not left waiting on an approval nobody will
   give.
+- **What a role tells the operators.** When the product owner or the Tech Lead meets something only
+  the factory's operators can fix — a defect of the platform, a credential or a permission it
+  lacks, a pipeline or branch rule it cannot change — it reports it itself (`beeverforge/ops/notice.py`) and
+  never sends the person to do so. Look for it in three places: the `BEEVERFORGE_OPERATOR_NOTICE`
+  log line (always, with the notice's id, the card, the conversation, what was seen and the
+  person's words, credentials scrubbed); the project's messages on the panel
+  (`/api/messages/{project}`), as an open question with the token `notice:<day>:<digest>` —
+  answer it "Resolved" or "Not the factory's" and the person is told in the conversation it came
+  from; and, for a project whose channel is not the panel, that channel. A notice about a card also
+  leaves a comment on it. One defect is one notice a day (the same card, or the same words in the
+  same conversation), and a project's inbox takes at most 20 a day:
+  `BEEVERFORGE_OPERATOR_NOTICE_BOUND` names the one the log line alone holds.
 
 ### The job journal (structured, queryable)
 
@@ -176,13 +188,15 @@ board driven by the framework needs these six single-select Status options, and 
 | **In progress** | Running (or a rate-limit **pause**, which auto-resumes). | the framework |
 | **In review** | PR open / merged / promoting — being overseen. | the framework |
 | **Needs Review** *(optional)* | PR open, **waiting on a person** — their review, or the click that merges it. The factory's own review may have rejected it (the PR says so). | **you** (review, merge) |
-| **Needs Action** | **Parked, waiting on YOUR decision** — the ticket comment says what. | **you** |
+| **Needs Tech Intervention** | **Parked, waiting on YOUR decision** — the ticket comment says what. | **you** |
 | **Done** | Completed. | — |
 
-**`Needs Action` is required.** `beeverforge project init` creates a NEW board with all seven
+**An existing board's column is renamed once, after the upgrade:** `beeverforge act board_rename_column -p <project> -P key=needs_action -P name="Needs Tech Intervention"`. Until it runs, a board that still says *Needs Action* works as before. The act renames the column and nothing else (every card stays where it is), says so when it is already named, and refuses when another column has the name. It renames a local board and an Azure Boards board; on GitHub Projects and Jira rename the option or status by hand.
+
+**`Needs Tech Intervention` is required.** `beeverforge project init` creates a NEW board with all seven
 options; on an **existing** board add it **by hand in the GitHub UI** — the API mutation that
 edits a Status field (`updateProjectV2Field`) re-mints every option id and drops every card's
-Status assignment, which is worse than the click it saves. Name it exactly `Needs Action` (a
+Status assignment, which is worse than the click it saves. Name it exactly `Needs Tech Intervention` (a board that still says `Needs Action` keeps working) (a
 red colour, placed after *In progress*, reads best). It's where `needs_refinement` / `on_hold` /
 `failed` land, so a ticket that needs you never hides among the un-started Backlog items.
 Until the column exists, those states **fall back to Backlog** (safe, old behaviour) — so a
@@ -191,14 +205,14 @@ missing column degrades, it never breaks; but you lose the at-a-glance "these ne
 **`Needs Review` is optional.** It keeps a pull request that only waits for a person apart from
 the cards that are stuck. It covers the whole human gate at the pull request, the review and the
 merge click: the factory has one gate there and does not tell the two waits apart, so a pull
-request you approved and have yet to merge stays in *Needs Review* until it is merged. A board without the option puts those pull requests in `Needs Action`,
-as before; add it by hand, the same way, between *In review* and *Needs Action*, to opt in — an
+request you approved and have yet to merge stays in *Needs Review* until it is merged. A board without the option puts those pull requests in `Needs Tech Intervention`,
+as before; add it by hand, the same way, between *In review* and *Needs Tech Intervention*, to opt in — an
 option of exactly that name is used without a `columns:` entry. The platform's own board (no
 GitHub) gets it when you re-run `beeverforge project init`, which adds the missing column in
 place and renames nothing (when another of its columns is already called *Needs Review*, it adds
 none and says so: name `needs_review` under the tracker's `columns` option to opt in); on Jira and Azure Boards the factory moves cards there only when
 `status_map` (Jira) or `columns` and `state_map` (Azure) name it for the `needs_review` key.
-Opting in moves no card: a pull request already in *Needs Action* waiting on a reviewer stays
+Opting in moves no card: a pull request already in *Needs Tech Intervention* waiting on a reviewer stays
 there until the factory next moves it (a re-review sends it to *Needs Review*; the merge sends it
 to *In review*, and it reaches *Done* once the change is delivered, at once when the project's
 `.beeverforge/project.yaml` declares no `post_merge_deploy:` and no `environments:`); on GitHub
@@ -422,18 +436,84 @@ No acceptance criteria → the SPEC_VALIDATION gate bounces it to refinement.
   When the worker's clone does not hold that branch it is read from the forge, and a branch the
   forge does not have either is refused by name before an agent starts: the job never runs
   against another base instead (#354). Absent, the manifest's `base_branch` is used.
-- **`depends_on`** holds a card at pickup. A card is not started while a card it names (same
-  board, canonical ref) is still open: waiting in the TO-DO column (including one its repository's
-  box gate holds this scan), or running as a job of the project (in progress or parked). It stays
-  in the column and is picked up on a later scan, once those cards are no longer in the TO-DO column
-  and have no running or parked job; a dependency that is closed, or not on this board, holds
+- **`depends_on`** holds a card at pickup **until every card it names is delivered**. It stays in
+  the TO-DO column, with the cards it waits for and why written on it, and starts by itself on the
+  next scan after the last of them is delivered: nobody approves it again. A card it names holds it
+  while it is open anywhere (in the column, in the backlog, running, in review or parked), and also:
+
+  | The card it waits for | What is said on the card that waits | What ends the wait |
+  |---|---|---|
+  | is merged, and a deploy or a stage the project declares after the merge is not green yet | merged and not delivered | the delivery, by itself |
+  | was split into other cards | it waits for every part | the delivery of every part, by itself |
+  | was closed without being delivered (not planned, a duplicate) | that, by its number | a product admin |
+  | is not found by the tracker | that, by its number | a product admin |
+  | could not be read, or its record could not | nothing for the first reads, then that | the read that answers |
+
+  The two a product admin ends used to let the card start. A product admin ends a wait by telling the product owner
+  "#134 does not wait for #146", or which card it waits for instead (`product_correct_split`); the
+  factory never removes one. Cards that wait for nothing go on past it. A delivered card holds
   nothing. If the running jobs cannot be listed, the scan fails and is retried rather than starting
-  the card. The check reads no card of its own: it uses the
-  column read and the floor's running jobs, and the worker's log names the held card and what it
-  waits on (`BEEVERFORGE_PICKUP_WAITS`). A split's parts, whose predecessors the split writes into
-  `depends_on`, start one at a time. A cycle of waits holds nobody. You can still stack the work
-  with `base_branch`. One ref may be written bare (`depends_on: "#7"`) or as a list; any other
+  the card. A card in the column or running is asked about without a read of its own, and the
+  worker's log names the held card and what it waits on (`BEEVERFORGE_PICKUP_WAITS`, and
+  `BEEVERFORGE_PICKUP_BLOCKED` for the table above). A split's parts, whose predecessors the split writes into
+  `depends_on`, start one at a time. A circle of waits holds every card in it and every
+  card that waits on one, at the pickup and at a start by name, `force` included: none of them can
+  be delivered first, and each is told the circle on its card. A product admin ends it by telling
+  the product owner what one of them really waits for. A breakdown never files one, and an edit
+  that would close one is refused with the circle. You can still stack the work with `base_branch`. One ref may be written bare (`depends_on: "#7"`) or as a list; any other
   shape (a bare number, a mapping) is read as no dependency, with a warning naming the card.
+- **The queue is the authorisation to start, and it can be given ahead.** A card in the TO-DO column
+  may start; the card's record says who put it there and when (`promoted`). Cards can be authorised
+  together while some still wait for others, and each starts when what it waits for is delivered. It
+  is given to cards, never to a requirement: a card filed later under the same requirement is born in
+  the backlog. Whoever may authorise can take it back before the card starts. The card goes back to
+  the backlog with who and when recorded, the others keep their places, and the record holds the card
+  even while the board has not taken the move. It is asked once more after the check before the lane,
+  so a card taken out while it was being checked does not start (`BEEVERFORGE_PICKUP_NOT_AUTHORISED`).
+- **What a card waits for is a decision, never a mention (#1025).** A card is never held,
+  returned, blocked or reordered because its title or a criterion names another card ("belongs to
+  #146", "see #12", "the #30 inbox"). `depends_on` has three states: absent is *not decided*,
+  `depends_on: []` (or `none`) is *decided: nothing*, and a ref or a list is *decided: these*.
+  Beside it the factory writes who decided (`depends_on_decided_by`), when
+  (`depends_on_decided_at`) and the sentence it relied on (`depends_on_because`):
+
+  ```yaml
+  depends_on: ["#146"]
+  depends_on_decided_by: tech-lead
+  depends_on_decided_at: "2026-12-10T14:03:00+00:00"
+  depends_on_because: works once #146 is delivered
+  ```
+
+  The cards the Tech Lead writes (a breakdown's, a split's children) are decided when written. A
+  card nobody decided for, whose text names cards open on its board, is decided once at its start:
+  the sizing call is asked whether each must be delivered first, and the answer is written on the
+  card with one comment saying what was decided, the sentence and how to change it. A card that then
+  waits stays in To-do (`BEEVERFORGE_WAITS_DECIDED`). When that judgement cannot run the card is
+  neither started nor returned, is told once, is tried again at the next poll
+  (`BEEVERFORGE_WAITS_UNDECIDED`), and after three tries a person is asked. A person changes any
+  card's wait, on any card not started, with `product_correct_split` (`depends_on=none` or a list,
+  and a `reason`) or by telling the product owner ("#134 does not wait for #146"); it sticks.
+- **A wait names one card, or somebody says which it means before the card starts.** An entry is a
+  card's reference, alone or first and then explained (`"#52 — the list"`, `"#52: the list"`,
+  `"acme/web#4 (the list)"`, and `"PROJ-31 - the list"` on a board whose cards are keyed `PROJ`).
+  Anything else (`"card 3 — the list"`, `"#49–#67"`, a requirement's number, a sentence) names no
+  card: it holds nothing by itself, and the board, the pickup's comment and both roles say it could
+  not be read. A breakdown sends such a wait back to the card's writer once, beside the list of its
+  cards; what is left is written apart, with nobody as having decided:
+
+  ```yaml
+  depends_on: ["#72"]
+  depends_on_unread: ["card 3 — the list"]
+  ```
+
+  At its start the Tech Lead is shown the words and the cards they can mean (the ones that execute the
+  same requirement, and the ones the words number or whose requirement they name), in the sizing call,
+  and what it answers is written as its decision, beside the cards already there. What it cannot say is
+  held and retried as above, then asked of a person; words a person wrote are asked of that person at
+  once and never judged. A verdict recorded before does not start such a card; a product admin's
+  `force=yes` does. The log names each: `BEEVERFORGE_WAITS_NOT_A_CARD` (read),
+  `BEEVERFORGE_CARD_WAIT_NAMES_NO_CARD` (filed so), `BEEVERFORGE_WAITS_BOARD_UNREAD` and
+  `BEEVERFORGE_WAITS_CARDS_CUT` (the cards could not be read, or were too many to show).
 
 A criterion can also be a Gherkin scenario, and **one scenario is one criterion**, which reaches
 the agent and the reviewer whole. Its steps can be plain lines or one `- ` per step, in English
@@ -629,10 +709,28 @@ beeverforge run myapp 142 --sandbox container      # drive issue #142 end-to-end
 **Board setup (one-time, per project's GitHub Projects board):** the Status field must have
 the six options above (and *Needs Review* if you want it) — `beeverforge project init` creates a
 new board with all seven; on an
-existing board **add `Needs Action` by hand** (editing the Status field by API re-mints every
+existing board **add `Needs Tech Intervention` by hand** (editing the Status field by API re-mints every
 option id and wipes assignments; exact name, red, after *In progress*). Record the board in the
 registry entry (`board_owner` + `board_number`). Without the column the framework still runs;
-parked tickets just fall back to Backlog instead of `Needs Action`.
+parked tickets just fall back to Backlog instead of `Needs Tech Intervention`.
+
+**Design records live in the product's context repository** (T7). A project whose product names a
+context repository moves the records it keeps under its code repository's docs with
+`beeverforge records move myapp` — a dry run first: read it, the tests that open a moved file
+above all, named as failing until adapted — then `beeverforge records move myapp --apply`, which
+commits them into the context repository and files ONE card in the project, in its backlog: taking
+the records out of the code repository is a change to that code, so the builder does it, adapting
+every file that cites them, under the project's gates and review (a pointer file, and
+`docs.records: context` in the manifest). Queue the card when it should run; until it is delivered
+the records are in both places and every pass reads them once, from the context repository. From
+then on a card that asks for a design record is delivered
+into the context repository: its builder writes it in the workspace's `.beeverforge-outbox/`, the
+review reads it, and the factory files it — no pull request, no merge, no deploy — and a filing
+that fails parks the job with the documents kept, for `resume` to file them again. A card that cites
+a record by its old path still finds it, at the start check, in the builder's brief and in the
+review; the move corrects the open cards that do, and `beeverforge records cards myapp` lists and
+corrects them for a project whose records moved before. See the
+[CLI reference](reference/cli.md).
 
 ## What the framework decides before it runs a ticket (ADR-0013)
 
@@ -647,13 +745,271 @@ cohesive, independent, testable outcome? (File count is *not* a criterion.) Then
   closed. Single-line strict runs them one at a time, each on the prior child's merge — so a
   dependency between them is safe with no `depends_on`. (`split_to_todo: false` keeps children
   in Backlog for manual sequencing.)
-- **unclear** → parks in **Needs Action** with questions; you clarify, then Resume.
+- **unclear** → the card goes back to the **backlog, awaiting refinement with the product
+  owner**, with the questions — before any job of it exists (see *Ready before the lane* below).
+- **not ready** (material the builder cannot open in the code repository or in the product's
+  documents at the commit the card cites, a criterion nothing can prove — every criterion needs a
+  proof, named or decided: `test`, `gate:<name>`, `reading`, `after-merge`, `manual-verify` — a
+  deliverable that is not the builder's) → the same: the **backlog, awaiting refinement with the
+  product owner**, with the start check's one sentence on the card and in the product owner's
+  question. Never Needs Tech Intervention: no run waits on anybody.
+- **a project gap** (a criterion's proof this project cannot run: no gate runs tests, no
+  `post_merge_deploy` watch for what is seen after the merge, a criterion that names an artefact of
+  the run on a forge that cannot list one, `review_mode: off` for a reading) →
+  a capability the deployment lacks, not the product owner's: the card does not start and goes
+  back to the **backlog**, where it holds no queue; the operators are told once
+  (`BEEVERFORGE_TOLD_THE_OPERATORS` in the worker's log, and the project's channel) and the
+  requester is told once on the card, plainly, that the factory cannot do this yet and who was
+  told. Nothing is recorded as a refinement and the product owner is not asked. Declare what is
+  missing in the manifest, then queue the card again.
+- **ready** → each criterion's proof is written on the card (`proves_with`), with one comment that
+  says how the card will end ("merges by itself when …; nobody is asked", or "will wait for
+  <requester> to verify criterion 2 by hand"). A hold at the merge the start check could have known
+  is counted as an escape (`BEEVERFORGE_READINESS_ESCAPED`, on the floor as `start_check.escaped`).
+
+**A refinement is the product owner's, never the lane's.** A run that finds the card itself needs
+refinement — it changed nothing, the card is not code, its spec or its size is the problem — does
+not park: the job ends, the lane frees, and the card goes back to the backlog awaiting refinement,
+with the run's own finding (what was missing, where it looked, what it would need) on the card. The
+product owner takes it to the card's requester in a needs-action conversation, and proposes a
+correction when it can draft one, applied after their yes; when the same card comes back twice
+unchanged, the product admins are asked. A park that is about the RUN — a decision mid-run, the
+review, the merge, a check the builder can repair — stays a park.
+
+**The product owner is asked from the builder's finding.** When the builder ended with its
+missing-material block, the card's record keeps what it needed, each place it looked and what would
+unblock it, word for word, and the question put to the requester is built from those parts. A pass
+that changed nothing and gave no block is asked about as that — "the builder gave no reason", its
+last words quoted, and whether what the card asks for is already true.
+
+**A run that could not read the product's documents is yours, not the product owner's.** When the
+context repository could not be read, the job's box cannot be lent it, or the box could not open
+what it was lent (the run reads one file of it from inside the box before any pass is told it is
+there: a mount the daemon resolved to an empty directory, or files the box's user may not read),
+and the pass delivered nothing, the job parks `on_hold`, and the park carries what the builder said
+it lacked. When the documents could not be read or opened, its cause is `environment` and its note
+says why: make them readable to the deployment (`BEEVERFORGE_PRODUCT_MATERIAL_UNREAD` in the
+worker's log names the reason) and `resume` the job. When the job's box cannot lend a directory
+read only at all, its cause is `platform-capability`: a resume in the same kind of box parks it
+again, so the note asks for a box that can lend one (the container box). Either way the card is not
+marked as awaiting refinement and nobody is asked to rewrite it.
+
+**A workspace that could not be prepared is yours — when the builder could not mend it.** A project's
+`setup:` command that fails because of the repository's own files gives the builder one pass to
+repair them, and the job goes on. What reaches you is the rest, `failed`, with the command, its
+output and — where the builder had its pass — what it said: a credential that was refused, a network
+that did not answer, something the box lacks, or a failure one pass did not settle. The log says which
+(`BEEVERFORGE_WORKSPACE_UNPREPARED … cause=credential|network|box|repository`). The card names
+nobody and says nothing is asked of whoever asked for it. Fix the cause and `resume`.
+
+**A card is not started again unchanged.** Every start door (the pickup, the manual scan, a start
+by name, the ask to queue) refuses a card whose last run ended without delivering — it needed
+refinement, or a person skipped or stopped it — while nothing on it changed: same text, no
+correction, resume or answer through the platform, no person's comment since. It goes back to the
+backlog with one comment per (card, text) that quotes the earlier reason and its date and says what
+lets it run. What people said on the card since that ending is handed to the next run as part of
+the builder's brief (who, when, the words), BY AUTHORITY: what the card's requester, a product
+admin or the person who answered the card's question said is an instruction the builder follows;
+anything else is context it is told never to follow. A comment is signed with the tracker's login,
+so declare whose it is in the project's `people:` (login → the id `product.admins` lists) on a
+hosted tracker, or an admin's comment is context; a card whose requester could not be read is said
+in the worker's log (`BEEVERFORGE_INSTRUCTION_STANDING_UNREAD`). When the card's thread could not be read at all —
+its tracker answered "could not look", or raised — the log says `BEEVERFORGE_INSTRUCTION_UNREAD`;
+a record that cannot be read is `BEEVERFORGE_ENDING_UNREAD`, said once, and the run then carries
+what was said since its last run. A card that never ran is handed what people said on it
+since a person last wrote its text; what the factory itself writes on the card — its criteria's
+kinds, what it delivers, what it waits for — never hides a word of it. A product admin can start it as it is
+with `force=yes` (recorded as `BEEVERFORGE_UNCHANGED_FORCED`). "Unchanged" counts the requirement the card executes, as its next
+run would be handed it: a card aligned to a revised requirement, or one that pins no commit and
+whose requirement was revised, starts again; a commit to the context repository that changes
+neither does not. After upgrading from a build that parked refinements, run
+`beeverforge act end_refinement_parks` once: it ends every job still parked as needs refinement,
+frees the lanes, puts each card back awaiting refinement with the park's own finding, asks the
+product owner, and lists what it did. It leaves a park whose declared cause is yours to repair.
+After upgrading from a build whose needs-action conversations settled only by an answer, run
+`beeverforge act settle_needs_action_moved_on` once (`project=<name>` narrows it): every open
+needs-action conversation whose card moved on since it was asked — queued, started, delivered,
+closed, corrected, resumed, read from the card's record, or the card closed or delivered where it
+is now — or whose requirement is accepted or dropped now, is settled with the line the door would
+have written; it lists what it settled and what it left, with why, and a second run says "nothing
+to do".
+
+**An acceptance settled by mistake is reopened.** A person's "yes" answers what was last asked in
+their conversation; a delivery recorded as accepted by an answer meant for another question (on a
+build before that rule) is reopened with `beeverforge act reopen_acceptance project=<name>
+requirement=<n>`: a new acceptance opens with what the closed one carried, the question is asked
+again where it was asked, and the answer says what it did — "nothing to do" when it is already
+open. A release is never reopened: its verdict went through the card's door. The product owner
+role does the same with its act when a person tells it a yes was meant for something else.
+
+**The roles are told the lane.** The product owner role and the Tech Lead read, for every live or
+parked job, its project's lane — how many cards it builds at a time, which card holds it and since
+when, what waits behind it and what frees it — and the floor only as the deployment's ceiling.
+
+### Ready before the lane: no card takes a lane before it is verified
+
+**The pre-flight runs at every start door, before a job of the card exists** — the pickup, the
+manual scan, a start by name (the panel, `beeverforge act start`, the command-line starter), the
+ask to queue and the attended `beeverforge run` — and a card it does not verify never takes the
+project's lane. The job's own pre-flight only reads the verdict its door recorded; a card that
+changed between its door and its job ends that job at once (`skipped`, "not verified before the
+lane") and is checked again at the next pickup.
+
+**The door stands in SHADOW until you say `gate`** — in the project's registry entry, never the
+manifest:
+
+```yaml
+- name: invoices
+  door: gate       # the door may hold a card; omitted (or `shadow`) it judges, records, holds nothing
+```
+
+A new gate starts as a witness. In shadow the door judges every card at every start and records
+the verdict it WOULD have given, and holds nothing for it: a card it finds not ready starts, with
+no word on the card and nothing routed (`BEEVERFORGE_DOOR_WOULD_HAVE_HELD` in the log), and a door
+that could not run starts the card unjudged. What then happens to the card is counted against the
+verdict (see *Measured* below), so you read what the door would have done on your own work before
+it is allowed to stop any of it. What stopped a start before this door existed stops it in both
+modes: what the card DECLARES against the start check (a gate it names that the project lacks, a
+deliverable that is not the builder's, a person's verification nobody accepted), a card too large
+(split), a card that cannot be sized, a wait the Tech Lead decided. Shadow switches none of it off:
+a card the door would have held still goes on as every card that starts — what it delivers is said
+on it, it is sized, what it waits for and its criteria's kinds are decided. Any other word than
+`shadow` or `gate` is refused when the project loads.
+
+**In shadow nothing reaches the run: it is exactly the run it would have been.** A plan the door
+verified is recorded with the verdict and handed to nobody — the builder's brief carries no
+`## Plan`, as before the door existed. It is measured instead: when the card's run ends with a
+change (a pull request, or documents delivered), the worker compares the change with the plan,
+mechanically and with no model — per planned proof, the file the plan named (the test a check
+adds or runs, the document read against a criterion, else the files the step creates) **is in the
+change or is not**. A change nobody could read whole (the run could not read its diff, the list of
+its files was cut, a box older than this build) is neither a match nor a miss, and is said in the
+worker's log (`BEEVERFORGE_PLAN_NOT_COMPARED`). The plan is handed to the builder only at
+`door: gate`, where it is compared the same way.
+
+What the door checks, in order:
+
+1. **A verdict for the card's text, the commits a run would have** (the head of its repository,
+   the commit of the product's documents it is lent) **and what people said on the card since its
+   last run ended** is not judged again: no model is asked. A person's answer on the card changes
+   what its next run is handed, so the card is checked again with it.
+2. **The card's contract**, deterministically. A card the factory writes declares, per criterion,
+   what it relies on and how it is proven — in its front matter:
+
+   ```yaml
+   proves_with: ["new test: tests/test_rounding.py"]
+   needs: [["requirement:Rounding", "code:src/invoices/totals.py"]]
+   deliverable_path: docs/rounding-analysis.md   # only when it writes a document
+   ```
+
+   A reference is `code:<path>`, `context:<path>[@<commit>]` (the product's documents),
+   `requirement[:<section>]`, `card:#N` (a wait, which must be decided in `depends_on`),
+   `attachment:<name>` or `body:<passage>`; a comment is never one. A check is `gate:<name>`,
+   `new test: <path>` (a test the card adds), `read: <path>` (the criterion is a property of a
+   document or of the change itself, proven by reading it — `read: the change`) or
+   `manual-verify` (a person operates the product, and has accepted to). **The unit of existence
+   is the file**: a reference that names a file resolves in whichever tree holds it — the code
+   repository or the product's documents, whatever word it was written with — and a test, a
+   document and a new file need a place a run may write, not a folder that already exists. A
+   section of the requirement and a passage of the card point inside what the builder is handed
+   whole: a WRITER is told when one does not match; at a start door they are never missing. A
+   complete contract that resolves is **born ready**: it starts with no model asked.
+   **Only what the card declares and the trees contradict refuses it here.** What a pattern reads
+   off its prose — a screen word in a criterion that names no check, a phrase that reads like a
+   pointer to material — is a suspicion: the card is not born ready, and is rehearsed.
+3. **The rehearsal**, for a card nobody wrote by contract (by hand, or changed since its verdict,
+   or whose commits moved): ONE read-only model call — the sizing, the waits question and a plan of
+   every criterion — with exactly the builder's reach (the checkout, the product's documents as a
+   run is lent them, the requirement, the card, and what people said on the card since its last
+   run ended, which the builder is handed as its instruction), and **the builder's bar**: what is not in
+   the code yet is the card's work (or another card's), and only material or a decision that no
+   tree holds, and that the builder could only invent, is missing. What it notices below that bar
+   rides with the plan as a note. **The platform verifies the plan**, and blame follows the name:
+   a file the card itself names that no tree holds, a place it names that no run may write and a
+   person's verification nobody accepted are **the card's** — it is not ready; a file only the plan
+   named and misspelled is dropped from the plan and counted; a step that does not hold for what
+   only the plan named (it changes a file that is not there, its check names nothing the project
+   runs) and a criterion left unplanned are **the rehearsal's own failure** — the card is not
+   verified, and that is yours to know, never the product owner's. A verified plan is recorded
+   with the verdict; at `door: gate` it is handed to the builder as its `## Plan`.
+   **A criterion's kind is taken as given.** What proves a criterion — a *reading* of what the
+   card delivers, or a *check* something executes — is declared by the card's writer
+   (`proves_with: reading`) or decided by the start check before the card runs and written on it.
+   For a criterion that is a reading, the check the plan worded is not asked to run, is never "a
+   person must verify" and never missing, and the plan handed on says the card's kind.
+
+**The order, for a card that is judged** (the door reads the card again after each write, and its
+verdict is for the card as its run will read it): the start check's own stops; **what the card
+delivers** is said on it (`delivers:`, for a card that files documents into the product's context
+repository) — before the rehearsal is paid for, which is told where such a card's builder writes
+them; the rehearsal; **what the card waits for** is decided and written; **each criterion's kind**
+is written, for a card the sizer found fit; then the plan is verified and the verdict recorded —
+for that text, the commits a run would have, and what its run is handed of what people said on the
+card. A card somebody changed while it was being checked keeps the verdict of the text that was
+judged: its job ends at once and the next door judges the new text.
+
+**A card that is not ready is routed by its cause, and nothing parks it** (at a gate; in shadow
+nothing is routed):
+
+- **the card's content** — back to the backlog awaiting refinement with the product owner, who
+  takes the missing items to its requester with a **proposed wording** of the correction; a yes in
+  the needs-action conversation writes it on the card. When the material it lacks was pasted in the
+  card's thread by its requester or a product admin, the door files it in the product's documents
+  (`from-chat/`) and cites it on the card instead, and the card is checked again;
+- **a capability this deployment lacks** (a tool the box lacks, a repository it cannot read) **or
+  the rehearsal's own failure** (its plan did not hold, and the card named none of it) — yours:
+  the project's channel and the log are told (`BEEVERFORGE_TOLD_THE_OPERATORS`), the requester is
+  told plainly on the card that the factory cannot do this yet and that nothing on the card needs
+  to change, and the card goes back to the backlog, where it holds no queue. It is rehearsed again
+  when its text or the trees move; `force=yes` starts it as it is;
+- **a true wait** — the Tech Lead's decision of what the card waits for is written on it.
+
+A refusal fixed elsewhere — a gate added to the manifest, a document filed — **lifts by itself**
+when the commits it was validated against move: queue the card again, no comment or force needed.
+A product admin may start a card the door refused as it is, with `force=yes` (or `--force` on the
+command line): recorded as `BEEVERFORGE_NOT_READY_FORCED`, and counted as a **false hold** if it is
+delivered.
+
+**When the check cannot run** (the checkout failed, the model is down, its answer unreadable) the
+card is **not started** at a gate, is tried again at the next door, and after three doors in a row
+the channel is told (`BEEVERFORGE_REHEARSAL_COULD_NOT_RUN`); in shadow it starts unjudged, said in
+the log by the same name. `preflight.enabled: false` admits cards without a rehearsal, recorded as
+`not-rehearsed`; `preflight.code_check: false` keeps the rehearsal from exploring the checkout,
+and the platform still verifies every file against it.
+
+**Measured.** The counters are on the costs read (`/api/metrics`, `readiness`) and the floor's
+per-project read (`/api/floor`, with `door`: how the door stands):
+
+| counter | what it counts |
+|---|---|
+| `would_have_held` | in shadow: cards the door found not ready and let by, once per card and text |
+| `false_holds` | of those, the ones that were DELIVERED — the door was wrong; at a gate, a card refused, forced unchanged by an admin, and delivered |
+| `caught` | in shadow: of those, the ones that ended without delivery for the door's kind of cause — the door was right |
+| `escaped` | a card the door started (or would have) whose run ended without delivery for a cause the door should have caught, with the verdict it had, the builder's finding and the run's cost |
+| `held` | at a gate: every refusal, once per card and text |
+| `plans_recorded` | verified plans recorded with their verdict, once per card and text — in shadow and at a gate |
+| `plans_compared` | of those, the ones whose card's run ended with a change that could be read whole, so every planned proof is told present or absent |
+| `plans_matched` | of those, the ones whose every planned proof is in the change |
+
+The comparisons themselves are on the costs read (`readiness.plans`, newest first): the card, how
+the door stood, and per proof the file and whether it is in the change. A plan is compared once,
+with the first change its card's run made. `plans_recorded` minus `plans_compared` is what is not
+told yet: a run that has not ended with a change, a plan that names no file, a change nobody could
+read whole. In shadow, `plans_matched` of `plans_compared` is how often a builder that never saw
+the plan did what it said — the measure of the plan a replay cannot give.
+
+A false hold nobody forces is never seen at a gate — a person rewords the card until the door lets
+it by — which is why the door is read in shadow first. **Say `door: gate` when** `false_holds` is
+zero, or every one of them is a hold you would have wanted, over enough cards to mean something,
+and `caught` shows it sees what stops your runs. A change to the contract or the rehearsal is
+replayed first on a deployment's labelled history with `tools/evaluate_readiness.py` (its docstring
+says how), and ships only if neither CAUGHT nor WRONGLY REFUSED gets worse.
 
 If a well-sized ticket still stops mid-work (the agent gets stuck / hits the per-invocation
 turn cap), it does **not** go to a human first: a bounded **recovery ladder** (continue the
 same session, then a fresh recovery pass that may *simplify* scope) tries to finish it, all
 within a **ticket-wide effort budget** (`effort_budget_turns`). Only when that's exhausted does
-it park in **Needs Action** — with a *decision-shaped* message (split the remainder, or raise
+it park in **Needs Tech Intervention** — with a *decision-shaped* message (split the remainder, or raise
 the budget and Resume) — and the partial work is always **preserved** on the branch, never
 discarded. See ADR-0013 and `docs/rotation-and-retention.md`.
 

@@ -193,6 +193,9 @@ class Ack(BaseModel):
     duplicate: bool = False
     text: str = ""
     reason: str = ""
+    #: The language the acknowledgement is in — the MESSAGE's, as the turn will answer it
+    #: (`product/language.py`, K6), "" when there is none (a refusal, an event).
+    language: str = ""
 
 
 # ── the conversation's name ─────────────────────────────────────────────────────────────────────
@@ -316,15 +319,19 @@ async def _admit(message: Message, *, project=None, client=None,
     wid = workflow_id(key, message.conversation)
     cfg = getattr(project, "product", None)
     event = bool(message.replies)
+    # A CONVERSATION THE PLATFORM OPENED TO ASK THIS PERSON is one with the role (ADR-0051 D14 as
+    # amended): read from what the conversation IS, before anything else is read
+    asked = (not event and not is_direct(message)
+             and await asyncio.to_thread(_asks, project, message))
     took_part = False
-    if not event and _asks_whether_the_role_took_part(message):
+    if not event and not asked and _asks_whether_the_role_took_part(message):
         from beeverforge.memory import transcript
 
         took_part = await asyncio.to_thread(transcript.took_part, project,
                                             conversation=message.conversation)
     arrival = _arrival(message, project, fast=not event and reads_only(message.text),
                        agent_name=getattr(cfg, "agent_name", "") or "", took_part=took_part,
-                       kind=kind if event else "")
+                       kind=kind if event else "", asked=asked)
     try:
         from beeverforge.runtime.temporal import TASK_QUEUE
         from beeverforge.runtime.temporal.io import ConversationInput
@@ -345,12 +352,34 @@ async def _admit(message: Message, *, project=None, client=None,
                    reason=f"the durable engine is not answering ({first_message(exc, limit=140)})"
                           f" — nothing was enqueued, so this is safe to repeat.")
     stands = None if event else await _where(client, wid, message.id)
+    # THE PERSON'S LANGUAGE, NOT THE PROJECT'S (K6): the acknowledgement under their message is
+    # said in the language the turn will answer them in
+    lang = "" if event else await asyncio.to_thread(_language_of, project, message)
+    if stands is None and not event and _only_kept(arrival):
+        # NO SILENCE, AND NO GUESS: a message nothing could make addressed is kept, and the door
+        # says so without the conversation, however slow it is to say where the message stands
+        stands = {"state": OVERHEARD, "ahead": 0}
     return Ack(accepted=True, id=message.id, product=key, conversation=message.conversation,
                workflow_id=wid,
                state=str((stands or {}).get("state") or UNKNOWN),
                ahead=int((stands or {}).get("ahead") or 0),
                duplicate=bool((stands or {}).get("duplicate")),
-               text="" if event else _acknowledgement(project, arrival, stands))
+               text="" if event else _acknowledgement(project, arrival, stands, language=lang),
+               language=lang)
+
+
+def _language_of(project, message: Message) -> str:
+    """The language `message` is answered in (`language.of_the_turn`) — the project's when it
+    cannot be read. Never raises."""
+    # READ, NOT ANSWERED: the language module reads the words; the door calls no engine here
+    from beeverforge.product.language import of_the_turn as language_of_the_words
+
+    try:
+        return language_of_the_words(project, message) or (getattr(project, "language", "") or "")
+    except Exception as exc:  # noqa: BLE001 — the project's language, said in the log
+        log.warning("BEEVERFORGE_PRODUCT_LANGUAGE_UNREAD project=%s — the acknowledgement is in "
+                    "the project's language (%s)", getattr(project, "name", "?"), str(exc)[:120])
+        return getattr(project, "language", "") or ""
 
 
 def is_direct(message: Message) -> bool:
@@ -359,6 +388,14 @@ def is_direct(message: Message) -> bool:
     from beeverforge.product.conversation import is_private
 
     return bool(message.direct) or is_private(message.conversation)
+
+
+def _asks(project, message: Message) -> bool:
+    """Whether the message's conversation is one the platform opened to ask its speaker something
+    (`action_sessions.asks`) — a needs-action conversation they may answer in."""
+    from beeverforge.product.action_sessions import asks
+
+    return asks(project, message.conversation, message.speaker, via=message.via or "api")
 
 
 def _asks_whether_the_role_took_part(message: Message) -> bool:
@@ -370,7 +407,7 @@ def _asks_whether_the_role_took_part(message: Message) -> bool:
 
 
 def _arrival(message: Message, project, *, fast: bool, agent_name: str,
-             took_part: bool = False, kind: str = ""):
+             took_part: bool = False, kind: str = "", asked: bool = False):
     from beeverforge.runtime.temporal.io import Arrival
 
     return Arrival(id=message.id, project=message.project, conversation=message.conversation,
@@ -382,7 +419,15 @@ def _arrival(message: Message, project, *, fast: bool, agent_name: str,
                    context=dict(message.context or {}), direct=is_direct(message),
                    attachments=[dict(a) for a in message.attachments],
                    mentions_role=bool(message.mentions_role), took_part=bool(took_part),
-                   kind=kind, at=message.at)
+                   kind=kind, at=message.at, asked=bool(asked))
+
+
+def _only_kept(arrival) -> bool:
+    """Whether `arrival` is kept whatever its conversation knows (`addressing.can_only_be_kept`)."""
+    from beeverforge.product.addressing import can_only_be_kept
+
+    return can_only_be_kept(direct=arrival.direct, mentioned=arrival.mentions_role,
+                            in_reply_to=arrival.in_reply_to, asked=arrival.asked)
 
 
 async def _where(client, wid: str, message_id: str) -> dict | None:
@@ -396,7 +441,7 @@ async def _where(client, wid: str, message_id: str) -> dict | None:
         return None
 
 
-def _acknowledgement(project, arrival, stands: dict | None) -> str:
+def _acknowledgement(project, arrival, stands: dict | None, *, language: str = "") -> str:
     """The sentence the door answers with — never a name but the role's own.
 
     A duplicate says nothing (it was acknowledged the first time); a read that is answered at once
@@ -406,10 +451,11 @@ def _acknowledgement(project, arrival, stands: dict | None) -> str:
     receipt, now, before any of the slow part; and when the conversation did not say in time
     where the message stands, the one thing certain: it is kept. A message the conversation KEPT
     rather than turned — said to the room, not to the role (ADR-0051 D14) — is told so, and how
-    to ask the role: a transport shows it to its sender, never to the room."""
+    to ask the role: a transport shows it to its sender, never to the room. Every one of them in
+    `language`, the message's (K6)."""
     from beeverforge.product import voice
 
-    lang = getattr(project, "language", None)
+    lang = language or getattr(project, "language", None)
     agent = arrival.agent_name
     if stands is None:
         return voice.heard(language=lang, agent_name=agent)
@@ -701,7 +747,7 @@ async def report(project, *, id: str, conversation: str, replies, room: str = ""
 
 
 async def announce(project, *, id: str, conversation: str, text: str, room: str = "",
-                   client=None) -> Ack:
+                   client=None, asks: str = "") -> Ack:
     """SOMETHING HAPPENED, AND THE ROLE SAYS SO (#267 slice 3) — the factory's producers' one way
     into a conversation (`product/events.py`).
 
@@ -716,7 +762,11 @@ async def announce(project, *, id: str, conversation: str, text: str, room: str 
 
     `id` IS THE HAPPENING'S, never a fresh one: the same delivery told twice — the event and the
     weekly catch-all racing, a producer's retry — is one item, which the conversation drops the
-    second time. Never raises: the `Ack` says whether the door took it."""
+    second time. Never raises: the `Ack` says whether the door took it.
+
+    `asks` is WHAT THE LINE ASKS (`product/last_asked.py`, K2): a platform question — "did it
+    work?" — says so, and a bare yes right after it answers it; "" asks nothing the platform
+    settles."""
     from beeverforge.memory import transcript
     from beeverforge.runtime.temporal.io import EVENT_KIND
 
@@ -742,18 +792,21 @@ async def announce(project, *, id: str, conversation: str, text: str, room: str 
         # THE PLATFORM SPEAKING, NOT THE ROLE'S ANSWER (#457): an announcement is the factory saying
         # something happened, recorded with a kind the distillation never reads as the role's.
         await asyncio.to_thread(transcript.record, project, thread=conversation, role="agent",
-                                text=said, channel=room, message_id=id, kind=ANNOUNCEMENT)
+                                text=said, channel=room, message_id=id, kind=ANNOUNCEMENT,
+                                asks=asks)
     except Exception:  # noqa: BLE001 — the record must never cost the telling
         log.warning("[%s] could not record what the role announced to %s", name, conversation,
                     exc_info=True)
     return ack
 
 
-def announce_now(project, *, id: str, conversation: str, text: str, room: str = "") -> bool:
+def announce_now(project, *, id: str, conversation: str, text: str, room: str = "",
+                 asks: str = "") -> bool:
     """`announce`, for a producer that is not async — every one of them reaches it from a thread
     (`product/events.py`). Returns whether the door took it; never raises."""
     try:
-        ack = _run(announce(project, id=id, conversation=conversation, text=text, room=room))
+        ack = _run(announce(project, id=id, conversation=conversation, text=text, room=room,
+                            asks=asks))
     except Exception:  # noqa: BLE001 — the happening stands; only the telling failed, and says so
         log.exception("[%s] the door could not take what the role announced to %s",
                       getattr(project, "name", "?"), conversation)

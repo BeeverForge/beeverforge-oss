@@ -1,4 +1,5 @@
-"""A break-down never drops a card over its title's length, and never cuts a title (#476).
+"""A break-down never drops a card over its title's length, and never cuts a title the writer can
+make fit (#476).
 
 THE DEFECT. A requirement broken into cards lost a card whose generated title was longer than
 `cards.TITLE_LIMIT`: the decomposition was never told the bound, so the front spent its only
@@ -10,15 +11,20 @@ What these tests pin:
 
 - the decomposition prompt states the bound, read from `cards.TITLE_LIMIT`;
 - an over-long front is redrafted with its length problem and the shorter title is filed whole;
-- when no draft within the limit comes back, the refusal names the front whole, its length and the
-  limit — in the module's sentence and in the break-down's report;
-- no title is ever cut: not on the board, not in the breakdown's summary.
+- when no draft within the limit comes back after the writer was asked `TITLE_REDRAFTS` times, the
+  card is filed all the same: its title cut at a word (`cards.shortened`) and the whole title at the
+  top of its body, because a part that can never be filed fails again at every re-run and is listed
+  for a person for ever, whom nothing they can do helps. Any other gap still refuses the card, and
+  the operators are told with every gap, the length beside them;
+- a title the writer made fit is never cut, and no title is cut in the breakdown's summary.
 """
 
 from __future__ import annotations
 
 import json
 from types import SimpleNamespace
+
+import pytest
 
 from beeverforge.product import cards
 from beeverforge.product.authoring import NOT_VALID
@@ -32,8 +38,49 @@ SHORT = "Baixar o relatório mensal em CSV"
 FRONT = {"title": LONG, "objective": "O relatório mensal pode ser baixado em CSV com os totais "
          "do mês.", "acceptance_criteria": [
              "Baixar o relatório de setembro entrega um CSV com uma linha por lançamento"],
+         "proves_with": ["test"],
          "out_of_scope": [], "target_repo": "", "cites": 7, "already_on_board": None}
 NOT_VETTED = ("não passou na revisão automática", "did not pass the automatic review")
+
+
+class _Sink:
+    """The deployment's records, in memory: where the operators' notices are kept."""
+
+    def __init__(self) -> None:
+        self.rows: list[dict] = []
+
+    def record(self, rec) -> bool:
+        self.rows.append({"project": rec.project, "kind": rec.kind, "ts": rec.ts,
+                          "extra": dict(rec.extra)})
+        return True
+
+    def of_kind(self, project: str, kind: str, limit: int) -> list[dict]:
+        rows = [r for r in self.rows if r["project"] == project and r["kind"] == kind]
+        rows.sort(key=lambda r: str(r["ts"]))
+        return rows[-limit:]
+
+
+@pytest.fixture(autouse=True)
+def _notices_kept_here(monkeypatch):
+    from beeverforge.ops import notice
+    from tests.the_sink_door import SINK_DOOR
+
+    s = _Sink()
+    monkeypatch.setattr(SINK_DOOR, lambda: s)
+    monkeypatch.setattr("beeverforge.observability.query.records_of_kind",
+                        lambda project, kind, limit=500, **kw: s.of_kind(project, kind, limit))
+    notice._reset_for_tests()
+    yield
+    notice._reset_for_tests()
+
+
+def _notice() -> str:
+    """What the operators read: the newest notice in the project's inbox."""
+    from beeverforge.memory import messages
+
+    told = [m.text for m, _closed in messages.asked("books") if m.token.startswith("notice:")]
+    assert told, "the operators were not told"
+    return told[-1]
 
 
 def _redrafts(*answers):
@@ -61,6 +108,7 @@ def _break_down(tmp_path, monkeypatch, fronts, *redraft_answers):
 
     tracker = _Tracker()
     mod = _module(tmp_path, tracker)
+    mod.project = mod.project.model_copy(update={"channel": "panel"})
     prompts, room = _redrafts(*redraft_answers)
     monkeypatch.setattr(cards, "in_a_room", room)
     drafts = SimpleNamespace(ok=True, issues=[IssueDraft(**f) for f in fronts])
@@ -115,56 +163,80 @@ def test_an_over_long_front_is_redrafted_with_its_length_and_filed_whole(tmp_pat
     _never_cut(tracker, LONG)
 
 
-# ── 2. no draft within the limit: the front is named whole, with the limit as the cause ─────────
+# ── 2. no draft within the limit: the card is filed under a shortened title, the whole one on it ─
 
-def test_vet_issue_says_the_length_is_why_it_refused():
+def test_vet_issue_keeps_the_card_under_a_shortened_title_and_the_whole_one_beside_it():
     from tests.test_a_card_is_drafted_and_judged_before_the_yes import _body
 
     kept, why = cards.vet_issue(dict(FRONT), body_of=_body, source="REQ-0007 — CSV\n\nbaixar",
                                 rubric=cards.load_rubric(), judge=None, redraft=lambda p: None,
                                 project_name="books", language="pt-BR")
 
-    assert kept is None
-    assert getattr(why, "kind", "") == "title_too_long"
-    fields = getattr(why, "fields", {})
-    assert fields.get("title") == LONG
-    assert fields.get("length") == len(LONG) and fields.get("limit") == TITLE_LIMIT
+    assert why == "" and kept is not None
+    assert kept["title_whole"] == LONG
+    assert kept["title"] == cards.shortened(LONG) and len(kept["title"]) <= TITLE_LIMIT
+    assert kept["title"].endswith("…") and LONG.startswith(kept["title"][:-1].rstrip())
     card = cards.CardDraft(title=LONG, objective=FRONT["objective"],
                            done_when=FRONT["acceptance_criteria"])
-    feedback = cards.floor(card, _body(dict(FRONT)), request="", conversation="",
-                           described=False)
-    assert why == "; ".join(cards.review_said(feedback, None, "pt-BR")), (why, feedback)
+    [found] = [p for p in cards.floor(card, _body(dict(FRONT)), request="", conversation="",
+                                      described=False) if p.kind == "title_too_long"]
+    assert found.fields["length"] == len(LONG) and found.fields["limit"] == TITLE_LIMIT
 
 
-def _refused_for_its_length(result, title):
-    assert not result.ok and result.refusal == NOT_VALID
-    assert title in result.detail, result.detail
-    assert str(len(title)) in result.detail and str(TITLE_LIMIT) in result.detail
-    assert not any(n in result.detail for n in NOT_VETTED), result.detail
+@pytest.mark.parametrize("title, kept", [
+    ("one two three", "one two three"),
+    ("word " * 30, "word " * 15 + "word…"),
+    ("x" * 120, "x" * 79 + "…"),
+    ("alpha, beta, " + "gamma " * 20, "alpha, beta, " + "gamma " * 10 + "gamma…"),
+])
+def test_a_title_is_cut_at_a_word_and_never_over_the_limit(title, kept):
+    assert cards.shortened(title) == kept and len(kept) <= TITLE_LIMIT
 
 
-def test_a_front_whose_redraft_answers_nothing_is_named_whole_with_the_limit(tmp_path,
-                                                                            monkeypatch):
+def _filed_shortened(result, tracker, whole):
+    """The card is on the board under a title that fits, and says its whole title first."""
+    assert result.ok, result.detail
+    [(title, body)] = tracker.created
+    assert len(title) <= TITLE_LIMIT and title.endswith("…")
+    assert whole.startswith(title[:-1].rstrip())
+    text = body.split("---", 2)[-1]
+    assert text.lstrip().startswith(f"## Full title\n\n{whole}"), text[:300]
+    assert "shortened" in body
+    from beeverforge.contracts.waiting import whole_title_in
+
+    assert whole_title_in(body) == whole
+
+
+def test_a_front_whose_redraft_answers_nothing_is_filed_shortened_with_its_whole_title(
+        tmp_path, monkeypatch):
     results, tracker, _ = _break_down(tmp_path, monkeypatch, [FRONT], None)
 
     [result] = results
-    _refused_for_its_length(result, LONG)
-    assert tracker.created == []
+    _filed_shortened(result, tracker, LONG)
 
 
-def test_a_front_whose_redraft_is_still_too_long_is_named_whole_with_the_limit(tmp_path,
-                                                                              monkeypatch):
+def test_a_front_whose_redraft_is_still_too_long_is_filed_shortened_with_its_whole_title(
+        tmp_path, monkeypatch):
     assert len(STILL_LONG) > TITLE_LIMIT and len(STILL_LONG) != len(LONG)
 
     results, tracker, _ = _break_down(tmp_path, monkeypatch, [FRONT],
                                       {**FRONT, "title": STILL_LONG})
 
     [result] = results
-    _refused_for_its_length(result, STILL_LONG)
-    assert tracker.created == []
+    _filed_shortened(result, tracker, STILL_LONG)
 
 
-def test_the_breakdown_outcome_names_the_front_left_without_a_card(tmp_path, monkeypatch):
+def test_filed_again_the_front_is_the_card_that_is_there_and_not_a_second_one(
+        tmp_path, monkeypatch):
+    """The cut is the same every time, so a re-run finds its card: no failure, no duplicate."""
+    results, tracker, _ = _break_down(tmp_path, monkeypatch, [FRONT], None)
+    again = cards.shortened(LONG)
+
+    assert [t for t, _b in tracker.created] == [again] and results[0].ok
+    assert cards.shortened(LONG) == again
+
+
+def test_the_breakdown_outcome_says_the_front_has_its_card(tmp_path, monkeypatch):
     from beeverforge.product.confirm import breakdown_outcome
 
     results, _, _ = _break_down(tmp_path, monkeypatch, [FRONT], None)
@@ -173,12 +245,14 @@ def test_the_breakdown_outcome_names_the_front_left_without_a_card(tmp_path, mon
 
     text = breakdown_outcome(rows, number=7, project=SimpleNamespace(language="pt-BR"))
 
-    assert LONG in text and str(TITLE_LIMIT) in text and str(len(LONG)) in text, text
+    assert "#700" in text and "quem opera a fábrica" not in text, text
 
 
-def test_a_front_over_the_limit_with_other_gaps_is_told_every_gap(tmp_path, monkeypatch):
-    """The length is not the only thing missing: the person is told the other gaps too, never only
-    to ask again for a shorter title (review of #476)."""
+def test_a_front_over_the_limit_with_other_gaps_is_refused_for_those_alone(
+        tmp_path, monkeypatch):
+    """THE LENGTH IS NEVER A REASON A PART WAS NOT FILED: a title over the limit beside another gap
+    is cut and kept whole, and the part is refused for the other gap alone, which the operators
+    read — and the person is handed none of them."""
     undone = {**FRONT, "acceptance_criteria": []}
 
     results, tracker, _ = _break_down(tmp_path, monkeypatch, [undone], None)
@@ -186,9 +260,26 @@ def test_a_front_over_the_limit_with_other_gaps_is_told_every_gap(tmp_path, monk
     [result] = results
     assert not result.ok and result.refusal == NOT_VALID
     assert LONG in result.detail, result.detail
-    assert str(len(LONG)) in result.detail and str(TITLE_LIMIT) in result.detail, result.detail
-    assert "nada diz quando o trabalho estará pronto" in result.detail, result.detail
+    assert "nada diz quando o trabalho estará pronto" not in result.detail, result.detail
+    told = _notice()
+    assert LONG in told and "nada diz quando o trabalho estará pronto" in told, told
+    assert "caracteres" not in told and str(TITLE_LIMIT) not in told, told
+    assert "caracteres" not in result.detail and "limite" not in result.detail
     assert tracker.created == []
+
+
+def test_a_part_with_a_title_over_the_limit_and_one_gap_is_never_refused_for_the_length(
+        tmp_path, monkeypatch):
+    """The same, with the writer answering nothing and with it answering a title still too long."""
+    undone = {**FRONT, "acceptance_criteria": []}
+
+    for answers in ([None], [{**undone, "title": STILL_LONG}]):
+        results, _, _ = _break_down(tmp_path, monkeypatch, [undone], *answers)
+
+        [result] = results
+        assert not result.ok
+        for said in (result.found, result.detail, result.because):
+            assert "caracteres" not in said and "characters" not in said, said
 
 
 def test_a_sentence_handed_a_value_it_does_not_say_refuses_it():
@@ -204,27 +295,27 @@ def test_a_sentence_handed_a_value_it_does_not_say_refuses_it():
 
 # ── 3. a title is never cut ──────────────────────────────────────────────────────────────────────
 
-def test_a_front_on_one_not_filed_is_named_whole(tmp_path, monkeypatch):
-    """Filed waiting on its base since #487 — and this one, itself too long, is its own front
-    not filed, named whole beside its base in the breakdown's summary."""
-    from beeverforge.product.confirm import _breakdown_reply
-
+def test_a_front_that_builds_on_another_over_the_limit_is_filed_too(tmp_path, monkeypatch):
+    """Both over the limit, the second building on the first: neither is left without a card, and
+    each says its whole title at the top."""
     held = ("Somar no CSV os totais do mês de cada categoria de despesa, com o total geral na "
             "última linha")
     assert len(held) > TITLE_LIMIT
     second = {**FRONT, "title": held, "builds_on": [1]}
 
-    results, tracker, _ = _break_down(tmp_path, monkeypatch, [FRONT, second], None)
+    results, tracker, _ = _break_down(tmp_path, monkeypatch, [FRONT, second], None, None)
 
-    assert [r.ok for r in results] == [False, False]
-    assert held in results[1].detail, results[1].detail
-    said = _breakdown_reply(results, 7, "", "pt-BR")
-    assert f"Não registrei: '{LONG}'" in said and f"Não registrei: '{held}'" in said, said
-    assert tracker.created == []
+    assert [r.ok for r in results] == [True, True]
+    assert len(tracker.created) == 2
+    assert all(len(t) <= TITLE_LIMIT for t, _ in tracker.created)
+    from beeverforge.contracts.waiting import whole_title_in
+
+    assert [whole_title_in(b) for _t, b in tracker.created] == [LONG, held]
 
 
 def test_a_front_the_review_refused_is_named_whole(tmp_path):
-    """Any other refusal of the vet keeps the review's sentence, and names the front whole too."""
+    """Any other refusal of the vet names the front whole too, and the review's sentence goes to
+    the operators: it is the card's writer's to mend, never the person's."""
     from beeverforge.product.role import IssueDraft
     from tests.test_the_product_owner_opens_a_card_as_described import _module, _Tracker
 
@@ -232,12 +323,16 @@ def test_a_front_the_review_refused_is_named_whole(tmp_path):
     requirement = SimpleNamespace(number=7, title="Relatório em CSV", body="baixar em CSV",
                                   asked_by="", path="0007.md")
 
-    result = _module(tmp_path, tracker)._file_one(
-        IssueDraft(**FRONT), requirement, tracker, None,
-        vet=lambda draft: (None, "o formato do arquivo não está dito"))
+    mod = _module(tmp_path, tracker)
+    mod.project = mod.project.model_copy(update={"channel": "panel"})
+
+    result = mod._file_one(IssueDraft(**FRONT), requirement, tracker, None,
+                           vet=lambda draft: (None, "o formato do arquivo não está dito"))
 
     assert not result.ok and result.refusal == NOT_VALID
-    assert LONG in result.detail and "o formato do arquivo não está dito" in result.detail
+    assert LONG in result.detail and "o formato do arquivo não está dito" not in result.detail
+    told = _notice()
+    assert LONG in told and "o formato do arquivo não está dito" in told, told
     assert tracker.created == []
 
 
@@ -286,14 +381,15 @@ def test_a_title_still_too_long_after_one_rewrite_is_rewritten_again(tmp_path, m
     assert [r.ok for r in results] == [True]
 
 
-def test_the_rewrites_of_a_title_are_bounded(tmp_path, monkeypatch):
+def test_the_rewrites_of_a_title_are_bounded_and_the_card_is_then_filed_shortened(
+        tmp_path, monkeypatch):
     still = {**FRONT, "title": PREFIXED_STILL}
 
     results, tracker, prompts = _break_down(tmp_path, monkeypatch, [still],
                                             *[still] * 10)
 
     assert len(prompts) == 3 == cards.TITLE_REDRAFTS
-    assert not results[0].ok and tracker.created == []
+    _filed_shortened(results[0], tracker, PREFIXED_STILL)
 
 
 def test_the_summary_says_what_is_on_the_board_before_what_was_not_filed():

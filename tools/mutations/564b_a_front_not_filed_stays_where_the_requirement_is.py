@@ -25,13 +25,13 @@ PAGE = "beeverforge/api/panel.html"
 MUTATIONS = [
     # 1. what is kept
     ("the next breakdown leaves the last one's fronts standing", UNFILED,
-     "    out = close_by_observation(waiting(rows, kind=UNFILED, owner=OWNER),\n"
-     '                               {(UNFILED, subject, ""): BROKEN_DOWN_AGAIN})',
-     "    out = []"),
+     '    out = [replace(loop, state=CLOSED, outcome=PARTLY_ANSWERED if left else ANSWERED,\n'
+     '                   context={**(loop.context or {}), "outcomes": text})'
+     ' for loop in open_now]\n',
+     "    out = []\n"),
     ("one requirement's breakdown clears every requirement's fronts", UNFILED,
-     '                               {(UNFILED, subject, ""): BROKEN_DOWN_AGAIN})',
-     '                               {(UNFILED, x.subject, ""): BROKEN_DOWN_AGAIN\n'
-     '                                for x in waiting(rows, kind=UNFILED, owner=OWNER)})'),
+     '                if loop.subject == subject and not loop.about]\n',
+     '                if not loop.about]\n'),
     ("a card that landed is kept as a front left out", UNFILED,
      '            if not getattr(r, "ok", False) and not getattr(r, "nothing_to_build", False)',
      '            if not getattr(r, "nothing_to_build", False)'),
@@ -51,8 +51,8 @@ MUTATIONS = [
     # RE-PINNED 2026-12-02 (#488): the read hands the grouping each front left out
     # (`unfiled.left_out`), and the count is their number
     ("the requirements read drops what was left out", CATALOG,
-     "    return (filed_for(tickets, stages, left_out),",
-     "    return (filed_for(tickets, stages, {}),"),
+     "    return (filed_for(tickets, stages, left_out, outcomes),",
+     "    return (filed_for(tickets, stages, {}, outcomes),"),
     ("a ledger that cannot be read costs the whole list", CATALOG,
      "    except Exception:  # the list stands without the not-filed counts, and the log says why",
      "    except ArithmeticError:  # the mutant: a ledger error now escapes"),

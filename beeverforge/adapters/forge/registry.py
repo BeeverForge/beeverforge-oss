@@ -236,6 +236,21 @@ def build_forge(project, *, token=None, token_provider=None):
     return builder(project, token=token, token_provider=token_provider)
 
 
+def lists_what_a_run_published(project) -> bool | None:
+    """Whether `project`'s forge row can list what a pipeline run published
+    (`base.RunContentsForge`) — asked of the row it builds, which makes no call; None when the row
+    could not be built, which is "not known", never "cannot"."""
+    from beeverforge.adapters.forge.base import lists_a_run
+
+    try:
+        return lists_a_run(build_forge(project))
+    except Exception as exc:  # noqa: BLE001 — not built is not known, said
+        logging.getLogger("beeverforge.forge").info(
+            "the forge of %s could not be built to ask whether it lists what a run published (%s)",
+            getattr(project, "name", "?"), str(exc)[:160])
+        return None
+
+
 def lists_review_comments(project) -> bool:
     """Whether `project`'s forge row can list a pull request's review comments (#330).
 

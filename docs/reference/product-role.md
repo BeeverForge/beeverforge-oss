@@ -171,11 +171,31 @@ place, the same parked marks ride with the briefing. A turn reads the engine's j
 parked card's thread once, however often the role is built in it; the product page's lists read
 no thread, and a card's view reads its own. `beeverforge product pending` lists a parked card with what the stop means under it.
 
+**What holds the product is one list, read and never kept (`product_blockers`).** Every fact that
+says work is standing still is read each time the list is asked for (`product/blockers.py`): the
+jobs that wait, the questions nobody answered, the parts of a requirement that became no card, the
+cards of the queue whose wait only a person ends, merged changes whose deploy did not end well, the
+notices and the problem cards of the factory, and the repositories that do not answer. So a cause
+that is gone is gone from the list. Each item is the reader's, somebody else's (with a text ready to
+send them), or being settled by the factory, and carries the rows of the catalogue that end it, each
+with who may take it. A source that could not be read is named, and "nothing is blocked" is never
+said then. The one thing no fact holds is what somebody OUTSIDE the factory has to do: it is
+written down (`product_outside`, or `[[DE_FORA: …]]` in a reply of the product owner or the Tech
+Lead) and waits until a person says that it is done (`product_outside_done`, whoever may send
+stopped work back), which sends the card it stopped back to work. The product owner is handed the
+same list on every answer, answers "is anything blocked?" from it alone, and opens the first answer
+of the day with what is in the person's hands.
+
 **It checks the map against the code, and says where the map is thin (#268).** On every turn
 each concept of each source's bundle is re-checked against the code mounted for that source
-(`check_concepts`, the tech-lead's own check); one whose code moved is **named stale** in the
-prompt, a reading that cites it is no higher than `média`, and the answer says the description is
-out of date. The prompt also says, bounded, what the role cannot stand on: a source with no bundle
+(`check_concepts`, the tech-lead's own check); one whose code moved or is gone is **left out**
+of the turn's own view (not in its folder, not linked from its index, a flow not in its list), and
+one line per source, never cut, says how many were left out and which folders' code to read
+instead; one that records no fingerprint is given, marked **not verified**
+(`beeverforge/knowledge/reader_view.py`, also what the tech-lead's pack and a builder's lent
+material go through). A reading that cites a left-out one is no higher than `média`, and the
+answer says the description is out of date. The published bundle is never changed. The prompt
+also says, bounded, what the role cannot stand on: a source with no bundle
 or no code mounted, the code no concept describes, what a bundle or the system map says it could
 not establish (`beeverforge/product/sight.py`). When an answer rests on code **no concept covers**,
 a `no-concept` request goes to the knowledge pipeline's inbox — the repository and the path,

@@ -68,7 +68,8 @@ and nothing from one conversation is said in another — an event goes to exactl
 
 WHAT IS SAID IS COMPOSED HERE, NEVER BY A MODEL. A delivery says what the sweep always said
 (`followup.delivered_text` and the "did it work?" that opens the acceptance loop); the others have
-their sentences in `voice`, in the client's words and the project's language. No model call is
+their sentences in `voice`, in the client's words and the language of the conversation it is told in
+(`language_of`, 2026-12-13) — the project's where nobody has written yet. No model call is
 spent on an event: its reaction is the sentence, the record it leaves in the conversation's memory
 (so the next turn knows what it said), and the agenda it changes.
 
@@ -111,8 +112,11 @@ STAGED = "staged"
 TRIED = "tried"
 #: requirements arrived from somewhere else — an import landed (#994)
 IMPORTED = "imported"
+#: A pull request a person holds while cards wait behind it on the lane (the stop of 2026-12-12).
+LANE_HELD = "lane_held"
+
 KINDS = (DELIVERED, CI_RED, PR_WAITING, PREVIEW_UP, DOCUMENT_INGESTED, CARD_MOVED,
-         READY_FOR_YOU, MERGED, STAGED, TRIED, IMPORTED)
+         READY_FOR_YOU, MERGED, STAGED, TRIED, IMPORTED, LANE_HELD)
 
 #: Which producer tells each kind on this branch — "" for a kind whose producer lives elsewhere.
 #: The guard reads this, so a producer claimed here is a call that exists.
@@ -131,6 +135,8 @@ PRODUCERS = {
     TRIED: "beeverforge/lifecycle/ports.py::tell",
     # #994: the import itself, the moment its one commit landed
     IMPORTED: "beeverforge/product/module.py::import_requirements",
+    # the stop of 2026-12-12: the round that sees every gate a person holds
+    LANE_HELD: "beeverforge/runtime/temporal/activities.py::techlead_watch",
 }
 
 #: Whose loops these are.
@@ -138,6 +144,11 @@ OWNER = "product"
 
 #: How long a pull request waits on a person before the role says so (#267).
 PR_WAIT_HOURS = 48.0
+#: While cards wait behind it on the lane, a held pull request is said again every this many hours,
+#: at most `LANE_HELD_TIMES` times per wait, the last saying it is the last (the stop of
+#: 2026-12-12); the first is past `lanes.held_tell_after_hours()`.
+LANE_HELD_AGAIN_HOURS = 24.0
+LANE_HELD_TIMES = 7
 
 #: This module's record of what it told, beside the project's other memory.
 #: The file the record is kept in, in the project's memory directory — named for whoever carries it
@@ -216,37 +227,39 @@ def _speaks(project) -> bool:
 
 # ── the one way out ──────────────────────────────────────────────────────────────────────────────
 
-def _tell(project, *, id: str, conversation: str, text: str) -> bool:
+def _tell(project, *, id: str, conversation: str, text: str, asks: str = "") -> bool:
     """THE ONE WAY A PROACTIVE MESSAGE LEAVES THE CORE (ADR-0051 D13): `door.announce` — recorded
     in the product's memory, then in line on its conversation. Returns whether the door took it;
-    never raises. From synchronous code: every producer reaches it from a thread."""
+    never raises. From synchronous code: every producer reaches it from a thread. `asks` is what
+    the line asks (`product/last_asked.py`): a platform question names itself."""
     from beeverforge.product import door
 
     try:
         return door.announce_now(project, id=id, conversation=conversation, text=text,
-                                 room=conversation if conversation == room_of(project) else "")
+                                 room=conversation if conversation == room_of(project) else "",
+                                 asks=asks)
     except Exception:  # noqa: BLE001 — the happening stands; only the telling failed
         log.exception("[%s] could not tell %s what happened",
                       getattr(project, "name", "?"), conversation)
         return False
 
 
-def to_room(project, text: str) -> bool:
+def to_room(project, text: str, *, asks: str = "") -> bool:
     """Something the role says to the product's room on its own — the sweep's report, a question
     about a card, a reminder: through the door like every proactive message, so it waits its turn
     in the room like one. Returns whether the door took it."""
     if not (text or "").strip():
         return False
     return _tell(project, id=f"room-{uuid.uuid4().hex}", conversation=room_of(project),
-                 text=text)
+                 text=text, asks=asks)
 
 
-def say_to(project, conversation: str, text: str) -> bool:
+def say_to(project, conversation: str, text: str, *, asks: str = "") -> bool:
     """`to_room`, to the conversation a loop lives in — a reminder about something asked there."""
     if not (text or "").strip():
         return False
     return _tell(project, id=f"said-{uuid.uuid4().hex}", conversation=conversation or
-                 room_of(project), text=text)
+                 room_of(project), text=text, asks=asks)
 
 
 def _event_id(kind: str, project, *parts: str) -> str:
@@ -297,7 +310,10 @@ def _read(path) -> dict:
     except (OSError, ValueError) as exc:
         log.warning("could not read what was told from %s (%s)", path, exc)
         raw = {}
-    return {"told": dict(raw.get("told") or {}), "seen": dict(raw.get("seen") or {})}
+    return {"told": dict(raw.get("told") or {}), "seen": dict(raw.get("seen") or {}),
+            # how often a held lane was said, per (card, pull request) (the stop of 2026-12-12)
+            "lane_held": {k: v for k, v in dict(raw.get("lane_held") or {}).items()
+                          if isinstance(v, dict)}}
 
 
 def _write(path, data: dict) -> None:
@@ -306,6 +322,9 @@ def _write(path, data: dict) -> None:
     for key in ("told", "seen"):
         kept = sorted(data[key].items(), key=lambda kv: kv[1])[-_KEEP:]
         data[key] = dict(kept)
+    held = data.get("lane_held") or {}
+    data["lane_held"] = dict(sorted(held.items(), key=lambda kv: float(kv[1].get("at") or 0))
+                             [-_KEEP:])
     replace_atomically(path, json.dumps(data, sort_keys=True))
 
 
@@ -328,17 +347,18 @@ def forget_record(project) -> int:
     return held
 
 
-def _once(project, event_id: str, compose) -> bool:
+def _once(project, event_id: str, compose, *, asks: str = "") -> bool:
     """Tell what `compose()` says — `(conversation, text)` — unless `event_id` was told already.
     Composed only when it will be told, so a producer that fires on every round costs a read.
-    Returns whether it was told now."""
+    Returns whether it was told now. `asks` is what the line asks (`product/last_asked.py`)."""
     try:
         with _held(project, required=True) as path:
             data = _read(path)
             if event_id in data["told"]:
                 return False
             conversation, text = compose()
-            if not text or not _tell(project, id=event_id, conversation=conversation, text=text):
+            if not text or not _tell(project, id=event_id, conversation=conversation, text=text,
+                                     asks=asks):
                 return False
             data["told"][event_id] = time.time()
             _write(path, data)
@@ -352,8 +372,20 @@ def _once(project, event_id: str, compose) -> bool:
         return False
 
 
-def _language(project):
-    return getattr(project, "language", None)
+def language_of(project, conversation: str = ""):
+    """The language something is told in, in `conversation` — the product's room when none is named:
+    what its people write in, the project's when nobody wrote there yet. ONE READING FOR EVERYTHING
+    THE PLATFORM SAYS BY ITSELF (2026-12-13): a delivery asked for in Portuguese was announced in
+    the project's English."""
+    from beeverforge.product.language import of_the_conversation
+
+    return of_the_conversation(project, conversation or room_of(project)) or None
+
+
+def _in(project, conversation: str, say) -> tuple[str, str]:
+    """`(conversation, what say(language) says)` — what `_once` tells, in the language of the
+    conversation it is told in."""
+    return conversation, say(language_of(project, conversation))
 
 
 def _agent(project) -> str:
@@ -464,10 +496,10 @@ def ci_went_red(project, *, card: str, pr_url: str = "") -> bool:
         return False
     from beeverforge.product import voice
 
-    return _once(project, _event_id(CI_RED, project, card, pr_url), lambda: (
-        conversation_for(project, card),
-        voice.ci_went_red(ref=card, title=_title_of(project, card),
-                          language=_language(project), agent_name=_agent(project))))
+    return _once(project, _event_id(CI_RED, project, card, pr_url), lambda: _in(
+        project, conversation_for(project, card), lambda language: voice.ci_went_red(
+            ref=card, title=_title_of(project, card), language=language,
+            agent_name=_agent(project))))
 
 
 def pull_requests_at_the_gate(project, gates: list[tuple[str, str]], *,
@@ -498,12 +530,70 @@ def pull_requests_at_the_gate(project, gates: list[tuple[str, str]], *,
 
     told = []
     for card, pr, seconds in waited:
-        if _once(project, _event_id(PR_WAITING, project, card, pr), lambda c=card, s=seconds: (
-                conversation_for(project, c),
-                voice.pull_request_waiting(ref=c, title=_title_of(project, c),
-                                           days=int(s // 86400), language=_language(project),
-                                           agent_name=_agent(project)))):
+        if _once(project, _event_id(PR_WAITING, project, card, pr), lambda c=card, s=seconds: _in(
+                project, conversation_for(project, c),
+                lambda language: voice.pull_request_waiting(
+                    ref=c, title=_title_of(project, c), days=int(s // 86400), language=language,
+                    agent_name=_agent(project)))):
             told.append(card)
+    return told
+
+
+def lanes_held_at_the_gate(project, gates: list[tuple[str, str]], *,
+                           now: float | None = None) -> list[dict]:
+    """THE ROUND SAW THESE (card, pull request) WAITING ON A PERSON WHILE CARDS WAIT BEHIND THEM ON
+    THE LANE (the stop of 2026-12-12): the card's requester is told — how long, how many cards wait
+    and the first three, and the one thing to do — past `lanes.held_tell_after_hours()` counted from
+    the first round that saw the gate (`pull_requests_at_the_gate`'s own count), again every
+    `LANE_HELD_AGAIN_HOURS` while it lasts, at most `LANE_HELD_TIMES` times per wait, the last
+    saying it is the last. A gate with no card behind it is not said here. Returns what was said
+    now, each `{card, pr, behind, hours, last}` — the round says it on the card for the
+    operators."""
+    from beeverforge.runtime import lanes
+
+    if not _speaks(project) or not gates:
+        return []
+    now = time.time() if now is None else now
+    first_after = lanes.held_tell_after_hours() * 3600
+    name = str(getattr(project, "name", "") or "")
+    due: list[dict] = []
+    try:
+        with _held(project, required=True) as path:
+            data = _read(path)
+            said = data.setdefault("lane_held", {})
+            for card, pr in gates:
+                key = f"{card}|{pr}"
+                first = float(data["seen"].setdefault(key, now))
+                waiting = lanes.behind(name, card)
+                if not waiting:
+                    continue
+                times, last_at = int((said.get(key) or {}).get("n") or 0), float(
+                    (said.get(key) or {}).get("at") or 0)
+                if times >= LANE_HELD_TIMES:
+                    continue
+                if (now - first < first_after if times == 0
+                        else now - last_at < LANE_HELD_AGAIN_HOURS * 3600):
+                    continue
+                said[key] = {"n": times + 1, "at": now}
+                due.append({"card": card, "pr": pr, "behind": waiting,
+                            "hours": (now - first) / 3600, "last": times + 1 == LANE_HELD_TIMES,
+                            "n": times + 1})
+            _write(path, data)
+    except (OSError, TimeoutError) as exc:
+        log.warning("[%s] could not record which pull requests hold the lane (%s)", name, exc)
+        return []
+    from beeverforge.product import voice
+
+    told = []
+    for one in due:
+        if _once(project, _event_id(LANE_HELD, project, one["card"], one["pr"], one["n"]),
+                 lambda o=one: _in(
+                     project, conversation_for(project, o["card"]),
+                     lambda language: voice.lane_held(
+                         ref=o["card"], title=_title_of(project, o["card"]), hours=o["hours"],
+                         behind=o["behind"], last=o["last"], language=language,
+                         agent_name=_agent(project)))):
+            told.append({k: one[k] for k in ("card", "pr", "behind", "hours", "last")})
     return told
 
 
@@ -517,10 +607,10 @@ def preview_up(project, *, card: str, url: str, key: str = "") -> bool:
         return False
     from beeverforge.product import voice
 
-    return _once(project, _event_id(PREVIEW_UP, project, card, key or url), lambda: (
-        conversation_for(project, card),
-        voice.preview_up(ref=card, title=_title_of(project, card), url=url,
-                         language=_language(project), agent_name=_agent(project))))
+    return _once(project, _event_id(PREVIEW_UP, project, card, key or url), lambda: _in(
+        project, conversation_for(project, card), lambda language: voice.preview_up(
+            ref=card, title=_title_of(project, card), url=url, language=language,
+            agent_name=_agent(project))))
 
 
 def document_ingested(project, *, name: str, key: str = "", conversation: str = "") -> bool:
@@ -534,16 +624,15 @@ def document_ingested(project, *, name: str, key: str = "", conversation: str = 
         return False
     from beeverforge.product import voice
 
-    return _once(project, _event_id(DOCUMENT_INGESTED, project, key or name), lambda: (
-        conversation or room_of(project),
-        voice.document_ingested(name=name, language=_language(project),
-                                agent_name=_agent(project))))
+    return _once(project, _event_id(DOCUMENT_INGESTED, project, key or name), lambda: _in(
+        project, conversation or room_of(project), lambda language: voice.document_ingested(
+            name=name, language=language, agent_name=_agent(project))))
 
 
 def imported(project, *, ident: str, origin: str, counts: dict) -> bool:
     """REQUIREMENTS ARRIVED FROM SOMEWHERE ELSE (#994): what arrived, from where, and how many were
     added, revised or kept beside an agreed one — told ONCE to the product's room (`ident`, the
-    import's own id), in the product's language, naming the origin and never a person.
+    import's own id), in the room's language, naming the origin and never a person.
 
     Its producer is the import itself (`ProductModule.import_requirements`), the moment its one
     commit landed; a folder imported again the same day is the same import, and is not told
@@ -552,12 +641,11 @@ def imported(project, *, ident: str, origin: str, counts: dict) -> bool:
         return False
     from beeverforge.product import voice
 
-    return _once(project, _event_id(IMPORTED, project, ident), lambda: (
-        room_of(project),
-        voice.imported(origin=origin, new=int(counts.get("new") or 0),
-                       revision=int(counts.get("revision") or 0),
-                       beside=int(counts.get("beside") or 0), language=_language(project),
-                       agent_name=_agent(project))))
+    return _once(project, _event_id(IMPORTED, project, ident), lambda: _in(
+        project, room_of(project), lambda language: voice.imported(
+            origin=origin, new=int(counts.get("new") or 0),
+            revision=int(counts.get("revision") or 0), beside=int(counts.get("beside") or 0),
+            language=language, agent_name=_agent(project))))
 
 
 def card_moved(project, *, card: str, notice: str, event_id: str, title: str = "",
@@ -581,14 +669,12 @@ def card_moved(project, *, card: str, notice: str, event_id: str, title: str = "
         return "nobody to tell"
     from beeverforge.product import voice
     said = _event_id(CARD_MOVED, project, card, event_id)
-    if _once(project, said, lambda: (conversation or conversation_for(project, card),
-                                     voice.card_moved(notice, ref=card, title=title,
-                                                      removed=removed,
-                                                      language=_language(project),
-                                                      agent_name=_agent(project),
-                                                      pass_number=pass_number,
-                                                      link=_where_to_try(project, card)
-                                                      if pass_number else ""))):
+    if _once(project, said, lambda: _in(
+            project, conversation or conversation_for(project, card),
+            lambda language: voice.card_moved(
+                notice, ref=card, title=title, removed=removed, language=language,
+                agent_name=_agent(project), pass_number=pass_number,
+                link=_where_to_try(project, card) if pass_number else ""))):
         return "told"
     if said in _read(_store_path(project))["told"]:
         return "told already"
@@ -705,14 +791,12 @@ def ready_to_try(project, *, card: str, pr_url: str, review: str = "",
     from beeverforge.product import voice
 
     said = _event_id(READY_FOR_YOU, project, card, pr_url)
-    if _once(project, said, lambda: (
-            where,
-            voice.ready_for_you(ref=card, title=_title_of(project, card),
-                                card_url=_card_url(project, card), review=review,
-                                preview=not preview_url and _preview_offered(project, card),
-                                preview_url=preview_url, language=_language(project),
-                                agent_name=_agent(project),
-                                preview_starts_itself=_preview_starts_itself(project)))):
+    if _once(project, said, lambda: _in(
+            project, where, lambda language: voice.ready_for_you(
+                ref=card, title=_title_of(project, card), card_url=_card_url(project, card),
+                review=review, preview=not preview_url and _preview_offered(project, card),
+                preview_url=preview_url, language=language, agent_name=_agent(project),
+                preview_starts_itself=_preview_starts_itself(project)))):
         return "told"
     if said in _read(_store_path(project))["told"]:
         return "told already"
@@ -797,11 +881,10 @@ def went_in(project, *, card: str, pr_url: str, stages_follow: bool = False) -> 
     from beeverforge.product import voice
 
     said = _event_id(MERGED, project, card, pr_url)
-    if _once(project, said, lambda: (
-            where,
-            voice.merged_for_you(ref=card, title=_title_of(project, card),
-                                 stages_follow=stages_follow, language=_language(project),
-                                 agent_name=_agent(project)))):
+    if _once(project, said, lambda: _in(
+            project, where, lambda language: voice.merged_for_you(
+                ref=card, title=_title_of(project, card), stages_follow=stages_follow,
+                language=language, agent_name=_agent(project)))):
         return "told"
     if _said_already(project, said):
         return "told already"
@@ -892,12 +975,15 @@ def to_try_at_the_stage(project, *, card: str, where: str = "", run: str = "") -
     if to == room_of(project):
         return "nobody to tell: they asked in the room, which was asked"
     from beeverforge.product import voice
+    from beeverforge.product.last_asked import ACCEPTANCE, mark
 
     said = _event_id(STAGED, project, card, run)
-    if _once(project, said, lambda: (
-            to,
-            voice.staged_for_you(ref=card, title=_title_of(project, card), where=where,
-                                 language=_language(project), agent_name=_agent(project)))):
+    # THE REQUESTER'S COPY OF "DID IT WORK?" (K2): the line asks the release's acceptance
+    if _once(project, said, lambda: _in(
+            project, to, lambda language: voice.staged_for_you(
+                ref=card, title=_title_of(project, card), where=where, language=language,
+                agent_name=_agent(project))),
+            asks=mark(ACCEPTANCE, f"release-{str(card).lstrip('#')}")):
         return "told"
     if _said_already(project, said):
         return "told already"
@@ -936,10 +1022,10 @@ def tried_it_right(project, *, card: str, run: str, where: str = "", who: str = 
     from beeverforge.product import voice
 
     event = _event_id(TRIED, project, card, run)
-    if _once(project, event, lambda: (
-            room_of(project),
-            voice.tried_and_right(ref=card, title=_title_of(project, card), who=who, where=where,
-                                  language=_language(project), agent_name=_agent(project)))):
+    if _once(project, event, lambda: _in(
+            project, room_of(project), lambda language: voice.tried_and_right(
+                ref=card, title=_title_of(project, card), who=who, where=where, language=language,
+                agent_name=_agent(project)))):
         return "told"
     try:
         with _held(project, required=True) as path:
@@ -961,11 +1047,13 @@ def tried_and_right(project, *, card: str, run: str, where: str = "", who: str =
         return False
 
 
-__all__ = ["CARD_MOVED", "CI_RED", "DELIVERED", "DOCUMENT_INGESTED", "KINDS", "MERGED",
+__all__ = ["CARD_MOVED", "CI_RED", "DELIVERED", "DOCUMENT_INGESTED", "KINDS", "LANE_HELD",
+           "LANE_HELD_AGAIN_HOURS", "LANE_HELD_TIMES", "MERGED",
            "PREVIEW_UP", "PRODUCERS", "PR_WAITING", "PR_WAIT_HOURS", "READY_FOR_YOU", "STAGED",
            "STORE_FILE",
            "TRIED", "card_moved", "ci_went_red", "conversation_for", "document_ingested",
-           "forget_record", "issues_of", "merged_for_you", "preview_up",
+           "forget_record", "issues_of", "language_of", "lanes_held_at_the_gate", "merged_for_you",
+           "preview_up",
            "pull_requests_at_the_gate", "ready_for_you", "ready_to_try",
            "requester_conversation", "requester_of", "room_of", "say_to", "staged_for_you",
            "to_room", "to_try_at_the_stage", "told_at_the_stage", "tried_and_right",

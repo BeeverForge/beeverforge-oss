@@ -48,9 +48,11 @@ MUTATIONS = [
      "        bodies = {"),
 
     # 3. the question
+    # RE-PINNED 2026-12-12: the comparison is `engine._what_only_it_carries`, for one card and
+    # for each card of a batch
     ("the conversation stages the close without comparing", ENGINE,
-     "        if in_favour_of and compare is not None:\n",
-     "        if False:\n"),
+     "    if not in_favour_of or compare is None:\n        return None, False\n",
+     "    if True:\n        return None, False\n"),
     ("the question claims the two cards ask for the same thing again", VOICE,
      "    if in_favour_of and carried:\n",
      "    if False:\n"),

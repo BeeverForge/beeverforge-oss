@@ -231,3 +231,111 @@ prompt, so the platform links all of them, and no ticket has to link the right o
   `prompt_budget`. `constraints` and `guidelines` stay, for text that is not a document. They are
   always rendered and never left out.
 - `beeverforge explain`, `doctor` and `box prove` say what the budget keeps, from the same fit.
+
+## Amended 2026-12-10 — the brief carries the product's documents and the requirement
+
+A builder's brief gains two parts, both fixed (counted first, never left out by the budget):
+
+- **The product's documents** (`AgentContext.product`, rendered by `base.product_section` as DATA):
+  where the product's context repository is lent read only in the box, at which commit, and the
+  text of the requirement the card executes, inside the brief's fence. The requirement is bounded
+  by its own cut (`product_material.REQUIREMENT_INLINE_MAX`, 12,000 characters): a longer one is
+  named by its path instead, so the budget never pays for a long requirement on every turn. When the
+  repository could not be read the part says so in one sentence.
+- **A document card's pointer** (`AgentContext.document`, `base.document_section`): one paragraph
+  naming why the card's deliverable is a document and the section of the builder's role to follow.
+
+The fence marker is drawn against the requirement's text and the lent notes too.
+
+## Amended 2026-12-11 — the pin fixes the requirement, not the library
+
+A source package was filed in the product's documents after a card's run had started, and the role
+could not say whether the run had it — with the lending at the commit the card pins, no later run
+would have had it either. The tree a run is lent is now the context repository's HEAD as the run
+starts (`product_material._tree_to_lend`), and the start check asks the same tree. The requirement
+the card executes is still read at the commit the card pins (`_requirement_commit`): that text is the
+authority the brief carries inline, and the brief says when the file in the lent tree has moved on
+from it (`ProductInReach.requirement_moved`); a pinned text too long to inline is lent beside the
+tree (`.beeverforge-at-the-pin/<path>`) and named. What a start door compares stays the requirement
+at the pin (`requirement_digest`). Each run records what it was lent — the commit and when
+(`product_material.record_lent`, bounded to `LENT_KEPT` cards per product) — and the product owner
+role's view of the card says it (`model.lent_line`), so it can answer that a run started before a
+document was filed does not have it and the next one will.
+
+## Amended 2026-12-11 — a product's design records are read where they live
+
+Decided by the product's architect and the operator: design records are product documents, and a
+product keeps them in its context repository (T7), in the folder its `product.yaml` declares
+(`records_dir`, `design-records/` by default). A project whose records live there no longer has
+them as declared documents of every pass, filled newest first under the budget — on one deployment
+"the prompt budget of 160,000 bytes leaves 14 of 45 declared documents out of this pass", on every
+run. Each run is lent them with the product's material (`product_material.lent_records`), and:
+
+- the records the card, the requirement it executes or the documents it cites name (`ADR-0037`,
+  "design record 37", the file name or the path — `product/records.py::cites`) are inlined WHOLE and
+  FIRST, under a heading of their own, never cut at 8,000 characters and never left out by the
+  budget (`InlinedDocument.cited`, kept like a pinned document; `_fill_order` never tries them);
+- every other record is NAMED by title and path where the box opens it, in the AUTHORITATIVE
+  section (`AgentContext.records_index`), and the records past the reading bound are counted
+  there — none is left out of a pass unnamed;
+- the review is handed the same (`review_constraints(records=…)`): the cited whole and always
+  kept, the others named in one last entry the budget never removes;
+- a record still in the code repository under a file name the context repository holds was moved
+  there, and is read once, from there.
+
+A project with no context repository, or whose records are still where its manifest declares them,
+is read exactly as before. A manifest that says its records are in the context repository
+(`docs.records: context`) on a pass that was not lent them says so in the log, never silently.
+
+## Amended 2026-12-12 — one resolver of the records' glob, and nothing found is said
+
+SEEN ON A DEPLOYMENT: a project whose manifest says `docs: { constraints: docs/adr/** }` over 41
+design records in its code repository had every pass read them, and the Documents area list none —
+every row a document, no gap, nothing in the log; a search for `ADR-0037` found nothing. Python 3.12
+reads a pattern that ends in `**` as "the folders under here": `Path.glob("docs/adr/**")` yields
+`docs/adr` and no file. The builder's reader (`_md_files`) had met that trap once and normalised
+it; Documents (`product/design_records.py`), the conformance check and, through `_md_files`, the
+move's plan each read the glob on their own, and only the builder's reading was right.
+
+THE GLOB HAS ONE RESOLVER, `product/records.py::declared`: every reader of `docs.constraints` —
+the builder's and the review's records, Documents, `records move` and the conformance check — reads
+the files it names there. A glob ending in `**`, or naming a folder (`docs/adr`, `docs/adr/`),
+names every file under it; files only, each reader keeping what it reads (the builder `.md`,
+Documents prose that is not the folder's index).
+
+NOTHING FOUND IS SAID. A manifest that declares records where none is found is a GAP of the
+Documents list, in the project's language ("the manifest declares the design records at
+`docs/decisions/**`, and no record was found there"), and the log line
+`BEEVERFORGE_DESIGN_RECORDS_NONE project=… glob=…` — never an empty list that reads as "this
+project keeps no design records". The conformance check warns on it as it warns on a glob that
+matches nothing.
+
+A RECORD HELD IN BOTH PLACES IS LISTED ONCE. While `records move` is half done — the records filed
+into the context repository and the card that takes them out of the code repository not yet
+delivered — a record is in both. Every pass already read it once, from the context repository (a
+code record of a name the lent folder holds is `REPLACED`); Documents now does the same: a code
+repository's record whose file name the context repository's records folder holds is not listed
+beside it, and the role's links point at the context repository's copy.
+
+EVERY PASS THAT LENDS THE PRODUCT READS THE RECORDS. Only `run()` read them: a repair pass
+(`repair_ci`) was lent the product's documents and briefed with none of its design records, its
+re-review the same, and a review read again on demand (`review_pr`) was never lent the product at
+all. The records are now read where the box opens what was lent (`_the_box_opens_the_product`), for
+the card the pass is about — the run, a repair and its re-review, a review read again — always
+replacing what a previous pass of the same runner was lent. The passes that build a context
+outside the job's box (the start check's sizer, the onboarding proof, `beeverforge explain`) read
+the code repository's records only, as before — until the amendment below.
+
+**Amended (2026-12-13): EVERY PASS THAT BUILDS A CONTEXT READS THE RECORDS FROM WHERE THEY LIVE,
+the ones outside the job's box included.** Once a product's records had moved, the rehearsal of a
+card was judged by a reader that did not see them, minutes before a run that did, and only a log
+line said so. The rehearsal is handed `product_material.lent_records`, as the run is; the onboarding's
+first round lends its box the product as a job does, hands its agent and its reviewer the records,
+and gives back what it was lent; `beeverforge explain`, `doctor` and `box prove` — which build the
+context of a blank card — read them with `product_material.records_at_rest`, every one named and
+none cited. A record left behind in the code repository while a move is half done is in none of
+them, nor in the measures. `explain` finds the product of a registered project's checkout; of any
+other checkout it says where the records are, never that jobs run without them. A guard walks the
+package and fails for a caller of `build_context`, `review_constraints`, `records_for`,
+`blank_card_fit`, `prompt_floor_bytes` or `inlined_document_bytes` that does not say where the
+records are.

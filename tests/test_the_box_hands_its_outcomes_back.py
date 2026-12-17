@@ -235,8 +235,9 @@ OUTCOMES = [
     (HandedBack(state=JobState.PR_OPEN, needs_person=False), "in_review", "pr_opened", "running"),
     (HandedBack(state=JobState.MERGED), "in_review", "merged", "merged"),
     (HandedBack(state=JobState.DONE), "done", "delivered", "delivered"),
+    # A REFUSAL IS THE PRODUCT OWNER'S: back in the backlog, awaiting refinement, holding no lane
     (HandedBack(state=JobState.NEEDS_REFINEMENT, reason="no acceptance criteria"),
-     "needs_action", "refused", "waiting_on_a_person"),
+     "backlog", "refused", "backlog"),
     (HandedBack(state=JobState.ON_HOLD, reason="the CI is red twice"), "needs_action", "parked",
      "waiting_on_a_person"),
     (HandedBack(state=JobState.BLOCKED), "needs_action", "parked", "waiting_on_a_person"),
@@ -387,7 +388,8 @@ def test_the_attended_driver_applies_what_the_box_handed_back(deployment, monkey
 
     cli._drive_one(deployment, ref, sandbox="worktree", image="")
 
-    assert [r.event for r in _history(deployment, ref)] == ["pr_opened"]
+    # the job's start, on the record since 2026-12-13, and then what the box handed back
+    assert [r.event for r in _history(deployment, ref)] == ["picked_up", "pr_opened"]
     assert _column(deployment, ref) == "needs_review"
 
 

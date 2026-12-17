@@ -100,8 +100,9 @@ MUTATIONS = [
      "        if True:\n"),
 
     ("the line every turn carries stops asking for every decision", "beeverforge/product/acts.py",
-     "it is about>]]: one for EVERY decision you asked for, none",
-     "it is about>]]: one decision you asked for, none", "tests/test_decision_loop.py"),
+     # RE-PINNED 2026-12-12: the line names its marker in fewer words (room for the notice)
+     "requirements>]]: one for EVERY decision you \"",
+     "requirements>]]: one decision you \"", "tests/test_decision_loop.py"),
 
     ("the ticket act loses the bound on its title", "beeverforge/product/acts.py",
      "at most 80 characters", "at most 200 characters",

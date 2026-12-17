@@ -63,12 +63,12 @@ return to token 0 is **after the backoff**, not inside a lap: the durable resume
 fresh lap later, when a token's limit window may actually have reset. Waiting happens in
 the **durable pause** (zero compute), never by sleeping inside a Fargate task.
 
-**R5 — Backoff GROWS while the whole pool stays down.** The resume backoff is
-`30 → 60 → 90 → 120 min`, capped at **2 h** (`JobWorkflow._pause_backoff`), on both the
-main and the CI-repair pause paths. A pool-wide exhaustion is not re-launched every
-30 min re-burning the tokens it's waiting on. The agent-reported reset time (`retry_at`)
-is **advisory only** — surfaced on the panel, never trusted as a precise sleep (vendor
-formats vary, clocks skew); the growing backoff paces the retry.
+**R5 — A limit is asked again soon, and for six hours.** The resume waits `2, 5, 10, 20` minutes,
+then every `30`, on the job's main path, and past six hours the job is the operators'
+(`techlead.next_try`). A reset time the agent reports WITH ITS DATE is waited for when it is later
+than the next try, and the six hours begin there; "3 pm" is shown on the panel and never waited on
+(no day, no clock). A CI-repair pass that hits the limit, and a job that paused before this, keep
+the older pace: `30 → 60 → 90 → 120 min`, capped at 2 h (`JobWorkflow._pause_backoff`).
 
 **R6 — Perfect resume across the pause (C2).** When a rate-limit pause finally parks the
 job, the work is preserved so the resume *continues* instead of restarting:

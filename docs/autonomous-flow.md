@@ -57,7 +57,7 @@ sequenceDiagram
     Task->>GH: open PR
     Task-->>Job: BEEVERFORGE_RESULT_JSON
     Job->>GH: merge (auto if policy=auto, else human)
-    Job->>Job: wait-for-merge (durable, poll 2 min for 1 h then 15 min, ≤14 d)
+    Job->>Job: wait-for-merge (durable, poll 2 min for 1 h then 15 min, its ending every minute, ≤14 d)
     opt project declares environments
         Job->>Task: promote to staging (ephemeral task)
         Job->>Human: request prod approval (Telegram push)
@@ -81,8 +81,8 @@ sequenceDiagram
 | 9 | **Review** | `reviewing` | the box | An automated review pass over the diff; its notes are posted to the PR. (This is a second agent pass, so it adds a few minutes.) |
 | 10 | **PR** | `pr_open` | GitHub | Find-or-create the PR (idempotent — re-runs reuse the same PR). |
 | 11 | **Merge** | `merged` | GitHub | `merge_policy: auto` → **merge on the current base** (ADR-0003): rebase onto the latest base first; if it moved, **re-run every gate** on the rebased result + re-push, then squash-merge. A textual conflict or a failed re-validation → `on_hold` for a human; it never crashes. Otherwise waits for a human merge. |
-| 12 | **Wait-for-merge** | `pr_open` | Temporal | Durable poll of merge status every **2 min** for the first hour, then every **15 min** (`workflow.py`: `_CI_POLL`, `_CI_FAST_WINDOW`, `_CI_SLOW_POLL`), bounded by **`merge_deadline_days` = 14**. Not merged in time → `on_hold`. |
-| 12b | **Knowledge refresh** | (no state — post-merge) | Worker | Only when the project sets `knowledge_map: true` (ADR-0017) AND has a context repository declared (`product.docs_repo`) — otherwise a no-op (`"no-context"`). Regenerates the module map from the base branch's new state and publishes one commit into the context repository's `.okf/repos/<source>/`. Bounded (**10 min**), single-attempt, result swallowed — a merged ticket is never held or failed by it. Writes nothing when no source changed. |
+| 12 | **Wait-for-merge** | `pr_open` | Temporal | Durable poll of merge status every **2 min** for the first hour, then every **15 min** (`workflow.py`: `_CI_POLL`, `_CI_FAST_WINDOW`, `_CI_SLOW_POLL`). The hour **starts again** when something makes the pull request move soon: a pass pushed a new head, a merge was ordered (by a person or by the policy), the branch was updated. Whether the pull request was **completed or abandoned** is asked on its own, **every minute**, for as long as the job waits — in this watch or parked — so an ending on the forge needs no command here; an approval is not an ending, and a forge that cannot be read is said on the wait and asked again. Bounded by **`merge_deadline_days` = 14**. Not merged in time → `on_hold`. |
+| 12b | **Knowledge refresh** | (no state — post-merge) | Worker | Only when the project sets `knowledge_map: true` (ADR-0017) AND has a context repository declared (`product.docs_repo`) — otherwise a no-op (`"no-context"`). Regenerates the module map from the base branch's new state and publishes one commit into the context repository's `.okf/repos/<source>/`. Started at the merge and run **on its own**: the job does not wait for it, so the lane is free at the next pickup. Bounded (**35 min**), tried again twice when it fails, and then said once to the operators — a merged ticket is never held or failed by it. Writes nothing when no source changed. |
 | 12c | **Deploy watch** | (no state — post-merge) | Worker | Only when the project declares `post_merge_deploy:`. Follows YOUR deploy workflow's run on the merge commit and reports success/failure/timeout. It never gates: the ticket is already done. |
 | 13 | **Promote** | `staging_deploying` / `staging_verifying` | Worker | Only if the manifest declares `environments:`. **The platform does not deploy** — your pipeline does, with your secrets. Each stage of `promote:` before the last is OBSERVED: the deployment status of its `deploy_ref`, then a probe of its `health_url`. A deploy still `pending` is waited for (up to 20 min for the whole walk) and then holds the stage as *not reached* — it is never a reached stage. A stage counts as reached only on an observation — a green deploy of this ref, or a `health_url` that answered healthy: a deploy nothing recorded (`unknown`) goes to the `health_url`, and with none the stage is held as *not reached* (#518). On a project with no CI (`ci: none`), where nothing reads a deploy, every stage of the chain must declare a `health_url` or the manifest is refused when it loads. A stage with neither `deploy_ref` nor `health_url`, and environments the chain does not walk at all (no `promote:`, and neither `staging` nor `prod`), are refused when the manifest loads (#501). |
 | 14 | **Prod approval** | `awaiting_prod_approval` | Human | **The only mandatory human gate** (and only when prod is configured). You get a Telegram push; approve within **`approval_deadline_days` = 3**. |
@@ -104,8 +104,8 @@ sequenceDiagram
 |---|---|---|---|
 | **Poll cadence** | **3 min** | How often the board is scanned for new TO-DO items | `beeverforge-poller` schedule (`--every-minutes`) |
 | Overlap policy | **SKIP** | A poll never overlaps a still-running poll | `schedule.py` |
-| **Rate-limit backoff** | **30 min** | Wait between resume attempts when the agent hits the subscription usage limit | `_PAUSE_BACKOFF` |
-| Max resume attempts | **48 (~24 h)** | After ~24 h still limited → `on_hold` (human) | `_MAX_PAUSE_RESUMES` |
+| **A service that did not answer** | **2, 5, 10, 20 min, then every 30 min** | When the job tries again by itself: the forge, the network, a clone, the model's usage limit. The card is told once | `techlead.next_try` |
+| How long it tries | **6 h** of waiting | Then `on_hold`, with the operators and what was tried. A limit that gives its date is waited for, and the 6 h begin there | `TRY_FOR_SECONDS` |
 | **Merge wait poll** | **3 min** | How often merge status is checked while waiting | `_MERGE_POLL` |
 | **Merge deadline** | **14 days** | Max durable wait for the PR to merge → else `on_hold` | `merge_deadline_days` |
 | **Prod approval deadline** | **3 days** | Window to approve a prod release | `approval_deadline_days` |

@@ -80,6 +80,10 @@ _EXECUTE_TIMEOUT = AGENT_TIMEOUT
 #: this card is what finally records the distribution to measure it from.
 _CHAT_TIMEOUT = int(os.environ.get("BEEVERFORGE_CHAT_TIMEOUT", "300"))
 _CHAT_MAX_TURNS = int(os.environ.get("BEEVERFORGE_CHAT_MAX_TURNS", "12"))
+#: THE PRE-FLIGHT'S SMALL FIXED BUDGET (ready-before-the-lane §3): the rehearsal reads the code and
+#: the product's documents to plan each criterion, read only — a few dozen turns, never the
+#: executor's. A card it cannot plan within them is a card whose plan says what is missing.
+REHEARSAL_MAX_TURNS = 40
 
 #: The MCP servers a role is started with: none, and from nowhere else (`--strict-mcp-config`). The
 #: account running the CLI may reach connectors and plugin servers of its own, and none of them is a
@@ -826,7 +830,9 @@ class ClaudeCodeAdapter(CodingAgentAdapter):
             # loaded into every role beside them. An empty configuration, and nothing read from
             # anywhere else — measured: the run's `init` reports the role's tools and no server.
             *(shlex.quote(a) for a in NO_MCP_SERVERS),
-            "--max-turns", str(_CHAT_MAX_TURNS if phase == "chat" else self.max_turns),
+            "--max-turns", str(_CHAT_MAX_TURNS if phase == "chat"
+                               else min(REHEARSAL_MAX_TURNS, self.max_turns) if phase == "size"
+                               else self.max_turns),
         ]
         if system or system_path:
             # THE STABLE PART OF THE PROMPT, as a system prompt the API caches on its own; staged

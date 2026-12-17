@@ -69,6 +69,38 @@ _PT_KEYS = {"pt-BR", "pt-PT", "pt"}
 #: table must carry: every literal inside the assignment of that name is allowed, and the English
 #: sample is checked to be in it — a recogniser that knows one language is the defect on the way in.
 RECOGNISERS = {
+    # a criterion about behaviour is a check, in either language a card is written in
+    ("beeverforge/contracts/criteria.py", "_ABOUT_BEHAVIOUR"): "tests?|tested",
+    # DECLARED 2026-12-12 (proof at the source): what reads a criterion's proof, named by its
+    # writer or decided from its words, in either language a card is written in
+    ("beeverforge/contracts/criteria.py", "_SAID_READING"): "reading",
+    ("beeverforge/contracts/criteria.py", "_SAID_TEST"): "existing",
+    ("beeverforge/contracts/criteria.py", "_ITS_OWN_WORDS"): "reading",
+    ("beeverforge/contracts/criteria.py", "_ADDED"): "new",
+    ("beeverforge/contracts/criteria.py", "_SAID_AFTER"): "after",
+    ("beeverforge/contracts/criteria.py", "_SAID_MANUAL"): "by\\s+hand",
+    ("beeverforge/contracts/criteria.py", "_ASKS_A_JUDGEMENT"): "looks?",
+    ("beeverforge/contracts/criteria.py", "_NAMES_A_TEST"): "assert",
+    ("beeverforge/contracts/criteria.py", "_SEEN_AFTER_THE_MERGE"): "post",
+    ("beeverforge/contracts/criteria.py", "_NEGATED"): "never",
+    # a proof asked for in words, and what a criterion says of the files a change touches
+    ("beeverforge/contracts/criteria.py", "_ENDS_THERE"): "against",
+    ("beeverforge/contracts/criteria.py", "_NOT_BY"): "never",
+    ("beeverforge/contracts/criteria.py", "_THE_CRITERIA"): "criteri(?:a|on)",
+    ("beeverforge/contracts/criteria.py", "_CLAUSE_ENDS"): "change",
+    ("beeverforge/contracts/criteria.py", "_A_FILE_SUBJECT"): "each",
+    ("beeverforge/contracts/criteria.py", "_REPORTS"): "states?",
+    ("beeverforge/contracts/criteria.py", "_THAT_RUN"): "that",
+    ("beeverforge/contracts/criteria.py", "_DOCUMENT_NOUN"): "documents?",
+    ("beeverforge/contracts/criteria.py", "_SAYS_WHAT_IT_HOLDS"): "states?",
+    ("beeverforge/contracts/criteria.py", "_RUNS_SUBJECT"): "configuration",
+    ("beeverforge/contracts/criteria.py", "_PRONOUN"): "they",
+    ("beeverforge/contracts/criteria.py", "_NOT_ASKED"): "required",
+    ("beeverforge/contracts/criteria.py", "_WHAT_A_RUN_DOES"): "publish",
+    ("beeverforge/product/readiness.py", "_WRITTEN_DELIVERABLE"): "written",
+    ("beeverforge/review/plan.py", "_NUMBERED"): "criterion",
+    # a yes that points at the person's own earlier message, in either language they write in
+    ("beeverforge/product/engine.py", "_THEIR_PREVIOUS_MESSAGE"): "previous",
     ("beeverforge/adapters/tracker/parse.py", "_ALIASES"): "acceptance criteria",
     ("beeverforge/adapters/tracker/parse.py", "_GIVEN"): "Given",
     ("beeverforge/adapters/tracker/parse.py", "_STEP"): "Then",
@@ -89,6 +121,16 @@ RECOGNISERS = {
     # connective and `_BECAUSE` left `intents.py` with the gestures that named a card or a
     # requirement (#565 slices b and c): the role proposes those acts now.
     ("beeverforge/product/intents.py", "_PATTERNS"): "introduce yourself",
+    # DECLARED 2026-12-15: a question about the two lists, in either language it is asked in
+    ("beeverforge/product/intents.py", "_OPENS_A_QUESTION"): "what",
+    ("beeverforge/product/intents.py", "_TECH"): "stuck",
+    ("beeverforge/product/intents.py", "_BUSINESS"): "blocked",
+    ("beeverforge/product/intents.py", "_OLD_BUSINESS_NAME"): "needs?",
+    # what a person said in a comment about the cards a card waits for, in either language
+    ("beeverforge/techlead/waits_said.py", "_AND"): "and",
+    ("beeverforge/techlead/waits_said.py", "_NONE"): "nothing",
+    ("beeverforge/techlead/waits_said.py", "_WAITS"): "waits?",
+    ("beeverforge/techlead/waits_said.py", "_CONDITIONAL"): "unless",
     ("beeverforge/actions/floor_intents.py", "_LEADER_WORDS"): "please",
     ("beeverforge/actions/floor_intents.py", "_PATTERNS"): "rework",
     ("beeverforge/actions/floor_intents.py", "_NEGATORS"): "never",
@@ -109,6 +151,13 @@ RECOGNISERS = {
     ("beeverforge/product/followup.py", "_WORKED_CORE"): "works",
     ("beeverforge/product/followup.py", "_CANNOT_DECIDE"): "no",
     ("beeverforge/product/followup.py", "_WORD"): "a-z",
+    # DECLARED 2026-12-11 (K2): what says how a delivery went in the person's own words, and a
+    # requirement named by its number — a yes to another question settles no acceptance
+    ("beeverforge/product/followup.py", "_HOW_IT_WENT"): "worked",
+    ("beeverforge/product/followup.py", "_REQUIREMENT_NAMED"): "requirement",
+    # DECLARED 2026-12-11 (K3): the words of the filing act — the card it is for, the audience
+    ("beeverforge/product/shared_files.py", "_CARD_PART"): "card",
+    ("beeverforge/product/shared_files.py", "AUDIENCES"): "client",
     # DECLARED 2026-10-11 (#535): the names a board gives its finished column, read off the board
     ("beeverforge/product/role.py", "_DONE_COLUMNS"): "done",
     # DECLARED 2026-10-11 (#535): the rest of what reads words a person, a board or a file wrote —
@@ -141,6 +190,30 @@ RECOGNISERS = {
     ("beeverforge/product/readiness.py", "_ATTACHED"): "attached",
     ("beeverforge/product/readiness.py", "_UI"): "button",
     ("beeverforge/product/readiness.py", "_DOCUMENT_TITLE"): "contract",
+    # DECLARED 2026-12-10 (builder-has-the-product): what reads a card's text for an ADR it asks
+    # for, and the words a document's name carries that say nothing about which document it is —
+    # a card and a file name are written in either language, so each table carries both.
+    ("beeverforge/product/readiness.py", "_ADR_DELIVERED"): "architecture decision record",
+    # DECLARED 2026-12-12 (review of the documents step): what reads a card for a design record
+    # it ASKS for, and a title that opens with one — a card is written in either language
+    ("beeverforge/product/delivery.py", "_RECORD_ASKED"): "draft",
+    ("beeverforge/product/delivery.py", "_TITLE_OPENS_WITH_THE_RECORD"): "proposal",
+    # A CARD TITLED AS THE RECORD IT DELIVERS, as the person or the role writes it (2026-12-13)
+    ("beeverforge/product/delivery.py", "_TITLE_IS_THE_RECORD"): "design",
+    # WHERE IN THE QUEUE A NAMED CARD GOES, in the marker the role writes (2026-12-13)
+    ("beeverforge/product/role.py", "_QUEUE_PLACE"): "first",
+    ("beeverforge/product/role.py", "_QUEUE_SELECTS"): "ready",
+    # a reply that offers an agreement, or asks for a place, in either language the role answers in
+    ("beeverforge/product/known.py", "_AGREEING"): "agreed",
+    ("beeverforge/product/known.py", "_NOT_YET"): "until",
+    ("beeverforge/product/known.py", "_INVITED"): "tell me",
+    ("beeverforge/product/known.py", "_A_RECORD"): "decision",
+    ("beeverforge/product/known.py", "_WHERE"): "where",
+    ("beeverforge/product/known.py", "_WHICH_REPOSITORY"): "which",
+    # …and what a `#N` of an answer follows or precedes when it is no card of the board
+    ("beeverforge/product/links.py", "_NOT_A_CARD_AFTER"): "pull",
+    ("beeverforge/product/links.py", "_A_RANK"): "priority",
+    ("beeverforge/runtime/product_material.py", "_STOPWORDS"): "the a an of",
     # DECLARED 2026-12-09 (#1028): what reads WHICH language a person writes in — the words each
     # language does not share with the others, English first, and the letters only one of them uses
     # (English owns none and says so with an empty row under `en`).
@@ -151,6 +224,50 @@ RECOGNISERS = {
     # only when no other language writes it, so these are read beside them, English first.
     ("beeverforge/language/spoken.py", "_EVERYDAY"): "the",
     ("beeverforge/language/spoken.py", "_ACCENTS"): "en",
+    # DECLARED 2026-12-14: what reads the role's own sentence about a card (its place in the
+    # queue, its state, what awaits approval) before it is sent, in either language it answers in
+    ("beeverforge/product/board_claims.py", "_QUEUE_WORDS"): "queue",
+    ("beeverforge/product/board_claims.py", "_NEGATED"): "no longer",
+    ("beeverforge/product/board_claims.py", "_FIRST"): "remains",
+    ("beeverforge/product/board_claims.py", "_NUMBER"): "position",
+    ("beeverforge/product/board_claims.py", "_IN"): "stays",
+    ("beeverforge/product/board_claims.py", "_OUT"): "no longer",
+    ("beeverforge/product/board_claims.py", "_NEXT_TO"): "ahead of",
+    ("beeverforge/product/board_claims.py", "_IN_COLUMN"): "remains",
+    ("beeverforge/product/board_claims.py", "_STAGE_WORDS"): "progress",
+    ("beeverforge/product/board_claims.py", "_STILL_OPEN"): "still open",
+    ("beeverforge/product/board_claims.py", "_PUT_FIRST"): "bump",
+    ("beeverforge/product/board_claims.py", "_CANNOT_TELL"): "unable to",
+    ("beeverforge/product/board_claims.py", "_NOTHING_AWAITS"): "nothing",
+    # …and what a PERSON asks of the board (the queue, a card's place or state, what awaits their
+    # approval), answered under the reply in the board's own words, in either language
+    # …and the sentence that says a change is merged, and the words that make it no claim of the
+    # board's (a denial), read to say the merge once
+    ("beeverforge/product/board_claims.py", "_MERGE_SAID"): "merged",
+    ("beeverforge/product/board_claims.py", "_NOT_YET"): "not",
+    ("beeverforge/product/board_claims.py", "_ASKS_OPENS"): "anything",
+    ("beeverforge/product/board_claims.py", "_ASKS_APPROVAL"): "pending",
+    ("beeverforge/product/board_claims.py", "_ASKS_QUEUE"): "next to start",
+    ("beeverforge/product/board_claims.py", "_ASKS_PLACE"): "where",
+    ("beeverforge/product/board_claims.py", "_ASKS_STATE"): "running",
+    ("beeverforge/product/board_claims.py", "_ASKS_STORY"): "happen",
+    # …and a queue the role gives as a list of cards, held against the board's own
+    ("beeverforge/product/board_claims.py", "_QUEUE_OR_ORDER"): "queue",
+    ("beeverforge/product/board_claims.py", "_LIST_GAP"): "and|then",
+    ("beeverforge/product/board_claims.py", "_ORDER_SAID"): "sequence",
+    ("beeverforge/product/board_claims.py", "_LISTED_OUT"): "not",
+    # …and the place the reply's own sentence gives a card, held against the proposal staged
+    ("beeverforge/product/board_claims.py", "_SAYS_FIRST"): "first place",
+    ("beeverforge/product/board_claims.py", "_SAYS_END"): "at|to",
+    ("beeverforge/product/board_claims.py", "_AFTER_WORDS"): "behind",
+    # the role's "one thing at a time", removed before a reply is sent
+    ("beeverforge/product/engine.py", "_ONE_AT_A_TIME"): "one (?:thing",
+    # the cards a person's message asks to queue, in either language they write in
+    ("beeverforge/product/queueing.py", "_PUTS"): "put|add",
+    ("beeverforge/product/queueing.py", "_ASKED_CARD"): "A-Z",
+    ("beeverforge/product/queueing.py", "_ANCHORED"): "ahead of",
+    ("beeverforge/product/queueing.py", "_NOT"): "do not",
+    ("beeverforge/product/queueing.py", "_ASKS_FOR"): "would",
 }
 
 

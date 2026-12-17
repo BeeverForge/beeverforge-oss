@@ -470,7 +470,7 @@ def test_the_comment_on_a_gate_card_points_to_the_conversation_and_does_not_prom
 
     said = world.tracker.said[0][1]
 
-    assert "Needs action" in said, said
+    assert "Needs Business Review" in said, said
     assert "back in the queue" not in said and "nothing is being built" not in said, said
 
 

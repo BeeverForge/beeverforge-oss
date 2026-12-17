@@ -83,8 +83,8 @@ MUTATIONS = [
     ("a pinned document starts out droppable and is never tried: the framework baseline, which no "
      "path in the box reaches, is left out",
      BASE,
-     "        kept = {i for i, d in enumerate(documents) if d.pinned}\n",
-     "        kept = set()\n"),
+     "        kept = {i for i, d in enumerate(documents) if d.pinned or d.cited}\n",
+     "        kept = {i for i, d in enumerate(documents) if d.cited}\n"),
 
     # ── what is counted ───────────────────────────────────────────────────────────────────────────
     ("the plan is not counted: the planner's plan arrives after `build_context` and takes no room",
@@ -134,9 +134,9 @@ MUTATIONS = [
     ("the kept guidelines are rendered in the order the budget added them, so the project no "
      "longer has the last word",
      BASE,
-     "    guidelines = [d.text for d in kept if d.source != CONSTRAINTS] + list(context.guidelines)\n",
+     "    guidelines = [d.text for d in kept if d.source not in (CONSTRAINTS, CONTEXT_RECORDS)] + list(\n",
      "    guidelines = [d.text for d in sorted(kept, key=lambda d: _fill_rank(d.source))\n"
-     "                  if d.source != CONSTRAINTS] + list(context.guidelines)\n",
+     "                  if d.source not in (CONSTRAINTS, CONTEXT_RECORDS)] + list(\n",
      PRIORITY),
 
     # ── the setting ───────────────────────────────────────────────────────────────────────────────
@@ -285,8 +285,8 @@ MUTATIONS = [
 
     ("box prove's fit never asks its box where the operator directory opens: the tier is pinned",
      BOX_PROVE,
-     "                                 operator_root=guidelines_root(box, gather()))",
-     "                                 operator_root=None)",
+     "                                 operator_root=guidelines_root(box, gather()), records=records)",
+     "                                 operator_root=None, records=records)",
      PRIORITY),
 
     ("a configured directory that is not on disk is handed to the box as its knob",

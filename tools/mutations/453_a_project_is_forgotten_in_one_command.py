@@ -61,8 +61,9 @@ MUTATIONS = [
      ''),
 
     ("the preview allowances leave the list of what is forgotten (#477)", FORGET,
-     '                "preview_shape": "preview allowances"}',
-     '                }'),
+     # re-pinned 2026-12-11 (ready-before-the-lane): the readiness rows follow it
+     '                "preview_shape": "preview allowances",\n',
+     ''),
 
     ("the intake cases are not forgotten", FORGET,
      '    return Went(INTAKE, FORGOTTEN, {"intake cases": case.forget_project(t.project),',
@@ -92,8 +93,8 @@ MUTATIONS = [
     # ── 2. nothing that is not the project's ──────────────────────────────────────────────────
     ("the deployment's people join the record kinds", FORGET,
      # re-pinned 2026-10-04: the preview allowances (`preview_shape`) closed the list (#477)
-     '                "preview_shape": "preview allowances"}',
-     '                "preview_shape": "preview allowances", "person": "people"}'),
+     '                "preview_shape": "preview allowances",\n',
+     '                "preview_shape": "preview allowances", "person": "people",\n'),
 
     # ── 3. refused by name, never reported done ───────────────────────────────────────────────
     ("a store that cannot delete is handed to the layers anyway", FORGET,

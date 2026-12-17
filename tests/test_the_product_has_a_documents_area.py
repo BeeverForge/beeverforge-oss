@@ -334,6 +334,12 @@ def rows(monkeypatch, tmp_path, store, uses, provenance_file):
     monkeypatch.setattr(catalog, "_product_module", lambda name, **kw: (module, project, None))
     monkeypatch.setattr(view, "_store", lambda p: store)
     monkeypatch.setattr(view, "gather_uses", lambda p: uses)
+    # THE ROWS ALSO READ THE DESIGN RECORDS (T4): this bed's product keeps none in its code, and
+    # its records folder is the platform's default
+    from beeverforge.product import design_records
+
+    monkeypatch.setattr(design_records, "listed", lambda p, **_k: ([], []))
+    monkeypatch.setattr(view, "_records_dir", lambda p: "design-records")
     monkeypatch.setenv("BEEVERFORGE_METRICS_SINK", "sqlite")
     monkeypatch.setenv("BEEVERFORGE_METRICS_DB", str(tmp_path / "metrics.db"))
     monkeypatch.setattr("beeverforge.paths.project_memory_dir",
@@ -542,6 +548,88 @@ def test_a_stranger_is_told_nothing_of_where_a_document_sits():
     assert not out.ok and out.refusal == "not_yours" and "client" not in out.detail
 
 
+# ── the title the person agreed to (K3 of the call of 2026-12-11) ─────────────────────────────
+#
+# A document filed from a conversation on a person's yes was filed under the title they agreed to,
+# kept in its provenance; the row showed the title the ingestion read from its text instead. The
+# row — and the document's own read — name it as the person agreed, and the ingested title is the
+# fallback when nobody agreed one. Which cards and requirements USE it is still read by the
+# document's own title, as before: a card names the text it quotes, not a title given afterwards.
+
+AGREED = "Pacote fonte das regras"
+
+
+@pytest.fixture
+def agreed(tmp_path, monkeypatch):
+    monkeypatch.setattr(provenance, "_where", lambda key: tmp_path / "provenance.json")
+    provenance.record(KEY, PATHS["from-chat"], by=ANA, source="conversation",
+                      thread="room:abc12345", name="b8.md", at="2026-12-09T10:00:00+00:00",
+                      title=AGREED)
+    return provenance.read(KEY)
+
+
+def test_the_row_shows_the_title_the_person_agreed_to(store, uses, agreed):
+    out = view.product_documents(_project(), store=store, uses=uses, provenance=agreed)
+
+    one = next(d for d in out["documents"] if d["path"] == PATHS["from-chat"])
+    assert one["name"] == AGREED
+    other = next(d for d in out["documents"] if d["path"] == PATHS["po"])
+    assert other["name"] == "Decision package", "with no agreed title, the ingested one"
+
+
+def test_the_documents_own_read_shows_the_agreed_title_too(store, uses, agreed):
+    one = view.product_document(_project(), view.doc_id(PATHS["from-chat"]), store=store,
+                                uses=uses, provenance=agreed)
+    plain = view.product_document(_project(), view.doc_id(PATHS["from-chat"]), store=store,
+                                  uses=uses, provenance={})
+
+    assert one["name"] == AGREED
+    assert one["used_by"] == plain["used_by"], "what uses it is read by its own title"
+
+
+def test_what_uses_the_document_is_still_read_by_its_own_title(store, uses, agreed):
+    plain = view.product_documents(_project(), store=store, uses=uses, provenance={})
+    titled = view.product_documents(_project(), store=store, uses=uses, provenance=agreed)
+
+    count = {d["path"]: (d["requirements"], d["cards"]) for d in plain["documents"]}
+    assert {d["path"]: (d["requirements"], d["cards"]) for d in titled["documents"]} == count
+
+
+# ── a design record read from the code repository is read only: no door writes it ─────────────────
+
+def _a_record_of_the_code(monkeypatch):
+    from beeverforge.product import design_records
+
+    path = "docs/adr/0037-the-ledger.md"
+    row = {"id": design_records.ident(path), "path": path, "file": "0037-the-ledger.md",
+           "name": "ADR-0037: The ledger", "type": "md", "size": 40, "kind": "design_record",
+           "number": "ADR-0037", "delivered_by": None, "text": "# ADR-0037: The ledger\n",
+           "read_only": True}
+    monkeypatch.setattr(design_records, "listed", lambda p, **_k: ([row], []))
+    return row
+
+
+async def test_a_record_read_from_the_code_is_not_deleted_by_the_documents_door(rows,
+                                                                                monkeypatch):
+    row = await _a_record_of_the_code_then(rows, monkeypatch)
+    for yes in (False, True):
+        out = await _as(BOSS, "product_document_delete", id=row["id"], yes=yes)
+        assert not out.ok and out.code == actions.INVALID
+        assert "read" in out.message.lower() and "card" in out.message.lower(), out.message
+        assert not (out.data or {}).get("confirm"), "a delete that cannot happen was offered"
+    assert rows.calls == [], "the door deleted a file in the context repository for a record " \
+                             "that lives in the code"
+
+
+async def test_a_record_read_from_the_code_does_not_change_audience(rows, monkeypatch):
+    row = await _a_record_of_the_code_then(rows, monkeypatch)
+    out = await _as(BOSS, "product_document_audience", id=row["id"], audience="client")
+    assert not out.ok and out.code == actions.INVALID and "card" in out.message.lower()
+    assert rows.calls == []
+
+
+async def _a_record_of_the_code_then(rows, monkeypatch):
+    return _a_record_of_the_code(monkeypatch)
 # ── second review of #1061 ─────────────────────────────────────────────────────────────────────
 
 def _put(store, path, n, *, audience="internal", audience_from="default", text=TEXT):

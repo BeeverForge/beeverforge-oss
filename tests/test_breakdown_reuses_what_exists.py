@@ -118,14 +118,14 @@ def _with_board(mod, tickets: list[Ticket] | None, *, error: str = ""):
 
 #: what the model answers when it recognises the duplicate
 _NAMES_288 = ('{"issues": [{"title": "Trocar a senha pelo portal", "objective": "o", '
-              '"acceptance_criteria": ["c"], "already_on_board": 288}]}')
+              '"acceptance_criteria": ["c"], "proves_with": ["test"], "already_on_board": 288}]}')
 
 #: two fronts: one already carded, one genuinely new
 _MIXED = ('{"issues": ['
           '{"title": "Trocar a senha pelo portal", "objective": "o", '
-          '"acceptance_criteria": ["c"], "already_on_board": 288},'
+          '"acceptance_criteria": ["c"], "proves_with": ["test"], "already_on_board": 288},'
           '{"title": "Exportar o extrato em CSV", "objective": "o", '
-          '"acceptance_criteria": ["c"]}]}')
+          '"acceptance_criteria": ["c"], "proves_with": ["test"]}]}')
 
 _OPEN_288 = [Ticket(number=288, title="Password reset from the portal", state="open",
                     column="Backlog")]
@@ -293,7 +293,8 @@ def test_file_issues_is_the_ONLY_caller_and_it_passes_what_it_read():
     assert "known_open=known_open" in src, (
         "file_issues does not pass the board it read to the filing — the verification is "
         "unreachable from production")
-    assert "self._read_board()" in src, "file_issues never reads the board it must verify against"
+    assert "self._read_board(whole=True)" in src, (
+        "file_issues never reads the board it must verify against")
 
     sig = inspect.signature(ProductModule._file_one)
     assert sig.parameters["known_open"].default is None, (

@@ -56,7 +56,7 @@ def demo(tmp_path, monkeypatch):
     monkeypatch.setenv("BEEVERFORGE_LOG_DIR", str(tmp_path / "logs"))
     world = SimpleNamespace(opened={}, asked=[], broken=set(), context_pr="", contexts=[])
 
-    def source(project, repo, *, sandbox="container", stream=None):
+    def source(project, repo, *, sandbox="container", stream=None, context_expected=None):
         world.asked.append((repo, sandbox))
         if stream is not None:
             stream("start", f"{repo}: cloning")
@@ -69,7 +69,7 @@ def demo(tmp_path, monkeypatch):
                               proof="proven", modules=3, questions=["which port does it serve?"],
                               detail="" if not existed else "already open")
 
-    def context(project, *, sources, stream=None):
+    def context(project, *, sources, stream=None, records_folder=False):
         world.contexts.append(list(sources))
         existed = bool(world.context_pr)
         world.context_pr = world.context_pr or "https://github.com/acme/demo-context/pull/9"

@@ -138,7 +138,7 @@ def test_a_person_who_may_not_start_work_is_told_who_can_and_the_row_refuses_the
     assert not out.ok and _column(board, ref) == "Backlog", (out.message, board.columns())
 
 
-@pytest.mark.parametrize("column", ["In progress", "In review", "Needs Action"])
+@pytest.mark.parametrize("column", ["In progress", "In review", "Needs Tech Intervention"])
 def test_a_card_the_factory_took_up_offers_nothing(deployment, tracker, board, column):
     ref = _card(tracker, board, column=column)
 

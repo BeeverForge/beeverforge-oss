@@ -284,6 +284,23 @@ class LocalBoard:
             log.warning("%s has no card %s to move", self.project, bare)
         return bool(moved)
 
+    def rename_column(self, *, key: str, name: str) -> str | None:
+        """Rename the column of stage `key` to `name`: the row's name changes, its key does not,
+        so every card stays where it is (`cards.column_key` is the key). Returns the old name, or
+        `None` when the column already carried `name`. Raises `ColumnRenameRefused` otherwise.
+        """
+        from beeverforge.adapters.board.columns import renamed_in_place
+
+        wanted = (name or "").strip()
+        with connect(self._db(), write=True) as conn:
+            rows = [(str(r["key"]), str(r["name"])) for r in conn.execute(
+                "SELECT key, name FROM columns WHERE project = ?", (self.project,))]
+            old = renamed_in_place(key, wanted, rows)
+            if old is not None:
+                conn.execute("UPDATE columns SET name = ? WHERE project = ? AND key = ?",
+                             (wanted, self.project, key))
+        return old
+
     def place_after(self, *, issue: str, issue_url: str, after: str | None, column: str) -> bool:
         """Put `issue` right after `after` in `column` — the top when `after` is None (see
         `Rankable`, #512).

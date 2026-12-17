@@ -19,8 +19,9 @@ OWN board through the registry, so the order goes through the wrapper or nowhere
 
   · on the GitHub Projects row, with `gh` faked at the adapter's one door (`_run_gh`), the order is
     written as a chain of position mutations and the reply reads it back;
-  · a rank the board refused, and one whose call raised, is still REPORTED by the wrapper — which
-    is why the fix keeps the wrapper rather than unwrapping it at the check;
+  · a rank whose call raised is still REPORTED by the wrapper — which is why the fix keeps the
+    wrapper rather than unwrapping it at the check — and one the board refused is said to the
+    person, card by card;
   · on a board that does not rank — a client's own, since the local row ranks too (#512) — the
     person is still told so in one sentence, and on the local row the order is written;
   · and a guard: for every `runtime_checkable` protocol the product module checks, and the board
@@ -154,16 +155,19 @@ def test_a_confirmed_order_is_written_through_the_modules_own_watched_board(gith
     assert told == [("place_after", True)] * 3, "the rank went around the watch"
 
 
-def test_a_rank_the_board_refused_is_reported_by_the_wrapper_and_the_rest_stand(github, told):
+def test_a_rank_the_board_refused_is_said_to_the_person_and_is_no_broken_capability(github, told):
+    """A PLACE THE BOARD REFUSES IS AN ANSWER (2026-12-13): the operators were sent a problem card
+    for it, about a capability that works. The person is told which card, and what the board holds;
+    the wrapper reports the writes that landed and nothing about the refusal."""
     project, board = github
     module, gh = board(refuses=frozenset({"I3"}))
 
     said = _confirmed(project, module, ["7", "3", "9"])
 
     assert gh.positions == [("I7", None), ("I3", "I7"), ("I9", "I7")], gh.positions
-    assert "#7, #9" in said and "1 não entraram na ordem" in said, said
-    assert told == [("place_after", True), ("place_after recusou a escrita", False),
-                    ("place_after", True)], told
+    assert "O backlog agora, de cima para baixo: #7, #3, #9" in said, said
+    assert "1 não entraram na ordem: o quadro recusou pôr o #3 nesse lugar" in said, said
+    assert told == [("place_after", True), ("place_after", True)], told
 
 
 def test_a_rank_whose_call_raised_is_reported_by_the_wrapper(github, told):

@@ -45,6 +45,7 @@ from beeverforge.adapters.tracker.base import TicketComment
 from beeverforge.adapters.tracker.parse import parse_ticket_body
 from beeverforge.contracts.ticket import AcceptanceCriterion, Ticket, WaitsDecision
 from beeverforge.runtime import waits
+from tests.a_rehearsed_plan import planned
 from tests.test_a_cards_dependencies_hold_it_and_its_split_can_be_corrected import (
     _floor,
     _scan,
@@ -297,7 +298,8 @@ async def test_a_second_repositorys_card_is_said_by_its_own_reference_everywhere
 
     todo, why = sight.todo_cards(project, tracker=tracker)
 
-    assert [str(c.id).lstrip("#") for c in todo] == ["acme/web#7", "acme/web#4", "4"], why
+    # each under its own reference, in the order the pickup starts them (`pickup_order.start_order`)
+    assert sorted(str(c.id).lstrip("#") for c in todo) == ["4", "acme/web#4", "acme/web#7"], why
     board = board_view.compose(project, tickets=tickets, stages={"To do": "todo"}, verdicts={},
                                todo=todo, language="en")
     web, default = (next(c for c in board["columns"]["todo"] if c["ref"] == ref)
@@ -653,7 +655,8 @@ class _Board:
 
     def comments(self, ref, *, limit=0):
         # WHAT THIS BOARD RECORDS IS WHAT THE PLATFORM SAID, signed as the platform signs (an app's
-        # `…[bot]` login): a comment by a bare "bot" reads as a person's
+        # `…[bot]` login): a comment by a bare "bot" reads as a person's, which a card that never
+        # ran is handed as its instruction — and a verdict is not reused once somebody spoke
         return [TicketComment(author="beeverforge[bot]", body=b) for r, b in self.said
                 if r == str(ref).lstrip("#")]
 
@@ -696,7 +699,7 @@ def start(tmp_path, monkeypatch):
 
     acts._WAITS_SAID.clear()
     acts._JUDGE_TRIES.clear()
-    state = {"origin": None, "language": "en", "asked": []}
+    state = {"origin": None, "language": "en", "asked": [], "emitted": []}
     moves: list[tuple] = []
 
     def run(board, sizer, *, enabled=True, language="en", ask=None):
@@ -710,8 +713,13 @@ def start(tmp_path, monkeypatch):
                             lambda project, repo="", *, token=None: str(state["origin"]))
         monkeypatch.setattr(bot_mod, "forge_token", lambda: None)
         monkeypatch.setattr(factory_mod, "github_app_token_from_env", lambda: None)
-        monkeypatch.setattr(acts, "_pf_emit", lambda *a, **kw: None)
+        monkeypatch.setattr(acts, "_pf_emit", lambda sink, project, issue, kind, message, **data: (
+            state["emitted"].append((issue, kind, message, data.get("verdict")))))
         monkeypatch.setitem(harnesses.HARNESSES, "claude_code", lambda **kw: sizer)
+        # WHAT THE CARD WAITS FOR is what this file pins: the proofs the start check writes on a
+        # card that starts, and how it ends, are pinned in
+        # `test_a_card_starts_only_with_a_proof_for_every_criterion.py`
+        monkeypatch.setattr(acts, "_say_how_it_ends", lambda *a, **kw: [])
 
         def transition(project, ref, event, *, by="", facts=None, act=None, **kw):
             moves.append((str(ref).lstrip("#"), event.name, by, dict(facts or {})))
@@ -735,9 +743,13 @@ def start(tmp_path, monkeypatch):
 
         monkeypatch.setattr(acts, "_ask_the_record_first", asked)
         first = next(iter(board.cards.values()))
+        # THE ONE PRE-FLIGHT CALL ALSO PLANS THE CARD (ready-before-the-lane): an answer about its
+        # waits carries a plan of its criteria, or the platform refuses to start it
+        if isinstance(getattr(sizer, "verdict", None), dict):
+            sizer.verdict = planned(sizer.verdict, len(first.acceptance_criteria))
         return acts._do_preflight(PreflightInput(project="books", issue=first.id)), moves
 
-    run.asked = state["asked"]
+    run.asked, run.emitted = state["asked"], state["emitted"]
     return run
 
 
@@ -842,7 +854,9 @@ def test_the_decision_is_written_exactly_once(start):
     again, moves = start(board, sizer)
 
     assert again.verdict == "fit"
-    assert _first_waits_section(sizer.prompts[1]) == "", "a decided card was judged again"
+    # ITS VERDICT HOLDS FOR ITS TEXT AND ITS TREES (ready-before-the-lane): the second door asks
+    # no model at all, so nothing is judged again
+    assert len(sizer.prompts) == 1, "a card with a verdict for its text was asked again"
     assert len(board.bodies) == 1 and len(board.on("134")) == 1 and len(moves) == 1
 
 
@@ -947,18 +961,20 @@ def test_a_project_that_does_not_size_asks_a_person_at_once(start):
     assert verdict.verdict == "asked" and len(start.asked) == 1
 
 
-def test_a_split_child_nobody_decided_for_is_not_sized_and_a_person_is_asked(start):
-    """A child is never sized again, so no sizing call can carry the question: one written before a
-    split decided its children's waits asks a person at once."""
+def test_a_split_child_nobody_decided_for_is_judged_at_its_start_as_any_card_is(start):
+    """A child is rehearsed before it starts, so the question rides in that call; one written before
+    a split decided its children's waits is decided there, and its parent is never asked about."""
     child = card(BELONGS, id="#134", title=f"Second part {acts._SPLIT_CHILD_MARK}120]")
     board = _Board([child, card("x", id="#146"), card("the parent", id="#120")])
     sizer = _Sizer(_judged(("#146", False, BELONGS)))
 
-    verdict, moves = start(board, sizer)
+    verdict, _moves = start(board, sizer)
 
-    assert verdict.verdict == "asked" and sizer.prompts == [] and moves == []
-    [(ref, [question], trigger)] = start.asked
-    assert ref == "#134" and trigger == "waits" and "#146" in question and "#120" not in question
+    assert verdict.verdict == "fit" and start.asked == []
+    [prompt] = sizer.prompts
+    assert "#146" in prompt
+    decided = board.get_ticket("#134")
+    assert decided.depends_on == [] and decided.waits_decided.by == "tech-lead"
 
 
 def test_a_decision_the_board_refuses_is_said_on_the_card_and_followed(start):
@@ -1027,9 +1043,16 @@ def test_a_card_of_a_second_repository_is_held_under_its_own_name_and_told_once(
     assert [(ref, text) for ref, text in said] == [("acme/web#4", decided)]
 
 
-def test_when_nobody_can_be_asked_the_card_goes_to_a_person_with_the_question(start):
+def test_when_nobody_can_be_asked_the_card_goes_to_a_person_with_the_question(start, monkeypatch):
+    """The card goes back to the BACKLOG awaiting refinement with the question on its record —
+    what a card waits for is the card's own, the product owner's to settle, never a park in the
+    column of the parked jobs — and the question that reached nobody is not put a second time."""
+    from beeverforge.runtime import endings
     from beeverforge.runtime.temporal import asks
 
+    again: list = []
+    monkeypatch.setattr(endings, "ask_the_product_owner",
+                        lambda *a, **kw: again.append(a) or "asked")
     board = _Board([card(BELONGS, id="#134"), card("x", id="#146")])
 
     verdict, moves = start(board, _Sizer(_judged()), enabled=False,
@@ -1037,7 +1060,10 @@ def test_when_nobody_can_be_asked_the_card_goes_to_a_person_with_the_question(st
 
     assert verdict.verdict == "not_ready"
     [(ref, event, _by, facts)] = moves
-    assert ref == "134" and event == "PARKED" and "#146" in facts["note"]
+    assert ref == "134" and event == "REFUSED", event
+    ended = facts[endings.ENDED]
+    assert "#146" in ended["reason"] and ended["found_by"] == endings.START_CHECK
+    assert ended["cause"] == "card-content" and again == []
 
 
 def test_the_decision_and_its_comment_speak_the_projects_language(start):
@@ -1199,8 +1225,10 @@ def test_a_depends_on_of_another_shape_on_one_card_stops_no_other_from_being_cor
 def test_on_a_board_of_two_repositories_each_card_is_found_by_its_own_reference():
     from beeverforge.product.module import _a_wait_that_cannot_be
 
-    board = [SimpleNamespace(number="acme/web#7", body=""), SimpleNamespace(
-        number="12", body="---\ndepends_on: [\"acme/web#7\"]\n---\n\n## Objective\n\nx\n")]
+    # a board's card as `circles.of_the_board` reads it: with its state and its title
+    board = [SimpleNamespace(number="acme/web#7", title="", body="", state="open"), SimpleNamespace(
+        number="12", title="", state="open",
+        body="---\ndepends_on: [\"acme/web#7\"]\n---\n\n## Objective\n\nx\n")]
 
     def why(number, *waits):
         return _a_wait_that_cannot_be(number, list(waits), board, default_repo="o/app")
@@ -1329,11 +1357,12 @@ def _a_project():
         agent_name="", admins=["U1"], accept_on_behalf=False))
 
 
-def test_a_reason_longer_than_the_dictated_limit_is_refused_through_the_real_act(monkeypatch):
-    """`[[ESPERA: #134; nenhum; <more than the limit>]]` answers the sentence and stages nothing."""
+def test_a_reason_longer_than_the_dictated_limit_is_refused_through_the_real_act():
+    """`[[ESPERA: #134; nenhum; <more than the limit>]]` once rebound `said` to a string and then
+    called it: the turn failed with a TypeError. The real act, with nothing stood in for the
+    staging, answers the sentence and stages nothing."""
     from beeverforge.product import engine
 
-    monkeypatch.setattr(engine, "remember", lambda *a, **kw: pytest.fail("it was staged"))
     too_long = "x" * (engine.DICTATED_LIMIT + 1)
     asked = engine._run_intent(
         _a_project(), "waits",
@@ -1341,6 +1370,26 @@ def test_a_reason_longer_than_the_dictated_limit_is_refused_through_the_real_act
         module=SimpleNamespace(), lang="en", user="U1", thread="t-too-long")
 
     assert str(engine.DICTATED_LIMIT + 1) in asked and str(engine.DICTATED_LIMIT) in asked, asked
+
+
+def test_a_reason_at_the_dictated_limit_is_not_refused():
+    from beeverforge.product import engine
+
+    entry, refused = engine._waits_entry(
+        {"number": "#134", "waits": "none", "reason": "y" * engine.DICTATED_LIMIT},
+        channel="C1", user="U1", lang="en")
+
+    assert refused == "" and entry is not None and len(entry["reason"]) == engine.DICTATED_LIMIT
+
+
+def test_a_reason_too_long_in_a_batch_of_waits_is_refused_in_a_sentence():
+    from beeverforge.product import engine
+
+    entry, refused = engine._BATCH_ENTRIES["waits"](
+        {"number": "#134", "waits": "none", "reason": "z" * (engine.DICTATED_LIMIT + 1)},
+        channel="C1", user="U1", lang="en")
+
+    assert entry is None and str(engine.DICTATED_LIMIT + 1) in refused
 
 
 async def test_the_row_refuses_a_reason_longer_than_the_dictated_limit(monkeypatch):
@@ -1528,6 +1577,8 @@ def test_a_card_written_again_is_read_as_its_first_draft_was(answer, refs):
     assert why == "" and kept["depends_on"] == refs
 
 
+# ── a card that could not be read is not a card that waits for nothing ────────────────────────
+
 class _UnreadableBoard(_Board):
     """A board whose forge answers with a rate limit when the card is read."""
 
@@ -1547,7 +1598,9 @@ def test_a_card_that_could_not_be_read_at_its_start_is_neither_started_nor_sized
 
     assert verdict.verdict == "undecided", verdict
     assert moves == [] and "BEEVERFORGE_WAITS_UNREAD" in caplog.text
-    assert "it is not started" in caplog.text and "sized as before" not in caplog.text
+    assert "it is not started" in caplog.text and "as before" not in caplog.text
+    [(issue, kind, said)] = [e[:3] for e in start.emitted if e[3] == "undecided"]
+    assert issue == "#134" and kind == "warning" and "stays queued" in said
 
 
 def test_what_a_card_names_and_the_board_cannot_say_is_logged_by_name(caplog):

@@ -58,6 +58,25 @@ _ASKS_FIRST = {"the_client", "_refuse_without_the_client"}
 
 #: UNGUARDED ON PURPOSE — `(file, function, module reached)`, and why each is the engine's own.
 NAMED: dict[tuple[str, str, str], str] = {
+    # ADDED 2026-12-11 (ready-before-the-lane): THE DOOR BEFORE THE LANE IS THE PRE-FLIGHT, and the
+    # pre-flight is the engine's own activity code (`activities._do_preflight`), which every door
+    # runs before a job exists. Its callers are the worker's activity, the panel's start, scan and
+    # ask to queue, and the command-line starter — each runs where the engine's library is — and
+    # the attended `beeverforge run`, whose own call catches the import (`cli._verified_before_the_
+    # lane`) and says the install cannot check the card.
+    ("beeverforge/runtime/ready.py", "before_the_lane", "beeverforge.runtime.temporal.activities"):
+        "the door before the lane runs the pre-flight, the engine's own activity code, and is "
+        "reached only where the engine's library is installed",
+    ("beeverforge/runtime/ready.py", "_in_a_circle", "beeverforge.runtime.temporal.activities"):
+        "reached only from `before_the_lane`, which imports the same code before it asks",
+    ("beeverforge/runtime/ready.py", "_admitted_without_a_rehearsal",
+     "beeverforge.runtime.temporal.activities"):
+        "reached only from `before_the_lane`, after the pre-flight ran",
+    ("beeverforge/runtime/ready.py", "in_the_job", "beeverforge.runtime.temporal.activities"):
+        "the job's own pre-flight, run by the worker's `preflight_check` activity",
+    ("beeverforge/runtime/ready.py", "commits_now", "beeverforge.runtime.temporal.activities"):
+        "the checkout a door brings up, asked by the doors and by `endings.held_for` under them, "
+        "each where the engine's library is; it never raises (`endings._commits_now`)",
     # RE-POINTED 2026-09-20: #185 moved this import out of `intake_cached` into the shared task
     # it now reads through. The entry is the same reach for the same reason — the function that
     # makes it was renamed under this list, which is the one thing this list cannot see for

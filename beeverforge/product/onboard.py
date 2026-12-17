@@ -36,6 +36,7 @@ from pathlib import Path
 import yaml
 
 from beeverforge import gitcredential, gitowner, gitpin, namespace
+from beeverforge.contracts.product import RECORDS_DIR
 from beeverforge.util import utf8, yaml_io
 
 #: What `authoring` writes: `requirements/0007-editar-conciliado.md`. A file that does not match
@@ -363,6 +364,11 @@ def seed_context_repository(project, docs: str, *, sources: list[str]) -> tuple[
                         f"requirements_dir: requirements\n", encoding="utf-8")
         (Path(tmp) / "requirements").mkdir(exist_ok=True)
         (Path(tmp) / "requirements" / ".gitkeep").write_text("", encoding="utf-8")
+        # THE PRODUCT'S DESIGN RECORDS HAVE THEIR FOLDER FROM THE FIRST COMMIT: its presence is the
+        # one switch of where a record card is delivered (`product/delivery.py`), so a context
+        # repository born without it would have its first record built as code
+        (Path(tmp) / RECORDS_DIR).mkdir(exist_ok=True)
+        (Path(tmp) / RECORDS_DIR / ".gitkeep").write_text("", encoding="utf-8")
         git("add", "-A")
         git("-c", "user.email=bot@beeverforge.local", "-c", "user.name=BeeverForge Bot",
             "commit", "-qm", f"{name}: the product's own context repository")

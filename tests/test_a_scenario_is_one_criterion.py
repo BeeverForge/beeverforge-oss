@@ -282,7 +282,9 @@ def test_the_reviewer_is_handed_one_criterion_not_three(prompt):
         text = ClaudeCodeReviewer()._prompt(ri)
 
     section = text.split("## Acceptance criteria\n", 1)[1]
-    assert section.startswith("- Scenario: a reconciled statement locks the month\n"
+    # each criterion is shown with its kind (the stop of 2026-12-12): a scenario is behaviour —
+    # and numbered, so the review answers it by its number (proof at the source)
+    assert section.startswith("- 1. [check] Scenario: a reconciled statement locks the month\n"
                               "  Given a statement that has been reconciled\n"), section[:200]
     assert "\n- Given" not in section
 

@@ -108,6 +108,28 @@ def asks_to_see_all(text: str) -> bool:
     return body in _flat(SHOW_IT)
 
 
+#: THE WORDS THAT CHANGE WHAT A YES AGREES TO — a contrast, a condition, a negation, another one
+#: (the call of 2026-12-12, `product/restated.py`). A yes that goes on talking only RESTATES the
+#: proposal when none of these is in what it says beyond the proposal's own words; one that is
+#: goes to the judge, which reads a conditional yes as a change. "only" is NOT here: "queue and
+#: start #11 only" narrows nothing the proposal did not already name. Folded as `restated` folds a
+#: message (lower case, punctuation to spaces), so "don't" is "don t".
+CHANGES: dict[str, tuple[str, ...]] = {
+    "en": ("but", "however", "except", "instead", "rather", "unless", "not", "don t", "do not",
+           "change", "changed", "other", "another", "different", "also", "plus", "add", "adds",
+           "adding", "extra", "more", "only if", "provided"),
+    "pt-BR": ("mas", "porém", "porem", "contudo", "exceto", "salvo", "em vez", "ao invés",
+              "ao inves", "não", "nao", "mude", "mudar", "troque", "trocar", "outro", "outra",
+              "diferente", "também", "tambem", "adicione", "acrescente", "inclua", "mais um",
+              "mais uma", "desde que", "só se"),
+}
+
+
+def changes() -> frozenset[str]:
+    """Every word or phrase that changes what a yes agrees to, in every language (`CHANGES`)."""
+    return _flat(CHANGES)
+
+
 def _flat(table: dict[str, tuple[str, ...]]) -> frozenset[str]:
     """THE UNION, NOT THE CONFIGURED LANGUAGE'S ROW — for the reason #157 measured: the pilot's
     project is configured `en` and he answers in Portuguese, because people reply in their own

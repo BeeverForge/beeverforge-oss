@@ -146,9 +146,10 @@ MUTATIONS = [
     ("one failing source stops the breakdown", MODULE,
      "        return sizing.unread(repo, _SIZING_READER_BROKE)\n", "        raise\n", ONE_FAILS),
 
+    # re-pinned 2026-12-14: the parts with no card go with them
     ("the sources are read a second time for the sizing", MODULE,
-     "inputs = _breakdown_inputs(self, issues_for, carrying, sources)",
-     "inputs = _breakdown_inputs(self, issues_for, carrying, self._sources())", ONCE),
+     'inputs = _breakdown_inputs(self, issues_for, carrying_work, sources, missing,',
+     'inputs = _breakdown_inputs(self, issues_for, carrying_work, self._sources(), missing,', ONCE),
 
     ("some ADRs unread is said as all of them unread", SIZING,
      "    if rules.adrs_unread and rules.adrs:", "    if False:", SOME_UNREAD),

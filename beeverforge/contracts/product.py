@@ -282,9 +282,11 @@ class ProductDocs(BaseModel):
     sources: list[str] = Field(default_factory=list)
     #: where the requirement files live, relative to the repo root
     requirements_dir: str = "requirements"
-    #: WHERE THE PRODUCT'S DESIGN RECORDS LIVE when it keeps them here: one folder of this
-    #: repository, its ids and file names kept (`0037-the-cache.md`). Until the folder is there they
-    #: are where each code repository's manifest declares them, as always.
+    #: WHERE THE PRODUCT'S DESIGN RECORDS LIVE (T7): one folder of this repository, its ids and
+    #: file names kept (`0037-the-cache.md`). The product keeps its records here once the folder
+    #: is there — `beeverforge records move` puts it there with the records it moves; until then
+    #: they are where each code repository's manifest declares them, as always. A builder is lent
+    #: them with the product's material, and a card that delivers one files it here.
     #: READ THROUGH `records_folder`, never as it is: a value that cannot be used is said there and
     #: costs the records only — like a bad `preview:`, it never turns the product module off.
     records_dir: str = RECORDS_DIR

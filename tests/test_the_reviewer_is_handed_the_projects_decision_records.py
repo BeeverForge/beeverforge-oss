@@ -177,7 +177,9 @@ def test_the_first_round_review_is_handed_the_record(tmp_path):
     _commit_record_in(tmp_path, RECORD)
     spy = _Spy()
     probes = SimpleNamespace(measured_on=lambda: "here", reviewer=lambda: spy,
-                             manifest=_manifest, repo_path=lambda: tmp_path)
+                             manifest=_manifest, repo_path=lambda: tmp_path,
+                             # the probes say what the box was lent of the product's records
+                             records=lambda _ticket: None)
     runner = firstrun._Runner(probes, consent=None, on_start=None, on_stage=None)
     runner.box, runner.workspace, runner.ticket, runner.diff_text = object(), object(), _ticket(), "+x"
 
@@ -202,7 +204,8 @@ def _review_input_calls(path: str) -> list[ast.Call]:
             and isinstance(k.value, ast.Call) and getattr(k.value.func, "id", None) == "ReviewInput"]
 
 
-@pytest.mark.parametrize("path,count", [("beeverforge/orchestrator/machine.py", 4),
+# machine.py: 6 since proof at the source — the review read again (`JobRunner._read_again`)
+@pytest.mark.parametrize("path,count", [("beeverforge/orchestrator/machine.py", 6),
                                         ("beeverforge/onboarding/firstrun.py", 1)])
 def test_every_review_input_the_job_builds_carries_the_constraints(path, count):
     calls = _review_input_calls(path)
@@ -305,7 +308,9 @@ def test_a_budget_nobody_can_read_is_said_as_that_not_as_the_reviewer(tmp_path, 
     monkeypatch.setenv("BEEVERFORGE_PROMPT_BUDGET", "lots")
     spy = _Spy()
     probes = SimpleNamespace(measured_on=lambda: "here", reviewer=lambda: spy,
-                             manifest=_manifest, repo_path=lambda: tmp_path)
+                             manifest=_manifest, repo_path=lambda: tmp_path,
+                             # the probes say what the box was lent of the product's records
+                             records=lambda _ticket: None)
     runner = firstrun._Runner(probes, consent=None, on_start=None, on_stage=None)
     runner.box, runner.workspace, runner.ticket, runner.diff_text = object(), object(), _ticket(), "+x"
 

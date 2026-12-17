@@ -22,6 +22,7 @@ import logging
 from pathlib import Path
 from typing import NamedTuple
 
+from beeverforge.knowledge import identity
 from beeverforge.knowledge.contracts import OkfManifest
 from beeverforge.knowledge.gaps import answered_gaps, merge_gaps
 from beeverforge.knowledge.okf import (
@@ -84,7 +85,11 @@ def cover_paths(project, bundle_dir: Path, source: Path, paths: list[str], *, co
     if not authored.concepts:
         return Covered(0, (), tuple(wanted), authored.mode)
     manifest = _manifest_with(previous, authored, commit=commit, generated_at=generated_at)
-    write_okf(bundle, manifest=manifest, concepts=authored.concepts)
+    # ONE DESCRIPTION PER MODULE: what this covering wrote replaces the older machine-written
+    # descriptions of the same modules, whatever their titles (`knowledge/identity.py`)
+    replaced = identity.replaced_by(bundle, Path(source), authored.concepts,
+                                    identity.modules_of(Path(source)))
+    write_okf(bundle, manifest=manifest, concepts=authored.concepts, replaced=replaced)
     (bundle / OKF_INDEX_FILE).write_text(render_index(manifest, read_concepts(bundle)),
                                          encoding="utf-8")
     cited = {s.path for c in authored.concepts for s in c.sources}
