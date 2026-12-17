@@ -288,6 +288,25 @@ def _answered_as_metadata(out: str, *, address: str = METADATA_ADDRESS) -> tuple
                   f"uses (`{spoken[0].splitlines()[0][:120]}`)")
 
 
+def a_namespace_that_is_not_the_boxs_own(mode: str) -> str:
+    """Why a route cannot be written for a box on the network `mode` without being written for
+    something else, or `""` when it can (#1236).
+
+    THE ROUTE BELONGS TO A NETWORK NAMESPACE, and a box on `host` has the HOST's: a sidecar that
+    holds `NET_ADMIN` there adds the blackhole to the machine's own routing table, where it stays
+    after the sidecar exits, and the worker then cannot ask the metadata endpoint for its own
+    identity (the Foundry tokens, an Azure DevOps `identity: workload`). `container:<id>` shares
+    another container's. Neither is the box's own, so the cut is refused by name."""
+    mode = (mode or "").strip()
+    if mode == "host" or mode.startswith("container:"):
+        owner = "the host's own" if mode == "host" else "another container's"
+        return (f"its network is `{mode}`, which is {owner} network namespace, and the cut is a "
+                f"route written into the namespace it is made in, which would then be {owner} "
+                f"too — give the project's box a network of its own (`bridge`, or a network "
+                f"created for it)")
+    return ""
+
+
 def cut_off_from_the_metadata_endpoint(cname: str, *, address: str = METADATA_ADDRESS) -> str:
     """Make `address` unreachable from the box `cname` — from OUTSIDE it — and answer `""` when it
     is, or the one sentence that says why it could not be (#1236).
@@ -307,6 +326,14 @@ def cut_off_from_the_metadata_endpoint(cname: str, *, address: str = METADATA_AD
     would be handed a Foundry token beside it."""
     from beeverforge.adapters.preview.compose import UTILITY_IMAGE
 
+    # THE NAMESPACE THE ROUTE WILL BE WRITTEN IN IS ASKED OF THE BOX, not of the setting that
+    # asked for it: what a daemon did with `--network` is what decides whose route this is
+    rc, mode = _host(["docker", "inspect", "--format", "{{.HostConfig.NetworkMode}}", cname])
+    if rc != 0 or (shared := a_namespace_that_is_not_the_boxs_own(mode)):
+        said = " ".join((mode or "").split())[:120]
+        why = f"docker could not say what network it is on ({said})" if rc != 0 else shared
+        return (f"the box {cname!r} could not be cut off from this machine's metadata endpoint "
+                f"({address}), so it was not started: {why}")
     rc, out = _host(["docker", "run", "--rm", "--network", f"container:{cname}",
                      "--cap-drop", "ALL", "--cap-add", "NET_ADMIN",
                      "--security-opt", "no-new-privileges",
@@ -381,6 +408,9 @@ def _probe_a_box_cut_off(network: str, address: str, script: str) -> tuple[int, 
     detached with `--rm`, and stopped with `kill`, which removes it."""
     from beeverforge.adapters.preview.compose import UTILITY_IMAGE
 
+    if shared := a_namespace_that_is_not_the_boxs_own(network):
+        return 1, (f"a box on `{network}` cannot be cut off from the endpoint, so it cannot be "
+                   f"measured as one: {shared}")
     probe = f"beeverforge-metadata-probe-{uuid.uuid4().hex[:8]}"
     rc, out = _host(["docker", "run", "-d", "--rm", "--name", probe, "--network", network,
                      "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
@@ -587,6 +617,12 @@ class ContainerSandbox(SandboxAdapter):
             raise ValueError(
                 f"box.env entries must be environment variable NAMES, got {bad!r} — a value or "
                 "an option here would ride straight into the docker command line")
+        # A BOX THAT IS HANDED THE FOUNDRY TOKEN IS CUT OFF FROM THE METADATA ENDPOINT, BY A ROUTE
+        # IN ITS OWN NETWORK NAMESPACE (#1236): refused here, by name, where the network is not its
+        # own, instead of writing the route into the host's or another container's
+        if foundry.chosen(extra_env) and (shared := a_namespace_that_is_not_the_boxs_own(network)):
+            raise ValueError(f"box.env names {foundry.AUTH_TOKEN_ENV}, so the box is cut off from "
+                             f"the machine's metadata endpoint, and {shared}")
         # THE GATE KEY NEVER ENTERS A BOX (`gate_seal`): job code holding it could seal its own
         # production approval. Refused by name rather than dropped, so the list says what it does.
         if _GATE_SECRET in extra_env:

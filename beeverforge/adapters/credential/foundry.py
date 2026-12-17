@@ -72,6 +72,10 @@ _IMDS_TIMEOUT = 5
 #: life, and a pass is bounded to what is left, so a margin is the shortest pass a token can give.
 MARGIN_SECONDS = 15 * 60
 
+#: The shortest pass a token with little left is held to, so a pass is not cut before it can
+#: begin; a token with less than this left bounds the pass to what it has.
+MIN_PASS_SECONDS = 30
+
 #: Seconds kept between the end of a bounded pass and the token's expiry, so the CLI's last request
 #: is not the one that meets a clock a little out of step with the vendor's.
 SAFETY_SECONDS = 60
@@ -222,12 +226,16 @@ def bound_pass(timeout: int, minted: str | None) -> tuple[int, str]:
 
     A pass that outlives its token ends in a 401 the CLI reports as an authentication failure,
     which reads as a wrong credential. So the wall is the life the token has left minus
-    `SAFETY_SECONDS`, and the sentence names the token. A token with no readable expiry, or with
-    no usable life left (nothing here renews a token a box holds), bounds nothing: the harness then
+    `SAFETY_SECONDS`, and the sentence names the token. A token with no readable expiry, or one that
+    has already expired (nothing here renews a token a box holds), bounds nothing: the harness then
     says what it was refused, in its own words."""
     exp = expires_at(minted)
-    room = int(exp - time.time()) - SAFETY_SECONDS if exp is not None else 0
-    if room < SAFETY_SECONDS or room >= timeout:
+    left = int(exp - time.time()) if exp is not None else 0
+    # A TOKEN NEARLY SPENT STILL BOUNDS THE PASS, to what it has left: a source can hand back a
+    # token it cached with a minute to run, and a pass that began on it and was not bounded would
+    # fail half way with a 401, where one that is bounded ends here and is continued on the next
+    room = max(left - SAFETY_SECONDS, min(left, MIN_PASS_SECONDS))
+    if left <= 0 or room >= timeout:
         return timeout, ""
     return room, (f"{TOKEN_WALL} this pass was given {room}s, not {timeout}s: the Entra ID token "
                   f"it carries expires then, and the harness reads its token once at start. A "
@@ -243,5 +251,5 @@ def said_at_the_wall(result: tuple[int, str], note: str) -> tuple[int, str]:
 
 
 __all__ = ["API_KEY_ENV", "AUDIENCE", "AUTH_TOKEN_ENV", "IDENTITY", "LOGIN", "MARGIN_SECONDS",
-           "SAFETY_SECONDS", "TOKEN_WALL", "bound_pass", "chosen", "ended_at_the_token",
-           "expires_at", "said_at_the_wall", "source", "token"]
+           "MIN_PASS_SECONDS", "SAFETY_SECONDS", "TOKEN_WALL", "bound_pass", "chosen",
+           "ended_at_the_token", "expires_at", "said_at_the_wall", "source", "token"]

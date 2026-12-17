@@ -491,7 +491,20 @@ def test_a_token_with_no_readable_expiry_bounds_nothing(token):
 def test_a_spent_token_bounds_nothing_so_the_harness_says_what_it_refused():
     """Nothing here renews a token a box holds; a pass of a second would only hide the refusal."""
     assert foundry.bound_pass(4 * 3600, _jwt(-30)) == (4 * 3600, "")
-    assert foundry.bound_pass(4 * 3600, _jwt(foundry.SAFETY_SECONDS - 10)) == (4 * 3600, "")
+    assert foundry.bound_pass(4 * 3600, _jwt(-1))[0] == 4 * 3600
+
+
+def test_a_token_nearly_spent_still_bounds_the_pass_to_what_it_has_left():
+    """A source can hand back a token it cached with a minute to run. A pass that began on it and
+    was not bounded would fail half way with a 401; one that is bounded ends and is continued."""
+    timeout, note = foundry.bound_pass(4 * 3600, _jwt(foundry.SAFETY_SECONDS - 10))
+    assert timeout == foundry.MIN_PASS_SECONDS and foundry.TOKEN_WALL in note
+
+    timeout, note = foundry.bound_pass(4 * 3600, _jwt(20))
+    assert 15 <= timeout <= 21 and foundry.TOKEN_WALL in note, "a pass longer than the token"
+
+    timeout, _ = foundry.bound_pass(4 * 3600, _jwt(foundry.SAFETY_SECONDS + 600))
+    assert 595 <= timeout <= 601, "a token with eleven minutes left is held to ten"
 
 
 def test_the_container_box_runs_a_pass_inside_the_token_and_says_so_at_the_wall(monkeypatch):
@@ -934,8 +947,8 @@ def test_the_tokens_wall_is_recognised_only_where_it_leads_the_output():
 
 @pytest.mark.parametrize("said", [
     "API Error: 403 Forbidden",
-    "PermissionDenied: the principal lacks the required data action",
-    "AuthorizationFailed: the client does not have authorization to perform the action",
+    "API Error: 403 PermissionDenied: the principal lacks the required data action",
+    "API Error: 403 AuthorizationFailed: the client does not have authorization",
 ])
 def test_a_refusal_for_the_role_is_a_credential_stop_a_person_fixes(said):
     """The remedy for a missing role is only reached when the stop is classified as an
@@ -946,6 +959,26 @@ def test_a_refusal_for_the_role_is_a_credential_stop_a_person_fixes(said):
                       "session_id": "s"})
 
     assert _parse_stream(1, out).pause_reason == "auth"
+
+
+@pytest.mark.parametrize("said", [
+    "EACCES: permission denied, open '/etc/hosts'",
+    "the forge answered 403 to `gh pr view`",
+    "bash: ./run.sh: Permission denied",
+    "git push failed: remote: Permission denied (403)",
+    "AuthorizationFailed when listing the storage account in the test",
+])
+def test_a_403_a_tool_got_is_not_a_credential_of_this_harness(said):
+    """These words are on EVERY Claude Code project's error envelopes, not Foundry's: only the
+    API's own `API Error: 403` is a credential a person fixes."""
+    from beeverforge.adapters.agent.claude_code import _parse_stream
+
+    envelope = json.dumps({"type": "result", "subtype": "error", "is_error": True, "result": said,
+                           "session_id": "s"})
+    killed_prose = f"{said}\n"
+
+    assert _parse_stream(1, envelope).pause_reason is None
+    assert _parse_stream(1, killed_prose).pause_reason is None
 
 
 def test_a_result_that_merely_mentions_a_403_in_its_own_prose_is_no_stop():
@@ -972,11 +1005,64 @@ def test_the_cut_is_a_sidecar_in_the_boxs_own_network_with_one_capability(monkey
     """`NET_ADMIN` belongs to the sidecar, which shares the box's network namespace and exits: the
     box itself is never given it, so it cannot remove the route."""
     calls: list = []
-    monkeypatch.setattr(container, "_host", lambda argv, **kw: calls.append(argv) or (0, ""))
+    monkeypatch.setattr(container, "_host", lambda argv, **kw: calls.append(argv) or (0, "bridge"))
 
     assert container.cut_off_from_the_metadata_endpoint("box-1") == ""
 
-    assert calls == [_the_sidecars_command("box-1")]
+    assert calls == [["docker", "inspect", "--format", "{{.HostConfig.NetworkMode}}", "box-1"],
+                     _the_sidecars_command("box-1")]
+
+
+@pytest.mark.parametrize("mode", ["host", "container:0123abcd"])
+def test_a_box_whose_network_is_not_its_own_is_never_cut_off_because_the_route_would_be_the_hosts(
+        monkeypatch, mode):
+    """A sidecar with NET_ADMIN in the HOST's namespace writes the blackhole into the machine's own
+    routing table, where it stays: the worker then cannot ask the endpoint for its own identity.
+    Asked of the box (what the daemon did), refused by name, and no sidecar is ever started."""
+    calls: list = []
+    monkeypatch.setattr(container, "_host", lambda argv, **kw: calls.append(argv) or (0, mode))
+
+    said = container.cut_off_from_the_metadata_endpoint("box-1")
+
+    assert "was not started" in said and mode in said and "network namespace" in said
+    assert not any("NET_ADMIN" in c for c in calls), "a route was written into a shared namespace"
+
+
+def test_a_box_whose_network_cannot_be_read_is_not_cut_off_on_a_guess(monkeypatch):
+    calls: list = []
+    monkeypatch.setattr(container, "_host",
+                        lambda argv, **kw: calls.append(argv) or (1, "Error: No such container"))
+
+    said = container.cut_off_from_the_metadata_endpoint("box-1")
+
+    assert "could not say what network" in said and "No such container" in said
+    assert not any("NET_ADMIN" in c for c in calls)
+
+
+@pytest.mark.parametrize("mode", ["bridge", "default", "acme-net", "none", ""])
+def test_a_network_of_the_boxs_own_is_cut_where_it_is(monkeypatch, mode):
+    monkeypatch.setattr(container, "_host", lambda argv, **kw: (0, mode))
+
+    assert container.cut_off_from_the_metadata_endpoint("box-1") == ""
+
+
+@pytest.mark.parametrize("network", ["host", "container:abc"])
+def test_a_project_that_chose_the_identity_cannot_be_given_a_network_that_is_not_its_own(network):
+    with pytest.raises(ValueError, match="cut off from the machine's metadata endpoint"):
+        container.ContainerSandbox(image="img", extra_env=(TOKEN,), network=network)
+
+    # a project that kept the key is cut off from nothing, and may use the network it asked for
+    assert container.ContainerSandbox(image="img", extra_env=(KEY,), network=network)
+
+
+def test_the_doctor_does_not_write_a_route_into_the_host_to_measure_one(monkeypatch):
+    calls: list = []
+    monkeypatch.setattr(container, "_host", lambda argv, **kw: calls.append(argv) or (0, ""))
+
+    reached, why = container.metadata_reached("host", cut_off=True)
+
+    assert reached is None and "cannot be cut off" in why and "host" in why
+    assert calls == [], "a container was started on the host's network to be measured"
 
 
 def test_a_cut_that_cannot_be_made_is_said_in_one_sentence_with_what_docker_said(monkeypatch):
@@ -994,6 +1080,8 @@ def _a_daemon(monkeypatch, tmp_path, *, cut: tuple[int, str] = (0, "")):
 
     def host(cmd, *_, **__):
         calls.append(list(cmd))
+        if cmd[:2] == ["docker", "inspect"] and "{{.HostConfig.NetworkMode}}" in cmd:
+            return 0, "bridge"
         if cmd[:2] == ["docker", "inspect"]:
             return 1, ""
         if "NET_ADMIN" in cmd:
@@ -1100,9 +1188,10 @@ def test_the_probe_of_a_box_cut_off_cuts_it_before_it_asks_and_stops_it_after(mo
 
     container.metadata_reached("bridge", cut_off=True)
 
-    # the probe container, the cut, the question, the stop, and then the network's subnet
-    assert [c[1] for c in calls] == ["run", "run", "exec", "kill", "network"]
-    assert "NET_ADMIN" in calls[1] and "NET_ADMIN" not in calls[0], "the probe was given the cap"
+    # the probe container, the cut (asked of the probe's network first), the question, the stop,
+    # and then the network's subnet
+    assert [c[1] for c in calls] == ["run", "inspect", "run", "exec", "kill", "network"]
+    assert "NET_ADMIN" in calls[2] and "NET_ADMIN" not in calls[0], "the probe was given the cap"
 
 
 def test_the_probe_that_cannot_cut_the_box_off_says_it_could_not_measure(monkeypatch):

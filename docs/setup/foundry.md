@@ -114,8 +114,11 @@ token, the proof names what to check, because the two refusals mean different th
   exits. The route belongs to the network namespace: a connection to the address fails at once, the
   box cannot remove the route, and everything else is reachable as before. There is no rule to
   write on the host. If the cut cannot be made (the image cannot be pulled, the daemon refuses the
-  capability) the box is **not started** and the job says why. `beeverforge doctor`'s `box_identity`
-  line measures a container started the same way.
+  capability) the box is **not started** and the job says why. A project that names the token
+  cannot use `network: host` (or a network shared with another container): a route written there
+  would be written into the host's own routing table and the worker would lose its identity too, so
+  that configuration is refused by name. `beeverforge doctor`'s `box_identity` line measures a
+  container started the same way.
 - The **worktree box cannot be cut off**: the agent's code runs as the machine, so it can ask the
   endpoint itself and can read the `az` login in `~/.azure` (the box strips the *variables* an Azure
   identity is read from, `IDENTITY_ENDPOINT`, `MSI_SECRET`, `AZURE_CLIENT_SECRET`,

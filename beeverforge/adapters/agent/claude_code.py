@@ -1285,8 +1285,10 @@ _RATE_LIMIT = re.compile(
 _AUTH = re.compile(
     r"(authentication|unauthorized|401|invalid.{0,12}(api key|token)|expired.{0,12}token|"
     # FOUNDRY ANSWERS 403 WHEN THE IDENTITY HAS NO ROLE ON THE RESOURCE (#1236): the token was
-    # accepted and the credential is what a person has to fix, like every refusal above it
-    r"\b403\b|permission ?denied|authorization ?failed|"
+    # accepted and the credential is what a person has to fix, like every refusal above it. ONLY
+    # THE API'S OWN, as the CLI words it: "Permission denied" is what a tool says of a file, and a
+    # 403 is what a forge says to a tool, and neither is a credential of this harness
+    r"api error:? ?403\b|"
     r"please (run )?/?login|credit balance|"
     # An org that turns off subscription access for Claude Code fails EVERY call with this, and it
     # says nothing a rate-limit or a generic error pattern matches. Observed in production
