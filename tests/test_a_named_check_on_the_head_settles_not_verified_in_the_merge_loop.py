@@ -384,15 +384,60 @@ async def test_a_run_parked_before_the_change_merges_on_the_new_code_without_a_n
     assert got.state == JobState.MERGED and forge.merges == 1
 
 
+#: What a poll of a pull request cost the history before #1200: the project and the pull request,
+#: and two small fields. The job's result, serialized, is several times this (`_a_result_s_size`).
+A_SMALL_POLL = 300
+
+
+def _poll_sizes(history) -> list[int]:
+    """The size, in bytes, of every `pr_mergeable_state` input the history SCHEDULED: what the
+    engine keeps of each poll for as long as the job waits."""
+    return [sum(len(p.data) for p in e.activity_task_scheduled_event_attributes.input.payloads)
+            for e in history.events
+            if e.HasField("activity_task_scheduled_event_attributes")
+            and e.activity_task_scheduled_event_attributes.activity_type.name
+            == "pr_mergeable_state"]
+
+
+def _a_result_s_size() -> int:
+    from temporalio.contrib.pydantic import pydantic_data_converter as conv
+
+    result = RunResult(ticket_id="9", state=JobState.PR_OPEN, pr_url=PR, review=_not_verified(),
+                       validations=[ValidationResult(name="test", command="t", exit_code=0,
+                                                     passed=True)])
+    return len(conv.payload_converter.to_payloads([result])[0].data)
+
+
+def test_a_result_is_more_than_a_small_poll():
+    """The control for the two below: a poll that carried the result could not pass as small."""
+    assert _a_result_s_size() > A_SMALL_POLL
+
+
 async def test_a_project_that_names_no_check_adds_nothing_to_the_history_of_a_poll(
         env, on_the_worker):
-    """Not asked on every poll: the answer rides on `pr_mergeable_state`, so a project naming no
-    check records the activities it always did, and no others."""
+    """A pull request that waits on a person is read every poll for up to the merge deadline. On a
+    project that names no check, nothing can settle it, so no poll carries the job's result: each
+    is the small input it always was."""
     on_the_worker(_Forge(_frames((HEAD, {HEAD: {NAMED: "success"}}))))
     got = await _run_recording(env)
-    kinds = {e.activity_task_scheduled_event_attributes.activity_type.name
-             for e in got["history"].events if e.HasField("activity_task_scheduled_event_attributes")}
-    assert "settle_by_the_named_check" not in kinds, kinds
+    sizes = _poll_sizes(got["history"])
+    assert len(sizes) > 10, sizes
+    assert max(sizes) < A_SMALL_POLL, f"a poll carried the job's result: {sorted(set(sizes))}"
+
+
+async def test_a_project_that_names_a_check_carries_the_result_only_to_settle_it(
+        env, on_the_worker):
+    """On a project that names a check, the result rides on one ask: the one made after the forge
+    called the pull request clean and the check passed on its head. Every poll before it, while
+    the check was pending, is small."""
+    forge = on_the_worker(_Forge(_frames(
+        *[(HEAD, {HEAD: {NAMED: "pending"}})] * 20,
+        (HEAD, {HEAD: {NAMED: "success"}}))), merge_verified_by=NAMED)
+    got = await _run_recording(env)
+    assert got["state"] == "merged" and forge.merges == 1
+    sizes = _poll_sizes(got["history"])
+    big = [n for n in sizes if n >= A_SMALL_POLL]
+    assert len(sizes) > 10 and len(big) == 1, sorted(sizes)
 
 
 async def _run_recording(env, activities=None):
