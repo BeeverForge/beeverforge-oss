@@ -164,7 +164,7 @@ class ReadingState:
     embed row's `readiness`, the extraction rows the deployment configured, the OCR row's
     languages — never a second opinion kept here."""
 
-    #: semantic | words | off | add-on, and the sentence that says which model or why not
+    #: semantic | words | off | add-on | broken, and the sentence that says which model or why not
     search: str
     search_detail: str
     #: whether a PDF's text layer can be read (the `ingest` extra)
@@ -844,6 +844,16 @@ def _product_search(state: ReadingState) -> Finding:
         return Finding("product_search", True,
                        f"the product's search is by meaning as well as words — "
                        f"{state.search_detail}")
+    if state.search == "broken":
+        # A model IS configured and its files verify, yet the library cannot run it, so every
+        # search answers by words while this line used to say "on". A deployment that was told
+        # it has search by meaning and has not is a fail, with the reason.
+        return Finding("product_search", False,
+                       f"search by meaning is configured but CANNOT run, so the product's search "
+                       f"answers by exact words, metadata and time only — {state.search_detail}",
+                       remedy="rebuild or reinstall with the `embed` extra's pinned versions "
+                              "(`pip install -e '.[embed]'`; the published worker image carries "
+                              "a working set)")
     if state.search == "add-on":
         return Finding("product_search", True, f"the product's search uses {state.search_detail}")
     words = "the product's search runs by exact words, metadata and time only"

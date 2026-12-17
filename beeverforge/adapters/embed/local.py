@@ -121,6 +121,15 @@ def _installed() -> bool:
         return False
 
 
+def _version(package: str) -> str:
+    from importlib import metadata
+
+    try:
+        return metadata.version(package)
+    except metadata.PackageNotFoundError:
+        return "not installed"
+
+
 def _refuse(sentence: str) -> EmbedderUnavailable:
     return EmbedderUnavailable(f"{sentence} — until then the product's index answers by exact "
                                f"words, metadata and time only")
@@ -162,6 +171,36 @@ class LocalRow:
         log.info("BEEVERFORGE_EMBED_LOCAL model=%s digest=%s pinned=%s dims=%s", folder,
                  digest[:16], "yes" if digest in PINNED else "declared", getattr(model, "dim", "?"))
         return cls(model, digest=digest, folder=folder)
+
+    @classmethod
+    def library_works(cls) -> None:
+        """Raise `EmbedderUnavailable` unless the INSTALLED library and its readers can build and
+        run a static model — the step `verified` cannot see, because it finds the library and
+        never runs it. A toy of three tokens goes through the same constructor and `encode` the
+        real model does, so a `tokenizers` release the library cannot read (it calls
+        `Tokenizer.get_vocab`, which 1.0.0 dropped) is found in milliseconds and without loading
+        the weights, which are half a gigabyte. What `beeverforge doctor` asks after `verified`."""
+        os.environ.update(HF_HUB_OFFLINE="1")
+        try:
+            import numpy
+            from model2vec import StaticModel
+            from tokenizers import Tokenizer, models, pre_tokenizers
+
+            tokenizer = Tokenizer(models.WordLevel({"[UNK]": 0, "a": 1, "b": 2},
+                                                   unk_token="[UNK]"))
+            tokenizer.pre_tokenizer = pre_tokenizers.Whitespace()
+            toy = StaticModel(numpy.ones((3, 2), dtype="float32"), tokenizer)
+            vectors = toy.encode(["a b"], show_progress_bar=False, use_multiprocessing=False)
+            if getattr(vectors, "shape", None) != (1, 2):
+                raise ValueError(f"a toy text embedded to {getattr(vectors, 'shape', vectors)}")
+        except Exception as exc:  # noqa: BLE001 — whatever it is, the row cannot work here
+            log.warning("the local embedding library cannot run here", exc_info=True)
+            raise _refuse(f"the model is configured and verified, but the installed embedding "
+                          f"library cannot run it ({type(exc).__name__}: {str(exc)[:160]}) — "
+                          f"the versions installed are model2vec {_version('model2vec')}, "
+                          f"tokenizers {_version('tokenizers')}, safetensors "
+                          f"{_version('safetensors')}; the `{EXTRA}` extra pins the set that "
+                          f"works") from exc
 
     @classmethod
     def verified(cls) -> tuple[Path, str]:

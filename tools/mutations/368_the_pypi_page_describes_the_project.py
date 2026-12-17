@@ -89,7 +89,7 @@ MUTATIONS = [
      "| `beeverforge[embed]` |", "| `beeverforge[search]` |"),
 
     ("the package renames an extra and the page still names the old one", PYPROJECT,
-     'embed = [\n    "model2vec==0.9.0",\n]', 'semantic = [\n    "model2vec==0.9.0",\n]'),
+     'embed = [\n    "model2vec==0.9.0",', 'semantic = [\n    "model2vec==0.9.0",'),
 
     # ── 5. every harness the registry ships ─────────────────────────────────────────────────────
     ("the agent that does not run drops out of the table instead of saying so", PAGE,

@@ -128,6 +128,9 @@ def test_a_verified_model_is_semantic_only_with_its_library(tmp_path, monkeypatc
     real = importlib.util.find_spec
     monkeypatch.setattr(importlib.util, "find_spec", lambda name, *a: (
         (object() if library else None) if name == "model2vec" else real(name, *a)))
+    # the library check runs a toy model through the installed library; here it is stood in for
+    monkeypatch.setattr("beeverforge.adapters.embed.local.LocalRow.library_works",
+                        classmethod(lambda cls: None))
 
     mode, detail = registry.readiness()
     if library:
@@ -135,6 +138,35 @@ def test_a_verified_model_is_semantic_only_with_its_library(tmp_path, monkeypatc
     else:
         assert mode == "words" and "`embed` extra" in detail
     assert "model2vec" not in sys.modules, "the diagnostic imported the library"
+
+
+def test_a_configured_model_the_library_cannot_run_is_broken_not_on(tmp_path, monkeypatch):
+    """The defect of 2026-12-17: the folder verifies, the library is found, but it cannot build a
+    model — the index answers by words, so the doctor must not say "on"."""
+    from beeverforge.adapters.embed import registry
+    from beeverforge.adapters.embed.base import EmbedderUnavailable
+    from beeverforge.adapters.embed.local import DIGEST_ENV, MODEL_ENV, LocalRow
+    from tests.test_the_hybrid_index import _model_folder
+
+    folder, digest = _model_folder(tmp_path)
+    monkeypatch.delenv(registry.KIND_ENV, raising=False)
+    monkeypatch.setenv(MODEL_ENV, str(folder))
+    monkeypatch.setenv(DIGEST_ENV, digest)
+    monkeypatch.setattr(LocalRow, "verified", classmethod(lambda cls: (folder, digest)))
+
+    def cannot(cls):
+        raise EmbedderUnavailable("the installed embedding library cannot run it (AttributeError: "
+                                  "get_vocab) — tokenizers 1.0.0")
+
+    monkeypatch.setattr(LocalRow, "library_works", classmethod(cannot))
+    mode, detail = registry.readiness()
+    assert mode == "broken" and "get_vocab" in detail
+
+    state = ReadingState(search=mode, search_detail=detail, pdf_text=True, ocr=True,
+                         ocr_detail="languages: por")
+    search = _lines(state)["product_search"]
+    assert not search.ok and "CANNOT run" in search.message and "get_vocab" in search.message
+    assert "embed" in search.remedy
 
 
 def test_a_model_nobody_pinned_or_declared_is_never_said_to_be_on(tmp_path, monkeypatch):
