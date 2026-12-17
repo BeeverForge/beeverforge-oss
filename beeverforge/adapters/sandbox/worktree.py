@@ -1121,6 +1121,20 @@ class WorktreeSandbox(SandboxAdapter):
         except OSError:
             return None
 
+    def lend_read_only(self, host_dir: Path) -> str | None:
+        """Where the agent opens a directory lent to it read only: the
+        box is the host, so it is the host path, resolved.
+
+        THE LENDER MAKES IT READ ONLY (`runtime/product_material.py`: files 0o440, folders 0o550)
+        and puts it outside this box's worktrees, so a write fails and `git add -A` never sees it.
+        Here the bits bound the accident and not the adversary — the agent runs as the owner, who
+        may chmod — the same limit the container's `:ro` toolbox states for a root in the box."""
+        try:
+            lent = Path(host_dir).resolve()
+        except OSError:
+            return None
+        return str(lent)
+
     def prepare(
         self, *, repo_path: Path, base_branch: str, branch: str, checkout_existing: bool = False,
         remote_url: str | None = None,

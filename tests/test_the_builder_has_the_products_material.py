@@ -459,3 +459,98 @@ def test_the_count_and_the_total_bound_what_is_lent(context, cache, tmp_path, mo
             assert sum(p.stat().st_size for p in lent) <= 200
     finally:
         pm.give_back(material)
+
+
+# ── 6. the boxes ─────────────────────────────────────────────────────────────────────────────────
+
+class _Daemon:
+    """Records argv; every docker call succeeds."""
+
+    def __init__(self) -> None:
+        self.calls: list[list[str]] = []
+
+    def __call__(self, args, timeout=None, env=None):
+        self.calls.append(list(args))
+        if args[:2] == ["docker", "inspect"]:
+            return 1, "No such object"
+        return 0, ""
+
+    def run_cmd(self) -> list[str]:
+        return next(a for a in self.calls if a[:2] == ["docker", "run"])
+
+
+@pytest.fixture
+def daemon(monkeypatch):
+    import beeverforge.adapters.sandbox.container as mod
+
+    d = _Daemon()
+    monkeypatch.setattr(mod, "_host", d)
+    return d
+
+
+def test_a_container_mounts_what_it_is_lent_READ_ONLY_outside_the_workspace(daemon, tmp_path):
+    from beeverforge.adapters.sandbox.container import PRODUCT_MOUNT, ContainerSandbox
+
+    box = ContainerSandbox(image="img", project="shop")
+    assert box.lend_read_only(tmp_path) == PRODUCT_MOUNT
+    box.prepare(repo_path=ROOT, base_branch="main", branch="beeverforge/21")
+    cmd = daemon.run_cmd()
+    assert f"{tmp_path}:{PRODUCT_MOUNT}:ro" in cmd, cmd
+    assert f"{tmp_path}:{PRODUCT_MOUNT}" not in cmd, "read only is the claim"
+    assert not PRODUCT_MOUNT.startswith("/workspace"), "the job commits /workspace with git add -A"
+
+
+def test_a_container_that_was_lent_nothing_mounts_nothing(daemon):
+    from beeverforge.adapters.sandbox.container import PRODUCT_MOUNT, ContainerSandbox
+
+    ContainerSandbox(image="img", project="shop").prepare(
+        repo_path=ROOT, base_branch="main", branch="beeverforge/21")
+    assert not any(PRODUCT_MOUNT in part for part in daemon.run_cmd())
+
+
+def test_a_container_already_running_cannot_be_lent_anything(daemon, tmp_path):
+    from beeverforge.adapters.sandbox.container import ContainerSandbox
+
+    box = ContainerSandbox(image="img", project="shop")
+    box.prepare(repo_path=ROOT, base_branch="main", branch="beeverforge/21")
+    assert box.lend_read_only(tmp_path) is None
+
+
+def test_the_worktree_box_opens_it_where_it_is(tmp_path):
+    from beeverforge.adapters.sandbox.worktree import WorktreeSandbox
+
+    assert WorktreeSandbox(root=tmp_path / "wt").lend_read_only(tmp_path) == str(
+        tmp_path.resolve())
+
+
+# ── 8. the harness's own permissions let the pass open what it was lent ──────────────────────────
+
+@pytest.mark.parametrize("role, tools", [
+    ("the planner", ["Read", "Grep", "Glob"]),
+    ("the builder", ["Read", "Edit", "Write", "Bash", "Grep", "Glob"]),
+])
+def test_the_claude_harness_may_read_a_folder_outside_its_working_directory(role, tools):
+    """THE LENT FOLDER IS OUTSIDE THE HARNESS'S WORKING DIRECTORY in both boxes: a host path beside
+    the worktrees, `/opt/beeverforge-product` beside `/workspace`. A headless run has nobody to
+    approve a read there, so the read must be allowed by the command line itself.
+
+    MEASURED (Claude Code 2.1.345, 2026-12-10) with the argv this adapter builds, from a working
+    directory beside a folder sealed as the lender seals it (files 0o440, folders 0o550): Read,
+    Glob and Grep of the folder answered, with no permission denial, for the planner's tools and
+    for the builder's. What allows it is the read tools named WHOLE in `--allowedTools`: a rule
+    with no path is a rule for every path.
+
+    AND NEVER `--add-dir`: a directory added that way is also one the harness loads skills from
+    (`.claude/skills`), and the product's documents are data somebody wrote, never instructions."""
+    from beeverforge.adapters.agent.claude_code import ClaudeCodeAdapter
+
+    argv = ClaudeCodeAdapter()._cli("p", harness="claude", tools=tools, model="m")
+
+    allowed = argv.split("--allowedTools", 1)[1].split()[0].strip("'\"").split(",")
+    for reads in ("Read", "Grep", "Glob"):
+        assert reads in allowed, f"{role} cannot open the product's documents with {reads}"
+    assert not any("(" in rule for rule in allowed), (
+        "a rule narrowed to a path no longer covers the lent folder")
+    assert "--add-dir" not in argv
+    assert "--permission-mode acceptEdits" in argv, (
+        "another mode reads the allow rules differently: measure the read again before changing it")
