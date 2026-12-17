@@ -100,15 +100,18 @@ def test_the_sources_are_derived_from_citations_that_survived(tmp_path):
     """SOURCES ARE EARNED, NOT DECLARED. The fingerprints that will later invalidate a concept
     describe exactly the files its claims were actually read from — never a list the model was
     asked to provide, which would be one more unverified field."""
+    import hashlib
+
     repo = _repo(tmp_path)
 
     concepts, _ = propose_concepts(
-        _survey(repo), ask=lambda _p: _answer(), budget=1,
-        commit="deadbee", fingerprints={"billing/rules.py": "fp-1"})
+        _survey(repo), ask=lambda _p: _answer(), budget=1, commit="deadbee")
 
+    # THE FINGERPRINT IS THE BYTES THE CITATION WAS READ FROM, never a table handed in
+    read = hashlib.sha256((repo / "billing" / "rules.py").read_bytes()).hexdigest()
     [source] = concepts[0].sources
     assert (source.path, source.commit, source.fingerprint, source.lines) == (
-        "billing/rules.py", "deadbee", "fp-1", "2")
+        "billing/rules.py", "deadbee", read, "2")
 
 
 # ── the budget: what it buys, and what it cannot ────────────────────────────────────────────────

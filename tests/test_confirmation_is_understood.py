@@ -241,7 +241,9 @@ def test_the_prompt_states_that_this_reply_writes_NOTHING():
 
     prompt = ProductRole(None)._prompt("x", "y", audience="client")
     assert "WRITES NOTHING" in prompt
-    assert "never see" in prompt, "she is not told the result does not come back to her"
+    # WHERE THE RESULT COMES BACK, AND ONLY THERE (the sandbox check of 2026-12-12): told it never
+    # came back, she retracted a true "Feito" the platform had written; told nothing, she guessed
+    assert "only as the platform's own line" in prompt, "she is not told where a result is said"
 
 
 def test_a_PENDING_proposal_is_named_in_the_prompt():

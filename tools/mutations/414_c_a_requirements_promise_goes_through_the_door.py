@@ -95,11 +95,10 @@ MUTATIONS = [
 
     # ── 4. the door refuses a card done or gone, and the refusal stops nobody else ──────────────
     ("a card closed as not delivered is promised a requirement's delivery", TABLE,
-     "                                   State.WAITING_ON_A_PERSON, State.MERGED, "
-     "State.STAGED}),\n",
-     "                                   State.WAITING_ON_A_PERSON, State.MERGED, "
-     "State.STAGED,\n"
-     "                                   State.CLOSED}),\n"),
+     # RE-PINNED 2026-12-13: `picked_up` is allowed in the same states, so the row is named whole
+     "    CardEvent.PROMISED: frozenset({State.BACKLOG, State.TODO, State.RUNNING,\n",
+     "    CardEvent.PROMISED: frozenset({State.BACKLOG, State.TODO, State.RUNNING, "
+     "State.CLOSED,\n"),
 
     ("a card the door refuses stops the requirement's other cards from opening its promise",
      MODULE,
@@ -123,8 +122,10 @@ MUTATIONS = [
      "            ports = Ports(self.project, tracker=tracker, board=self._board())\n"),
 
     ("a promise is taken for a move by everything that reads where a card is", TABLE,
-     "MOVES_NOTHING: frozenset[CardEvent] = frozenset({CardEvent.PROMISED})\n",
-     "MOVES_NOTHING: frozenset[CardEvent] = frozenset()\n",
+     # RE-PINNED 2026-12-13: a job that began moves nothing either; 2026-12-15: nor a comment read
+     # as an instruction
+     "MOVES_NOTHING: frozenset[CardEvent] = frozenset({CardEvent.PROMISED, CardEvent.PICKED_UP,\n",
+     "MOVES_NOTHING: frozenset[CardEvent] = frozenset({CardEvent.PICKED_UP,\n",
      TABLE_TEST),
 
     ("the sweep takes a promise for the card's latest move, and strands the filing's placement",

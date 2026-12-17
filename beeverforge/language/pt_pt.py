@@ -10,10 +10,11 @@ WHAT IT NEVER TOUCHES: text inside `*…*`, backticks, links and `{placeholders}
 hold what the person wrote (a title, a name), and the last is filled in after this runs. "Você"
 stays: it is used in Portugal too.
 
-IT IS A POST-PROCESSOR AND CLAIMS NO MORE: a participle that agrees with a word it changed
-("O time foi avisado" becomes "A equipa foi avisado") keeps its old ending. It is applied only to
-a sentence read from a Brazilian table (`product/voice.py::_pick` and, for the Tech Lead's,
-`techlead/voice.py::pick`), never to a table written in European Portuguese.
+IT IS A POST-PROCESSOR AND CLAIMS NO MORE: of the words that agree with one it changed it follows
+the article and the participle beside it ("O time foi avisado" is "A equipa foi avisada"), nothing
+further away. It is applied only to a sentence read from a Brazilian table
+(`product/voice.py::_pick` and, for the Tech Lead's, `techlead/voice.py::pick`), never to a table
+written in European Portuguese.
 """
 
 from __future__ import annotations
@@ -59,6 +60,10 @@ _PORTUGAL: dict[str, dict] = {
         "time": re.compile(
             r"\b(?:(o|do|ao|no|pelo|um|os|dos|aos|nos|pelos|uns)\s+)?"
             r"(?:(seus?|nossos?|meus?|teus?|este|esse|aquele)\s+)?times?\b", re.IGNORECASE),
+        # …and the participle that says what was done to it, right after its verb
+        "of_the_team": re.compile(
+            r"\b(equipa(?:\s+(?:já|ainda|também|não|só))*\s+"
+            r"(?:foi|é|está|fica|ficou|será|era|estava|seja))\s+(\w+?)([ai]d)o\b", re.IGNORECASE),
         "tela": re.compile(
             r"\b(?:(a|da|à|na|pela|uma|as|das|às|nas|pelas|umas)\s+)?"
             r"(?:(suas?|nossas?|minha|esta|essa|aquela)\s+)?(telas?)\b", re.IGNORECASE),
@@ -140,6 +145,7 @@ def _gerund(match: re.Match) -> str:
 def _plain(text: str) -> str:
     text = _WORD.sub(lambda m: _like(m.group(0), _WORDS[m.group(0).lower()]), text)
     text = _RULES["time"].sub(_time, text)
+    text = _RULES["of_the_team"].sub(r"\1 \2\3a", text)
     text = _RULES["tela"].sub(_tela, text)
     text = _RULES["gerund"].sub(_gerund, text)
     return _RULES["a_gente"].sub(lambda m: f"{m.group(1)} {_RULES['us']}", text)

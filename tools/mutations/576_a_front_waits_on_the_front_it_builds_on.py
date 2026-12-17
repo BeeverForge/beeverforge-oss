@@ -31,28 +31,33 @@ MUTATIONS = [
      '             "already_on_board": str|null, "builds_on": [int],\n',
      '             "already_on_board": str|null,\n'),
     ("a position outside the breakdown is kept as a dependency", ROLE,
-     "            kept = [b for b in dict.fromkeys(issue.builds_on)\n"
-     "                    if 1 <= b <= len(issues) and b != position]\n",
+     # re-pinned 2026-12-13: one rule for the first draft and the second (`positions_of_others`)
+     "            kept = positions_of_others(issue.builds_on, position, len(issues))\n",
      "            kept = list(issue.builds_on)\n"),
 
     # 2. filing
     # RETIRED 2026-12-02 (#487): "a front on a refused one is filed anyway" — it is filed now, on
     # purpose, waiting on it (`487_…`'s rows cut the waiting rule)
     ("the fronts are filed in the order they were listed", MODULE,
-     "        for index in _filing_order(fronts):\n",
-     "        for index in range(len(fronts)):\n"),
+     # re-pinned 2026-12-13: a front put off by its second draft takes its place again
+     "        left = _filing_order(fronts)\n",
+     "        left = list(range(len(fronts)))\n"),
     ("the results come back in the order they were filed", MODULE,
-     "        results = [filed[index] for index in range(len(fronts))]\n",
+     "        results = [filed[index] if index not in part_of\n"
+     "                   else replace(filed[index], part=part_of[index],\n"
+     "                                criterion=lacking.quote(whole, filed[index].ref, "
+     "part_of[index])\n"
+     "                                if filed[index].ok and filed[index].existed else \"\")\n"
+     "                   for index in range(len(fronts))]\n",
      "        results = list(filed.values())\n"),
-    ("a circle files nothing at all", MODULE,
-     "            ready = left\n",
-     "            return order\n"),
+    # RETIRED 2026-12-14: a circle is not filed, on purpose — its claims are in
+    # `no_circle_of_waits_is_filed_nor_started.py`
     # ADDED 2026-10-10 (review of #586)
+    # re-pinned 2026-12-14: one pick at a time, a circle's own cards first
     ("ordering a circle strips what the fronts said they build on", MODULE,
-     "            unordered.update(left)\n",
-     "            unordered.update(left)\n"
-     "            for i in left:\n"
-     "                fronts[i].builds_on = []\n"),
+     '        order.append(pick)\n',
+     '        order.append(pick)\n'
+     '        fronts[pick].builds_on = []\n'),
     ("a position written as 2.0 is no position", ROLE,
      "            if number.is_integer():\n",
      "            if str(item).strip().lstrip(\"#\").isdigit():\n"),

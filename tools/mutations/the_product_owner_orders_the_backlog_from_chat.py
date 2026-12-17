@@ -26,13 +26,14 @@ MUTATIONS = [
     # RE-PINNED 2026-09-24: moved to engine.py
     ("the channel stages a QUEUE, so the yes starts the cards instead of ordering them",
      "beeverforge/product/engine.py",
-     '        replaced = remember(thread, {"kind": "reorder", "numbers": order, "channel": channel},',
-     '        replaced = remember(thread, {"kind": "queue", "numbers": order, "channel": channel},'),
+     # RE-PINNED 2026-12-13: the order is read against the board before it is staged
+     '        replaced = remember(thread, {"kind": "reorder", "numbers": order.numbers,',
+     '        replaced = remember(thread, {"kind": "queue", "numbers": order.numbers,'),
 
     ("the executor reaches the wrong verb",
      "beeverforge/product/confirm.py",
-     "    results = module.reorder(numbers, actor=user)",
-     "    results = module.promote(numbers, actor=user)"),
+     "               *module.reorder([n for n in numbers if n not in left], actor=user)]",
+     "               *module.promote([n for n in numbers if n not in left], actor=user)]"),
 
     ("the reply is sorted",
      "beeverforge/product/confirm.py",

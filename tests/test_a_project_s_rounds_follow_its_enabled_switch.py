@@ -1,8 +1,12 @@
-"""A project's rounds follow its `enabled` switch (#243).
+"""A project's rounds are scheduled at once when its pickup is switched (#243), and they follow
+their own setting, `rounds`, never the pickup (2026-12-13).
 
 The tech-lead watch, the knowledge refresh and the card-question sweep are per-project schedules
-that `ensure_all` created for enabled projects at worker boot only. Enabling a project later
-scheduled nothing until the worker restarted, and disabling one left its rounds firing for ever.
+that `ensure_all` created at worker boot only. Enabling a project later scheduled nothing until the
+worker restarted. Disabling one used to delete them, and a boot retired a disabled project's
+rounds: a project whose pickup was off had no watch, so a comment on its held card was never
+answered although its rounds were on. CHANGED ON PURPOSE: turning pickup off keeps the rounds, and
+the boot keeps them (`test_a_project_s_rounds_run_whatever_its_pickup_says.py`).
 
 The engine is faked: a client that records the schedules it holds. No server, no clock.
 """
@@ -130,13 +134,13 @@ def test_enabling_one_project_schedules_nothing_for_another(engine, tmp_path, mo
     assert engine.existing == _rounds(PROJECT)
 
 
-def test_disabling_a_project_deletes_its_three_rounds(engine):
-    # seeded straight into the engine: going through the enable path would make this pass on
-    # code that has no disable path at all
+def test_disabling_a_project_keeps_its_three_rounds(engine):
+    # seeded straight into the engine. It deleted them until 2026-12-13: the rounds follow
+    # `rounds`, never the pickup, so a held card of a project whose pickup is off is still answered
     engine.existing |= _rounds(PROJECT) | {"beeverforge-poller"}
     outcome = _enable(False)
     assert outcome.ok, outcome.message
-    assert engine.existing == {"beeverforge-poller"}
+    assert engine.existing == _rounds(PROJECT) | {"beeverforge-poller"}
 
 
 def test_disabling_a_project_whose_rounds_are_already_gone_is_not_an_error(engine):
@@ -158,14 +162,15 @@ def test_an_engine_that_is_down_does_not_undo_the_switch_and_says_so(engine, mon
     assert "next worker boot" in outcome.message
 
 
-def test_a_boot_retires_the_rounds_of_a_registered_disabled_project(engine):
+def test_a_boot_keeps_the_rounds_of_a_registered_disabled_project(engine):
+    # it retired them until 2026-12-13: a disabled project with rounds on keeps its rounds
     engine.existing |= _rounds(PROJECT) | {"beeverforge-poller", "someone-else"}
     from beeverforge.runtime.temporal import schedule
 
     out = _run(schedule.ensure_all())
-    assert engine.existing.isdisjoint(_rounds(PROJECT))
+    assert _rounds(PROJECT) <= engine.existing
     assert {"beeverforge-poller", "someone-else"} <= engine.existing
-    assert any(PROJECT in line and "disabled" in line for line in out)
+    assert not any(PROJECT in line and "retired" in line for line in out), out
 
 
 def test_a_boot_keeps_the_rounds_of_an_enabled_project(engine, tmp_path, monkeypatch):
@@ -175,4 +180,5 @@ def test_a_boot_keeps_the_rounds_of_an_enabled_project(engine, tmp_path, monkeyp
     engine.existing |= _rounds(PROJECT)
     _run(schedule.ensure_all())
     assert _rounds("live") <= engine.existing
-    assert engine.existing.isdisjoint(_rounds(PROJECT))
+    # the disabled project's rounds stay too (2026-12-13): they follow `rounds`, not the pickup
+    assert _rounds(PROJECT) <= engine.existing

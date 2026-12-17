@@ -274,7 +274,7 @@ def announce(project, *, delivered: set[str], cards: set[str] | None = None) -> 
 
     from beeverforge.memory import store as loop_store
     from beeverforge.memory.ledger import DELIVERY, close_by_observation, waiting
-    from beeverforge.product import events, followup
+    from beeverforge.product import events, followup, last_asked
 
     if not events._speaks(project):
         return [], 0
@@ -282,8 +282,11 @@ def announce(project, *, delivered: set[str], cards: set[str] | None = None) -> 
     if not delivered:
         return [], 0
     name = getattr(project, "name", "") or ""
-    agent, language = events._agent(project), events._language(project)
+    agent = events._agent(project)
     corpus = _corpus_if_filed(project, delivered)
+    # A DELIVERED DOCUMENT IS NAMED, AND WHERE TO READ IT (K8) — read before the lock, as the
+    # corpus is: the board and the forge are seconds each, and every other telling waits on it
+    named = _documents_of_what_is_due(project, delivered, cards)
     written: list = []
     missed = 0
     try:
@@ -295,13 +298,18 @@ def announce(project, *, delivered: set[str], cards: set[str] | None = None) -> 
                          and (cards is None or events.issues_of(x) & cards)]:
                 where = (str((loop.context or {}).get("conversation") or "")
                          or events.room_of(project))
-                text = (followup.delivered_text(loop, agent_name=agent, language=language,
+                # IN THE LANGUAGE OF THE CONVERSATION IT IS TOLD IN (2026-12-13)
+                language = events.language_of(project, where)
+                said_of = named.get(loop.key) or loop
+                text = (followup.delivered_text(said_of, agent_name=agent, language=language,
                                                 corpus=corpus)
                         + followup.acceptance_question(loop, agent_name=agent,
                                                        language=language))
+                # THE LINE ASKS THIS ACCEPTANCE (K2): a bare yes right after it answers it
                 if not events._tell(project, id=events._event_id(events.DELIVERED, project,
                                                                   *loop.key),
-                                    conversation=where, text=text):
+                                    conversation=where, text=text,
+                                    asks=last_asked.mark(last_asked.ACCEPTANCE, loop.subject)):
                     missed += 1
                     continue
                 rows = close_by_observation([loop], {(DELIVERY, loop.subject, loop.about):
@@ -322,6 +330,123 @@ def announce(project, *, delivered: set[str], cards: set[str] | None = None) -> 
                     "announce stay open for the next", name, events._WAIT_SECONDS, exc)
         missed = max(missed, 1)
     return written, missed
+
+
+def with_its_documents(project, loop):
+    """`loop` with the documents its cards DELIVERED — `documents` (their paths), `documents_at`
+    (where a person reads each, "" for one with no page) and `documents_only` ("1" when every card
+    of it delivered documents and nothing else: filed, never live) — or `loop` as it is for a
+    delivery of code. Anything unread leaves the sentence without them, said in the log. Never
+    raises.
+
+    WHAT THE CHANGE DELIVERED, NEVER WHAT THE CARD NAMES (2026-12-13): a card that named a model to
+    follow was announced as having delivered it. In the code repository the files are the merged
+    change's own (`lifecycle.delivered`), each linked to the file at the merged commit and
+    never to the pull request; a change whose files cannot be read names none.
+
+    A DOCUMENT FILED INTO THE PRODUCT'S CONTEXT REPOSITORY (T7) is found first, by the card that
+    delivered it (`provenance.delivered_by`), each with the link where a person reads it
+    (`delivery.document_link`): no pull request carried it."""
+    from dataclasses import replace
+
+    from beeverforge.lifecycle import delivered as change
+    from beeverforge.product import events
+    from beeverforge.product.readiness import document_in_the_repository
+
+    try:
+        from beeverforge.contracts.refs import canonical_ref
+        from beeverforge.product.board import read_board
+        from beeverforge.product.delivery import document_link
+
+        tickets, error = read_board(project)
+        if error:
+            # AN UNREADABLE BOARD IS NOT A BOARD OF CARDS THAT DELIVERED NO DOCUMENT
+            log.info("BEEVERFORGE_DELIVERY_BOARD_UNREAD [%s] the board could not be read for the "
+                     "documents a delivery delivered (%s)", getattr(project, "name", "?"),
+                     error[:160])
+        # THE BOARD'S OWN SHAPE (`product.triage.Ticket`): a `number` and the card's raw `body`,
+        # with no `id` and none of the parsed fields. Keyed by its number; read as the pipeline
+        # reads a card, from its body
+        by_ref = {canonical_ref(t.number): t for t in tickets or []}
+        read_at: dict[str, str] = {}
+        only = True
+        for ref in sorted(events.issues_of(loop)):
+            filed = _filed_by(project, ref)
+            for path in filed:
+                read_at.setdefault(path, document_link(project.name, path))
+            if filed:
+                continue
+            ticket = _as_the_pipeline_reads_it(by_ref.get(canonical_ref(ref)))
+            if ticket is None or not document_in_the_repository(ticket):
+                only = False
+                continue
+            delivered = change.what_a_change_delivered(project, ref)
+            only = only and delivered is not None and delivered.only_documents
+            for path, where in (delivered.documents if delivered is not None else {}).items():
+                read_at.setdefault(path, where)
+        if not read_at:
+            return loop
+        return replace(loop, context={**(loop.context or {}), "documents": ",".join(read_at),
+                                      "documents_at": ",".join(read_at.values()),
+                                      **({"documents_only": "1"} if only else {})})
+    except Exception as exc:  # noqa: BLE001 — the announcement goes out without them, said here
+        log.info("BEEVERFORGE_DELIVERY_DOCUMENTS_UNREAD the documents a delivery of %s delivered "
+                 "could not be read (%s)",
+                 getattr(project, "name", "?"), str(exc)[:160])
+        return loop
+
+
+def _documents_of_what_is_due(project, delivered: set[str],
+                              cards: set[str] | None) -> dict[tuple, object]:
+    """`{loop key: the loop with its documents}` for each delivery due now — of those that wait on
+    `cards`, when a card's transition asks. {} when the ledger cannot be read: the announcement
+    reads it again, under its lock, and says so there."""
+    from beeverforge.memory import store as loop_store
+    from beeverforge.memory.ledger import waiting
+    from beeverforge.product import events, followup
+
+    try:
+        open_now = waiting(loop_store.read(getattr(project, "name", "") or ""), owner=events.OWNER)
+        due = followup.delivered(open_now, delivered)
+        return {x.key: with_its_documents(project, x) for x in open_now
+                if (x.kind, x.subject, x.about) in due
+                and (cards is None or events.issues_of(x) & cards)}
+    except Exception as exc:  # noqa: BLE001 — see the docstring
+        log.info("BEEVERFORGE_DELIVERY_DOCUMENTS_UNREAD [%s] the deliveries due now could not be "
+                 "read for their documents (%s)", getattr(project, "name", "?"), str(exc)[:160])
+        return {}
+
+
+def _as_the_pipeline_reads_it(card):
+    """A card of the board (`product.triage.Ticket`) as the pipeline's `Ticket`, parsed from its
+    body — or None for no card, or a body that cannot be parsed (said in the log)."""
+    if card is None:
+        return None
+    from beeverforge.adapters.tracker.parse import parse_ticket_body
+
+    try:
+        return parse_ticket_body(id=str(card.number), title=card.title, body=card.body or "",
+                                 repo="")
+    except Exception as exc:  # noqa: BLE001 — said; the announcement goes out without it
+        log.info("BEEVERFORGE_DELIVERY_CARD_UNREAD the card %s could not be read for the "
+                 "documents it delivered (%s)", card.number, str(exc)[:160])
+        return None
+
+
+def _filed_by(project, ref: str) -> list[str]:
+    """What card `ref` filed into the product's context repository (T7) — `[]` when nothing, or
+    when the record of it cannot be read (said in the log): the announcement then names what the
+    board says instead."""
+    from beeverforge.product.documents import provenance
+    from beeverforge.product.key import product_key
+
+    try:
+        return provenance.delivered_by(product_key(project), ref)
+    except Exception as exc:  # noqa: BLE001 — said; the board's reading stands
+        log.info("BEEVERFORGE_DELIVERY_FILED_UNREAD what %s filed into %s's context repository "
+                 "could not be read (%s)", ref,
+                 getattr(project, "name", "?"), str(exc)[:160])
+        return []
 
 
 def _corpus_if_filed(project, delivered: set[str]):

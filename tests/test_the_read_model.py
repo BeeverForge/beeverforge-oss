@@ -86,6 +86,11 @@ def _fill(name: str, member: str) -> list[str]:
         from beeverforge.product.index.retrieval import KNOWLEDGE_MAX
 
         return [str(KNOWLEDGE_MAX)]
+    if name == "done":
+        # THE BOARD'S DONE, its window and every delivered card (T5)
+        return ["", "all"]
+    if name == "done_offset":
+        return ["0"]
     raise LookupError(f"the bed cannot fill the query parameter {name!r}")
 
 
@@ -458,7 +463,8 @@ def test_history_is_the_version_in_production_the_deliveries_and_who_asked(text)
 
 
 def test_the_board_is_whole_and_says_labels_assignees_and_who_asked(text):
-    assert ("#41 [open] — WEB41-title Export the monthly report · labels: feature-q7, ux-q7 · "
+    assert ("#41 [open] — WEB41-title Export the monthly report · now: the job on #41 is stopped "
+            "and waits on a merge · labels: feature-q7, ux-q7 · "
             "assignees: octo-dev-q7 · asked by its requester · updated 2026-09-20T10:00:00Z") in text
     assert "#38 [closed:not_planned]" in text and "#8 [closed:completed]" in text
     assert "columns: Backlog · TO-DO · In progress · In review · Needs Action · Done" in text

@@ -53,8 +53,9 @@ MUTATIONS = [
      "        got.slots = max_concurrent_jobs()\n", "        got.slots = None\n"),
 
     # 3. the role
+    # re-pinned 2026-12-10: a live job is said as its project's lane (`no_unchanged_restart.py`)
     ("the role is not told a live job holds a slot", MODEL,
-     "        lines += _holds_a_slot(job)\n", ""),
+     "        lines += _holds_the_lane(job, lane)\n", ""),
     ("a finished job is said to hold a slot", MODEL,
      '    if live and job.get("status") == "running":', "    if live:"),
     ("an impediment's deadline reaches the role as a bare date", MODEL,

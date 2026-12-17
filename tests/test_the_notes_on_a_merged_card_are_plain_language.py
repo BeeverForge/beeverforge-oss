@@ -30,14 +30,17 @@ def test_a_note_for_a_product_owner_names_no_setting_and_no_internal_term(name):
         assert word not in said
 
 
-def test_the_command_that_delivers_a_card_is_for_whoever_runs_the_factory():
+def test_the_failed_note_asks_nobody_to_verify_a_deployment():
+    """CHANGED BY T3: the note named a command and asked "someone who runs the pipeline" to check
+    the deploy and move the card. The platform checks a later green run itself now."""
     failed = NOTES["deploy failed"]
 
-    said, _, command = failed.partition(OPERATOR)
-    assert "`beeverforge act card_move -p web -i 7 -P column=done`" in command
-    assert "move this card to Done" in said or "moving this card to Done" in said
-    assert "not live" in said
-    assert "Someone who runs the project's pipeline needs to check it" in said
+    said = failed.split(OPERATOR)[0]
+    assert "card_move" not in said and "`" not in said
+    assert "not live yet" in failed
+    assert "the people who run the factory are looking at it" in failed
+    assert "nobody needs to verify anything" in failed
+    assert "move this card" not in said and "moving this card" not in said
 
 
 @pytest.mark.parametrize("name", ["watching (older jobs)", "merged, deploy watched"])
@@ -60,7 +63,7 @@ def test_only_the_projects_live_environment_is_called_live():
     assert "not on staging" in staging["failed"]
     for env in ("live", "production", "prod"):
         assert "the change is live" in after_merge.deployed(env)
-        assert "merged but not live" in after_merge.not_deployed(env, "failure", 45)
+        assert "it is not live yet" in after_merge.not_deployed(env, "failure", 45)
 
 
 def test_a_deploy_to_the_live_environment_is_put_live_not_on_live():

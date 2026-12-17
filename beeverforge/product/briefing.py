@@ -110,6 +110,24 @@ PARKED = ("on_hold", "needs_refinement")
 #: At a gate a person holds: a merge, a release to production.
 AT_A_GATE = ("awaiting_your_merge", "awaiting_prod_approval")
 
+
+def held_at(row: dict) -> str:
+    """THE ONE DEFINITION OF A LIVE JOB HELD ON A PERSON, and of what holds it: `ladder.need_kind`'s
+    word — `decision`, `merge`, `approval`, `rate_limit`, `wedged`, `impediment` — or "" for a job
+    that is not held. Held is the engine's own flags (`ladder.waits_on_a_person`) or a state of
+    `PARKED` or `AT_A_GATE`.
+
+    SEEN ON A DEPLOYMENT: the card's state counted a job at its merge as held, the list a resume
+    answers counted only `PARKED`, and "it is done" on a card at its merge read the first, handed
+    the card to the second and was told the card was not stopped. The card's state
+    (`card_state`), that list (`parked.parked_of`) and every act that sends a held card on read
+    this, and what each does with the gate is its own."""
+    from beeverforge.floor.ladder import need_kind, waits_on_a_person
+
+    if not (waits_on_a_person(row) or str(row.get("state") or "") in (*PARKED, *AT_A_GATE)):
+        return ""
+    return need_kind(row)
+
 #: Where a gap's fact comes from, by the words the model writes it with — the first match wins, so
 #: the specific ones come before the words they share a sentence with.
 _GAP_SOURCES = (("board", "board"), ("column", "board"), ("floor", "floor"),
@@ -279,6 +297,8 @@ def _moving(model: ProductModel) -> Iterator[_Line]:
             marks = []
             if state == "paused":
                 marks.append("paused — it resumes by itself")
+            if state == "merged":
+                marks.append("merged — its job is doing its last steps")
             if job.get("wedged"):
                 marks.append("stalled — nothing left can advance it")
             refs.append(_ref(model, member, job.get("issue"))

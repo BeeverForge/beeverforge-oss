@@ -108,19 +108,25 @@ def _all_words() -> list[str]:
             for s in progress.STAGES for lang in ("pt-BR", "en")]
 
 
+#: What the person reads of a request whose draft came to nothing, when the role's second reply
+#: announces it again (`engine._the_reply`).
+NOT_PREPARED = voice.acts_not_done(["request"], language="pt-BR", shape="unprepared")
+
+
 # ── the hook ────────────────────────────────────────────────────────────────────────────────────
 
 def test_a_turn_tells_its_stages_IN_ORDER_through_the_hook(said):
-    """A request: the conversation is read, the model answers, then the draft — three stages, in
-    the order the person waits through them, told to the sink the turn was handed."""
+    """A request: the conversation is read, the model answers, then the draft, in the order the
+    person waits through them, told to the sink the turn was handed — and, the draft having come
+    to nothing, the model answers once more without the act it had announced (2026-12-13)."""
     told: list[tuple[str, dict]] = []
     module = _Module(is_request=True)
 
     replies = engine.turn(_project(), _message("preciso exportar em PDF"), module=module,
                           progress=lambda stage, counts: told.append((stage, counts)))
 
-    assert [stage for stage, _ in told] == ["reading", "answering", "drafting"], told
-    assert replies[-1].text == "uma resposta"
+    assert [stage for stage, _ in told] == ["reading", "answering", "drafting", "answering"], told
+    assert replies[-1].text == NOT_PREPARED
 
 
 def test_a_stage_deeper_in_the_turn_reaches_the_same_sink_and_none_outlives_it():
@@ -200,9 +206,9 @@ def test_a_chat_add_on_WITHOUT_a_status_line_is_not_spammed(said):
                           module=_Module(is_request=True),
                           progress=lambda stage, counts: told.append(stage))
     out = channel.deliver(replies, notify=notified.append)
-    assert len(told) == 3, told
+    assert len(told) == 4, told
     assert [r.kind for r in replies] == ["receipt", "answer"]
-    assert len(notified) == 1 and out == "uma resposta"
+    assert len(notified) == 1 and out == NOT_PREPARED
 
 
 # ── the worker tells it the moment it changes ───────────────────────────────────────────────────

@@ -14,28 +14,30 @@ THE CLAIMS, each held by a row:
 
 TEST = "tests/test_the_sizer_context_is_built_as_the_jobs_is.py"
 
-ACT = "beeverforge/runtime/temporal/activities.py"
+#: RE-PINNED 2026-12-11 (ready-before-the-lane): the pre-flight's model call moved into
+#: `runtime/rehearsal.py::ask`, which builds the same context; the claims did not move.
+ACT = "beeverforge/runtime/rehearsal.py"
 
 MUTATIONS = [
     ("M1 the sizer's context is built with no profile", ACT,
-     "                            profile=resolve_profile(manifest.profile, project_dir=checkout),\n",
-     "                            profile=None,\n"),
+     "                        profile=resolve_profile(manifest.profile, project_dir=checkout),\n",
+     "                        profile=None,\n"),
     ("M2 the profile is looked for in the registry's repo_path, which is no checkout", ACT,
-     "                            profile=resolve_profile(manifest.profile, project_dir=checkout),\n",
-     "                            profile=resolve_profile(manifest.profile,\n"
-     "                                                    project_dir=repo_path or Path(project.repo_path)),\n"),
+     "                        profile=resolve_profile(manifest.profile, project_dir=checkout),\n",
+     "                        profile=resolve_profile(manifest.profile,\n"
+     "                                                project_dir=Path(project.repo_path)),\n"),
     ("M3 the sizer's context pins the operator tier", ACT,
-     "                            operator_root=operator_guidelines.guidelines_root(\n"
-     "                                sandbox, operator_guidelines.gather()))\n",
-     "                            operator_root=None)\n"),
+     "                        operator_root=operator_guidelines.guidelines_root(\n"
+     "                            sandbox, operator_guidelines.gather()),\n",
+     "                        operator_root=None,\n"),
     ("M4 the operator root is the job's box kind's answer, not the sizer's own box's", ACT,
-     "                            operator_root=operator_guidelines.guidelines_root(\n"
-     "                                sandbox, operator_guidelines.gather()))\n",
-     "                            operator_root=operator_guidelines.deployment_root(\n"
-     "                                \"container\"))\n"),
+     "                        operator_root=operator_guidelines.guidelines_root(\n"
+     "                            sandbox, operator_guidelines.gather()),\n",
+     "                        operator_root=operator_guidelines.deployment_root(\n"
+     "                            \"container\"),\n"),
     ("M5 the sizer's context names an operator root nobody configured", ACT,
-     "                            operator_root=operator_guidelines.guidelines_root(\n"
-     "                                sandbox, operator_guidelines.gather()))\n",
-     "                            operator_root=operator_guidelines.guidelines_root(\n"
-     "                                sandbox, operator_guidelines.gather()) or \"/operator\")\n"),
+     "                        operator_root=operator_guidelines.guidelines_root(\n"
+     "                            sandbox, operator_guidelines.gather()),\n",
+     "                        operator_root=operator_guidelines.guidelines_root(\n"
+     "                            sandbox, operator_guidelines.gather()) or \"/operator\",\n"),
 ]

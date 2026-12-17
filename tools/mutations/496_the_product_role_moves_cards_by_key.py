@@ -39,8 +39,9 @@ COLUMNS = "beeverforge/adapters/board/columns.py"
 MUTATIONS = [
     # ── 1. by key, named by the board ───────────────────────────────────────────────────────────
     ("TODAY'S DEFECT: `promote` asks every board for the platform's `TO-DO` by name", MOD,
-     "        queue = stage_column(board, self.QUEUE_KEY)\n",
-     '        queue = "TO-DO"\n'),
+     # RE-PINNED 2026-12-13: `reorder` names the queue too, to rank the cards already in it
+     "        queue = stage_column(board, self.QUEUE_KEY)\n        try:\n",
+     '        queue = "TO-DO"\n        try:\n'),
 
     # re-pinned 2026-10-04: filing goes through the door (#458) with the board's name (#505)
     ("a card the product role files — asked for, reported, or a requirement's — is placed in the "
@@ -80,8 +81,9 @@ MUTATIONS = [
 
     ("HOSTILE: `promote` spells the queue's key at the call site — the same column today, and a "
      "gate no longer read from the constant that is the gate", MOD,
-     "        queue = stage_column(board, self.QUEUE_KEY)\n",
-     '        queue = stage_column(board, "todo")\n'),
+     # RE-PINNED 2026-12-13: `reorder` names the queue too, to rank the cards already in it
+     "        queue = stage_column(board, self.QUEUE_KEY)\n        try:\n",
+     '        queue = stage_column(board, "todo")\n        try:\n'),
 
     # added 2026-10-04: filing goes through the door (#458) with the board's name (#505)
     ("HOSTILE: the filing's door is told the card is filed in the queue, while the name it places "

@@ -289,6 +289,12 @@ _DELIVERED_TICKET = {
     "pt-BR": "{sig}O que foi pedido aqui está pronto — {card} já entrou no produto.",
     "en": "{sig}What was asked for here is ready — {card} is in the product.",
 }
+#: A CARD WHOSE CHANGE WAS ONLY DOCUMENTS (2026-12-13): filed, never "in the product" nor live —
+#: nobody can try a document, they read it.
+_DELIVERED_FILED_TICKET = {
+    "pt-BR": "{sig}O que foi pedido aqui está pronto — {card} está arquivado na documentação.",
+    "en": "{sig}What was asked for here is ready — {card} is filed in the documentation.",
+}
 
 
 _RELEASE_ABOUT = {"pt-BR": " do requisito {requirement}",
@@ -589,6 +595,42 @@ def reads_as_a_reply(text: str) -> bool:
     return not ("?" in body and words > _QUESTION_AFTER_WORDS)
 
 
+#: A WORD THAT SAYS HOW A DELIVERY WENT, in the PAST — the verdict form (K2): "funcionou", "it
+#: worked", "resolveu". A message that carries one is about the delivery whatever was asked last; a
+#: bare assent or refusal answers only what was last asked in the conversation
+#: (`product/last_asked.py`).
+#:
+#: NOT THE PRESENT, NOT THE PARTICIPLE. "works", "working", "funciona", "funcionando", "fixed",
+#: "resolvido" and "broken" are ordinary words of ordinary sentences — "Yes, that works", "yes,
+#: I'm working on it", "como funciona a fila?", "sim, está resolvido", "the export is broken too"
+#: — said to the role's own question, and each closed the newest open acceptance as "it worked".
+#: Those words still mean a verdict when the acceptance was what was last asked
+#: (`acceptance_verdict` reads them there); they never pick an acceptance by themselves.
+#: `tests/test_a_yes_answers_what_was_last_asked.py::ORDINARY` holds the sentences it must stay
+#: silent on, in every supported language.
+_HOW_IT_WENT = re.compile(
+    r"\b(resolveu|resolveram|funcionou|funcionaram|worked|solved)\b", re.IGNORECASE)
+
+#: A REQUIREMENT NAMED BY ITS NUMBER — "requisito 21", "requirement 21", "REQ-0021" (K2): the person
+#: naming the delivery they answer about.
+_REQUIREMENT_NAMED = re.compile(
+    r"\b(?:requisito|requirement|req)\s*[-#nº°.]*\s*0*(\d{1,6})\b", re.IGNORECASE)
+
+
+def requirements_named(text: str) -> set[str]:
+    """The requirement numbers `text` names ("requisito 8", "REQ-0008"), as a loop's subject."""
+    return {str(int(n)) for n in _REQUIREMENT_NAMED.findall(text or "")}
+
+
+def names_an_acceptance(text: str) -> bool:
+    """Whether `text` says how a delivery went in its own words — a verdict in the past
+    ("funcionou", "it worked") — and so is about an acceptance whatever was asked last in the
+    conversation (K2). A bare "sim", "yes", "ok" or "não" is not, and NOR IS A REQUIREMENT'S
+    NUMBER: "sim, pode quebrar o requisito 9" names a requirement and answers the role's
+    question. A number only picks WHICH acceptance a verdict is about (`requirements_named`)."""
+    return bool(_HOW_IT_WENT.search(text or ""))
+
+
 def acceptance_verdict(text: str) -> str:
     """`worked` | `did-not-work` | "" — the client's own words, never inferred from silence.
 
@@ -827,6 +869,33 @@ def release_question(*, requirement: str = "", where: str = "", agent_name: str 
     return _say(table, language).format(sig=sig, about=about, where=where)
 
 
+#: WHERE A DELIVERED DOCUMENT IS READ (K8): a document card's delivery is accepted for its
+#: CONTENT, by its requester, in business words — so the announcement names the document and where
+#: to read it.
+_DELIVERED_DOCUMENTS = {
+    "pt-BR": " O documento entregue está em {where}: leia lá e me diga se diz o que você precisa.",
+    "en": " The document delivered is at {where}: read it there and tell me whether it says what "
+          "you need.",
+}
+
+
+def documents_where(paths: list[str], links: list[str]) -> str:
+    """Each document by its path and, when there is one, the page where a person reads it."""
+    return "; ".join(f"`{p.strip()}`" + (f" ({links[i].strip()})"
+                                         if i < len(links) and links[i].strip() else "")
+                     for i, p in enumerate(paths))
+
+
+def documents_line(loop: Loop, *, language: str | None = None) -> str:
+    """The sentence that names the documents a delivery delivered and where to read them (K8) —
+    "" for a delivery of code. Read from the loop (`loops.with_its_documents`)."""
+    paths = [p for p in str((loop.context or {}).get("documents") or "").split(",") if p.strip()]
+    if not paths:
+        return ""
+    links = str((loop.context or {}).get("documents_at") or "").split(",")
+    return _say(_DELIVERED_DOCUMENTS, language).format(where=documents_where(paths, links))
+
+
 def delivered_text(loop: Loop, *, agent_name: str = "", language: str | None = None,
                    corpus=None) -> str:
     """The sentence she could never say. Unprompted, because somebody asked for this weeks ago and
@@ -848,12 +917,15 @@ def delivered_text(loop: Loop, *, agent_name: str = "", language: str | None = N
     if (loop.context or {}).get("ticket"):
         from beeverforge.product.voice import _card
 
-        return _say(_DELIVERED_TICKET, language).format(
+        table = (_DELIVERED_FILED_TICKET if loop.context.get("documents_only")
+                 else _DELIVERED_TICKET)
+        return _say(table, language).format(
             sig=sig, card=_card(loop.context.get("issues", ""), loop.context.get("title", ""),
-                                language))
+                                language)) + documents_line(loop, language=language)
     if (loop.context or {}).get("defect"):
         return _say(_DELIVERED_DEFECT, language).format(sig=sig)
-    return _named_as_filed(loop, corpus, language, _DELIVERED_FILED, _DELIVERED_REQ, sig=sig)
+    return (_named_as_filed(loop, corpus, language, _DELIVERED_FILED, _DELIVERED_REQ, sig=sig)
+            + documents_line(loop, language=language))
 
 
 def waiting_line(project_name: str, *, language: str | None = None) -> str:
@@ -892,3 +964,111 @@ def waiting_line(project_name: str, *, language: str | None = None) -> str:
         logging.getLogger("beeverforge.product").info(
             "could not read the open loops for the status line (%s)", exc)
         return ""
+
+
+# ── reopening an acceptance settled by mistake (K2) ────────────────────────────────────────────
+
+#: What reopening came to, said to whoever asked — the operator's command in English, the
+#: person in their language.
+_REOPENED = {
+    "reopened": {
+        "en": ("Reopened the acceptance of {what}: it had been closed as \"{was}\"; the "
+               "question is asked again where it was asked."),
+        "pt-BR": ("Reabri o aceite de {what}: tinha sido fechado como \"{was}\"; a pergunta é "
+                  "feita de novo onde foi feita."),
+    },
+    "reopened_unasked": {
+        "en": ("Reopened the acceptance of {what}: it had been closed as \"{was}\". The question "
+               "could not be asked again just now; it stays open and will be chased."),
+        "pt-BR": ("Reabri o aceite de {what}: tinha sido fechado como \"{was}\". Não consegui "
+                  "perguntar de novo agora; ele continua aberto e será cobrado."),
+    },
+    "open": {
+        "en": "Nothing to do: the acceptance of {what} is open, waiting for an answer.",
+        "pt-BR": "Nada a fazer: o aceite de {what} está aberto, esperando resposta.",
+    },
+    "none": {
+        "en": "There is no acceptance of {what} to reopen.",
+        "pt-BR": "Não há aceite de {what} para reabrir.",
+    },
+    "release": {
+        "en": ("The acceptance of {what} was a release: its verdict went through the card's door "
+               "and is not reopened here."),
+        "pt-BR": ("O aceite de {what} era de uma liberação: o veredito passou pela porta do cartão "
+                  "e não é reaberto aqui."),
+    },
+    "unread": {
+        "en": "The acceptances could not be read just now — nothing was reopened; try again.",
+        "pt-BR": "Não consegui ler os aceites agora — nada foi reaberto; tente de novo.",
+    },
+    "unwritten": {
+        "en": ("The acceptance of {what} could not be written just now — nothing was reopened "
+               "and nothing was asked; try again."),
+        "pt-BR": ("Não consegui gravar o aceite de {what} agora — nada foi reaberto e nada foi "
+                  "perguntado; tente de novo."),
+    },
+    "not_yours": {
+        "en": ("Only the person that question was asked of, or a product admin, reopens the "
+               "acceptance of {what}: nothing was reopened."),
+        "pt-BR": ("Só quem recebeu essa pergunta, ou um admin do produto, reabre o aceite de "
+                  "{what}: nada foi reaberto."),
+    },
+}
+_OUTCOME_WORDS = {
+    "en": {"worked": "it worked", "did-not-work": "it did not work"},
+    "pt-BR": {"worked": "funcionou", "did-not-work": "não funcionou"},
+}
+_REQUIREMENT_WORD = {"en": "requirement {n}", "pt-BR": "requisito {n}"}
+
+#: The states `reopen_acceptance` answers with.
+REOPENED, STILL_OPEN, NOTHING_TO_REOPEN, A_RELEASE, UNREAD, NOT_WRITTEN, NOT_YOURS = (
+    "reopened", "open", "none", "release", "unread", "unwritten", "not_yours")
+
+
+@dataclass(frozen=True)
+class Reopened:
+    """What reopening an acceptance came to: `state` (one of the five above), the subject, the
+    sentence that says so, and — when it was reopened — the new loop and what it had said."""
+
+    state: str
+    subject: str
+    said: str
+    loop: Loop | None = None
+    was: str = ""
+    #: whether the question was asked again where it was asked (False: reopened, not asked)
+    asked: bool = True
+
+
+def acceptance_subject(named: str) -> str:
+    """The loop subject a person or an operator names: "8", "REQ-0008", "requisito 8" → "8"; a
+    release (`release-12`) or a handle (`defeito-3`) as it is."""
+    raw = str(named or "").strip()
+    found = requirements_named(raw)
+    if len(found) == 1:
+        return found.pop()
+    return str(int(raw)) if raw.isdigit() else raw.lstrip("#")
+
+
+def reopen_said(state: str, subject: str, *, language: str | None = "en", **fields: str) -> str:
+    """The sentence `reopen_acceptance` answers with, for `state` (one of the five above)."""
+    what = (_say(_REQUIREMENT_WORD, language).format(n=subject) if subject.isdigit()
+            else ref_label(subject))
+    return _say(_REOPENED[state], language).format(what=what, **fields)
+
+
+def outcome_said(outcome: str, *, language: str | None = "en") -> str:
+    """A closed acceptance's outcome, as a person reads it ("it worked")."""
+    return _say(_OUTCOME_WORDS, language).get(str(outcome or ""), str(outcome or ""))
+
+
+def reopen_acceptance(project, subject: str, *, by: str, why: str = "", conversation: str = "",
+                      ask: bool = True, language: str | None = "en",
+                      speaker: str | None = None) -> Reopened:
+    """REOPEN THE ACCEPTANCE OF `subject` THAT WAS SETTLED BY MISTAKE (K2) — a "yes" to another
+    question read as "it worked". See `module.reopen_acceptance`, which does it: a new acceptance
+    loop with the closed one's context and the close it undoes, asked again where it was asked;
+    idempotent; a release refused. NEVER RAISES."""
+    from beeverforge.product.module import reopen_acceptance as reopen
+
+    return reopen(project, subject, by=by, why=why, conversation=conversation, ask=ask,
+                  language=language, speaker=speaker)

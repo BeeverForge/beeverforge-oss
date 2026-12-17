@@ -444,6 +444,28 @@ class GitHubIssuesTracker(TrackerAdapter):
         ]
         return found[-limit:] if limit > 0 else found
 
+    def commented_since(self, since: str) -> list[str] | None:
+        """The issues commented on at or after `since` (`SaysWhatWasCommented`): one request for
+        the repository, `issues/comments?since=`, plus one per further hundred comments — never the
+        search API `list_tickets(updated_since=…)` goes through, whose quota every job shares.
+
+        A PULL REQUEST'S COMMENT COMES IN THE SAME ANSWER and is no card's: its `html_url` says
+        `/pull/`. GitHub filters by the comment's UPDATE, so an edited one is named again."""
+        import urllib.parse
+
+        p = self._gh(["api", "--paginate",
+                      f"repos/{self.repo}/issues/comments?per_page=100"
+                      f"&since={urllib.parse.quote(since, safe='')}",
+                      "--jq", '.[] | select(.html_url | contains("/pull/") | not) | .issue_url'],
+                     timeout=120)
+        if p.returncode != 0:
+            log.warning("could not read what was commented in %s (%s) — the caller is being told "
+                        "UNREADABLE, not empty", self.repo, (p.stderr or "")[-200:])
+            return None
+        refs = [canonical_ref(line.strip().rsplit("/", 1)[-1])
+                for line in (p.stdout or "").splitlines() if line.strip()]
+        return list(dict.fromkeys(refs))
+
     def list_tickets(self, *, state: str = "all", updated_since: str = "",
                      limit: int = 0) -> list[TicketSummary] | None:
         """`gh issue list`, ordered by last update.

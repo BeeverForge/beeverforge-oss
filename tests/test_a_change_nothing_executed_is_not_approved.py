@@ -204,5 +204,10 @@ def test_every_review_the_machine_publishes_goes_through_the_evidence_check():
     src = inspect.getsource(machine)
     assert src.count("self.reviewer.review(") == 1, (
         "a review that bypasses `_review` publishes a stance nobody checked against the gates")
-    assert "return settle(review, review_input.validations)" in src
+    # settled against the gates — and, since proof at the source, against the card's plan — and
+    # then against the documents the review could not read (`_settled`, 2026-12-13: a proof repair
+    # that only named its tests settles the same reading again, through the same one call)
+    assert src.count("settled = settle(review, ran,") == 1
+    assert src.count("return without_the_unread(settled, ") == 1
+    assert "return self._settled(review_input.ticket, review," in src
     assert src.count("self._review(") >= 4

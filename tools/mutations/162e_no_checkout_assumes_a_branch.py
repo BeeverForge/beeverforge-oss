@@ -33,9 +33,11 @@ MUTATIONS = [
      "        landed = current_branch(path)"),
 
     ("the knowledge refresh names `main` again — it dies on its first line, silently", ACT,
-     '    repo_path = RepoCache().sync(project.name, url,\n'
-     '                                 load_manifest_base_branch(project, default=""))',
-     '    repo_path = RepoCache().sync(project.name, url, "main")'),
+     # RE-PINNED 2026-12-14: the refresh reads a checkout of its own (`rounds.cache_key`)
+     '    key = rounds.cache_key(project.name)\n'
+     '    repo_path = RepoCache().sync(key, url, load_manifest_base_branch(project, default=""))',
+     '    key = rounds.cache_key(project.name)\n'
+     '    repo_path = RepoCache().sync(key, url, "main")'),
 
     # The re-sync's own cut moved to 162f — the adversarial review showed the condition had a
     # deeper defect than the literal `main` (a schema DEFAULT read as a declaration), so the
@@ -43,9 +45,9 @@ MUTATIONS = [
     ("the refresh's re-sync compares against `main` instead of what it landed on", ACT,
      "    declared = manifest.declared_base_branch     # the FILE's word, never the schema "
      "default\n    if declared and declared != current_branch(repo_path):\n"
-     "        repo_path = RepoCache().sync(project.name, url, declared)",
+     "        repo_path = RepoCache().sync(key, url, declared)",
      '    if manifest.base_branch != "main":\n'
-     "        repo_path = RepoCache().sync(project.name, url, manifest.base_branch)", KNOW),
+     "        repo_path = RepoCache().sync(key, url, manifest.base_branch)", KNOW),
 
     ("the ratchet stops walking the package", TEST,
      "    for path in sorted(package.rglob(\"*.py\")):",

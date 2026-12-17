@@ -46,7 +46,8 @@ words it composed the first time.
 
 IN A GROUP, ONLY WHAT IS ADDRESSED TO THE ROLE IS A TURN (#266 slice 6, ADR-0051 D14, decision
 3). Every message is heard — the people in a room see each other — and each is read by the core's
-one definition (`product/addressing.py`): a direct conversation, a mention, or a reply inside a
+one definition (`product/addressing.py`): a direct conversation, a conversation the platform
+opened to ask the speaker something (a needs-action one), a mention, or a reply inside a
 conversation the role takes part in. What is none of those is KEPT: recorded in the product's
 memory, marked, by an activity that calls no model (`conversation_overheard`), so it can be found
 by recall and is never put in a turn's prompt. It starts no turn, joins nobody's coalesced turn,
@@ -239,9 +240,8 @@ class ConversationWorkflow:
             return
         # ADDRESSED TO THE ROLE, OR KEPT (ADR-0051 D14, decision 3) — the core's one definition,
         # read here because only this conversation knows whether the role takes part in it yet
-        why = addressing.why_addressed(direct=arrival.direct, mentioned=arrival.mentions_role,
-                                       in_reply_to=arrival.in_reply_to,
-                                       takes_part=self._joined or arrival.took_part)
+        why = addressing.why_it_is_addressed(arrival,
+                                             takes_part=self._joined or arrival.took_part)
         self._hear(arrival, addressed=bool(why))
         if not why:
             # KEPT, NEVER TURNED: recorded and searchable, no turn, no place in the line, and

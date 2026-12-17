@@ -24,8 +24,9 @@ TEST = "tests/test_a_card_relabelled_out_of_the_slice_is_refused_before_the_next
 MODULE = "beeverforge/product/module.py"
 
 MUTATIONS = [
+    # RE-PINNED 2026-12-13: asked where the question and the write both ask (`_what_a_close_meets`)
     ("the close never asks the slice, so another project's card is closed", MODULE,
-     '        outside = self._outside_the_slice(number, act=f"close #{number}", language=lang)\n',
+     '        outside = self._outside_the_slice(number, act=f"close #{number}", language=language)\n',
      "        outside = None\n"),
 
     ("the removal never asks the slice, so another project's card is taken off the board", MODULE,

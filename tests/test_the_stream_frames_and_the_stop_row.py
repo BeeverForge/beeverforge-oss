@@ -167,8 +167,16 @@ def test_the_final_reply_frame_is_exactly_what_it_was():
     sub = _sub()
     [frame] = frames_of({"seq": 4, "type": "replies", "final": True, "replies": [
         {"text": "hello", "kind": "answer", "in_reply_to": "m1"}]}, sub)
+    # `filed` JOINED THE FRAME ON PURPOSE (K3): what the answer filed into the product's documents,
+    # `[]` when nothing — declared in the event models (`events.ReplyData.filed`) and the schema
+    # `batch` JOINED IT ON PURPOSE TOO: several decisions of one kind proposed as one, `None` when the
+    # reply proposes none — declared in the event models (`events.ReplyData.batch`) and the schema
+    # `performed` TOO (the sandbox check of 2026-12-12): what a person's yes performed, card by
+    # card, `[]` when the reply performed nothing (`events.ReplyData.performed`)
     assert set(frame) == {"kind", "seq", "id", "text", "type", "in_reply_to", "options", "proposal",
-                          "final", "took_s"}
+                          "final", "took_s", "filed", "batch", "performed"}
+    assert frame["filed"] == []
+    assert frame["batch"] is None and frame["performed"] == []
 
 
 def test_a_partial_reaches_only_those_who_may_read_the_conversation():

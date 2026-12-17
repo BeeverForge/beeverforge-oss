@@ -50,6 +50,27 @@ from tests.test_a_product_refusal_answers_as_a_refusal_and_never_500 import (  #
 )
 
 
+@pytest.fixture(autouse=True)
+def _breakdowns_answered_as_the_command_line_does(monkeypatch):
+    """The panel's breakdown answers before its cards exist, so what the rows of a breakdown are
+    answered as is read through the door that waits for them: same route, the command line's
+    actor."""
+    import dataclasses
+
+    from beeverforge.api import app as panel
+
+    was = panel._actor
+
+    def _actor(request):
+        by = was(request)
+        if request.url.path.endswith("/product_break_down"):
+            return dataclasses.replace(by, via="cli")
+        return by
+
+    monkeypatch.setattr(panel, "_actor", _actor)
+
+
+
 def _lines(caplog, *, carrying: str) -> list[str]:
     return [r.getMessage() for r in caplog.records if carrying in r.getMessage()]
 

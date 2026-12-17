@@ -578,6 +578,11 @@ def test_a_split_publishes_the_board_once_for_the_whole_action(
     published: list[str] = []
     monkeypatch.setattr(Ports, "publish_board", lambda self: published.append("board"))
     _split(tracker, body=PARENT_BODY)
+    # the publication runs on the process's worker AFTER the action returns: read it once it ran,
+    # or a loaded machine reads the list before the worker reached it
+    from beeverforge.observability import board_publication
+
+    board_publication.drain()
     assert len(CHILDREN) > 1
     assert published == ["board"]
 

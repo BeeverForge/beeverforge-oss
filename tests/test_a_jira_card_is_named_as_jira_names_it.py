@@ -235,7 +235,8 @@ NUMBERED_AS_BEFORE = [
      "A fábrica está parada e tem trabalho pronto esperando — isso é capacidade indo embora. Minha "
      "sugestão de por onde seguir, nesta ordem:\n\n1. **#12** — Ta\n   _w_\n2. **#31**\n\nDeixei de "
      "fora por enquanto:\n• #31 — h\n\n(1 outros no backlog ainda não dizem quando estariam "
-     "prontos.)\n\nAprovo? Responda *sim* e eu coloco na fila nessa ordem."),
+     "prontos.)\n\nAprovo? Responda *sim* e eu coloco na fila nessa ordem, "
+     "depois dos que já estão lá."),
     (lambda: voice.card_closed(number="12", in_favour_of="31", language="pt-BR",
                                agent_name=AGENT),
      "Nina: Encerrado o *#12* em favor do *#31*. Escrevi nos dois: no que saiu, para onde o assunto "
@@ -323,6 +324,12 @@ class _Site:
             if set(body["issues"]) & self.unranked:
                 raise urllib.error.HTTPError(url, 400, "rank refused", {}, io.BytesIO(b"{}"))
             self.ranked.append(body)
+            # THE SITE KEEPS THE RANK IT TOOK, as Jira does: the reply reads the order back
+            [card] = body["issues"]
+            rest = [k for k in self.status if k != card]
+            at = (rest.index(body["rankAfterIssue"]) + 1 if "rankAfterIssue" in body
+                  else rest.index(body["rankBeforeIssue"]))
+            self.status = {k: self.status[k] for k in [*rest[:at], card, *rest[at:]]}
             return _Answer(None)
         path = url.split("/rest/api/3/", 1)[1]
         if method == "POST" and path == "search/jql":     # the tracker's list of cards (#513)
@@ -436,8 +443,10 @@ def test_an_order_half_refused_on_jira_is_said_in_the_conversations_language(mon
 
     said = _yes(project, module, "reorder", ["DAR-10", "DAR-9"])
 
-    assert said == ("Nina: Order recorded on the board: DAR-10. The next batch follows it."
-                    "\n\n1 did not go into the order: the board refused the new order"), said
+    # THE BACKLOG AS IT IS, never "recorded" of an order one card is out of, and the card named
+    assert said == ("Nina: The backlog now, top first: DAR-10, DAR-9."
+                    "\n\n1 did not go into the order: the board refused to put DAR-9 in that "
+                    "place"), said
 
 
 def test_a_queue_the_board_refused_on_jira_is_said_in_the_conversations_language(monkeypatch,
@@ -990,5 +999,5 @@ def test_a_queue_is_read_back_in_the_order_it_was_approved(monkeypatch, tmp_path
     said = _yes(project, module, "queue", ["3", "1", "2"])
 
     assert build_board(project).items_in_status(QUEUE) == ["3", "1", "2"]
-    assert said == ("Nina: Coloquei na fila, nesta ordem: #3, #1, #2. "
-                    "A fábrica começa pelo primeiro."), said
+    assert said == ("Nina: Coloquei na fila, depois dos que já estavam lá, nesta ordem: #3, #1, #2."
+                    "\nA fila agora, na ordem em que os cartões começam: #3, #1, #2."), said

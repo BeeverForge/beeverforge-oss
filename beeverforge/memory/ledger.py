@@ -112,8 +112,19 @@ PO_ROUND = "po_round"
 #: answer is composed, so it is never a promise about the card: the Tech Lead answers in place.
 #: Its own kind, for the reason `PO_ROUND` is: it has no board finding to be absent from.
 TL_REQUEST = "tl_request"
+#: A PERSON'S COMMENT ON A CARD THE TECH LEAD ANSWERED ON THE CARD (T2): `subject` is the card,
+#: `about` the comment's id (its author, time and words, `techlead/comments.comment_id`),
+#: `context` who wrote it and when. Opened and closed in one breath with the reply's outcome, so it
+#: is no promise: it is what makes the reply ONE per comment, across rounds and restarts.
+TL_COMMENT = "tl_comment"
+#: AN ACTION SOMEBODY OUTSIDE HAS TO DO before work goes on (`product/outside.py`): `subject` is the
+#: action's own id, `context` what, where, who can do it, the text to send them and the card or the
+#: requirement it holds. Nobody here can see the other side, so its closing observation is a
+#: person's word: "it is done", with who said so and when. Asked again, it keeps its identity and
+#: takes a new `chased_ts`. Its own kind: it is a promise of nobody's here, and no agenda lists it.
+OUTSIDE = "outside"
 KINDS = (REMEDY, FINDING, QUESTION, DELIVERY, ACCEPTANCE, DECISION, CONTEXT, CARD_QUESTION,
-         UNFILED, RESUME_DUE, PO_ROUND, TL_REQUEST)
+         UNFILED, RESUME_DUE, PO_ROUND, TL_REQUEST, TL_COMMENT, OUTSIDE)
 
 #: How a loop about a card ends when THE CARD IS GONE — closed as not delivered, withdrawn or
 #: removed (ADR-0055 D10). Outcomes are each kind's own words; this one is shared because the

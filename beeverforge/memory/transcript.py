@@ -187,6 +187,66 @@ ANSWER = "answer"
 TOOK_MARK = "took_s"
 AFTER_MARK = "after_s"
 
+#: The key in a role's or the platform's row that says WHAT THE LINE ASKED (K2 of the call of
+#: 2026-12-11, `product/last_asked.py`): a staged act's confirmation (`staged:<token>`), a platform
+#: question (`acceptance:<subject>`), a card's held question (`card`), or nothing the platform
+#: settles (`said`, what every such row written without one says). The one thing a bare "yes"
+#: answers is what the newest of these asked. Never on a person's row; a row written before this
+#: has none, and a reader reads "the record cannot say".
+ASKS_MARK = "asks"
+ASKS_NOTHING = "said"
+
+#: The key in a role's row that says WHAT THE LINE FILED into the product's documents (K3): each
+#: document's id, as the Documents rows give it, the title the person agreed to, and the cards the
+#: filing was cited on. A row that filed nothing has none. At most `FILED_MAX` documents.
+FILED_MARK = "filed"
+FILED_MAX = 20
+
+
+def filed_rows(filed) -> list[dict]:
+    """`filed` as the rows a turn carries — `{id, name, cards}` each, an entry without an id
+    dropped, bounded — from dicts or from models that dump to one."""
+    out: list[dict] = []
+    for one in filed if isinstance(filed, (list, tuple)) else ():
+        got = one.model_dump() if hasattr(one, "model_dump") else one
+        if not isinstance(got, dict):
+            continue
+        ident = str(got.get("id") or "").strip()
+        if not ident:
+            continue
+        out.append({"id": ident[:64], "name": str(got.get("name") or "")[:300],
+                    "cards": [str(c)[:40] for c in (got.get("cards") or [])][:10]})
+    return out[:FILED_MAX]
+
+#: The key in a role's row that says WHAT A PERSON'S YES PERFORMED, card by card (the sandbox check
+#: of 2026-12-12): `{act, card, written, said}` each — the act, the card as the board spells it
+#: ("" for an act on no card), whether it was written, and the executor's own sentence for it. The
+#: row is the PLATFORM's record of a write, and the role reads it as such at its next turn
+#: (`render_lines`): written as an ordinary line of the role, "Feito: 2 de 2" was retracted by the
+#: role that believed it had said it. At most `PERFORMED_MAX` rows, each sentence `PERFORMED_SAID`.
+PERFORMED_MARK = "performed"
+PERFORMED_MAX = 40
+PERFORMED_SAID = 400
+
+
+def performed_rows(performed) -> list[dict]:
+    """`performed` as the rows a turn carries — `{act, card, written, unchanged, said}` each, from
+    dicts or models that dump to one; anything else dropped; bounded. A row stored before
+    `unchanged` was a field reads as it was written."""
+    out: list[dict] = []
+    for one in performed if isinstance(performed, (list, tuple)) else ():
+        got = one.model_dump() if hasattr(one, "model_dump") else one
+        if not isinstance(got, dict):
+            continue
+        out.append({"act": str(got.get("act") or "")[:40], "card": str(got.get("card") or "")[:80],
+                    "written": got.get("written") is True,
+                    "unchanged": got.get("unchanged") is True,
+                    "said": " ".join(str(got.get("said") or "").split())[:PERFORMED_SAID],
+                    # WHOSE YES IT WAS, when the row says it (one stored before does not)
+                    **({"by": str(got["by"])[:120]} if got.get("by") else {})})
+    return out[:PERFORMED_MAX]
+
+
 #: How many characters of one turn the raw log keeps (#713). It was a bare `text[:8000]`, an
 #: arbitrary number that cut a long reply mid-word, silently, on the page and in the role's own
 #: copy. The bound that has to stay is the stores': a row must stay far under the item-size limit
@@ -233,6 +293,11 @@ class Turn:
     addressed: bool = True
     #: The files the line carried (#336): `{id, name, type, size}` each.
     attachments: tuple = ()
+    #: The documents the line filed (K3): `{id, name, cards}` each.
+    filed: tuple = ()
+    #: WHAT A PERSON'S YES PERFORMED, when this line is the platform's record of it
+    #: (`PERFORMED_MARK`): `{act, card, written, said}` each.
+    performed: tuple = ()
     #: HOW LONG THE ROLE'S ANSWER TOOK, in seconds (#1017): from the person's message to the
     #: moment the reply was written. `None` for a line that is not an answer, and for every row
     #: written before it was measured - unknown, never zero.
@@ -331,7 +396,8 @@ def seconds_between(earlier: str | datetime, later: str | datetime) -> float | N
 def record(project, *, thread: str, role: str, text: str, actor: str = "",
            channel: str = "", message_id: str = "", in_reply_to: str = "",
            addressed: bool = True, attachments: list | None = None, at: str = "",
-           kind: str = ANSWER, received: str = "") -> str:
+           kind: str = ANSWER, received: str = "", asks: str = "",
+           filed: list | None = None, performed: list | None = None) -> str:
     """Append one turn; returns the `ts` it was written under, or "" when nothing was.
 
     `at` is WHEN IT WAS SAID — the moment the message arrived, stamped once where it came in
@@ -362,6 +428,9 @@ def record(project, *, thread: str, role: str, text: str, actor: str = "",
     moment to the one this row is written under. A person's line says how long after the role's
     previous answer it came (`AFTER_MARK`), read from the conversation. Either that cannot be
     measured is left off the row and said in the log: unknown, never zero.
+
+    `asks` is WHAT A ROLE'S OR THE PLATFORM'S LINE ASKED (`ASKS_MARK`, K2): a row that is not a
+    person's always carries it, `said` when its writer names nothing.
 
     `project` is the registry project the turn was said on — recorded under its PRODUCT's
     partition, with the mark (see the module's docstring) — or a partition named outright.
@@ -394,11 +463,22 @@ def record(project, *, thread: str, role: str, text: str, actor: str = "",
             # THE PLATFORM'S OWN VOICE, NOT THE ROLE'S ANSWER (#457): marked only when it is not an
             # answer, so a row written before this change reads as one.
             extra[KIND_MARK] = kind
+        if role != "person":
+            # WHAT THE LINE ASKED (K2): the one thing a bare "yes" after it answers
+            extra[ASKS_MARK] = str(asks or ASKS_NOTHING)[:200]
         if attachments:
             # WHICH FILES THE LINE CARRIED (#336) — their names and ids, never their bytes, so a
             # reload shows them where they were sent
             extra["attachments"] = [{k: a.get(k) for k in ("id", "name", "type", "size")}
                                     for a in attachments if isinstance(a, dict)][:20]
+        if filed:
+            # WHAT THE LINE FILED INTO THE PRODUCT'S DOCUMENTS (K3): each document's id, the title
+            # the person agreed to and the cards it was cited on, so a reload links them
+            extra[FILED_MARK] = filed_rows(filed)
+        if performed and role != "person":
+            # WHAT A YES PERFORMED, card by card: the platform's record of a write, never the
+            # role's words (the sandbox check of 2026-12-12)
+            extra[PERFORMED_MARK] = performed_rows(performed)
         if where.marked:
             extra[PRODUCT_MARK] = where.key
         deployment_metrics_sink().record(MetricRecord(
@@ -588,6 +668,20 @@ def rows(project, *, limit: int = SCAN_ROWS) -> tuple[list[dict], bool]:
                 merged.append(row)
     merged.sort(key=lambda r: str(r.get("ts", "")))
     return merged, full
+
+
+def said_by(project, actor: str, *, besides: str = "", limit: int = 6) -> list[str]:
+    """What `actor` wrote in the product's conversations other than `besides`, newest first, at
+    most `limit` lines — the person's own words, never the role's nor anybody else's, read from the
+    product's newest rows (`rows`). [] for no actor. RAISES what the store raises."""
+    if not actor:
+        return []
+    found, _full = rows(project, limit=SCAN_ROWS)
+    mine = [r for r in found if str(r.get("role", "")) == "person"
+            and str((r.get("extra") or {}).get("actor", "")) == actor
+            and str(r.get("ticket", "")) != besides and _addressed(r)]
+    mine.sort(key=lambda r: str(r.get("ts", "")), reverse=True)
+    return [t for t in (_text_of(r.get("extra") or {}) for r in mine) if t.strip()][:limit]
 
 
 #: How many rows one page of `scan` holds. A page, not a ceiling: the scan goes on until the table
@@ -881,6 +975,8 @@ def _turn(row: dict) -> Turn:
                 kind=str(extra.get(KIND_MARK) or ANSWER),
                 addressed=_addressed(row),
                 attachments=tuple(extra.get("attachments") or ()),
+                filed=tuple(filed_rows(extra.get(FILED_MARK))),
+                performed=tuple(performed_rows(extra.get(PERFORMED_MARK))),
                 took_s=_took_of(extra))
 
 
@@ -1190,7 +1286,7 @@ def _sink_for(*, table_name: str | None = None, region: str | None = None):
 
 def render(turns: list[Turn], *, agent_name: str = "", heading: str = "",
            you: str = "", somebody: str = "", stamp=None,
-           left_out: tuple[int, int] = (0, 0)) -> str:
+           left_out: tuple[int, int] = (0, 0), platform: tuple[str, ...] = ()) -> str:
     """The prompt block, or "" when there is nothing to say.
 
     Deliberately plain text with no instructions in it: this is EVIDENCE of what was said, and a
@@ -1211,23 +1307,46 @@ def render(turns: list[Turn], *, agent_name: str = "", heading: str = "",
     """
     if not turns:
         return ""
-    lines = render_lines(turns, agent_name=agent_name, you=you, somebody=somebody, stamp=stamp)
+    lines = render_lines(turns, agent_name=agent_name, you=you, somebody=somebody, stamp=stamp,
+                         platform=platform)
     return (heading or "## The conversation so far (oldest first)") + "\n" + "\n".join(
         _left_out_lines(len(lines), left_out) + lines)
 
 
 def render_lines(turns: list[Turn], *, agent_name: str = "", you: str = "", somebody: str = "",
-                 stamp=None) -> list[str]:
+                 stamp=None, platform: tuple[str, ...] = ()) -> list[str]:
     """One line per turn, as `render` prints them: when, who, what. The one place a turn becomes
-    a line, so a block that wraps them (the summary's, `memory/thread.py`) prints them the same."""
+    a line, so a block that wraps them (the summary's, `memory/thread.py`) prints them the same.
+
+    A LINE THAT RECORDS WHAT A YES PERFORMED is the PLATFORM's, never the role's (the sandbox
+    check of 2026-12-12): `platform` is `(who, written, not written, unchanged)` in the reader's
+    language, and such a line is said by `who`, each card's outcome first — "[#27 written; #28 not
+    written (why); REQ-0007 unchanged]" — then the sentence. Read as the role's own words, "Feito:
+    2 de 2" was retracted at the next turn; and a yes that found its act already done is
+    `unchanged`, never `written` (the review of the fix)."""
     me = agent_name or you or "you"
     other = somebody or "somebody"
+    who, written, unwritten, unchanged = (
+        tuple(platform) if len(tuple(platform)) == 4
+        else ("the platform", "written", "not written", "unchanged"))
 
     def when(t: Turn) -> str:
         said = stamp(t.ts) if stamp else ""
         return f"[{said}] " if said else ""
 
-    return [f"{when(t)}{me}: {t.text}" if t.role == "agent" else
+    def outcome(t: Turn) -> str:
+        # ON THE FIRST LINE, before the sentence: a reply of several lines still says, where it
+        # starts, which card was written and which was not
+        rows = [f"{r.get('card') or r.get('act') or '-'} "
+                + (written if r.get("written") else unchanged if r.get("unchanged")
+                   else f"{unwritten} ({r.get('said') or '-'})")
+                for r in getattr(t, "performed", ())]
+        return " [" + "; ".join(rows) + "]" if rows else ""
+
+    # A TURN OF ANOTHER SHAPE — one read before the field, a caller's own — performed nothing
+    return [f"{when(t)}{who}{outcome(t)}: {t.text}"
+            if t.role == "agent" and getattr(t, "performed", ()) else
+            f"{when(t)}{me}: {t.text}" if t.role == "agent" else
             f"{when(t)}{t.actor or other}: {t.text}" for t in turns]
 
 

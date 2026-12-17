@@ -168,7 +168,7 @@ def test_every_stage_a_pt_pt_person_waits_through_is_said_in_european_forms():
 
 def test_the_gate_of_a_requirement_speaks_portugal_s_portuguese():
     """A pt-PT reader is told a requirement 'pode ser aceite' and the register says 'Aceite' — never the
-    Brazilian 'aceito' — and the place is named as the page names it, *Needs action*."""
+    Brazilian 'aceito' — and the place is named as the page names it, *Needs Business Review*."""
     from beeverforge.product import voice
 
     settled = voice._pick(voice._QUESTIONS_SETTLED, "pt-PT")
@@ -177,7 +177,7 @@ def test_the_gate_of_a_requirement_speaks_portugal_s_portuguese():
     open_ = voice._pick(voice._QUESTIONS_OPEN, "pt-PT")
     assert "aceite" in settled and "aceito" not in settled
     assert forced["many"].startswith("Aceite") and "aceite" in closing
-    assert "*Needs action*" in open_["many"] and "Precisa de ação" not in open_["many"]
+    assert "*Needs Business Review*" in open_["many"] and "Precisa de ação" not in open_["many"]
 
 
 # ── the Tech Lead's sentences too: a needs-action conversation read in Portugal ─────────────────

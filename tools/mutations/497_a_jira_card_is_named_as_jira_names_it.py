@@ -142,8 +142,10 @@ MUTATIONS = [
      'O time foi avisado e resolve.",'),
 
     ("the order the board refused is answered in Portuguese again", MOD,
-     '        refused = board_move_said("order_refused", language=lang)',
-     '        refused = "o quadro recusou a reordenação"'),
+     # RE-PINNED 2026-12-13: the sentence names the card, where each place is refused
+     '                                       detail="" if placed else board_move_said(\n'
+     '                                           "order_refused", ref=number, language=lang)))',
+     '                                       detail="" if placed else "o quadro recusou"))'),
 
     ("an order move that raised is the Portuguese literal again, naming `#DAR-9`", MOD,
      '                out.append(_could_not(board_move_said("order_failed", ref=number, '
@@ -152,10 +154,11 @@ MUTATIONS = [
      'foi avisado e resolve.",'),
 
     ("the board's words ignore the conversation's language", VOICE,
+     # RE-PINNED 2026-12-13: the sentence may name the card's column too
      "    return _pick(_BOARD_MOVE_SAID[reason], language).format(ref=ref_label(ref), "
-     "project=project)",
+     "project=project,",
      '    return _pick(_BOARD_MOVE_SAID[reason], "pt-BR").format(ref=ref_label(ref), '
-     'project=project)'),
+     'project=project,'),
 
     # ── for the guard alone ─────────────────────────────────────────────────────────────────────
     ("a new catalogue writes `#{ref}` — no sentence under test renders it", VOICE, "",

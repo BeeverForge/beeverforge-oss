@@ -312,7 +312,7 @@ def test_asking_to_break_down_a_requirement_files_the_work(nina, project, monkey
     tracker = _Tracker()
     mod = nina({"product_issues": json.dumps({"issues": [
         {"title": "Tela de correção", "objective": "o", "acceptance_criteria": ["c"],
-         "target_repo": SRC}]})})
+         "proves_with": ["test"], "target_repo": SRC}]})})
     monkeypatch.setattr(mod, "_tracker", lambda: tracker)
 
     results = mod.break_down(7, actor=APPROVER, asked_for=True)
@@ -436,7 +436,8 @@ def test_scenario_a_VAGUE_request_is_refused_while_the_person_is_still_there(nin
     mod, reply = _ask(nina, project, "melhora os relatórios",
                       answer=f"Preciso entender melhor.\n{REQUEST_MARKER}",
                       draft=json.dumps({"title": "Melhorar relatórios", "must_be_true": []}))
-    assert "Preciso entender melhor" in reply
+    # the platform says none was prepared, whatever this scripted role repeats (2026-12-13)
+    assert "Não consegui preparar o requisito" in reply
     assert pc.pending_for("t", project=project) is None       # nothing was staged for approval
 
 

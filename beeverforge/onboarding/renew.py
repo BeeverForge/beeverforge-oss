@@ -24,10 +24,24 @@ concept the budget did not reach this round — or that no harness on this machi
 is written into the manifest as a `stale` gap naming it, so the index shows it until a round
 reaches it. That is the platform's rule for anything it could not establish: data, not silence.
 
-NEVER DELETES, NEVER RAISES. `write_okf`'s promise holds: a concept this pass did not rewrite is
-left exactly where it is. A re-authored concept replaces its file only when it comes back with the
-same type and title; a retitled one lands beside the old, which the checker keeps flagging until
-somebody decides. And a failure anywhere here costs the renewal, never the merge that triggered it.
+ONE DESCRIPTION PER MODULE, AND NEVER A GUESS (`knowledge/identity.py`). A concept's identity is
+the module it describes, not the type and title the model chose: a module re-authored this round
+replaces its older machine-written descriptions whatever they were called, a module whose newest
+description holds has its stale older twins dropped with no agent pass, and a broken description
+asks for its module once. It was `(type, title)`, so a retitled rewrite landed beside the old one,
+which stayed stale and had its module authored again the next round, for ever: on a deployment one
+module was described nine times and the bundle grew by five to seven every round for weeks.
+
+NEVER DELETES WHAT WAS NOT REPLACED, NEVER RAISES. `write_okf` removes only the list this hands it,
+derived from what was really rewritten: a person's concept, a verified one, another module's, one
+whose module cannot be told, and everything of a module whose authoring failed or was not reached
+stay exactly where they are. And a failure anywhere here costs the renewal, never the merge that
+triggered it.
+
+WHAT IT LEFT BEHIND IS REMEMBERED (`knowledge/behind.py`). Each area still with no description
+matching the code after the round — a module owed a pass it did not get, a file no module owns —
+is recorded in the manifest with why, and the memory says when the operators are to be told: once,
+when the number stops going down. A round with nothing behind clears it, and publishes the clearing.
 """
 
 from __future__ import annotations
@@ -36,8 +50,23 @@ import logging
 from pathlib import Path
 from typing import NamedTuple
 
-from beeverforge.knowledge.check import FRESH, CheckReport, ConceptCheck, check_concepts
-from beeverforge.knowledge.contracts import Concept, CoverageRow, Gap, Inventory, OkfManifest
+from beeverforge.knowledge import behind as remembered
+from beeverforge.knowledge import identity, rounds
+from beeverforge.knowledge.check import (
+    FRESH,
+    CheckReport,
+    ConceptCheck,
+    check_concepts,
+    fingerprint_from_its_commit,
+)
+from beeverforge.knowledge.contracts import (
+    Behind,
+    Concept,
+    CoverageRow,
+    Gap,
+    Inventory,
+    OkfManifest,
+)
 from beeverforge.knowledge.gaps import answered_gaps, merge_gaps
 from beeverforge.knowledge.inventory import (
     INVENTORY_GAP_KINDS,
@@ -73,19 +102,42 @@ class Renewal(NamedTuple):
     checked: int      # concepts in the published bundle
     broken: int       # of those, stale or missing against this checkout
     rewritten: int    # re-authored this round
-    left: int         # broken and NOT re-authored — recorded as `stale` gaps
+    left: int         # broken, or nobody can check them, and NOT re-authored — `stale` gaps
     mode: str         # "nothing-published" / "fresh" / the harness mode / "failed"
     #: the inventory was re-taken and had CHANGED — files, kinds, fingerprints or risks — so the
     #: bundle on disk changed even when every concept was fresh (#48 joins the renewal path)
     inventoried: bool = False
     #: why nothing was written, when the mode alone cannot say it — the manifest's sentence
     reason: str = ""
+    #: machine-written descriptions removed because a newer current one of their module replaces
+    #: them (`knowledge/identity.py`) — with no agent pass when it was written in an earlier round
+    removed: int = 0
+    #: the areas left with no description that matches the code, each with why
+    #: (`knowledge/behind.py`) — `module path → why`, or `file → unowned`
+    behind: dict[str, str] = {}
+    #: the memory this round wrote into the manifest, None when nothing is behind
+    memory: Behind | None = None
+    #: the number behind has stopped going down, and the operators were not told yet this episode
+    tell: bool = False
+    #: a round with nothing behind cleared the memory an earlier round left
+    cleared: bool = False
+    #: of `checked`, machine drafts nobody can check against the code, owed like broken ones
+    #: (`identity.unchecked`)
+    unverifiable: int = 0
+    #: sources that recorded the commit they were read at and no fingerprint, given one from that
+    #: commit's bytes this round (`check.fingerprint_from_its_commit`) — written into their files
+    fingerprinted: int = 0
 
     @property
     def wrote(self) -> bool:
         """Whether the bundle on disk changed — the manifest is rewritten whenever anything was
-        broken, so a round that rewrote nothing but recorded gaps still has to publish."""
-        return (self.broken > 0 or self.inventoried) and self.mode != "failed"
+        broken, so a round that rewrote nothing but recorded gaps still has to publish; a round
+        that only removed what was replaced has to publish the removal; and one that cleared the
+        memory of what was behind, the clearing; and one that fingerprinted a source from its
+        commit, the fingerprint — or every other reader of the bundle could still not check it."""
+        return ((self.broken > 0 or self.unverifiable > 0 or self.inventoried
+                 or self.removed > 0 or self.cleared or self.fingerprinted > 0)
+                and self.mode != "failed")
 
     def summary(self) -> str:
         if self.mode == MANIFEST_UNREADABLE:
@@ -95,31 +147,37 @@ class Renewal(NamedTuple):
     def _counts(self) -> str:
         """The summary of a round that read its manifest: what it checked and what it did."""
         tail = " — inventory refreshed" if self.inventoried else ""
+        gone = f", {self.removed} replaced and removed" if self.removed else ""
         if self.checked == 0:
             return "no concepts published" + tail
-        if self.broken == 0:
-            return f"{self.checked} concepts, all fresh{tail}"
-        return (f"{self.checked} concepts, {self.broken} broken: {self.rewritten} re-authored, "
-                f"{self.left} left as gaps ({self.mode})")
+        if self.broken == 0 and self.unverifiable == 0:
+            return f"{self.checked} concepts, all fresh{gone}{tail}"
+        owed = ", ".join(f"{n} {word}" for n, word in ((self.broken, "broken"),
+                                                        (self.unverifiable, "unverifiable")) if n)
+        return (f"{self.checked} concepts, {owed}: {self.rewritten} re-authored, "
+                f"{self.left} left as gaps{gone} ({self.mode})")
 
 
 def renew_concepts(project, bundle_dir: Path, source: Path, *, commit: str,
-                   generated_at: str) -> Renewal:
+                   generated_at: str, modules: list[str] | None = None) -> Renewal:
     """Re-author the concepts in `bundle_dir` that no longer match the checkout at `source`.
 
     `bundle_dir` is the published `.okf/repos/<source>/` as the refresh has it on disk — with the
     module map beside the concepts, which is why the manifest is `okf.yaml` and not `manifest.yaml`.
+    `modules` is the map's modules (`Module.path`) when the caller has just built it; derived from
+    `source` otherwise.
     """
     try:
         return _renew(project, Path(bundle_dir), Path(source), commit=commit,
-                      generated_at=generated_at)
+                      generated_at=generated_at, modules=modules)
     except Exception as exc:  # noqa: BLE001 — the merge already happened; the renewal is best-effort
         log.warning("concept renewal failed for %s (%s)", getattr(project, "name", "?"),
                     str(exc)[:200])
         return Renewal(0, 0, 0, 0, "failed")
 
 
-def _renew(project, bundle_dir: Path, source: Path, *, commit: str, generated_at: str) -> Renewal:
+def _renew(project, bundle_dir: Path, source: Path, *, commit: str, generated_at: str,
+           modules: list[str] | None = None) -> Renewal:
     existing = read_concepts(bundle_dir)
     if not existing and read_inventory(bundle_dir) is None:
         return Renewal(0, 0, 0, 0, "nothing-published")
@@ -138,57 +196,142 @@ def _renew(project, bundle_dir: Path, source: Path, *, commit: str, generated_at
     # SHAPE (paths, kinds, fingerprints, risks), so an unchanged tree writes nothing.
     inventory, inventoried = _refresh_inventory(bundle_dir, source, commit=commit,
                                                 generated_at=generated_at)
+    # A SOURCE READ AT A COMMIT AND WRITTEN WITH NO FINGERPRINT gets one from that commit's bytes
+    # before the check (the live refresh of 2026-12-15): unverifiable for ever, it was never
+    # described again — now it is fresh, or stale and described afresh
+    fingerprinted = fingerprint_from_its_commit(bundle_dir, source) if existing else 0
+    if fingerprinted:
+        existing = read_concepts(bundle_dir)
     report = check_concepts(bundle_dir, source) if existing else CheckReport(())
     broken = list(report.broken)
-    if not broken:
-        if inventoried:
+    verdicts = {c.file: c.verdict for c in report.concepts}
+    mods = list(modules) if modules is not None else (
+        identity.modules_of(source) if existing else [])
+    # ONE DESCRIPTION PER MODULE (`knowledge/identity.py`): what the bundle owes before any pass —
+    # the modules a broken description asks for, and the stale twins of a module already
+    # described afresh, which go now, with no agent pass
+    plan = identity.settle(existing, verdicts, mods)
+    unverifiable = sum(1 for c in existing if identity.unchecked(c, verdicts))
+    if not broken and not plan.remove and not plan.author:
+        cleared = previous is not None and previous.behind is not None
+        if inventoried or cleared:
             manifest = _manifest_for(previous, inventory, existing, commit=commit,
                                      generated_at=generated_at)
             write_okf(bundle_dir, manifest=manifest, concepts=[])
             (bundle_dir / OKF_INDEX_FILE).write_text(render_index(manifest, existing),
                                                      encoding="utf-8")
-        return Renewal(len(existing), 0, 0, 0, "fresh", inventoried)
+        return Renewal(len(existing), 0, 0, 0, "fresh", inventoried, cleared=cleared,
+                       fingerprinted=fingerprinted)
 
-    # THE SAME HARNESS, BUDGET AND SURVEY THE BACKFILL USES — imported here, not copied, so the
-    # refresh cannot come to a different answer than onboarding about what this machine can run.
-    from beeverforge.onboarding.concepts import author_for_paths
+    authored = None
+    if plan.author:
+        # THE SAME HARNESS, BUDGET AND SURVEY THE BACKFILL USES — imported here, not copied, so
+        # the refresh cannot come to a different answer than onboarding about what this machine
+        # can run. THE ONE AUTHORING (#56), asked for the MODULES a broken description is owed —
+        # never every module its files touch, which re-authored half the repository for one
+        # description that cited a shared configuration file.
+        from beeverforge.onboarding.concepts import author_for_paths
 
-    # THE ONE AUTHORING (#56): the harness, the survey, the modules owning the broken paths, the
-    # budget, the fingerprints — the block that lived here inline until the gate needed the same
-    # one, and two copies would have answered the same question differently.
-    authored = author_for_paths(project, source, _broken_paths(broken), commit=commit,
-                                generated_at=generated_at,
-                                answered=answered_gaps(previous))
-    rewritten, new_gaps, mode = authored.concepts, authored.gaps, authored.mode
-    covered = {(c.type, c.title) for c in rewritten}
-    left = [b for b in broken if (b.type, b.title) not in covered]
-    why = _why_not_rewritten(authored)
-    # A BUNDLE WITH CONCEPTS AND NO MANIFEST — never published by this code, and reachable by a
-    # hand-deleted file or a `manifest.yaml` the module map overwrote before `okf.yaml` existed —
-    # is renewed from a manifest that still carries the scope statement. Without it the index
-    # would say nothing about what the bundle is NOT, which is the sentence it exists to say.
+        authored = author_for_paths(project, source, list(plan.author), commit=commit,
+                                    generated_at=generated_at, answered=answered_gaps(previous))
+        if authored.concepts:
+            plan = identity.settle(existing, verdicts, mods, rewritten=authored.concepts)
+    rewritten = list(authored.concepts) if authored is not None else []
+    checks = {c.file: c for c in report.concepts}
     stale_gaps = [
-        Gap(kind=STALE_GAP, path=_first_broken_path(b),
-            detail=f"'{b.title}' no longer matches the source and was not re-authored — {why}")
-        for b in left
+        Gap(kind=STALE_GAP, path=_first_broken_path(checks[k.file]),
+            detail=f"'{k.title}' {_what_is_wrong(k)}{_why_kept(k, authored)}")
+        for k in plan.kept
     ]
-    # WHAT IS ON DISK AFTER THIS WRITE: `write_okf` never deletes and a rewritten concept lands on
-    # its predecessor's path, so the coverage table counts the untouched plus the rewritten.
-    now = {(c.type, c.title): c for c in existing}
-    now.update({(c.type, c.title): c for c in rewritten})
-    manifest = _manifest_for(previous, inventory, list(now.values()), commit=commit,
-                             generated_at=generated_at, new_gaps=new_gaps, stale_gaps=stale_gaps)
-    write_okf(bundle_dir, manifest=manifest, concepts=rewritten)
+    # WHAT IS ON DISK AFTER THIS WRITE: what stays, plus what was rewritten — the coverage table
+    # counts exactly that, and nothing the removal takes away.
+    gone = set(plan.remove)
+    now = [c for c in existing if c._file not in gone] + rewritten
+    left = _behind(plan, authored, checks)
+    memory, tell = remembered.remember(previous.behind if previous is not None else None, left,
+                                       at=generated_at)
+    manifest = _manifest_for(previous, inventory, now, commit=commit, generated_at=generated_at,
+                             new_gaps=list(authored.gaps) if authored is not None else [],
+                             stale_gaps=stale_gaps, behind=memory)
+    write_okf(bundle_dir, manifest=manifest, concepts=rewritten, replaced=plan.remove)
     # THE INDEX LISTS WHAT IS THERE NOW — the untouched, the rewritten and the gaps — not only what
     # this round wrote. Re-derived from the directory for the reason `_front_door` gives.
     (bundle_dir / OKF_INDEX_FILE).write_text(
         render_index(manifest, read_concepts(bundle_dir)), encoding="utf-8")
-    return Renewal(len(existing), len(broken), len(rewritten), len(left), mode, inventoried)
+    mode = authored.mode if authored is not None else "no pass needed"
+    return Renewal(len(existing), len(broken), len(rewritten), len(plan.kept), mode,
+                   inventoried, removed=len(gone), behind=left, memory=memory, tell=tell,
+                   unverifiable=unverifiable, fingerprinted=fingerprinted)
+
+
+def _what_is_wrong(kept: identity.Kept) -> str:
+    """What is wrong with a description a round keeps, after its title."""
+    if kept.unverifiable:
+        return ("cannot be checked against the source (no fingerprint was recorded when it was "
+                "written)")
+    return "no longer matches the source"
+
+
+def _behind(plan: identity.Settled, authored, checks: dict[str, ConceptCheck]) -> dict[str, str]:
+    """The areas this round leaves with no description that matches the code, each with why: the
+    modules a kept description is still owed, and, for a machine's description no module owns,
+    the file it cites. A person's description whose module is described afresh is not behind."""
+    out: dict[str, str] = {}
+    for kept in plan.kept:
+        for module in kept.owed:
+            out.setdefault(module, _why_behind(module, authored))
+        if not kept.owed and kept.replaceable:
+            check = checks.get(kept.file)
+            out.setdefault((_first_broken_path(check) if check else "") or kept.file,
+                           remembered.UNOWNED)
+    return out
+
+
+def _why_behind(module: str, authored) -> str:
+    """Why `module`, owed a pass this round, has none that matches the code after it."""
+    from beeverforge.onboarding.concepts import (
+        NO_AGENT_CONFIGURED,
+        NO_MODULE_OWNS,
+        UNREADABLE_ANSWER,
+    )
+
+    if authored is None or not authored.ran:
+        owned = authored is None or authored.mode != NO_MODULE_OWNS
+        return remembered.NO_AGENT if owned else remembered.UNOWNED
+    detail = (getattr(authored, "failed", {}) or {}).get(module)
+    if detail is None:
+        return remembered.WAITING
+    if detail.startswith(UNREADABLE_ANSWER):
+        return remembered.UNREADABLE
+    if detail.startswith(NO_AGENT_CONFIGURED):
+        return remembered.NO_AGENT
+    return remembered.REFUSED
+
+
+def _why_kept(kept: identity.Kept, authored) -> str:
+    """Why a broken description stays this round, after the words "no longer matches the source"."""
+    if not kept.replaceable:
+        afresh = "" if kept.owed else "; its module is described afresh beside it"
+        return (" — written or verified by a person, so it is kept for a person to update"
+                + afresh)
+    if not kept.owed:
+        return (" and was not re-authored — no module of the map owns the files it cites, so "
+                "nothing can describe it again")
+    if authored is not None:
+        failed = [authored.failed[m] for m in kept.owed if m in getattr(authored, "failed", {})]
+        if failed:
+            return f" and was not re-authored — {failed[0]}"
+    return f" and was not re-authored — {_why_not_rewritten(authored)}"
 
 
 def _why_not_rewritten(authored) -> str:
     """Why a broken concept this round's authoring did not re-author was left as a gap."""
+    if authored is None:
+        return "nothing could be asked to describe it"
     if authored.ran:
+        round_ = rounds.current()
+        if round_ is not None and round_.ran_out:
+            return "the refresh's time ran out first, and the next round goes on from here"
         return "over budget this round"
     return f"nobody could write one — {authored.mode}"
 
@@ -232,7 +375,8 @@ def _coverage_rows(previous: list[CoverageRow], concepts: list[Concept],
 
 def _manifest_for(previous: OkfManifest | None, inventory: Inventory, concepts: list[Concept], *,
                   commit: str, generated_at: str, new_gaps: list[Gap] | None = None,
-                  stale_gaps: list[Gap] | None = None) -> OkfManifest:
+                  stale_gaps: list[Gap] | None = None,
+                  behind: Behind | None = None) -> OkfManifest:
     """The manifest this round publishes: the previous one's gaps minus what is re-derived here
     (`stale`, and every inventory gap — a risk that was fixed leaves rather than accumulating
     beside its successor), plus this round's; the coverage table from the tree and the concepts
@@ -240,23 +384,17 @@ def _manifest_for(previous: OkfManifest | None, inventory: Inventory, concepts: 
 
     AN ANSWERED QUESTION IS KEPT, AND KEPT FIRST. It is the record of what a person decided,
     and `merge_gaps` lets it shadow its own re-derivation — the same caveat the author raises
-    again lands on the answered one's key and is dropped, so the answer holds across rounds."""
+    again lands on the answered one's key and is dropped, so the answer holds across rounds.
+
+    `behind` is the memory of what the refreshes left behind as this round leaves it; None, the
+    default, clears it (`knowledge/behind.py`)."""
     manifest = previous or OkfManifest(bundle_kind="source-repo", scope_limit=SCOPE_LIMIT)
     kept = [g for g in manifest.gaps if g.kind != STALE_GAP and g.kind not in INVENTORY_GAP_KINDS]
     gaps = merge_gaps(kept, list(new_gaps or []) + list(stale_gaps or [])
                       + inventory_gaps(inventory))
     return manifest.model_copy(update={
-        "source_commit": commit, "generated_at": generated_at, "gaps": gaps,
+        "source_commit": commit, "generated_at": generated_at, "gaps": gaps, "behind": behind,
         "coverage": _coverage_rows(manifest.coverage, concepts, inventory)})
-
-
-def _broken_paths(broken: list[ConceptCheck]) -> list[str]:
-    out: list[str] = []
-    for concept in broken:
-        for src in concept.sources:
-            if src.verdict != FRESH and src.path not in out:
-                out.append(src.path)
-    return out
 
 
 def _first_broken_path(concept: ConceptCheck) -> str:

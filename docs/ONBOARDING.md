@@ -340,7 +340,7 @@ already so. It refuses what `project add` would refuse for the same input. It wr
 only; it does not move the repository, its cards or its CI definition.
 
 **The board's columns are the platform's vocabulary**: seven on GitHub Projects
-(`Backlog · TO-DO · In progress · In review · Needs Review · Needs Action · Done` — created for
+(`Backlog · TO-DO · In progress · In review · Needs Review · Needs Tech Intervention · Done` — created for
 you, in that order, by the command above; *Needs Review* is optional on a board you built
 yourself), five states on Azure Boards (the guide's §3 table). Already have
 a board, or want to build one by hand? [docs/setup/github.md](setup/github.md) §7.
@@ -402,7 +402,7 @@ usual confusion.** This step is only the first:
 | | what it says | who reads it | where it lives |
 |---|---|---|---|
 | **the manifest** — `.beeverforge/project.yaml` | how to install and validate: `setup:`, `validate:`, the base branch, the merge policy | the platform, on every ticket | your repository — **this step** |
-| **the context** — requirements, glossary, invariants | what the product *is* and *promises* | the product role (§4, §9) | the context repository |
+| **the context** — requirements, glossary, invariants | what the product *is* and *promises* | the product role (§4, §9), and the builder, which is lent it read only beside the code on every run | the context repository |
 | **the module map** — `.okf/repos/<repo>/modules.yaml` | where things live in the code, so an agent jumps instead of hunting | the coding agents | the context repository, beside the concepts — generated, never proposed to your repository |
 
 The manifest is the same shape for Python, .NET, TypeScript or Terraform, because the platform
@@ -660,6 +660,17 @@ setups are different). A name with a typo, an Azure qualifier pointing at the wr
 a repository outside a GitHub App installation's selection all record perfectly and then go
 silent hours later. The command says so while you are still watching, and the declaration
 stands — fix the access, nothing needs re-declaring.
+
+**Design records live in the context repository from the first day.** When the project has a
+context repository — one you declared, or the one `project init` and `onboard` create — the
+manifest they write says `docs: records: context` and declares no records folder in the code
+repository, and the context repository gets its `design-records/` folder (`project init` seeds it;
+`onboard` proposes it in the context's pull request). A card that asks for a design record is then
+delivered there, numbered after the last one. A project WITHOUT a context repository keeps
+`docs.constraints: docs/adr/**` in its manifest, and the output says so in one line. A project that
+began earlier, with its records in the code repository, moves them with `beeverforge records move`;
+`beeverforge records where` lists, for every project, where they are now and which dry run to read
+— or, for a move half done, the card that finishes it.
 
 A deployment normally has BOTH kinds of project at once; the difference is one flag, and the
 command says whether it created a repository or found one. Until §9, writing the backfill into
@@ -1358,16 +1369,25 @@ you only want to know.
 `environments:`): that deploy is the last stage the change has to reach, so the card stays *In
 review* after the merge and becomes Done — and whoever asked for it hears it is ready and is asked
 whether it worked — only when the deploy is green. A deploy that fails, or is never seen to finish
-within `timeout_minutes`, delivers nothing: the card goes to *Needs Action* saying so. Once the
+within `timeout_minutes`, delivers nothing: the card goes to *Needs Tech Intervention* saying so. Once the
 deploy is green, or you have seen the change live, moving it to Done is what delivers it — drag it
 there on the board, or run the command its comment names,
 `beeverforge act card_move -p <project> -i <card> -P column=done`. That move is accepted for this
 card only (its pull request merged, and the watched deploy is what holds it), and it does what a
 green deploy does: Done, the person who moved it named on the card, and whoever asked for it told.
-A later run of the deploy is not watched, so a re-run that turns green does not move the card by
-itself. Closing such a card instead records it as delivered too, never as withdrawn. (On GitHub,
+The factory also looks by itself, every hour: a later green run that contains the change delivers
+the card. Closing such a card instead records it as delivered too, never as withdrawn. (On GitHub,
 the pull request then names its card without `Closes #N`, so the forge does not close it at the
 merge either.)
+
+**A criterion that names what the run publishes is checked inside the run.** A card whose criterion
+is "seen after the merge" and names an artefact (`after-merge: refunds.json`) is not delivered by a
+green run alone: the factory lists what that run published and looks for that name, as an artefact
+or as a file in one. Not there, the card says exactly what is missing and what the run did publish,
+and the people who run the factory are told; when the forge cannot be asked, the card says it could
+not be read, and nothing is assumed. Either way a later run that has it delivers the card. GitHub
+Actions and Azure Pipelines can be asked, with the credential that already reads their runs; only
+names are read, a GitHub artefact over 20 MB is not opened, and package versions are not looked at.
 
 **`url:` is what turns the report into a request.** With it, a green deploy asks somebody to look
 — on the panel, and, if the project has a product channel (§9), in the client's own words and

@@ -216,8 +216,12 @@ def test_the_declaration_still_describes_a_function_that_exists():
     # holds whatever the review mode; it reads `review`, the row already declared.
     # 16 SINCE #131: a review that JUDGED NOTHING (`not_a_verdict`: it paused or did not
     # complete) holds whatever the review mode, as no review at all; it reads `review` too.
-    assert len(holds) == 16, (
-        f"{len(holds)} branches of `should_auto_merge` hold a merge, not 16 — either a gate was "
+    # 17 SINCE PROOF AT THE SOURCE: the plan fixed before the card started holds the merge for
+    # what it says (`proofs`, declared); the not-verified hold stays for a result with no plan.
+    # 18 SINCE A REPAIR THAT LOOSENED THE PROJECT'S CHECKS MERGED: a change that loosens them
+    # (`checks_loosened`, read from the diff by `policy/loosened.py`) holds whatever the policy.
+    assert len(holds) == 18, (
+        f"{len(holds)} branches of `should_auto_merge` hold a merge, not 18 — either a gate was "
         f"added or removed (say which, here) or this guard no longer finds the branches it reads")
 
 
@@ -334,6 +338,8 @@ _TRIPS: dict[str, tuple[dict, dict, str]] = {
     "all_passed":            ({"validations": [_FAILED]}, {}, "❌"),
     "review":                ({"review": _REJECTED}, {}, "rejected"),
     "added_suppressions":    ({"added_suppressions": ["noqa"]}, {}, "noqa"),
+    "checks_loosened":       ({"checks_loosened": ["`ruff.toml`: `S603` was added to `ignore`"]},
+                              {}, "`S603` was added to `ignore`"),
     "needs_a_human":         ({"undeclared_paths": ["infra/main.tf"], "undeclared_count": 1},
                               _DECLARING, "infra/main.tf"),
     "protected_hits":        ({"protected_hits": [".beeverforge/project.yaml"],
@@ -354,6 +360,9 @@ _TRIPS: dict[str, tuple[dict, dict, str]] = {
                               {"okf_gate": "enforce"}, "knowledge gate: **dark** (`enforce`"),
     # ADR-0050 D9, added with the gate: the operator requires a look at a preview before a merge
     "preview_required":      ({"preview_required": True}, {}, "look at a preview"),
+    # proof at the source: the plan fixed at the start holds the merge for what it says
+    "proofs":                ({"proofs": ["manual-verify"], "criteria": ["the page looks right"]},
+                              {}, "The plan holds this merge for a person"),
 }
 
 

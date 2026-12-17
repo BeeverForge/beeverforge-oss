@@ -107,8 +107,9 @@ MUTATIONS = [
      '            return _could_not("", act=act, cause=exc)'),
 
     ("a staged card carries the sequence of its staging, not of the turn's check", ENGINE,
-     '"described": ex.text.strip()[:1500], "seq": ex.seen,',
-     '"described": ex.text.strip()[:1500], "seq": None,'),
+     # RE-PINNED 2026-12-13: the words are read once, for its refusal and for the staging
+     '{"kind": "ticket", **asked, "seq": ex.seen,',
+     '{"kind": "ticket", **asked, "seq": None,'),
 
     # RE-PINNED 2026-10-02: the call hands where it was asked on after it (#481)
     ("the yes does not hand the staged sequence to the card it files", CONFIRM,

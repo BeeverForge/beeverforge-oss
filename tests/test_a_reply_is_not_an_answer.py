@@ -35,7 +35,7 @@ TS = "2026-09-01T10:00:00+00:00"
 @pytest.fixture()
 def ledger(monkeypatch) -> list:
     rows: list = []
-    monkeypatch.setattr(loop_store, "read", lambda project: list(rows))
+    monkeypatch.setattr(loop_store, "read", lambda project, **_k: list(rows))
     monkeypatch.setattr(loop_store, "write", lambda project, loops: rows.extend(loops))
     return rows
 

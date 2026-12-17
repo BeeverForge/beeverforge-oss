@@ -59,6 +59,17 @@ def client(deployment, monkeypatch):  # noqa: F811 — the imported fixture
     return TestClient(app)
 
 
+def _as_the_command_line(monkeypatch) -> None:
+    """The panel's breakdown answers before its cards exist, so what a breakdown's rows are
+    answered as is read on a door that waits for them: the same route, the command line's actor."""
+    import dataclasses
+
+    from beeverforge.api import app as panel
+
+    was = panel._actor
+    monkeypatch.setattr(panel, "_actor", lambda r: dataclasses.replace(was(r), via="cli"))
+
+
 def _post(client, row: str, *, who: str, **params):
     return client.post(f"/api/act/{row}", headers={"authorization": f"Bearer {CREDENTIAL[who]}"},
                        json={"params": {"project": "acme", **params}})
@@ -220,6 +231,7 @@ def test_a_breakdown_whose_every_front_was_refused_answers_that_refusal(
     monkeypatch.setattr(catalog, "_connected", _connected)
     monkeypatch.setattr(catalog, "_where_it_was_written", lambda project, number: ("", ""))
 
+    _as_the_command_line(monkeypatch)
     r = _post(client, "product_break_down", who=ADMIN, number="7", yes=True)
 
     said = r.json()
@@ -303,7 +315,8 @@ def test_a_breakdown_from_a_newer_worker_whose_front_names_an_unknown_refusal_st
     _a_newer_worker(monkeypatch, deployment)
 
     with caplog.at_level(logging.ERROR):
-        r = _post(client, "product_break_down", who=ADMIN, number="7", yes=True)
+        _as_the_command_line(monkeypatch)
+    r = _post(client, "product_break_down", who=ADMIN, number="7", yes=True)
 
     said = r.json()
     assert (r.status_code, said["ok"]) == (200, True), (r.status_code, said)
@@ -315,7 +328,8 @@ def test_a_breakdown_from_a_newer_worker_whose_front_names_an_unknown_refusal_st
 
 def test_an_acceptance_whose_breakdown_came_from_a_newer_worker_still_says_what_landed(
         deployment, monkeypatch):  # noqa: F811 — the imported fixture
-    """The acceptance's door (`_with_the_work_filed`) renders the same rows through the same
+    """THE COMMAND LINE'S acceptance — the panel's answers before its cards exist, and has none to
+    render — (`_with_the_work_filed`) renders the same rows through the same
     `_breakdown_said`: before option A it raised inside the acceptance's courtesy — after the
     promise was written — measured on this branch at 37d4ebf3 as a `ValueError` out of
     `WriteResult.__post_init__`."""
@@ -329,7 +343,7 @@ def test_an_acceptance_whose_breakdown_came_from_a_newer_worker_still_says_what_
     accepted = done("accepted requirement 7.", project="acme", number=7)
 
     out = asyncio.run(catalog._with_the_work_filed(accepted, project="acme", number=7,
-                                                   by=_actor(), proj=deployment))
+                                                   by=_actor(via="cli"), proj=deployment))
 
     assert out.ok and out.message.startswith("accepted requirement 7."), out.message
     assert "acme#41" in out.message, out.message

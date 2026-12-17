@@ -132,10 +132,10 @@ def told(monkeypatch, tmp_path) -> SimpleNamespace:
     real record of what was told, on disk. `refuse` names conversations the door will not take."""
     book = SimpleNamespace(said=[], refuse=set())
 
-    def _tell(project, *, id, conversation, text):
+    def _tell(project, *, id, conversation, text, asks=""):
         if conversation in book.refuse:
             return False
-        book.said.append({"id": id, "conversation": conversation, "text": text})
+        book.said.append({"id": id, "conversation": conversation, "text": text, "asks": asks})
         return True
 
     monkeypatch.setattr(events, "_tell", _tell)
@@ -281,6 +281,22 @@ def test_the_requester_is_told_in_their_conversation_and_the_room_is_still_asked
     assert theirs["conversation"] == THEIRS
     assert theirs["text"] == voice.staged_for_you(ref=CARD, title=TITLE, where=URL, language=LANG,
                                                   agent_name=AGENT)
+
+
+def test_the_release_question_and_the_requesters_copy_ask_the_releases_acceptance(
+        project, told, engine):
+    """A bare yes right after either line answers THIS release (K2): the room's question and the
+    requester's own copy each record that they ask it, as the real round tells them."""
+    from beeverforge.product.last_asked import ACCEPTANCE, mark
+
+    _asked_in_their_conversation()
+    engine.parks(CARD, run="run-1")
+
+    _round(project, engine)
+
+    room, theirs = told.said
+    asks = mark(ACCEPTANCE, f"release-{CARD.lstrip('#')}")
+    assert (room["asks"], theirs["asks"]) == (asks, asks)
 
 
 def test_once_per_run_and_again_for_a_new_run(project, told):

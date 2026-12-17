@@ -161,9 +161,9 @@ MUTATIONS = [
     ("a person's answer is written as the platform, so the sweep never counts it and chases them "
      "for something they had already said", TRACKER,
      "                (self.project, bare, int(row[\"top\"] or 0) + 1, (author or \"\").strip(),\n"
-     '                 body or "", when))',
+     '                 body or "", when, 1 if operator else 0))',
      "                (self.project, bare, int(row[\"top\"] or 0) + 1, BOT_AUTHOR,\n"
-     '                 body or "", when))', SLICE),
+     '                 body or "", when, 1 if operator else 0))', SLICE),
 
     ("the row claims it cannot spell a platform identity, which switches the whole "
      "ask-before-you-spend loop off for the one deployment this issue is for", TRACKER,

@@ -74,9 +74,8 @@ MUTATIONS = [
      ""),
     # re-pinned 2026-10-05: #448 slice 6 — the activity hands the job's `merged` to the card's door
     ("the activity reaches no event", ACTIVITIES,
-     '            moved = transition(project, inp.issue, CardEvent.MERGED, by="the workflow",\n',
-     '            moved = (lambda *a, **k: None)(project, inp.issue, CardEvent.MERGED, '
-     'by="the workflow",\n'),
+     '            moved = transition(project, inp.issue, CardEvent.MERGED,\n',
+     '            moved = (lambda *a, **k: None)(project, inp.issue, CardEvent.MERGED,\n'),
 
     # ── the head they tried, and nothing else ────────────────────────────────────────────────
     ("the gate's word on the look is never read", ADJUST,
@@ -148,8 +147,8 @@ MUTATIONS = [
      '    if getattr(answer, "gesture", "") == "accept" and getattr(answer, "gesture_card", ""):\n',
      "    if False:\n"),
     ("the requester's own yes is refused like any non-approver's", CONFIRM,
-     '_THE_REQUESTERS_OWN = frozenset({"adjust", "accept_change"})\n',
-     '_THE_REQUESTERS_OWN = frozenset({"adjust"})\n'),
+     '_THE_REQUESTERS_OWN = frozenset({"adjust", "accept_change", "instruct"})\n',  # re-pinned 2026-12-11 (K3)
+     '_THE_REQUESTERS_OWN = frozenset({"adjust", "instruct"})\n'),
     ("a refused yes is told it was a pass not sent", CONFIRM,
      '        said = accept_change_said if entry.get("kind") == "accept_change" else adjust_said\n',
      "        said = adjust_said\n"),

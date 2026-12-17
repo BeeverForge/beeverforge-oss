@@ -290,3 +290,92 @@ def test_a_fifo_at_the_board_or_its_journal_is_refused_by_name(tmp_path, name):
         os.umask(old)
     assert f"{special} is not a regular file" in str(refused.value), str(refused.value)
     assert stat.S_ISFIFO(special.lstat().st_mode), "the FIFO was replaced"
+
+
+# ── making a store private never lets go of the locks its own connections hold ─────────────────
+
+#: Which bytes of a file another process holds a lock on, read by trying to take each one. SQLite's
+#: "this wal-index is mapped by somebody" lock on a `-shm` is the one byte at offset 128.
+_WHICH_BYTES_ARE_LOCKED = """
+import fcntl, os, sys
+fd = os.open(sys.argv[1], os.O_RDWR)
+held = []
+for offset in range(256):
+    try:
+        fcntl.lockf(fd, fcntl.LOCK_EX | fcntl.LOCK_NB, 1, offset)
+        fcntl.lockf(fd, fcntl.LOCK_UN, 1, offset)
+    except OSError:
+        held.append(offset)
+print(*held)
+"""
+
+
+def _bytes_another_process_cannot_lock(path: Path) -> list[int]:
+    import subprocess
+    import sys
+    out = subprocess.run([sys.executable, "-I", "-c", _WHICH_BYTES_ARE_LOCKED, str(path)],
+                         capture_output=True, text=True, check=True, timeout=60).stdout
+    return [int(n) for n in out.split()]
+
+
+def _a_store_whose_wal_index_is_held(tmp_path) -> tuple[Path, sqlite3.Connection]:
+    db = tmp_path / "board.db"
+    with board_db.connect(db, write=True):
+        pass
+    held = sqlite3.connect(db)
+    held.execute("SELECT count(*) FROM cards").fetchone()
+    shm = db.with_name("board.db-shm")
+    assert 128 in _bytes_another_process_cannot_lock(shm), "the held connection locks nothing"
+    return db, held
+
+
+def test_opening_the_board_does_not_release_the_locks_a_connection_of_this_process_holds(
+        tmp_path):
+    """A POSIX lock is the process's, not the descriptor's: closing ANY descriptor of the `-shm`
+    drops every lock this process holds on it. SQLite's lock on the `-shm` is what tells a second
+    process the wal-index is still mapped; without it that process truncates the file under the
+    first one's mapping, and the first dies of SIGBUS with no traceback. The check that makes a
+    store private opened and closed the `-shm` on every open of the board."""
+    db, held = _a_store_whose_wal_index_is_held(tmp_path)
+    try:
+        for _ in range(3):
+            with board_db.connect(db) as conn:
+                conn.execute("SELECT count(*) FROM cards").fetchone()
+        assert 128 in _bytes_another_process_cannot_lock(db.with_name("board.db-shm")), (
+            "the open let go of the lock that says the wal-index is still mapped")
+    finally:
+        held.close()
+
+
+def test_opening_the_index_does_not_release_the_locks_a_connection_of_this_process_holds(
+        tmp_path):
+    db = tmp_path / "index" / "memory.sqlite"
+    db.parent.mkdir()
+    index = Index(KEY, path=db)
+    with index.open():
+        pass
+    held = sqlite3.connect(db)
+    held.execute("SELECT count(*) FROM meta").fetchone()
+    shm = db.with_name("memory.sqlite-shm")
+    try:
+        assert 128 in _bytes_another_process_cannot_lock(shm)
+        with index.open():
+            pass
+        assert 128 in _bytes_another_process_cannot_lock(shm), (
+            "the open let go of the lock that says the wal-index is still mapped")
+    finally:
+        held.close()
+
+
+def test_tightening_a_wide_sidecar_does_not_release_the_locks_either(tmp_path):
+    """The one time a file is changed, it is changed by its path, not through a descriptor."""
+    db, held = _a_store_whose_wal_index_is_held(tmp_path)
+    shm = db.with_name("board.db-shm")
+    try:
+        shm.chmod(0o644)
+        with board_db.connect(db) as conn:
+            conn.execute("SELECT count(*) FROM cards").fetchone()
+        assert _mode(shm) == 0o600
+        assert 128 in _bytes_another_process_cannot_lock(shm)
+    finally:
+        held.close()

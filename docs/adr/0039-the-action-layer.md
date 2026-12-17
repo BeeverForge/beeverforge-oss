@@ -210,8 +210,10 @@ the row itself refuses, the product's own sentence stands, which names its appro
 ## Amended 2026-12-09 (#1032)
 
 - Four rows for the product area's view of the board: `product_board_columns` (the read: six
-  columns, the backlog's readiness verdict, the queue with each card's place and what it waits for,
-  the needs-action conversation of a stopped card, the project's lane), `product_ask_queue`,
+  columns, the backlog's readiness verdict, the queue with each card's place and what it waits for
+  — `waits_for`, the card's decision, and since #1025 `waits_cause` beside it: who decided it, when,
+  from which sentence and how to change it —, the needs-action conversation of a stopped card, the
+  project's lane), `product_ask_queue`,
   `product_ask_reorder` and `product_requests`. All four are in the product scope and none needs an
   admin: whoever may use the product area may ASK.
 - The asks are the one place where the actor that performs differs from the actor that asked, on
@@ -227,3 +229,129 @@ the row itself refuses, the product's own sentence stands, which names its appro
 - A needs-action conversation (#1033) adds no row: `product_sessions` lists them, `product_thread`
   and `product_say` read and write them like any shared conversation, and a conversation that is
   not the caller's is "not found" (ADR-0048).
+
+## Amended 2026-12-11 (one queue order, #1032)
+
+- The queue `product_board_columns` lists, the Tech Lead's `queue.md`, the product owner role's
+  board and the asks `product_ask_queue` and `product_ask_reorder` read ONE order: the order the
+  cards will start in, the pickup's own (`pickup_order.start_order` over the pickup column as the
+  pickup reads it, through `techlead/sight.py::queue`). The read had taken its refs from the
+  tracker's listing, most recently updated first, which inverted a queue a person had just
+  confirmed: the board said "Next to start" on the card that would start last, and an ask to put a
+  card "before" another wrote the inverted order back onto the board.
+- `position` is the card's number in that order, 1 for the card that starts next, numbered by one
+  function (`pickup_order.places`). A queued card that waits for a card still open (in the column,
+  or open anywhere on the board) has `position: null` and says what it waits for in `held_by`
+  (`["#134", "#145"]`); `waits_for` stays the card's decision, as before. "Before" and "after" in
+  `product_ask_reorder` mean that order, and its answer's `position` is read back from the board
+  after the move.
+- A NUMBER MEANS "STARTS IN THAT PLACE". A queued card the pickup holds back because it carries
+  none of the project's `pickup_requires_any` has `position: null` too, `needs_label` (the labels
+  it needs one of) and `held_back`, the pickup's own sentence for it ("carries none of
+  pickup_requires_any (…) — it stays in the pickup column until a person labels it"); the Tech
+  Lead's queue, the product owner role's board and the asks say the same, and the sentence after a
+  confirmed queue names it after the cards that start. It stays in the order, as it stays in the
+  column, so a card that waits for it waits with it.
+- ONLY A CARD REFERENCE IS A WAIT (`waits.waits_of`). A value in a card's `depends_on` that is not
+  one (a sentence written into the list, seen live as `"#Sibling card for REQ-0001: …"`) holds
+  nothing — the pickup finds no card by it — so it is in neither `waits_for` nor `held_by`, the card
+  keeps its number, and the value is logged once by name (`BEEVERFORGE_WAITS_NOT_A_CARD`, the card
+  and the value cut short) for whoever wrote it to correct the card.
+- *(Amended 2026-12-13.)* THE PRODUCT OWNER ROLE HAS ONE ACT THAT QUEUES AND ONE THAT ORDERS.
+  `[[FILA: 33; primeiro]]` (or `antes de`, `depois de`, or none for the end) puts the cards a person
+  named in the queue, each through `product_ask_queue` with its start check and then
+  `product_ask_reorder`; `[[ORDEM: …]]` orders cards, each among the cards of its own column. An
+  order that puts a backlog card ahead of a queued one queues that card first, and its question
+  says so, and that it spends, before the yes; `ProductModule.reorder` refuses it by name where
+  nobody was told. The reply says the order as the board holds it, read back, with every card that
+  is not where it was asked and why. A place a board refuses is an answer to the person, never the
+  impediment "the product agent cannot write"; a placement that raised still is. A card that was
+  queued or moved, with the board unreadable right after, is said to be queued or moved without its
+  number — never "so I changed nothing", which the two asks answered of a write already done. "Put
+  this card in the queue, first" had been staged as a backlog order of one backlog card and four queued ones: the
+  board refused four places, the card was never queued, the reply said "recorded" and the operators
+  got a problem card, twice in one afternoon.
+- *(Amended 2026-12-14.)* THE CARDS A PERSON NAMES OR DESCRIBES ARE THE ACT, AND A PROPOSAL ADDS TO
+  THE QUEUE. `[[FILA: todos; esperas entregues; no fim]]` (with `REQ-0007` and `exceto 12, 14`)
+  carries a selection said in words; the platform resolves it on the board to exact cards, listed
+  before the yes with the ones left out and why (`queueing.select`). No place said is the end, and a
+  card already queued then keeps its place. THE END IS WRITTEN: a board that keeps a card's rank when
+  it changes column drops it above the others, so it is placed after the last card
+  (`queueing._the_end`), and "already there" is judged on the board's column as well as on the order
+  the cards start in. Several places in a reply, and what cards wait for beside them, are one
+  proposal; one yes queues at most `role.BATCH_LIMIT` cards and asks for the rest next. THE QUEUE
+  PROPOSAL (`propose_queue`) HOLDS ONLY CARDS NOT QUEUED YET, up to `queue.PROPOSED_AT_ONCE`, and
+  `promote` places them after the last card the queue held, where it used to put them first.
+  `sight.queue` has no
+  length: past `QUEUE_CAP` the cards are read out of the board read. A question about the queue
+  stages nothing: the role's board file says what is authorised, what is ready and not approved, and
+  what could not be checked, from the check the board page shows (`sight.checked`).
+  A REFUSAL IS NEVER SAID AS A FAILURE: which of the two an answer is comes from its outcome
+  (`techlead_asks.DECIDED`, `WriteResult.refusal`), never from the words of its reason, and both asks
+  take `language`, the conversation's: what the door recorded is said again in it (`ready.said_in`).
+- A reorder ask moves ONE card: it is placed right before or after the other card in the board's
+  own column (`place_after` once), and no other card is written — the ask had written its whole
+  computed list, which moved cards it was not about. "Already there" is judged on the same order.
+- `product.queue.readiness(...).todo` says WHICH cards are queued, sorted by ref, and never their
+  order; the product owner role's queue proposal is told the queued cards in the order they start,
+  and proposes none of them.
+
+## Amended 2026-12-11 (a board read says what it shows)
+
+- `product_board_columns` answers `windows`: per stage key, `{shown, total, days, offset, more,
+  at_most, said}` — what the column shows, how many there are in all, the window, and the sentence
+  a header shows (`days` is null for the open columns: no window in time). It takes `show_all`
+  (every delivered card) and `done_offset`. The floor's board read (`/api/board/{project}`)
+  answers `windows.done` — "19 delivered in the last 14 days, 53 in all", the total from the
+  cards' record — and takes `done=all` and `done_offset`.
+- DONE IS ONE READ FOR BOTH (amended 2026-12-12; seen on a deployment: the product read said "0
+  in all" over fifty delivered cards). A delivered card is closed and off the board's columns, so
+  the product read's own Done column never held one. Both reads take Done — its cards, its window,
+  its `days` and `at_most`, its pages — from `floor/delivered.done_of`, and the product read's
+  `windows.done` IS the floor's. A list that could not be read gives NO window for Done, on
+  either read, never a zero.
+- `product_card_story` (product scope, no admin): what happened to one card, from its lifecycle
+  record, for all time — `story: {filed, queued, started, stopped[], pull_request, merged,
+  deploys[], delivered, closed, reopened, last, where}`, each fact `{at, by, said, link}` or null
+  for "not recorded". Beside it, what a reader draws without owning a word or an order: `rows:
+  [{at, kind, label, by, said, link}]` oldest first in the record's own order (a fact with no time
+  keeps the place of the row it was read from), `kind` the stable key (`story.KINDS`), `label` the
+  core's words in the reader's language (`story.LABELS`, the words `record.md` uses), "" for no
+  `by`/`said`/`link`; `where`, where the card is now in words; `missing`, the words for what is not
+  recorded.
+
+## Amended 2026-12-11 (whatever the roles cite can be opened)
+
+- `product_documents` is ONE list and takes `q` (by number — "ADR-0037", "37" — or by words). Each
+  row carries `kind` (`design_record` | `document`), `number` and `delivered_by: {ref, title} |
+  null`, and `read_only`. A design record is a document of the context repository's records folder
+  (`records_folder`, T7) with the card its provenance names; a project whose records have not moved
+  has its records read from where its manifest declares them (`docs.constraints`, in the code
+  repository), read only, in the same list, with the card whose job added each
+  (`product/design_records.py`, the one place the code repository is read: its listing is kept
+  `FRESH_FOR_SECONDS` per project and place, a repository it could not reach included, so a board
+  read every few seconds costs one attempt a window, said as a gap). `product_document` opens
+  either by its id.
+- `product_board_columns` cards carry `delivers_document: {id, name, delivered} | null`: the
+  document a card's job filed (provenance), or `delivered: false` for a card whose front matter
+  says it delivers documents.
+- What the product owner role names in its own answer — `#N`, `REQ-NNNN`, `ADR-NNNN` it holds —
+  leaves with its link to the panel's page (`product/links.py::page`: `/p/<project>/card/<n>`,
+  `/p/<project>/product/requirements/<n>`, `/p/<project>/product/documents?d=<id>`). THE LINKS
+  ARE WRITTEN WHERE THE PANEL IS SERVED, never into the answer: the panel's reply frame and its
+  history read (`api/product_chat.py`, `links.served`) carry them, while the answer is stored in
+  the transcript, fed back to the model as history and read by the platform's own parsers of the
+  role's sentence as the plain words it was — a first cut wrote them into the answer, and the
+  stored turn, the model's history and the queue's own sentence parser read markdown. Another
+  channel gets the plain words. A person's own words are drawn as written; an act's marker
+  (`[[…]]`), code, an address and a link already written are left alone.
+  `delivery.document_link` names the same Documents page.
+
+## Amended 2026-12-12 (what Documents says of an unmoved project's records)
+
+- `product_documents` reads an unmoved project's records with the glob resolved as every reader of
+  `docs.constraints` resolves it (`records.declared`, ADR-0056): `docs/adr/**` names the files
+  under the folder. A glob that names no record is one of the row's `gaps`, in the project's
+  language — never an empty list that reads as "no design records".
+- A record held in both places while `records move` is half done is one row, the context
+  repository's; the code repository's copy of the same file name is not listed beside it.

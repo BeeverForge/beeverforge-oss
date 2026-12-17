@@ -325,4 +325,9 @@ markers = [
     # human merges only after that. A walk of a `tmp_path` or a fixture directory is not marked.
     # `tests/test_a_whole_tree_test_carries_its_marker.py` holds the label both ways (#545).
     "whole_tree: walks or parses this repository's own tree; a gate on a small box can add -m 'not whole_tree' (CI still runs it)",
+    # A test that meets THE DOOR BEFORE THE LANE as it is (ready-before-the-lane). Every start door
+    # asks it before a job exists, and it brings up the card's checkout, reads the product's
+    # documents and may ask a model; `tests/conftest.py` starts every other test's cards as
+    # verified, so a test about the lane, the box or the merge is not a test of the door.
+    "the_door: meets the real door before the lane; every other test's cards start as verified",
 ]

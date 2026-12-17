@@ -181,3 +181,28 @@ on it and on nothing else.
   named a directory (`BEEVERFORGE_BACKUP_DIR`).
 - **Not changed.** The distillate stays in the context repository, and a deployment whose store has
   its own TTL (the DynamoDB add-on) removes it from conversation rows there by its own means.
+
+## Amended (2026-12-11): a "yes" closes the acceptance only when the acceptance was what was last asked
+
+An acceptance was open for a person (did the delivery of a requirement work?). Later the role asked
+them another question — whether a card should come off the queue — and they said "yes". The bare
+assent was read deterministically as the verdict of the newest open acceptance, before the role saw
+the message, and the delivery was RECORDED as accepted; the role then apologised in words while the
+record said otherwise.
+
+- **One conversation has one "what was last asked here"** (`product/last_asked.py`): the newest line
+  the role or the platform said in it before the message, which now records what it asked — the
+  platform's "did it work?" (and its reminder, and a release's question) as `acceptance:<subject>`,
+  a staged act by its buttons, a card's held question, or nothing the platform settles.
+- **A bare yes or no settles an acceptance only when that line asked it** — the one it asked, not
+  the newest. A reply that says how it went in its own words ("funcionou", "still broken") or names
+  the requirement settles what it names whatever was asked last. Otherwise the message goes to the
+  role, the acceptance stays open, and its judge is not run.
+- **What a mistaken settle did can be undone.** `followup.reopen_acceptance` opens a new acceptance
+  loop with the closed one's context and the close it undoes (`reopened_from`, `reopened_outcome`);
+  the ledger stays append-only. The role has the act `[[REABRIR_ACEITE: REQ-NNNN]]` (performed at
+  once: it only asks again, under its reply), and the operators the row `reopen_acceptance`
+  (idempotent; says what it did). A release is never reopened: its verdict went through the card's
+  door.
+- **When the record cannot say** (no line of the role's here, a line written before this, a store
+  that cannot be read) the settlers keep the order they had.

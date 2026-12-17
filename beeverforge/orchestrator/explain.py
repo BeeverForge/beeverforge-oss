@@ -25,8 +25,14 @@ thing while the job does another. It is the job's code run on a blank card with 
 What the prompt budget makes of a kept document — left out and named, or cut — is the brief's own
 `fit_documents` on that blank card (#364).
 
-AND IT WRITES NOTHING. No knowledge bundle is read (that can fetch), no harness, forge or network
-is asked anything, no registry or card is touched. The ticket brief itself is never printed: its
+THE PRODUCT'S DESIGN RECORDS ARE READ FROM WHERE THEY LIVE. For a checkout that is a registered
+project's and whose product names a context repository, the records are read from it as a run is
+lent them (`product_material.records_at_rest`, through the worker's own cache) and named here: a
+blank card cites none, so none is inlined. For any other checkout nothing can say which context
+repository is its product's, and a manifest that keeps its records in one is said as that.
+
+AND IT WRITES NOTHING. No knowledge bundle is read (that can fetch), no harness is asked anything,
+the registry is only read, and no card is touched. The ticket brief itself is never printed: its
 fence is drawn with a random marker (`base._marker_nonce`), so no two runs would print the same
 text, and the card is each ticket's own — the blocks every ticket of this project carries are the
 explanation.
@@ -43,6 +49,8 @@ from pathlib import Path
 import beeverforge
 from beeverforge import namespace
 from beeverforge.techlead.voice import say as _say
+
+_log = logging.getLogger("beeverforge.orchestrator.explain")
 
 #: The languages the labels and refusals are written in.
 LANGUAGES = ("en", "pt-BR")
@@ -115,6 +123,7 @@ SAY: dict[str, dict[str, str]] = {
     "layer.operator": {"en": "operator", "pt-BR": "operador"},
     "layer.index": {"en": "index", "pt-BR": "índice"},
     "layer.knowledge": {"en": "knowledge map", "pt-BR": "mapa do código"},
+    "layer.records": {"en": "design record", "pt-BR": "registro de design"},
 
     # ── what became of each ───────────────────────────────────────────────────────────────────
     "role.shipped": {
@@ -182,6 +191,16 @@ SAY: dict[str, dict[str, str]] = {
               "explain runs in none, so they are not in the index below",
         "pt-BR": "{detail} documento(s), indexados só por uma caixa que consegue abrir o "
                  "diretório — o explain não roda em nenhuma, então não estão no índice abaixo"},
+    "records.elsewhere": {
+        "en": "in the product's context repository — this checkout is no registered project's, so "
+              "explain cannot tell which one; a job is lent them",
+        "pt-BR": "no repositório de contexto do produto — este checkout não é de nenhum projeto "
+                 "registrado, então o explain não sabe qual é; um job os recebe"},
+    "records.unread": {
+        "en": "in the product's context repository, which could not be read here — the log below "
+              "says why",
+        "pt-BR": "no repositório de contexto do produto, que não pôde ser lido aqui — o log "
+                 "abaixo diz por quê"},
     "knowledge": {
         "en": "on — added per job when a fresh bundle describes its checkout; not read here",
         "pt-BR": "ligado — entra por job quando um pacote atualizado descreve o checkout; não é "
@@ -363,6 +382,38 @@ def _fate(t, language: str) -> str:
     return _say(SAY, t.fate, language, detail=t.detail)
 
 
+def _registered_at(checkout: Path):
+    """The registered project `checkout` is the code of — by its `repo_path`, or by the tree the
+    worker's cache serves for it — or None."""
+    from beeverforge.factory import looks_like_a_clone_url
+    from beeverforge.registry import ProjectRegistry
+    from beeverforge.runtime.repo_cache import default_root
+
+    here = checkout.resolve()
+    for project in ProjectRegistry().list():
+        raw = str(getattr(project, "repo_path", "") or "").strip()
+        held = [default_root() / project.name]
+        if raw and not looks_like_a_clone_url(raw):
+            held.append(Path(raw).expanduser())
+        if any(path.resolve() == here for path in held):
+            return project
+    return None
+
+
+def _records(checkout: Path):
+    """`(project, records)` — the registered project this checkout is of, and its design records
+    where they live (`records_at_rest`). A registry that cannot be read is said in the log."""
+    from beeverforge.runtime.product_material import records_at_rest
+
+    try:
+        project = _registered_at(checkout)
+    except Exception as exc:  # noqa: BLE001 — the explanation stands; what it lacks is said
+        _log.warning("BEEVERFORGE_EXPLAIN_REGISTRY_UNREAD the registry could not be read to find "
+                     "whose checkout this is (%s)", str(exc)[:160])
+        return None, None
+    return project, (records_at_rest(project) if project is not None else None)
+
+
 def _layer(t, language: str) -> str:
     from beeverforge.orchestrator import context as ctx
 
@@ -391,6 +442,7 @@ def explain(target: str, *, language: str = "en", full: bool = False) -> str:
     with _the_jobs_log() as said:
         manifest = _manifest(checkout, target, language)
         profile = _profile(manifest, checkout, language)
+        project, records = _records(checkout)
         trace: list[ctx.Traced] = []
         # WHERE THE JOB'S BOX OPENS THE OPERATOR DIRECTORY, asked of the box this deployment runs,
         # built as the job builds it: without it the operator tier is pinned here and left out by
@@ -401,7 +453,7 @@ def explain(target: str, *, language: str = "en", full: bool = False) -> str:
 
         try:
             context = ctx.build_context(manifest, checkout, ctx._BLANK_CARD, knowledge_map="",
-                                        profile=profile, trace=trace,
+                                        profile=profile, trace=trace, records=records,
                                         operator_root=deployment_root(default_sandbox()))
         except ctx.PromptBudgetError:
             raise Refused(_say(SAY, "refuse.budget", language, variable=ctx.ENV_VAR_PROMPT_BUDGET,
@@ -421,6 +473,13 @@ def explain(target: str, *, language: str = "en", full: bool = False) -> str:
         rows.append((_say(SAY, "layer.role", language), role, fate,
                      roles.role_prompt(role) if kind != roles.NOWHERE else None))
     for t in trace:
+        if t.layer == "docs.records":
+            # NOT WHAT THE JOB'S LOG SAYS ON EVERY PASS: a job of the project is lent them
+            rows.append((_layer(t, language), t.name,
+                         _say(SAY, "records.unread" if project is not None
+                              else "records.elsewhere", language), None))
+            said[:] = [line for line in said if line != ctx.RECORDS_NOT_LENT]
+            continue
         fate = _fate(t, language)
         if t.text is not None:
             fate = _budget_fate(next(inlined), fit, language) or fate
@@ -428,6 +487,9 @@ def explain(target: str, *, language: str = "en", full: bool = False) -> str:
     for line in context.doc_index.splitlines():
         name, _, summary = line.partition(" — ")
         rows.append((_say(SAY, "layer.index", language), name, summary, None))
+    for line in context.records_index:
+        name, _, title = line.partition(" — ")
+        rows.append((_say(SAY, "layer.records", language), name, title, None))
     if manifest.knowledge_map:
         rows.append((_say(SAY, "layer.knowledge", language), "", _say(SAY, "knowledge", language),
                      None))

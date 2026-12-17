@@ -65,6 +65,40 @@ log = logging.getLogger(__name__)
 #: problem and the draft is asked again.
 TITLE_LIMIT = 80
 
+#: The line said when a title that could not be written within `TITLE_LIMIT` is filed shortened.
+TITLE_SHORTENED = "BEEVERFORGE_CARD_TITLE_SHORTENED"
+
+_ELLIPSIS = "…"
+
+
+def shortened(title: str, limit: int = TITLE_LIMIT) -> str:
+    """`title` cut at a word boundary to fit `limit` characters, with `…` at the end — the title as
+    it is when it fits already. A first word longer than the limit is cut where it stands. THE ONE
+    CUT THE CARD LOOP MAKES, and only after the writer was asked to write a shorter one
+    `TITLE_REDRAFTS` times (`vet_issue`): the whole title goes at the top of the card's body
+    (`IssueDraft.title_whole`), so the part is not lost."""
+    whole = " ".join(str(title or "").split())
+    if len(whole) <= limit:
+        return whole
+    room = limit - len(_ELLIPSIS)
+    kept = ""
+    for word in whole.split(" "):
+        following = f"{kept} {word}" if kept else word
+        if len(following) > room:
+            break
+        kept = following
+    kept = kept.rstrip(" ,;:-—–(/") if kept else whole[:room].rstrip()
+    return kept + _ELLIPSIS
+
+
+def _title_shortened(fields: dict, project_name: str) -> dict:
+    """`fields` with its title shortened (`shortened`) and the whole one kept beside it."""
+    whole = " ".join(str(fields.get("title") or "").split())
+    log.warning("%s project=%s — the title has %d characters and the writer could not make it fit "
+                "%d: it is filed cut at a word, and the whole title is the first thing the card "
+                "says", TITLE_SHORTENED, project_name or "?", len(whole), TITLE_LIMIT)
+    return {**fields, "title": shortened(whole), "title_whole": whole}
+
 #: The rubric's critical failure for a card that decides what its requirement leaves open (#487):
 #: a refusal naming it asks the judge's question, with the answer it proposes.
 OPEN_QUESTION = "decides_open_question"
@@ -131,6 +165,10 @@ class CardDraft:
     objective: str = ""
     description: str = ""
     done_when: list[str] = field(default_factory=list)
+    #: THE PROOF THE PERSON ASKED FOR, one per `done_when` in order — `""` where they said nothing,
+    #: which the start check decides. Their "proven by reading" had no place on this draft, so the
+    #: card lost it and the factory chose a test (2026-12-13).
+    proves_with: list[str] = field(default_factory=list)
     out_of_scope: list[str] = field(default_factory=list)
     related: list[str] = field(default_factory=list)
     source_quote: str = ""
@@ -163,24 +201,58 @@ class CardDraft:
                     out.append(line)
             return out
 
+        def proofs() -> list[str]:
+            """One per criterion KEPT, by its place in the answer: an empty criterion is dropped
+            with its own proof, never shifting the next one's."""
+            given, asked = raw.get("done_when"), raw.get("proves_with")
+            if not isinstance(given, list) or not isinstance(asked, list):
+                return []
+            return [" ".join(str(asked[i] or "").split()) if i < len(asked) else ""
+                    for i, item in enumerate(given) if " ".join(str(item).split())]
+
         draft = cls(title=text("title"), objective=text("objective"),
                     description=str(raw.get("description") or "").strip(),
-                    done_when=items("done_when"), out_of_scope=items("out_of_scope"),
+                    proves_with=proofs(), done_when=items("done_when"),
+                    out_of_scope=items("out_of_scope"),
                     related=items("related"), source_quote=text("source_quote"),
                     questions=items("questions"))
         return draft if (draft.title or draft.description) else None
 
 
-def render(draft: CardDraft, template: str) -> str:
+#: How a criterion says the proof the person asked for, on the card they confirm: what the start
+#: check reads back (`criteria.proof_in_words`).
+_PROOF_SAID = {"en": "{criterion} (proof: {proof})", "pt-BR": "{criterion} (prova: {proof})"}
+_PROOF_WORD = {"en": {}, "pt-BR": {"reading": "leitura"}}
+
+
+def _with_its_proof(draft: CardDraft, language: str | None) -> list[str]:
+    """Each criterion as the card says it, with the proof the person asked for at its end — unless
+    its own words already say one, or they asked for none."""
+    from beeverforge.contracts.criteria import parse, proof_in_words
+
+    out = []
+    for i, criterion in enumerate(draft.done_when):
+        proof = parse(draft.proves_with[i]) if i < len(draft.proves_with) else None
+        if proof is None or proof_in_words(criterion) is not None:
+            out.append(criterion)
+            continue
+        out.append(_pick(_PROOF_SAID, language).format(
+            criterion=criterion.rstrip(" ."),
+            proof=_pick(_PROOF_WORD, language).get(proof.spelled, proof.spelled)))
+    return out
+
+
+def render(draft: CardDraft, template: str, *, language: str | None = None) -> str:
     """The card's markdown: `template` with each `{field}` filled — and every section whose fields
     are all empty left out, so a card with nothing out of scope has no empty heading saying so.
+    A criterion carries the proof the person asked for, in `language`, so they confirm that too.
 
     A SECTION is a `## ` heading and what follows it up to the next one. Text before the first
     heading is kept as it is."""
     values = {
         "objective": draft.objective or draft.title,
         "description": draft.description,
-        "done_when": "\n".join(f"- {c}" for c in draft.done_when),
+        "done_when": "\n".join(f"- {c}" for c in _with_its_proof(draft, language)),
         "out_of_scope": "\n".join(f"- {c}" for c in draft.out_of_scope),
         "related": "\n".join(f"- {c}" for c in draft.related),
         "source_quote": "\n".join(f"> {line}" for line in draft.source_quote.splitlines()
@@ -246,8 +318,11 @@ _FLOOR_SAID = {
         "echo": "a descrição só repete o pedido, sem dizer o que foi visto ou pedido",
         "no_done_when": "nada diz quando o trabalho estará pronto",
         "quote_not_said": "a citação não está na conversa",
+        "proof_unknown": "a prova pedida para um critério não é uma das cinco que existem",
         "gate_refuses": "a entrada da fábrica recusaria o cartão como está",
         "wrong_language": "o cartão não está escrito na língua da conversa",
+        "record_misplaced": "o cartão põe o registro de design fora do lugar onde este projeto "
+                            "guarda os seus",
     },
     "en": {
         "untitled": "the card has no title",
@@ -257,8 +332,11 @@ _FLOOR_SAID = {
                 "for",
         "no_done_when": "nothing says when the work is done",
         "quote_not_said": "the quote is not in the conversation",
+        "proof_unknown": "the proof asked for a criterion is not one of the five there are",
         "gate_refuses": "the factory's intake would refuse the card as it is",
         "wrong_language": "the card is not written in the conversation's language",
+        "record_misplaced": "the card puts its design record somewhere other than where this "
+                            "project keeps them",
     },
 }
 _REVIEW_UNSAID = {"pt-BR": "a revisão automática ainda não aceitou o cartão",
@@ -277,13 +355,23 @@ def review_said(feedback: list[str], said: Ruling | None, language: str | None) 
             told.append(by_kind[p.kind].format(**p.fields))
         elif isinstance(p, Problem) and "problem" in p.fields:
             told.append(readiness.said(p.fields["problem"], language))   # the readiness kinds
+        elif isinstance(p, Problem) and "missing" in p.fields:
+            from beeverforge.product import contract
+
+            told.append(contract.said(p.fields["missing"], language))    # the contract's kinds
     return told or [_pick(_REVIEW_UNSAID, language)]
 
 
 def floor(draft: CardDraft, body: str, *, request: str, conversation: str,
           described: bool = True, language: str | None = None, ready: bool = False,
-          gates: list[str] | None = None, board: dict | None = None) -> list[str]:
+          gates: list[str] | None = None, board: dict | None = None,
+          product_reach: Callable[[str], bool] | None = None,
+          requirement: str | None = None, records=None,
+          deliverable_path: str = "") -> list[str]:
     """What is wrong with `draft` before any model looks at it — `[]` when nothing is.
+
+    `records` IS WHERE THE PROJECT KEEPS ITS DESIGN RECORDS (`design_records.Home`): a draft that
+    puts one elsewhere is sent back here, with the right place, before a person reads it.
 
     Written for the drafting model to read on its redraft, so each problem says what to change.
 
@@ -291,8 +379,18 @@ def floor(draft: CardDraft, body: str, *, request: str, conversation: str,
     cannot open, a criterion no gate can execute, a deliverable that is not code. Asked for the
     cards of a requirement, whose writer can declare a dependency and name a check; the
     conversation's card has no field for either. `gates` and `board` are what the caller knows
-    (None: not read, so nothing is judged on them). A card marked for a person to verify is
-    written, and waits for its acceptance at the start (`readiness.WRITE_REFUSES`)."""
+    (None: not read, so nothing is judged on them), and `product_reach` what the product's context
+    repository holds, which the builder is lent read only (None: not asked). A card marked for a
+    person to verify is written, and waits for its acceptance at the start
+    (`readiness.WRITE_REFUSES`).
+
+    THE CONTRACT IS CHECKED HERE TOO, BY THE ONE FUNCTION THE START DOORS ASK (ready-before-the-
+    lane §2, `product/contract.py::validate`): every reference a criterion `needs` must resolve in
+    what the builder will have — the product's documents the writer reads, the requirement's text
+    (`requirement`) — every check it names must be one the project can execute, and the document
+    it writes must have a place. A reference that does not resolve refuses the card and names
+    itself, so the redraft fixes exactly that. What the writer cannot see (the code tree) is not
+    judged here: the door judges it before the card takes the lane."""
     from beeverforge.adapters.tracker.parse import parse_ticket_body
     from beeverforge.orchestrator.machine import spec_verdict
 
@@ -324,6 +422,20 @@ def floor(draft: CardDraft, body: str, *, request: str, conversation: str,
         problems.append(_problem(
             "no_done_when", "nothing says when the work is done — write the observable behaviour "
             "the conversation said 'fixed' means"))
+    misplaced = records.misplaced(
+        title=draft.title, objective=draft.objective,
+        texts=(draft.description, *draft.done_when),
+        deliverable_path=deliverable_path) if records is not None else ""
+    if misplaced:
+        problems.append(_problem("record_misplaced", misplaced))
+    from beeverforge.contracts.criteria import parse as a_proof
+
+    unknown = [w for w in draft.proves_with if w and a_proof(w) is None]
+    if unknown and described:
+        problems.append(_problem(
+            "proof_unknown", f"`proves_with` holds {', '.join(repr(w[:60]) for w in unknown)}, "
+            f"which is no proof: write `reading`, `test`, `gate:<name>`, `after-merge` or "
+            f"`manual-verify` for what the person asked, or \"\" where they asked for none"))
     if draft.source_quote and _said(draft.source_quote) not in _said(f"{conversation}\n{request}"):
         # A QUOTE IS PROVENANCE: attributed words somebody did not say are an invented source
         problems.append(_problem(
@@ -332,9 +444,26 @@ def floor(draft: CardDraft, body: str, *, request: str, conversation: str,
     ticket = parse_ticket_body(id="draft", title=draft.title, body=body, repo="")
     refused = spec_verdict(ticket)
     if ready:
-        for found in readiness.readiness(ticket, board=board, gates=gates):
+        from beeverforge.product import contract
+
+        # A CARD THE ROLES WRITE NAMES EVERY CRITERION'S PROOF (proof at the source): `writing`
+        # asks readiness the written question, and one that names none is refused with the five
+        # choices. A CARD THE PRODUCT ROLE WRITES IS A CARD OF A PRODUCT WITH ITS DOCUMENTS: the
+        # context repository is there whether or not it could be read just now (`product_reach`
+        # None is "not asked", which resolves nothing and refuses nothing)
+        checked = contract.validate(ticket, contract.Reach(
+            context=product_reach, context_repo="the product's documents",
+            requirement=requirement, gates=tuple(gates) if gates is not None else None),
+            writing=True)
+        for found in checked.problems:
             if found.kind in readiness.WRITE_REFUSES:
                 problems.append(_problem(found.kind, found.text, problem=found))
+        for missing in checked.missing:
+            if missing.kind in readiness.ORDER:
+                continue
+            problems.append(_problem(
+                missing.kind, f"criterion {missing.criterion}: {missing.needed}"
+                + (f" — {missing.proposed}" if missing.proposed else ""), missing=missing))
     if refused:
         problems.append(_problem("gate_refuses",
                                  f"the factory's pickup gate would refuse this card: {refused}"))
@@ -564,13 +693,15 @@ class Ruling:
 
 def judge_prompt(rubric: Rubric, *, conversation: str, request: str, card: str,
                  source_note: str = "", reply: str = "", answer: str = "",
-                 language: str | None = None, names_a_check: bool = True) -> str:
+                 language: str | None = None, names_a_check: bool = True,
+                 known: str = "") -> str:
     """The judge's whole prompt: the rubric, the conversation, the card, and the answer's shape.
     SELF-CONTAINED — the judge stands in an empty directory and has nothing else to open.
 
-    `names_a_check` is False for a card drafted from a conversation (a ticket, a defect): it has no
-    field to name the check that proves a criterion (`proves_with` belongs to a requirement's
-    breakdown), so `names_its_check` is not held against it."""
+    `names_a_check` is False for a card drafted from a conversation (a ticket, a defect): it names
+    the proof of a criterion only where the person asked for one, and the start check decides the
+    others, so `names_its_check` is not held against it. `known` is what the platform knows
+    (`known.Known.rule`), which the author was given too."""
     criteria = []
     for c in rubric.criteria:
         ladder = "\n".join(f"    {n}: {text}" for n, text in sorted(c.levels.items()))
@@ -592,15 +723,18 @@ def judge_prompt(rubric: Rubric, *, conversation: str, request: str, card: str,
         "- Do not penalise the card for what the conversation never said; penalise it for what the "
         "conversation said and the card lost.\n"
         "- Do not soften a score to let a card pass.\n"
+        "- The card's title is shown WHOLE. Never raise its length, a limit on it or its being "
+        "shortened: the platform decides that and holds none of it against the card.\n"
         "- Do not compute an average or a verdict — that is done from your scores.\n"
         "- BE BRIEF: `evidence` is one short sentence per criterion, quoting at most a dozen "
         "words; at most three `findings`, one line each. Nothing outside the JSON.\n"
         "- Describing a screen, a control or a message by what it shows is as good as its name: "
         "never mark a card down for a name the conversation did not give.\n"
         + ("" if names_a_check else
-           "- `names_its_check`: this card was drafted from a conversation and has no field to "
-           "name a check. Score it 5 when each statement is something a check could execute, "
-           "whether or not the card says which.\n")
+           "- `names_its_check`: this card was drafted from a conversation and names a check "
+           "(`(proof: …)`) only where the person asked for one. Score it 5 when each statement is "
+           "something a check could execute, or that reading the change settles, whether or not "
+           "the card says which.\n")
         +
         "- `proposed`: ONLY with an `ask`, when the card decides something the requirement leaves "
         "open — the answer you would propose to that question, in the person's language, one "
@@ -623,6 +757,8 @@ def judge_prompt(rubric: Rubric, *, conversation: str, request: str, card: str,
            f"\n\n{reply.strip()}\n\n" if reply.strip() else "")
         + (f"## The person's answer to the question the card was held on\n\n"
            f"{answer.strip()}\n\n" if answer.strip() else "")
+        + (f"## What the platform knows (as established as the conversation: never invented, "
+           f"never a finding, never an `ask`)\n\n{known.strip()}\n\n" if known.strip() else "")
         + f"## The card\n\n{card.strip()}\n\n"
         "## Answer\n\nReturn ONLY a JSON object (no prose, no code fences):\n"
         f'{{"scores": {{{ids}}}, "evidence": {{"<criterion id>": str}}, '
@@ -685,6 +821,46 @@ def ruling(answer: str | None, rubric: Rubric) -> Ruling | None:
                   proposed=_one_line(raw.get("proposed")),
                   ask=" ".join(str(raw.get("ask") or "").split()), average=average,
                   passed=not because, because=tuple(because), told=told)
+
+
+#: A finding of the judge that is about a title's LENGTH or its being shortened: the title and a
+#: word of size or cutting, or a number of characters. The judge's `findings` are the author's
+#: instructions, written in the prompt's language.
+_TITLE = re.compile(r"(?i)\btitle")
+_SIZE = re.compile(r"(?i)(short|cut\b|truncat|\blong|length|characters?|\blimit|\bwhole\b|"
+                   r"\bfull\b|\b\d+\s*(?:-\s*)?(?:char|letters))")
+_CHARACTERS = re.compile(r"(?i)\b\d+\s*(?:-\s*)?(?:characters?|chars?|letters)\b")
+
+
+def about_the_titles_length(finding: str) -> bool:
+    """Whether a finding of the judge is about the length of a card's title, or its being
+    shortened — a reason the platform never refuses a card for."""
+    text = str(finding or "")
+    return bool(_CHARACTERS.search(text) or (_TITLE.search(text) and _SIZE.search(text)))
+
+
+def without_title_length(said: Ruling | None, project_name: str = "") -> Ruling | None:
+    """THE LENGTH OF A TITLE IS NEVER A REASON TO REFUSE A CARD, said by the floor and unsaid by
+    the judge: `said` without the findings that are about a title's length or its shortening (and
+    the `told` beside each, which is the same finding said to a person). When nothing else was
+    found the card passes: what blocked it was scored on the title. Said in the log."""
+    from dataclasses import replace
+
+    if said is None or not any(about_the_titles_length(f) for f in said.findings):
+        return said
+    drop = [i for i, f in enumerate(said.findings) if about_the_titles_length(f)]
+    kept = tuple(f for i, f in enumerate(said.findings) if i not in drop)
+    # `told` is the findings one for one; when it is not, nothing says which is which, and the
+    # findings' own words are what a person reads
+    told = (tuple(t for i, t in enumerate(said.told) if i not in drop)
+            if len(said.told) == len(said.findings) else ())
+    log.warning("BEEVERFORGE_CARD_JUDGE_TITLE_LENGTH_IGNORED project=%s — the judge's reason about "
+                "the title's length or its shortening is not held against the card: “%s”%s",
+                project_name or "?", "; ".join(said.findings[i][:100] for i in drop),
+                "" if kept else " (nothing else was found: the card passes)")
+    if kept:
+        return replace(said, findings=kept, told=told)
+    return replace(said, findings=(), told=(), critical=(), because=(), passed=True)
 
 
 def _one_line(value: object) -> str:
@@ -1009,7 +1185,8 @@ REPLACING_RULE = ("The person's last message adjusts it, or answers it. Write th
 
 def draft_prompt(*, conversation: str, request: str, reply: str, intake: str, title: str,
                  template: str, feedback: list[str], kind: str = "ticket",
-                 language: str | None = None, replacing: str = "") -> str:
+                 language: str | None = None, replacing: str = "",
+                 records_rule: str = "", known: str = "") -> str:
     """What the role is asked when it drafts (or redrafts) a card — in `language` when one is
     named (#429): "the person's language" left the model to infer it, and it inferred it from
     the layout."""
@@ -1039,14 +1216,23 @@ def draft_prompt(*, conversation: str, request: str, reply: str, intake: str, ti
         "(\"cria um card\", \"pode seguir\") — that message is the gesture, not the work.\n"
         "- `done_when`: observable statements a reviewer can check without opening the code, "
         "covering what the conversation said 'fixed' means. Never HOW to build it.\n"
+        "- `proves_with`: one entry per `done_when`, in order: HOW THE PERSON SAID it is proven, "
+        "and only that. `reading` when they said it is proven by reading (\"proven by reading\", "
+        "\"provado por leitura\", \"read it and check\"), `test` when they asked for a test, "
+        "`manual-verify` when they said they check it themselves. Said of the whole request, it is "
+        "every entry's. Never choose one for them: leave \"\" where they said nothing — the "
+        "factory decides those.\n"
         "- `out_of_scope`: only what the conversation excluded; [] otherwise.\n"
         "- `related`: earlier cards or requirements the conversation connected to this one, each "
         "as {\"ref\": \"#N\", \"why\": str}; [] otherwise.\n"
         "- `source_quote`: the person's own words that best describe the problem, copied EXACTLY "
         "from the conversation; \"\" if none describe it.\n"
-        "- `questions`: what an implementer needs that the conversation never said. Do not invent "
-        "an answer to fill a field — ask.\n"
-        "- Nothing private or unrelated to the work from the conversation goes on the card.\n\n"
+        "- `questions`: what an implementer needs that the conversation never said"
+        + (", and that what the platform knows (below) does not answer" if known else "")
+        + ". Do not invent an answer to fill a field — ask.\n"
+        "- Nothing private or unrelated to the work from the conversation goes on the card.\n"
+        + (f"- {records_rule}\n" if records_rule and not known else "") + "\n"
+        + (f"## What the platform knows\n\n{known}\n\n" if known else "") +
         f"## The card's layout (for your orientation; you only fill the fields)\n\n{template}\n"
         f"\n## The conversation (oldest first)\n\n{conversation.strip() or '(no earlier messages)'}"
         + (f"\n\n## What you know about this request so far\n\n{intake.strip()}" if intake else "")
@@ -1059,8 +1245,8 @@ def draft_prompt(*, conversation: str, request: str, reply: str, intake: str, ti
         + "\n\n## Answer\n\nAnswer at once with ONLY a JSON object (no prose, no code fences, "
         "nothing to look up — everything the card is written from is above):\n"
         '{"title": str, "objective": str, "description": str, "done_when": [str], '
-        '"out_of_scope": [str], "related": [{"ref": str, "why": str}], "source_quote": str, '
-        '"questions": [str]}'
+        '"proves_with": [str], "out_of_scope": [str], "related": [{"ref": str, "why": str}], '
+        '"source_quote": str, "questions": [str]}'
     )
 
 
@@ -1068,7 +1254,8 @@ def compose(*, draft: Callable[[str], dict | None], judge: Judge | None, rubric:
             template: str, conversation: str, request: str, reply: str = "", intake: str = "",
             title: str = "", project_name: str = "",
             answered: Answered | None = None, kind: str = "ticket",
-            language: str | None = None, replacing: str = "") -> Composed:
+            language: str | None = None, replacing: str = "", records=None,
+            known: str = "") -> Composed:
     """Draft, check and judge one card — at most `ATTEMPTS` drafts — and say what came of it.
 
     `draft` is the role's JSON call (a prompt in, a dict or None out); `judge` the judge's text
@@ -1098,15 +1285,16 @@ def compose(*, draft: Callable[[str], dict | None], judge: Judge | None, rubric:
         card = CardDraft.from_answer(draft(draft_prompt(
             conversation=conversation, request=request, reply=reply, intake=intake, title=title,
             template=template, feedback=feedback, kind=kind, language=language,
-            replacing=replacing)))
+            replacing=replacing,
+            records_rule=records.rule() if records is not None else "", known=known)))
         if card is None:
             log.info("[%s] the card draft could not be read (attempt %s)", project_name, attempt)
             feedback = ["your answer was not the JSON object asked for"]
             continue
-        body = render(card, template)
+        body = render(card, template, language=language)
         last = Composed(draft=card, attempts=attempt, rubric=f"{rubric.id}@{rubric.version}")
         problems = floor(card, body, request=request, conversation=conversation,
-                         language=language)
+                         language=language, records=records)
         if problems:
             log_verdict(project_name, attempt, rubric, floor=problems)
             feedback = problems
@@ -1118,7 +1306,7 @@ def compose(*, draft: Callable[[str], dict | None], judge: Judge | None, rubric:
         said = ruling(judge(judge_prompt(
             rubric, conversation=conversation, request=request, card=f"# {card.title}\n\n{body}",
             reply=reply, answer=answered.answer if answered is not None else "",
-            language=language, names_a_check=False)), rubric)
+            language=language, names_a_check=False, known=known)), rubric)
         if said is None:
             log.warning("BEEVERFORGE_CARD_JUDGE_UNREADABLE project=%s attempt=%s — the card is "
                         "shown unjudged", project_name, attempt)
@@ -1132,7 +1320,8 @@ def compose(*, draft: Callable[[str], dict | None], judge: Judge | None, rubric:
         feedback = list(said.findings) or list(said.because)
     if (answered is not None and last.draft is not None and last.ruling is not None
             and not last.ruling.passed):
-        return Composed(draft=last.draft, card=render(last.draft, template), ruling=last.ruling,
+        return Composed(draft=last.draft, ruling=last.ruling,
+                        card=render(last.draft, template, language=language),
                         attempts=last.attempts, rubric=last.rubric, disputed=True)
     # TWO FAILURES FILE NOTHING. What is missing now is something only the person knows, and the
     # judge said which question gets it; the draft's own questions are the second source.
@@ -1180,11 +1369,113 @@ def _pick(catalogue: dict[str, str], language: str | None) -> str:
     return pick(catalogue, language)
 
 
+#: The line that names a card filed with a wait its writer could not say as a card.
+WAIT_UNREAD = "BEEVERFORGE_CARD_WAIT_NAMES_NO_CARD"
+
+
+@dataclass(frozen=True)
+class Front:
+    """One card of a breakdown, as the writer of another is shown it: its title, its place in the
+    breakdown's list (1 the first; 0 for a card of the requirement filed before this breakdown),
+    its card on the board once it has one, and whether it is the card being written."""
+
+    title: str
+    position: int = 0
+    ref: str = ""
+    own: bool = False
+
+
+def _what_it_can_wait_for(fronts: list[Front] | None) -> str:
+    """THE CARDS A CARD'S WRITER MUST BE ABLE TO NAME, and how. A card written again was shown
+    itself and the requirement, asked for the cards it waits for, and answered "card 3 — the list":
+    a position of a list it could not see, which no reader of the board can find."""
+    def line(f: Front) -> str:
+        where = "this card" if f.own else f"on the board as {f.ref}" if f.ref else "not filed yet"
+        return f"{f.position}. “{f.title}” — {where}" if f.position else f"- {f.ref} “{f.title}”"
+
+    said = ("## What this card waits for\n\n`depends_on` lists cards of the board, each by its "
+            "number alone (\"#12\"), one entry per card: never a title, a position, a range or a "
+            "sentence.")
+    if not fronts:
+        return said
+    listed = [line(f) for f in fronts if f.position]
+    before = [line(f) for f in fronts if not f.position]
+    return (said + " A card of THIS BREAKDOWN goes in `builds_on`, by its position below ([3]), "
+            "filed or not: it is filed before this one, and its number is written for you.\n\n"
+            "The cards of this breakdown:\n" + "\n".join(listed)
+            + ("\n\nCards of the same requirement already on the board:\n" + "\n".join(before)
+               if before else ""))
+
+
+def _waits_read(fields: dict, keys, board: dict | None = None) -> tuple[dict, list[str]]:
+    """`fields` with each wait that names a card read as that card (`refs.card_named`), and the ones
+    that name none — as written, still in the list, so whoever files the card keeps them.
+
+    A CRITERION THAT NEEDS A CARD MAKES THE CARD WAIT FOR IT. A writer said `card:#12` of a
+    criterion and left #12 out of `depends_on`, and the card was refused for contradicting itself,
+    twice over, until the breakdown ended without it. What the criterion says is the stronger
+    half: the delivery of a card of this board (`board`) is needed, so the card waits for it. A
+    card the board does not hold is not added: the writer is told, as before."""
+    from beeverforge.contracts.refs import board_key, read_entries, ref_label
+    from beeverforge.product.contract import read_reference
+
+    if not isinstance(fields.get("depends_on"), list):
+        return fields, []
+    named, unread = read_entries(fields["depends_on"], keys)
+    here = {str(n): "here" for n in board or ()}
+    have = {str(n).strip().lstrip("#").casefold() for n in named}
+    needed = [board_key(here, ref.target) for needs in fields.get("needs") or ()
+              if isinstance(needs, (list, tuple))
+              for ref in map(read_reference, needs) if ref.scheme == "card"]
+    added = [ref_label(n) for n in dict.fromkeys(needed) if n and n.casefold() not in have]
+    if added:
+        log.info("BEEVERFORGE_CARD_WAITS_FOR_WHAT_IT_NEEDS “%s” — a criterion needs %s, which its "
+                 "writer left out of what the card waits for: it waits for it",
+                 str(fields.get("title") or "")[:80], ", ".join(added))
+    return {**fields, "depends_on": [*named, *added, *unread]}, unread
+
+
+def _names_no_card(entry: str) -> str:
+    """A wait that names no card, as its writer is told it — never a person."""
+    return (f"`depends_on` says “{entry}”, which names no card: write the card it means, by its "
+            f"number on the board in `depends_on` or by its position in `builds_on`, or leave it "
+            f"out if this card waits for none")
+
+
+def _written_again(fields: dict, again: dict, fronts: list[Front] | None,
+                   unread: list[str]) -> dict:
+    """`fields` with what the writer's next draft says, EACH FIELD READ AS THE FIRST DRAFT'S WAS
+    (`IssueDraft`), never raw: what the card waits for, what it builds on and how each criterion is
+    proven. No answer about the waits never loses the ones that name no card (`unread`): they stay
+    for whoever can say which they mean."""
+    from beeverforge.product.role import IssueDraft, positions_of_others
+
+    out = {**fields, **{k: again[k] for k in
+                        ("title", "objective", "acceptance_criteria", "out_of_scope",
+                         "proves_with", "depends_on", "needs", "deliverable_path") if k in again}}
+    for key, read in (("depends_on", IssueDraft._cards_as_text),
+                      ("proves_with", IssueDraft._entries_as_text)):
+        if key in again:
+            out[key] = read(out[key])
+    if unread and out.get("depends_on") is None:
+        out["depends_on"] = fields["depends_on"]
+    listed = [f for f in fronts or () if f.position]
+    if isinstance(again.get("builds_on"), list) and listed:
+        # A SHAPE THAT IS NO LIST IS NO ANSWER, and what the first draft builds on stands
+        own = next((f.position for f in listed if f.own), 0)
+        out["builds_on"] = positions_of_others(IssueDraft._positions(again["builds_on"]), own,
+                                               len(listed))
+    return out
+
+
 def vet_issue(fields: dict, *, body_of: Callable[[dict], str], source: str, rubric: Rubric,
               judge: Judge | None, redraft: Callable[[str], dict | None] | None,
               project_name: str = "", language: str | None = None,
               gates: list[str] | None = None,
-              board: dict | None = None) -> tuple[dict | None, str]:
+              board: dict | None = None,
+              product_reach: Callable[[str], bool] | None = None,
+              requirement: str | None = None, records=None,
+              fronts: list[Front] | None = None) -> tuple[dict | None, str]:
     """One card of a requirement's breakdown, checked by the floor and the judge before it is
     filed — `(fields, "")` to file (possibly redrafted once), `(None, why)` to refuse (#392).
 
@@ -1194,28 +1485,82 @@ def vet_issue(fields: dict, *, body_of: Callable[[dict], str], source: str, rubr
     acceptance_criteria, out_of_scope); `body_of` renders the body the tracker will receive, so the
     floor's pickup-gate check reads exactly that. No person is in this loop, so a card the judge
     still blocks after its redraft (a title only too long: after `TITLE_REDRAFTS` rewrites) is
-    NOT filed: the breakdown says which front and why."""
+    NOT filed: the breakdown says which front and why.
+
+    `fronts` is the breakdown the card is one of (`Front`), which its writer is shown on every
+    rewrite: what it waits for is then a number or a position, never a sentence.
+
+    A WAIT THAT NAMES NO CARD GOES BACK TO THE WRITER ONCE, with whatever else is sent back or, when
+    nothing else is, alone — for the waits only: the text the review passed is not written again.
+    IT NEVER REFUSES THE CARD. A refusal drops reviewed work from the board and asks for the whole
+    breakdown again, over a fact the board answers better later, when every card of the breakdown
+    has its number; and the person who asked could mend nothing of it (`the_requesters`). Still
+    there, it stays in `depends_on`, and the card is filed undecided with it kept apart
+    (`authoring.issue_body`), for the Tech Lead to settle before the card starts."""
+    from beeverforge.contracts.refs import project_keys
+
     ask = "Break the requirement into cards; this card executes one front of it."
     feedback: list[str] = []
-    for attempt in range(1, TITLE_REDRAFTS + 2):
+    keys = project_keys(board or ())
+    sent_back = False
+    cut = False
+
+    def found_in(fields: dict) -> tuple[CardDraft, str, list[str]]:
+        """The card of `fields`, its body, and what the floor says of them."""
         card = CardDraft(title=str(fields.get("title") or "").strip(),
                          objective=str(fields.get("objective") or "").strip(),
                          done_when=[str(c) for c in fields.get("acceptance_criteria") or []],
                          out_of_scope=[str(c) for c in fields.get("out_of_scope") or []])
         body = body_of(fields)
-        problems = floor(card, body, request=ask, conversation=source, described=False,
-                         ready=True, gates=gates, board=board)
+        return card, body, floor(card, body, request=ask, conversation=source, described=False,
+                                 ready=True, gates=gates, board=board, product_reach=product_reach,
+                                 requirement=requirement, records=records,
+                                 deliverable_path=str(fields.get("deliverable_path") or ""))
+
+    def accepted(fields: dict, unread: list[str]) -> tuple[dict, str]:
+        """`fields`, whose text passed, to file — its waits asked of the writer first when some name
+        no card and nobody asked yet. An answer the floor refuses is not taken: the card that
+        passed stands, with those words."""
+        if unread and not sent_back and redraft is not None:
+            again = redraft(
+                "This card of the requirement below is accepted as it is written. One thing is "
+                "left: what it waits for. Answer ONLY that.\n\n## What to change\n\n"
+                + "\n".join(f"- {_names_no_card(e)}" for e in unread)
+                + f"\n\n{_what_it_can_wait_for(fronts)}"
+                f"\n\n## The card\n\n{json.dumps(fields, ensure_ascii=False)}"
+                f"\n\n## The requirement\n\n{source.strip()}\n\n## Answer\n\nAnswer at once with "
+                "ONLY a JSON object (no prose, no code fences): {\"depends_on\": [str], "
+                "\"builds_on\": [int]}")
+            if isinstance(again, dict):
+                waits = {k: again[k] for k in ("depends_on", "builds_on") if k in again}
+                settled, still = _waits_read(_written_again(fields, waits, fronts, unread), keys,
+                                             board)
+                if not found_in(settled)[2]:
+                    fields, unread = settled, still
+        if unread:
+            log.warning("%s project=%s “%s” waits for %s — its writer could not say which card: it "
+                        "is filed undecided, with those words kept on it", WAIT_UNREAD,
+                        project_name, str(fields.get("title") or "")[:80],
+                        "; ".join(f"“{e[:80]}”" for e in unread))
+        return fields, ""
+
+    for attempt in range(1, TITLE_REDRAFTS + 3):
+        fields, unread = _waits_read(fields, keys, board)
+        card, body, problems = found_in(fields)
         said = None
         if problems:
             log_verdict(project_name, attempt, rubric, floor=problems)
             feedback = problems
         elif judge is None:
-            return fields, ""
+            return accepted(fields, unread)
         else:
-            said = ruling(judge(judge_prompt(rubric, conversation=source, request=ask,
-                                             card=f"# {card.title}\n\n{body}",
-                                             source_note=REQUIREMENT_NOTE, language=language)),
-                          rubric)
+            said = without_title_length(
+                ruling(judge(judge_prompt(
+                    rubric, conversation=source, request=ask,
+                    # THE JUDGE READS THE WHOLE TITLE: the short one is only the board's label
+                    card=f"# {fields.get('title_whole') or card.title}\n\n{body}",
+                    source_note=REQUIREMENT_NOTE, language=language,
+                    known=records.rule() if records is not None else "")), rubric), project_name)
             if said is None:
                 # UNREAD IS NOT FILED (review of #390). The requested card and the defect show an
                 # unjudged card to a person before the yes; here nobody is in the loop, so a judge
@@ -1227,36 +1572,42 @@ def vet_issue(fields: dict, *, body_of: Callable[[dict], str], source: str, rubr
                 return None, _pick(_JUDGE_UNREAD, language)
             log_verdict(project_name, attempt, rubric, said=said)
             if said.passed:
-                return fields, ""
+                return accepted(fields, unread)
             feedback = list(said.findings) or list(said.because)
         only_length = bool(problems) and all(
             isinstance(f, Problem) and f.kind == "title_too_long" for f in feedback)
-        if attempt >= (TITLE_REDRAFTS + 1 if only_length else ATTEMPTS) or redraft is None:
+        exhausted = attempt >= (TITLE_REDRAFTS + 1 if only_length else ATTEMPTS) or redraft is None
+        # THE LENGTH OF A TITLE IS NEVER A REASON TO REFUSE A CARD, whatever else is wrong with it:
+        # the card is refused for those other problems alone, and says only those
+        over_the_limit = bool(problems) and any(
+            f.kind == "title_too_long" for f in feedback if isinstance(f, Problem))
+        if exhausted and over_the_limit and not cut:
+            # A TITLE THE WRITER COULD NOT MAKE FIT NEVER STOPS A CARD: it is cut at a word, the
+            # whole one goes at the top of the card, and the card is judged as it will be filed
+            cut, fields = True, _title_shortened(fields, project_name)
+            continue
+        if exhausted:
             break
+        sent_back = sent_back or bool(unread)
         again = redraft(
             "Rewrite this ONE card of the requirement below so it can be filed. Change exactly "
             "what is listed, keep what was right, and never promise more than the requirement.\n\n"
-            "## What to change\n\n" + "\n".join(f"- {f}" for f in feedback)
+            "## What to change\n\n"
+            + "\n".join(f"- {f}" for f in [*feedback, *(_names_no_card(e) for e in unread)])
+            + f"\n\n{_what_it_can_wait_for(fronts)}"
             + f"\n\n## The card as drafted\n\n{json.dumps(fields, ensure_ascii=False)}"
             f"\n\n## The requirement\n\n{source.strip()}\n\n## Answer\n\nAnswer at once with "
             "ONLY a JSON object (no prose, no code fences): {\"title\": str, \"objective\": str, "
             "\"acceptance_criteria\": [str], \"out_of_scope\": [str], \"proves_with\": [str], "
-            "\"depends_on\": [str]}")
+            "\"depends_on\": [str], \"builds_on\": [int], \"needs\": [[str]], "
+            "\"deliverable_path\": str}")
         if not isinstance(again, dict):
             # the same input would reach the same verdict: a judge call spent for nothing
+            if over_the_limit and not cut:
+                cut, fields = True, _title_shortened(fields, project_name)
+                continue
             break
-        from beeverforge.product.role import IssueDraft
-
-        fields = {**fields, **{k: again[k] for k in
-                               ("title", "objective", "acceptance_criteria", "out_of_scope",
-                                "proves_with", "depends_on")
-                               if k in again}}
-        # READ AS THE FIRST DRAFT WAS: what the second one says the card waits for, and how each
-        # criterion is proven, go through the draft's own readers, never raw
-        for key, read in (("depends_on", IssueDraft._cards_as_text),
-                          ("proves_with", IssueDraft._entries_as_text)):
-            if key in again:
-                fields[key] = read(fields[key])
+        fields = _written_again(fields, again, fronts, unread)
     return None, _refused_why(feedback, said, language)
 
 
@@ -1274,6 +1625,17 @@ def _refused_why(feedback: list[str], said: Ruling | None, language: str | None)
     why = "; ".join(review_said(feedback, said, language))
     asked = _open_question(why, said)
     return asked if asked is not None else _over_the_limit(why, feedback)
+
+
+def the_requesters(why) -> bool:
+    """WHO MENDS A CARD OF A REQUIREMENT THAT `vet_issue` REFUSED: True when only the requester
+    can — the card decides what the requirement itself leaves open (`OPEN_QUESTION`), and the one
+    question is theirs to answer. False for every other refusal, which the card's WRITER mends by
+    writing it again: a criterion that names no proof, a title still over the limit after its
+    rewrites, a reference that does not resolve, any other finding of the floor or the judge, a
+    judge that could not be read. A person was handed those as theirs ("its proof: 1 “c”"), and
+    could do nothing with them."""
+    return isinstance(why, Problem) and why.kind == "open_question"
 
 
 def _open_question(why: str, said: Ruling | None) -> Problem | None:

@@ -1351,7 +1351,8 @@ def _breakdown(project, tmp_path, fronts: list[dict]):
 
     requirement = Requirement(number=_REQUIREMENT, slug="report", path="0007-report.md",
                               title="The monthly report", status="accepted")
-    answer = json.dumps({"issues": [{"objective": "o", "acceptance_criteria": ["c"], **front}
+    answer = json.dumps({"issues": [{"objective": "o", "acceptance_criteria": ["c"],
+                                     "proves_with": ["test"], **front}
                                     for front in fronts]})
 
     class _Model:
@@ -1461,22 +1462,31 @@ def test_a_requirement_whose_every_card_is_reused_still_opens_its_promise(deploy
 
 def test_a_card_gone_before_its_promise_is_refused_and_the_others_open_the_same_promise(
         deployment, heard, tmp_path):
-    """A breakdown run again finds a card by its title — on the local board a closed one too — and
-    the door refuses to promise work that is done or gone: nothing is recorded on it. The other
-    cards still open the promise, the one the breakdown opened before this event existed: over
-    every card that landed (`_open_delivery`'s outcome, kept)."""
+    """A breakdown run again finds the cards that carry its requirement, closed ones too, and
+    the door refuses to promise work that is done or gone: nothing is recorded on it. A card
+    CLOSED AS NOT DONE covers no part: the writer's "already on" it is not honoured, the part is
+    filed as a card of its own, and the promise opens over the cards that landed.
+
+    Found by its `## Source`, as on every board (2026-12-13). This test found it by its TITLE,
+    which only the local tracker's search answered for a closed card, against its port's word."""
     from beeverforge.adapters.tracker.base import close_ticket
 
-    gone = _on_the_board("The old report")
-    close_ticket(_tracker(deployment), gone, "not needed", delivered=False)
+    tracker = _tracker(deployment)
+    gone = tracker.create_ticket(
+        title="The old report", body=f"{_A_CARD}\n## Source\n\nREQ-{_REQUIREMENT:04d}\n"
+    ).lstrip("#")
+    close_ticket(tracker, gone, "not needed", delivered=False)
 
-    results = _breakdown(deployment, tmp_path, [{"title": "The old report"},
-                                                {"title": "Its export"}])
+    results = _breakdown(deployment, tmp_path, [
+        {"title": "The old report", "already_on_board": gone}, {"title": "Its export"}])
 
-    assert results[0].ref.lstrip("#") == gone and results[0].existed
-    fresh = results[1].ref.lstrip("#")
+    refiled, fresh = (r.ref.lstrip("#") for r in results)
+    assert refiled != gone and not results[0].existed, "a card closed as not done covered a part"
     [promise] = _the_promise(deployment)
-    assert promise.waiting and promise.context["issues"] == f"{gone},{fresh}", promise.context
+    assert promise.waiting and promise.context["issues"] == f"{refiled},{fresh}", promise.context
     assert _promised(deployment, gone) == [], "a card that is gone was promised"
-    [row] = _promised(deployment, fresh)
-    assert row.outcome(row.effects.index("loops:open")) == "7 owed"
+    outcomes = []
+    for ref in (refiled, fresh):
+        [row] = _promised(deployment, ref)
+        outcomes.append(row.outcome(row.effects.index("loops:open")))
+    assert outcomes == ["7 owed", "7 was owed already"], "the promise is one, opened once"

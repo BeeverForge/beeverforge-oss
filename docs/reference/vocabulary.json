@@ -149,6 +149,13 @@
       "ended": null
     },
     {
+      "key": "documents_ready",
+      "station": "merge",
+      "now": "The document is written and read — filing it into the product's documents",
+      "past_the_merge": false,
+      "ended": null
+    },
+    {
       "key": "ci_waiting",
       "station": "merge",
       "now": "Waiting for CI on the pull request",

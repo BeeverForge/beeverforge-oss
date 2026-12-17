@@ -59,7 +59,7 @@ IDENTITY = (("GIT_AUTHOR_NAME", "t"), ("GIT_AUTHOR_EMAIL", "t@t"),
 git_bed = the_git_bed.git_bed
 
 
-def _act(name: str, **params):
+def _act(name: str, /, **params):
     return asyncio.run(actions.perform(name, by=ADMIN, **params))
 
 

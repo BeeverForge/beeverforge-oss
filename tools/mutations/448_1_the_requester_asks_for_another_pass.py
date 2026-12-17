@@ -153,8 +153,8 @@ MUTATIONS = [
     # RE-PINNED 2026-10-02 (#448 slice 3): the set holds the acceptance too; the cut removes
     # only the pass, so the claim is the pass's alone
     ("the requester's own yes is refused like any non-approver's", CONFIRM,
-     '_THE_REQUESTERS_OWN = frozenset({"adjust", "accept_change"})\n',
-     '_THE_REQUESTERS_OWN = frozenset({"accept_change"})\n'),
+     '_THE_REQUESTERS_OWN = frozenset({"adjust", "accept_change", "instruct"})\n',  # re-pinned 2026-12-11 (K3)
+     '_THE_REQUESTERS_OWN = frozenset({"accept_change", "instruct"})\n'),
     ("a requester's yes confirms any kind of proposal", CONFIRM,
      '    if str(entry.get("kind") or "") in _THE_REQUESTERS_OWN and user:\n',
      "    if user:\n"),

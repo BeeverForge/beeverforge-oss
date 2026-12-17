@@ -104,3 +104,6 @@ tests/.failures.log
 # by path, never committed.
 tests/.identity-forbidden.txt
 tools/mutations/local/
+
+# the local environment, a directory or a link to one
+.venv

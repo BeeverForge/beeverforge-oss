@@ -138,7 +138,7 @@ def ask_first(project, tracker, ticket, questions: list[str], *, trigger: str, l
               now: Callable[[], str], event_id: Callable[[str], str] = lambda name: "",
               poster: str = "", once: bool = False, ledger_read: Callable | None = None,
               ledger_write: Callable | None = None, group: str = "",
-              park: bool = True) -> Asked:
+              park: bool = True, asked_of: tuple[str, ...] = (), proposed: str = "") -> Asked:
     """Put `questions` about `ticket` to the product role, then to the requester what it could not
     settle from the record. `once` asks nothing about a question that was ever put (a trigger that
     is looked at every hour must not ask every hour).
@@ -149,7 +149,11 @@ def ask_first(project, tracker, ticket, questions: list[str], *, trigger: str, l
     expected to stop; `gate`: a card was not accepted into To do). `park=False` is the question
     asked of a card that is still in Backlog (the Tech Lead was asked to queue it): the door does
     not take that card to a park, nothing waits on the card for an answer, and the conversation is
-    where it is answered.
+    where it is answered. `asked_of` puts the question to those people instead of the card's
+    requester — the product admins, for a card whose refinement came back twice
+    (`runtime/endings.py`): each is mentioned on the card, and the conversation names the first.
+    `proposed` is a proposed wording of the card's correction (ready-before-the-lane): the
+    conversation is seeded with it, and the person's yes is what writes it on the card.
 
     ORDER: the rounds (counted in the ledger), what was settled written on the card, then — the
     card's door, `question_asked` — ONE comment to the requester, the park and the loop."""
@@ -184,6 +188,10 @@ def ask_first(project, tracker, ticket, questions: list[str], *, trigger: str, l
     settled: list[tuple[str, object]] = []
     to_person: list[tuple[str, object]] = []
     rounds: list = []
+    # A CARD THAT WAITS FOR A PERSON'S ACCEPTANCE OF VERIFYING IT BY HAND IS NEVER ANSWERED FROM THE
+    # RECORD: acceptance is a person's act, written as `manual_verify_accepted_by`, and what the
+    # record says about the card's text settles nothing of it (`readiness.MANUAL_UNACCEPTED`)
+    by_hand = _waits_for_acceptance(ticket)
     try:
         with (role_factory or po_role)(project) as role:
             record = None
@@ -192,8 +200,8 @@ def ask_first(project, tracker, ticket, questions: list[str], *, trigger: str, l
                 had = knowledge_ask.had_its_round(rows + rounds, bare, qhash)
                 if once and had:
                     return Asked(note="already asked")
-                if not knowledge_ask.goes_to_the_role(rows + rounds, key=key, card=bare,
-                                                      qhash=qhash):
+                if by_hand or not knowledge_ask.goes_to_the_role(rows + rounds, key=key,
+                                                                 card=bare, qhash=qhash):
                     to_person.append((question, None))
                     if once:
                         # a mark that the question was put, or the hourly trigger asks it again
@@ -269,7 +277,8 @@ def ask_first(project, tracker, ticket, questions: list[str], *, trigger: str, l
             log.warning("BEEVERFORGE_ASK_UNSAID: could not comment what the record settled on #%s",
                         bare)
 
-    requester = tracker_requester_of(ticket)
+    people = [str(x).strip() for x in asked_of if str(x).strip()]
+    requester = people[0] if people else tracker_requester_of(ticket)
     bullets: list[str] = []
     for question, judged in to_person:
         bullets.append(f"- {question}")
@@ -303,7 +312,9 @@ def ask_first(project, tracker, ticket, questions: list[str], *, trigger: str, l
         return _asked_of_a_card_in_the_backlog(
             project, tracker, ticket, to_person, qs_text, qhash, found, say=say, lang=lang,
             requester=requester, asked_at=asked_at, trigger=trigger, group=group or "gate",
-            answered=len(settled), degraded=degraded)
+            answered=len(settled), degraded=degraded,
+            mention=", ".join(_mention(tracker, who) for who in people) if people else "",
+            proposed=proposed)
     moved = transition(
         project, ticket.id, CardEvent.QUESTION_ASKED, by="the workflow",
         why=" / ".join(q for q, _ in to_person)[:280],
@@ -326,10 +337,23 @@ def ask_first(project, tracker, ticket, questions: list[str], *, trigger: str, l
                      degraded=f"door: comment {said[:80]} / park {parked[:80]}")
     _open_the_conversation(project, ticket, to_person, found, trigger=trigger,
                            group=group or "now", requester=requester, marker=qhash, lang=lang,
-                           asked_at=asked_at)
+                           asked_at=asked_at, proposed=proposed)
     return Asked(ASKED, answered=len(settled), asked=len(to_person), degraded=degraded,
                  note=tl_voice.say(tl_voice.NARRATION, "ask.nothing-asked", lang,
                                    answered=len(settled), asked=len(to_person)))
+
+
+def _waits_for_acceptance(ticket) -> bool:
+    """Whether `ticket` is held for a person's acceptance of verifying it by hand. A card that
+    cannot be read that way is not."""
+    from beeverforge.product import readiness
+
+    try:
+        return bool(readiness.awaits_acceptance(ticket))
+    except Exception as exc:  # noqa: BLE001 — not read as held; the record answers as it did
+        log.info("could not read whether #%s waits for an acceptance (%s)",
+                 getattr(ticket, "id", "?"), str(exc)[:120])
+        return False
 
 
 def _what_was_found(to_person, lang: str) -> str:
@@ -346,7 +370,8 @@ def _what_was_found(to_person, lang: str) -> str:
 
 
 def _open_the_conversation(project, ticket, to_person, found: str, *, trigger: str, group: str,
-                           requester: str, marker: str, lang: str, asked_at: str) -> str:
+                           requester: str, marker: str, lang: str, asked_at: str,
+                           proposed: str = "") -> str:
     """The needs-action conversation bound to the question, opened beside the card's comment —
     best-effort and said: the comment stands where the conversation could not be opened."""
     try:
@@ -355,7 +380,7 @@ def _open_the_conversation(project, ticket, to_person, found: str, *, trigger: s
         return action_sessions.open_session(
             project, ticket=ticket, to_person=[q for q, _ in to_person], found=found,
             trigger=trigger, group=group, requester=requester, marker=marker, language=lang,
-            asked_at=asked_at)
+            asked_at=asked_at, **({"proposed": proposed} if proposed else {}))
     except Exception as exc:  # noqa: BLE001 — the card's comment is the path that stands
         log.warning("BEEVERFORGE_ASK_NO_CONVERSATION: could not open the needs-action "
                     "conversation for #%s (%s) — the question is on the card only",
@@ -366,7 +391,8 @@ def _open_the_conversation(project, ticket, to_person, found: str, *, trigger: s
 def _asked_of_a_card_in_the_backlog(project, tracker, ticket, to_person, qs_text: str, qhash: str,
                                     found: str, *, say, lang: str, requester: str, asked_at: str,
                                     trigger: str, group: str, answered: int,
-                                    degraded: str) -> Asked:
+                                    degraded: str, mention: str = "",
+                                    proposed: str = "") -> Asked:
     """A question about a card still in Backlog: the comment on the card and the conversation, and
     NOTHING parked — the card is not in the factory's hands, and an answer to it must never put it
     in the queue by itself (only the Tech Lead's own check queues a card)."""
@@ -386,21 +412,57 @@ def _asked_of_a_card_in_the_backlog(project, tracker, ticket, to_person, qs_text
     try:
         if not repeat:
             say(ticket.id, tl_voice.say(tl_voice.NARRATION, "ask.asked-gate", lang,
-                                        mention=_mention(tracker, requester), questions=qs_text,
-                                        marker=g.marker_for(qhash)))
+                                        mention=mention or _mention(tracker, requester),
+                                        questions=qs_text, marker=g.marker_for(qhash)))
     except Exception as exc:  # noqa: BLE001 — the conversation is the path that stands
         log.warning("BEEVERFORGE_ASK_UNSAID: could not comment the question on #%s (%s)",
                     ticket.id, str(exc)[:120])
         degraded = degraded or f"comment: {str(exc)[:120]}"
     thread = _open_the_conversation(project, ticket, to_person, found, trigger=trigger,
                                     group=group, requester=requester, marker=qhash, lang=lang,
-                                    asked_at=asked_at)
+                                    asked_at=asked_at, proposed=proposed)
     if not thread:
         return Asked(answered=answered, asked=len(to_person), note="the question did not land",
                      degraded=degraded or "conversation: not opened")
     return Asked(ASKED, answered=answered, asked=len(to_person), degraded=degraded,
                  note=tl_voice.say(tl_voice.NARRATION, "ask.nothing-asked", lang,
                                    answered=answered, asked=len(to_person)))
+
+
+def ask_in_the_backlog(project, tracker, ticket, questions: list[str], *, trigger: str,
+                       lang: str, now: Callable[[], str], comment: Callable | None = None,
+                       found: str = "", asked_of: tuple[str, ...] = ()) -> Asked:
+    """Put `questions` about `ticket` to its requester AS A QUESTION ABOUT A CARD IN THE BACKLOG:
+    the comment on the card and the needs-action conversation (group `gate`), and NOTHING parked
+    (ready-before-the-lane: no Needs Action before a job exists). For a caller that already asked
+    the product role and holds what it could not settle (the gather): the role is not asked again.
+    `asked_of` puts it to those people instead, as `ask_first` does: whoever made a decision is the
+    one who can say what it meant. NEVER RAISES."""
+    from beeverforge.contracts.ticket import tracker_requester_of
+
+    wanted = [" ".join(str(q).split()) for q in questions if str(q).strip()][:g.QUESTIONS_PER_CARD]
+    if not wanted:
+        return Asked(note="nothing to ask")
+    try:
+        people = [str(x).strip() for x in asked_of if str(x).strip()]
+        requester = people[0] if people else tracker_requester_of(ticket)
+        to_person = [(q, None) for q in wanted]
+        if not requester:
+            (comment or tracker.comment)(ticket.id, _voice("ask.unaddressed", lang,
+                                                           questions="\n".join(
+                                                               f"- {q}" for q in wanted)))
+            return Asked(NOBODY, asked=len(wanted),
+                         note="the card names nobody this tracker can notify")
+        qhash = g.question_hash(wanted)
+        return _asked_of_a_card_in_the_backlog(
+            project, tracker, ticket, to_person, "\n".join(f"- {q}" for q in wanted), qhash,
+            found or _what_was_found(to_person, lang), say=comment or tracker.comment, lang=lang,
+            requester=requester, asked_at=now(), trigger=trigger, group="gate", answered=0,
+            degraded="", mention=", ".join(_mention(tracker, who) for who in people))
+    except Exception as exc:  # noqa: BLE001 — the caller still routes the card; the log says this
+        log.warning("BEEVERFORGE_ASK_FAILED: asking about #%s in the backlog failed (%s)",
+                    getattr(ticket, "id", "?"), str(exc)[:160])
+        return Asked(degraded=f"ask: {str(exc)[:160]}")
 
 
 def _counted_round(card: str, qhash: str, outcome: str, *, key: str, trigger: str, question: str,
@@ -544,6 +606,33 @@ def resume_is_due(ref: str, *, about: str, ts: str, by: str):
                      context={"answered_by": by})
 
 
+def recorded_on_its_requirement(project, *, about: str, question: str, answer: str, who: str,
+                                where: str, requirement: str, lang: str,
+                                settles: list[str] | None = None):
+    """The answer to a question of the factory's, recorded as a decision on the requirement it is
+    about (a fact, when it is about none) — AND THE REQUIREMENT'S OPEN QUESTIONS IT ANSWERS CLOSED
+    with it, as for a decision taken in any conversation (2026-12-13). `settles` are the ones the
+    caller's own call already named; None asks which (`action_sessions.settles_of`)."""
+    from beeverforge.product import action_sessions
+    from beeverforge.product.module import ProductModule
+
+    module = ProductModule(project, via="api")
+    if not str(requirement).isdigit():
+        return module.record_answer(about=about, question=question, answer=answer, said_by=who,
+                                    where=where)
+    number, ask, spoken = int(requirement), settles is None, {}
+    if ask:
+        settles, spoken = action_sessions.settles_of(
+            project, module, number, f"{' '.join(question.split())} — {answer}", language=lang)
+    result = module.record_answer(about=about, question=question, answer=answer, said_by=who,
+                                  where=where, requirement=number,
+                                  **({"settles": settles} if settles else {}))
+    if ask and settles and result.ok:
+        action_sessions.after_an_answer(project, module, number, language=lang, spoken=spoken,
+                                        by=who)
+    return result
+
+
 def apply_answer(project, tracker, loop, *, answer: str, who: str, lang: str, now: str) -> Applied:
     """What an answer to the Tech Lead's own question does (S4) — ONE function for the sweep, which
     reads the answer on the card, and for the conversation, which takes it from the person's
@@ -554,15 +643,13 @@ def apply_answer(project, tracker, loop, *, answer: str, who: str, lang: str, no
     THE DOOR'S EVENT ID IS THE QUESTION'S, so an answer that arrives both ways is decided once.
     `refused` says why the card could not be returned, and then the question stays open."""
     from beeverforge.lifecycle import CardEvent, transition
-    from beeverforge.product.module import ProductModule
 
     ref, ctx = loop.subject, loop.context or {}
     number = (ctx.get("requirement") or "").strip()
     question = ctx.get("question", "")
-    asked_about = " ".join(question.split())[:120]
-    result = ProductModule(project, via="api").record_answer(
-        about=asked_about, question=question, answer=answer, said_by=who, where=f"card #{ref}",
-        **({"requirement": int(number)} if number.isdigit() else {}))
+    result = recorded_on_its_requirement(
+        project, about=" ".join(question.split())[:120], question=question, answer=answer, who=who,
+        where=f"card #{ref}", requirement=number, lang=lang)
     recorded = bool(result.ok or result.existed)
     write_the_answer_on_the_card(tracker, ref, question=question, answer=answer, who=who,
                                  lang=lang)
@@ -593,13 +680,10 @@ def apply_the_answer_on_the_card(project, tracker, ref: str, *, question: str, r
     """The answer to a question about a card that is still in Backlog: the decision recorded and
     the answer written on the card, and NOTHING moved — the Tech Lead's own check decides whether
     the card may be queued, and is asked again."""
-    from beeverforge.product.module import ProductModule
-
-    result = ProductModule(project, via="api").record_answer(
-        about=" ".join(question.split())[:120], question=question, answer=answer, said_by=who,
-        where=f"card #{ref}" if ref else "the conversation",
-        **({"requirement": int(requirement)} if str(requirement).isdigit() else {}),
-        **({"settles": settles} if settles else {}))
+    result = recorded_on_its_requirement(
+        project, about=" ".join(question.split())[:120], question=question, answer=answer, who=who,
+        where=f"card #{ref}" if ref else "the conversation", requirement=requirement, lang=lang,
+        settles=settles)
     recorded = bool(result.ok or result.existed)
     on_the_card = (write_the_answer_on_the_card(tracker, ref, question=question, answer=answer,
                                                 who=who, lang=lang) if ref else False)

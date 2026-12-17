@@ -23,6 +23,7 @@ from beeverforge.contracts import JobState, RunResult
 from beeverforge.contracts.checks import CiDecision
 from beeverforge.runtime.temporal.io import (
     CiRepairInput,
+    ClaimInput,
     CoordinatorInput,
     CoordinatorItem,
     CoordinatorSayInput,
@@ -34,13 +35,14 @@ from beeverforge.runtime.temporal.io import (
     PreflightVerdict,
     PromoteInput,
     RatePauseInput,
+    ReadyInput,
     ReleaseInput,
     RunJobInput,
     ScanInput,
     SplitInput,
     StartJobsInput,
 )
-from beeverforge.runtime.temporal.workflow import JobWorkflow
+from beeverforge.runtime.temporal.workflow import JobWorkflow, KnowledgeRefreshWorkflow
 from tests import the_git_bed
 from tests.a_job_workflow_on_a_test_queue import (
     _POLL_SLEEP,
@@ -229,12 +231,15 @@ async def mock_mark_needs_action(inp) -> str:
     return "ok"
 
 
+#: the job, and the flight it starts after its merge: a worker that does not know that one fails its
+#: task over and over, and a clock that skips time waits for it
+JOB_FLOWS = [JobWorkflow, KnowledgeRefreshWorkflow]
 MOCKS = [SEAL_CHECK, mock_run_job, mock_status_merged, mock_stop_job, mock_refresh_knowledge, mock_promote_staging,
          mock_release_prod, mock_fetch_ticket_title, mock_ci_success]
 
 
 async def _worker(env: WorkflowEnvironment) -> Worker:
-    return Worker(env.client, task_queue=TQ, workflows=[JobWorkflow], activities=MOCKS)
+    return Worker(env.client, task_queue=TQ, workflows=JOB_FLOWS, activities=MOCKS)
 
 
 @pytest.fixture
@@ -310,7 +315,7 @@ async def test_human_path_holds_floor_until_merge(env: WorkflowEnvironment):
 async def test_human_path_holds_until_deadline_when_never_merged(env: WorkflowEnvironment):
     # a human PR that never merges holds the floor only until the deadline, then releases (ON_HOLD)
     worker = Worker(
-        env.client, task_queue=TQ, workflows=[JobWorkflow],
+        env.client, task_queue=TQ, workflows=JOB_FLOWS,
         activities=[mock_run_job, mock_status_open, mock_stop_job, mock_refresh_knowledge, mock_promote_staging,
                     mock_release_prod, mock_fetch_ticket_title, mock_ci_success, mock_mergeable_blocked],
     )
@@ -328,7 +333,7 @@ async def test_closed_pr_ends_the_job_immediately_not_at_deadline(env: WorkflowE
     # hang; a prompt ending proves the closed-PR early-exit, not a deadline timeout. Since #766
     # the close ENDS the job (skipped, a person's decision) instead of parking it for one.
     worker = Worker(
-        env.client, task_queue=TQ, workflows=[JobWorkflow],
+        env.client, task_queue=TQ, workflows=JOB_FLOWS,
         activities=[mock_run_job, mock_status_closed, mock_stop_job, mock_refresh_knowledge, mock_promote_staging,
                     mock_release_prod, mock_fetch_ticket_title, mock_ci_success],
     )
@@ -377,7 +382,7 @@ async def recording_release_prod(inp: ReleaseInput) -> RunResult:
 
 def _releasing_worker(env: WorkflowEnvironment) -> Worker:
     mocks = [m for m in MOCKS if m is not mock_release_prod] + [recording_release_prod]
-    return Worker(env.client, task_queue=TQ, workflows=[JobWorkflow], activities=mocks)
+    return Worker(env.client, task_queue=TQ, workflows=JOB_FLOWS, activities=mocks)
 
 
 async def _at_the_approval_gate(h) -> None:
@@ -474,7 +479,7 @@ async def test_the_doctors_probe_is_answered_by_the_worker(env: WorkflowEnvironm
 async def test_paused_job_resumes_durably_inside_the_workflow(env: WorkflowEnvironment):
     _RUN_CALLS.clear()
     worker = Worker(
-        env.client, task_queue=TQ, workflows=[JobWorkflow],
+        env.client, task_queue=TQ, workflows=JOB_FLOWS,
         activities=[paused_then_ok_run_job, mock_status_merged, mock_stop_job, mock_refresh_knowledge,
                     mock_promote_staging, mock_release_prod],
     )
@@ -491,7 +496,7 @@ async def test_pause_threads_resume_handle_into_the_next_run(env: WorkflowEnviro
     _RESUME_HANDLES.clear()
     _RESUME_ATTEMPTS.clear()
     worker = Worker(
-        env.client, task_queue=TQ, workflows=[JobWorkflow],
+        env.client, task_queue=TQ, workflows=JOB_FLOWS,
         activities=[paused_with_handle_then_ok, mock_status_merged, mock_stop_job, mock_refresh_knowledge,
                     mock_promote_staging, mock_release_prod],
     )
@@ -507,7 +512,7 @@ async def test_pause_threads_resume_handle_into_the_next_run(env: WorkflowEnviro
 
 async def test_preflight_fit_runs_the_job_normally(env: WorkflowEnvironment):
     worker = Worker(
-        env.client, task_queue=TQ, workflows=[JobWorkflow],
+        env.client, task_queue=TQ, workflows=JOB_FLOWS,
         activities=[mock_preflight_fit, *MOCKS],
     )
     async with worker:
@@ -528,7 +533,7 @@ async def test_preflight_split_creates_children_and_frees_the_floor(env: Workflo
         return RunResult(ticket_id=inp.issue, state=JobState.PR_OPEN)
 
     worker = Worker(
-        env.client, task_queue=TQ, workflows=[JobWorkflow],
+        env.client, task_queue=TQ, workflows=JOB_FLOWS,
         activities=[mock_preflight_split, mock_split_ticket, must_not_run, mock_status_merged,
                     mock_stop_job, mock_refresh_knowledge, mock_promote_staging, mock_release_prod,
                     mock_fetch_ticket_title, mock_ci_success],
@@ -540,6 +545,36 @@ async def test_preflight_split_creates_children_and_frees_the_floor(env: Workflo
     assert "split into" in (result.note or "")
     assert len(_SPLIT_CALLS) == 1 and len(_SPLIT_CALLS[0].children) == 2
     assert ran == []  # the expensive path never launched
+
+
+async def test_a_card_not_verified_before_the_lane_ends_its_job_without_a_pass(
+        env: WorkflowEnvironment):
+    """READY BEFORE THE LANE (ready-before-the-lane): the job's pre-flight reads the verdict its door
+    recorded; a card that changed since, or reached the engine past every door, is `unverified` —
+    the job ends SKIPPED at once, the lane frees, no pass is paid for, and the card stays in its
+    queue for the next door."""
+    ran: list[str] = []
+
+    @activity.defn(name="preflight_check")
+    async def unverified(inp: PreflightInput) -> PreflightVerdict:
+        return PreflightVerdict(verdict="unverified", reasons="it changed after its check")
+
+    @activity.defn(name="run_job")
+    async def must_not_run(inp: RunJobInput) -> RunResult:
+        ran.append(inp.issue)
+        return RunResult(ticket_id=inp.issue, state=JobState.PR_OPEN)
+
+    worker = Worker(
+        env.client, task_queue=TQ, workflows=JOB_FLOWS,
+        activities=[unverified, must_not_run, mock_status_merged, mock_stop_job,
+                    mock_refresh_knowledge, mock_promote_staging, mock_release_prod,
+                    mock_fetch_ticket_title, mock_ci_success],
+    )
+    async with worker:
+        h = await _start(env.client, JobParams(project="p", issue="38", promote=False))
+        result = await h.result()
+    assert result.state == JobState.SKIPPED and ran == []
+    assert result.note.startswith("not verified before the lane: it changed after its check")
 
 
 def _rate_limited_split(calls: list[float], env: WorkflowEnvironment, *, fail_times: int,
@@ -565,7 +600,7 @@ async def test_a_rate_limited_split_waits_for_the_reset_and_retries(env: Workflo
     calls: list[float] = []
     reset_at = (await env.get_current_time()).timestamp() + 3600
     worker = Worker(
-        env.client, task_queue=TQ, workflows=[JobWorkflow],
+        env.client, task_queue=TQ, workflows=JOB_FLOWS,
         activities=[mock_preflight_split,
                     _rate_limited_split(calls, env, fail_times=1, reset_at=reset_at),
                     mock_status_merged, mock_stop_job, mock_refresh_knowledge,
@@ -581,16 +616,18 @@ async def test_a_rate_limited_split_waits_for_the_reset_and_retries(env: Workflo
     assert calls[1] >= reset_at  # and the retry came only once the forge's budget was back
 
 
-async def test_a_refused_split_parks_the_card_with_the_refusal_and_is_not_retried(
+async def test_a_refused_split_ends_for_refinement_with_the_refusal_and_is_not_retried(
         env: WorkflowEnvironment):
     """#1148: a verdict that requires per-child criteria reaches `split_ticket` as such; the
-    activity refuses (`SplitRefused`, non-retryable); the workflow parks the card as
+    activity refuses (`SplitRefused`, non-retryable); the workflow ends the card as
     NEEDS_REFINEMENT carrying the refusal's own sentence — decided by the workflow, as in
-    production — and the activity ran once."""
+    production — and the activity ran once. The card's own content is the product owner's: the
+    job ends and frees the lane, it does not park."""
     from temporalio.exceptions import ApplicationError
 
     sentence = "part 2 has no release note: name its changes/<n>.<type>.md or say 'n/a because ...'"
     seen: list[SplitInput] = []
+    refined.clear()
 
     @activity.defn(name="preflight_check")
     async def requires_criteria(inp: PreflightInput) -> PreflightVerdict:
@@ -604,30 +641,38 @@ async def test_a_refused_split_parks_the_card_with_the_refusal_and_is_not_retrie
         raise ApplicationError(sentence, type="SplitRefused", non_retryable=True)
 
     worker = Worker(
-        env.client, task_queue=TQ, workflows=[JobWorkflow],
+        env.client, task_queue=TQ, workflows=JOB_FLOWS,
         activities=[requires_criteria, refuses, mock_status_merged, mock_stop_job,
                     mock_refresh_knowledge, mock_promote_staging, mock_release_prod,
-                    mock_fetch_ticket_title, mock_ci_success],
+                    mock_fetch_ticket_title, mock_ci_success, mock_end_for_refinement],
     )
     async with worker:
         h = await _start(env.client, JobParams(project="p", issue="37", promote=False))
-        await _wait_parked(h)
-        act = await h.query(JobWorkflow.awaiting_action)
+        result = await h.result()
     assert len(seen) == 1, "a refusal is not retried"  # the flag, and the one attempt
     assert seen[0].child_criteria_required is True
-    assert sentence in act["note"] and "split it manually" in act["note"]
-    assert act["state"] == JobState.NEEDS_REFINEMENT.value
+    [note] = [r.note for r in refined]
+    assert sentence in note and "split it manually" in note
+    assert result.state == JobState.NEEDS_REFINEMENT and result.hold_cause == "refinement-ended"
 
 
 async def test_a_refused_split_that_names_a_rate_limited_child_waits_for_a_person(
-        env: WorkflowEnvironment):
+        env: WorkflowEnvironment, monkeypatch):
     """The refusal names the children, in the sizer's words, and the tech-lead reads notes: a child
     called "Retry on a rate limit" read as throttling, so the card was sized again on a timer
-    instead of held. The park declares the ticket as its cause."""
+    instead of held. The park declares the ticket as its cause. ON THE PARK'S OWN PATH: a job in
+    flight from before a refinement ended the job parks here (`refinement-ends-the-job` answers
+    False), and that park is what the declared cause holds; a job of today ends for refinement
+    and has no timer to run (the test above)."""
     from temporalio.exceptions import ApplicationError
+    from temporalio.worker import UnsandboxedWorkflowRunner
 
     from beeverforge.techlead import REQUIREMENT, TRANSIENT, classify
 
+    real_patched = workflow.patched
+    monkeypatch.setattr(
+        workflow, "patched",
+        lambda pid: False if pid == "refinement-ends-the-job" else real_patched(pid))
     sized: list[str] = []
 
     @activity.defn(name="preflight_check")
@@ -643,7 +688,8 @@ async def test_a_refused_split_that_names_a_rate_limited_child_waits_for_a_perso
                                "Release note", type="SplitRefused", non_retryable=True)
 
     worker = Worker(
-        env.client, task_queue=TQ, workflows=[JobWorkflow],
+        env.client, task_queue=TQ, workflows=JOB_FLOWS,
+        workflow_runner=UnsandboxedWorkflowRunner(),
         activities=[requires_criteria, refuses, mock_status_merged, mock_stop_job,
                     mock_refresh_knowledge, mock_promote_staging, mock_release_prod,
                     mock_fetch_ticket_title, mock_ci_success],
@@ -652,6 +698,7 @@ async def test_a_refused_split_that_names_a_rate_limited_child_waits_for_a_perso
         h = await _start(env.client, JobParams(project="p", issue="37", promote=False))
         await _wait_parked(h)
         act = await h.query(JobWorkflow.awaiting_action)
+    monkeypatch.undo()
     assert classify(act["note"], cause="").cause == TRANSIENT, "the words alone read as throttling"
     assert act["cause"] == REQUIREMENT and act["state"] == JobState.NEEDS_REFINEMENT.value
     assert sized == ["37"], "a refused split is held, never sized again on its own"
@@ -660,16 +707,17 @@ async def test_a_refused_split_that_names_a_rate_limited_child_waits_for_a_perso
 async def test_a_split_that_failed_before_the_criteria_shipped_replays_on_its_own_path(
         env: WorkflowEnvironment, monkeypatch):
     """Upgrade over a job in flight (#1148): its split was asked for and failed on a worker without
-    `split-requires-child-criteria`. Recorded by the real workflow with that one patch answering
-    False, then replayed on the real code: no marker, so the split input and the park are the ones
-    it already had."""
+    `split-requires-child-criteria` — nor `refinement-ends-the-job`, which is no older. Recorded by
+    the real workflow with those patches answering False, then replayed on the real code: no
+    marker, so the split input and the park are the ones it already had."""
     from temporalio.api.enums.v1 import EventType
     from temporalio.worker import Replayer, UnsandboxedWorkflowRunner
 
     real_patched = workflow.patched
     monkeypatch.setattr(
         workflow, "patched",
-        lambda pid: False if pid == "split-requires-child-criteria" else real_patched(pid))
+        lambda pid: False if pid in ("split-requires-child-criteria", "refinement-ends-the-job")
+        else real_patched(pid))
     seen: list[SplitInput] = []
 
     @activity.defn(name="preflight_check")
@@ -684,7 +732,7 @@ async def test_a_split_that_failed_before_the_criteria_shipped_replays_on_its_ow
         raise RuntimeError("the tracker refused the create")
 
     worker = Worker(
-        env.client, task_queue=TQ, workflows=[JobWorkflow],
+        env.client, task_queue=TQ, workflows=JOB_FLOWS,
         workflow_runner=UnsandboxedWorkflowRunner(),
         activities=[requires_criteria, fails, mock_status_merged, mock_stop_job,
                     mock_refresh_knowledge, mock_promote_staging, mock_release_prod,
@@ -703,62 +751,36 @@ async def test_a_split_that_failed_before_the_criteria_shipped_replays_on_its_ow
         e.marker_recorded_event_attributes for e in history.events
         if e.event_type == EventType.EVENT_TYPE_MARKER_RECORDED])
 
-    await Replayer(workflows=[JobWorkflow],
+    await Replayer(workflows=JOB_FLOWS,
                    data_converter=pydantic_data_converter).replay_workflow(history)
 
 
-async def test_a_split_still_rate_limited_after_the_bound_parks_naming_limit_and_reset(
+async def test_a_split_still_rate_limited_after_the_bound_ends_for_refinement_naming_the_reset(
         env: WorkflowEnvironment):
+    """The card is too large and could not be split: that is the CARD's to refine, so the job ends
+    and the lane frees (it parked, holding the lane until a person split it by hand), and the
+    finding names the limit and its reset."""
     from beeverforge.runtime.temporal.workflow import _utc
 
     calls: list[float] = []
+    refined.clear()
     reset_at = (await env.get_current_time()).timestamp() + 60
     worker = Worker(
-        env.client, task_queue=TQ, workflows=[JobWorkflow],
+        env.client, task_queue=TQ, workflows=JOB_FLOWS,
         activities=[mock_preflight_split,
                     _rate_limited_split(calls, env, fail_times=99, reset_at=reset_at),
                     mock_status_merged, mock_stop_job, mock_refresh_knowledge,
                     mock_promote_staging, mock_release_prod, mock_fetch_ticket_title,
-                    mock_ci_success],
+                    mock_ci_success, mock_end_for_refinement],
     )
     async with worker:
         h = await _start(env.client, JobParams(project="p", issue="37", promote=False))
         await env.sleep(timedelta(hours=1))  # skips the workflow's reset timers
-        await _wait_parked(h)
-        act = await h.query(JobWorkflow.awaiting_action)
-    assert act and "rate limit" in act["note"]
-    assert f"resets at {_utc(reset_at)}" in act["note"]  # the exact reset, not only the words
-    assert len(calls) == 4  # the first try and three retries — then it parks
-
-
-async def test_the_park_after_the_bound_declares_the_ticket_as_its_cause(
-        env: WorkflowEnvironment):
-    """The park names a rate limit in its note, and the tech-lead reads notes: left to the words
-    it would call this throttling and auto-resume a ticket the sizer said is too large. The park
-    DECLARES the ticket's own cause, and the classifier believes the declaration over the prose."""
-    from beeverforge.techlead import REQUIREMENT, TRANSIENT, classify, remedy_for
-
-    calls: list[float] = []
-    reset_at = (await env.get_current_time()).timestamp() + 60
-    worker = Worker(
-        env.client, task_queue=TQ, workflows=[JobWorkflow],
-        activities=[mock_preflight_split,
-                    _rate_limited_split(calls, env, fail_times=99, reset_at=reset_at),
-                    mock_status_merged, mock_stop_job, mock_refresh_knowledge,
-                    mock_promote_staging, mock_release_prod, mock_fetch_ticket_title,
-                    mock_ci_success],
-    )
-    async with worker:
-        h = await _start(env.client, JobParams(project="p", issue="37", promote=False))
-        await env.sleep(timedelta(hours=1))
-        await _wait_parked(h)
-        act = await h.query(JobWorkflow.awaiting_action)
-    assert act["cause"] == REQUIREMENT
-    assert classify(act["note"], cause="").cause == TRANSIENT, (
-        "the note alone reads as throttling — which is why the park has to declare its cause")
-    verdict = classify(act["note"], cause=act["cause"])
-    assert verdict.cause == REQUIREMENT
-    assert remedy_for(verdict).action != "retry"  # not auto-resumed as throttling
+        result = await h.result()
+    assert result.state == JobState.NEEDS_REFINEMENT and result.hold_cause == "refinement-ended"
+    [note] = [r.note for r in refined]
+    assert "rate limit" in note and f"resets at {_utc(reset_at)}" in note
+    assert len(calls) == 4  # the first try and three retries — then the job ends
 
 
 async def test_a_history_recorded_before_the_marker_replays_on_the_park_path(
@@ -772,11 +794,12 @@ async def test_a_history_recorded_before_the_marker_replays_on_the_park_path(
     real_patched = workflow.patched
     monkeypatch.setattr(
         workflow, "patched",
-        lambda pid: False if pid == "split-waits-for-rate-limit" else real_patched(pid))
+        lambda pid: False if pid in ("split-waits-for-rate-limit", "refinement-ends-the-job")
+        else real_patched(pid))
     calls: list[float] = []
     reset_at = (await env.get_current_time()).timestamp() + 3600
     worker = Worker(
-        env.client, task_queue=TQ, workflows=[JobWorkflow],
+        env.client, task_queue=TQ, workflows=JOB_FLOWS,
         workflow_runner=UnsandboxedWorkflowRunner(),
         activities=[mock_preflight_split,
                     _rate_limited_split(calls, env, fail_times=99, reset_at=reset_at),
@@ -795,39 +818,157 @@ async def test_a_history_recorded_before_the_marker_replays_on_the_park_path(
     assert act["cause"] == ""  # the old park declared nothing
     assert "auto-split failed" in act["note"] and "rate limit" not in act["note"]
     from temporalio.api.enums.v1 import EventType
-    assert "split-waits-for-rate-limit" not in str([
-        e.marker_recorded_event_attributes for e in history.events
-        if e.event_type == EventType.EVENT_TYPE_MARKER_RECORDED])
+    markers = str([e.marker_recorded_event_attributes for e in history.events
+                   if e.event_type == EventType.EVENT_TYPE_MARKER_RECORDED])
+    assert "split-waits-for-rate-limit" not in markers
+    assert "refinement-ends-the-job" not in markers  # a former build's park replays as a park
 
-    await Replayer(workflows=[JobWorkflow],
+    await Replayer(workflows=JOB_FLOWS,
                    data_converter=pydantic_data_converter).replay_workflow(history)
 
 
-async def test_preflight_unclear_parks_for_refinement(env: WorkflowEnvironment):
-    # unclear → needs_refinement PARK (single-line: floor held until Resume/Skip), and a
-    # Resume re-runs — preflight judges the improved ticket again.
-    calls = {"n": 0}
-
-    @activity.defn(name="preflight_check")
-    async def unclear_then_fit(inp: PreflightInput) -> PreflightVerdict:
-        calls["n"] += 1
-        if calls["n"] == 1:
-            return PreflightVerdict(verdict="unclear", questions=["scope?"])
-        return PreflightVerdict(verdict="fit")
-
+async def test_preflight_unclear_ends_the_job_and_the_card_awaits_refinement(
+        env: WorkflowEnvironment):
+    """An unclear card is the CARD's to refine: the job ends and the lane frees at once (it
+    parked, and the lane stayed held until somebody resumed it), the card is handed to the product
+    owner with the questions, and its next start is a new job judged again."""
+    refined.clear()
     worker = Worker(
-        env.client, task_queue=TQ, workflows=[JobWorkflow],
-        activities=[unclear_then_fit, *MOCKS],
+        env.client, task_queue=TQ, workflows=JOB_FLOWS,
+        activities=[mock_preflight_unclear, mock_end_for_refinement, *MOCKS],
     )
     async with worker:
         h = await _start(env.client, JobParams(project="p", issue="10", promote=False))
+        result = await h.result()
+        parked = await h.query(JobWorkflow.awaiting_action)
+    assert result.state == JobState.NEEDS_REFINEMENT and result.hold_cause == "refinement-ended"
+    assert parked is None, "a refinement held a park, and with it the lane"
+    [asked] = refined
+    assert asked.issue == "10" and "can't size" in asked.note
+    assert "what exactly is the outcome?" in asked.note
+
+
+refined: list[HoldSyncInput] = []
+journalled: list[HoldSyncInput] = []
+#: every mock but the run's own, for a test that hands its own `run_job`
+_BUT_THE_RUN = [m for m in MOCKS if m is not mock_run_job]
+
+
+@activity.defn(name="end_for_refinement")
+async def mock_end_for_refinement(inp: HoldSyncInput) -> str:
+    refined.append(inp)
+    return "asked"
+
+
+@activity.defn(name="record_outcome")
+async def mock_record_outcome(inp: HoldSyncInput) -> str:
+    journalled.append(inp)
+    return inp.state
+
+
+@activity.defn(name="run_job")
+async def run_that_changed_nothing(inp: RunJobInput) -> RunResult:
+    return RunResult(ticket_id=inp.issue, state=JobState.NEEDS_REFINEMENT,
+                     note="the agent finished its pass and changed nothing on `bf/12`. What it "
+                          "found: “the spreadsheet of the rules is not in the repository”")
+
+
+async def test_a_run_that_found_its_card_needs_refinement_ends_the_job_and_frees_the_lane(
+        env: WorkflowEnvironment):
+    refined.clear()
+    journalled.clear()
+    worker = Worker(
+        env.client, task_queue=TQ, workflows=JOB_FLOWS,
+        activities=[mock_preflight_fit, run_that_changed_nothing, mock_end_for_refinement,
+                    mock_record_outcome, *_BUT_THE_RUN],
+    )
+    async with worker:
+        h = await _start(env.client, JobParams(project="p", issue="12", promote=False))
+        result = await h.result()
+    assert result.state == JobState.NEEDS_REFINEMENT and result.hold_cause == "refinement-ended"
+    [asked] = refined
+    assert "not in the repository" in asked.note and asked.event_id == ""
+    assert [j.state for j in journalled] == ["awaiting_refinement"], (
+        "an ending for refinement is no park for an operator to dismiss")
+
+
+async def test_a_refinement_that_asks_a_decision_is_about_the_run_and_still_parks(
+        env: WorkflowEnvironment):
+    from beeverforge.contracts import DecisionOption, DecisionRequest
+
+    refined.clear()
+
+    @activity.defn(name="run_job")
+    async def asks_a_decision(inp: RunJobInput) -> RunResult:
+        return RunResult(ticket_id=inp.issue, state=JobState.NEEDS_REFINEMENT,
+                         note="decision needed — which total?",
+                         decision=DecisionRequest(stage="plan", question="which total?", options=[
+                             DecisionOption(key="a", label="gross"),
+                             DecisionOption(key="b", label="net")]))
+
+    worker = Worker(
+        env.client, task_queue=TQ, workflows=JOB_FLOWS,
+        activities=[mock_preflight_fit, asks_a_decision, mock_end_for_refinement,
+                    mock_mark_needs_action, mock_diagnose_impediment, *_BUT_THE_RUN],
+    )
+    async with worker:
+        h = await _start(env.client, JobParams(project="p", issue="14", promote=False))
         await _wait_parked(h)
         act = await h.query(JobWorkflow.awaiting_action)
-        assert act and "can't size" in act["note"]
-        await h.signal(JobWorkflow.act_on_impediment, args=["resume"])
+        await h.signal(JobWorkflow.act_on_impediment, args=["skip"])
+        await h.result()
+    assert act and act["state"] == "needs_refinement" and refined == []
+
+
+released: list = []
+
+
+@activity.defn(name="claim_card")
+async def mock_claim_card(inp: ClaimInput) -> str:
+    return ""
+
+
+@activity.defn(name="release_claim")
+async def mock_release_claim(inp: ClaimInput) -> str:
+    released.append(inp.issue)
+    return "released"
+
+
+async def test_a_job_that_ended_for_refinement_releases_its_claim_on_a_shared_board(
+        env: WorkflowEnvironment):
+    released.clear()
+    worker = Worker(
+        env.client, task_queue=TQ, workflows=JOB_FLOWS,
+        activities=[mock_preflight_fit, run_that_changed_nothing, mock_end_for_refinement,
+                    mock_record_outcome, mock_claim_card, mock_release_claim, *_BUT_THE_RUN],
+    )
+    async with worker:
+        h = await _start(env.client, JobParams(project="p", issue="15", promote=False,
+                                               shared_board=True))
         result = await h.result()
-    assert result.state == JobState.MERGED  # clarified → fit → normal run
-    assert calls["n"] == 2  # preflight re-judged after the human clarified
+    assert result.hold_cause == "refinement-ended" and released == ["15"]
+
+
+async def test_a_park_about_the_run_still_parks_and_holds_its_place(env: WorkflowEnvironment):
+    refined.clear()
+
+    @activity.defn(name="run_job")
+    async def held_on_a_red_check(inp: RunJobInput) -> RunResult:
+        return RunResult(ticket_id=inp.issue, state=JobState.ON_HOLD,
+                         note="validations failed after 2 repair attempt(s)")
+
+    worker = Worker(
+        env.client, task_queue=TQ, workflows=JOB_FLOWS,
+        activities=[mock_preflight_fit, held_on_a_red_check, mock_end_for_refinement,
+                    mock_mark_needs_action, mock_diagnose_impediment, *_BUT_THE_RUN],
+    )
+    async with worker:
+        h = await _start(env.client, JobParams(project="p", issue="13", promote=False))
+        await _wait_parked(h)
+        act = await h.query(JobWorkflow.awaiting_action)
+        await h.signal(JobWorkflow.act_on_impediment, args=["skip"])
+        await h.result()
+    assert act and act["state"] == "on_hold" and refined == []
 
 
 async def test_a_card_that_is_not_ready_is_skipped_with_its_reason_and_the_next_card_starts(
@@ -850,7 +991,7 @@ async def test_a_card_that_is_not_ready_is_skipped_with_its_reason_and_the_next_
         return RunResult(ticket_id=inp.issue, state=JobState.PR_OPEN, pr_url="https://x/pr/1")
 
     worker = Worker(
-        env.client, task_queue=TQ, workflows=[JobWorkflow],
+        env.client, task_queue=TQ, workflows=JOB_FLOWS,
         activities=[second_is_not_ready, record_run, SEAL_CHECK, mock_status_merged,
                     mock_stop_job, mock_refresh_knowledge, mock_promote_staging,
                     mock_release_prod, mock_fetch_ticket_title, mock_ci_success],
@@ -891,7 +1032,7 @@ async def test_a_resize_held_by_production_is_skipped_at_the_not_ready_door(
         return RunResult(ticket_id=inp.issue, state=JobState.PR_OPEN)
 
     worker = Worker(
-        env.client, task_queue=TQ, workflows=[JobWorkflow],
+        env.client, task_queue=TQ, workflows=JOB_FLOWS,
         activities=[production_verdict, record_run, SEAL_CHECK, mock_status_merged,
                     mock_stop_job, mock_refresh_knowledge, mock_promote_staging,
                     mock_release_prod, mock_fetch_ticket_title, mock_ci_success],
@@ -927,7 +1068,7 @@ async def test_a_card_that_waits_or_is_undecided_is_skipped_and_stays_queued(
         return RunResult(ticket_id=inp.issue, state=JobState.PR_OPEN, pr_url="https://x/pr/1")
 
     worker = Worker(
-        env.client, task_queue=TQ, workflows=[JobWorkflow],
+        env.client, task_queue=TQ, workflows=JOB_FLOWS,
         activities=[first_waits, record_run, SEAL_CHECK, mock_status_merged,
                     mock_stop_job, mock_refresh_knowledge, mock_promote_staging,
                     mock_release_prod, mock_fetch_ticket_title, mock_ci_success],
@@ -964,7 +1105,7 @@ async def test_a_card_the_tech_lead_asked_about_is_skipped_and_the_next_card_sta
         return RunResult(ticket_id=inp.issue, state=JobState.PR_OPEN, pr_url="https://x/pr/1")
 
     worker = Worker(
-        env.client, task_queue=TQ, workflows=[JobWorkflow],
+        env.client, task_queue=TQ, workflows=JOB_FLOWS,
         activities=[first_was_asked_about, record_run, SEAL_CHECK, mock_status_merged,
                     mock_stop_job, mock_refresh_knowledge, mock_promote_staging,
                     mock_release_prod, mock_fetch_ticket_title, mock_ci_success],
@@ -1027,7 +1168,7 @@ async def test_resumable_hold_resume_continues_with_the_handle(env: WorkflowEnvi
     # (continue), instead of clearing it (the old always-fresh semantics).
     _HOLD_HANDLES.clear()
     worker = Worker(
-        env.client, task_queue=TQ, workflows=[JobWorkflow],
+        env.client, task_queue=TQ, workflows=JOB_FLOWS,
         activities=[resumable_hold_then_ok, mock_status_merged, mock_stop_job, mock_refresh_knowledge,
                     mock_promote_staging, mock_release_prod],
     )
@@ -1046,7 +1187,7 @@ async def test_failed_result_parks_instead_of_freeing_the_floor(env: WorkflowEnv
     # (violating ADR-0010's "every non-progressing outcome parks").
     _FAILED_CALLS.clear()
     worker = Worker(
-        env.client, task_queue=TQ, workflows=[JobWorkflow],
+        env.client, task_queue=TQ, workflows=JOB_FLOWS,
         activities=[failed_then_ok, mock_status_merged, mock_stop_job, mock_refresh_knowledge,
                     mock_promote_staging, mock_release_prod],
     )
@@ -1079,7 +1220,7 @@ async def test_park_reconciles_board_to_needs_action(env: WorkflowEnvironment):
     _FAILED_CALLS.clear()
     _MARK_CALLS.clear()
     worker = Worker(
-        env.client, task_queue=TQ, workflows=[JobWorkflow],
+        env.client, task_queue=TQ, workflows=JOB_FLOWS,
         activities=[failed_then_ok, mock_status_merged, mock_stop_job, mock_refresh_knowledge,
                     mock_promote_staging, mock_release_prod, spy_mark_needs_action],
     )
@@ -1102,10 +1243,11 @@ _APPLIED = "handed-back-run-act-0"
 async def a_park_the_box_handed_back(inp: RunJobInput) -> RunResult:
     from beeverforge.contracts.run import HandedBack
 
-    return RunResult(ticket_id=inp.issue, state=JobState.NEEDS_REFINEMENT,
-                     note="ticket has no acceptance criteria",
-                     handed_back=[HandedBack(state=JobState.NEEDS_REFINEMENT,
-                                             reason="ticket has no acceptance criteria",
+    # A PARK ABOUT THE RUN (a refinement no longer parks: it ends the job)
+    return RunResult(ticket_id=inp.issue, state=JobState.ON_HOLD,
+                     note="the agent stopped: turn cap",
+                     handed_back=[HandedBack(state=JobState.ON_HOLD,
+                                             reason="the agent stopped: turn cap",
                                              event_id=_APPLIED)])
 
 
@@ -1117,7 +1259,7 @@ async def test_a_park_the_worker_applied_is_reconciled_from_the_card_s_record(
     second time — and a park the workflow made itself carries none (the test above)."""
     _MARK_CALLS.clear()
     worker = Worker(
-        env.client, task_queue=TQ, workflows=[JobWorkflow],
+        env.client, task_queue=TQ, workflows=JOB_FLOWS,
         activities=[a_park_the_box_handed_back, mock_status_merged, mock_stop_job,
                     mock_refresh_knowledge, mock_promote_staging, mock_release_prod,
                     spy_mark_needs_action],
@@ -1136,15 +1278,17 @@ _IMP_CALLS: list[str] = []
 @activity.defn(name="run_job")
 async def hold_then_ok(inp: RunJobInput) -> RunResult:
     _IMP_CALLS.append(inp.issue)
-    if len(_IMP_CALLS) == 1:  # first pass: an impediment (e.g. spec missing acceptance criteria)
-        return RunResult(ticket_id=inp.issue, state=JobState.NEEDS_REFINEMENT,
-                         note="ticket has no acceptance criteria")
+    if len(_IMP_CALLS) == 1:  # first pass: an impediment about the run (a refinement ends the job)
+        return RunResult(ticket_id=inp.issue, state=JobState.ON_HOLD,
+                         note="validations failed: acceptance tests red after 2 repair attempt(s)")
     return RunResult(ticket_id=inp.issue, state=JobState.PR_OPEN, pr_url="https://x/pr/9")
 
 
 @activity.defn(name="run_job")
 async def always_hold(inp: RunJobInput) -> RunResult:
-    return RunResult(ticket_id=inp.issue, state=JobState.NEEDS_REFINEMENT, note="no AC")
+    # a park about the run: a refinement ends the job instead (`test_a_run_that_found_its_card_...`)
+    return RunResult(ticket_id=inp.issue, state=JobState.ON_HOLD,
+                     note="validations failed after 2 repair attempt(s)")
 
 
 async def test_impediment_parks_holding_the_floor_then_resume_reruns(env: WorkflowEnvironment):
@@ -1152,7 +1296,7 @@ async def test_impediment_parks_holding_the_floor_then_resume_reruns(env: Workfl
     # the operator's Resume re-runs the (now-fixed) ticket from the top → it merges.
     _IMP_CALLS.clear()
     worker = Worker(
-        env.client, task_queue=TQ, workflows=[JobWorkflow],
+        env.client, task_queue=TQ, workflows=JOB_FLOWS,
         activities=[hold_then_ok, mock_status_merged, mock_stop_job, mock_refresh_knowledge, mock_promote_staging,
                     mock_release_prod, mock_fetch_ticket_title, mock_ci_success],
     )
@@ -1160,7 +1304,7 @@ async def test_impediment_parks_holding_the_floor_then_resume_reruns(env: Workfl
         h = await _start(env.client, JobParams(project="p", issue="40", promote=False))
         await _wait_parked(h)
         act = await h.query(JobWorkflow.awaiting_action)
-        assert act and act["kind"] == "impediment" and "acceptance" in act["note"]
+        assert act and act["kind"] == "impediment" and "acceptance tests red" in act["note"]
         await h.signal(JobWorkflow.act_on_impediment, args=["resume"])
         result = await h.result()
     assert result.state == JobState.MERGED  # re-ran the fixed ticket → merged
@@ -1228,7 +1372,7 @@ async def test_blocked_parks_with_options_then_resume_injects_the_choice(env: Wo
         return RunResult(ticket_id=inp.issue, state=JobState.PR_OPEN, pr_url="https://x/pr/1")
 
     worker = Worker(
-        env.client, task_queue=TQ, workflows=[JobWorkflow],
+        env.client, task_queue=TQ, workflows=JOB_FLOWS,
         activities=[blocked_then_ok, mock_status_merged, mock_stop_job, mock_refresh_knowledge, mock_promote_staging,
                     mock_release_prod, mock_fetch_ticket_title, mock_ci_success, mock_notify_coordinator],
     )
@@ -1260,7 +1404,7 @@ async def test_behind_pr_is_auto_updated_then_merges(env: WorkflowEnvironment):
         return "merged" if updates["n"] >= 1 else "open"  # merges once we've updated it
 
     worker = Worker(
-        env.client, task_queue=TQ, workflows=[JobWorkflow],
+        env.client, task_queue=TQ, workflows=JOB_FLOWS,
         activities=[mock_run_job, behind_then_merged, mock_ci_success, mock_mergeable_behind,
                     counting_update, mock_stop_job, mock_refresh_knowledge, mock_promote_staging, mock_release_prod,
                     mock_fetch_ticket_title],
@@ -1282,7 +1426,7 @@ async def test_behind_pr_escalates_to_a_decision_after_the_rebase_budget(env: Wo
         return True
 
     worker = Worker(
-        env.client, task_queue=TQ, workflows=[JobWorkflow],
+        env.client, task_queue=TQ, workflows=JOB_FLOWS,
         activities=[mock_run_job, mock_status_open, mock_ci_success, mock_mergeable_behind,
                     always_update, mock_stop_job, mock_refresh_knowledge, mock_promote_staging, mock_release_prod,
                     mock_fetch_ticket_title, mock_notify_coordinator, mock_notify_say,
@@ -1327,7 +1471,7 @@ async def test_behind_pr_merge_now_choice_force_merges(env: WorkflowEnvironment)
         return "merged" if forced["n"] >= 1 else "open"
 
     worker = Worker(
-        env.client, task_queue=TQ, workflows=[JobWorkflow],
+        env.client, task_queue=TQ, workflows=JOB_FLOWS,
         activities=[mock_run_job, open_then_merged, mock_ci_success, mock_mergeable_behind,
                     always_update, force_merge, mock_stop_job, mock_refresh_knowledge, mock_promote_staging,
                     mock_release_prod, mock_fetch_ticket_title, mock_notify_coordinator,
@@ -1372,7 +1516,7 @@ async def test_clean_mergeable_pr_self_merges_when_auto_merge_did_not_fire(env: 
         return "merged" if forced["n"] >= 1 else "open"
 
     worker = Worker(
-        env.client, task_queue=TQ, workflows=[JobWorkflow],
+        env.client, task_queue=TQ, workflows=JOB_FLOWS,
         activities=[armed_run_job, open_then_merged, mock_ci_success, mergeable_clean,
                     force_merge, mock_stop_job, mock_refresh_knowledge, mock_promote_staging, mock_release_prod,
                     mock_fetch_ticket_title],
@@ -1403,7 +1547,7 @@ async def test_clean_pr_on_human_path_is_not_self_merged(env: WorkflowEnvironmen
         return True
 
     worker = Worker(
-        env.client, task_queue=TQ, workflows=[JobWorkflow],
+        env.client, task_queue=TQ, workflows=JOB_FLOWS,
         activities=[human_run_job, mock_status_open, mock_ci_success, mergeable_clean,
                     force_merge, mock_stop_job, mock_refresh_knowledge, mock_promote_staging, mock_release_prod,
                     mock_fetch_ticket_title],
@@ -1432,7 +1576,7 @@ async def test_clean_pr_on_human_path_is_not_self_merged(env: WorkflowEnvironmen
 
 async def test_impediment_skip_completes_and_frees_the_floor(env: WorkflowEnvironment):
     worker = Worker(
-        env.client, task_queue=TQ, workflows=[JobWorkflow],
+        env.client, task_queue=TQ, workflows=JOB_FLOWS,
         activities=[always_hold, mock_status_merged, mock_stop_job, mock_refresh_knowledge, mock_promote_staging,
                     mock_release_prod],
     )
@@ -1441,7 +1585,7 @@ async def test_impediment_skip_completes_and_frees_the_floor(env: WorkflowEnviro
         await _wait_parked(h)
         await h.signal(JobWorkflow.act_on_impediment, args=["skip"])
         result = await h.result()  # skip → completes, floor frees, and the DECISION is recorded
-    # SKIPPED, not the parked state. The job carried `needs_refinement` into the gate; reporting
+    # SKIPPED, not the parked state. The job carried `on_hold` into the gate; reporting
     # that back after a person answered says the gate is still waiting for them (pilot,
     # 2026-08-16). The reason survives on the ticket comment, which is where he asked for it.
     assert result.state == JobState.SKIPPED
@@ -1451,7 +1595,7 @@ async def test_impediment_deadline_auto_frees_the_floor(env: WorkflowEnvironment
     # a forgotten block must not jam the queue forever — after impediment_deadline_days it
     # auto-skips (completes), freeing the floor.
     worker = Worker(
-        env.client, task_queue=TQ, workflows=[JobWorkflow],
+        env.client, task_queue=TQ, workflows=JOB_FLOWS,
         activities=[always_hold, mock_status_merged, mock_stop_job, mock_refresh_knowledge, mock_promote_staging,
                     mock_release_prod],
     )
@@ -1459,7 +1603,7 @@ async def test_impediment_deadline_auto_frees_the_floor(env: WorkflowEnvironment
         h = await _start(env.client, JobParams(project="p", issue="42", promote=False,
                                                impediment_deadline_days=1))
         result = await h.result()  # no signal → time-skips past the deadline → auto-skip
-    assert result.state == JobState.NEEDS_REFINEMENT
+    assert result.state == JobState.ON_HOLD  # the park it reached, untouched (nobody acted)
 
 
 @activity.defn(name="read_ci_checks")
@@ -1484,7 +1628,7 @@ async def test_ci_repair_pause_is_visible_and_skippable(env: WorkflowEnvironment
     # awaiting_action exposes it (kind=rate_limit) and a Skip completes SKIPPED "skipped by
     # operator" (once, no second park) — never a blind 30-min sleep the panel can't see.
     worker = Worker(
-        env.client, task_queue=TQ, workflows=[JobWorkflow],
+        env.client, task_queue=TQ, workflows=JOB_FLOWS,
         activities=[mock_run_job, mock_status_open, mock_ci_failure, mock_repair_paused,
                     mock_stop_job, mock_refresh_knowledge, mock_promote_staging, mock_release_prod,
                     mock_fetch_ticket_title],
@@ -1506,7 +1650,7 @@ async def test_rate_limit_skip_is_reported_as_the_decision_it_was(env: WorkflowE
     # still wrong: a person answered, and `on_hold` is the state they answered FROM. The note
     # keeps saying what it was skipped from.
     worker = Worker(
-        env.client, task_queue=TQ, workflows=[JobWorkflow],
+        env.client, task_queue=TQ, workflows=JOB_FLOWS,
         activities=[always_paused, mock_status_merged, mock_stop_job, mock_refresh_knowledge,
                     mock_promote_staging, mock_release_prod],
     )
@@ -1542,7 +1686,7 @@ async def test_awaiting_merge_is_visible_while_waiting_for_a_human(env: Workflow
     # shows "PR ready — waiting for YOUR merge" instead of a silent "starting…" for hours.
     _MERGE_FLAG["merged"] = False
     worker = Worker(
-        env.client, task_queue=TQ, workflows=[JobWorkflow],
+        env.client, task_queue=TQ, workflows=JOB_FLOWS,
         activities=[human_path_run_job, mock_status_flag, mock_ci_success, mock_mergeable_blocked, mock_stop_job, mock_refresh_knowledge,
                     mock_promote_staging, mock_release_prod, mock_fetch_ticket_title],
     )
@@ -1595,7 +1739,7 @@ async def test_a_crash_stops_the_task_and_parks(env: WorkflowEnvironment):
     # any lingering task and PARKS (as an impediment) until the operator acts (here: skip).
     _STOPPED.clear()
     worker = Worker(
-        env.client, task_queue=TQ, workflows=[JobWorkflow],
+        env.client, task_queue=TQ, workflows=JOB_FLOWS,
         activities=[failing_run_job, mock_status_merged, mock_stop_job, mock_refresh_knowledge,
                     mock_promote_staging, mock_release_prod],
     )
@@ -1621,7 +1765,7 @@ async def test_a_crash_on_an_add_on_box_stops_it_from_the_STAMPED_traits(env: Wo
                       isolates_resources=True, transfers_state=True)
     _STOPPED.clear()
     worker = Worker(
-        env.client, task_queue=TQ, workflows=[JobWorkflow],
+        env.client, task_queue=TQ, workflows=JOB_FLOWS,
         activities=[failing_run_job, mock_status_merged, mock_stop_job, mock_refresh_knowledge,
                     mock_promote_staging, mock_release_prod],
     )
@@ -1661,7 +1805,7 @@ async def test_promotion_runs_on_the_JOBS_box_not_the_workers(env: WorkflowEnvir
                       isolates_resources=True, transfers_state=True)
     _PROMOTED_ON.clear()
     worker = Worker(
-        env.client, task_queue=TQ, workflows=[JobWorkflow],
+        env.client, task_queue=TQ, workflows=JOB_FLOWS,
         activities=[SEAL_CHECK, mock_run_job, mock_status_merged, mock_stop_job, mock_refresh_knowledge,
                     promote_recording_the_box, release_recording_the_box, mock_fetch_ticket_title,
                     mock_ci_success],
@@ -1701,7 +1845,7 @@ async def test_manifest_environments_drive_promotion_without_flag(env: WorkflowE
     import asyncio
 
     worker = Worker(
-        env.client, task_queue=TQ, workflows=[JobWorkflow],
+        env.client, task_queue=TQ, workflows=JOB_FLOWS,
         activities=[SEAL_CHECK, run_job_with_environments, mock_status_merged, mock_stop_job, mock_refresh_knowledge,
                     mock_promote_staging, mock_release_prod],
     )
@@ -1719,7 +1863,7 @@ async def test_manifest_environments_drive_promotion_without_flag(env: WorkflowE
 
 async def test_unmerged_pr_never_promotes_holds_at_deadline(env: WorkflowEnvironment):
     worker = Worker(
-        env.client, task_queue=TQ, workflows=[JobWorkflow],
+        env.client, task_queue=TQ, workflows=JOB_FLOWS,
         activities=[mock_run_job, mock_status_open, mock_stop_job, mock_refresh_knowledge,
                     mock_promote_staging, mock_release_prod, mock_mergeable_blocked],
     )
@@ -1758,9 +1902,15 @@ async def test_poll_workflow_scans_and_starts_new_tickets(env: WorkflowEnvironme
     async def mock_budget() -> list[dict]:
         return [_budget_row("ok", "books")]
 
+    # THE DOOR BEFORE THE LANE (ready-before-the-lane), between the scan and the start: both cards
+    # are verified here, so both start
+    @activity.defn(name="ready_to_start")
+    async def mock_ready(inp: ReadyInput) -> list[str]:
+        return inp.issues
+
     worker = Worker(env.client, task_queue=TQ, workflows=[PollWorkflow],
                     activities=[mock_scan_projects, mock_scan_todo, mock_start_jobs, mock_slots,
-                                mock_budget])
+                                mock_budget, mock_ready])
     async with worker:
         h = await env.client.start_workflow(
             PollWorkflow.run, PollInput(sandbox="fargate"),
@@ -1959,8 +2109,12 @@ async def test_a_tick_started_on_THIS_code_replays_on_this_code(env: WorkflowEnv
     async def start(inp: StartJobsInput) -> list[str]:
         return inp.issues
 
+    @activity.defn(name="ready_to_start")
+    async def verified(inp: ReadyInput) -> list[str]:
+        return inp.issues  # the door before the lane verifies them (ready-before-the-lane)
+
     worker = Worker(env.client, task_queue=TQ, workflows=[PollWorkflow],
-                    activities=[projects, budgets, slots, scan, start])
+                    activities=[projects, budgets, slots, scan, start, verified])
     async with worker:
         h = await env.client.start_workflow(
             PollWorkflow.run, PollInput(sandbox="fargate"),
@@ -2060,8 +2214,12 @@ async def test_a_mixed_deployment_parks_only_the_projects_on_the_EXHAUSTED_vendo
     async def announce(inp: RatePauseInput) -> bool:
         return True
 
+    @activity.defn(name="ready_to_start")
+    async def verified(inp: ReadyInput) -> list[str]:
+        return inp.issues  # the door before the lane verifies them (ready-before-the-lane)
+
     worker = Worker(env.client, task_queue=TQ, workflows=[PollWorkflow],
-                    activities=[budgets, projects, scan, start, slots, announce])
+                    activities=[budgets, projects, scan, start, slots, announce, verified])
     async with worker:
         h = await env.client.start_workflow(
             PollWorkflow.run, PollInput(sandbox="fargate"),
@@ -2102,9 +2260,15 @@ async def test_poll_workflow_respects_the_floor(env: WorkflowEnvironment, slots,
     async def mock_budget() -> list[dict]:
         return [_budget_row("ok", "books")]
 
+    # THE DOOR BEFORE THE LANE (ready-before-the-lane), between the scan and the start: both cards
+    # are verified here, so both start
+    @activity.defn(name="ready_to_start")
+    async def mock_ready(inp: ReadyInput) -> list[str]:
+        return inp.issues
+
     worker = Worker(env.client, task_queue=TQ, workflows=[PollWorkflow],
                     activities=[mock_scan_projects, mock_scan_todo, mock_start_jobs, mock_slots,
-                                mock_budget])
+                                mock_budget, mock_ready])
     async with worker:
         h = await env.client.start_workflow(
             PollWorkflow.run, PollInput(sandbox="fargate"),

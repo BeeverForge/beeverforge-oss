@@ -128,7 +128,7 @@ def board(deployment):
     return build_board(deployment)
 
 
-def _card(tracker, board, *, column: str = "Needs Action", by_product: bool = True) -> str:
+def _card(tracker, board, *, column: str = "Needs Tech Intervention", by_product: bool = True) -> str:
     from beeverforge.product.authoring import ticket_body
 
     body = (ticket_body(described="a monthly report", reported_by=ASKER, source="chat")
@@ -351,7 +351,7 @@ def test_a_parked_card_read_as_a_client_or_admin_never_carries_the_triage(
 
 def test_the_read_only_drawer_shows_what_the_stop_means_and_no_controls():
     """In place, read only, with the people's comments the server sends — never a control."""
-    card = {"ref": "7", "readable": True, "title": "A monthly report", "column": "Needs Action",
+    card = {"ref": "7", "readable": True, "title": "A monthly report", "column": "Needs Tech Intervention",
             "body": "the body", "state": "open",
             "comments": [{"author": ENGINEER_ID, "body": REMARK, "created_at": "2026-11-29"}],
             "parked": {"line": MEANS.format(n=7), "offered": True, "corrects": True,
@@ -759,7 +759,7 @@ def test_the_card_view_says_what_each_viewer_may_do_about_a_parked_card(
 
 
 def test_the_read_only_drawer_says_what_the_viewer_may_do_and_links_to_the_card():
-    card = {"ref": "7", "readable": True, "title": "A monthly report", "column": "Needs Action",
+    card = {"ref": "7", "readable": True, "title": "A monthly report", "column": "Needs Tech Intervention",
             "body": "the body", "state": "open",
             "parked": {"line": MEANS.format(n=7), "offered": False,
                        "may": "What you can do: ask po-admin-12.",
@@ -1016,7 +1016,7 @@ def test_the_product_card_shows_its_latest_comments_by_people():
     """The product page's card draws the people's comments the server sends (`cardPeopleSaid`),
     the same as the read-only drawer."""
     card = {"ref": "7", "readable": True, "title": "A monthly report", "body": "the body",
-            "state": "open", "column": "Needs Action",
+            "state": "open", "column": "Needs Tech Intervention",
             "comments": [{"author": ENGINEER_ID, "body": REMARK, "created_at": "2026-11-29"}]}
     stubs = f"let _prod={{project:'acme'}},_bd={{}};let _pv={{card:{json.dumps(card)},said:null}};"
     got = run("nodes['#pvBoard']=node();paintPvBoard();return {html:nodes['#pvBoard'].innerHTML}",

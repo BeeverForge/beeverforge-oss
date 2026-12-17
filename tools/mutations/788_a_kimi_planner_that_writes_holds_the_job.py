@@ -160,19 +160,39 @@ _WARNING = '                                   f"only read: {paths}", role="plan
 _SETUP_TO_BEFORE = (
     '                self._run_setup(ticket, ws, at_base=not resuming)\n'
     '            except SetupFailed as exc:\n'
-    '                # FAILED, not NEEDS_REFINEMENT: the ticket is fine, the environment is not. '
-    'Sending\n'
-    '                # this back as a spec problem would ask somebody to rewrite a perfectly good '
-    'ticket.\n'
-    '                return self._hold(ticket, owner, str(exc), JobState.FAILED, branch=branch)\n'
+    # re-pinned 2026-12-13: the builder has one pass on a workspace it cannot prepare
+    "                # THE REPOSITORY'S OWN FILES ARE THE BUILDER'S TO MEND, ONCE; anything else — "
+    "and a\n"
+    "                # turn that did not mend it — is the operators'\n"
+    '                stopped = self._the_builder_mends_the_workspace(ticket, ws, branch, exc,\n'
+    '                                                                at_base=not resuming)\n'
+    '                if stopped is not None:\n'
+    '                    return stopped\n'
     '\n'
     '            ctx = self._build_context(ticket, ws, sizing=True)\n'
+    # re-pinned 2026-12-11 (ready-before-the-lane): the verified plan is set right after it
+    '            # THE PLAN THE PLATFORM VERIFIED BEFORE THE LANE (ready-before-the-lane): the\n'
+    '            # rehearsal\'s investigation, handed to the builder as its `## Plan` — the card\'s own\n'
+    '            # verdict, for the text it reads now. A planner stage below still writes its own.\n'
+    '            ctx.plan = self._rehearsed_plan(ticket)\n'
+    # re-pinned 2026-12-11: the run keeps what the card delivers and how it is proved (K8)
+    '            # what the card delivers and how each criterion is proved, for the merge (K8)\n'
+    '            self._document = ctx.document\n'
+    '            self._criteria = list(ticket.acceptance_criteria)\n'
+    # re-pinned 2026-12-12: the run keeps the card the proofs are read from (proof at the source)
+    "            # …AND EACH CRITERION'S PROOF, read from the card as the start check wrote it "
+    "(proof at\n"
+    "            # the source): the plan the merge verifies\n"
+    '            self._proof_card = ticket\n'
     '            ctx.resume_handle = resume_handle or ""  # the agent '
     'resumes its session if it can\n'
     '            ctx.decision = self._decision  # a resolved human choice, '
     'injected into the agents\n'
     '            ctx.another_pass = self._another_pass  # what the last change still got wrong '
     '(#448)\n'
+    # re-pinned 2026-12-11: what lifted the card's hold now reaches the context too (K7)
+    "            ctx.said_since = _said_since(self._said_since)  # what lifted the card's hold "
+    '(K7)\n'
     '\n'
     '            # PLAN → the planner investigates (read-only) and drafts a testable plan. '
     'Optional:\n'

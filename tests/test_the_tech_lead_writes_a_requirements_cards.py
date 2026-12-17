@@ -313,10 +313,14 @@ CHECKED_WRITERS = {
 #: Not a requirement's card, a defect or a request, NAMED BY FUNCTION so a new writer in the same
 #: file fails the guard: the onboarding's first cards, an operator's catalogue row (`card_create`),
 #: the factory's own impediments and the split of a card too large to build. The tracker adapters
-#: themselves are not walked.
+#: themselves are not walked. And the one card `records move` files for the code repository's half:
+#: no role drafts it, so there is no draft for the floor and the judge to send back. Its text is the
+#: platform's own, and its own tests hold it to what the floor asks of a role (a proof for every
+#: criterion, nothing the start check stops).
 NOT_A_CARD_OF_THE_PRODUCT = {
     ("onboarding/preview_propose.py", "_as_card"), ("actions/catalog.py", "_card_create"),
     ("ops/impediment.py", "_report"), ("runtime/temporal/activities.py", "_do_split"),
+    ("onboarding/records_card.py", "file"),
 }
 
 

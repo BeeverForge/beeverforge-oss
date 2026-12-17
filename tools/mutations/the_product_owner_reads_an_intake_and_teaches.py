@@ -29,8 +29,9 @@ MUTATIONS = [
 
     ("a missing concept is read as present",
      "beeverforge/product/reading.py",
-     "            if found is None:\n                verified[\"concepts\"][cited] = \"missing\"",
-     "            if False:\n                verified[\"concepts\"][cited] = \"missing\""),
+     # re-pinned 2026-12-14: a cited concept left out of the view as stale comes first (#1460)
+     "            elif found is None:\n                verified[\"concepts\"][cited] = \"missing\"",
+     "            elif False:\n                verified[\"concepts\"][cited] = \"missing\""),
 
     # RE-PINNED 2026-09-24 (#268): the bound reads every source's bundle, so "no bundle" is an
     # empty list of them

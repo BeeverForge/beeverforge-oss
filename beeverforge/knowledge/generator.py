@@ -643,7 +643,12 @@ def _iter_source_dirs(repo: Path) -> dict[Path, list[Path]]:
     that project's directory, because that is what the project file means — the default glob
     is `**/*.cs`, so `src/Api/Models` and `src/Api/Services` are two folders of ONE compiled
     unit, not two modules. Folding only moves `.cs` files, so a `web/` of TypeScript nested
-    inside a .NET project stays its own module."""
+    inside a .NET project stays its own module.
+
+    A NAME THAT IS NOT A FILE IS NOT A SOURCE (#1460): a link to nothing, or to a folder, carries a
+    source's suffix and holds no code. Kept, it was a key file of its module and a file the map
+    tracks that no checksum could ever be taken of, so a map made from the tree that very moment
+    was stale and held a link that did not resolve — never trusted, and made again each round."""
     dirs: dict[Path, list[Path]] = {}
     project_roots: set[Path] = set()
     cs_by_dir: dict[Path, list[Path]] = {}
@@ -653,6 +658,8 @@ def _iter_source_dirs(repo: Path) -> dict[Path, list[Path]]:
             if suffix not in _SOURCE_SUFFIXES:
                 continue
             rel = rel_dir / name if rel_dir != Path(".") else Path(name)
+            if not (repo / rel).is_file():
+                continue
             if suffix in _PROJECT_SUFFIXES:
                 project_roots.add(rel_dir)
                 dirs.setdefault(rel_dir, []).append(rel)
@@ -734,13 +741,14 @@ def survey_extensions(repo_path: Path) -> ExtensionSurvey:
         except ValueError:  # outside the repo (should not happen) — name it verbatim
             unreadable.add(str(raw))
 
-    for _rel_dir, filenames in _walk_files(repo, on_error=_record):
+    for rel_dir, filenames in _walk_files(repo, on_error=_record):
         for name in filenames:
             if _is_generated_bundle_file(name, filenames):
                 continue
             suffix = Path(name).suffix
             if suffix in _SOURCE_SUFFIXES:
-                read += 1
+                # what the map reads, and nothing it does not: a link to nothing is not read
+                read += (repo / rel_dir / name).is_file()
             else:
                 # "" is a real answer here — Makefile, Dockerfile, LICENSE have no extension
                 unread[suffix] = unread.get(suffix, 0) + 1

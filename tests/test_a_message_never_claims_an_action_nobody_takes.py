@@ -80,8 +80,13 @@ def test_the_sentence_says_what_happened_and_refuses_to_guess_WHICH():
     # deliverable the CARD declares (a document or a decision: knowable) and, for a card that
     # delivers code, still offers both explanations the platform cannot tell apart. The branch
     # that parks a pass with no diff must still say it through that one function.
-    assert "_changed_nothing(" in src[src.index("if not diff.strip():"):][:300], (
-        "the park of a pass that changed nothing no longer says the sentence this file pins")
+    # …through `_delivered_nothing`, the one end of a pass that changed nothing, which classifies
+    # its cause and says the sentence with `_changed_nothing`
+    assert "_delivered_nothing(" in src[src.index("if not diff.strip():"):][:300], (
+        "the end of a pass that changed nothing no longer goes through its one classified exit")
+    ending = src[src.index("    def _delivered_nothing("):src.index("    def _unchanged(")]
+    assert "_changed_nothing(" in ending, (
+        "the end of a pass that changed nothing no longer says the sentence this file pins")
     block = src[src.index("def _changed_nothing("):src.index("def spec_verdict(")]
     assert "changed nothing" in block
     # NEITHER EXPLANATION IS PICKED, AND NO GENERIC REMEDY IS OFFERED: the sentence carries the
@@ -103,6 +108,12 @@ def test_the_sentence_says_what_happened_and_refuses_to_guess_WHICH():
         for said in (silent, told, machine._changed_nothing(ticket, "bf/1", found)):
             assert "name the file or behaviour" not in said, said
             assert "already true" not in said and "configuration or verification" not in said
+    # …and read in the source, past the docstring, which names the retired remedy to say it is gone
+    said = block[block.index('    from beeverforge.product.readiness import deliverable_of'):]
+    code_case = said[said.rindex("return (f\"the agent finished"):]
+    assert "finding.text" in said and "the builder gave" in said and "Its last words" in said
+    assert "name the file or behaviour" not in said
+    assert "already true" not in code_case and "configuration or verification" not in code_case
     for vendor_noise in ("GraphQL", "gh pr create", "No commits between"):
         assert vendor_noise not in block, f"the park note still speaks {vendor_noise!r}"
 

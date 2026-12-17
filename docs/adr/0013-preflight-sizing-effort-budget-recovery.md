@@ -292,3 +292,207 @@ must be paired with degrade-VISIBLE, or a broken safety net looks identical to a
   Fargate spin-up on the cheap path.
 - New failure surfaces (cache, splitter, recovery) are all degrade-safe by construction
   (D7-1): their worst case is today's behavior.
+
+## Amended 2026-12-11 — the pre-flight runs BEFORE THE LANE, and it verifies a plan
+
+**The owner's rule.** "A card must never enter the factory needing something from the product owner
+or the Tech Lead. For a card written by hand, the pre-flight must catch the need and never get to
+execute and 'discover' that it needs refinement." The pre-flight of D2 ran inside the job: the job
+had started, and the project's lane was held while it checked. On one project, of 144 cards, 12
+stopped for a person — and each was found by a run that had already taken the lane.
+
+- **Every start door asks it before a job exists** (`runtime/ready.py::before_the_lane`): the
+  pickup (the poller's `ready_to_start`, between `scan_todo` and `start_jobs`, patched
+  `ready-before-the-lane`), the manual scan, a start by name (the panel, `beeverforge act start`,
+  the command-line starter), the ask to queue and the attended `beeverforge run`. A card it does not
+  verify never takes a lane and never starts a job. The job's own pre-flight (`preflight_check`)
+  only reads the verdict its door recorded (`ready.in_the_job`): no model and no checkout while
+  the lane is held; a card that changed since is `unverified`, and its job ends `skipped` with no
+  pass, the card left in its queue for the next door.
+- **The order** (`activities._do_preflight`): a verdict recorded for the card's digest and the
+  commits a run would have (the code head, the context commit it is lent) is not judged again;
+  else the card's CONTRACT is validated, deterministically (`product/contract.py`, ADR-0054
+  amended) — what is missing is routed by cause, and a complete contract that resolves is ready
+  with no model asked; else the card is REHEARSED.
+- **The rehearsal is ONE call** carrying D2's INVEST question, the waits question (#1025) and a
+  PLAN: per criterion, what it reads, what it changes or creates, and the check that proves it — or
+  a `missing` item (what is needed, where it looked, who can supply it, its kind). Read only, with
+  exactly the builder's reach (the code checkout, the product's documents lent at the commit a run
+  would be lent, the requirement's text, and what people said on the card since its last run, as
+  the run itself is handed it — amended below) and a small fixed budget (`REHEARSAL_MAX_TURNS`).
+- **The platform verifies the plan, it does not trust it** (`runtime/rehearsal.py::verify`): every
+  cited input resolves, every changed file exists, every created file has a place a run may write
+  (its folder is the card's work — amended below), every check is executable, every criterion is
+  planned. An unverifiable citation is a `missing` item. A verified
+  plan is recorded with the verdict and handed to the builder as its `## Plan` (`JobRunner.
+  _rehearsed_plan`) — at a gate only, see the amendment of 2026-12-12 below; a split child is
+  still rehearsed and never split again.
+- **D7-1 is reversed for this gate**: a pre-flight that cannot run (a clone that failed, a model
+  that is down, a verdict nobody can read) starts NOTHING where the door is a gate (in shadow,
+  its default since the amendment below, the card starts unjudged). The card is tried again at the
+  next door, and after `ready.TRIES` doors in a row the operators are told
+  (`BEEVERFORGE_REHEARSAL_COULD_NOT_RUN`). `preflight.enabled: false` — the operator's own switch —
+  and an e2e card are still admitted without a rehearsal, recorded as `not-rehearsed`.
+- **A split is taken at the door**, before any job of the card exists (`_do_split`).
+- **Nothing the pre-flight finds parks a card**: an `unclear` sizing is the card's content, routed to
+  the product owner (ADR-0048 amended). No Needs Action before a job exists.
+
+## Amended 2026-12-11 (second) — measured, and corrected: a new gate starts as a witness
+
+**What was measured.** Before it went live, the door above was replayed on one real project's
+history with the real model (`tools/evaluate_readiness.py`): 57 cards, 6 that had stopped for a
+person and 51 delivered without a stop. It caught 5 of the 6 and **refused 38 of the 51** — three
+quarters of the work the factory had delivered. Read one by one, not one of the 38 was refused for
+something the card lacked and a person had to supply: 33 were defects of the verification or rules
+wrong in principle, 5 were true observations about cards the builder then delivered by its own
+judgement. And four of the five catches were the same defects, catching by accident. The plans
+themselves were grounded — of some 1,100 citations that named a file, every one named a file that
+was there; what failed verification was labels.
+
+**What was wrong in principle, and what replaces it.**
+
+- **The door asked the wrong question.** It asked "can every criterion be fully planned and proven
+  now, as worded?". The builder asks "is there material or a decision I could only invent?" — and
+  builds everything else. The door predicts the BUILDER's stop, so the rehearsal judges with the
+  builder's bar (`org_defaults/roles/sizer.md`): what does not exist in the code yet is this card's
+  work, or another card's (a wait only when NOTHING of the criterion can be built before it);
+  only material or a decision no tree holds is `missing`. What it notices below that bar is a
+  `notes` line of the step, handed to the builder, holding nothing.
+- **What is verified is what can be absent: files.** A section of the requirement and a passage of
+  the card are locators inside what the builder is handed whole; a plan that words one
+  differently plans nothing that is missing (55 such labels had refused 17 delivered cards). A
+  file resolves in whichever tree holds it, whatever word it was cited with. A test, a document
+  and a created file need a place a run may write; their folder is the card's work.
+- **A criterion about a document is proven by reading** (`read: <path>`, `read: the change`). The
+  door had no word for it, the rehearsal used `manual-verify`, and the verification read that as
+  "needs a person" (12 delivered cards). `manual-verify` keeps its meaning — a person operates the
+  running product — and in a plan with no acceptance on the card it is that question, to the
+  requester, in its own words.
+- **Blame follows the name** (`rehearsal.verify`, `Verified.routed`). A path that does not hold is
+  the CARD's need when the card itself names it, and a person can correct the card. What only the
+  plan named is the REHEARSAL's own failure: a misspelled file it reads is dropped from the plan
+  and counted; a step that does not hold (it changes a file that is not there, its check names
+  nothing the project runs) and a criterion left unplanned leave the card not verified — routed
+  as the factory's (the operators told, the requester told that nothing on the card needs to
+  change), never to the product owner, and rehearsed again when the text or the trees move. When
+  the card ALSO needs something, a person reads only that.
+- **The criteria are numbered for the rehearsal as the platform counts them**
+  (`AgentContext.number_the_criteria`): a criterion with sub-bullets was one to the reader and
+  several to the parser, and "criterion 5" meant different things on each side.
+- **A card too large is seen from the repository's decision records**: when a record gives part of
+  what the card asks to a separate mechanism, the card asks for more than one outcome (the one
+  card the first door missed).
+
+**D9 — the door stands in SHADOW until the operator says `gate`** (`Project.door`,
+`ready.mode_of`; the registry, never the manifest). In shadow the door judges every card at every
+start and records the verdict it would have given (`Verdict.shadow`), and HOLDS NOTHING for it:
+nothing is said on the card, nothing is routed, the card starts, and a door that could not run
+starts it unjudged. What stopped a start before this door existed stops it in both modes — what
+the card declares against the start check, a split, a card that cannot be sized, a decided wait:
+shadow isolates the NEW judgement, it does not switch older ones off.
+
+- *Why a default of shadow.* A replay is a sample of the past with labels written afterwards, and
+  the set held two cards whose stopped text was known and whose cause was the card. Recall cannot
+  be proven on that; it can only be disproven. And the costs are asymmetric: a false refusal stops
+  good work and costs a person's time on most cards, a miss costs one run and frees the lane at
+  once (ADR-0010 amended). A default of `gate` would have put the first door, as measured, in front
+  of every lane the day it was deployed.
+- *What shadow counts that a gate cannot.* At a gate a false hold nobody forces is never seen: a
+  person rewords the card until the door lets it by. In shadow every card runs, and the four cells
+  are counted whole (`ready.held`, `ready.delivered`, `ready.escaped`): WOULD HAVE HELD (once per
+  card and text), of those FALSE HOLDS (delivered) and CAUGHT (ended without delivery for the
+  door's kind of cause), and ESCAPED (a card it would have started that ended so). At a gate, HELD
+  counts every refusal. On the costs read and the floor, with how the door stands.
+- *Promotion is the operator's decision, per project*, read off those counters. A verdict taken in
+  shadow is not taken again for the same text and trees, and the day the project says `gate` the
+  same verdict holds the card and is routed, with no model asked.
+
+**After the correction**, the same history replayed (one more run of the real model): the two
+stopped cards whose cause was the card are caught; the two that had stopped because the builder
+could not open the product's documents start (the cause was removed, and the replay counts them
+apart as MADE DELIVERABLE); 50 of the 51 delivered cards start. The one refused carries a true
+contradiction between two of its own sentences, which the builder had resolved by a decision of
+its own. The replay's set, its labels and its per-card reading are the deployment's, never this
+repository's; the generic fixture under `tests/fixtures/ready_before_the_lane/` carries one card
+per class.
+
+## Amended 2026-12-11 (third) — the rehearsal reads everything the builder is handed
+
+"Exactly the builder's reach" gained two parts the same day, from another line of work, and the
+door follows both:
+
+- **What lifted a card's hold reaches the builder** (ADR-0055 amended): what people said on the
+  card since its last run ended without delivering is in the builder's brief — since 2026-12-13
+  as an instruction only where its author may instruct the card, as context otherwise.
+  The door reads it through the function the run reads it through (`endings.instruction_for`),
+  hands it to the rehearsal (`rehearsal.ask(said_since=)`, rendered by the same section of the
+  brief on every harness), and the role is told that this part of the thread — and no other
+  comment — is in the builder's reach. Without it the door was STRICTER than the builder on
+  exactly the card a person had just answered: it called missing what the builder would read.
+- **A verdict holds for what was said, as for the text and the trees** (`Verdict.instruction`,
+  `ready.spoken`): one taken before a person answered is not the verdict of the run that will read
+  the answer, and the card is rehearsed again. A refusal that holds is recorded after its routing —
+  it may itself be an ending, after which what was said before is no longer handed to the next
+  run — so the next door reads the refusal and pays for no second answer to the same card.
+- **The pin fixes the requirement, not the library** (ADR-0056 amended): a run is lent the
+  documents' head as it starts, so the door's reach is the head — a document filed after the card
+  was written resolves — and the requirement is read at the commit the card pins.
+
+## Amended 2026-12-12 — a criterion's kind is taken as given, and the door reads the card after the start check wrote on it
+
+The start check now decides, before a card runs, what proves each criterion — a READING of what the
+card delivers or a CHECK something executes (ADR-0054 amended, `contracts/criteria.py`) — and what
+the card delivers (ADR-0055 amended), and writes both on the card through its door. The door before
+the lane runs the same pre-flight, so the two had to be put in one order.
+
+- **The kind is the card's, and the door takes it as given.** A declared reading names its proof:
+  `contract.executable` answers True for it, at writing and at a door, and None for a bare `check`
+  (the kind, and no check named: the card is rehearsed, never refused). In `rehearsal.verify` the
+  check a plan worded for a criterion that is a reading is not asked to be executable, is never
+  `manual-verify` and never missing, and the step handed to the builder says the card's kind. The
+  same class as `read:`: a door that asked a document's sentence for something to run refused
+  delivered cards. The kinds are read by the rule the start check writes by (`readiness.kinds_of`),
+  never decided again: a replay, which writes nothing, and a door that could not write them read
+  the answer a written card carries.
+- **The order in the pre-flight.** A recorded verdict for the card as it reads; the contract; what
+  the card delivers, said on it before the rehearsal is paid for; the rehearsal — told, by the one
+  rule that decides it (`delivery.delivery_of`), where a card that delivers documents into the
+  product's context repository writes them, or its plan would send the builder to the code
+  repository against its own brief; what the card waits for; its criteria's kinds, for a card the
+  sizer found fit; then the plan verified and the verdict recorded.
+- **The card is read again after each write** (`_read_again`): the writes go through the card's
+  door and the card reads differently, so the plan is verified against the card as its run will
+  read it and the verdict carries THAT digest — the one the job's own pre-flight compares — and
+  what its run is handed of what people said, read again through the function the run reads it
+  through. The platform's writes never change a criterion's text: a card whose criteria read
+  differently was changed by somebody meanwhile, keeps the verdict of the text that was judged,
+  and is judged again at its next door.
+- **Shadow switches nothing older off.** A card whose contract the door would have held used to
+  start, in shadow, without the sizer's pass: no split, no decision of what it waits for, no kinds.
+  It goes on now as every card that starts does, and what the contract found is recorded at the
+  end as what the door would have held it for.
+
+## Amended 2026-12-12 — in shadow a plan is measured, never handed
+
+Shadow was agreed as "measure, hold nothing, change nothing", and the door handed a verified plan
+to the builder in both modes: a run in shadow was not the run it would have been, and nothing said
+whether the plans were any good.
+
+- **The plan leaves the record only at a gate** (`ready.handed`, the one place: the door's answer,
+  the pre-flight's, the builder's `## Plan`). In shadow the builder's brief is what it was before
+  the door existed.
+- **A recorded plan is counted** where every verdict is recorded (`ready.record`), once per card
+  and text, in both modes.
+- **At the end of the run the plan is compared with the change** (`ready.compared`, called by the
+  worker's `run_job` inside its heartbeat): per planned proof — the file a step's check names,
+  else the files it creates — present in the change or not. Mechanical, no model. The run's result
+  carries the files its change touched (`RunResult.changed_paths`, cut for the payload, with the
+  true number in `changed_count`; None is "nothing says", never zero), and a documents delivery is
+  its documents. A proof found is present whatever else is unknown; one not found is absent only
+  when the change is known whole; otherwise the plan is neither matched nor unmatched, and the log
+  says so by name.
+- **Three counters** on the costs read and the floor: plans recorded, compared, matched. A
+  comparison never costs a job its result.
+
+The alternative — handing the plan in shadow and comparing anyway — measures a builder following
+instructions, not a plan: only a builder that never saw the plan says whether the plan was the work.

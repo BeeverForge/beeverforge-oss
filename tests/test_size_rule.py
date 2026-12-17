@@ -97,8 +97,8 @@ def test_the_sizer_prompt_is_unchanged_without_a_rule_and_drops_the_conflict_wit
 
 #: sha256 of `role_prompt("sizer")` as a project with no size rule reads it: the role's own text,
 #: with no word about rules (#1146). Re-pinned when the sizer's own instructions change, last
-#: for the cards a card names (`waits`, #1025).
-_SIZER_BEFORE = "cb45b82101a19b19adfbe97e2ab3d151c3ed27498e364fbe3f2850089591ed20"
+#: for the plan each criterion gets in the one pre-flight call.
+_SIZER_BEFORE = "c4cb7057f622bb6c15a928e1e7c41750f6fc639312468f3e9f40bf9358bad734"
 
 
 def test_the_sizer_prompt_is_byte_identical_with_no_rule():
@@ -160,7 +160,8 @@ class _Sizer:
 
 
 def _preflight(git_bed, tmp_path, monkeypatch, manifest_yaml, files, verdict,
-               title="Add feature", native=False, checkout=None, manifest=None, raw=""):
+               title="Add feature", native=False, checkout=None, manifest=None, raw="",
+               gate=False):
     from beeverforge.runtime.temporal.io import PreflightInput
 
     def git(*a):
@@ -189,6 +190,13 @@ def _preflight(git_bed, tmp_path, monkeypatch, manifest_yaml, files, verdict,
     monkeypatch.setattr(bot_mod, "forge_token", lambda: None)
     monkeypatch.setattr(factory_mod, "github_app_token_from_env", lambda: None)
     monkeypatch.setenv("BEEVERFORGE_REPO_CACHE", str(tmp_path / "cache"))
+    # THE DOOR AS IT SHIPS (`ready.DEFAULT_DOOR`: a witness, which holds nothing new): these are
+    # tests of the sizing, and their scripted sizer answers no plan — which a gate, the suite's own
+    # default (`tests/conftest.py`), would hold the card for before its sizing is read. `gate`:
+    # the test is about a card the pre-flight could not check, which only a gate says on the card
+    from beeverforge.runtime import ready
+
+    monkeypatch.setattr(ready, "DEFAULT_DOOR", ready.GATE if gate else ready.SHADOW)
     sizer = _Sizer(verdict)
     if native:
         # THE REAL CLAUDE CODE SIZER (`ClaudeCodeAdapter.size`), only its model call faked, as the
@@ -274,7 +282,8 @@ def test_a_project_with_no_rule_is_sized_with_the_built_in_wording(
 
 def test_an_unreadable_rule_degrades_to_fit_with_a_note_on_the_card(
         git_bed, tmp_path, monkeypatch):
-    got, sizer, tracker = _preflight(git_bed, tmp_path, monkeypatch, _WITH_RULE, {}, _SPLIT)
+    got, sizer, tracker = _preflight(git_bed, tmp_path, monkeypatch, _WITH_RULE, {}, _SPLIT,
+                                     gate=True)
     assert got.verdict == "fit" and got.degraded and "size rule" in got.degraded
     assert not sizer.prompts  # nothing was spent on a sizing that could not follow the rule
     assert tracker.comments  # visible: the card says it went unsized
@@ -283,16 +292,18 @@ def test_an_unreadable_rule_degrades_to_fit_with_a_note_on_the_card(
 def test_a_sizer_with_no_verdict_still_degrades_to_fit_under_a_rule(
         git_bed, tmp_path, monkeypatch):
     got, _, tracker = _preflight(git_bed, tmp_path, monkeypatch, _WITH_RULE,
-                                 {"rule.md": RULE}, "no json")
+                                 {"rule.md": RULE}, "no json", gate=True)
     assert got.verdict == "fit" and got.degraded and tracker.comments
 
 
 def test_a_split_child_is_still_fit_under_a_rule(git_bed, tmp_path, monkeypatch):
     # A child with no generation marker was made before generations were written: it counts as
-    # spent (#1147), so it is never sized again — even under a rule — and a resume re-splits nothing.
+    # spent (#1147), so it is never split again — even under a rule — and a resume re-splits
+    # nothing. It is rehearsed once for its plan, as every card nobody wrote by contract is, and
+    # the `split` the rehearsal answers is read as `fit`.
     got, sizer, _ = _preflight(git_bed, tmp_path, monkeypatch, _WITH_RULE, {"rule.md": RULE},
                                _SPLIT, title="Part a [auto-split of #1]")
-    assert got.verdict == "fit" and not sizer.prompts
+    assert got.verdict == "fit" and not got.children and len(sizer.prompts) == 1
 
 
 # ---- the planner's gate -------------------------------------------------------------------

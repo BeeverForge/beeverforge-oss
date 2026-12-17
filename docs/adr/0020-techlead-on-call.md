@@ -168,3 +168,37 @@ arrive are worth reading, because they are the ones nothing automatic could fix.
 - The `will-stop` finding is also a conversation: a queued card failing the start check on
   something only a person can settle opens a `soon` needs-action session (ADR-0048), once per card
   and situation, and the session is settled when the card starts or the block clears.
+
+## Amended 2026-12-11 — a person's comment on a card is answered on the card
+
+People were told "say it on the card — a job that resumes reads its comments", wrote their decision
+there, and nobody answered. The Tech Lead's hourly round now answers every comment a person writes
+on a card (`techlead/comments.py`), once, on the card, in the comment's language: a comment that
+lifts a hold — the card's last run ended without delivering, and a person spoke after it, the rule
+the start door counts by — has the card asked for the queue through the start doors, and the reply
+says the answer; any other comment is answered by the Tech Lead's own read of the factory, told to
+say what it understood, what it changed or that it changed nothing and why, and what happens next;
+a comment on a card whose job waits on a person stays that park's answer. The platform's own
+comments are never answered, and the Tech Lead's replies carry a marker so they are never answered
+either and the card read shows them as the Tech Lead's (`role: "techlead"`). One reply per comment,
+by the comment's id (its author, time and words), kept in the ledger (`TL_COMMENT`); a round reads
+the threads of the cards updated in the last three days and answers at most `MAX_PER_ROUND`, and
+logs what it left (`BEEVERFORGE_TL_COMMENTS_LEFT`). The card read says whether this happens at all
+(`comments_answered`, `comments.answered_here`): true when the project's rounds are on — the
+hourly watch that answers runs, whether or not its pickup is (amended 2026-12-13) — and false
+otherwise, so a page promises "the Tech Lead will answer here" only where a reply will come, and
+never against an older core, which serves no such field.
+
+## Amended 2026-12-12 — the reply on a card held at a gate says what holds it and who releases it
+
+"A comment on a card whose job waits on a person stays that park's answer" was one fixed sentence:
+"Its job is stopped and waits on a person: the job reads your comment when it is answered, and
+nothing else changed". A person who called a card stuck and pasted its pull request's description
+was told that, which named neither the gate nor a door, and told somebody the job had asked nothing
+that the job would read them. The reply now reads the gate from the job's state as the engine gives
+it — `view.job_detail`: what it waits on (`action`), the note it left, the review's reading — and
+says, in the comment's language, what holds the card in one sentence from that reason, who releases
+it with the exact words they can say to the Tech Lead (`merge #N`, `adjust #N: …`, `discard #N`,
+`resume #N`, `skip #N`, or the card's production approval), and whether it frees itself (a merge
+the policy makes once the checks pass, a usage limit that resets) or waits for that answer
+(`comments.held_reply`). A gate that cannot be read still says what the job waits on and the words.

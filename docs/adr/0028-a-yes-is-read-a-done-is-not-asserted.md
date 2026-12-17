@@ -196,3 +196,103 @@ possible in silence.
   prompt, not a guarantee.
 - **More latency on confirmation** — one extra turn before the write. Acceptable: writing is the step
   that spends money.
+
+## Amended (2026-12-11): a yes answers what was last asked in its conversation
+
+Every deterministic reader of an assent — the staged act's yes and no (a needs-action answer and a
+gate's are staged acts), the acceptance's verdict and its judge, a lapsed draft brought back by a yes,
+the expired-proposal notice, a card's held question, and the decisions a reply closes — now asks one
+question first: was the thing it settles what the newest line of the role or the platform in this
+conversation asked (`product/last_asked.py`)? Each role or platform line records what it asked
+(`transcript.ASKS_MARK`): a staged act by a digest of its token, a platform question by its subject,
+a card's question, or `said`. A yes refused out loud leaves its act asked; an act staged by an
+executor without its buttons is what its reply asks. If the last thing asked was the role's own
+question, the message goes to the role with the act still staged and the acceptance still open. When
+the record cannot say, the order is the one it always was. The judge (`module.confirmed`) runs only
+for the act just asked, so a conversation with a proposal staged no longer pays for it on every
+reply.
+
+## Amended (2026-12-12): a yes that restates the proposal is a yes, and a yes that changes it says what changed
+
+The role proposed "record your decision on the card and ask the Tech Lead to queue it"; the person
+answered "Yes. Record the following decision on card #11 under my name and ask the Tech Lead to
+queue and start #11 only", the decision restated — and was proposed the same thing again. The word
+list reads a yes only when every word is an assent, and the judge read the restatement as a change.
+Before the judge, and only for the act last asked of that person, a message is now read as a
+RESTATEMENT by what it is made of (`product/restated.py`): its first clause asserts assent and it
+asks no question; it names no card the proposal does not carry; every text it dictates is the
+proposal's own, word for word, or it repeats none; and nothing beyond the proposal's own words is a
+contrast, a condition or a negation (`assent.CHANGES`). Such a message confirms the proposal, a
+batch included. What this does not settle is judged as before; a yes the judge reads as a change
+takes the proposal off the table, and when the role proposes the same act on the same card again,
+the reply says only what changed from what was proposed, line by line and cut to the words that
+moved, then one question (`engine._only_what_changed`) — never the whole proposal over. And the
+role's grammar says a decision stated with the act the person authorises IS that act, in their
+words — never a suggestion of its own.
+
+## Amended (2026-12-12, the sandbox check): an act no reader could take is said as not done
+
+A done is not asserted — and neither is an act the reply's own reader could not take. The product
+owner answered "passo-lhes já o problema" over a notice to the operators whose marker held a `;` of
+its own; the reader took one `;` at most, the net stripped the marker with a warning, and the
+sentence claiming it reached the person. The product owner's net (`role._sweep`) now names what
+it strips, for a marker balanced or left open, and the Tech Lead's lost notice goes through the
+same classed line (`role.said_lost`): a marker that names an act the grammar teaches
+(`role.LOST_ACT_OF`, read off the markers themselves, in any case and with its accents, and only
+as a marker — a name in capitals whatever follows it, any other name with its colon, so a wiki
+link names none; one with nothing in its body goes to the net before any reader takes it) is
+logged `BEEVERFORGE_PRODUCT_LOST_MARKER act=<act>` with
+the whole marker, bounded and scrubbed, and the reply ends with one line in the person's language
+saying what did not happen and that it was not proposed, recorded or sent
+(`engine._say_what_was_not_done`, `voice.acts_not_done`). Where the meaning is not in doubt the
+reader is lenient instead: a notice needs only what was seen, and only its card part names a card.
+
+What this does NOT cover: a marker left open is stripped to the end of its own line, and the line
+after it is kept — the net cannot tell a wrapped marker's second line from the person's prose, so
+the rest of an open notice reaches the person. A marker its reader takes with a body it then
+cannot use (`[[ESPERA: #27; ; ]]`) is dropped by that reader, not by the net. The Tech Lead's
+other tags (`SUGGEST`) are still swept by its own net without a word.
+
+## Amended (2026-12-12, the sandbox check): what a yes performed is the platform's record
+
+A done is not asserted by the role — and a done the platform did is not taken back by it either.
+After a batch was confirmed and both its cards written, the role retracted the confirmation's
+"Feito: 2 de 2" at its next turn: the line was recorded as the role's own, and its prompt said a
+write's "result never comes back to you". Every yes's executor now says what it performed, card by
+card (`confirm.Performed`: act, card or `REQ-NNNN`, written now or not, unchanged, the sentence),
+on the typed yes, the restated one and the click; a queue and an order one row per card. A yes
+that found its act already done — a card or a defect filed before, a requirement dropped before, a
+decision already registered, an acceptance given before, criteria already there, a Tech Lead answer
+given before — or that waits for the code is `unchanged` (`confirm.Already`); one after which
+nothing was written — refused, broken, an instruction not written (`confirm.Unwritten`), no file
+filed, a card the board did not take — is not written, with why. Neither is ever `written`. A
+requirement draft names no card: its number is the staged prediction. A ticket's and a defect's
+row name no card either; their sentence does. It is recorded on the
+answer's row (`transcript.PERFORMED_MARK`), rendered to the role as the PLATFORM's line with each
+card's outcome first (`transcript.render_lines`), and carried on the `reply` frame, the history's
+turns and the click's answer as `performed`; and the prompt says what a write did comes back only
+as the platform's own line.
+
+What this does NOT cover yet: the platform's lines appended to a reply the role wrote — the notice
+to the operators, a reopened acceptance — are recorded inside the role's turn, as its words.
+
+## Amended (2026-12-13): the claim of an act not done is replaced, never contradicted
+
+"O seu sim é a aceitação dessa entrega", said the reply to a yes that answered another question;
+"não há o que aceitar", said the platform right under it. Every act refused before its yes was said
+as the role's reply and then why not, and the line about a marker no reader could take (above) stood
+under the sentence that claimed the act. The person read both, and the question their yes answered
+went unanswered.
+
+- **An act not done is one kind of sentence** (`engine.Undone`): every branch that refuses before a
+  yes returns it, and so do a draft that came to nothing and a lost marker.
+- **The role writes its reply once more**, told what was not done, why, and what it had asked that
+  person last (`engine._said_again`); the platform's own sentence says what happened. The second
+  reply is read like the first and may propose the right act. One that claims the act again, or does
+  not come, is not said: the platform's sentence stands alone. One extra model call, only for a
+  reply that announced an act the platform did not do; a draft that came to nothing is not drafted
+  again.
+- **The role's own notes keep their reply.** A plan line or a decision it asked for, written so no
+  reader could take it, is no claim to the person: the reply stays, with the line under it, as above.
+- **A bare yes answers what was asked LAST**, in the role's prompt too (`acts.grammar`), as the
+  platform's settlers have read it since `product/last_asked.py`.

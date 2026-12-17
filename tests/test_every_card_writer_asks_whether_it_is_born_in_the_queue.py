@@ -99,6 +99,9 @@ WRITERS = {
     # #437's review: the check-and-create moved under `report`'s lock, into `_report`
     ("beeverforge/ops/impediment.py", "_report"): "_report",
     ("beeverforge/onboarding/preview_propose.py", "_as_card"): "_as_card",
+    # `records move`: the one card for the code repository's half asks through `held`, and a board
+    # that would start it, or cannot say, stops the move before anything is filed
+    ("beeverforge/onboarding/records_card.py", "file"): "held",
 }
 #: Where a `create_ticket` is not a writer but the port: a row implementing it, and the in-memory
 #: harness a contributor's adapter is run against.

@@ -15,11 +15,16 @@ from beeverforge.techlead.classify import (
     REQUIREMENT,
     TRANSIENT,
     TREE,
+    TRY_AGAIN_SECONDS,
+    TRY_FOR_SECONDS,
     UNKNOWN,
     Remedy,
     Verdict,
     classify,
+    given_up,
+    next_try,
     remedy_for,
+    unanswered,
 )
 from beeverforge.techlead.conversation import Answer
 
@@ -34,9 +39,14 @@ __all__ = [
     "REQUIREMENT",
     "TRANSIENT",
     "TREE",
+    "TRY_AGAIN_SECONDS",
+    "TRY_FOR_SECONDS",
     "UNKNOWN",
     "Remedy",
     "Verdict",
     "classify",
+    "given_up",
+    "next_try",
     "remedy_for",
+    "unanswered",
 ]

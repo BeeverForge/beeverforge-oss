@@ -226,15 +226,19 @@ def _act(name: str, *, who: str = "rob", product: bool = False, **params):
 SHELL_USER = "rob"
 
 
-def _as_written(note: str, monkeypatch):
-    """The command the watch's note names, run by the REAL `beeverforge` CLI as a person types it
-    in a shell where the factory runs — so the test runs what the card says, not what the test
-    believes it says. Returns typer's result: its exit code and what the shell printed."""
+def _as_written(note: str, monkeypatch, ref: str = ""):
+    """The command the watch's note names FOR WHOEVER RUNS THE FACTORY (#979), run by the REAL
+    `beeverforge` CLI as a person types it in a shell where the factory runs — so the test runs
+    what the card says, not what the test believes it says. The part of the note a person reads
+    names no act (T3): the platform delivers the card itself when a later green deploy contains
+    it. Returns typer's result: its exit code and what the shell printed."""
     from typer.testing import CliRunner
 
     from beeverforge.cli import app
 
-    [command] = [part for part in note.split("`") if part.startswith("beeverforge act ")]
+    said, _, operator = note.partition(after_merge.OPERATOR)
+    assert "card_move" not in said, "the note asks a person to deliver the card"
+    [command] = [part for part in operator.split("`") if part.startswith("beeverforge act ")]
     monkeypatch.setattr("getpass.getuser", lambda: SHELL_USER)
     return CliRunner().invoke(app, shlex.split(command)[1:])
 
@@ -251,7 +255,7 @@ def test_the_act_the_held_card_names_delivers_it_and_tells_whoever_asked(
     assert note in _said_on(tracker, ref), "the watch's park did not say why on the card"
     assert told == [(KEY, _went_in(ref))], told
 
-    ran = _as_written(note, monkeypatch)
+    ran = _as_written(note, monkeypatch, ref)
 
     assert ran.exit_code == 0, ran.output
     assert f"moved {ref} to done" in ran.output and "delivered" in ran.output, ran.output
@@ -306,7 +310,7 @@ def test_a_board_that_calls_its_done_something_else_still_takes_the_command_on_t
     note = _merged_and_held(by_note, "failure")
     _merged_and_held(by_name, "timeout")
 
-    ran = _as_written(note, monkeypatch)
+    ran = _as_written(note, monkeypatch, by_note)
     dragged = _act("card_move", project=ROOM, issue=by_name, column="Concluído")
 
     assert ran.exit_code == 0, ran.output
@@ -509,7 +513,7 @@ def test_a_held_card_moved_since_is_no_longer_the_watchs_to_deliver(deployment, 
 def test_a_deployment_that_keeps_no_record_says_so_and_moves_nothing(deployment, tracker, board,
                                                                      told, monkeypatch):
     ref = _asked_for(deployment, tracker, board)
-    board.set_column(issue=ref, issue_url="", name="Needs Action")
+    board.set_column(issue=ref, issue_url="", name="Needs Tech Intervention")
     monkeypatch.setenv("BEEVERFORGE_METRICS_SINK", "null")
 
     out = _act("card_move", project=ROOM, issue=ref, column="done")
@@ -683,12 +687,15 @@ def test_the_record_says_whether_it_merged_and_whether_its_deploy_holds_it(rows,
     assert reading.held_by_its_deploy(history) is held
 
 
-def test_the_note_names_the_act_with_and_without_the_card():
-    """With the card it names the command; without (a caller that does not know it) the act."""
+def test_the_note_says_merged_and_being_looked_at_and_names_no_act_for_a_person():
+    """CHANGED BY T3: the note asked a person to move the card into Done; the platform delivers it
+    itself when a later green run contains the merge. A person's move into Done still delivers it
+    (the rows above): the note names that act for whoever runs the factory only."""
     with_card = after_merge.not_deployed("staging", "failure", 30, project="acme", issue="12")
     without = after_merge.not_deployed("staging", "timeout", 30)
+    said, _, operator = with_card.partition(after_merge.OPERATOR)
 
-    assert with_card.startswith("The staging deploy failed: ") and "not on staging" in with_card
-    assert "`beeverforge act card_move -p acme -i 12 -P column=done`" in with_card
+    assert said.startswith("The change is merged. The staging deploy failed")
+    assert "not on staging" in said and "card_move" not in said
+    assert "card_move -p acme -i 12" in operator
     assert "was not seen to finish within 30 minutes" in without
-    assert "`card_move` with `column=done`" in without

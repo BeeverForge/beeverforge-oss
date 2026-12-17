@@ -601,6 +601,23 @@ What the role asserts about how the product behaves now, it checks in the code
 The tech-lead already holds both halves at the moment it answers, and the product role, once D16
 mounts every source, does too.
 
+**Amended (2026-12-14, #1460):** a stale concept is no longer named and kept; it is left out. A
+concept or a flow the turn's own check finds stale or missing is removed from the turn's own view
+— not in the folder the role reads, not linked from the index it opens, not a row of the flows it
+is told about — and one line per source, never cut by the blind spots' bound, says how many were
+left out and which folders' code to read instead: "N of M descriptions of <source> do not match
+its code and were left out: read the code for these areas: <folders>". A source whose code could
+not be mounted has nothing checked, so none of its concepts is given either. A concept that cites
+code and records no fingerprint is given, marked "not verified" in the index and at the top of its
+file: nothing can say it moved, and a person's answer about a file would otherwise be dropped with
+it. The published bundle is never touched, and a turn whose own view could not be made reads an
+empty view of its own, never the shared directory, which holds every published description. The
+tech-lead's pack and the material lent to a builder's run go through the same function
+(`knowledge/reader_view.py`). *Why:* on a deployment the role's view held 285 descriptions of one
+source that no longer matched its code, linked from the index it reads first, while the section
+that named them was bounded at fourteen lines; a name in one place does not undo a file in
+another, and knowledge of the code that is out of date is worse than none.
+
 ### D21 — Blind spots are said out loud
 
 Coverage and gaps are measured per source, in each bundle's `okf.yaml`, and the role says them

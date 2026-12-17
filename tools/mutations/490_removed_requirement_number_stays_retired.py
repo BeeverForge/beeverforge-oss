@@ -169,9 +169,10 @@ MUTATIONS = [
      "                getattr(self, \"_board_tickets\", None) or [], requirement.number)}:\n",
      f"{LOOPS}::test_a_removed_requirements_card_is_not_reused_as_one_executing_the_new_one"),
     ("TODAY'S DEFECT: the person is told \"requirement 1\", another text now", FOLLOWUP,
-     "    return _named_as_filed(loop, corpus, language, _DELIVERED_FILED, _DELIVERED_REQ, "
+     # re-pinned 2026-12-11 (K8): the sentence also names a delivered document
+     "    return (_named_as_filed(loop, corpus, language, _DELIVERED_FILED, _DELIVERED_REQ, "
      "sig=sig)\n",
-     "    return _named_as_filed(loop, None, language, _DELIVERED_FILED, _DELIVERED_REQ, "
+     "    return (_named_as_filed(loop, None, language, _DELIVERED_FILED, _DELIVERED_REQ, "
      "sig=sig)\n",
      f"{LOOPS}::test_the_person_is_told_the_requirement_as_it_was_filed_not_the_new_one"),
     ("the announcement reads no corpus", LOOPS_DOOR,

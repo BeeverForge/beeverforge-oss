@@ -64,9 +64,12 @@ class Memory:
         self.n = 0
 
     def record(self, project, *, thread, role, text, actor="", channel="", message_id="",
-               in_reply_to="", addressed=True, at="", kind="answer", received=""):
+               in_reply_to="", addressed=True, attachments=None, at="", kind="answer",
+               received="", asks="", filed=None, performed=None, **_kw):
         # the transcript keeps which message a turn is and what it answers (#266 slice 4), whether
-        # it was addressed to the role (#266 slice 6), and what kind of reply it was (#457)
+        # it was addressed to the role (#266 slice 6), and what kind of reply it was (#457); it
+        # takes every argument the real `transcript.record` takes, so a caller that passes a new
+        # one (`performed`, what a yes did) is not refused by the stand-in
         self.n += 1
         self.turns.setdefault(thread, []).append(Turn(role=role, text=text, ts=f"t{self.n}",
                                                       actor=actor, addressed=addressed))
@@ -555,7 +558,11 @@ def test_the_page_context_reaches_the_engine_as_the_card_the_person_is_looking_a
             context={"page": "card", "project": "books", "card": "42"})
         reply = until(ana, answered("why did this stop?"))[-1]
     assert chat.engine.arrivals[-1].context == {"page": "card", "card": "42"}
-    assert "card #42" in reply["text"] and "Relatório mensal" in reply["text"], reply
+    # the frame is what the panel is SERVED, which carries the links (T4); the engine was asked in
+    # the plain words
+    from beeverforge.product.links import plain
+
+    assert "card #42" in plain(reply["text"]) and "Relatório mensal" in reply["text"], reply
     assert "the tests failed on the date parser" in Role.handed[-1]
     assert Tracker.read == ["42"]
 

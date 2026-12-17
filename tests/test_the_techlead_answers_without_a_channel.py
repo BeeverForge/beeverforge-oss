@@ -304,7 +304,7 @@ def test_the_waiting_line_actually_carries_the_open_loops(monkeypatch):
 
     loops = [open_loop(QUESTION, "412", owner=OWNER, ts="2026-08-01T10:00:00"),
              open_loop(DELIVERY, "7", owner=OWNER, ts="2026-08-01T11:00:00")]
-    monkeypatch.setattr(loop_store, "read", lambda name: list(loops))
+    monkeypatch.setattr(loop_store, "read", lambda name, **_k: list(loops))
 
     line = waiting_line("demo")
 

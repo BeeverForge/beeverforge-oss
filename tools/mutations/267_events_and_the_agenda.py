@@ -61,9 +61,10 @@ MUTATIONS = [
     ("an announcement enters as an answer, published the moment it arrives", DOOR,
      "        ack = await _admit(event, project=project, client=client, kind=EVENT_KIND)\n",
      "        ack = await _admit(event, project=project, client=client)\n"),
+    # re-pinned 2026-12-11: the line now also carries `asked` (a needs-action conversation)
     ("the door drops what kind of item it enqueues", DOOR,
-     '                       kind=kind if event else "")\n',
-     '                       kind="")\n'),
+     '                       kind=kind if event else "", asked=asked)\n',
+     '                       kind="", asked=asked)\n'),
 
     # ── a proactive message waits its turn ───────────────────────────────────────────────────────
     ("an event is published the moment it arrives, inside the turn in progress", CONVERSATION,
@@ -139,7 +140,7 @@ MUTATIONS = [
      "                                    f\"{__import__('uuid').uuid4().hex}\",\n"),
     ("a room post goes beside the door again", ACTIVITIES,
      "    del channel, cfg  # the product's room is read from the project, like every other gate "
-     "here\n    if not events.to_room(project, text):\n",
+     "here\n    if not events.to_room(project, text, asks=asks):\n",  # re-pinned 2026-12-11 (K2)
      "    if not channel.say(project=project, channel=events.room_of(project), text=text):\n"),
 
     # ── the other events: once each, to the requester, else the room ─────────────────────────────
@@ -147,8 +148,8 @@ MUTATIONS = [
      '            if event_id in data["told"]:\n',
      "            if False:\n"),
     ("a red check is one event per card, not per pull request", EVENTS,
-     "    return _once(project, _event_id(CI_RED, project, card, pr_url), lambda: (\n",
-     "    return _once(project, _event_id(CI_RED, project, card), lambda: (\n"),
+     "    return _once(project, _event_id(CI_RED, project, card, pr_url), lambda: _in(\n",
+     "    return _once(project, _event_id(CI_RED, project, card), lambda: _in(\n"),
     ("the repair pass no longer tells the product role", ACTIVITIES,
      "    await asyncio.to_thread(_the_checks_went_red, inp)\n",
      ""),
@@ -162,11 +163,12 @@ MUTATIONS = [
      '                at_the_merge_gate.append((ticket, str(payload.get("pr_url"))))\n',
      "                pass\n"),
     ("a preview is said to the room, not to the card's requester", EVENTS,
-     "        conversation_for(project, card),\n        voice.preview_up(",
-     "        room_of(project),\n        voice.preview_up("),
+     "        project, conversation_for(project, card), lambda language: voice.preview_up(\n",
+     "        project, room_of(project), lambda language: voice.preview_up(\n"),
     ("a document is said to the room even when it was brought elsewhere", EVENTS,
-     "        conversation or room_of(project),\n",
-     "        room_of(project),\n"),
+     "        project, conversation or room_of(project), lambda la"
+     "nguage: voice.document_ingested(\n",
+     "        project, room_of(project), lambda language: voice.document_ingested(\n"),
     ("a project with no product role is told events anyway", EVENTS,
      '    return cfg is not None and bool(getattr(cfg, "enabled", True))\n',
      "    return True\n"),
@@ -275,12 +277,15 @@ MUTATIONS = [
      "                owed=self._track_defect(key))\n"),
     ("the official cards forget where the requirement was asked for", MODULE,
      "        return self.file_issues(requirement, actor=actor, tracker=tracker, board=board,\n"
-     "                                conversation=conversation, requester=requester,\n",
-     "        return self.file_issues(requirement, actor=actor, tracker=tracker, board=board,\n"),
+     "                                conversation=conversation, requester=requester, "
+     "asked_for=False,\n",
+     "        return self.file_issues(requirement, actor=actor, tracker=tracker, board=board,\n"
+     "                                asked_for=False,\n"),
     ("the breakdown forgets where the requirement was asked for", MODULE,
+     # re-pinned when the breakdown learned its rounds (`rounds_left`), handed on the next line
      "        return self.file_issues(requirement, actor=actor, board=board,\n"
-     "                                conversation=conversation, requester=requester)\n",
-     "        return self.file_issues(requirement, actor=actor, board=board)\n"),
+     "                                conversation=conversation, requester=requester,\n",
+     "        return self.file_issues(requirement, actor=actor, board=board,\n"),
 
     # ── nobody named, and none of the factory's words ───────────────────────────────────────────
     ("a red check is told in the factory's own words", VOICE,

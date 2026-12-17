@@ -10,8 +10,8 @@ TEST = "tests/test_a_pass_that_changed_nothing.py"
 MUTATIONS = [
     ("the pass never says whether it changed anything — every result is unmeasured",
      "beeverforge/orchestrator/machine.py",
-     '                return res.model_copy(update={"code_changed": changed})',
-     "                return res"),
+     '{"code_changed": changed, "pass_changed"',
+     '{"pass_changed"'),
 
     ("the comparison is inverted: a rewrite reads as untouched and a no-op as a rewrite",
      "beeverforge/orchestrator/machine.py",

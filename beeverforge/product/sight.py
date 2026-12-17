@@ -6,8 +6,19 @@ merge; the code mounted for this turn is what runs. So before the role is asked 
 concept of every source's bundle is re-derived against the tree mounted for THAT source, with the
 check the tech-lead already runs (`check_concepts`, ADR-0045's fingerprint) — and the flows that
 cross services (`.okf/flows/`) source by source against the repository each source names
-(`check_across`). A concept whose bytes moved is NAMED STALE in the prompt, the bound grades a
-reading that cites it no higher than `média`, and the answer says so. It is never used as current.
+(`check_across`).
+
+WHAT NO LONGER MATCHES IS NOT IN THE VIEW (D20 as amended, 2026-12-14, #1460). A concept or a flow
+the check finds stale or missing is removed from THIS TURN'S OWN view (`knowledge/reader_view.py`):
+not in the folder the role reads, not linked from the index it opens, not a row of the flows it is
+told about. One line per source, never cut by the bound below, says how many were left out and
+which folders' code to read instead (`Sight.withheld`). A source whose code could not be mounted
+has nothing of it checked, so none of its descriptions is given either. The published context
+repository is never touched. A turn whose own view could not be made no longer reads the SHARED
+directory: it reads an empty view of its own (`ProductModule._own_view`). Only a caller outside a
+turn (`own=False`, the shared directory, which nothing may remove from) still gets each stale
+concept NAMED STALE in the prompt. Either way the bound grades a reading that cites one no higher
+than `média`, and the answer says so. It is never used as current.
 
 BLIND SPOTS, SAID OUT LOUD (D21). An answer that does not say where it is thin gives confidence
 exactly where it is not due. The prompt carries, bounded and with the cut counted:
@@ -80,6 +91,15 @@ class Sight:
     flows: Path | None = None
     #: the published system map, when there is one
     system: object | None = None
+    #: WHAT WAS LEFT OUT OF THE TURN'S VIEW, one line per source (`reader_view.ReaderView.line`),
+    #: said whole and never cut; empty when the view is shared and nothing was removed
+    withheld: list[str] = field(default_factory=list)
+    #: `repo → the titles, folded, of its descriptions left out`; "" is the flows across services
+    left_out_titles: dict[str, set[str]] = field(default_factory=dict)
+    #: the slugs of the flows left out
+    left_out_flows: set[str] = field(default_factory=set)
+    #: whether what does not match was removed from the view: its own, and its sources known
+    pruned: bool = False
     #: why the published system map could not be read; "" when it was, or none is published
     system_unreadable: str = ""
 
@@ -151,10 +171,14 @@ def bundles_of(docs_root: Path, repos: Iterable[str]) -> dict[str, Path | None]:
     return out
 
 
-def look(*, docs_root: Path | None, root: Path | None, mounts, docs_rel: str = "docs") -> Sight:
+def look(*, docs_root: Path | None, root: Path | None, mounts, docs_rel: str = "docs",
+         own: bool = False) -> Sight:
     """The turn's sight. `docs_root` is the context repository in the turn's view, `root` the
     view the role stands in, `mounts` the module's `sources.Mount`s (None: nothing is known of the
-    sources, and nothing is checked), `docs_rel` where the documentation is relative to `root`."""
+    sources, and nothing is checked), `docs_rel` where the documentation is relative to `root`.
+
+    `own`: the view is this turn's own, so what does not match the code mounted for it is removed
+    from it (`_give_only_what_matches`); a shared one is never changed."""
     from beeverforge.knowledge.check import check_across, check_concepts
     from beeverforge.knowledge.flows import FLOWS_DIRNAME, read_flows
     from beeverforge.knowledge.okf import OKF_DIRNAME, OKF_INDEX_FILE
@@ -168,20 +192,23 @@ def look(*, docs_root: Path | None, root: Path | None, mounts, docs_rel: str = "
     sight.bundles = bundles_of(docs_root, repos)
     sight.mounts = {m.repo: Path(root) / m.path for m in (mounts or []) if m.path}
     missing = {m.repo: m.why for m in (mounts or []) if not m.path}
+    reports = {}
     for repo, bundle in sight.bundles.items():
         tree = sight.mounts.get(repo)
         if bundle is None or tree is None:
             continue
-        report = check_concepts(bundle, tree)
+        report = reports[repo] = check_concepts(bundle, tree)
         for c in report.broken:
             bad = next((s for s in c.sources if s.verdict == c.verdict), None)
             sight.stale.append(Stale(repo, c.title, c.verdict,
                                      f"`{bad.path}` — {bad.detail}" if bad else ""))
     flows_dir = Path(docs_root) / OKF_DIRNAME / FLOWS_DIRNAME
     flows = read_flows(flows_dir) if (flows_dir / OKF_INDEX_FILE).is_file() else None
+    across = None
     if flows is not None:
         sight.flows = flows_dir
-        for c in check_across(flows_dir, sight.mounts).broken:
+        across = check_across(flows_dir, sight.mounts)
+        for c in across.broken:
             bad = next((s for s in c.sources if s.verdict == c.verdict), None)
             sight.stale.append(Stale("", c.title, c.verdict,
                                      f"`{bad.path}` — {bad.detail}" if bad else ""))
@@ -196,10 +223,90 @@ def look(*, docs_root: Path | None, root: Path | None, mounts, docs_rel: str = "
             sight.dangling[cap.slug] = broken
             log.warning("BEEVERFORGE_PRODUCT_CAPABILITY_DANGLING slug=%s links=%d — %s", cap.slug,
                         len(broken), "; ".join(broken)[:400])
+    if own and mounts is not None:
+        _give_only_what_matches(sight, reports, across, flows, docs_root=Path(docs_root))
+        flows = read_flows(flows_dir) if flows is not None else None
+        for cap in found:
+            left = _left_out_links(cap, sight)
+            if left:
+                sight.dangling.setdefault(cap.slug, []).extend(left)
     sight.capabilities = caps.prompt_lines(found, flows, docs=docs_rel, broken=sight.dangling)
     lines = _blind(sight, repos, missing, docs_rel=docs_rel)
     sight.blind, sight.left_out = _bounded(lines)
     return sight
+
+
+def _give_only_what_matches(sight: Sight, reports: dict, across, flows, *,
+                            docs_root: Path) -> None:
+    """Remove from this turn's own view every description the turn's check found no longer
+    matching the code mounted for it, and every description it did not check — of a source whose
+    code could not be mounted, or in a folder of `.okf/repos/` no declared source owns — through
+    the one function every reader uses (`knowledge/reader_view.py`). Each line it says goes to
+    `withheld`, whole."""
+    import posixpath
+
+    from beeverforge.knowledge.reader_view import reader_view
+
+    sight.pruned = True
+    for repo, bundle in sight.bundles.items():
+        if bundle is None:
+            continue
+        report = reports.get(repo)
+        view = reader_view(bundle, report, source=repo)
+        if view.line():
+            sight.withheld.append(view.line())
+        sight.left_out_titles[repo] = _titles(report, view.left_out)
+    for folder in _unclaimed(docs_root, sight.bundles):
+        view = reader_view(folder, None, source=folder.name.replace("--", "/"))
+        if view.line():
+            sight.withheld.append(view.line())
+    if across is not None and sight.flows is not None:
+        view = reader_view(sight.flows, across, source="the flows across services")
+        if view.line():
+            sight.withheld.append(view.line())
+        sight.left_out_titles[""] = _titles(across, view.left_out)
+        sight.left_out_flows = {f.slug for f in (flows.flows if flows is not None else [])
+                                if posixpath.normpath(f.concept) in set(view.left_out)}
+
+
+def _unclaimed(docs_root: Path, bundles: dict[str, Path | None]) -> list[Path]:
+    """The folders of `.okf/repos/` in the view that no declared source's bundle is: nothing of
+    them was checked, so nothing of them may be read."""
+    from beeverforge.knowledge.okf import OKF_DIRNAME
+    from beeverforge.knowledge.pipeline import OKF_REPOS_DIRNAME
+
+    claimed = {b.resolve() for b in bundles.values() if b is not None}
+    try:
+        folders = sorted((docs_root / OKF_DIRNAME / OKF_REPOS_DIRNAME).iterdir())
+    except OSError:
+        return []
+    return [f for f in folders
+            if (f.is_dir() or f.is_symlink()) and (f.is_symlink() or f.resolve() not in claimed)]
+
+
+def _titles(report, files) -> set[str]:
+    """The titles, folded, of the descriptions in `files`, as `report` checked them."""
+    gone = set(files)
+    return {c.title.strip().lower() for c in (report.concepts if report is not None else ())
+            if c.file in gone}
+
+
+def _left_out_links(cap, sight: Sight) -> list[str]:
+    """Each link of `cap` to a description this turn left out of its view, in a sentence — so the
+    capability does not send the role to a file it does not have."""
+    from beeverforge.product.config import repo_match
+
+    out = []
+    for link in cap.concepts:
+        titles = next((t for r, t in sight.left_out_titles.items()
+                       if r and repo_match(r, link.repo)), set())
+        if link.title.strip().lower() in titles:
+            out.append(f"the concept `{link.repo}` — {link.title} no longer matches the code and "
+                       f"was left out of what you read: read the code it described")
+    if cap.flow and cap.flow in sight.left_out_flows:
+        out.append(f"the flow it was confirmed from (`{cap.flow}`) no longer matches the code "
+                   f"and was left out of what you read")
+    return out
 
 
 def _blind(sight: Sight, repos: list[str], missing: dict[str, str], *, docs_rel: str) -> list[str]:
@@ -216,7 +323,7 @@ def _blind(sight: Sight, repos: list[str], missing: dict[str, str], *, docs_rel:
         out.append(f"the system map could not be read this turn: {sight.system_unreadable} — "
                    f"nothing it maps is known: say so when an answer rests on it, read the "
                    f"sources' code instead, and the next knowledge refresh writes it again")
-    for s in sight.stale:
+    for s in ([] if sight.pruned else sight.stale):
         where = f"`{s.repo}` — " if s.repo else "the flow "
         out.append(f"{where}'{s.title}' is STALE: it no longer matches the code mounted this turn "
                    f"({s.verdict}: {s.detail}) — read it as history, never as what the code does "

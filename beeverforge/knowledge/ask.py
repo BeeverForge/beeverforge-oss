@@ -46,7 +46,10 @@ CONTRADICTION = "CONTRADICTION:"
 MATERIAL, UNCLEAR, REQUIREMENT_PARK = "material", "unclear", "requirement"
 #: …and a card whose wait the Tech Lead could not decide (#1025): a person decides it.
 WAITS = "waits"
-TRIGGERS = (MATERIAL, UNCLEAR, REQUIREMENT_PARK, WAITS)
+#: …and a card a run found needs refinement: the product owner takes it to its requester, and to
+#: the product admins when it came back twice (`runtime/endings.py`).
+REFINEMENT = "refinement"
+TRIGGERS = (MATERIAL, UNCLEAR, REQUIREMENT_PARK, WAITS, REFINEMENT)
 
 #: The kinds of entry of the record a citation can stand on.
 DECISION, GLOSSARY, CRITERION, DOCUMENT = "decision", "glossary", "criterion", "document"

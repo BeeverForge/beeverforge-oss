@@ -1,0 +1,12 @@
+version: 1
+base_branch: main
+merge_policy: human
+
+# the design records of this repository
+docs:
+  constraints: docs/adr/*.md
+  guidelines:
+    - CONTRIBUTING.md
+
+validate:
+  test: "true"

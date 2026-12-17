@@ -77,8 +77,11 @@ class _Harness:
 
 
 def _front(title: str, **extra) -> dict:
+    """One front as the Tech Lead writes it: its criterion names its proof, as every criterion a
+    role writes must (`proves_with`, proof at the source), or the floor files nothing."""
     return {"title": title, "objective": f"{title}, para quem fecha o mês",
-            "acceptance_criteria": [f"{title} funciona do começo ao fim"], **extra}
+            "acceptance_criteria": [f"{title} funciona do começo ao fim"],
+            "proves_with": ["test"], **extra}
 
 
 def _pen(project, tmp_path, fronts: list[dict]):

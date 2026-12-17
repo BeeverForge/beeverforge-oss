@@ -226,6 +226,12 @@ REMEDY: dict[str, dict[str, str]] = {
     "escalate.say": {
         "en": "I need you: {why}. {ways_out}",
         "pt-BR": "Preciso de vocês: {why}. {ways_out}"},
+    #: a service that did not answer for as long as the factory tries (`classify.given_up`)
+    "service.over": {
+        "en": "Still stopped on {detail}: the factory tried again {tries} times over {hours} "
+              "hours. It is with the people who run the factory now.",
+        "pt-BR": "Continua parado por {detail}: a fábrica tentou de novo {tries} vezes em {hours} "
+                 "horas. Agora está com quem opera a fábrica."},
     "exhausted.reason": {
         "en": "the message itself says the automatic attempts are already spent",
         "pt-BR": "a própria mensagem diz que as tentativas automáticas já se esgotaram"},
@@ -377,6 +383,58 @@ NARRATION: dict[str, dict[str, str]] = {
     "merged": {
         "en": "✅ #{issue} merged to main",
         "pt-BR": "✅ #{issue} mergeado na main"},
+    # ── what a card delivers into the product's context repository (T7) ─────────────────────────
+    "delivers.documents": {
+        "en": "📄 This card delivers its document into the product's documents (`{repo}`, folder "
+              "`{folder}/`): no pull request in the code repository, no merge and no deploy. It is "
+              "delivered when the document is filed, and whoever asked for it is told where to "
+              "read it.",
+        "pt-BR": "📄 Este card entrega o seu documento nos documentos do produto (`{repo}`, pasta "
+                 "`{folder}/`): sem pull request no repositório de código, sem merge e sem deploy. "
+                 "Ele é entregue quando o documento é arquivado, e quem o pediu fica sabendo onde "
+                 "lê-lo.",
+        "pt-PT": "📄 Este cartão entrega o seu documento nos documentos do produto (`{repo}`, "
+                 "pasta `{folder}/`): sem pull request no repositório de código, sem merge e sem "
+                 "deploy. É entregue quando o documento é arquivado, e quem o pediu é informado "
+                 "de onde o pode ler."},
+    "delivers.both": {
+        "en": "📄 This card changes the code and writes a document for the product's documents "
+              "(`{repo}`, folder `{folder}/`): the code goes by its pull request as usual, and the "
+              "document is filed when that pull request merges.",
+        "pt-BR": "📄 Este card muda o código e escreve um documento para os documentos do produto "
+                 "(`{repo}`, pasta `{folder}/`): o código vai pelo seu pull request como sempre, "
+                 "e o documento é arquivado quando esse pull request for mergeado.",
+        "pt-PT": "📄 Este cartão altera o código e escreve um documento para os documentos do "
+                 "produto (`{repo}`, pasta `{folder}/`): o código segue pelo seu pull request "
+                 "como habitualmente, e o documento é arquivado quando esse pull request for "
+                 "integrado."},
+    "documents.filed": {
+        "en": "✅ Delivered into the product's documents (`{repo}`, commit `{commit}`): {paths}. "
+              "No pull request, no merge and no deploy were needed.",
+        "pt-BR": "✅ Entregue nos documentos do produto (`{repo}`, commit `{commit}`): {paths}. "
+                 "Não foram precisos pull request, merge nem deploy.",
+        "pt-PT": "✅ Entregue nos documentos do produto (`{repo}`, commit `{commit}`): {paths}. "
+                 "Não foram necessários pull request, merge nem deploy."},
+    "documents.filed-with-the-code": {
+        "en": "📄 The document of #{issue} is filed into the product's documents (`{repo}`, commit "
+              "`{commit}`): {paths}.",
+        "pt-BR": "📄 O documento do #{issue} foi arquivado nos documentos do produto (`{repo}`, "
+                 "commit `{commit}`): {paths}.",
+        "pt-PT": "📄 O documento do #{issue} foi arquivado nos documentos do produto (`{repo}`, "
+                 "commit `{commit}`): {paths}."},
+    "documents.unfiled": {
+        "en": "the documents of #{issue} ({paths}) are written and read, and could not be filed "
+              "into the product's documents (`{repo}`): {why}. Nothing is lost: they are kept "
+              "with this job, and a resume files them again. The card is not delivered until "
+              "they are.",
+        "pt-BR": "os documentos do #{issue} ({paths}) estão escritos e lidos, e não puderam ser "
+                 "arquivados nos documentos do produto (`{repo}`): {why}. Nada se perdeu: eles "
+                 "ficam guardados neste job, e um resume os arquiva de novo. O card não está "
+                 "entregue até que estejam.",
+        "pt-PT": "os documentos do #{issue} ({paths}) estão escritos e lidos, e não puderam ser "
+                 "arquivados nos documentos do produto (`{repo}`): {why}. Nada se perdeu: ficam "
+                 "guardados neste job, e um resume arquiva-os de novo. O cartão não está "
+                 "entregue até que o estejam."},
     # ── a park somebody has to answer ────────────────────────────────────────────────────────────
     "park.needs-you": {
         "en": "⏸ #{issue} stopped and needs you{who}\n{note}\n{ways}",
@@ -398,6 +456,27 @@ NARRATION: dict[str, dict[str, str]] = {
               "Reply `decision: <option>` ({keys}) — or use the panel.",
         "pt-BR": "⏸ #{issue}: {question}\n{note}\n"
                  "Responda `decisão: <opção>` ({keys}) — ou use o painel."},
+    # ── who acts now, said on the card (`say_who_acts`) ──────────────────────────────────────────
+    "service.trying": {
+        "en": "⏳ This stopped on {detail}. The factory tries again by itself, in {minutes} min "
+              "and then at longer intervals, for up to {hours} hours. Nobody needs to do "
+              "anything on the card.",
+        "pt-BR": "⏳ Isto parou por {detail}. A fábrica tenta de novo sozinha, daqui a {minutes} "
+                 "min e depois em intervalos maiores, por até {hours} horas. Ninguém precisa "
+                 "fazer nada."},
+    # a try that pays for a run again keeps its own, shorter bound (`classify.remedy_for`)
+    "service.paid": {
+        "en": "⏳ This stopped on {detail}. The factory runs it again by itself in {minutes} min, "
+              "and only a few times, because each run starts the work over. Nobody needs to do "
+              "anything on the card.",
+        "pt-BR": "⏳ Isto parou por {detail}. A fábrica executa de novo sozinha daqui a {minutes} "
+                 "min, e só algumas vezes, porque cada execução recomeça o trabalho. Ninguém "
+                 "precisa fazer nada."},
+    "review.unsettled": {
+        "en": "The Tech Lead sent this back once for what the review found not met, and the pass "
+              "changed nothing. The merge is for a person to decide.",
+        "pt-BR": "O Tech Lead pediu mais uma passagem pelo que a revisão achou não atendido, e "
+                 "ela não mudou nada. O merge fica para uma pessoa decidir."},
     "self-heal": {
         "en": "⏳ #{issue} — {say}",
         "pt-BR": "⏳ #{issue} — {say}"},
@@ -558,10 +637,77 @@ NARRATION: dict[str, dict[str, str]] = {
     "job.verb.needs-refinement": {"en": "needs refinement", "pt-BR": "precisa de refinamento"},
     "job.on-hold": {"en": "{mention}On hold — {reason}",
                     "pt-BR": "{mention}Em espera — {reason}"},
+    # a park nobody who asked for the card can settle (`RunResult.operators_only`)
+    "job.hold.operators-only": {
+        "en": "The people who run the factory have been told: nothing is asked of whoever asked "
+              "for this card.",
+        "pt-BR": "Quem opera a fábrica foi avisado: nada é pedido a quem pediu este cartão."},
     "job.needs-you": {"en": "{ticket} needs you: {state} — {reason}",
                       "pt-BR": "{ticket} precisa de vocês: {state} — {reason}"},
-    "job.pr-ready": {"en": "PR ready for review: {pr}{review}",
-                     "pt-BR": "PR pronto para revisão: {pr}{review}"},
+    # ── each criterion's kind, decided before the card runs (the stop of 2026-12-12) ──
+    "kinds.decided": {
+        "en": "Decided before this card runs, for each acceptance criterion nobody declared: "
+              "{readings} proven by reading what the card delivers, {checks} by a check that runs.",
+        "pt-BR": "Decidido antes de este cartão rodar, para cada critério de aceitação que ninguém "
+                 "declarou: {readings} provado(s) pela leitura do que o cartão entrega, {checks} "
+                 "por uma verificação que roda."},
+    # ── every criterion's proof, fixed before the card starts (proof at the source) ──
+    "proofs.decided": {
+        "en": "How each acceptance criterion is proven, fixed before this card starts: {proofs}. "
+              "{ends}",
+        "pt-BR": "Como cada critério de aceitação é provado, fixado antes de este cartão começar: "
+                 "{proofs}. {ends}"},
+    "job.plan.by-hand": {
+        "en": "Waits for a person to verify criterion {criteria} by hand, as was said when this "
+              "card started.",
+        "pt-BR": "Espera que uma pessoa verifique à mão o critério {criteria}, como foi dito "
+                 "quando este cartão começou."},
+    "job.plan.not-met": {
+        "en": "The review found criterion {criteria} not met.",
+        "pt-BR": "A revisão achou o critério {criteria} não atendido."},
+    "job.plan.operators": {
+        "en": "The proof of criterion {criteria} did not happen; the people who run the factory "
+              "have been told, and nothing is asked of you for it.",
+        "pt-BR": "A prova do critério {criteria} não aconteceu; quem opera a fábrica foi avisado, "
+                 "e nada é pedido a você por isso."},
+    "job.plan.operators-told": {
+        "en": "{ticket}: the proof of criterion {criteria} did not happen after one repair pass "
+              "(a `test` with no test added, a gate that did not run, or no proof fixed before "
+              "the start) — the pull request waits for a person.",
+        "pt-BR": "{ticket}: a prova do critério {criteria} não aconteceu depois de uma passada de "
+                 "reparo (um `test` sem teste acrescentado, uma verificação que não rodou, ou "
+                 "nenhuma prova fixada antes do início) — o pull request espera uma pessoa."},
+    "proofs.ends": {
+        "en": "Before this card starts: {ends}",
+        "pt-BR": "Antes de este cartão começar: {ends}"},
+    "lane.held": {
+        "en": "{card} holds the project's lane: {pr} has waited {hours} h for a person's merge, "
+              "and {count} card(s) wait behind it ({first}). Merge it, or ask for what to change.",
+        "pt-BR": "{card} segura a fila do projeto: {pr} espera há {hours} h pelo merge de uma "
+                 "pessoa, e {count} cartão(ões) esperam por ele ({first}). Faça o merge, ou peça o "
+                 "que mudar."},
+    "lane.held.last": {"en": " This is the last time it is said here.",
+                       "pt-BR": " É a última vez que isto é dito aqui."},
+    "job.pr-ready": {"en": "PR ready for review: {pr}{review}\n\nA person completes it. An "
+                           "approval alone leaves it open; once it is merged, here or on the "
+                           "forge, this card goes on by itself.",
+                     "pt-BR": "PR pronto para revisão: {pr}{review}\n\nUma pessoa o conclui. Uma "
+                              "aprovação sozinha o deixa aberto; quando o merge for feito, aqui "
+                              "ou no repositório, este cartão segue sozinho."},
+    # ── what a re-review a person asked for came to (K8 of the call of 2026-12-11) ──
+    "job.re-reviewed": {"en": "The pull request {pr} was read again:{review}",
+                        "pt-BR": "O pull request {pr} foi lido de novo:{review}"},
+    "job.re-reviewed.merges": {
+        "en": "With this reading the project's merge policy merges it.",
+        "pt-BR": "Com esta leitura, a política de merge do projeto faz o merge."},
+    "job.re-reviewed.holds": {
+        "en": "With this reading the merge is still a person's to decide.",
+        "pt-BR": "Com esta leitura, o merge continua a ser decidido por uma pessoa."},
+    "job.re-review.unread": {
+        "en": "The pull request {pr} could not be read again: {why}. The verdict that stands is "
+              "the one before.",
+        "pt-BR": "O pull request {pr} não pôde ser lido de novo: {why}. O veredito que vale é o "
+                 "anterior."},
     "job.merged": {"en": "{ticket} merged: {pr}", "pt-BR": "{ticket} mergeado: {pr}"},
     # ── what landed on the forge before a person's stop reached the job (#44, review of #453) ──
     #
@@ -629,12 +775,13 @@ NARRATION: dict[str, dict[str, str]] = {
         "pt-BR": "⛔ em espera: o agente de código não conseguiu autenticar — corrija o token."},
     # ── the pre-flight, on the client's own ticket ───────────────────────────────────────────────
     "preflight.unsized": {
-        "en": "⚠️ pre-flight sizing did **not** run ({why}) — this ticket proceeds UNSIZED. If it "
-              "turns out too large, this is why; fix the gate (see the worker logs) rather than "
-              "trusting the sizing was clean.",
-        "pt-BR": "⚠️ o dimensionamento de pré-voo **não** rodou ({why}) — este ticket segue SEM "
-                 "DIMENSIONAR. Se ele for grande demais, é por isto; conserte o portão (veja os "
-                 "logs do worker) em vez de confiar que o dimensionamento saiu limpo."},
+        "en": "⚠️ the pre-flight did **not** run ({why}) — this card is NOT started: nothing "
+              "verified it can be built as written. It is checked again at the next pickup, and "
+              "the operators are told if it keeps failing (see the worker logs).",
+        "pt-BR": "⚠️ o pré-voo **não** rodou ({why}) — este cartão NÃO é iniciado: nada verificou "
+                 "que ele pode ser construído como está escrito. Ele é verificado de novo na "
+                 "próxima coleta, e quem opera a fábrica é avisado se continuar falhando (veja os "
+                 "logs do worker)."},
     "preflight.unclear": {
         "en": "Pre-flight: can't size this ticket — please clarify:\n{questions}",
         "pt-BR": "Pré-voo: não consigo dimensionar este ticket — esclareçam, por favor:"
@@ -667,6 +814,10 @@ NARRATION: dict[str, dict[str, str]] = {
         "pt-BR": "{marker}\n{mention} — para avançar preciso saber:\n{questions}\n\nResponda "
                  "aqui, no cartão. Registro a resposta no contexto do produto e volto a pegar o "
                  "cartão; nada está sendo construído até lá."},
+    "gather.refinement": {
+        "en": "Before this card can be built, what it changes must be known: {questions}",
+        "pt-BR": "Antes de este cartão poder ser construído, é preciso saber o que ele muda: "
+                 "{questions}"},
     "gather.question": {
         "en": "What is `{path}` for, and which business rules govern a change to it? Nothing in "
               "the published knowledge describes it, and the code alone did not settle it.",
@@ -680,13 +831,14 @@ NARRATION: dict[str, dict[str, str]] = {
                  "\n\nO cartão não nomeia ninguém que este tracker consiga notificar, por isso o "
                  "trabalho avança; quem souber, responda aqui e eu registro."},
     "gather.not-parked": {
-        "en": "I could not move this card to Needs Action on this tracker (no state is mapped for "
-              "it), so I am not waiting on the question above — the work proceeds. Map the state "
-              "in the project's tracker options for the factory to wait next time.",
-        "pt-BR": "Não consegui mover este cartão para Needs Action neste tracker (nenhum estado "
-                 "está mapeado), por isso não fico esperando a resposta à pergunta acima — o "
-                 "trabalho avança. Mapeie o estado nas opções do tracker do projeto para a "
-                 "fábrica esperar da próxima vez."},
+        "en": "I could not move this card to Needs Tech Intervention on this tracker (no state "
+              "is mapped for it), so I am not waiting on the question above — the work "
+              "proceeds. Map the state in the project's tracker options for the factory to wait "
+              "next time.",
+        "pt-BR": "Não consegui mover este cartão para Needs Tech Intervention neste tracker "
+                 "(nenhum estado está mapeado), por isso não fico esperando a resposta à "
+                 "pergunta acima — o trabalho avança. Mapeie o estado nas opções do tracker do "
+                 "projeto para a fábrica esperar da próxima vez."},
     "gather.answered": {
         "en": "Thank you, {who} — recorded in the product's context ({where}); picking the card "
               "up again.",
@@ -765,12 +917,12 @@ NARRATION: dict[str, dict[str, str]] = {
     "ask.asked-gate": {
         "en": "{marker}\n{mention} — before this card can be queued I looked in the product's "
               "record and it does not settle:\n{questions}\n\nAnswer in the conversation, in "
-              "Needs action in the product area. I will write your answer on the card and in the "
-              "product's record. Your answer does not queue the card: ask me to queue it once "
-              "it is ready.",
+              "Needs Business Review in the product area. I will write your answer on the card and "
+              "in the product's record. Your answer does not queue the card: ask me to queue it "
+              "once it is ready.",
         "pt-BR": "{marker}\n{mention} — antes deste cartão entrar na fila, procurei no registro "
                  "do produto e ele não resolve:\n{questions}\n\nResponda na conversa, em "
-                 "Precisa de ação, na área do produto. Escrevo a sua resposta no cartão e no "
+                 "Needs Business Review, na área do produto. Escrevo a sua resposta no cartão e no "
                  "registro do produto. A sua resposta não coloca o cartão na fila: peça-me que o "
                  "coloque quando estiver pronto."},
     "ask.nothing-asked": {
@@ -784,17 +936,58 @@ NARRATION: dict[str, dict[str, str]] = {
               "number {n} in the queue.",
         "pt-BR": "Na fila. {card} está pronto: tudo o que ele precisa fazer tem uma verificação "
                  "que prova. Ele é o número {n} da fila."},
+    # MOVED, AND THE QUEUE COULD NOT BE READ AFTERWARDS: the move is said, the number is not
+    "board.queued-unread": {
+        "en": "Queued. {card} is ready: everything it must do has a check that proves it. I could "
+              "not read the queue afterwards, so I cannot say its number now.",
+        "pt-BR": "Na fila. {card} está pronto: tudo o que ele precisa fazer tem uma verificação "
+                 "que prova. Não consegui ler a fila depois, então não sei dizer o número dele "
+                 "agora."},
     "board.already": {
         "en": "{card} is already in the queue, number {n}.",
         "pt-BR": "{card} já está na fila, número {n}."},
+    # A QUEUED CARD THAT WAITS HAS NO NUMBER (T6): it starts after what it waits for is delivered,
+    # whatever its line in the column — the board read says the same (`held_by`)
+    "board.queued-waits": {
+        "en": "Queued. {card} is ready: everything it must do has a check that proves it. It "
+              "waits for {deps}, so it has no number in the queue until then.",
+        "pt-BR": "Na fila. {card} está pronto: tudo o que ele precisa fazer tem uma verificação "
+                 "que prova. Ele espera por {deps}, então não tem número na fila até lá."},
+    "board.already-waits": {
+        "en": "{card} is already in the queue. It waits for {deps}, so it has no number until "
+              "then.",
+        "pt-BR": "{card} já está na fila. Ele espera por {deps}, então não tem número até lá."},
+    "board.queued-needs-label": {
+        "en": "Queued. {card} is ready, but the factory does not pick it up: it carries none of "
+              "the labels this project requires ({labels}), so it stays in the queue with no "
+              "number until a person labels it.",
+        "pt-BR": "Na fila. {card} está pronto, mas a fábrica não o pega: ele não tem nenhuma das "
+                 "etiquetas que este projeto exige ({labels}), então fica na fila sem número até "
+                 "alguém etiquetá-lo.",
+        "pt-PT": "Na fila. {card} está pronto, mas a fábrica não pega nele: não tem nenhuma das "
+                 "etiquetas que este projeto exige ({labels}), por isso fica na fila sem número "
+                 "até alguém o etiquetar."},
+    "board.already-needs-label": {
+        "en": "{card} is already in the queue, but the factory does not pick it up: it carries "
+              "none of the labels this project requires ({labels}), so it has no number until a "
+              "person labels it.",
+        "pt-BR": "{card} já está na fila, mas a fábrica não o pega: ele não tem nenhuma das "
+                 "etiquetas que este projeto exige ({labels}), então não tem número até alguém "
+                 "etiquetá-lo.",
+        "pt-PT": "{card} já está na fila, mas a fábrica não pega nele: não tem nenhuma das "
+                 "etiquetas que este projeto exige ({labels}), por isso não tem número até alguém "
+                 "o etiquetar."},
+    "board.now-number": {
+        "en": "It is number {n} in the order the cards will start.",
+        "pt-BR": "Ele é o número {n} na ordem em que os cartões vão começar."},
     "board.not-ready": {
         "en": "Not queued. {reason}",
         "pt-BR": "Não entrou na fila. {reason}"},
     "board.needs-person": {
         "en": "Not queued. {reason} I asked the PO first, and what is recorded does not settle "
-              "it. It is in Needs action for you.",
+              "it. It is in Needs Business Review for you.",
         "pt-BR": "Não entrou na fila. {reason} Perguntei antes ao PO, e o que está registrado não "
-                 "resolve. Está em Precisa de ação, para você."},
+                 "resolve. Está em Needs Business Review, para você."},
     "board.nobody": {
         "en": "Not queued. {reason} I could not put the question to anybody: the card names "
               "nobody I can notify, so nobody was asked.",
@@ -813,6 +1006,10 @@ NARRATION: dict[str, dict[str, str]] = {
     "board.not-found": {
         "en": "I do not find {card} on this board, so I changed nothing.",
         "pt-BR": "Não encontro {card} neste quadro, então não mudei nada."},
+    # A CARD A LIVE JOB HOLDS, said as what holds it (T1), never as its column
+    "board.held": {
+        "en": "Not queued: {state}.",
+        "pt-BR": "Não entrou na fila: {state}."},
     "board.not-in-backlog": {
         "en": "Not queued. {card} is not in the backlog, and only a card in the backlog is queued.",
         "pt-BR": "Não entrou na fila. {card} não está no backlog, e só entra na fila um cartão do "
@@ -820,6 +1017,17 @@ NARRATION: dict[str, dict[str, str]] = {
     "board.not-moved": {
         "en": "Not done. I tried and the board did not take it: {why}. Nothing changed.",
         "pt-BR": "Não foi feito. Tentei e o quadro não aceitou: {why}. Nada mudou."},
+    # WHY, INSIDE THE SENTENCES ABOVE AND IN THEIR LANGUAGE (2026-12-13): an English reason was
+    # welded into them whatever the project spoke
+    "board.why.unsaid": {"en": "no reason was given", "pt-BR": "nenhum motivo foi dado"},
+    "board.why.refused": {"en": "the card's door refused the move",
+                          "pt-BR": "a porta do cartão recusou a mudança"},
+    "board.why.cannot-rank": {"en": "this project's board cannot rank cards",
+                              "pt-BR": "o quadro deste projeto não ordena cartões"},
+    "board.why.not-placed": {"en": "the board did not place {card}",
+                             "pt-BR": "o quadro não posicionou {card}"},
+    "board.why.on-the-card": {"en": "What it still lacks is written on {card}.",
+                              "pt-BR": "O que ainda falta está escrito no {card}."},
     "board.unreadable": {
         "en": "I could not read the board just now, so I changed nothing. Ask again in a moment.",
         "pt-BR": "Não consegui ler o quadro agora, então não mudei nada. Peça de novo em um "
@@ -842,6 +1050,37 @@ NARRATION: dict[str, dict[str, str]] = {
     "board.same": {
         "en": "Nothing to do. {card} is already there.",
         "pt-BR": "Nada a fazer. {card} já está lá."},
+    "board.same-waits": {
+        "en": "Nothing to do. {card} is already there. It waits for {deps}, so it has no number in "
+              "the queue until then.",
+        "pt-BR": "Nada a fazer. {card} já está lá. Ele espera por {deps}, então não tem número na "
+                 "fila até lá."},
+    # PLACED IS NOT STARTING (T6): a card that waits, or one a priority label outranks, was put
+    # where it was asked in the column and starts elsewhere — said as that, never as "now before"
+    "board.placed-held-before": {
+        "en": "Done in the column: {card} is placed before {other}. {card} waits for {deps}, so "
+              "it has no number and does not start until then.",
+        "pt-BR": "Feito na coluna: {card} foi colocado antes de {other}. {card} espera por {deps}, "
+                 "então não tem número e não começa até lá."},
+    "board.placed-held-after": {
+        "en": "Done in the column: {card} is placed after {other}. {card} waits for {deps}, so "
+              "it has no number and does not start until then.",
+        "pt-BR": "Feito na coluna: {card} foi colocado depois de {other}. {card} espera por "
+                 "{deps}, então não tem número e não começa até lá."},
+    "board.placed-outranked-before": {
+        "en": "{card} is placed before {other} in the column, but the order the cards will start "
+              "in did not follow: {card} is number {n}, because the project takes other cards "
+              "first.",
+        "pt-BR": "{card} foi colocado antes de {other} na coluna, mas a ordem em que os cartões "
+                 "vão começar não acompanhou: {card} é o número {n}, porque o projeto começa por "
+                 "outros cartões."},
+    "board.placed-outranked-after": {
+        "en": "{card} is placed after {other} in the column, but the order the cards will start "
+              "in did not follow: {card} is number {n}, because the project takes other cards "
+              "first.",
+        "pt-BR": "{card} foi colocado depois de {other} na coluna, mas a ordem em que os cartões "
+                 "vão começar não acompanhou: {card} é o número {n}, porque o projeto começa por "
+                 "outros cartões."},
     "board.invalid": {
         "en": "Say which card it goes before or after, one of the two and a card that is in the "
               "queue.",
@@ -888,6 +1127,30 @@ NARRATION: dict[str, dict[str, str]] = {
         "pt-BR": "Obrigado. Registrei a sua resposta como decisão em {card}. Ele continua "
                  "aceito.",
         "pt-PT": "Obrigado. Registei a sua resposta como decisão em {card}. Continua aceite."},
+    "action.ack.moved.queued": {
+        "en": "{card} was put in To do by somebody who may, so this is settled.",
+        "pt-BR": "{card} foi colocado na fila por quem pode, então isto está resolvido."},
+    "action.ack.moved.started": {
+        "en": "{card} has started, so this is settled.",
+        "pt-BR": "{card} começou a ser construído, então isto está resolvido."},
+    "action.ack.moved.delivered": {
+        "en": "{card} was delivered, so this is settled.",
+        "pt-BR": "{card} foi entregue, então isto está resolvido."},
+    "action.ack.moved.closed": {
+        "en": "{card} was closed, so this no longer needs an answer.",
+        "pt-BR": "{card} foi encerrado, então isto não precisa mais de resposta."},
+    "action.ack.moved.corrected": {
+        "en": "{card} was corrected, so this is settled.",
+        "pt-BR": "{card} foi corrigido, então isto está resolvido."},
+    "action.ack.moved.resumed": {
+        "en": "{card} was sent on with an instruction, so this is settled.",
+        "pt-BR": "{card} seguiu com uma instrução, então isto está resolvido."},
+    "action.ack.requirement.accepted": {
+        "en": "{requirement} was accepted, so this is settled.",
+        "pt-BR": "{requirement} foi aceito, então isto está resolvido."},
+    "action.ack.requirement.dropped": {
+        "en": "{requirement} was dropped, so this no longer needs an answer.",
+        "pt-BR": "{requirement} foi descartado, então isto não precisa mais de resposta."},
     "action.ack.cleared": {
         "en": "This is settled: {card} no longer needs an answer from you.",
         "pt-BR": "Isto está resolvido: {card} não precisa mais de uma resposta sua."},
@@ -913,6 +1176,11 @@ NARRATION: dict[str, dict[str, str]] = {
         "pt-BR": "{who}, conte como você vê isto, com as suas palavras. Se um documento resolve, "
                  "anexe aqui. Quando eu tiver a sua resposta, peço a sua confirmação antes de "
                  "entregá-la ao Tech Lead."},
+    "action.seed.proposed": {
+        "en": "Here is a correction I can make to the card, if you agree: {proposed} Say yes and I "
+              "write it on the card; or tell me what it should say instead.",
+        "pt-BR": "Esta é uma correção que posso fazer no cartão, se você concordar: {proposed} "
+                 "Diga sim e eu a escrevo no cartão; ou me diga o que ele deve dizer."},
     "action.ack.conversation": {
         "en": "Thank you. I wrote your answer on {card} and in the product's record. "
               "{card} goes on.",

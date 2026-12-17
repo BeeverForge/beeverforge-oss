@@ -171,8 +171,8 @@ def test_a_queue_confirmed_on_jira_answers_with_the_cards_it_queued(jira):
     said = _yes(project, module, ["DAR-9", "DAR-10"])
 
     assert site.status == {"DAR-9": QUEUE, "DAR-10": QUEUE}
-    assert said == ("Nina: Coloquei na fila, nesta ordem: DAR-9, DAR-10. "
-                    "A fábrica começa pelo primeiro."), said
+    assert said.startswith("Nina: Coloquei na fila, depois dos que já estavam lá, nesta ordem: "
+                           "DAR-9, DAR-10.\n"), said
 
 
 def test_a_queue_half_refused_on_jira_names_the_card_that_went_in(jira):
@@ -186,9 +186,10 @@ def test_a_queue_half_refused_on_jira_names_the_card_that_went_in(jira):
     assert site.status == {"DAR-9": QUEUE, "DAR-10": BACKLOG}
     # the refusal is a failed placement of a RECORDED promotion, which the hourly round applies
     # again (ADR-0055, #414) — and the card it names is spelled as Jira spells it
-    assert said == ("Nina: Coloquei na fila, nesta ordem: DAR-9. A fábrica começa pelo primeiro."
-                    "\n\n1 não entraram: não consegui colocar o DAR-10 na fila agora — ficou "
-                    "anotado, e eu tento de novo dentro de uma hora."), said
+    assert said.startswith("Nina: Coloquei na fila, depois dos que já estavam lá, nesta ordem: "
+                           "DAR-9.\n"), said
+    assert said.endswith("\n\n1 não entraram: não consegui colocar o DAR-10 na fila agora — ficou "
+                         "anotado, e eu tento de novo dentro de uma hora."), said
 
 
 # ── the local row: a numbered board reads as it always read ──────────────────────────────────────
@@ -226,5 +227,5 @@ def test_a_queue_confirmed_on_a_numbered_board_answers_as_before(local):
     said = _yes(project, module, ["1", "2"])
 
     assert build_board(project).items_in_status(QUEUE) == ["1", "2"]
-    assert said == ("Nina: Coloquei na fila, nesta ordem: #1, #2. "
-                    "A fábrica começa pelo primeiro."), said
+    assert said == ("Nina: Coloquei na fila, depois dos que já estavam lá, nesta ordem: #1, #2.\n"
+                    "A fila agora, na ordem em que os cartões começam: #1, #2."), said

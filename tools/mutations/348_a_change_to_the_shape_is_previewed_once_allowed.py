@@ -75,9 +75,12 @@ MUTATIONS = [
      "    if not where.startswith(root + os.sep) or not os.path.isfile(where):\n",
      "    if False:\n"),
 
+    # re-pinned 2026-12-10: a forced restart of an unchanged card asks the same question
     ("any panel credential may allow it, not only the product's admins", CAT,
-     "    if not _a_product_admin(found, by):\n",
-     "    if False:\n"),
+     "    if not _a_product_admin(found, by):\n        return refused(DENIED, f\"only a product "
+     "admin of {found.name} (`product.admins`) may let a \"",
+     "    if False:\n        return refused(DENIED, f\"only a product "
+     "admin of {found.name} (`product.admins`) may let a \""),
 
     ("the pull request is not told its own shape was allowed", CAT,
      "        for url in was.pr_urls:\n"

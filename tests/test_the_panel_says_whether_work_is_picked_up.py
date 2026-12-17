@@ -267,15 +267,18 @@ async def test_a_watcher_that_was_never_scheduled_reads_as_unknown_not_healthy(m
 
 
 def test_the_watcher_ids_come_from_the_registry(monkeypatch):
-    """One id per enabled project's rounds, plus the sweep only where the product module is on —
-    a disabled project's dead watcher is not an alarm, it is configuration."""
+    """One id per project whose rounds are on, plus the sweep only where the product module is on.
+    A project whose rounds are off has no watcher by configuration, so none is expected. CHANGED ON
+    PURPOSE (2026-12-13): it read the pickup, so a project whose pickup was off was never expected
+    to have the watch that answers its held cards, and one whose rounds were off was an alarm."""
     class _P:
-        def __init__(self, name, enabled=True, product=None):
-            self.name, self.enabled, self.product = name, enabled, product
+        def __init__(self, name, enabled=True, product=None, rounds="on"):
+            self.name, self.enabled, self.product, self.rounds = name, enabled, product, rounds
 
     class _Reg:
         def list(self):
-            return [_P("alpha", product=object()), _P("beta"), _P("off", enabled=False)]
+            return [_P("alpha", product=object()), _P("beta"), _P("held", enabled=False),
+                    _P("off", rounds="off", product=object())]
 
     import beeverforge.registry as registry_module
 
@@ -284,7 +287,7 @@ def test_the_watcher_ids_come_from_the_registry(monkeypatch):
     ids = _REAL_WATCHER_IDS()
 
     assert ids == ["beeverforge-techlead-watch-alpha", "beeverforge-product-sweep-alpha",
-                   "beeverforge-techlead-watch-beta"]
+                   "beeverforge-techlead-watch-beta", "beeverforge-techlead-watch-held"]
 
 
 def test_a_dark_watcher_reaches_the_header():

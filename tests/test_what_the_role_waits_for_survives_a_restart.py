@@ -309,11 +309,15 @@ def test_a_proposal_answered_and_replaced_on_another_worker_is_not_believed_here
 
 
 def test_a_late_yes_hears_that_its_proposal_expired_in_a_fresh_process_once():
-    """The expiry was found here, by a message before the restart; the late "sim" reaches a worker
-    that never saw it, and is told — once: the next yes, anywhere, is a message like any other."""
+    """The expiry was found here, by a read before the restart; the late "sim" reaches a worker
+    that never saw it, and is told — once: the next yes, anywhere, is a message like any other.
+
+    FOUND BY A READ, NOT BY A MESSAGE THE ROLE ANSWERED (K2): a reply in between is the last thing
+    asked of the person, and a yes after it answers that reply, never the proposal that expired
+    before it (`test_a_yes_answers_what_was_last_asked.py`)."""
     _say(_Role(GOOD), GESTURE)
     with _past_every_deadline():
-        _say(_Role(), "oi, tudo certo?")
+        assert staging.pending_for(staging.key_for(KEY, ADMIN), project=_project()) is None
 
     told = _in_a_fresh_process("yes", "sim")
     again = _in_a_fresh_process("yes", "sim")

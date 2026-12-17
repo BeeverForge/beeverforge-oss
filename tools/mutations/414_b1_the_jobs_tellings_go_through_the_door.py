@@ -182,10 +182,11 @@ MUTATIONS = [
      '        activity.logger.warning("split child %s: its door refused the filing (%s)", ref,\n',
      GUARD_TEST),
 
+    # re-pinned 2026-12-12: the held-lane reminder follows the telling, inside the same try
     ("the round tells the requester beside the door again", ACTIVITIES,
-     "        events.pull_requests_at_the_gate(project, gates)\n    except Exception as exc:",
+     "        events.pull_requests_at_the_gate(project, gates)\n        # …AND WHILE CARDS WAIT",
      "        events.ready_at_the_gate(project, gates)\n"
-     "        events.pull_requests_at_the_gate(project, gates)\n    except Exception as exc:",
+     "        events.pull_requests_at_the_gate(project, gates)\n        # …AND WHILE CARDS WAIT",
      GUARD_TEST),
 
     # ── 7. every way to Done announces through the door, once (after B2 merged in) ─────────────

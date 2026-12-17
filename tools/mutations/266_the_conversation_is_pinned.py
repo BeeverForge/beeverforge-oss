@@ -112,10 +112,12 @@ MUTATIONS = [
     # RE-PINNED 2026-09-24 (#266 slice 4): the record carries what the reply answers
     ("the agent's turn is never recorded — her memory loses what she said", ENGINE,
      # RE-PINNED 2026-09-28 (#394): recorded through `_answered`, one answer per message
-     "            # AND HOW LONG IT TOOK (#1017): from the person's line to this reply\n"
+     # re-pinned 2026-12-11: and what it filed (K3); re-pinned 2026-12-12: and what a yes
+     # performed, card by card (the sandbox check)
      "            took = _answered(project, message, reply, again=again,\n"
-     "                             received=arrival_ts or message.at)",
-     "            # AND HOW LONG IT TOOK (#1017): from the person's line to this reply\n"
+     "                             received=arrival_ts or message.at, asks=_what_it_asks(ex, "
+     "reply),\n"
+     "                             filed=filed, performed=performed)",
      "            took = None"),
 
     # RE-PINNED 2026-09-24: moved to engine.py
@@ -138,10 +140,9 @@ MUTATIONS = [
 
     # RE-PINNED 2026-09-24: moved to engine.py
     ("a question is answered with nothing", ENGINE,
-     "        return offered\n"
-     "    return answer.text\n",
-     "        return offered\n"
-     "    return None\n"),
+     # RE-PINNED 2026-12-14: a run of the tests it offers is asked for under the same answer
+     "        said = \"\\n\\n\".join(x for x in (str(answer.text or \"\").strip(), before) if x)\n",
+     "        return None\n"),
 
     ("the acceptance check asks the model with no delivery open", MODULE,
      "        if not open_acc:\n            return \"\"\n"
@@ -198,16 +199,17 @@ MUTATIONS = [
 
     # RE-PINNED 2026-09-24: moved to engine.py
     ("a request the role could not draft is answered with silence", ENGINE,
-     "    if offered:\n"
-     "        # returned WHOLE and untouched, so the confirmation it carries",
-     "    if True:\n"
-     "        # returned WHOLE and untouched, so the confirmation it carries"),
+     "    if offered is None and announced:\n",
+     "    if offered is None and announced:\n"
+     "        return \"\"\n"
+     "    if False:\n"),
 
     # ── 3. a yes confirms the staged proposal, once ──────────────────────────────────────────────
     # RE-PINNED 2026-09-24: moved to engine.py
     # RE-PINNED 2026-10-12 (#667): a yes and a no are read without the role's address
     ("a typed yes on a staged proposal is not performed", ENGINE,
-     "    if waiting and (is_yes(text, project=project) or judged_yes):", "    if False:"),
+     # re-pinned 2026-12-11: only the act last asked is confirmed by a yes (K2)
+     "    if staged_last and (is_yes(text, project=project) or judged_yes):", "    if False:"),
 
     ("the performed proposal is not consumed — a second yes writes it again", CONFIRM,
      "    performed = consume(key, entry, fingerprint=fingerprint, project=project, by=user,\n"
@@ -270,9 +272,11 @@ MUTATIONS = [
 
     # RE-PINNED 2026-09-24: moved to engine.py
     ("a typed no is sent to the judge — a model call to read a word the list already read", ENGINE,
-     "    if (waiting and not is_yes(text, project=project) and not is_no(text, project=project)\n"
+     # re-pinned 2026-12-11: the judge reads only the act last asked (K2); re-pinned 2026-12-12:
+     # it is the branch after a restatement (`restated.restates`)
+     "    elif (staged_last and not is_yes(text, project=project) and not is_no(text, project=project)\n"
      "            and reads_as_a_reply(text)):",
-     "    if waiting and not is_yes(text, project=project):"),
+     "    elif staged_last and not is_yes(text, project=project):"),
 
     # RETIRED 2026-09-24 (#272): "…and the reverse: a typed no is recorded durably as a rejection
     # (pinned as found)". The row applied `approved=False` to the typed rejection to prove the pin
@@ -333,7 +337,9 @@ MUTATIONS = [
     # RE-PINNED 2026-10-02 (#452): the notice is read from the store too; `project=` wraps the line
     # RE-PINNED 2026-10-12 (#667)
     ("a late yes on an expired proposal is answered by the model", ENGINE,
+     # re-pinned 2026-12-11: the notice answers a yes only right after a staged act (K2)
      "    if (not waiting and (is_yes(text, project=project) or is_no(text, project=project))\n"
+     "            and asked.answers(last_asked.STAGED)\n"
      "            and _expired_recently(thread, channel, project=project)):",
      "    if False:"),
 
@@ -387,12 +393,15 @@ MUTATIONS = [
     # RE-PINNED 2026-09-24: moved to engine.py
     # RE-PINNED 2026-09-24 (#267 slice 3): the acceptance is asked where the reply is written
     ("the expiry is read before the delivery a bare yes answers", ENGINE,
-     "    if not waiting:\n        # WHERE IT IS WRITTEN (#267 slice 3)",
+     # re-pinned 2026-12-11: the acceptance is read when it was asked last or named (K2)
+     "    if not staged_last and (asked.answers(last_asked.ACCEPTANCE) or "
+     "names_an_acceptance(text)):\n        # WHERE IT IS WRITTEN (#267 slice 3)",
      "    if not waiting and (is_yes(text) or is_no(text)) and "
      "_expired_recently(thread, channel):\n"
      "        from beeverforge.product.voice import proposal_expired\n\n"
      "        return Settled(proposal_expired(language=lang), waiting)\n"
-     "    if not waiting:\n        # WHERE IT IS WRITTEN (#267 slice 3)"),
+     "    if not staged_last and (asked.answers(last_asked.ACCEPTANCE) or "
+     "names_an_acceptance(text)):\n        # WHERE IT IS WRITTEN (#267 slice 3)"),
 
     ("a staged proposal never expires", STAGING,
      "        if staged is not None and (time.time() - float(staged)) > PROPOSAL_TTL_SECONDS:",
@@ -464,9 +473,12 @@ MUTATIONS = [
     # RE-PINNED 2026-09-24: moved to engine.py
     # RE-PINNED 2026-10-10 (#565): the refusal carries the role's reply in front of it
     ("a decision on a requirement the base does not have breaks the turn", ENGINE,
-     "        if instead:\n            return preamble + instead\n        if not req.is_live:\n"
+     "        if instead:\n"
+     "            return undone(preamble, instead)\n"
+     "        if not req.is_live:\n"
      "            # writing into a document",
-     "        if not req.is_live:\n            # writing into a document"),
+     "        if not req.is_live:\n"
+     "            # writing into a document"),
 
     # RE-PINNED 2026-09-24: moved to engine.py
     ("a decision is staged on a retired requirement", ENGINE,
@@ -506,8 +518,12 @@ MUTATIONS = [
     # RE-PINNED 2026-09-24: moved to engine.py
     # RE-PINNED 2026-10-10 (#565): the refusal carries the role's reply in front of it
     ("an acceptance of a requirement the base does not have breaks the turn", ENGINE,
-     "        if instead:\n            return preamble + instead\n        if req.is_promise:",
-     "        if req.is_promise:"),
+     "        if instead:\n"
+     "            return undone(preamble, instead)\n"
+     "        if req.is_promise:\n"
+     "            return said(engine_said(\"already_agreed\"",
+     "        if req.is_promise:\n"
+     "            return said(engine_said(\"already_agreed\""),
 
     ("a confirmed acceptance has no executor of its own", CONFIRM,
      '    "accept": _confirm_accept,\n', ""),
@@ -530,9 +546,12 @@ MUTATIONS = [
     # RE-PINNED 2026-09-24: moved to engine.py
     # RE-PINNED 2026-10-10 (#565): the refusal carries the role's reply in front of it
     ("a drop of a requirement the base does not have breaks the turn", ENGINE,
-     "        if instead:\n            return preamble + instead\n        if not req.is_live:\n"
+     "        if instead:\n"
+     "            return undone(preamble, instead)\n"
+     "        if not req.is_live:\n"
      "            # already off the table",
-     "        if not req.is_live:\n            # already off the table"),
+     "        if not req.is_live:\n"
+     "            # already off the table"),
 
     # RE-PINNED 2026-09-24: moved to engine.py
     ("a drop forgets why", ENGINE,
@@ -606,13 +625,12 @@ MUTATIONS = [
     ("an alignment to a requirement the base does not have breaks the turn", ENGINE,
      # RE-PINNED 2026-10-11 (#565 slice b): the role proposes it, so what is said instead follows
      # the role's reply
-     "        req, corpus, instead = _named_requirement(project, module, requirement,\n"
-     "                                                  \"\" if preamble else name, lang)\n"
-     "        if instead:\n            return preamble + instead\n"
-     "        if not req.is_promise:\n            return said(_align_refusal(",
-     "        req, corpus, instead = _named_requirement(project, module, requirement,\n"
-     "                                                  \"\" if preamble else name, lang)\n"
-     "        if not req.is_promise:\n            return said(_align_refusal("),
+     "        if instead:\n"
+     "            return undone(preamble, instead)\n"
+     "        if not req.is_promise:\n"
+     "            return said(_align_refusal(",
+     "        if not req.is_promise:\n"
+     "            return said(_align_refusal("),
 
     # RE-PINNED 2026-09-24: moved to engine.py
     ("an alignment does not name who can confirm it", ENGINE,
@@ -653,8 +671,8 @@ MUTATIONS = [
      # RE-PINNED 2026-10-11 (#563 slice 18b): the start answers at once, with no receipt
      # RE-PINNED 2026-10-11 (#565 slice c): staged for a yes like every other write, so the gate is
      # the yes's — the requester's own yes starts it again
-     '_THE_REQUESTERS_OWN = frozenset({"adjust", "accept_change"})\n',
-     '_THE_REQUESTERS_OWN = frozenset({"adjust", "accept_change", "breakdown"})\n'),
+     '_THE_REQUESTERS_OWN = frozenset({"adjust", "accept_change", "instruct"})\n',  # re-pinned 2026-12-11 (K3)
+     '_THE_REQUESTERS_OWN = frozenset({"adjust", "accept_change", "instruct", "breakdown"})\n'),
 
     # RE-PINNED 2026-09-24: moved to engine.py
     # RETIRED 2026-10-11 (#565 slice c): "a refused breakdown still buys a receipt". A breakdown
@@ -677,8 +695,8 @@ MUTATIONS = [
     # RE-PINNED 2026-09-28 (#395): the refine tells its stage before it writes
     ("a refine writes criteria for anybody who types it", CONFIRM,
      # RE-PINNED 2026-10-11 (#565 slice c): staged for a yes, so the gate is the yes's
-     '_THE_REQUESTERS_OWN = frozenset({"adjust", "accept_change"})\n',
-     '_THE_REQUESTERS_OWN = frozenset({"adjust", "accept_change", "refine"})\n'),
+     '_THE_REQUESTERS_OWN = frozenset({"adjust", "accept_change", "instruct"})\n',  # re-pinned 2026-12-11 (K3)
+     '_THE_REQUESTERS_OWN = frozenset({"adjust", "accept_change", "instruct", "refine"})\n'),
 
     # RE-PINNED 2026-09-24: moved to engine.py
     ("the first pass is answered as conversation", ENGINE,
@@ -795,8 +813,11 @@ MUTATIONS = [
 
     # RE-PINNED 2026-09-24: moved to engine.py
     ("the queue proposal drops her answer", ENGINE,
-     '                               {"preamble": f"{answer.text}\\n\\n" if answer.text else ""},',
-     '                               {"preamble": ""},'),
+     # RE-PINNED 2026-12-13: the person's own words travel beside it
+     '                               {"preamble": f"{answer.text}\\n\\n" if answer.text else "",\n'
+     '                                # what the person wrote',
+     '                               {"preamble": "",\n'
+     '                                # what the person wrote'),
 
     # RE-PINNED 2026-09-24: moved to engine.py
     # RE-PINNED 2026-12-01 (#475): the guard reads the staged numbers, built once from the items
@@ -840,8 +861,10 @@ MUTATIONS = [
 
     # RE-PINNED 2026-09-24: moved to engine.py
     # RE-PINNED 2026-09-24 (#267 slice 3): the acceptance is asked where the reply is written
+    # re-pinned 2026-12-11: the acceptance is read when the act was not the last asked (K2)
     ("with a proposal pending, a message the judge left undecided settles the delivery", ENGINE,
-     "    if not waiting:\n        # WHERE IT IS WRITTEN (#267 slice 3)",
+     "    if not staged_last and (asked.answers(last_asked.ACCEPTANCE) or "
+     "names_an_acceptance(text)):\n        # WHERE IT IS WRITTEN (#267 slice 3)",
      "    if True:\n        # WHERE IT IS WRITTEN (#267 slice 3)"),
 
     # RE-PINNED 2026-09-24: moved to engine.py
@@ -1005,10 +1028,10 @@ MUTATIONS = [
 
     # RE-PINNED 2026-09-24: moved to engine.py
     ("recording the decisions she asked for, failing, costs the answer", ENGINE,
-     "        except Exception:  # noqa: BLE001\n"
-     '            log.warning("[%s] could not record the decisions she asked for — "',
-     "        except ValueError:\n"
-     '            log.warning("[%s] could not record the decisions she asked for — "'),
+     "    except Exception:  # noqa: BLE001\n"
+     "        log.warning(\"[%s] could not record the decisions she asked for — \"",
+     "    except ValueError:\n"
+     "        log.warning(\"[%s] could not record the decisions she asked for — \""),
 
     # RE-PINNED 2026-09-24: moved to engine.py
     ("the intake case, failing, costs the answer", ENGINE,
@@ -1034,14 +1057,15 @@ MUTATIONS = [
     # ── what she asks a person, and what closes it ───────────────────────────────────────────────
     # RE-PINNED 2026-09-24: moved to engine.py
     ("what she asks a person to decide is never tracked", ENGINE,
-     '    if getattr(answer, "decisions", None):', "    if False:"),
+     "    if not getattr(answer, \"decisions\", None):\n"
+     "        return\n", "    return\n"),
 
     # RE-PINNED 2026-09-24: moved to engine.py
     # RE-PINNED 2026-09-24 (#266 slice 4): the call carries whom the decision is asked of, on
     # the line after
     ("a decision is opened about no conversation", ENGINE,
-     "            module.record_decisions(answer.decisions, channel=channel,\n",
-     '            module.record_decisions(answer.decisions, channel="",\n'),
+     "            answer.decisions, channel=ex.channel,\n",
+     "            answer.decisions, channel=\"\",\n"),
 
     # RE-PINNED 2026-09-24: moved to engine.py
     ("a message she reads no longer closes what she asked", ENGINE,

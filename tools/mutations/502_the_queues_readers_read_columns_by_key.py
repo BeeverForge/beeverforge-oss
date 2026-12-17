@@ -166,10 +166,11 @@ MUTATIONS = [
      '                                 requester=requester_of(entry), language="")'),
 
     ("the cards opened for a requirement are said to be in the platform's `Backlog`", CONFIRM,
-     '        said += "\\n\\n" + cards_opened_awaiting(cards=cards, number=number, language=lang,\n'
-     '                                                backlog=_board_word(module, "backlog"))',
-     '        said += "\\n\\n" + cards_opened_awaiting(cards=cards, number=number, '
-     'language=lang)'),
+     "        said += \"\\n\\n\" + cards_opened_awaiting(cards=cards, "
+     "number=number, language=lang, held=held,\n"
+     "                                                backlog=_board_word(module, \"backlog\"))",
+     "        said += \"\\n\\n\" + cards_opened_awaiting(cards=cards, "
+     "number=number, language=lang, held=held)"),
 
     ("the hand-back comment names the platform's backlog and queue", NEEDS,
      '        backlog=voice.column_said(named.get("backlog", ""), "backlog"),\n'

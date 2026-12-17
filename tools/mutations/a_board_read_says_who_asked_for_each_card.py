@@ -13,6 +13,7 @@ test.
 TEST = "tests/test_a_board_read_says_who_asked_for_each_card.py"
 
 APP = "beeverforge/api/app.py"
+DONE_READ = "beeverforge/floor/delivered.py"
 CATALOG = "beeverforge/actions/catalog.py"
 PARSE = "beeverforge/adapters/tracker/parse.py"
 MODELS = "beeverforge/api/read_models.py"
@@ -23,7 +24,7 @@ MUTATIONS = [
      "                  **requester_fields(s.body)}\n",
      '                  "labels": list(s.labels or []), "updated_at": s.updated_at or ""}\n'),
 
-    ("the cards delivered into Done say nothing of who asked", APP,
+    ("the cards delivered into Done say nothing of who asked", DONE_READ,
      '                        "labels": list(s.labels or []), "updated_at": s.updated_at or "",\n'
      "                        **requester_fields(s.body)})\n",
      '                        "labels": list(s.labels or []), '

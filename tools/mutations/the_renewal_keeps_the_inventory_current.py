@@ -17,8 +17,10 @@ MUTATIONS = [
 
     ("a changed inventory is not a write, so the refresh publishes nothing",
      "beeverforge/onboarding/renew.py",
-     '        return (self.broken > 0 or self.inventoried) and self.mode != "failed"',
-     '        return self.broken > 0 and self.mode != "failed"'),
+     # re-pinned 2026-12-14: a removal is a write too, and the memory's clearing (#1460);
+     # 2026-12-15: so is a description nobody can check, owed like a broken one
+     '        return ((self.broken > 0 or self.unverifiable > 0 or self.inventoried\n',
+     '        return ((self.broken > 0 or self.unverifiable > 0\n'),
 
     ("the old inventory gaps are kept beside the new ones",
      "beeverforge/onboarding/renew.py",
@@ -32,8 +34,9 @@ MUTATIONS = [
 
     ("the fresh path does not republish the manifest it changed",
      "beeverforge/onboarding/renew.py",
-     "        if inventoried:\n            manifest = _manifest_for(previous, inventory, existing, commit=commit,",
-     "        if False:\n            manifest = _manifest_for(previous, inventory, existing, commit=commit,"),
+     # re-pinned 2026-12-14: the clearing of what was behind writes it too (#1460)
+     "        if inventoried or cleared:\n            manifest = _manifest_for(previous, inventory, existing, commit=commit,",
+     "        if cleared:\n            manifest = _manifest_for(previous, inventory, existing, commit=commit,"),
 
     ("the shape ignores fingerprints, so moved bytes are the same inventory",
      "beeverforge/onboarding/renew.py",

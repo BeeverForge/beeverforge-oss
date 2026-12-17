@@ -158,9 +158,10 @@ MUTATIONS = [
      "    except Exception:  # noqa: BLE001 — the cards stand and are told; only the question was lost",
      "    except ZeroDivisionError:  # noqa: BLE001"),
     ("a product before its code files no attachment at the first yes", CONFIRM,
-     "    documents, said = _the_documents(module, project, entry, user, lang, said)\n    if code_less:",
-     "    documents = []\n    if not code_less:\n"
-     "        documents, said = _the_documents(module, project, entry, user, lang, said)\n    if code_less:"),
+     "    documents, said = _the_documents(module, project, entry, user, lang, said)\n",
+     "    documents = []\n"
+     "    if not code_less:\n"
+     "        documents, said = _the_documents(module, project, entry, user, lang, said)\n"),
     ("an admin's typed no drops the question the requester was asked", ENGINE,
      "        if said_no_to_anothers:\n            return Settled(said_no_to_anothers, waiting)\n", ""),
     ("an admin's clicked no drops the question the requester was asked", CONFIRM,

@@ -5,9 +5,12 @@ each guard."""
 TEST = "tests/test_local_flow.py"
 ACTIVITIES = "beeverforge/runtime/temporal/activities.py"
 TRIAGE = "beeverforge/product/triage.py"
+PREDECESSORS = "beeverforge/runtime/predecessors.py"
 DELIVERY = "tests/test_a_card_that_was_split_is_not_delivered_until_its_children_are.py"
-GRANDCHILDREN = ("tests/test_local_flow.py::"
-                 "test_a_child_over_the_rule_is_split_once_more_and_the_grandchildren_are_not")
+#: The test that holds the guard on the second generation by what it makes: every card is
+#: rehearsed once for its plan, a grandchild included, so the count of calls no longer tells a
+#: grandchild that was sized again from one that was not — its children do.
+GRANDCHILDREN = "tests/test_local_flow.py::test_a_grandchild_over_the_rule_is_not_split_again"
 
 MUTATIONS = [
     ("a grandchild is sized again: the guard reads generation >= 1, so the cascade runs on",
@@ -37,7 +40,7 @@ MUTATIONS = [
      "        ok = all(p.delivered or p.number in split for p in parts)",
      DELIVERY),
 
-    ("the grandchild test, alone, sees a grandchild sized again (the depth guard removed)",
+    ("the grandchild test, alone, sees a grandchild split again (the depth guard removed)",
      ACTIVITIES,
      "resize = generation == 1 and bool(",
      "resize = generation >= 1 and bool(",
@@ -54,20 +57,31 @@ MUTATIONS = [
      "    found = _GENERATION.fullmatch(_unmarked(lines[-1])) if lines else None",
      "    found = _re_module.fullmatch(r\"_Split generation: (\\d+)_\", lines[-1].strip()) if lines else None"),
 
-    ("a wait on a card split once is followed into its parts (a project with no rule changes at "
-     "pickup)",
-     ACTIVITIES,
-     " and tracker is not None and split_parent_of(getattr(card, \"title\", \"\")):",
-     " and tracker is not None:"),
-
-    ("a wait on a card closed because it was split reads the close alone (the sibling starts)",
-     ACTIVITIES,
-     "            if dead[dep] and tracker is not None and split_parent_of(",
-     "            if False and split_parent_of("),
+    # THE PICKUP ASKS ONE READER WHETHER A CARD A WAIT NAMES WAS DELIVERED
+    # (`runtime/predecessors.py`), which follows every split card into its parts; the rows below
+    # break it there, and the one place the pickup still asks `_the_work_of_a_split_card`: parts
+    # no link names
+    ("a wait on a card closed because it was split reads the close alone (the sibling never "
+     "starts, and is told the card was closed without delivery)",
+     PREDECESSORS,
+     "        return _every_part(split, read) if split and read is not None else ",
+     "        return "),
 
     ("a split card whose work is open holds nothing",
+     PREDECESSORS,
+     "        if not found.delivered:\n            return Verdict(found.kind,",
+     "        if False:\n            return Verdict(found.kind,"),
+
+    ("an ordinary sub-issue of a withdrawn card is read as a part of a split by the pickup (the "
+     "waiter is told the card was split)",
+     PREDECESSORS,
+     "            if split_parent_of(getattr(held[child], \"title\", \"\")) == me:",
+     "            if True:"),
+
+    ("the open part of a re-split child that no link names does not hold what waits on it",
      ACTIVITIES,
-     "                    if split == \"open\":\n                        still_open.add(dep)",
+     "                    if split == \"open\":\n"
+     "                        found[dep] = predecessors.Verdict(predecessors.OPEN, part=named)",
      "                    if split == \"open\":\n                        pass"),
 
     ("an open part of a split card is read as delivered",

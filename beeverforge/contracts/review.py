@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 class AcceptanceCheck(BaseModel):
@@ -26,6 +26,22 @@ class AcceptanceCheck(BaseModel):
     #: A check in the repository that WOULD verify this criterion but that no gate ran — the
     #: reviewer's pointer (#447), so "not verified" arrives with the one step that would fix it.
     would_verify: str | None = None
+    #: THE CRITERION'S PROOF, fixed before the card started (`contracts.criteria.PROOFS`: `test`,
+    #: `gate`, `reading`, `after-merge`, `manual-verify`) — written by the platform when it settles
+    #: the review against the plan (`review/evidence.py::settle`), never read from the model. None
+    #: on a verdict settled before proofs, which is read as it always was.
+    proof: str | None = None
+    #: WHO CAN SETTLE IT WHEN IT IS NOT MET, as the review read it: `pass`, one more pass on this
+    #: change; `decision`, a person first (the card disagrees with itself or with a record, it would
+    #: widen what was asked, or it needs a protected path). None is a review that did not say,
+    #: and the criterion is then a person's (`review/settles.py`).
+    settled_by: Literal["pass", "decision"] | None = None
+
+    @field_validator("settled_by", mode="before")
+    @classmethod
+    def _only_a_known_word(cls, v: object) -> object:
+        """A word outside the two is no answer, and never costs the whole verdict its reading."""
+        return v if v in ("pass", "decision") else None
 
 
 class Finding(BaseModel):

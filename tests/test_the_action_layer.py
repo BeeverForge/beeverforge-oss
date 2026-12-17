@@ -205,6 +205,21 @@ OWNED = {
     "_already_ended": "dismiss",             # a held job closed by a person: the `dismissed` line (#653)
     "create_ticket": "card_create",          # opening a card on the client's board
     "release_any": "claim_release",          # a card's claim released whatever its holder (#750)
+    # a former build's parked refinements, ended once: the card put back awaiting refinement
+    # (`endings.route`) and its finding put to the product owner
+    "ask_the_product_owner": "end_refinement_parks",
+    # every card a needs-action column holds with nothing behind it, moved to the backlog (T1)
+    "running_jobs": "settle_stranded",
+    # every card its watched deploy left undelivered, read again against the later runs (T3)
+    "later_deploy": "recheck_held",
+    # the operators' notices still unanswered, which the row answers one of by its id
+    "unanswered": "notice_answer",
+    # the project's pipeline run for the evidence of a card's tests, after a person's yes
+    "test_evidence": "run_card_tests",
+    # an acceptance settled by mistake, reopened with what it carried and asked again (K2)
+    "reopen_acceptance": "reopen_acceptance",
+    # the needs-action conversations a former build left open about what already moved on (K4)
+    "settle_what_already_moved": "settle_needs_action_moved_on",
     # queueing — the gesture that authorises spending. #414 moved the move itself (`set_column`)
     # into the card's door, whose guard fails on it anywhere outside; what this row owns is the
     # judgement of WHERE a person may move a card: the queue or the backlog, never the factory's
@@ -300,6 +315,7 @@ OWNED = {
     # reacquired one would be changing the deployment with no row deciding whether it may — which
     # is what every one of these verbs did before, from the command line alone:
     "withdraw": "people_revoke",             # taking a person off the deployment
+    "_people_name": "people_name",           # saying what a login is called
     "hold_poller": "poller_pause/poller_resume",  # the deployment-wide hold on pickup
     # who may approve or act on a product (#528): the one write of `product.admins`, and its read
     "set_people": "product_people_set",
@@ -323,6 +339,8 @@ OWNED = {
     # by the row that writes them and by no front end
     "settable_options": "project_set_tracker_options",
     "_board_columns_of": "project_board_columns",
+    # renaming a stage's column on an existing board is the act's, never a front end's own call
+    "rename_column": "board_rename_column",
     # `remove` CANNOT BE A MARKER — a front end's lists remove things all day, and a marker that
     # binds an identifier a front end legitimately needs forbids the wrong thing. What the row
     # owns besides the write is the answer to a name the registry does not hold, with its roster.
@@ -367,6 +385,12 @@ OWNED = {
                      # the Tech Lead answers — the module decides who may use the product area
                      "product_board_columns/product_ask_queue/product_ask_reorder/"
                      "product_requests/"
+                     # what happened to one card, from its record (T5)
+                     "product_card_story/"
+                     # everything that holds the product's work, and who acts on each
+                     "product_blockers/"
+                     # …and what somebody outside has to do: written, done, asked again
+                     "product_outside/product_outside_done/product_outside_ask_again/"
                      # flow v2 lot 5 (#1034): the Documents area — a person adds one, an admin
                      # says who may read it and deletes it, through the module's own gate
                      "product_documents/product_document/product_document_upload/"

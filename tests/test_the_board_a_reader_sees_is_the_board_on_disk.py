@@ -104,6 +104,8 @@ _DRIVES = {
                                             state=JobState.IMPLEMENTING),
     "place_after": lambda t, b: b.place_after(issue="#3", issue_url="", after=None,
                                               column="Backlog"),
+    # the column the cards are in, so a reader sees the name it now carries
+    "rename_column": lambda t, b: b.rename_column(key="backlog", name="Ideas"),
 }
 
 #: The writes the board view does not show: a native parent link, and a card's place in its

@@ -465,4 +465,33 @@ def cost_dashboard(project: str | None = None, table_name: str | None = None, *,
     payload["product"]["said"] = {"labels": product_labels(language)}
     payload["autonomy"] = (unread(chosen, failed, language=language) if failed is not None
                            else autonomy(records, chosen, language=language))
+    payload["readiness"] = readiness_block(records, chosen, failed=failed)
     return payload
+
+
+def readiness_block(records: list[dict], project: str, *, failed: Exception | None = None) -> dict:
+    """THE DOOR BEFORE THE LANE, MEASURED (ready-before-the-lane §4): the two counters — ESCAPED, a
+    run that ended without delivery for a cause the door should have caught, and FALSE HOLDS, a card
+    refused, started by an admin's force unchanged and delivered — with their rows, newest first,
+    how many verdicts of each kind the doors took, and THE PLANS: how many verified plans were
+    recorded, how many were compared with the change their run made, and how many matched it
+    (`ready.compared`), with the comparisons, newest first. `read: False` when the store would
+    not answer: unknown, never zero."""
+    from beeverforge.runtime import ready
+
+    if failed is not None:
+        return {"read": False, "escaped": None, "false_holds": None, "held": None,
+                "would_have_held": None, "caught": None, "plans_recorded": None,
+                "plans_compared": None, "plans_matched": None, "rows": [], "plans": [],
+                "verdicts": {}}
+    out = ready.counters_of(records, project)
+    verdicts: dict[str, int] = {}
+    for r in records:
+        if r.get("kind") != ready.KIND or str(r.get("pk") or r.get("project") or "") != project:
+            continue
+        extra = r.get("extra") or {}
+        # `would-not`: taken in shadow — the door would have held the card, and did not
+        said = ("ready" if extra.get("ready") else "would-not" if extra.get("shadow") else "not")
+        key = f"{extra.get('kind') or ready.REHEARSED}:{said}"
+        verdicts[key] = verdicts.get(key, 0) + 1
+    return {"read": True, **out, "verdicts": verdicts}

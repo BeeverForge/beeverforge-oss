@@ -916,7 +916,7 @@
     "/api/v1/board/{project}": {
       "get": {
         "summary": "Board View",
-        "description": "This project's board, through the ports — one read, for every kind (ADR-0049 D6).\n\nONE ROUTE, AND THE REASON IS THE THREE-SECOND TICK. The panel already polls the floor; a board\nthat fanned out into a request per column, or per card, would multiply that against somebody's\nhosted API every time an operator left the overlay open. So this is opened on demand, answers\nthe whole board, and takes an optional `card` for the one card a person actually opened.\n\nIT COMPARES NO PROVIDER KIND, which is the panel's standing rule. What differs between a board\nin a file on this machine and a board behind somebody's API is how often it may be re-read, and\nthat is the ROW's answer (`Watchable.poll_seconds`), not a name this surface matches on. A row\nthat does not implement it is simply not watched.\n\nTHE THREE ANSWERS TRAVEL. `None` for the columns or the cards means the board could not be\nread, `[]`/`{}` means it was read and is empty, and the page renders those differently — the\ndistinction the whole read side is built on, and the one a surface destroys by being helpful.\n\nDONE HOLDS WHAT WAS DELIVERED, NOT ONLY WHAT IS STILL OPEN (#500). Every row closes a card the\nfactory delivers, so the open cards alone left Done empty; the recent cards closed as delivered\nare read back into it (`_delivered_cards`), and the same card, drawn the same way, opens on the\nclosed card's controls and moves through the same `card_move` as any other.\n\nEACH COLUMN ARRIVES WITH ITS STAGE (#229), and the board with the names of its queue and its\nbacklog (`column_view`), so a screen never reads a stage out of a name.",
+        "description": "This project's board, through the ports — one read, for every kind (ADR-0049 D6).\n\nONE ROUTE, AND THE REASON IS THE THREE-SECOND TICK. The panel already polls the floor; a board\nthat fanned out into a request per column, or per card, would multiply that against somebody's\nhosted API every time an operator left the overlay open. So this is opened on demand, answers\nthe whole board, and takes an optional `card` for the one card a person actually opened.\n\nIT COMPARES NO PROVIDER KIND, which is the panel's standing rule. What differs between a board\nin a file on this machine and a board behind somebody's API is how often it may be re-read, and\nthat is the ROW's answer (`Watchable.poll_seconds`), not a name this surface matches on. A row\nthat does not implement it is simply not watched.\n\nTHE THREE ANSWERS TRAVEL. `None` for the columns or the cards means the board could not be\nread, `[]`/`{}` means it was read and is empty, and the page renders those differently — the\ndistinction the whole read side is built on, and the one a surface destroys by being helpful.\n\nDONE HOLDS WHAT WAS DELIVERED, NOT ONLY WHAT IS STILL OPEN (#500). Every row closes a card the\nfactory delivers, so the open cards alone left Done empty; the recent cards closed as delivered\nare read back into it (`floor/delivered.py`), and the same card, drawn the same way, opens on the\nclosed card's controls and moves through the same `card_move` as any other.\n\nEACH COLUMN ARRIVES WITH ITS STAGE (#229), and the board with the names of its queue and its\nbacklog (`column_view`), so a screen never reads a stage out of a name.",
         "operationId": "board_view_api_v1_board__project__get",
         "parameters": [
           {
@@ -947,6 +947,26 @@
               "default": "",
               "title": "Pr"
             }
+          },
+          {
+            "name": "done",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Done"
+            }
+          },
+          {
+            "name": "done_offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 0,
+              "title": "Done Offset"
+            }
           }
         ],
         "responses": {
@@ -976,7 +996,7 @@
     "/api/board/{project}": {
       "get": {
         "summary": "Board View",
-        "description": "This project's board, through the ports — one read, for every kind (ADR-0049 D6).\n\nONE ROUTE, AND THE REASON IS THE THREE-SECOND TICK. The panel already polls the floor; a board\nthat fanned out into a request per column, or per card, would multiply that against somebody's\nhosted API every time an operator left the overlay open. So this is opened on demand, answers\nthe whole board, and takes an optional `card` for the one card a person actually opened.\n\nIT COMPARES NO PROVIDER KIND, which is the panel's standing rule. What differs between a board\nin a file on this machine and a board behind somebody's API is how often it may be re-read, and\nthat is the ROW's answer (`Watchable.poll_seconds`), not a name this surface matches on. A row\nthat does not implement it is simply not watched.\n\nTHE THREE ANSWERS TRAVEL. `None` for the columns or the cards means the board could not be\nread, `[]`/`{}` means it was read and is empty, and the page renders those differently — the\ndistinction the whole read side is built on, and the one a surface destroys by being helpful.\n\nDONE HOLDS WHAT WAS DELIVERED, NOT ONLY WHAT IS STILL OPEN (#500). Every row closes a card the\nfactory delivers, so the open cards alone left Done empty; the recent cards closed as delivered\nare read back into it (`_delivered_cards`), and the same card, drawn the same way, opens on the\nclosed card's controls and moves through the same `card_move` as any other.\n\nEACH COLUMN ARRIVES WITH ITS STAGE (#229), and the board with the names of its queue and its\nbacklog (`column_view`), so a screen never reads a stage out of a name.",
+        "description": "This project's board, through the ports — one read, for every kind (ADR-0049 D6).\n\nONE ROUTE, AND THE REASON IS THE THREE-SECOND TICK. The panel already polls the floor; a board\nthat fanned out into a request per column, or per card, would multiply that against somebody's\nhosted API every time an operator left the overlay open. So this is opened on demand, answers\nthe whole board, and takes an optional `card` for the one card a person actually opened.\n\nIT COMPARES NO PROVIDER KIND, which is the panel's standing rule. What differs between a board\nin a file on this machine and a board behind somebody's API is how often it may be re-read, and\nthat is the ROW's answer (`Watchable.poll_seconds`), not a name this surface matches on. A row\nthat does not implement it is simply not watched.\n\nTHE THREE ANSWERS TRAVEL. `None` for the columns or the cards means the board could not be\nread, `[]`/`{}` means it was read and is empty, and the page renders those differently — the\ndistinction the whole read side is built on, and the one a surface destroys by being helpful.\n\nDONE HOLDS WHAT WAS DELIVERED, NOT ONLY WHAT IS STILL OPEN (#500). Every row closes a card the\nfactory delivers, so the open cards alone left Done empty; the recent cards closed as delivered\nare read back into it (`floor/delivered.py`), and the same card, drawn the same way, opens on the\nclosed card's controls and moves through the same `card_move` as any other.\n\nEACH COLUMN ARRIVES WITH ITS STAGE (#229), and the board with the names of its queue and its\nbacklog (`column_view`), so a screen never reads a stage out of a name.",
         "operationId": "board_view_api_board__project__get",
         "deprecated": true,
         "parameters": [
@@ -1007,6 +1027,26 @@
               "type": "string",
               "default": "",
               "title": "Pr"
+            }
+          },
+          {
+            "name": "done",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Done"
+            }
+          },
+          {
+            "name": "done_offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 0,
+              "title": "Done Offset"
             }
           }
         ],
@@ -2150,7 +2190,7 @@
     "/api/temporal/stream": {
       "get": {
         "summary": "Temporal Stream",
-        "description": "Push the durable engine's job state to the panel AS IT CHANGES (SSE) — the floor\nupdates in real time, no client polling, no refresh. One backend poll feeds every\nconnected client; a frame is sent only when the state actually changes (plus the\nfirst frame on connect). Degrades to a single 'disconnected' frame if the engine or\nruntime extra is absent — the panel still renders.\n\nIT CARRIES WHAT THE HEADER READS, and until #139 it did not. This frame held `jobs` alone,\nwhile the page REPLACED its whole engine object with it — so `intake` (is the poller\nrunning?) and `build` (are the two halves the same code?) were wiped by every frame and\nrestored only by the 20-second safety-net poll. Measured on the pilot: for the first 20\nseconds after every reload the header said `floor: running` whatever the poller was doing,\nand the build-split banner could not appear at all. That is the contradiction the operator\nreported — a screen stating a fact it had, at that instant, no way to know.\n\nTHE SCHEDULE READS ARE CACHED, deliberately. `tv.intake` describes `1 + N + P` Temporal\nschedules — the poller, one per enabled project, one more per project declaring a `product`:\n2 for one project, 4 for three, 7 for three with products, 11 for five with products (measured\n2026-09-16, counting `get_schedule_handle(...).describe()`). Doing that every 2 seconds for\nevery connected browser turns a status line into load. Ten seconds is far inside the poller's\nown 3-minute tick, so nothing observable lags.\n\n\"3-5 schedules\" stood here until 2026-09-17, four lines under the constant #146 rewrote, and\nwas never a measurement — an unchecked number in a comment is the defect #146 is about, so it\nis corrected in the file that argument edits rather than left for the next reader to re-earn.\n\nA DISCONNECTED FRAME CARRIES `\"jobs\": None`, NEVER `[]` (#298) — the route's rule, on the frame\nthat repeated the filler on every tick. A pass that raises has read no job list: the schedule\nread comes first, and the job list is the frame's last read.",
+        "description": "Push the durable engine's job state to the panel AS IT CHANGES (SSE) — the floor\nupdates in real time, no client polling, no refresh. One backend poll feeds every\nconnected client; a frame is sent only when the state actually changes (plus the\nfirst frame on connect). Degrades to a single 'disconnected' frame if the engine or\nruntime extra is absent — the panel still renders.\n\nIT CARRIES WHAT THE HEADER READS, and until #139 it did not. This frame held `jobs` alone,\nwhile the page REPLACED its whole engine object with it — so `intake` (is the poller\nrunning?) and `build` (are the two halves the same code?) were wiped by every frame and\nrestored only by the 20-second safety-net poll. Measured on the pilot: for the first 20\nseconds after every reload the header said `floor: running` whatever the poller was doing,\nand the build-split banner could not appear at all. That is the contradiction the operator\nreported — a screen stating a fact it had, at that instant, no way to know.\n\nTHE SCHEDULE READS ARE CACHED, deliberately. `tv.intake` describes `1 + N + P` Temporal\nschedules — the poller, one per project whose rounds are on, one more per one declaring a `product`:\n2 for one project, 4 for three, 7 for three with products, 11 for five with products (measured\n2026-09-16, counting `get_schedule_handle(...).describe()`). Doing that every 2 seconds for\nevery connected browser turns a status line into load. Ten seconds is far inside the poller's\nown 3-minute tick, so nothing observable lags.\n\n\"3-5 schedules\" stood here until 2026-09-17, four lines under the constant #146 rewrote, and\nwas never a measurement — an unchecked number in a comment is the defect #146 is about, so it\nis corrected in the file that argument edits rather than left for the next reader to re-earn.\n\nA DISCONNECTED FRAME CARRIES `\"jobs\": None`, NEVER `[]` (#298) — the route's rule, on the frame\nthat repeated the filler on every tick. A pass that raises has read no job list: the schedule\nread comes first, and the job list is the frame's last read.",
         "operationId": "temporal_stream_api_temporal_stream_get",
         "responses": {
           "200": {
@@ -5262,6 +5302,20 @@
             ],
             "title": "Cards"
           },
+          "windows": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/ColumnWindow"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Windows"
+          },
           "poll_seconds": {
             "anyOf": [
               {
@@ -5890,6 +5944,91 @@
         "additionalProperties": true,
         "type": "object",
         "title": "ChannelMessage"
+      },
+      "ColumnWindow": {
+        "properties": {
+          "shown": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shown"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total"
+          },
+          "days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Days"
+          },
+          "at_most": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At Most"
+          },
+          "offset": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Offset"
+          },
+          "more": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "More"
+          },
+          "said": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Said"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "ColumnWindow",
+        "description": "What one column of a board read shows and how much there is (T5): `shown` cards in it,\n`total` in all (None when they could not be counted), the window — the last `days` days (None\nfor every card), at most `at_most`, from the `offset`-th newest — whether `more` follow, and\n`said`, the sentence a header shows (\"19 delivered in the last 14 days, 53 in all\")."
       },
       "CoordinatorMessage": {
         "properties": {
@@ -7331,6 +7470,18 @@
               }
             ],
             "title": "Autonomy"
+          },
+          "readiness": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Readiness"
           }
         },
         "additionalProperties": true,

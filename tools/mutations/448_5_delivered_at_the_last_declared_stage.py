@@ -39,9 +39,16 @@ ACTIVITIES = "beeverforge/runtime/temporal/activities.py"
 TABLE = "beeverforge/lifecycle/table.py"
 #: the job's settle In review at the merge and its watch's start — the two statements whose ORDER
 #: is a claim (the review of #503)
+# re-pinned 2026-12-12: the note says what is still to be seen after the merge (proof at the source)
 _SETTLE_IN_REVIEW = ("                await self._settle(params, JobState.MERGED,\n"
-                     "                                   after_merge.delivered_when_deployed("
-                     "result.post_merge_deploy))\n")
+                     "                                   after_merge.delivered_when_deployed(\n"
+                     "                                       result.post_merge_deploy,\n"
+                     "                                       still=list(getattr(result, "
+                     "\"after_merge\", None) or []),\n"
+                     # re-pinned 2026-12-13: …and what its run is looked inside for
+                     "                                       inside=list(getattr(result, "
+                     "\"expected_artefacts\", None)\n"
+                     "                                                   or [])))\n")
 _START_THE_WATCH = ("            watched = await self._spawn_deploy_watch(params, result, "
                     "delivers=deploy_is_last)\n")
 
@@ -99,10 +106,13 @@ MUTATIONS = [
      "        state = JobState.DONE if green else JobState.ON_HOLD\n",
      "        state = JobState.DONE\n"),
     ("a deploy never seen to finish is delivered", WORKFLOW,
-     '        green = status == "success"\n',
-     '        green = status != "failure"\n'),
+     # re-pinned 2026-12-13: …and the run has what the card's criteria name
+     '        green = status == "success" and not unconfirmed\n',
+     '        green = status != "failure" and not unconfirmed\n'),
     ("every watch settles the card, one that only informs too", IO,
+     "    #: watch that only informs, and for every watch started before this field.\n"
      "    delivers: bool = False\n",
+     "    #: watch that only informs, and for every watch started before this field.\n"
      "    delivers: bool = True\n"),
 
     # ── through the card's door (the integration with the door stack, 2026-10-05) ────────────

@@ -26,6 +26,11 @@ class JobState(StrEnum):
     REPAIRING = "repairing"  # bounded loop (max attempts / cost / runtime)
     REVIEWING = "reviewing"
     PR_OPEN = "pr_open"  # handed to human
+    #: THE CARD DELIVERS DOCUMENTS INTO THE PRODUCT'S CONTEXT REPOSITORY, and they are written and
+    #: read against every criterion (T7): the run hands them to the worker, which files them through
+    #: the Documents door and delivers the card. No pull request, no merge, no deploy. A box never
+    #: writes it on a card: the card stays where its last progress mark put it until it is filed.
+    DOCUMENTS_READY = "documents_ready"
 
     # --- Lifecycle beyond the PR (ADR-0001 D-12). The platform orchestrates &
     # observes these; the project's pipeline executes the actual deploys. ---
@@ -101,6 +106,13 @@ PAST_THE_MERGE = frozenset(
 KEEPS_ITS_CLAIM = frozenset({JobState.ON_HOLD, JobState.NEEDS_REFINEMENT, JobState.BLOCKED,
                              JobState.PAUSED, JobState.CLAIMED_ELSEWHERE,
                              JobState.NEEDS_WORKFLOW_CHANGE})
+
+#: A JOB THAT ENDED BECAUSE ITS RUN FOUND THE CARD NEEDS REFINEMENT (`RunResult.hold_cause`): it
+#: did not park — the card went back to the backlog awaiting refinement with the product owner, and
+#: the job's lane is free — so its claim is released like any ending's and its journal line is
+#: `AWAITING_REFINEMENT`, which is no park an operator answers (`vocabulary.ATTENTION_STATES`).
+REFINEMENT_ENDED = "refinement-ended"
+AWAITING_REFINEMENT = "awaiting_refinement"
 
 #: THE REASON A CANCELLED JOB'S ENDING CARRIES (`JobWorkflow.run`): it is journalled `on_hold`, so
 #: the panel holds it for a person to dismiss, and IT IS NO PARK — nobody is answering a job that

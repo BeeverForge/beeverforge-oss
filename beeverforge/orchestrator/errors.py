@@ -24,4 +24,13 @@ class SetupFailed(Exception):
 
     The message carries the failing command and its output tail: the exit code says it broke, the
     output says why, and a private-feed 401 is diagnosable in one read and unguessable without it.
+
+    …AND THE THREE APART (`command`, `exit_code`, `output`), for the one question its message cannot
+    answer: whether what failed is the repository's own content, which the builder has one turn to
+    repair, or not (`orchestrator/setup_failure.py`).
     """
+
+    def __init__(self, message: str, *, command: str = "", exit_code: int = 1,
+                 output: str = "") -> None:
+        super().__init__(message)
+        self.command, self.exit_code, self.output = command, exit_code, output

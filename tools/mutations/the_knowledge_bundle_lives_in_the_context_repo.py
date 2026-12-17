@@ -120,9 +120,10 @@ MUTATIONS = [
      "freshest trigger — the one moment the worktree is already there and the map is already "
      "known to be behind",
      "beeverforge/runtime/temporal/workflow.py",
-     "            await self._refresh_knowledge(params)",
-     "            pass",
-     "tests/test_the_map_does_not_wait_for_a_merge.py"),
+     # RE-PINNED 2026-12-14: the merge starts the refresh on its own and the job ends
+     "                await self._refresh_the_map_on_its_own(params)",
+     "                pass",
+     "tests/test_the_lane_is_freed_at_the_merge.py"),
 
     ("the new per-project prefix is left out of the orphan retirement, so a removed project keeps "
      "a refresh firing every six hours against a registry that does not have it — the live defect "
@@ -138,10 +139,11 @@ MUTATIONS = [
 
     # re-pinned 2026-09-24: the tick runs two activities now (#269), so its bound is 25 minutes
     # re-pinned again the same day: three (#269 slice 3, the distillation), so 35
+    # re-pinned 2026-12-14: the map is tried three times, inside a limit of its own
     ("overlapping ticks queue instead of being dropped, so the one repository slow enough to "
      "outlast its own interval turns a refresh into a backlog that never drains",
      "beeverforge/runtime/temporal/schedule.py",
-     "            execution_timeout=timedelta(minutes=35),\n"
+     "            execution_timeout=timedelta(hours=2, minutes=30),\n"
      "        ),\n"
      "        spec=ScheduleSpec(intervals=[ScheduleIntervalSpec("
      "every=timedelta(hours=every_hours))]),\n"
@@ -150,7 +152,7 @@ MUTATIONS = [
      "\n"
      "\n"
      "async def ensure_okf_refresh",
-     "            execution_timeout=timedelta(minutes=35),\n"
+     "            execution_timeout=timedelta(hours=2, minutes=30),\n"
      "        ),\n"
      "        spec=ScheduleSpec(intervals=[ScheduleIntervalSpec("
      "every=timedelta(hours=every_hours))]),\n"

@@ -8,9 +8,9 @@ ACTIVITIES = "beeverforge/runtime/temporal/activities.py"
 WORKFLOW = "beeverforge/runtime/temporal/workflow.py"
 IO = "beeverforge/runtime/temporal/io.py"
 LOCAL_FLOW = "beeverforge/testing/local_flow.py"
-#: the workflow's own half: what it hands the split, and how it parks a refused one
+#: the workflow's own half: what it hands the split, and how it ends a refused one
 PARKED = ("tests/test_temporal_workflow.py::"
-          "test_a_refused_split_parks_the_card_with_the_refusal_and_is_not_retried")
+          "test_a_refused_split_ends_for_refinement_with_the_refusal_and_is_not_retried")
 
 MUTATIONS = [
     ("a child without its criteria is not refused",

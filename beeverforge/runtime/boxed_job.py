@@ -100,6 +100,14 @@ class BoxConfig:
     #: change of the card this box builds — it names the branch (`namespace.job_branch`)
     another_pass: str = ""
     change: int = 0
+    #: K7: what people said on the card since its last ending — `{author, created_at, body}` —
+    #: read on the worker (`activities._the_said_env`), handed to the run's brief
+    said_since: list = field(default_factory=list)
+    #: the builder names the test that proves each criterion (`activities._the_names_env`)
+    names_tests: bool = False
+    #: how many times the job already tried a service again by itself; None: nobody does
+    #: (`RunJobInput.tried_again`, `activities._the_tries_env`)
+    tried_again: int | None = None
 
 
 def materialize_app_key(env: dict[str, str], *, dest_dir: Path) -> str | None:
@@ -191,7 +199,28 @@ def config_from_env(env: dict[str, str]) -> BoxConfig:
         decision=env.get("BEEVERFORGE_DECISION") or "",
         another_pass=env.get("BEEVERFORGE_ANOTHER_PASS") or "",
         change=_a_count(env.get("BEEVERFORGE_CHANGE")),
+        said_since=_said(env.get("BEEVERFORGE_SAID_SINCE")),
+        names_tests=env.get("BEEVERFORGE_NAMES_TESTS") == "1",
+        tried_again=(_a_count(env["BEEVERFORGE_TRIED_AGAIN"])
+                     if env.get("BEEVERFORGE_TRIED_AGAIN") else None),
     )
+
+
+def _said(raw: str | None) -> list:
+    """What people said on the card since its last ending, as the worker sent it (K7). A value
+    that is not a JSON list reads as nothing, said in the log: the run goes on with the card."""
+    import json
+
+    if not raw:
+        return []
+    try:
+        found = json.loads(raw)
+    except ValueError:
+        print("BEEVERFORGE_WARN: BEEVERFORGE_INSTRUCTION_UNREAD the box's "
+              "BEEVERFORGE_SAID_SINCE is not JSON — the run is not handed what people said on "
+              "the card", flush=True)
+        return []
+    return [c for c in found if isinstance(c, dict)] if isinstance(found, list) else []
 
 
 def _of_the_change(cfg: BoxConfig) -> dict:
@@ -304,7 +333,10 @@ def run_boxed(cfg: BoxConfig, *, workdir: Path, token: str | None) -> object:
     )
     result = runner.run(cfg.issue, resume_handle=cfg.resume_handle,
                         spent_turns=cfg.spent_turns, decision=cfg.decision,
-                        **({"another_pass": cfg.another_pass} if cfg.another_pass else {}))
+                        **({"another_pass": cfg.another_pass} if cfg.another_pass else {}),
+                        **({"said_since": cfg.said_since} if cfg.said_since else {}),
+                        **({} if cfg.tried_again is None else {"tried_again": cfg.tried_again}),
+                        names_tests=cfg.names_tests)
     # Stamp WHICH A/B ARM this run was in (ADR-0017's gate). Stamped here rather than inside the
     # runner because `run()` returns from a dozen paths; one place at the boundary can't be
     # forgotten by a new early return. See RunResult.knowledge. Guarded because this runs AFTER
@@ -387,7 +419,23 @@ def run_review_pass(cfg: BoxConfig, *, workdir: Path, token: str | None):
     return build_runner(
         project, cfg.issue, sandbox="worktree", image="", review=True, events=events,
         **_of_the_change(cfg),
-    ).review_pr(cfg.issue, pr_url=pr)
+    ).review_pr(cfg.issue, pr_url=pr,
+                decided_from=_decided_from(os.environ.get("BEEVERFORGE_DECIDED_FROM")))
+
+
+def _decided_from(raw: str | None) -> dict | None:
+    """What the first merge decision read, as the worker handed it to a re-review (K8) — or None
+    when nothing was handed or it does not read as a JSON object: the re-review then decides
+    nothing again, and the person merges, as before."""
+    import json
+
+    if not raw:
+        return None
+    try:
+        found = json.loads(raw)
+    except ValueError:
+        return None
+    return found if isinstance(found, dict) else None
 
 
 def run_promotion(cfg: BoxConfig, phase: str, *, workdir: Path, token: str | None):

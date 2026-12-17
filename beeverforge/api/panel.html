@@ -2399,8 +2399,8 @@ function reqNotFiledWhy(r){
   const out=r&&r.filed&&Array.isArray(r.filed.left_out)?r.filed.left_out:[];
   if(!out.length)return"";
   return`<details class="sub pv-why"><summary>why</summary>${out.map(f=>{
-    const front=String((f&&f.front)||""),why=String((f&&f.why)||"");
-    return`<div>${front?`<b>${esc(front)}</b> — `:""}${why?esc(why):"no short reason was recorded"}</div>`;
+    const front=String((f&&f.front)||""),why=String((f&&f.why)||""),found=String((f&&f.found)||"");
+    return`<div>${front?`<b>${esc(front)}</b> — `:""}${why?esc(why):"no short reason was recorded"}${found&&found!==why?` · ${esc(found)}`:""}</div>`;
   }).join("")}</details>`;
 }
 
@@ -5468,7 +5468,7 @@ const _BCOL = [
   {name:"In progress",  tone:"run",    note:"the factory is spending money here", key:"in_progress"},
   {name:"In review",    tone:"idle",   note:"machine-owned: review, CI, merge, staging", key:"in_review"},
   {name:"Needs Review", tone:"queued", note:"a pull request waiting on a person — the factory's review may have rejected it", key:"needs_review"},
-  {name:"Needs Action", tone:"err",    note:"a person is the blocker — this column reading non-zero is the alarm", key:"needs_action"},
+  {name:"Needs Tech Intervention", tone:"err",    note:"a person is the blocker — this column reading non-zero is the alarm", key:"needs_action"},
   {name:"Done",         tone:"ok",     note:"delivered, and the report that has to stay trustworthy", key:"done"},
 ];
 function _bmeta(name, view){

@@ -569,7 +569,7 @@ implementing it changed about the plan. (Phase **2b** — `api.yaml` / `schema.y
 
 ```
 merge lands on main
-   → JobWorkflow (post-merge, behind workflow.patched("knowledge-pipeline"))
+   → JobWorkflow ends, and starts KnowledgeRefreshWorkflow on its own (one per project)
    → refresh_knowledge activity
         sync the worker's repo cache to the base branch      (the new reality)
         pull down the currently PUBLISHED bundle             (so "changed?" is meaningful)
@@ -632,12 +632,28 @@ shape).
 
 - **It converges.** Guaranteed by §22 D-5 (`derived_key`), and pinned by tests that run the
   refresh repeatedly against a real git remote and assert the branch stays at one commit.
-- **It cannot fail a job.** The activity is single-attempt, bounded (10 min), and its result is
-  swallowed. The ticket has already merged; the floor must free (ADR-0007). Worst case the map
-  stays one merge behind and the next job runs without it — the §12 fail-safe.
-- **It cannot break replay.** The new workflow command is gated behind
-  `workflow.patched("knowledge-pipeline")`, so a job in flight during the deploy replays
-  deterministically.
+- **It cannot hold or fail a job.** The job starts it and ends: the ticket has already merged and
+  the floor must free (ADR-0007). It ran inside the job until 2026-12-14, and held the project's
+  lane for as long as it ran. A merge that lands while one runs is read by one more round of the
+  same flight, so two refreshes of a project never run side by side.
+- **It ends inside its time** (`beeverforge/knowledge/rounds.py`). Concepts a change made stale are re-authored
+  with agent passes, one after another; the round begins none it has no time for, ends one that
+  does not answer, publishes what it finished, and records the rest for the next round.
+- **A failure is tried again and said.** Every try spent, the operators are told once, with the
+  cause and the merge the map is behind. Worst case the map stays behind until the next merge or
+  the next scheduled refresh — the §12 fail-safe.
+- **It is judged by what it leaves** (`beeverforge/knowledge/judged.py`, 2026-12-14). At its end
+  the refresh reads back the map that is live and asks `is_trustworthy` of it against the code it
+  was refreshed from, as every reader does. A map no reader will be given is a failure like any
+  other, with its cause in words: the files moved since it was made, links that do not resolve,
+  an older generator, a map over the ceiling and by how many bytes, or no map at all.
+- **What it leaves behind is remembered** (`beeverforge/knowledge/behind.py`). Descriptions it had
+  no time for wait for the next round, and nobody hears of them while their number goes down. The
+  bundle's `okf.yaml` keeps each area behind, why and for how many rounds; when the number has not
+  gone down for three rounds in a row, the operators are told once, with the reason per area, and a
+  round with nothing behind ends the episode.
+- **It cannot break replay.** A job begun before the refresh left it replays the sequence it
+  recorded (`workflow.patched("the-map-has-its-own-flight")`).
 - **It leaves nothing behind.** Every throwaway checkout is deleted in a `finally`, and each has
   its tokened remote scrubbed first.
 

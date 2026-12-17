@@ -73,6 +73,8 @@ class _Conversation:
     def __init__(self, reader, pen) -> None:
         self._reader = reader
         self.reorder = pen.reorder
+        # the order said after the yes is the board's, read back through the same pen
+        self.backlog_order, self.where_cards_are = pen.backlog_order, pen.where_cards_are
 
     def settle_acceptance(self, text, **_):
         return None

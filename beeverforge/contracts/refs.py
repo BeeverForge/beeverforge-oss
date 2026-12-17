@@ -173,6 +173,75 @@ REF_AS_WRITTEN = (r"(?:[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#\d{1,12}"    # acme/web#1
                   r"|#?\d{1,12})")                                  # #12, 12
 
 
+_A_REF = re.compile(REF_AS_WRITTEN)
+#: A key and its number, as a tracker that keys its cards writes one: `PROJ-31`.
+_KEYED = re.compile(r"([A-Za-z][A-Za-z0-9_]*)-(\d{1,12})")
+#: A CARD, THEN WHAT EXPLAINS IT: the reference first, then a dash, a colon or a bracket.
+#: A number with no `#` is not here: at the start of a sentence it may be a position or a count.
+_EXPLAINED = re.compile(
+    r"(?P<ref>#*\s*[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#\d{1,12}|#+\s*\d{1,12}"
+    r"|#*\s*[A-Za-z][A-Za-z0-9_]*-\d{1,12})"
+    r"(?:(?P<dash>\s*[—–]|\s*-{1,2}(?=\s|$))|\s*[:(])\s*(?P<why>.*)")
+#: A card named inside the words: a second card, or the end of a range.
+_ANOTHER_CARD = re.compile(r"(?<![\w/&.-])(?:[\w.-]+/[\w.-]+)?#\s*\d")
+
+
+def project_keys(refs: Iterable[object]) -> frozenset[str]:
+    """The project keys `refs` are written with, in capitals (`PROJ-31` → `PROJ`) — empty on a board
+    that numbers its cards. What tells a key of the board from any other word with a number."""
+    found = (_KEYED.fullmatch(canonical_ref(r)) for r in refs)
+    return frozenset(m.group(1).upper() for m in found if m)
+
+
+def is_card_ref(value: object, keys: Iterable[str] = ()) -> bool:
+    """Whether `value`, whole, is a card's reference (`#12`, `# 12`, `12`, `CONT-412`,
+    `acme/web#1`) — never a sentence, and never a document's number: no tracker pads a key's number
+    (`ADR-0007`), and `REQ-12` is a requirement wherever `REQ` is not a project of the board
+    (`keys`, `project_keys`)."""
+    text = canonical_ref(value)
+    if not _A_REF.fullmatch(text):
+        return False
+    keyed = _KEYED.fullmatch(text)
+    return keyed is None or not (keyed.group(2).startswith("0")
+                                 or (keyed.group(1).upper() == "REQ" and "REQ" not in keys))
+
+
+def card_named(entry: object, keys: Iterable[str] = ()) -> str:
+    """THE ONE CARD an entry of a list of cards names — `""` when it names none, or not one.
+
+    The entry IS a reference (`is_card_ref`, answered as written), or it BEGINS with one and then
+    explains it: `#52 — the list`, `#52: the list`, `acme/web#4 (the list)` and, on a board whose
+    cards are keyed so (`keys`), `PROJ-31 - the import`. NOTHING ELSE IS READ: a bare number first
+    (`3 cards`, `card 3`) may be a position, words that go on to name another card (`#49–#67`,
+    `#49 (and #50)`) name more than one, and a sentence is for somebody to say."""
+    if is_card_ref(entry, keys):
+        return str(entry)
+    found = _EXPLAINED.fullmatch(" ".join(str(entry or "").split()))
+    if found is None:
+        return ""
+    ref, why = canonical_ref(found["ref"]), found["why"]
+    keyed = _KEYED.fullmatch(ref)
+    if not is_card_ref(ref, keys) or (keyed and keyed.group(1).upper() not in keys):
+        return ""
+    if (_ANOTHER_CARD.search(why) or (found["dash"] and why[:1].isdigit())
+            or (keyed and re.search(rf"\b{re.escape(keyed.group(1))}-\d", why, re.IGNORECASE))):
+        return ""
+    return ref_label(ref)
+
+
+def read_entries(entries: Iterable[object],
+                 keys: Iterable[str] = ()) -> tuple[list[str], list[str]]:
+    """`(the cards, the entries that name none)` of a list of cards somebody wrote, in the order
+    written; a blank is neither. The one reading of such a list (`card_named`)."""
+    cards: list[str] = []
+    unread: list[str] = []
+    for entry in entries or ():
+        if str(entry).strip():
+            named = card_named(entry, keys)
+            (cards if named else unread).append(named or " ".join(str(entry).split()))
+    return cards, unread
+
+
 def refs_written(text: object) -> list[str]:
     """Every card ref in `text`, IN THE ORDER WRITTEN, each once, in its one spelling
     (`canonical_ref`) — `"DAR-7, #3, acme/web#1, 3"` is `["DAR-7", "3", "acme/web#1"]`.

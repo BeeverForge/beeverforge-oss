@@ -9,6 +9,7 @@ its mark (`worktree.tmpdir_of`)."""
 from __future__ import annotations
 
 import ast
+import copy
 import sys
 import threading
 import time
@@ -286,11 +287,20 @@ def _executors_run_elsewhere(files: dict[str, ast.AST], home: ast.AST) -> list[s
         found += [f"confirm.py: {getattr(node, 'name', type(node).__name__)} names {n.id}"
                   for n in ast.walk(node)
                   if isinstance(n, ast.Name) and n.id in executors - {"_EXECUTORS"}]
-    readers = [fn.name for fn in ast.walk(home) if isinstance(fn, ast.FunctionDef)
+    readers = [fn for fn in ast.walk(home) if isinstance(fn, ast.FunctionDef)
                and any(isinstance(n, ast.Name) and n.id == "_EXECUTORS" for n in ast.walk(fn))]
-    if readers != ["confirm"]:
-        found.append(f"confirm.py: the table is read by {readers}")
+    # THE TABLE IS READ WHERE ITS EXECUTORS RUN: the confirmation, and the batch of decisions,
+    # which runs one executor per card itself — and each of them counts what the executors wrote
+    if sorted(fn.name for fn in readers) != sorted(_RUN_THE_TABLE):
+        found.append(f"confirm.py: the table is read by {sorted(fn.name for fn in readers)}")
+    found += [f"confirm.py: {fn.name} runs the table and counts no write" for fn in readers
+              if not any(isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
+                         and n.func.id == "wrote" for n in ast.walk(fn))]
     return found
+
+
+#: The functions that run the table's executors, each counting what they wrote (`confirm.wrote`).
+_RUN_THE_TABLE = ("confirm", "_confirm_batch", "_confirm_together")
 
 
 @pytest.mark.whole_tree
@@ -319,6 +329,21 @@ def test_the_guard_finds_an_executor_run_from_another_function_of_the_confirmati
         "\n\ndef _close_now(*a, **k):\n    return _confirm_close(*a, **k)\n"))
     assert _executors_run_elsewhere({}, home) == [
         "confirm.py: _close_now names _confirm_close"]
+
+
+@pytest.mark.parametrize("reader", _RUN_THE_TABLE)
+def test_the_guard_finds_a_place_that_runs_the_table_and_counts_nothing(reader):
+    """The batch of decisions runs the table's executors itself; its count is walked as the
+    confirmation's is."""
+    home = copy.deepcopy(parsed(Path(confirm.__file__)))   # its own copy, to change
+    for fn in ast.walk(home):
+        if isinstance(fn, ast.FunctionDef) and fn.name == reader:
+            for node in ast.walk(fn):
+                if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                        and node.func.id == "wrote"):
+                    node.func.id = "_not_counted"
+    assert _executors_run_elsewhere({}, home) == [
+        f"confirm.py: {reader} runs the table and counts no write"]
 
 
 def test_the_decisions_a_turn_asks_and_closes_are_writes_of_the_turn(monkeypatch):

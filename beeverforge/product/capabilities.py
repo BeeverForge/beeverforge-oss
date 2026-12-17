@@ -242,7 +242,7 @@ def dangling(cap: Capability, *, bundles: Mapping[str, Path | None], system=None
     of them hold. `bundles` maps each declared source to its bundle (None when it has none);
     `system` is the published `SystemMap` (None: components and interfaces are not checked, and
     that is said once)."""
-    from beeverforge.knowledge.okf import concept_path, read_concepts
+    from beeverforge.knowledge.okf import file_of, read_concepts
     from beeverforge.product.config import repo_match
 
     out: list[str] = []
@@ -256,7 +256,7 @@ def dangling(cap: Capability, *, bundles: Mapping[str, Path | None], system=None
         concepts = read.setdefault(link.repo, read_concepts(home))
         wanted = link.title.strip().lower()
         if not any(c.title.strip().lower() == wanted
-                   or (link.path and link.path.endswith(concept_path(c).as_posix()))
+                   or (link.path and link.path.endswith(file_of(c).as_posix()))
                    for c in concepts):
             out.append(f"the concept `{link.repo}` — {link.title} no longer exists")
     if system is None:

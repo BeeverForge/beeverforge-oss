@@ -246,6 +246,14 @@ def remote_default_branch(clone_url: str) -> str:
     return _symref_branch(out)
 
 
+def does_not_answer(clone_url: str) -> str:
+    """Why the repository at `clone_url` could not be read just now, or `""` when it answered — the
+    one question `remote_default_branch` asks, for a caller that wants to know WHETHER it can be
+    read: an empty repository answers, and names no branch."""
+    rc, out = _the_remotes_head(clone_url)
+    return "" if rc == 0 else (out.strip() or f"git answered {rc}")
+
+
 def _the_remotes_head(clone_url: str) -> tuple[int, str]:
     """`ls-remote`'s answer. A refusal is one more trouble here: the clone that follows says it."""
     try:

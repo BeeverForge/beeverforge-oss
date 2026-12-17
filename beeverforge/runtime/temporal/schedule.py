@@ -2,9 +2,10 @@
 
     python -m beeverforge.runtime.temporal.schedule [--every-minutes 3] [--sandbox fargate]
 
-The same command also creates or refreshes the per-project schedules: for each enabled project
-the tech-lead watch, the knowledge refresh and the card-question sweep, and the product sweep for
-each project with the product module. The history retention, the previews' reaper, the
+The same command also creates or refreshes the per-project schedules: for each project whose
+rounds are on (`Project.rounds`, whatever its pickup says) the tech-lead watch, the knowledge
+refresh and the card-question sweep, and the product sweep for each project with the product
+module. The history retention, the previews' reaper, the
 retirement of orphaned schedules and of OpenFactory 0.7's are not reconciled by this command; the
 worker reconciles them, with everything above, at boot (`ensure_all`).
 
@@ -116,6 +117,14 @@ METRICS_BACKUP_EVERY_HOURS = 24
 WORK_HISTORY_SCHEDULE_ID = "beeverforge-work-history"
 WORK_HISTORY_EVERY_MINUTES = 15
 
+#: What people wrote on the cards (`runtime/temporal/card_comments.py`). One deployment-wide
+#: schedule, as the history's is, and EVERY MINUTE: a person is waiting for each one. A look costs
+#: what was written since the last — one indexed read of the platform's own board, one request of a
+#: hosted one — and never the board's size. A comment the platform itself wrote for a person does
+#: not wait for the minute (`read_the_comments_now`).
+COMMENTS_SCHEDULE_ID = "beeverforge-card-comments"
+COMMENTS_EVERY_MINUTES = 1
+
 #: OPENFACTORY 0.7'S SCHEDULES, RETIRED AT BOOT UNTIL 1.0 (#264). A 0.7 deployment upgraded in
 #: place against the same engine still has them, each firing onto 0.7's task queue — which the
 #: worker polls until 1.0 (`FORMER_TASK_QUEUE`) — beside the `beeverforge-*` schedules above: every
@@ -220,6 +229,7 @@ async def ensure_all(former: FormerInstall | None = None) -> list[str]:
     out += await ensure_card_question_sweeps()
     out.append(await ensure_preview_reaper())
     out.append(await ensure_work_history())
+    out.append(await ensure_card_comments())
     out.append(await ensure_metrics_backup())
     out.append(await ensure_metrics_purge())
     # After every `ensure_*` above and never before: a boot that could not create BeeverForge's
@@ -489,35 +499,33 @@ async def retire_orphan_schedules() -> list[str]:
 
 def _round_ids(project_name: str, *, product: bool = False) -> list[str]:
     """The schedules that are a project's rounds: the tech-lead's watch, the knowledge refresh and
-    the card-question sweep, and with `product` the product sweep too. The product sweep follows
-    the product module, not the project's pickup switch, so only `rounds: off` retires it."""
+    the card-question sweep, and with `product` the product sweep too."""
     prefixes = [WATCH_SCHEDULE_PREFIX, OKF_SCHEDULE_PREFIX, CARD_QUESTION_SCHEDULE_PREFIX]
     if product:
         prefixes.append(PRODUCT_SCHEDULE_PREFIX)
     return [f"{prefix}-{project_name}" for prefix in prefixes]
 
 
-async def schedule_project_rounds(project_name: str, *, enabled: bool = True) -> list[str]:
+async def schedule_project_rounds(project_name: str) -> list[str]:
     """Create or update the rounds of ONE project, now. Idempotent.
 
     THE SWITCH MUST NOT WAIT FOR A DEPLOY. `ensure_all` reconciles at worker boot, so a project
-    enabled afterwards had no rounds until the worker next restarted. Scoped to the one project:
-    enabling `a` never touches `b`'s schedules.
+    switched afterwards had no rounds until the worker next restarted. Scoped to the one project:
+    switching `a` never touches `b`'s schedules.
 
-    WHICH ROUNDS: none when the project's `rounds` is `off`; the three per-project rounds unless
-    the caller says the project is not `enabled` (a disabled project's floor is off, so its
-    watcher would be noise); and the product sweep when the project declares a product role."""
+    WHICH ROUNDS: none when the project's `rounds` is `off`; otherwise the three per-project
+    rounds, and the product sweep when the project declares a product role. THE PICKUP IS NOT
+    READ (2026-12-13): a project whose pickup was off got no watch, so a comment on its held card
+    was never answered and its card questions were never swept, whatever `rounds: on` said."""
     from beeverforge.registry import ProjectRegistry
 
     project = ProjectRegistry().get(project_name)
     if project.rounds == "off":
         return []
-    wanted: list[tuple[str, Schedule]] = []
-    if enabled:
-        wanted += list(zip(_round_ids(project_name), (
-            _watch_schedule(project_name, WATCH_EVERY_HOURS),
-            _okf_schedule(project_name, OKF_EVERY_HOURS),
-            _card_question_schedule(project_name, CARD_QUESTION_EVERY_HOURS)), strict=True))
+    wanted: list[tuple[str, Schedule]] = list(zip(_round_ids(project_name), (
+        _watch_schedule(project_name, WATCH_EVERY_HOURS),
+        _okf_schedule(project_name, OKF_EVERY_HOURS),
+        _card_question_schedule(project_name, CARD_QUESTION_EVERY_HOURS)), strict=True))
     declared = getattr(project, "product", None)
     if declared is not None and getattr(declared, "enabled", True):
         wanted.append((f"{PRODUCT_SCHEDULE_PREFIX}-{project_name}",
@@ -540,7 +548,7 @@ async def schedule_project_rounds(project_name: str, *, enabled: bool = True) ->
 async def retire_project_rounds(project_name: str, *, product: bool = False) -> list[str]:
     """Delete the rounds of ONE project; the rounds stop. Idempotent: a schedule already gone is
     the state this wants. Any other failure raises, for the caller to say. `product` retires the
-    product sweep with them — the `rounds: off` case; a disabled project keeps its sweep."""
+    product sweep with them — the `rounds: off` case."""
     from temporalio.service import RPCError, RPCStatusCode
 
     client = await connect()
@@ -557,31 +565,29 @@ async def retire_project_rounds(project_name: str, *, product: bool = False) -> 
 
 
 async def retire_disabled_rounds() -> list[str]:
-    """Delete the rounds every REGISTERED project's switches say it must not have — the boot's half
-    of the switches, converging the other way like `retire_orphan_schedules` does for unregistered
-    ones. A disabled project loses its three rounds; one with `rounds: off` loses all four, the
-    product sweep included.
+    """Delete the rounds every REGISTERED project's `rounds` switch says it must not have — the
+    boot's half of the switch, converging the other way like `retire_orphan_schedules` does for
+    unregistered ones. A project with `rounds: off` loses all four, the product sweep included.
+    ITS PICKUP IS NOT READ (2026-12-13): a project whose pickup is off keeps its rounds.
 
     A project switched while the engine was down, or by hand-editing the registry, still has its
-    schedules, firing onto a floor that is deliberately off. NEVER RAISES: an unreadable registry
-    retires nothing, and one project's failed delete is a log line."""
+    schedules, firing onto a deployment that does not run them. NEVER RAISES: an unreadable
+    registry retires nothing, and one project's failed delete is a log line."""
     from beeverforge.registry import ProjectRegistry
 
     try:
-        held = [(p.name, p.rounds == "off", not p.enabled) for p in ProjectRegistry().list()
-                if not p.enabled or p.rounds == "off"]
+        held = [p.name for p in ProjectRegistry().list() if p.rounds == "off"]
     except Exception as exc:  # an unreadable registry must not retire anything
         log.warning("could not read the registry; retiring no project's rounds (%s)", exc)
         return []
     out: list[str] = []
-    for name, rounds_off, disabled in held:
+    for name in held:
         try:
-            retired = await retire_project_rounds(name, product=rounds_off)
+            retired = await retire_project_rounds(name, product=True)
         except Exception as exc:  # one project's failure must not keep the rest
             log.warning("could not retire the rounds of project %s (%s)", name, exc)
             continue
-        why = "is disabled" if disabled else "has rounds off"
-        out += [f"retired {sid} (project {name!r} {why})" for sid in retired]
+        out += [f"retired {sid} (project {name!r} has rounds off)" for sid in retired]
     return out
 
 
@@ -685,11 +691,11 @@ def _okf_schedule(project_name: str, every_hours: int) -> Schedule:
             project_name,
             id=f"{OKF_SCHEDULE_PREFIX}-{project_name}",
             task_queue=TASK_QUEUE,
-            # The same reasoning as its two neighbours, for THREE 10m activities now — the map,
-            # the product's quiet conversations distilled, then its documents (#269) — each
-            # without retry: 35m caps the run with room for scheduling latency, and at a six-hour
-            # cadence a stuck tick still never eats the next one's slot under SKIP.
-            execution_timeout=timedelta(minutes=35),
+            # The same reasoning as its two neighbours, for THREE activities — the map, with its
+            # tries (`knowledge/rounds.ROUND_CEILING`, three times, and the waits between), then
+            # the product's quiet conversations distilled and its documents (#269), 10m each. At a
+            # six-hour cadence a stuck tick still never eats the next one's slot under SKIP.
+            execution_timeout=timedelta(hours=2, minutes=30),
         ),
         spec=ScheduleSpec(intervals=[ScheduleIntervalSpec(every=timedelta(hours=every_hours))]),
         policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
@@ -701,7 +707,7 @@ async def ensure_okf_refresh(every_hours: int = OKF_EVERY_HOURS) -> list[str]:
 
     WHY A SCHEDULE AND NOT A MERGE HOOK, which is what this codebase had. The published bundle
     describes the BASE BRANCH — `KnowledgeRefreshInput` says so itself — and the only thing that
-    refreshed it was `JobWorkflow._refresh_knowledge`, called from `result.state ==
+    refreshed it was a step of `JobWorkflow`, called from `result.state ==
     JobState.MERGED` and nowhere else. On `merge_policy: human` (the default) a job ends at
     `PR_OPEN`, so the map went stale exactly on the deployments most likely to be new, and stayed
     stale until somebody merged something. Tying a description of `main` to one ticket's outcome
@@ -717,14 +723,14 @@ async def ensure_okf_refresh(every_hours: int = OKF_EVERY_HOURS) -> list[str]:
     context repository, both BEFORE it clones anything. So an unwanted tick costs a registry read
     and a word in the log, and the gate stays where the fact is.
 
-    A DISABLED PROJECT GETS NONE, and that one IS decidable from the registry alone: its floor is
-    deliberately off, the same reason the tech-lead's rounds skip it."""
+    A PROJECT WHOSE ROUNDS ARE OFF GETS NONE, and that one IS decidable from the registry alone.
+    Its pickup is not read (2026-12-13): the rounds follow `rounds`, whatever `enabled` says."""
     from beeverforge.registry import ProjectRegistry
 
     client = await connect()
     made: list[str] = []
     for project in ProjectRegistry().list():
-        if not project.enabled or project.rounds == "off":
+        if project.rounds == "off":
             continue
         sid = f"{OKF_SCHEDULE_PREFIX}-{project.name}"
         schedule = _okf_schedule(project.name, every_hours)
@@ -867,6 +873,43 @@ async def ensure_work_history(every_minutes: int = WORK_HISTORY_EVERY_MINUTES) -
         return f"updated {WORK_HISTORY_SCHEDULE_ID}"
 
 
+def _comments_schedule(every_minutes: int) -> Schedule:
+    return Schedule(
+        action=ScheduleActionStartWorkflow(
+            "CardCommentsWorkflow",
+            id=COMMENTS_SCHEDULE_ID,
+            task_queue=TASK_QUEUE,
+            # bounded like the poller's, for its reason: a look that cannot complete must not stop
+            # every later one under SKIP. One activity of three minutes
+            execution_timeout=timedelta(minutes=5),
+        ),
+        spec=ScheduleSpec(intervals=[ScheduleIntervalSpec(every=timedelta(minutes=every_minutes))]),
+        policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
+    )
+
+
+async def ensure_card_comments(every_minutes: int = COMMENTS_EVERY_MINUTES) -> str:
+    """The look at what people wrote on the cards, created or brought to this build's definition.
+    Idempotent."""
+    client = await connect()
+    schedule = _comments_schedule(every_minutes)
+    try:
+        await client.create_schedule(COMMENTS_SCHEDULE_ID, schedule)
+        return f"created {COMMENTS_SCHEDULE_ID}"
+    except ScheduleAlreadyRunningError:
+        handle = client.get_schedule_handle(COMMENTS_SCHEDULE_ID)
+        await handle.update(lambda _: ScheduleUpdate(schedule=schedule))
+        return f"updated {COMMENTS_SCHEDULE_ID}"
+
+
+async def read_the_comments_now() -> None:
+    """Look at once: somebody has just written one. A look already running is followed by one more,
+    so a comment written while it read is not left for the minute."""
+    client = await connect()
+    await client.get_schedule_handle(COMMENTS_SCHEDULE_ID).trigger(
+        overlap=ScheduleOverlapPolicy.BUFFER_ONE)
+
+
 async def ensure_preview_reaper(every_minutes: int = PREVIEW_REAP_EVERY_MINUTES) -> str:
     """The previews' reaper, created or brought to this build's definition. Idempotent."""
     client = await connect()
@@ -895,7 +938,8 @@ def _card_question_schedule(project_name: str, every_hours: int) -> Schedule:
 
 
 async def ensure_card_question_sweeps(every_hours: int = CARD_QUESTION_EVERY_HOURS) -> list[str]:
-    """One card-question sweep per ENABLED project. Idempotent.
+    """One card-question sweep per project whose rounds are on, whatever its pickup says
+    (2026-12-13). Idempotent.
 
     THE OPT-IN IS NOT CHECKED HERE, for the reason `ensure_okf_refresh` gives: `preflight.gather`
     lives in the manifest, in the client's repository, and a boot-time reconciler must stay cheap
@@ -906,7 +950,7 @@ async def ensure_card_question_sweeps(every_hours: int = CARD_QUESTION_EVERY_HOU
     client = await connect()
     made: list[str] = []
     for project in ProjectRegistry().list():
-        if not project.enabled or project.rounds == "off":
+        if project.rounds == "off":
             continue
         sid = f"{CARD_QUESTION_SCHEDULE_PREFIX}-{project.name}"
         schedule = _card_question_schedule(project.name, every_hours)
@@ -938,21 +982,23 @@ def _watch_schedule(project_name: str, every_hours: int) -> Schedule:
 
 
 async def ensure_techlead_watch(every_hours: int = WATCH_EVERY_HOURS) -> list[str]:
-    """One rounds schedule per ENABLED project. Idempotent.
+    """One rounds schedule per project whose rounds are on. Idempotent.
 
     NO CHANNEL REQUIRED — that gate (`if not project.channel_id`) was Slack as a precondition
     for a capability, the exact shape ADR-0038 forbids: a deployment with no Slack had no
     on-call rounds at all, silently. The rounds speak through whatever notifier the project
     resolves — which, since the panel became the default voice, is never nothing.
 
-    Disabled projects get none: their floor is deliberately off, and a watcher narrating a
-    stopped floor every hour is noise wearing a safety vest."""
+    THE PICKUP IS NOT READ (2026-12-13). Disabled projects got none, and a held card of a project
+    whose pickup was off was never answered: the watch answers people's comments on cards and
+    applies what the cards' doors recorded, not only the floor. Its idle-floor finding is the one
+    that reads the pickup (`FloorState.pickup_on`)."""
     from beeverforge.registry import ProjectRegistry
 
     client = await connect()
     made: list[str] = []
     for project in ProjectRegistry().list():
-        if not project.enabled or project.rounds == "off":
+        if project.rounds == "off":
             continue
         sid = f"{WATCH_SCHEDULE_PREFIX}-{project.name}"
         schedule = _watch_schedule(project.name, every_hours)

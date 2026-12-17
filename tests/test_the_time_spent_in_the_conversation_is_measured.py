@@ -579,10 +579,12 @@ def test_the_frame_models_declare_took_s_and_the_committed_schema_says_so():
     from beeverforge.api import events
 
     reply = events.ReplyData(seq=1, id="1.0", text="x", type="answer", in_reply_to="m1",
-                             options=None, proposal=None, final=True, took_s=12.5)
+                             options=None, proposal=None, batch=None, final=True, took_s=12.5,
+                             filed=[], performed=[])
     assert reply.took_s == 12.5
     unmeasured = events.ReplyData(seq=1, id="1.0", text="x", type="answer", in_reply_to="m1",
-                                  options=None, proposal=None, final=True, took_s=None)
+                                  options=None, proposal=None, batch=None, final=True,
+                                  took_s=None, filed=[], performed=[])
     assert unmeasured.took_s is None, "unknown is null"
     shown = events.schema()["$defs"]
     for name in ("ReplyData", "Turn"):

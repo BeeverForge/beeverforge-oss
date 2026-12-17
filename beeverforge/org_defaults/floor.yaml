@@ -62,10 +62,13 @@
 # request body carries every dropped file as an explicit human to-do. Do not add it back without
 # first making the diff able to contain it.
 #
-# Coverage thresholds are DELIBERATELY ABSENT. `fail_under` lives in `pyproject.toml` beside the
-# dependency list, so protecting the file would human-gate every dependency bump — the fix doing
-# more damage than the defect. Protecting the SETTING needs a guard that reads the diff hunk, and
-# that is open work rather than something quietly counted as done.
+# Coverage thresholds — and every other lint, type, test or gate setting — are DELIBERATELY
+# ABSENT. `fail_under` lives in `pyproject.toml` beside the dependency list, so protecting the file
+# would human-gate every dependency bump — the fix doing more damage than the defect. The SETTING
+# is protected by the guard that reads the diff's lines instead (`policy/loosened.py`): an ignore
+# added, a threshold lowered, a check tool moved back or removed, a gate step removed or made
+# non-blocking holds the merge for a person whatever the merge policy, and an edit that loosens
+# nothing goes through.
 #
 # A PROJECT MAY ADD TO THIS AND MAY NOT SUBTRACT, for the reason stated above about the gates: an
 # off switch for the floor is the first thing that gets set.

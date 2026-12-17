@@ -105,7 +105,7 @@ def wired(monkeypatch):
     # what the role says unprompted goes through the door since #267 slice 3; the double hears it
     through(monkeypatch, channel)
     monkeypatch.setattr(SINK_DOOR, lambda *a, **k: sink)
-    monkeypatch.setattr(loop_store, "read", lambda project: list(rows))
+    monkeypatch.setattr(loop_store, "read", lambda project, **_k: list(rows))
     monkeypatch.setattr(loop_store, "write", lambda project, loops: rows.extend(loops))
     monkeypatch.setattr(authoring, "land_open_proposals",
                         lambda **kw: channel.sweep_calls.append(kw) or [])
@@ -301,6 +301,23 @@ def test_an_unanswered_acceptance_is_chased_once_and_never_auto_closed(wired):
     assert len(chases_after) == 1, "chased again — a reminder loop the client cannot escape"
     still = [x for x in waiting(fold(rows), owner="product") if x.kind == ACCEPTANCE]
     assert still, "time closed an acceptance nobody gave"
+
+
+@pytest.mark.usefixtures("a_remote_that_never_answers")
+def test_the_reminder_asks_the_acceptance_it_chases(wired, monkeypatch):
+    """A bare yes right after the reminder answers THAT acceptance (K2): the line records it."""
+    from beeverforge.product.last_asked import ACCEPTANCE, mark
+
+    channel, rows = wired
+    told = through(monkeypatch, channel)
+    rows.append(open_loop(ACCEPTANCE, "7", owner="product", about="C0PROD",
+                          ts="2020-01-01T00:00:00+00:00", context={"asked_by": "rob"}))
+    project = _project()
+
+    _product_followup(project, _Module(), TriageReport(), project.product)
+
+    [chase] = [t for t in told if "chegou a conferir" in t["text"]]
+    assert chase["asks"] == mark(ACCEPTANCE, "7")
 
 
 # ── 5. ambiguity goes to a model, not to a word list ───────────────────────────────────────────

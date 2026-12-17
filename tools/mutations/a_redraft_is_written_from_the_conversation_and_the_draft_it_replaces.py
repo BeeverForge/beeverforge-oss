@@ -51,11 +51,12 @@ MUTATIONS = [
      '                          **({"asked": section} if section else {}), **drafted_from)',
      '                          **({"asked": section} if section else {}))'),
     ("the module drops the draft it replaces from the card", MODULE,
-     "            language=lang, replacing=replacing)", "            language=lang)"),
+     # RE-PINNED 2026-12-13: the card loop is handed where the design records live too
+     "            language=lang, replacing=replacing,\n", "            language=lang,\n"),
     ("the card loop drops the draft it replaces", CARDS,
      "            template=template, feedback=feedback, kind=kind, language=language,\n"
-     "            replacing=replacing)))",
-     "            template=template, feedback=feedback, kind=kind, language=language)))"),
+     "            replacing=replacing,\n",
+     "            template=template, feedback=feedback, kind=kind, language=language,\n"),
 
     # 2. what reaches the model
     ("the requirement's prompt leaves the conversation out", ROLE,

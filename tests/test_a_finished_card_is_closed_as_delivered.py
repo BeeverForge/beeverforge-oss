@@ -229,7 +229,7 @@ def test_a_card_nobody_took_up_is_still_closed_as_NOT_delivered(deployment, trac
     assert _record(deployment, ref)[:2] == ("closed", "not_planned")
 
 
-@pytest.mark.parametrize("column", ["In progress", "In review", "Needs Action"])
+@pytest.mark.parametrize("column", ["In progress", "In review", "Needs Tech Intervention"])
 def test_where_a_job_IS_running_on_it_the_close_is_still_refused(deployment, tracker, engine,
                                                                  column):
     """A job in the engine, running and waiting on nobody — the one shape `stop` accepts, and the
@@ -307,7 +307,7 @@ def test_a_RENAMED_done_column_is_still_done(tmp_path, monkeypatch):
 
 # ── the column says a job MAY be on it; the engine says whether one IS (review of #191) ─────────
 
-@pytest.mark.parametrize("column", ["In progress", "In review", "Needs Action"])
+@pytest.mark.parametrize("column", ["In progress", "In review", "Needs Tech Intervention"])
 def test_a_card_whose_job_has_ENDED_is_closed_wherever_the_column_left_it(deployment, tracker,
                                                                           engine, column):
     """The defect #162 was filed for, in the columns it was not filed about. A card sits in Needs
@@ -324,7 +324,7 @@ def test_a_card_whose_job_has_ENDED_is_closed_wherever_the_column_left_it(deploy
     assert _record(deployment, ref)[0] == "closed"
 
 
-@pytest.mark.parametrize("column", ["In progress", "In review", "Needs Action"])
+@pytest.mark.parametrize("column", ["In progress", "In review", "Needs Tech Intervention"])
 def test_a_card_the_factory_never_FINISHED_is_never_closed_as_delivered(deployment, tracker,
                                                                         engine, column):
     """The pin on the carve-out. `has_finished` decides one word and one word only, and widening
@@ -354,7 +354,7 @@ def test_a_job_WAITING_ON_A_PERSON_is_named_with_the_verb_that_answers_it(deploy
     prescribed `stop` sent the reader to a row that would decline. The refusal now names the verb
     that does answer, read from the same table `stop` reads."""
     engine(_Handle(answers={gate: payload}))
-    ref = _card_in(deployment, tracker, "Needs Action")
+    ref = _card_in(deployment, tracker, "Needs Tech Intervention")
 
     out = _act("card_close", project="acme", issue=ref, reason="not needed")
 
@@ -422,7 +422,7 @@ def no_engine_declared(monkeypatch):
         monkeypatch.delenv(var, raising=False)
 
 
-@pytest.mark.parametrize("column", ["In progress", "In review", "Needs Action"])
+@pytest.mark.parametrize("column", ["In progress", "In review", "Needs Tech Intervention"])
 def test_where_no_engine_is_DECLARED_a_card_in_a_running_column_still_closes(
         deployment, tracker, no_engine_declared, column):
     """THE DEFECT (#243, found by the reviewer of #191). "I cannot tell" is the honest answer for
@@ -455,12 +455,12 @@ def test_and_it_never_dials_an_engine_this_deployment_never_declared(deployment,
         raise AssertionError("the close dialled an engine this deployment never declared")
 
     monkeypatch.setattr(tv, "connect", _never)
-    ref = _card_in(deployment, tracker, "Needs Action")
+    ref = _card_in(deployment, tracker, "Needs Tech Intervention")
 
     assert _act("card_close", project="acme", issue=ref, reason="not needed").ok
 
 
-@pytest.mark.parametrize("column", ["In progress", "In review", "Needs Action"])
+@pytest.mark.parametrize("column", ["In progress", "In review", "Needs Tech Intervention"])
 def test_but_an_engine_that_IS_declared_and_does_not_answer_still_refuses(deployment, tracker,
                                                                           engine, column):
     """The door this must not open. A card closed from under a running job is what the gate exists

@@ -260,8 +260,10 @@ async def test_the_conversation_that_started_it_is_told_what_it_filed(worker_sid
     assert [r["ref"] for r in rows] == ["#41"]
     assert worker_side.told == [{"id": "breakdown-acme-7", "conversation": "C1",
                                  "text": "told REQ-7: ['#41'] asked=True in=en", "room": "R1"}]
-    # …and the delivery loop is announced in the same conversation (#267 slice 3)
-    assert worker_side.broke == [(7, "bia", True, {"conversation": "C1", "requester": "bia"})]
+    # …and the delivery loop is announced in the same conversation (#267 slice 3), the breakdown
+    # told how many rounds follow this one (`rounds_left`, set by the workflow: none here)
+    assert worker_side.broke == [(7, "bia", True, {"conversation": "C1", "requester": "bia",
+                                                   "rounds_left": 0})]
 
 
 async def test_a_breakdown_no_conversation_started_is_told_to_nobody(worker_side):

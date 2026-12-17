@@ -84,8 +84,11 @@ under its line, as the prompt carries it; `--language pt-BR` writes every label 
 Portuguese.
 
 The rows are the record the job's own `build_context` keeps while it assembles a context, so this
-cannot disagree with what a job inlines. It reads and writes nothing: no harness, forge or network
-is called, no card or registry is touched, and the card's own words are never printed. A missing
+cannot disagree with what a job inlines. It writes nothing: no harness is called, no card is
+touched, and the card's own words are never printed. For a checkout that is a registered project's,
+the design records its product keeps in its context repository are read from there and named, as a
+job is lent them; for any other checkout whose manifest says `docs.records: context`, a row says
+where they are. A missing
 manifest, a profile that does not resolve and an address instead of a path are each refused in one
 sentence, exit 1. Walked in [the developer's guide](../developer-guide.md).
 
@@ -127,6 +130,63 @@ no pull request can target a commitless base). Creating one is the `product_init
 changes it only through an action. `--source owner/repo` (repeatable) names the repositories of a multi-repo product —
 N repositories, N proofs, N pull requests; `--skip-context` leaves the context half out. A
 failing proof does not withhold the pull request — it is quoted in it. Walked in [ONBOARDING §3](../ONBOARDING.md).
+
+**Where the design records live** — `beeverforge records where [<name>]` is read only: for every registered project (or the one named) it says whether its design records are in the context repository (`docs.records: context`, with how many there), in the code repository (with how many, and the `beeverforge records move <name>` dry run to read — a project with no registered context repository says there is nothing to move instead), in BOTH — a move **half done**: the records are in the context repository and the card that takes them out of the code repository is not delivered, so it names that card and prints no move command — none, or **could not be read**, with why: a repository that does not clone, a manifest that does not load or is not there. A project nobody could read is never counted as having none, and the command then exits 1. Two shallow clones per project, removed afterwards; nothing is written, no card is filed. A NEW project starts in the context repository: `project init` and `onboard` write `docs.records: context` when the project has one (see [ONBOARDING §4](../ONBOARDING.md)).
+
+**Moving the design records** — `beeverforge records move <name>` takes a project's design records
+from its code repository to its product's context repository, where design records live (T7). A
+DRY RUN BY DEFAULT: every record, where it goes — the folder the context repository's
+`.beeverforge/product.yaml` declares (`records_dir`, `design-records/` by default) — and what cites
+it, in both repositories; the card `--apply` will file; and every file of the code repository that
+cites them and stays, grouped — **the tests that open a moved file first, named as failing until
+adapted**, then the tests that only mention one (in a comment, a docstring or a sentence), source
+files, documents and configuration. A test OPENS a file when its code holds the path in a string
+used as a path; a document is never listed as a test. Nothing is written.
+Read it, then `--apply`: one commit in the context repository by the factory (ids and file names
+kept, each record saying where it came from in a `moved_from:` front-matter key), then **one card
+in the project**, filed through its door into the backlog. Taking records out of a code repository
+is a change to that code, so the builder does it under the project's gates and review: the card
+is the Tech Lead's, says it delivers code, lists the files to remove, gives the pointer file's
+words (`README.md` in their folder) and the manifest's one edit (`docs.constraints` gives way to
+`docs.records: context`), names every citing file grouped, and carries three criteria, each with
+its proof (`proves_with`): the test suite passes (the project's suite gate), no file refers to a
+moved path that is gone, and the pointer is there (both by a new test the card names). The command
+pushes nothing to the code repository; a person queues the card. Safe to run again: a record
+already there as it is is not written twice, the card is named and never filed twice, and once it
+is delivered there is nothing to move. Until then the project holds its records in both places:
+the dry run says HALF DONE and names the card that finishes it, and every pass — and the Documents
+area — reads each record once, from the context repository. A record whose id or file name the
+context repository holds with other words is a conflict: `--apply` writes nothing until a person
+reconciles it, and the write asks again, so one pushed there after the dry run is never written
+over. Only numbered records move: the folder's index (`README.md`, which the pointer replaces), a
+template or an unnumbered note is left where it is, and the dry run says why. A record that is a
+symbolic link, or a records folder of the context repository that is one, is never followed: the
+move stops on it, by name. A card the tracker created without its words is written whole through
+its door on the next `--apply`. So does a tracker that cannot be reached, or a board on which a new card would be
+born in the column the factory picks work up from. A move whose context half is written and whose
+card could not be filed ends by saying what was written where and what is not done, and exits 1;
+`--apply` again files the card without writing anything twice. A project with no context
+repository, or whose forge is this machine, is refused in one sentence. The open cards that cite a
+record by its former path are listed by the dry run and corrected by `--apply`, each through its door
+with one comment that says every path and what it became; a card being worked on is left and said.
+
+**The cards that cite a moved record** — `beeverforge records cards <name>` lists the open cards that
+name a design record by the path it had before it moved, for a project whose records moved before, read
+from what each record says of where it came from (`moved_from:`). Nothing is written without
+`--apply`, which corrects them as the move does. A card not corrected is held for nothing: every
+reader follows a record's former path to where it is now. A board or a context repository that could
+not be read is said and exits 1, never "no card cites them".
+
+**Cards that wait on a title** — `beeverforge waits repair <name>`. A breakdown files a card that
+builds on a part it could not file waiting on that part's title, because the part has no number yet.
+The next breakdown of the requirement files what is missing and writes its number on the cards behind
+it; this command does the same for cards already on a board whose part was filed some other way. A DRY
+RUN BY DEFAULT: every title open cards wait on, the cards, and the card it is — the one card of the
+same requirement that carries the title. A title no card carries, or that two do, is listed with the
+cards it could be and never guessed: `--is "12=34"` (repeatable) says that the part #12 waits on is
+#34, for every card waiting on it. `--apply` writes the known ones, each through its card's door with
+one comment. A card a person decided for is left as it is, a wait that would close a circle is not
+written, and running it again writes nothing twice. It exits 1 when a card could not be written.
 
 **Renaming the former folder** — `beeverforge migrate <name> --yes` proposes renaming
 `.openfactory/`, the platform's folder under its former name, to `.beeverforge/`:
@@ -280,7 +340,7 @@ without `--allow-unsigned`.
 | `beeverforge knowledge build \| check` | build and inspect the Knowledge Layer bundle — a module map the agents are handed. On by default ([ADR-0035](../adr/0035-knowledge-layer-on-by-default.md)). For a project the factory cloned itself, `build --publish` pushes the map to the repository's knowledge branch — without it the map lands in a disposable clone and the command says so. `--repo owner/repo` targets a multi-repo product's other repositories |
 | `beeverforge knowledge system PATH…` | the system layer of a product, derived from local checkouts of its sources (`NAME=PATH` names one): its components, the APIs, events and databases between them, and — first — what could not be derived. No model, no network, and nothing in the checkouts is run. `--out DIR` writes the five files the knowledge refresh publishes at `.okf/system/` in the context repository ([the knowledge layer](../knowledge-layer.md) §9; ADR-0052 D17, #268) |
 | `beeverforge approver add \| list \| remove` | manage who may authorise a production release. Identity plus password; production is never released from chat ([ADR-0016](../adr/0016-slack-actions-authorization.md)). `list` says on stderr which store it read. While `BEEVERFORGE_APPROVERS` is set it is the store, so `add` and `remove` refuse (exit 2) instead of editing a file nothing reads |
-| `beeverforge people invite \| revoke \| list` | the people this deployment names by invitation (the `local` identity row). `invite <id> [--display] [--product] [--by]` prints a one-time link — once; the store keeps its hash — that registers the person with a name and a password of their choosing and records who vouched for them; `revoke <id>` takes them off the deployment — their registration, every session they hold and any link still open for them — and records who did it, refusing the last person registered while no credential is configured, since the panel would then open to whoever arrives; `list` shows who is registered and which links are still open. The same acts are the `people_invite` and `people_revoke` actions on the panel ([configuration](../configuration.md)) |
+| `beeverforge people invite \| revoke \| name \| list` | the people this deployment names by invitation (the `local` identity row). `invite <id> [--display] [--product] [--by]` prints a one-time link — once; the store keeps its hash — that registers the person with a name and a password of their choosing and records who vouched for them; `revoke <id>` takes them off the deployment — their registration, every session they hold and any link still open for them — and records who did it, refusing the last person registered while no credential is configured, since the panel would then open to whoever arrives; `list` shows who is registered and which links are still open. `name <login> <display>` says what a login is called (a tracker account nobody registered here, or one registered under the login itself), so a sentence that sends somebody to the approvers or the operators names each person once, by that name; two logins given the same name are one person, and a login nobody named is said as it is. The same acts are the `people_invite`, `people_revoke` and `people_name` actions on the panel ([configuration](../configuration.md)) |
 
 ---
 

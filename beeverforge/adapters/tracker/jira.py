@@ -816,6 +816,11 @@ class JiraTracker:
             return str(exc)[:200]
         return ""
 
+    #: A comment here is signed with the account's `displayName` (`TicketComment.author`), which
+    #: its owner may change to anybody's: it tells a reader who wrote, and proves nobody
+    #: (`techlead/comments.person_of`).
+    signs_with_a_display_name = True
+
     def comment(self, ref: str, body: str) -> None:
         self._call("POST", f"issue/{ref}/comment", {"body": self._adf(body)})
 

@@ -19,6 +19,7 @@ another target:
 """
 
 TEST = "tests/test_a_wait_is_a_decision_never_a_mention.py"
+DEPS = "tests/test_a_cards_dependencies_hold_it_and_its_split_can_be_corrected.py"
 WORKFLOW = ("tests/test_temporal_workflow.py::"
             "test_a_card_that_waits_or_is_undecided_is_skipped_and_stays_queued")
 PREFLIGHT = "tests/test_preflight.py::test_preflight_never_resizes_a_split_child"
@@ -32,21 +33,22 @@ WORKFLOW_PY = "beeverforge/runtime/temporal/workflow.py"
 TECHLEAD = "beeverforge/adapters/agent/techlead.py"
 BOARD = "beeverforge/product/board_view.py"
 SIGHT = "beeverforge/techlead/sight.py"
-ASKS = "beeverforge/product/techlead_asks.py"
 MODEL = "beeverforge/product/model.py"
 CATALOG = "beeverforge/actions/catalog.py"
 ROLE = "beeverforge/product/role.py"
 ENGINE = "beeverforge/product/engine.py"
 CONFIRM = "beeverforge/product/confirm.py"
+CARDS_PY = "beeverforge/product/cards.py"
+ASKS = "beeverforge/product/techlead_asks.py"
 CARDS_MD = "beeverforge/org_defaults/roles/techlead_cards.md"
 SIZER_MD = "beeverforge/org_defaults/roles/sizer.md"
 
 MUTATIONS = [
     # ── 1. no door reads a mention as a wait ───────────────────────────────────────────────────
     ("a card that declares nothing waits for the cards its text names again", WAITS,
-     '                        NOT_A_CARD, where or "?", cut)\n    return out\n',
+     '                        NOT_A_CARD, where or "?", cut)\n    return cards\n',
      '                        NOT_A_CARD, where or "?", cut)\n'
-     '    return out or [ref for ref, _ in named_in(card)]\n'),
+     '    return cards or [ref for ref, _ in named_in(card)]\n'),
 
     # ── 2. three states on the card ────────────────────────────────────────────────────────────
     ("an empty depends_on is read as nobody decided", PARSE,
@@ -57,9 +59,13 @@ MUTATIONS = [
      "        return [deps] if deps and deps.strip().lower() != _NOTHING else []",
      "        return [deps] if deps else []"),
 
+    # re-pinned 2026-12-14: waits still in words are written beside it
     ("decided nothing is left out of the fence", AUTHORING,
-     "    front[\"depends_on\"] = waits\n    front[DECIDED_BY]",
-     "    if waits:\n        front[\"depends_on\"] = waits\n    front[DECIDED_BY]"),
+     '    front["depends_on"] = waits\n'
+     '    if unread:\n',
+     '    if waits:\n'
+     '        front["depends_on"] = waits\n'
+     '    if unread:\n'),
 
     ("an old reason outlives the decision it explained", AUTHORING,
      "    for key in (\"depends_on\", DECIDED_BY, DECIDED_AT, DECIDED_BECAUSE):\n"
@@ -72,23 +78,26 @@ MUTATIONS = [
      '        [f"depends_on: {json.dumps(waits, ensure_ascii=False)}"] if waits or waits_by else [])',
      '        [f"depends_on: {json.dumps(waits, ensure_ascii=False)}"] if waits else [])'),
 
+    ("the breakdown files its cards with no decider", MODULE,
+     # re-pinned when the filing learned its rounds, which follow on the next lines
+     "                                                       waits_by=_decider(author),\n",
+     "                                                       waits_by=\"\",\n"),
+
     ("a split's child is not the Tech Lead's decision", ACTIVITIES,
      "        front[DECIDED_BY] = TECH_LEAD\n",
      ""),
 
     ("the writer of the cards is no longer told to decide for every card a text names", CARDS_MD,
-     "leave it out. `\"depends_on\": []` says the card waits for no card of the board, and that is "
+     # re-pinned 2026-12-13: what each entry is stands between the two
+     "never in `depends_on`. `\"depends_on\": []` says the card waits for no card of the board, and that is "
      "an\nanswer, not an omission.",
-     "leave it out."),
+     "never in `depends_on`."),
 
-    # ── what the review of the pull request found (2026-12-13) ─────────────────────────────────
-    ("a wait written with a space after the hash is dropped as no card", WAITS,
-     "    return bool(_A_CARD.fullmatch(canonical_ref(value)))",
-     "    return bool(re.fullmatch(rf\"\\s*#?{REF_AS_WRITTEN}\\s*\", str(value or \"\")))"),
-
-    ("a judgement that says neither yes nor no is taken for a no", WAITS,
-     "            if isinstance(a, dict) and isinstance(a.get(\"waits\"), bool)}",
-     "            if isinstance(a, dict)}"),
+    # ── 4. an undecided card is decided once at its start ──────────────────────────────────────
+    # re-pinned 2026-12-11 (ready-before-the-lane): the one pre-flight call is `rehearsal.ask`
+    ("the sizing call is never asked what the card waits for", ACTIVITIES,
+     "                            material=material, waits_to_judge=[r for r, _ in to_judge(ticket)],",
+     "                            material=material, waits_to_judge=[],"),
 
     ("the harness brief drops the question", TECHLEAD,
      "    parts += waits_section(context.waits_to_judge)\n",
@@ -110,9 +119,12 @@ MUTATIONS = [
      "    if ticket is None or waits.decided(ticket):\n        return []",
      "    if ticket is None:\n        return []"),
 
+    # re-pinned 2026-12-14: a card that waits for this one is left out after it
     ("a closed card the text names is asked about", ACTIVITIES,
-     '        if str(getattr(named, "state", None) or "open").lower() != "closed":',
-     "        if True:"),
+     '        if str(getattr(named, "state", None) or "open").lower() == "closed":\n'
+     '            continue\n'
+     '        # NOR ONE',
+     '        # NOR ONE'),
 
     ("a card the board does not hold is asked about", ACTIVITIES,
      "            if _not_found(exc):\n                activity.logger.info(\"BEEVERFORGE_WAITS_NAMED_NOT_ON_THE_BOARD",
@@ -128,16 +140,30 @@ MUTATIONS = [
      PREFLIGHT),
 
     ("a judge that cannot run lets the card start unsized", ACTIVITIES,
-     "        if to_judge():\n            return _the_judge_could_not_run(",
-     "        if False:\n            return _the_judge_could_not_run("),
+     # re-pinned 2026-12-13: the waits in words that name no card are held the same way
+     "        if to_judge() or words_to_settle():\n            return not_settled(",
+     "        if False:\n            return not_settled("),
 
     ("a judge that cannot run never reaches a person", ACTIVITIES,
      "    if not never and tries < JUDGE_TRIES:",
      "    if not never:"),
 
     ("a project that never sizes retries instead of asking a person", ACTIVITIES,
-     "                                            reason, lang=_lang, never=reason in _NEVER_JUDGED)",
-     "                                            reason, lang=_lang, never=False)"),
+     "            return not_settled(reason, never=reason in _NEVER_JUDGED)",
+     "            return not_settled(reason, never=False)"),
+
+    # RE-PINNED 2026-12-10: the card goes back to the backlog awaiting refinement with the product
+    # owner (`endings.route`), and the question that reached nobody is not put a second time
+    # re-pinned 2026-12-11 (ready-before-the-lane): the card goes back to the backlog whether or not
+    # the question reached somebody — never parked
+    ("a question nobody can be reached for leaves the card held in silence", ACTIVITIES,
+     "    _return_unready(project, tracker, ticket, question, lang, ask=False)\n"
+     "    if put.took_the_card:",
+     "    if put.took_the_card:"),
+
+    ("a question that reached nobody is put to the product owner a second time", ACTIVITIES,
+     "    _return_unready(project, tracker, ticket, question, lang, ask=False)\n",
+     "    _return_unready(project, tracker, ticket, question, lang)\n"),
 
     ("the workflow starts a card the Tech Lead decided waits", WORKFLOW_PY,
      '        if v.verdict == "waits":',
@@ -162,21 +188,21 @@ MUTATIONS = [
      "        verified_by=how or None))"),
 
     ("a second repository's queued card is listed as the default repository's", SIGHT,
-     "            cards.append(card if \"/\" not in ref or \"/\" in str(card.id)",
-     "            cards.append(card if True"),
+     "            if \"/\" in str(ref) and \"/\" not in str(ticket.id):",
+     "            if False:"),
 
     ("a wait already on the card, on a card the board does not show, refuses the rest", MODULE,
-     "    known = {*held, *(canon(w) for w in stood)}",
+     "    known = {*held, *(circles.key(w, default_repo) for w in stood)}",
      "    known = set(held)"),
 
     ("a wait the card already carries is never checked again, a circle included", MODULE,
-     "    for ref in waits:\n        if canon(ref) == this:",
+     "    for ref in waits:\n        if circles.key(ref, default_repo) == me:",
      "    waits = [w for w in waits if w not in stood]\n    for ref in waits:\n"
-     "        if canon(ref) == this:"),
+     "        if circles.key(ref, default_repo) == me:"),
 
     ("a second repository's card on the board is not found there", MODULE,
-     "    held = {canon(t.number): t for t in tickets}",
-     "    held = {t.number: t for t in tickets}"),
+     "    held = {circles.key(t.number, default_repo): ref_label(t.number) for t in tickets}",
+     "    held = {str(t.number): ref_label(t.number) for t in tickets}"),
 
     ("a move that breaks a wait on another repository's card is made", ASKS,
      "    return {_shown(canonical_ref(w)) for w in waits_of(card)}",
@@ -186,19 +212,22 @@ MUTATIONS = [
      '    (WAITS_MARKER, _WAITS_RE, "waits", "waits"),\n',
      ""),
 
+    # RE-PINNED 2026-12-12: what a card waits for is read in `engine._waits_entry`, for one card
+    # and for each card of a batch
     ("the act's `nenhum` is not read as nothing", ENGINE,
-     "        refs = [] if nothing else _cards_waited_for(asked)",
-     "        nothing, refs = False, refs_written(asked)"),
+     "    nothing = said.lower().strip(\" .\") in {w for words in NOTHING_WAITED.values() for w in "
+     "words}",
+     "    nothing = False and said in {w for words in NOTHING_WAITED.values() for w in words}"),
 
     ("none followed by a card is staged as a wait on that card", ENGINE,
-     "        if refs and any(re.match(rf\"{re.escape(w)}\\b\", asked.lower())",
-     "        if False and any(re.match(rf\"{re.escape(w)}\\b\", asked.lower())"),
+     "    if refs and any(re.match(rf\"{re.escape(w)}\\b\", said.lower())",
+     "    if False and any(re.match(rf\"{re.escape(w)}\\b\", said.lower())"),
 
     ("the act stages a reason of any length", ENGINE,
-     "        reason = \" \".join(str(captures.get(\"reason\") or \"\").split())\n"
-     "        if len(reason) > DICTATED_LIMIT:",
-     "        reason = \" \".join(str(captures.get(\"reason\") or \"\").split())\n"
-     "        if False:"),
+     "    reason = \" \".join(str(captures.get(\"reason\") or \"\").split())\n"
+     "    if len(reason) > DICTATED_LIMIT:",
+     "    reason = \" \".join(str(captures.get(\"reason\") or \"\").split())\n"
+     "    if False:"),
 
     ("the yes writes the decision without the person's reason", CONFIRM,
      "    result = module.correct_split(entry[\"number\"], actor=user, depends_on=waits,\n"
@@ -230,6 +259,41 @@ MUTATIONS = [
      "    return _pick(_SAID, language)",
      '    return _SAID["en"]'),
 
+    # ── 7. the four found when the series was cut for review (2026-12-13) ──────────────────────
+    ("the Tech Lead's decision overwrites the one a person made while the sizer ran", ACTIVITIES,
+     "    if not unread and (left != as_read or waits.decided(ticket)) and not still_to_settle:",
+     "    if False:"),
+
+    ("the decision is written on the default repository's card of that number", ACTIVITIES,
+     "        ticket = _addressed(tracker.get_ticket(ticket.id), ticket.id)",
+     "        ticket = tracker.get_ticket(ticket.id)"),
+
+    ("a second draft's depends_on reaches the card raw", CARDS_PY,
+     "            out[key] = read(out[key])",
+     "            out[key] = out[key]"),
+
+    ("a refused reorder names the card's first wait, not the one that refuses it", ASKS,
+     "        cause = cause_of(waiting, language=lang, about=dep) if waiting is not None else None",
+     "        cause = cause_of(waiting, language=lang) if waiting is not None else None"),
+
+    ("a list holding something that is no card is taken for an answer", ROLE,
+     "        if any(isinstance(i, bool) or not isinstance(i, (str, int)) or not str(i).strip()\n"
+     "               for i in items):\n"
+     "            return None\n",
+     "        if v is None:\n            return None\n"
+     "        items = [i for i in items if str(i or '').strip()]\n"),
+
+    # ── what the review of the pull request found (2026-12-13) ─────────────────────────────────
+    # re-pinned 2026-12-13: a card's reference is read in one place (`contracts.refs.is_card_ref`)
+    ("a wait written with a space after the hash is dropped as no card",
+     "beeverforge/contracts/refs.py",
+     "    text = canonical_ref(value)\n    if not _A_REF.fullmatch(text):",
+     "    text = str(value or \"\").strip().removeprefix(\"#\")\n    if not _A_REF.fullmatch(text):"),
+
+    ("a judgement that says neither yes nor no is taken for a no", WAITS,
+     "            if isinstance(a, dict) and isinstance(a.get(\"waits\"), bool)}",
+     "            if isinstance(a, dict)}"),
+
     ("a held card of a second repository is named as the default repository's", ACTIVITIES,
      "                           card=ref))\n",
      "                           card=getattr(read.get(ref), \"id\", None) or ref))\n"),
@@ -245,4 +309,8 @@ MUTATIONS = [
     ("a count among words is staged as a card", ENGINE,
      "    if words and any(r.isdigit() for r in re.findall(REF_AS_WRITTEN, asked)):\n",
      "    if False:\n"),
+
+    ("a card that could not be read leaves the feed saying it is being sized", ACTIVITIES,
+     "            _pf_emit(events, inp.project, inp.issue, \"warning\", said, verdict=\"undecided\")\n",
+     ""),
 ]

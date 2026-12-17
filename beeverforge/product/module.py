@@ -95,11 +95,13 @@ not on another.
 from __future__ import annotations
 
 import functools
+import json
 import logging
 import os
 import re
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import NamedTuple
@@ -119,6 +121,7 @@ from beeverforge.ops.impediment import PRODUCT_CANNOT_WRITE as _IMP_WRITE
 from beeverforge.ops.impediment import PRODUCT_CORPUS_UNREADABLE as _IMP_CORPUS
 from beeverforge.ops.impediment import PRODUCT_MOUNT_EMPTY as _IMP_MOUNT_EMPTY
 from beeverforge.ops.impediment import PRODUCT_NO_CODE as _IMP_NO_CODE
+from beeverforge.product import blockers_told, known
 from beeverforge.product.authoring import (
     ALREADY_CLOSED,
     ALREADY_THERE,
@@ -133,6 +136,7 @@ from beeverforge.product.authoring import (
     must_be_true,
     next_number,
     norm_criterion,
+    proofs_follow_their_criteria,
     propose_requirement,
     requirement_a_card_executes,
     requirement_file,
@@ -142,6 +146,7 @@ from beeverforge.product.authoring import (
 from beeverforge.product.corpus import requester_identity
 from beeverforge.product.language import recorded
 from beeverforge.product.loader import ProductContext, load_product_context
+from beeverforge.product.queue import NAMED_CANDIDATES, PROPOSED_AT_ONCE, READ_WHOLE
 from beeverforge.product.requester import forge_identity_for
 from beeverforge.product.role import ProductAnswer, ProductRole
 
@@ -760,12 +765,18 @@ def _takes(fn, name: str) -> bool:
                                  for p in params.values())
 
 
-def _breakdown_inputs(module, issues_for, carrying, sources: list) -> dict:
+def _breakdown_inputs(module, issues_for, carrying, sources: list, missing=(), *,
+                      only: bool = False) -> dict:
     """The keywords the decomposition is handed beyond the requirement — each only when its
     `issues_for` takes it, so a role or double written before it is called as before: the cards
     that already execute the requirement (#563) and what each source repository decided and must
     pass (#486). `sources` is the list the breakdown already read, never read a second time."""
     out = {"carrying": carrying} if _takes(issues_for, "carrying") else {}
+    if missing and _takes(issues_for, "missing"):
+        out["missing"] = list(missing)
+        # …THOSE ALONE, when a person confirmed which they are (`lacking.order`)
+        if only and _takes(issues_for, "only_missing"):
+            out["only_missing"] = True
     if _takes(issues_for, "rules"):
         out["rules"] = _sizing_rules(
             sources, getattr(module, "_mounted_sources", None) or {},
@@ -1072,6 +1083,19 @@ def _parked_for_the_role(project, *, diagnosed: bool) -> dict | None:
     return None if found is None else dict(found)
 
 
+def _the_yeses_here(module):
+    """The read of every line of the conversation this turn answers in, for what each yes of it
+    wrote (`facts.render_written`) — None outside a conversation. THE WHOLE CONVERSATION, not its
+    tail: the cards an evening's confirmation covered were past the tail the next morning, and the
+    role could not say which they were."""
+    conversation = str(getattr(module, "_conversation", "") or "")
+    if not conversation:
+        return None
+    from beeverforge.memory import transcript
+
+    return functools.partial(transcript.rows_of, module.project, conversation)
+
+
 def _hand_the_role_its_parked(role, module, *, register: str) -> None:
     """The role's parked cards (#482), SAID IN THE TURN'S REGISTER (ADR-0052 D10): the tech-lead's
     recommendation is read for an engineer in private alone; a turn nobody's register is known for
@@ -1091,6 +1115,17 @@ def _hand_the_role_its_parked(role, module, *, register: str) -> None:
     if diagnosed not in read:
         read[diagnosed] = _parked_for_the_role(module.project, diagnosed=diagnosed)
     role.parked = read[diagnosed]
+
+
+def _hand_the_role_its_states(role, module) -> None:
+    """What each card the factory has taken IS NOW, for the prompt's own board: the sentences the
+    files say (`model._states_of`), from the model they were written from. `{}` for a pass that
+    answers nobody, whose board is the columns alone, as before."""
+    model = vars(module).get("_product_model")
+    name = str(getattr(module.project, "name", "") or "")
+    now = (getattr(model, "now", None) or {}).get(name) or {}
+    role.states = {ref: str(found.get("said") or "")
+                   for ref, found in (now.get("states") or {}).items()}
 
 
 def may_act(project, user_id: str, *, via: str = "api") -> bool:
@@ -1138,11 +1173,20 @@ def unauthorized_message(project) -> str:
                         language=getattr(project, "language", None))
 
 
-def approvers_of(project) -> list[str]:
-    """The people whose yes approves, as the platform knows them (`product.admins`) — the names a
-    sentence that sends a person to them carries (#666)."""
+def approver_logins(project) -> list[str]:
+    """The ids whose yes approves, as the project lists them (`product.admins`): for deciding who
+    is who, never for a sentence."""
     cfg = getattr(project, "product", None)
     return [str(a) for a in (getattr(cfg, "admins", None) or []) if str(a).strip()]
+
+
+def approvers_of(project) -> list[str]:
+    """The people whose yes approves, AS PEOPLE: the names a sentence that sends a person to them
+    carries (#666) — each login by its person's display name, two logins of one person as one
+    name (`identity.people.as_people`)."""
+    from beeverforge.identity.people import as_people
+
+    return as_people(approver_logins(project))
 
 
 #: A ticket ref as a person types it back: `412`, `#412`, or a Jira-style `CONT-412`. Bounded so
@@ -1177,6 +1221,156 @@ def _named_release(text: str, loops: list) -> object | None:
     # ONE RELEASE, NOT ONE LOOP (#448 slice 4): asked in the room and of its requester, "funcionou
     # o #12" names one release that has two loops — that is a name, not a second guess
     return candidates[0] if len({_question_of(x) for x in candidates}) == 1 else None
+
+
+def reopen_acceptance(project, subject: str, *, by: str, why: str = "", conversation: str = "",
+                      ask: bool = True, language: str | None = "en",
+                      speaker: str | None = None):
+    """REOPEN THE ACCEPTANCE OF `subject` THAT WAS SETTLED BY MISTAKE (K2 of the call of
+    2026-12-11) — a "yes" to another question read as "it worked". IDEMPOTENT: an acceptance still
+    open is left as it is and said so; one never asked is said so. A new acceptance loop is opened
+    with the closed one's context (where it was asked, of whom), its record naming the close it
+    undoes (`reopened_from`, `reopened_outcome`); the ledger is append-only, so the mistaken close
+    stays in the history.
+
+    `conversation` narrows it to an acceptance asked there — what a person may reopen from the
+    conversation they answered in. `ask` asks it again where it was asked, through the door, the
+    line marked as asking it (`product/last_asked.py`); the role's act asks it in its own reply
+    instead. A RELEASE's verdict went through the card's door — a release to production is not
+    undone by reopening a question — and is refused, said (`_a_release_question`, read apart from
+    the write, as `_close_a_delivery_s_acceptance` is).
+
+    WHO MAY. `speaker` is the person asking through a conversation (the role's act): the person
+    that question was asked of, or a product admin (`may_act`) — anybody else in the room cannot
+    have the role undo another person's answer. A caller that names none is a door that checked
+    already (the operator's row, `_a_product_admin`).
+
+    SAYS ONLY WHAT HAPPENED: a ledger that cannot be read is "unread" (never "nothing to
+    reopen"), a row the store did not take is "unwritten" (never "reopened", and nothing is asked
+    again), and a question that could not be asked again is said so. NEVER RAISES."""
+    from beeverforge.memory import store as loop_store
+    from beeverforge.memory.ledger import ACCEPTANCE, fold
+    from beeverforge.product import followup as fu
+
+    name = getattr(project, "name", "") or ""
+    subject = fu.acceptance_subject(subject)
+
+    def _said(state: str, **more: str):
+        return fu.Reopened(state, subject, fu.reopen_said(state, subject, language=language,
+                                                          **more))
+
+    try:
+        rows = loop_store.read(name, strict=True)
+    except Exception as exc:  # noqa: BLE001 — said, and nothing changed
+        log.warning("BEEVERFORGE_ACCEPTANCE_NOT_REOPENED project=%s subject=%s — the ledger could "
+                    "not be read (%s)", name, subject, str(exc)[:160])
+        return _said(fu.UNREAD)
+    here = str(conversation or "")
+    mine = [x for x in fold(rows) if x.kind == ACCEPTANCE and str(x.subject) == subject
+            and (not here or here in (str((x.context or {}).get("conversation") or ""),
+                                      str(x.about or "")))]
+    if speaker is not None:
+        yours = [x for x in mine if _asked_of_or_admin(project, x, speaker)]
+        if mine and not yours:
+            return _said(fu.NOT_YOURS)
+        mine = yours
+    if any(x.waiting for x in mine):
+        return _said(fu.STILL_OPEN)
+    closed = sorted((x for x in mine if x.state == "closed"), key=lambda x: str(x.ts))
+    if not closed:
+        return _said(fu.NOTHING_TO_REOPEN)
+    last = closed[-1]
+    if _a_release_question(last):
+        return _said(fu.A_RELEASE)
+    fresh = _open_again(name, last, by=by, why=why)
+    if fresh is None:
+        return _said(fu.NOT_WRITTEN)
+    log.warning("BEEVERFORGE_ACCEPTANCE_REOPENED project=%s subject=%s was=%s asked_at=%s — "
+                "settled by mistake, open again", name, subject, last.outcome, last.ts)
+    asked = _ask_again(project, fresh) if ask else True
+    was = fu.outcome_said(str(last.outcome or ""), language=language)
+    reopened = _said(fu.REOPENED if asked else "reopened_unasked", was=was)
+    return fu.Reopened(fu.REOPENED, subject, reopened.said, loop=fresh,
+                       was=str(last.outcome or ""), asked=asked)
+
+
+def _asked_of_or_admin(project, loop, speaker: str) -> bool:
+    """Whether `speaker` may undo the answer to the acceptance `loop`: a product admin, or the
+    person it was asked of (the person its announcement names), never a guest, never nobody."""
+    from beeverforge.product.speaker import is_guest
+
+    who = str(speaker or "").strip()
+    if not who:
+        return False
+    if may_act(project, who):
+        return True
+    return (not is_guest(who)
+            and str((loop.context or {}).get("asked_by") or "").strip() == who)
+
+
+def _a_release_question(loop) -> bool:
+    """Whether `loop` asked about a release — whose verdict is the card's door's, never reopened."""
+    from beeverforge.product.followup import is_release
+
+    return bool(is_release(loop))
+
+
+def _open_again(project_name: str, closed, *, by: str, why: str):
+    """A new acceptance loop with what `closed` carried, naming the close it undoes — or None, said
+    in the log, when the ledger could not be written. Reads no release: its caller refused one."""
+    from datetime import UTC, datetime
+
+    from beeverforge.memory import store as loop_store
+    from beeverforge.memory.ledger import ACCEPTANCE, open_loop
+    from beeverforge.product.followup import OWNER
+    from beeverforge.product.speaker import sealed
+
+    fresh = open_loop(ACCEPTANCE, str(closed.subject), owner=OWNER,
+                      ts=datetime.now(UTC).isoformat(), about=closed.about, context={
+                          **{k: str(v) for k, v in (closed.context or {}).items()},
+                          "reopened_from": str(closed.ts),
+                          "reopened_outcome": str(closed.outcome or ""),
+                          "reopened_by": sealed(by) if by else "",
+                          "reopened_why": " ".join(str(why).split())[:300]})
+    try:
+        landed = loop_store.write(project_name, [fresh])
+    except Exception as exc:  # noqa: BLE001 — said, and nothing changed
+        log.warning("BEEVERFORGE_ACCEPTANCE_NOT_REOPENED project=%s subject=%s — the ledger could "
+                    "not be written (%s)", project_name, closed.subject, str(exc)[:160])
+        return None
+    if landed != 1:
+        # THE STORE NEVER RAISES (`store.write` logs and answers how many landed): a row it did
+        # not take is a reopening that did not happen
+        log.warning("BEEVERFORGE_ACCEPTANCE_NOT_REOPENED project=%s subject=%s — the ledger took "
+                    "%s of 1 row", project_name, closed.subject, landed)
+        return None
+    return fresh
+
+
+def _ask_again(project, loop) -> bool:
+    """"DID IT WORK?" ASKED AGAIN where the acceptance `loop` was asked, through the door, the line
+    marked as asking it, so a bare yes right after it answers it (`product/last_asked.py`)."""
+    from beeverforge.product import events, followup, last_asked
+
+    where = (str((loop.context or {}).get("conversation") or "") or str(loop.about or "")
+             or events.room_of(project))
+    text = followup.acceptance_question(loop, agent_name=events._agent(project),
+                                        language=events.language_of(project, where))
+    return events._tell(project, id=events._event_id("reopened", project, *loop.key),
+                        conversation=where, text=text,
+                        asks=last_asked.mark(last_asked.ACCEPTANCE, loop.subject))
+
+
+def _named_requirement(text: str, loops: list) -> object | None:
+    """The one open DELIVERY acceptance among `loops` whose requirement `text` names by number
+    ("requisito 8", "REQ-0008") — the newest copy of it — or None: none named, or two (K2)."""
+    from beeverforge.product.followup import is_release, requirements_named
+
+    named = requirements_named(text)
+    hits = [x for x in loops if not is_release(x) and str(x.subject) in named]
+    if len({str(x.subject) for x in hits}) != 1:
+        return None
+    return max(hits, key=lambda x: x.ts)
 
 
 def _close_a_delivery_s_acceptance(project_name: str, ledger, loop, verdict: str) -> None:
@@ -1258,25 +1452,144 @@ _FILING = {
 }
 
 
-def _filing_order(fronts) -> list[int]:
+def _filing_order(fronts, filed=()) -> list[int]:
     """The fronts' indexes with every front after the ones it builds on (#576), and otherwise in
-    the decomposition's own order. A cycle names no front to start from: its fronts go in their
-    own order, as though none built on another — logged, because the model said something that
-    cannot be true."""
-    order: list[int] = []
-    left = list(range(len(fronts)))
-    unordered: set[int] = set()
+    the decomposition's own order. Fronts that build on one another in a circle come before what
+    stands on them, in their own order: none of them is filed (`_Waits.circle`), and what stands on
+    one has to know that when its turn comes. `filed` are the ones already dealt with: only the rest
+    is answered, in order after them."""
+    from beeverforge.runtime import circles
+
+    order: list[int] = list(filed)
+    left = [i for i in range(len(fronts)) if i not in order]
+    graph = {i: [b - 1 for b in getattr(fronts[i], "builds_on", None) or []] for i in left}
     while left:
-        ready = [i for i in left if i in unordered
-                 or all(b - 1 in order for b in getattr(fronts[i], "builds_on", []) or [])]
-        if not ready:
-            log.info("the breakdown's fronts %s build on one another in a circle; filed in their "
-                     "own order", [i + 1 for i in left])
-            unordered.update(left)
-            ready = left
-        order.append(ready[0])
-        left.remove(ready[0])
-    return order
+        pick = next((i for i in left if all(b in order for b in graph[i])), None)
+        if pick is None:
+            pick = next(i for i in left if circles.through(graph, i))
+        order.append(pick)
+        left.remove(pick)
+        graph.pop(pick)
+    return order[len(filed):]
+
+
+class _Waits:
+    """WHAT THE FRONTS OF A BREAKDOWN AND THE CARDS OF THE BOARD WAIT FOR, TOGETHER, so a circle is
+    seen before a card of it is filed (`circle`) — one among the fronts, one through cards already
+    on the board or of another requirement, and one that would close when a card waiting on a
+    missing part is given its number (`unfiled_waits`).
+
+    `tickets` is the board as it was read (None: not read, and only the fronts are known). A front
+    is its index here; a card of the board its `circles.key`."""
+
+    #: how many times a breakdown's writer is asked to mend its circles, over the whole breakdown
+    ASKED = 2
+
+    def __init__(self, tickets, titled, *, default_repo: str = "") -> None:
+        from beeverforge.contracts.waiting import as_titled
+        from beeverforge.product.unfiled_waits import parts_awaited
+        from beeverforge.runtime import circles
+
+        self.repo, self.titled = default_repo, titled
+        self.board = circles.of_the_board(tickets or (), default_repo=default_repo)
+        self.awaited = {as_titled(p.title): [circles.key(w, default_repo) for w in p.waiting]
+                        for p in parts_awaited(tickets or ())}
+        self.labels = {circles.key(t.number, default_repo): ref_label(t.number)
+                       for t in tickets or ()}
+        self.left = self.ASKED
+
+    def _graph(self, fronts) -> dict:
+        from beeverforge.contracts.refs import read_entries
+        from beeverforge.contracts.waiting import as_titled
+        from beeverforge.runtime import circles
+
+        graph: dict = {k: list(v) for k, v in self.board.items()}
+        for i, front in enumerate(fronts):
+            there = circles.key(getattr(front, "already_on_board", "") or "", self.repo)
+            if there and there in self.labels:
+                graph[i] = [there]           # it is that card, and waits for what that card does
+            else:
+                cards, _words = read_entries(getattr(front, "depends_on", None) or ())
+                graph[i] = [*(b - 1 for b in getattr(front, "builds_on", None) or []),
+                            *(circles.key(c, self.repo) for c in cards)]
+            for title in {as_titled(self.titled[i]), as_titled(front.title),
+                          as_titled(getattr(front, "completes", ""))} - {""}:
+                for waiting in self.awaited.get(title, ()):
+                    graph[waiting] = [*graph.get(waiting, []), i]
+        return graph
+
+    def circle(self, fronts, index: int) -> list:
+        """The circle the front `index` is in — `[]` for none."""
+        from beeverforge.runtime import circles
+
+        return circles.through(self._graph(fronts), index)
+
+    def said(self, fronts, circle) -> str:
+        """The circle as its writer and the operators read it, each card with the next it needs."""
+        names = [f"“{fronts[at].title.strip()}”" if isinstance(at, int)
+                 else self.labels.get(at, at) for at in circle]
+        return ("it is in a circle of waits: " + ", ".join(
+            f"{one} needs {then}" for one, then in zip(names, names[1:], strict=False))
+            + ", so none of them can be delivered first")
+
+
+def _the_circle_is_mended(module, waits: _Waits, fronts, circle, requirement, author: str) -> bool:
+    """Ask the breakdown's writer to say again what the cards of `circle` wait for, and take its
+    answer for those cards alone — True when one of them now waits for something else. WHICH WAIT IS
+    WRONG IS THE WRITER'S TO SAY: none is dropped to make the order pass. Bounded over the whole
+    breakdown (`_Waits.ASKED`); an answer that changes nothing leaves the circle, and its cards are
+    not filed."""
+    from beeverforge.product import cards
+    from beeverforge.product.role import IssueDraft, positions_of_others
+
+    if waits.left <= 0:
+        return False
+    waits.left -= 1
+    inside = [i for i in dict.fromkeys(circle) if isinstance(i, int)]
+    harness = module._techlead_harness() if author == cards.AUTHOR_TECHLEAD else module._agent
+    if harness is None:
+        from beeverforge.adapters.agent import build_product
+
+        harness = build_product(module.project)
+    listed = "\n".join(
+        f"{i + 1}. “{f.title.strip()}” — {f.objective.strip()[:300]} — builds_on "
+        f"{json.dumps(f.builds_on)}, depends_on {json.dumps(f.depends_on, ensure_ascii=False)}"
+        for i, f in enumerate(fronts))
+    answer = cards.as_json(cards.in_a_room(module.project, harness, cards.DRAFT_PHASE))(
+        "These cards break one requirement down, and some of them wait for each other in a circle, "
+        "so none of those could ever be delivered first. Nothing is filed yet. Say again what each "
+        "card OF THE CIRCLE waits for.\n\n## The circle\n\nCard "
+        + f"{inside[0] + 1}: {waits.said(fronts, circle)}.\n\n"
+        "Find the wait that is not real: the card whose own outcome can be done and proven before "
+        "the other's work exists. Never leave out a wait the work really needs.\n\n"
+        f"## The cards of this breakdown\n\n{listed}\n\n"
+        f"## The requirement\n\nREQ-{requirement.number:04d} — {requirement.title}\n\n"
+        f"{str(getattr(requirement, 'body', '') or '').strip()}\n\n## Answer\n\nAnswer at once "
+        "with ONLY a JSON object (no prose, no code fences): {\"waits\": [{\"card\": int, "
+        "\"builds_on\": [int], \"depends_on\": [str], \"because\": str}]}, one entry for each card "
+        "of the circle whose waits change. `builds_on` holds positions of the list above, "
+        "`depends_on` cards of the board by their number (\"#12\").")
+    changed = False
+    for said in (answer.get("waits") if isinstance(answer, dict) else None) or ():
+        at = IssueDraft._positions([said.get("card")] if isinstance(said, dict) else [])
+        if not at or at[0] - 1 not in inside:
+            continue
+        index, front = at[0] - 1, fronts[at[0] - 1]
+        now: dict = {}
+        if isinstance(said.get("builds_on"), list):
+            now["builds_on"] = positions_of_others(IssueDraft._positions(said["builds_on"]),
+                                                   at[0], len(fronts))
+        if isinstance(said.get("depends_on"), list):
+            now["depends_on"] = IssueDraft._cards_as_text(said["depends_on"])
+            if now["depends_on"] is None:
+                now.pop("depends_on")
+        if any(getattr(front, k) != v for k, v in now.items()):
+            log.info("BEEVERFORGE_PRODUCT_CIRCLE_MENDED req=%s “%s” waited for %s and now for %s — "
+                     "its writer: %s", requirement.number, front.title.strip()[:80],
+                     [front.builds_on, front.depends_on], now,
+                     " ".join(str(said.get("because") or "-").split())[:200])
+            fronts[index], changed = front.model_copy(update=now), True
+    return changed
 
 
 def _waited_on(draft, filed: dict, root: dict) -> int | None:
@@ -1290,16 +1603,53 @@ def _waited_on(draft, filed: dict, root: dict) -> int | None:
     return None
 
 
-def _not_waiting(candidates: list, tickets: list, lang) -> tuple[list, str]:
+def _records_home(module):
+    """Where the project's design records live now (`design_records.home`), read from the checkouts
+    this turn already holds — told to every role that writes its cards.
+
+    A FUNCTION OF THE MODULE'S STATE, NOT A METHOD, as `_docs_root` is and for its reason: it is
+    asked of stand-ins that carry the state and none of the methods. A module that holds no
+    checkout of its documentation knows nothing, and nothing is claimed."""
+    from beeverforge.product import design_records
+
+    docs = str(getattr(module.context(), "docs_path", "") or "")
+    if not docs:
+        return design_records.Home()
+    own = str(getattr(module, "_own_source", "") or "").casefold()
+    mounted = getattr(module, "_mounted_sources", None) or {}
+    return design_records.home(module.project, docs_path=docs, code_path=next(
+        (str(path) for repo, path in mounted.items() if repo.casefold() == own), ""))
+
+
+def _on_this_board(named, by_number: dict) -> list[str]:
+    """The cards of `named` this board holds, each in the board's own spelling and once."""
+    found = (board_key({n: "here" for n in by_number}, n) for n in named or ())
+    return list(dict.fromkeys(n for n in found if n))
+
+
+def _named_left_out(named, by_number: dict, state, items) -> list[str]:
+    """The cards a person named that still wait in the backlog and that `items` does not hold."""
+    there = {i.ticket for i in items or ()}
+    waiting = {*state.ready, *state.waiting, *state.needs_refinement, *state.parked}
+    return [n for n in _on_this_board(named, by_number) if n in waiting and n not in there]
+
+
+def _not_waiting(candidates: list, tickets: list, lang, *, repo: str = "") -> tuple[list, str]:
     """`(candidates, sentence)`: the queue's candidates without a card filed waiting on a front not
-    filed (`queue.waiting`), and the sentence naming those left out with what they wait on — `""`
-    when none was (#487)."""
+    filed (`queue.waiting`) nor one in a circle of waits or behind one (`runtime/circles.py`), and
+    the sentence naming those left out with what they wait on — `""` when none was (#487)."""
     from beeverforge.product.queue import waiting
-    from beeverforge.product.voice import queue_left_waiting
+    from beeverforge.product.voice import queue_left_in_a_circle, queue_left_waiting
+    from beeverforge.runtime import circles
 
     left = waiting(candidates, tickets)
-    candidates = [t for t in candidates if t.number not in left]
-    return candidates, queue_left_waiting(left, language=lang)
+    graph = circles.of_the_board(tickets, default_repo=repo)
+    round_ = {t.number: circles.ahead_of(graph, circles.key(t.number, repo)) for t in candidates}
+    round_ = {number: circle for number, circle in round_.items() if circle}
+    candidates = [t for t in candidates if t.number not in left and t.number not in round_]
+    return candidates, " ".join(filter(None, (
+        queue_left_waiting(left, language=lang),
+        queue_left_in_a_circle(round_, language=lang))))
 
 
 def _because(result: WriteResult, cause: str) -> WriteResult:
@@ -1325,6 +1675,18 @@ class _Filing:
     #: product role where a project keeps the breakdown its own — so every card of a breakdown is
     #: filed decided, even one that waits for nothing. "" for a card filed on its own.
     waits_by: str = ""
+    #: HOW MANY ROUNDS OF THE BREAKDOWN FOLLOW THIS ONE (`ProductBreakdownWorkflow`): a front only
+    #: its writer can mend is asked for again on the next while one is left, and told to the
+    #: operators when none is. 0 for a filing nothing runs again — the first yes's, a direct call.
+    rounds_left: int = 0
+    #: the conversation the breakdown was asked in, where the operators' answer is told back
+    conversation: str = ""
+    #: called with the draft the review passed when it waits for other cards than the one handed in
+    #: did: its writer was shown the breakdown and said which it needs. The front is then not filed
+    #: (`_file_one` answers None) until the breakdown reads its place and its bases again
+    written_again: Callable | None = None
+    #: the review passed this very draft, and it was put off then: it is not asked again
+    vetted: bool = False
 
 
 _ALONE = _Filing()
@@ -1343,6 +1705,27 @@ def _now_utc() -> str:
     from datetime import UTC, datetime
 
     return datetime.now(UTC).replace(microsecond=0).isoformat()
+
+
+@dataclass(frozen=True)
+class _ByTitle:
+    """A part nobody drafted a front for, as what names a front reads it."""
+
+    title: str
+
+
+def _beside_the_parts(draft, ref: str, lang: str | None) -> WriteResult:
+    """A front that is none of the parts a person confirmed, and that one of them builds on: the
+    card `ref` of the board, left as it is, or not filed and said — they confirmed others."""
+    from beeverforge.product.voice import breakdown_said
+
+    title = draft.title.strip()
+    if ref:
+        return WriteResult(ok=True, ref=ref, existed=True,
+                           detail=breakdown_said("title_exists", language=lang))
+    return _because(_held(breakdown_said("not_a_part", title=title, language=lang),
+                          act="break a requirement into work", why="none of the parts named"),
+                    breakdown_said("because_not_a_part", language=lang))
 
 
 def _as_front(result: WriteResult, fronts, index: int, waits: int | None) -> WriteResult:
@@ -1405,30 +1788,240 @@ def _held(sentence: str, *, act: str, why: str) -> WriteResult:
     return WriteResult(ok=False, refusal=NOT_WAITING, detail=sentence)
 
 
-def _not_vetted(draft, why: str, lang: str | None) -> WriteResult:
+def _known_to(module):
+    """`unfiled_waits.known_to` for the requirements `module` reads; None while they cannot be
+    read, never "the product has none"."""
+    from beeverforge.product.unfiled_waits import known_to
+
+    ctx = module.context()
+    return known_to(getattr(ctx, "corpus", None)) if getattr(ctx, "available", True) else None
+
+
+def _parts_missing(module, number: int, tickets, *,
+                   path: str = "") -> list[tuple[str, str, tuple[str, ...]]]:
+    """The parts of requirement `number` (its file `path`) with no card, `(title, why, the cards
+    that wait on it)`: the fronts its last breakdown left out (`unfiled.left_out`) and the titles
+    cards of `tickets`, the whole board, wait on that are parts of it, whichever requirement those
+    cards execute (`unfiled_waits.owner`). A ledger that cannot be read costs the reasons, said in
+    the log: what the cards themselves wait on is still known."""
+    from beeverforge.contracts.waiting import as_titled
+    from beeverforge.product import lacking, unfiled, unfiled_waits
+
+    out: dict[str, tuple[str, str, tuple[str, ...]]] = {}
+    try:
+        for kept in unfiled.left_out(module.project).get(int(number), []):
+            if kept["front"]:
+                # ONE A PERSON NAMED was refused by nobody: its `why` says who named it
+                why = kept.get("found") or ("" if kept.get("named") else kept["why"])
+                # A PART IS ITS KEY, not its words: the cards that wait on the first wording
+                out[unfiled.key_of(kept)] = (kept["front"], why, ())
+    except Exception as exc:  # noqa: BLE001 — see the docstring
+        log.warning("BEEVERFORGE_PRODUCT_UNFILED_UNREAD project=%s req=%s (%s) — the next "
+                    "breakdown is told the parts cards wait on, not why they were refused",
+                    getattr(module.project, "name", "?"), number, str(exc)[:160])
+    # A PART SOME CARD CARRIES BY ITS TITLE IS NOT MISSING, whatever the last breakdown said — and
+    # one whose only card was given up is, as it is for the cards that wait on it
+    there = lacking.cards_of(tickets, number, path)
+    for part in unfiled_waits.parts_awaited(_but_another_files(tickets, number, path),
+                                            known=_known_to(module)):
+        if part.requirement == int(number):
+            key = as_titled(part.title)
+            out[key] = (out[key][0] if key in out else part.title,
+                        out.get(key, ("", "", ()))[1], part.waiting)
+    return [found for key, found in out.items() if key not in there
+            and as_titled(found[0]) not in there]
+
+
+def _but_another_files(tickets, number: int, path: str) -> list:
+    """`tickets` less the cards filed from another file under requirement `number` (#490)."""
+    of_it = {id(t) for t in _executing(tickets, number, path=path)}
+    return [t for t in tickets or ()
+            if id(t) in of_it or _cited_requirement(getattr(t, "body", "") or "") != int(number)]
+
+
+def _the_waiting_are_settled(module, requirement, whole, missing, fronts, titled, results, *,
+                             tracker, board) -> None:
+    """The cards that waited on a part by its title wait for its card (`_the_waits_are_cards`), and
+    EVERY CARD THAT SAYS IT BUILDS ON A PART NOT FILED YET, open or closed, is brought up to date
+    with the part's card (`_the_sentences_are_amended`). NEVER RAISES."""
+    _the_waits_are_cards(module, requirement, whole, missing, fronts, titled, results,
+                         tracker=tracker, board=board)
+    _the_sentences_are_amended(module, whole, tracker=tracker, board=board)
+
+
+def _the_sentences_are_amended(module, whole, *, tracker, board) -> None:
+    """The sentence "a part … that is not filed yet" of each card of the board that carries it,
+    brought up to date when its part has a card now (`unfiled_waits.amend_by_the_platform`). The
+    board is read again — the cards of this breakdown are on it — and only when some card of
+    `whole` carries the sentence. NEVER RAISES: the cards of this breakdown stand, and the hourly
+    round brings the rest up to date."""
+    from beeverforge.contracts.waiting import title_in
+    from beeverforge.product import unfiled_waits
+
+    try:
+        if not any(title_in(getattr(t, "body", "") or "") for t in whole or ()):
+            return
+        tickets, error = module._read_board(fresh=True, whole=True)
+        if error:
+            raise RuntimeError(error)
+        unfiled_waits.amend_by_the_platform(module.project, tickets=tickets, tracker=tracker,
+                                            board=board, known=_known_to(module))
+    except Exception as exc:  # noqa: BLE001 — see the docstring
+        log.warning("BEEVERFORGE_UNFILED_SENTENCE_NOT_AMENDED project=%s — the cards that say they "
+                    "build on a part not filed yet were not brought up to date (%s)",
+                    getattr(module.project, "name", "?"), str(exc)[:160])
+
+
+def _the_waits_are_cards(module, requirement, whole, missing, fronts, titled, results, *,
+                         tracker, board) -> None:
+    """The cards that waited on a part by its title wait for its card, now that it has one:
+    each front filed, or found on the board, is a card for the title it was drafted under, for
+    the one it was filed under, and for the missing part it says it `completes` — a title it was
+    given, never another. EVERY CARD THAT WAITS ON A PART OF THIS REQUIREMENT, whichever
+    requirement it executes (`unfiled_waits.owner`), and every one that waits on a title this
+    breakdown filed which names its requirement itself. `whole` is the board as the breakdown
+    read it: where nobody waited, nothing is read again. NEVER RAISES: the cards of this breakdown
+    are on the board whether or not a wait could be written, and one that was not is said in the
+    log and stands."""
+    from beeverforge.contracts.waiting import as_titled
+    from beeverforge.product import unfiled_waits
+    from beeverforge.runtime import circles
+
+    asked = {as_titled(title) for title, _why, _cards in missing}
+    # THE CARDS THAT WAIT ON A PART WAIT ON THE WORDS IT WAS FIRST RECORDED UNDER, when a person
+    # named it in other words (`unfiled.key_of`)
+    first_words: dict[str, str] = {}
+    try:
+        from beeverforge.product import unfiled
+
+        first_words = {as_titled(e["front"]): unfiled.key_of(e) for e in
+                       unfiled.left_out(module.project).get(int(requirement.number), [])
+                       if e["front"] and unfiled.key_of(e) != as_titled(e["front"])}
+        asked |= set(first_words.values())
+    except Exception as exc:  # noqa: BLE001 — the waits on the first wording are then not settled
+        log.warning("BEEVERFORGE_PRODUCT_UNFILED_UNREAD project=%s req=%s (%s) — the first words "
+                    "of the parts are not known", getattr(module.project, "name", "?"),
+                    requirement.number, str(exc)[:160])
+    named: dict[str, list[str]] = {}
+    for front, title, result in zip(fronts, titled, results, strict=True):
+        if not (result.ok and result.ref):
+            continue
+        completes = as_titled(getattr(front, "completes", ""))
+        if completes and completes not in asked:
+            log.warning("BEEVERFORGE_PRODUCT_COMPLETES_UNKNOWN req=%s “%s” says it completes "
+                        "“%s”, which is no part it was told is missing: no card waits for it "
+                        "through that", requirement.number, title[:80], completes[:80])
+            completes = ""
+        for key in {as_titled(title), as_titled(front.title), completes} - {""}:
+            named.setdefault(key, []).append(str(result.ref))
+            if key in first_words:
+                named.setdefault(first_words[key], []).append(str(result.ref))
+    number, path = int(requirement.number), getattr(requirement, "path", "")
+    try:
+        known = _known_to(module)
+
+        def of_it(tickets) -> list:
+            """The parts cards wait on that this breakdown answers for."""
+            return [p for p in unfiled_waits.parts_awaited(
+                        _but_another_files(tickets, number, path), known=known)
+                    if p.requirement == number
+                    or (as_titled(p.title) in named and unfiled_waits.named_in(p.title, known))]
+
+        if not of_it(whole):
+            return
+        tickets, error = module._read_board(fresh=True, whole=True)
+        if error:
+            raise RuntimeError(error)
+        # A CARD FILED A MOMENT AGO IS ON THE BOARD whether or not this read lists it yet, with
+        # what it waits for: a wait on it is neither "not on the board" nor blind to a circle
+        listed = {canonical_ref(t.number) for t in tickets}
+        tickets = [*tickets, *(_as_just_filed(r.ref, f) for f, r in
+                               zip(fronts, results, strict=True)
+                               if r.ok and r.ref and canonical_ref(r.ref) not in listed)]
+        # …AND A CARD OF THE REQUIREMENT THAT CARRIES THE TITLE ALREADY, when it is the only one
+        awaited = of_it(tickets)
+        for part in awaited:
+            if part.requirement == number and len(part.matches) == 1:
+                named.setdefault(as_titled(part.title), list(part.matches))
+        still = {canonical_ref(w) for part in awaited for w in part.waiting}
+        unfiled_waits.settle(module.project, tickets, named, tracker=tracker, board=board,
+                             default_repo=circles.repo_of(module.project), only=still)
+    except Exception as exc:  # noqa: BLE001 — see the docstring
+        log.warning("BEEVERFORGE_UNFILED_WAIT_NOT_SETTLED project=%s req=%s — the cards that "
+                    "wait on its parts could not be given their numbers (%s)",
+                    getattr(module.project, "name", "?"), requirement.number, str(exc)[:160])
+
+
+def _as_just_filed(ref: str, front):
+    """The card filed at `ref` from `front`, as a read of the board would list it: its title, and
+    the cards of the board it waits for."""
+    from beeverforge.product.triage import Ticket
+
+    return Ticket(number=ref, title=front.title.strip(),
+                  body=with_depends_on("", front.depends_on or [], by="the breakdown"))
+
+
+def _not_vetted(project, draft, why: str, lang: str | None, *, requirement=None,
+                filing: _Filing = _ALONE) -> WriteResult:
     """A front the vet refused (#392). THE REVIEW'S DECISION, NOT A WRITE THAT FAILED (#908):
     nothing was tried, the review blocked the card's content — `NOT_VALID`. Logged under its own
-    name, so neither `BEEVERFORGE_PRODUCT_WRITE_FAILED` nor `…_WRITE_HELD` counts it. The front is
-    named WHOLE, never by a cut (#476). A refusal that decides an open question carries the
-    question and the proposed answer, for the breakdown's summary to ask (#487)."""
-    from beeverforge.product.cards import Problem
+    name, so neither `BEEVERFORGE_PRODUCT_WRITE_FAILED` nor `…_WRITE_HELD` counts it. The card is
+    named WHOLE, never by a cut (#476) — a title too long by the last title drafted for it.
+
+    SAID TO WHO CAN MEND IT (`cards.the_requesters`). A refusal that decides an open question is
+    the requester's: it carries the question and the proposed answer, for the breakdown's summary
+    to ask (#487). Every other refusal is the card's WRITER'S to mend, and the person who asked
+    for the breakdown used to be handed it — in pt-BR, "the front (“frente”) … did not pass the
+    automatic review … its proof: 1 “[ ] c”", with nothing they could do. Now, while a round of
+    the breakdown is left (`filing.rounds_left`), the next round asks for the card again (`retry`,
+    read by `ProductBreakdownWorkflow`); when none is, the operators are told (`ops/notice.py`, one
+    notice per card a day) and the result names the notice. Either way the person reads which card
+    could not be written yet, what happens next, and that they need do nothing — never the cause,
+    which is the operators' to read."""
+    from beeverforge.product.cards import Problem, the_requesters
     from beeverforge.product.voice import breakdown_said
 
     log.info("BEEVERFORGE_PRODUCT_FRONT_NOT_VETTED act=vet a requirement's card — %s", why)
+    title = draft.title.strip()
     if isinstance(why, Problem) and why.kind == "title_too_long":
-        # NO DRAFT WITHIN THE TITLE BOUND (#476): the front is named by its last drafted title,
-        # with its length and the limit as the cause — the old sentence named it by a blind
-        # `[:80]` cut of the very title that was too long, under "did not pass the review"
-        over = why.fields
-        return WriteResult(ok=False, refusal=NOT_VALID, detail=breakdown_said(
-            "title_too_long", title=over["title"], length=over["length"], limit=over["limit"],
-            language=lang), because=str(why))
-    asks = _asked(why)
-    return WriteResult(ok=False, refusal=NOT_VALID,
-                       detail=breakdown_said("not_vetted", title=draft.title.strip(), why=why,
+        # NO DRAFT WITHIN THE TITLE BOUND (#476): named by its last drafted title, whole
+        title = str(why.fields.get("title") or title).strip()
+    if the_requesters(why):
+        asks = _asked(why)
+        return WriteResult(ok=False, refusal=NOT_VALID,
+                           detail=breakdown_said("not_vetted", title=title, why=why,
+                                                 language=lang),
+                           because=str(why), question=asks.get("question", ""),
+                           proposed=asks.get("proposed", ""))
+    if filing.rounds_left > 0:
+        log.info("BEEVERFORGE_PRODUCT_FRONT_ASKED_AGAIN project=%s req=%s rounds_left=%d — only "
+                 "its writer can mend it; the breakdown's next round asks for it again",
+                 getattr(project, "name", "?"), getattr(requirement, "number", "?"),
+                 filing.rounds_left)
+        return WriteResult(ok=False, refusal=NOT_VALID, retry=True, found=str(why),
+                           detail=breakdown_said("rewriting", title=title, language=lang),
+                           because=breakdown_said("because_rewriting", language=lang))
+    told = _operators_told_of(project, title, why, lang, requirement=requirement, filing=filing)
+    return WriteResult(ok=False, refusal=NOT_VALID, notice=told.id, found=str(why),
+                       detail=breakdown_said("operators_told", title=title, told=told.said,
                                              language=lang),
-                       because=str(why), question=asks.get("question", ""),
-                       proposed=asks.get("proposed", ""))
+                       because=breakdown_said("because_operators_told", told=told.said,
+                                              language=lang))
+
+
+def _operators_told_of(project, title: str, why, lang: str | None, *, requirement=None,
+                       filing: _Filing = _ALONE):
+    """The operators told that a card of a requirement could not be written, with no round of its
+    breakdown left (`ops.notice.notify`, which never raises): the card whole, its requirement and
+    what the review found, in the product's language."""
+    from beeverforge.ops import notice
+    from beeverforge.product.voice import breakdown_said
+
+    number = getattr(requirement, "number", None)
+    seen = breakdown_said("operators_seen", title=title, why=why, language=lang,
+                          number=f"REQ-{int(number):04d}" if number is not None else "?")
+    return notice.notify(project, seen=seen, conversation=filing.conversation,
+                         by=notice.PRODUCT, language=lang)
 
 
 def _asked(why) -> dict:
@@ -1558,12 +2151,22 @@ class _WatchedWrites:
 
     #: What actually changes something — and the only evidence that CLOSES the impediment. A read
     #: coming back is the forge answering; a write landing is the capability the ticket names.
-    #: `place_after` is the backlog order a person confirmed (#511), and the queue's (#512): a rank
-    #: the board refused is the platform not doing what it said, exactly like a column it refused.
+    #: `place_after` is the backlog order a person confirmed (#511), and the queue's (#512): one
+    #: that lands is the capability working, and one that raised is it failing (`_MAY_BE_REFUSED`
+    #: says why a refused one is neither).
     _WRITES = frozenset({"create_ticket", "comment", "close_ticket", "update_body", "update_title",
                          "add_label", "remove_ticket",
                          "remove_label", "set_assignees", "set_state", "link_child",
                          "add_item", "set_column", "place_after"})
+
+    #: WHAT A BOARD MAY REFUSE WITHOUT BEING BROKEN: a place among the cards of a column, which is
+    #: refused for a card or a neighbour that is not there. Seen live: an order that named cards of
+    #: two columns had four places refused, and the operators were sent a problem card — "a write by
+    #: the product agent failed" — for a capability that works, opened and closed within the hour.
+    #: The refusal is the person's to hear, card by card (`reorder`, `confirm`), and it neither
+    #: opens the problem nor closes one: it is not a write that landed. A placement that RAISED is
+    #: a machine failure like any other.
+    _MAY_BE_REFUSED = frozenset({"place_after"})
 
     #: What can FAIL a write. The lookup that gates one belongs here even though it changes
     #: nothing: `_file_one` and `file_defect` both ask "does this already exist?" first, so a
@@ -1592,7 +2195,10 @@ class _WatchedWrites:
             except Exception as exc:
                 self._tell(False, f"{name}: {str(exc)[:200]}")
                 raise
-            if name in self._WRITES:
+            if out is False and name in self._MAY_BE_REFUSED:
+                log.info("BEEVERFORGE_PRODUCT_PLACE_REFUSED the board refused %s of %s — said to "
+                         "the person, and no capability is broken", name, kwargs.get("issue", "?"))
+            elif name in self._WRITES:
                 # A WRITE THAT ANSWERED `False` DID NOT HAPPEN. That is how a board refuses a
                 # placement, and reading a falsy answer as success is what left filed cards with
                 # no column while the client was told they were queued. `is False` exactly —
@@ -1779,6 +2385,14 @@ def _signal_gaps(module, answer) -> list[tuple[str, str]]:
     except Exception:  # noqa: BLE001 — a signal is a measurement, never the answer
         log.warning("could not signal what the turn read that no concept covers", exc_info=True)
         return []
+
+
+def _as_decided(number: int, decision: str, settles=()) -> str:
+    """A decision as the product's semaphore compares it with what was saved moments ago: the same
+    words that now CLOSE questions are another write, or the questions would stay open behind "it
+    was already recorded"."""
+    closes = " | ".join(str(q) for q in settles or ())
+    return f"REQ-{number:04d}: {decision}" + (f" (answers: {closes})" if closes else "")
 
 
 def _not_the_requester(cfg, *, actor: str, requester: str, language=None, project=None) -> str:
@@ -2155,8 +2769,15 @@ class ProductModule:
         # WHICH CARDS ARE PARKED (#482): the board's column alone read a parked card as "In
         # progress"
         _hand_the_role_its_parked(role, self, register=getattr(self, "_parked_register", ""))
+        _hand_the_role_its_states(role, self)
+        # WHAT HOLDS THE PRODUCT, right after the parked cards: the engine's list is read once
+        role.blocked = blockers_told.for_the_role(self)
         # THE PLAN IT LAID OUT IN THIS CONVERSATION (#485), as the engine told it
         role.plan = getattr(self, "_plan_block", "")
+        # WHERE THIS PROJECT'S DESIGN RECORDS LIVE, for an answer and for the cards it writes
+        # — and, for an answer, with everything else nobody is asked for (`known`)
+        facts = known.of(self)
+        role.records_rule, role.known_rule = facts.home.rule(), facts.rule()
         return role
 
     def _search_for_the_role(self, queries: list[str], round_: int) -> str:
@@ -2220,6 +2841,7 @@ class ProductModule:
         known, known_gaps = _the_knowledge_found(self)
         found = {**found, **attached, **known}
         files, gaps = facts.gather(name, self._board_cards(), read=seen_here,
+                                   written=_the_yeses_here(self),
                                    **({"chain": chain} if chain else {}),
                                    **({"found": found} if found else {}), **read_model)
         into = facts.write_facts(Path(root), files=files,
@@ -2239,7 +2861,8 @@ class ProductModule:
                  name, len(files), len(gaps), "yes" if into else "no")
         return into
 
-    def _read_board(self, *, token: str | None = None, fresh: bool = False):
+    def _read_board(self, *, token: str | None = None, fresh: bool = False,
+                    whole: bool = False):
         """`(tickets, error)` — THE board read of this module, and the one place a failed one
         becomes an impediment.
 
@@ -2253,7 +2876,10 @@ class ProductModule:
         client was told a colleague had been alerted who did not exist."""
         from beeverforge.product.board import read_board
 
-        tickets, error = read_board(self.project, token=token or self.token, fresh=fresh)
+        # `whole`: every card, for a reader that says which cards can go — a backlog card last
+        # touched before the newest 300 is as ready as the others
+        tickets, error = read_board(self.project, token=token or self.token, fresh=fresh,
+                                    **({"limit": 0} if whole else {}))
         self._board_was_read(error)
         return tickets, error
 
@@ -2451,12 +3077,16 @@ class ProductModule:
                                                                            own=own))
 
     def _own_view(self, turns: str, *, docs, sources=None, shared: str | None = None) -> str:
-        """This module's own view, made under `turns` — or, when one cannot be made, the SHARED
-        directory it would have been made from, said out loud.
+        """This module's own view, made under `turns` — or, when one cannot be made, an EMPTY view
+        of its own, said out loud.
 
-        Falling back to the shared directory is the degrade the workspace already had (answering
-        from something rather than nothing); the marker is what keeps it from passing for a turn
-        with a view of its own.
+        NEVER THE SHARED DIRECTORY (#1460). It fell back to the directory the view would have been
+        made from, "answering from something rather than nothing" — and that directory holds every
+        description of the code the context repository publishes, the ones that no longer match
+        the code included, which may not be removed from it because other turns read it too. A
+        reader is never handed a description that does not match the code, so a view that could
+        not be made is an empty one, as it already was when something is withheld: an answer from
+        the prompt alone, said in the log. `shared` is still named there, for whoever reads it.
 
         MADE TO THE TURN'S AUDIENCE (#269 slice 3, ADR-0053 D10). The role reads this directory
         with its harness's tools, so it is a path into the prompt like the pack and the searches:
@@ -2473,15 +3103,14 @@ class ProductModule:
         try:
             made = turn_view(turns, docs=docs, sources=sources, withheld=withheld)
         except Exception as exc:  # noqa: BLE001 — a view problem degrades, never raises
-            if withheld:
-                log.warning("the view of %s could not be made (%s)",
-                            getattr(self.project, "name", "?"), exc)
-                return self._an_empty_view(turns, "the view could not be made", len(withheld))
             fallback = shared if shared is not None else str(docs)
-            log.warning("BEEVERFORGE_PRODUCT_SHARED_VIEW project=%s — could not make this turn a "
-                        "view of its own (%s); it reads the shared %s, which another turn may "
-                        "rebuild under it", getattr(self.project, "name", "?"), exc, fallback)
-            return fallback
+            log.warning("the view of %s could not be made from %s (%s)",
+                        getattr(self.project, "name", "?"), fallback, exc)
+            if not fallback or not os.path.isdir(fallback):
+                # NOTHING THERE TO READ, so nothing to keep from the turn: the harness cannot stand
+                # in it and the answer fails, said — as it did before there was an empty view
+                return fallback
+            return self._an_empty_view(turns, "the view could not be made", len(withheld))
         self._turn_view = str(made)
         return str(made)
 
@@ -2529,14 +3158,15 @@ class ProductModule:
         return held
 
     def _an_empty_view(self, turns: str, why: str, withheld: int) -> str:
-        """The degrade of a view that had to leave documents out and could not be made: an empty
-        view of the turn's own, removed with the turn — never the shared one, which holds them all.
+        """The degrade of a view that could not be made: an empty view of the turn's own, removed
+        with the turn — never the shared one, which holds every document and every description of
+        the code, the ones that no longer match it included.
         When not even that can be made, a path that holds nothing: the harness then cannot stand
         in it and the answer fails, which is a failure said out loud and never a disclosure."""
         from beeverforge.product.workspace import empty_turn_view
 
         log.error("BEEVERFORGE_PRODUCT_EMPTY_VIEW project=%s — could not make this turn a view "
-                  "of its own (%s), and %d document(s) may not be shown to it, so it reads none "
+                  "of its own (%s; %d document(s) may not be shown to it), so it reads none "
                   "rather than the shared directory", getattr(self.project, "name", "?"), why,
                   withheld)
         try:
@@ -2694,18 +3324,22 @@ class ProductModule:
         if "_sight" in vars(self):
             return self._sight
         root = getattr(self, "_combined", None)
+        # ONLY THE TURN'S OWN VIEW HAS WHAT DOES NOT MATCH REMOVED FROM IT (#1460): the shared
+        # directory a degraded turn falls back to is read by other turns as well
+        own = bool(root) and getattr(self, "_turn_view", None) == root
         try:
             made = seen.look(docs_root=_docs_root(self, default="docs"),
                              root=Path(root) if root else None, mounts=self.mounts(),
-                             docs_rel=self.mounted().get("docs") or "docs")
+                             docs_rel=self.mounted().get("docs") or "docs", own=own)
         except Exception as exc:  # noqa: BLE001 — the sight is a reading, never the answer
             log.warning("[%s] the map could not be checked against the code this turn (%s)",
                         getattr(self.project, "name", "?"), exc, exc_info=True)
             made = seen.Sight()
         log.info("BEEVERFORGE_PRODUCT_SIGHT project=%s bundles=%d mounted=%d stale=%d blind=%d "
-                 "left_out=%d dangling=%d", getattr(self.project, "name", "?"),
+                 "left_out=%d dangling=%d withheld=%d", getattr(self.project, "name", "?"),
                  sum(1 for b in made.bundles.values() if b is not None), len(made.mounts),
-                 len(made.stale), len(made.blind), made.left_out, len(made.dangling))
+                 len(made.stale), len(made.blind), made.left_out, len(made.dangling),
+                 len(made.withheld))
         self._sight = made
         return made
 
@@ -2965,8 +3599,8 @@ class ProductModule:
         self.__dict__.setdefault("_already_asked", {})[text] = section
         return section
 
-    def settle_acceptance(self, text: str, *,
-                          conversation: str | None = None) -> tuple[str, object, bool] | None:
+    def settle_acceptance(self, text: str, *, conversation: str | None = None,
+                          asked=None) -> tuple[str, object, bool] | None:
         """A reply that answers "did it work?" — closes the loop with the CLIENT's verdict.
 
         Returns `(verdict, loop)` when one was settled, else None (the message was not an answer,
@@ -2985,6 +3619,15 @@ class ProductModule:
         conversation the reply was written in, and an acceptance asked in somebody's private
         conversation is not one it may answer (`_acceptances_here`). A caller that names none
         reads every acceptance, as before.
+
+        WHAT WAS LAST ASKED THERE (K2, `product/last_asked.py`): `asked` is what the newest line of
+        the role or the platform asked before the reply. When it was an acceptance, a bare verdict
+        settles THAT one — the one just asked, not the newest — and when that one is not open any
+        more it settles NOTHING (never another that happens to be open). When it was anything
+        else, a bare "sim" or "não" settles nothing (the role reads it), and so does a
+        requirement's number on its own; a reply that says how it went in its own words
+        ("funcionou") still settles the one it names, or the newest, said in the reply. A caller
+        that hands none reads as before.
         """
         from beeverforge.memory import store as loop_store
         from beeverforge.product.followup import acceptance_verdict
@@ -3011,9 +3654,27 @@ class ProductModule:
         # branch used to tell the client "diga o número" while nothing anywhere read one back — the
         # loop was already closed as the newest guess before the client could even answer. Resolved
         # here, BEFORE anything closes, so a correct reply never gets overruled by a guess.
-        named = _named_release(text, open_acc)
-        loop = named or max(open_acc, key=lambda x: x.ts)
-        ambiguous = named is None and len({_question_of(x) for x in open_acc}) > 1
+        named = _named_release(text, open_acc) or _named_requirement(text, open_acc)
+        from beeverforge.product import last_asked
+        from beeverforge.product.followup import names_an_acceptance
+
+        just_asked = None
+        if asked is not None and getattr(asked, "kind", "") == last_asked.ACCEPTANCE:
+            just_asked = max((x for x in open_acc if str(x.subject) == getattr(asked, "ref", "")),
+                             key=lambda x: x.ts, default=None)
+            if just_asked is None and named is None:
+                # THE ONE ASKED LAST IS NOT OPEN ANY MORE (somebody else answered it, or the
+                # release was closed by a click): a "sim" answers what was asked of THIS person,
+                # and never another acceptance that happens to be open
+                return None
+        elif (asked is not None and getattr(asked, "known", False)
+              and not names_an_acceptance(text)):
+            # A BARE "SIM" TO ANOTHER QUESTION (K2): the role asked something else last. A
+            # requirement's number alone is not a verdict ("sim, pode quebrar o requisito 8")
+            return None
+        loop = named or just_asked or max(open_acc, key=lambda x: x.ts)
+        ambiguous = (named is None and just_asked is None
+                     and len({_question_of(x) for x in open_acc}) > 1)
         # THE COPY ASKED HERE (#448 slice 4). A release asked of its requester in their own
         # conversation is also the room's question, and both are open where they answer: the
         # question is chosen above, and the copy it settles is the one asked where they wrote.
@@ -3282,6 +3943,30 @@ class ProductModule:
             log.warning("could not judge a confirmation", exc_info=True)
             return "neither"
 
+    def claims_what_was_not_written(self, reply: str, *, claim: str, record: str) -> str:
+        """`true` | `false` | `neither`: whether `reply`, on a turn that wrote nothing, says of its
+        `claim` only what `record` holds (`ProductRole.judge_claim`). `neither` on any trouble — a
+        wrong correction contradicts the role in front of the person (ADR-0031)."""
+        try:
+            sandbox, ws = self._workspace()
+            return self._role().judge_claim(sandbox=sandbox, workspace=ws, reply=reply,
+                                            claim=claim, record=record)
+        except Exception:  # noqa: BLE001 — see above
+            log.warning("could not judge a claim of a write", exc_info=True)
+            return "neither"
+
+    def waits_held(self, number: str) -> list[str] | None:
+        """The cards `number` waits for AS THE TRACKER HOLDS IT NOW — None when it could not be
+        read. What a confirmed decision is reported from (`confirm._confirm_waits`)."""
+        from beeverforge.runtime.waits import waits_of
+
+        try:
+            card = self._tracker().get_ticket(f"#{canonical_ref(number)}")
+        except Exception as exc:  # noqa: BLE001 — unread, said by the caller
+            log.info("could not read #%s back after a decision (%s)", number, str(exc)[:160])
+            return None
+        return [canonical_ref(w) for w in waits_of(card)]
+
     def draft(self, request: str, *, asked_by: str = "", conversation: str = "", reply: str = "",
               replacing: str = "") -> ProductAnswer:
         """Drafting is READ-ONLY: it produces a proposal and the conflicts it found, and writes
@@ -3502,6 +4187,46 @@ class ProductModule:
         return requirement_file(requirement,
                                 requirements_dir=self.context().requirements_dir)
 
+    def acceptance_refused(self, number: int, *, actor: str) -> WriteResult | None:
+        """What would refuse `actor`'s agreement to requirement `number`, or None: the question a
+        conversation asks BEFORE it puts the agreement to the person (2026-12-13), answered by the
+        very rule `accept` applies. An acceptance was staged for their yes and then refused.
+
+        NOT FOUND, ALREADY AGREED, NOT READABLE are None: each is said by whoever asks, in its own
+        words, before this one matters."""
+        from beeverforge.product.corpus import ACCEPTED
+
+        ctx = self.context()
+        req = ctx.corpus.by_number(number) if ctx.available else None
+        if req is None or req.status == ACCEPTED:
+            return None
+        return self._held_back(req, actor=actor, force=False)
+
+    def _held_back(self, req, *, actor: str, force: bool) -> WriteResult | None:
+        """The one rule: the second yes is the requester's, and a requirement whose questions are
+        still open is not agreed to."""
+        from beeverforge.product import action_sessions
+        from beeverforge.product.authoring import QUESTIONS_OPEN
+        from beeverforge.product.voice import questions_still_open
+
+        lang = getattr(self.project, "language", None)
+        refused = _not_the_requester(
+            getattr(self.project, "product", None), actor=actor,
+            requester=getattr(req, "asked_by", ""), language=lang, project=self.project)
+        # ONLY OF SOMEBODY WHO MAY SAY YES: a person off the list asks, and an admin's yes answers
+        if refused and may_act(self.project, actor, via=self._via):
+            return WriteResult(ok=False, refusal=NOT_YOURS, detail=refused)
+        # THE GATE GATES (ADR-0047, 2026-12-09). The needs-action conversation of a requirement says
+        # it "cannot be accepted until this is settled"; while it is open and the document still
+        # has an open question, this refuses — in the person's language, pointing at the
+        # conversation. An admin may FORCE it, which `accept` records in the register.
+        gate = None if force else action_sessions.gate_of(self.project, int(req.number), req.body)
+        if gate is None:
+            return None
+        return WriteResult(ok=False, refusal=QUESTIONS_OPEN, thread=gate.thread,
+                           detail=questions_still_open(number=int(req.number),
+                                                       count=len(gate.questions), language=lang))
+
     def accept(self, number: int, *, actor: str, force: bool = False) -> WriteResult:
         """Turn a written requirement into a PROMISE the factory defends (ADR-0032).
 
@@ -3518,12 +4243,8 @@ class ProductModule:
         made every channel acceptance fail this method's own re-gate; since #266 slice 6 nothing
         decorates it at all — the file names the person as the platform knows them.
         """
-        from beeverforge.product.authoring import QUESTIONS_OPEN, accept_requirement
-        from beeverforge.product.voice import (
-            questions_still_open,
-            record_said,
-            requirement_not_found,
-        )
+        from beeverforge.product.authoring import accept_requirement
+        from beeverforge.product.voice import record_said, requirement_not_found
 
         lang = getattr(self.project, "language", None)
         ctx = self.context()
@@ -3545,22 +4266,13 @@ class ProductModule:
                                detail=record_said("already_agreed", language=lang),
                                nothing_to_build=req.came_from_the_code)
         cfg = getattr(self.project, "product", None)
-        refused = _not_the_requester(cfg, actor=actor, requester=getattr(req, "asked_by", ""),
-                                     language=lang, project=self.project)
-        if refused:
-            return WriteResult(ok=False, refusal=NOT_YOURS, detail=refused)
-        # THE GATE GATES (ADR-0047, 2026-12-09). The needs-action conversation of a requirement says
-        # it "cannot be accepted until this is settled"; while it is open and the document still
-        # has an open question, this refuses — in the person's language, pointing at the
-        # conversation. An admin may FORCE it, which is recorded in the register below.
+        held = self._held_back(req, actor=actor, force=force)
+        if held is not None:
+            return held
         from beeverforge.product import action_sessions
 
-        gate = action_sessions.gate_of(self.project, number, req.body)
-        if gate is not None and not force:
-            return WriteResult(ok=False, refusal=QUESTIONS_OPEN, thread=gate.thread,
-                               detail=questions_still_open(number=number,
-                                                           count=len(gate.questions),
-                                                           language=lang))
+        # WHAT A FORCED ACCEPTANCE GOES PAST, recorded in the register below
+        gate = action_sessions.gate_of(self.project, number, req.body) if force else None
         try:
             # UNDER THE SEMAPHORE FOR ITS WRITE ALONE (ADR-0051 D7): an acceptance has nothing to
             # duplicate — the clone says "already" — but its push to the context repository
@@ -3585,6 +4297,11 @@ class ProductModule:
                 result.nothing_to_build = req.came_from_the_code
             if result.ok and not result.existed and gate is not None:
                 result = self._forced_with_questions_open(number, actor, gate, result)
+            if result.ok:
+                # WHAT THE REQUIREMENT WAS BLOCKED ON IS SETTLED (K4): its open needs-action
+                # conversations leave the list, saying it was accepted
+                action_sessions.settle_requirement(self.project, number, how="accepted",
+                                                   by=actor, language=lang)
             return result
         except Exception as exc:  # noqa: BLE001 — a chat listener must not see a traceback
             return _could_not(record_said("accept_failed", number=number, language=lang),
@@ -3643,7 +4360,7 @@ class ProductModule:
                                refusal=NOT_FOUND)
         cfg = getattr(self.project, "product", None)
         try:
-            return self._corpus_changed(self._checked_write(
+            dropped = self._corpus_changed(self._checked_write(
                 act=f"drop requirement {number}", kind="drop", text=f"REQ-{number:04d}",
                 seen=None, against=(), found=lambda item: WriteResult(ok=True, existed=True),
                 write=lambda: drop_requirement(
@@ -3652,6 +4369,13 @@ class ProductModule:
                     number=number, dropped_by=actor, reason=reason,
                     base=getattr(cfg, "docs_branch", "main"), language=recorded(self.project)),
                 saved=_saved_in_the_repository))
+            if dropped.ok:
+                # WHAT THE REQUIREMENT WAS BLOCKED ON IS SETTLED (K4): it will not be done
+                from beeverforge.product import action_sessions
+
+                action_sessions.settle_requirement(self.project, number, how="dropped",
+                                                   by=actor, language=lang)
+            return dropped
         except Exception as exc:  # noqa: BLE001 — a chat listener must not see a traceback
             return _could_not(record_said("drop_failed", number=number, language=lang),
                               act=f"drop requirement {number}", cause=exc)
@@ -3752,7 +4476,7 @@ class ProductModule:
             # recorded moments ago from another conversation is said to exist, not written twice
             return self._corpus_changed(self._checked_write(
                 act=f"record a decision on requirement {number}", kind="decision",
-                text=f"REQ-{number:04d}: {decision}", seen=seen,
+                text=_as_decided(number, decision, settles), seen=seen,
                 found=lambda item: WriteResult(ok=True, existed=True, just_asked=True,
                                                ref=self._requirement_path(req),
                                                detail=record_said("decision_just_recorded",
@@ -3803,7 +4527,7 @@ class ProductModule:
                     said = f"{' '.join(question.split())} — {text}"
                     return self._corpus_changed(self._checked_write(
                         act="record an answer given on the card", kind="decision",
-                        text=f"REQ-{requirement:04d}: {said}", seen=None,
+                        text=_as_decided(requirement, said, settles), seen=None,
                         found=lambda item: WriteResult(ok=True, existed=True),
                         write=lambda: record_decision(
                             docs_repo=ctx.link.docs_repo,
@@ -3835,9 +4559,15 @@ class ProductModule:
             return _could_not(record_said("answer_failed", term=about, language=lang),
                               act="record an answer given on the card", cause=exc)
 
+    def what_it_lacks(self, requirement, titles):
+        """What `requirement` lacks of the parts `titles` somebody named (`lacking.of`)."""
+        from beeverforge.product import lacking
+
+        return lacking.of(self, requirement, titles)
+
     def file_issues(self, requirement, *, actor: str, tracker=None, board=_UNSET,
-                    conversation: str = "", requester: str = "",
-                    documents=None) -> list[WriteResult]:
+                    conversation: str = "", requester: str = "", documents=None,
+                    rounds_left: int = 0, asked_for: bool = True) -> list[WriteResult]:
         """Break a requirement into issues and file them into Backlog, each citing its source.
 
         One result per issue, in order, so a partial failure is visible per item rather than
@@ -3852,7 +4582,17 @@ class ProductModule:
         The floor and the judge are the same either way, and the judge is on the reviewer's axis,
         so it is never the author. `documents` are what a person gave in the conversation and the
         requirement depends on (`from_chat.FiledDocument`), handed to the breakdown so a card
-        carries the part it needs."""
+        carries the part it needs.
+
+        `rounds_left` is how many rounds of this breakdown follow this one (the breakdown's
+        workflow runs them): a card only its writer can mend is asked for again on the next while
+        one is left, and told to the operators when none is (`_not_vetted`). 0 for a caller that
+        runs no other round.
+
+        OF THE PARTS A PERSON NAMED AND CONFIRMED, WHEN THERE ARE ANY (`lacking.order`): those are
+        filed and nothing else, and each has its result, filed or not. `asked_for` is whether a
+        person asked for this breakdown: an acceptance's own is of the whole requirement, whose
+        text may say more than it did when the parts were named."""
         ctx = self.context()
         if not ctx.available:
             return [self._cannot_see_the_product()]
@@ -3891,10 +4631,18 @@ class ProductModule:
         # `None` means the board could not be read AT ALL, the same vocabulary `_board_columns`
         # uses. An EMPTY board is a board we can vouch for; one we could not read lets us vouch
         # for nothing, and those two must never collapse into one value.
-        tickets, board_error = self._read_board()
+        #
+        # READ WHOLE, AND CUT HERE TO THE NEWEST THE ROLE IS SHOWN: the cards that wait on a part
+        # of this requirement are of any requirement and of any age, and each of them is told.
+        from beeverforge.product.board import newest
+
+        whole, board_error = self._read_board(whole=True)
+        tickets = newest(whole)
         if not board_error:
             self._board_tickets = tickets
         shown = self._board_tickets or (None if board_error else tickets)
+        if board_error:
+            whole = list(shown or ())
         known_open: set[str] | None = (
             None if shown is None else {t.number for t in shown if t.state != "closed"})
         # THE CARDS THAT ALREADY EXECUTE THIS REQUIREMENT, AS A FACT (#563 slice 18d, ADR-0051 D18
@@ -3904,8 +4652,16 @@ class ProductModule:
         # carries is verified against them, closed ones included.
         carrying = None if shown is None else _executing(shown, requirement.number,
                                                          path=getattr(requirement, "path", ""))
+        # A CARD CLOSED AS NOT DELIVERED CARRIES NOTHING (`ports.withdrawn`, the one rule the
+        # platform has for it): the writer is not shown it as a card that does the work, and its
+        # claim "already on #N" is never honoured for it. A card closed as done still covers.
+        from beeverforge.lifecycle.ports import withdrawn
+
+        carrying_work = (None if carrying is None
+                         else [t for t in carrying if not withdrawn(t)])
         if known_open is not None:
-            known_open = known_open | {t.number for t in carrying or []}
+            known_open = ({t.number for t in shown if t.state != "closed" and not withdrawn(t)}
+                          | {t.number for t in carrying_work or []})
 
         sandbox, ws = self._workspace()
         from beeverforge.product.cards import AUTHOR_TECHLEAD, author_of
@@ -3915,15 +4671,42 @@ class ProductModule:
         issues_for = (self._role(author=author) if author == AUTHOR_TECHLEAD
                       else self._role()).issues_for
         sources = self._sources()
-        inputs = _breakdown_inputs(self, issues_for, carrying, sources)
+        # WHAT AN EARLIER BREAKDOWN LEFT OUT, by name: the role is asked for exactly that, and what
+        # it files for a part is given to the cards that wait on it (`_the_waiting_are_settled`)
+        missing = _parts_missing(self, requirement.number, whole,
+                                 path=getattr(requirement, "path", ""))
+        from beeverforge.product import lacking
+
+        try:
+            named = (lacking.order(self, requirement, whole, missing, unread=bool(board_error))
+                     if asked_for else None)
+        except Exception as exc:  # noqa: BLE001 — not read is not "nobody named a part"
+            return [_could_not(breakdown_said("parts_unread", language=lang),
+                               act="break a requirement into work", cause=exc)]
+
+        def ended(result: WriteResult) -> list[WriteResult]:
+            """The breakdown ended whole with `result`, said of each part it was to file."""
+            return [result] if named is None else [
+                *lacking.each_part(result, [p[0] for p in missing]), *named.carried]
+
+        if named is not None:
+            missing = named.parts
+            if not missing:
+                # EVERY PART NAMED GOT ITS CARD SINCE: nobody is asked to write one
+                _the_waiting_are_settled(
+                    self, requirement, whole, missing, [], [], [],
+                    tracker=tracker or self._tracker(), board=self._board_or_default(board))
+                return named.carried
+        inputs = _breakdown_inputs(self, issues_for, carrying_work, sources, missing,
+                                   only=named is not None)
         if documents and _takes(issues_for, "documents"):
             inputs["documents"] = documents
         drafts = issues_for(
             sandbox=sandbox, workspace=ws, requirement=requirement, sources=sources, **inputs)
         if not drafts.ok:
             # the ROLE's own words about its harness, and they used to be the client's sentence
-            return [_could_not(breakdown_said("unbroken", language=lang),
-                               act="break a requirement into work", cause=drafts.error)]
+            return ended(_could_not(breakdown_said("unbroken", language=lang),
+                                    act="break a requirement into work", cause=drafts.error))
 
         tracker = tracker or self._tracker()
         board = self._board_or_default(board)   # ADR-0030: production never used to pass one
@@ -3931,14 +4714,33 @@ class ProductModule:
         # whole breakdown, and nothing of it written
         held = self._born_in_the_queue(tracker, board, act="break a requirement into work")
         if held is not None:
-            return [held]
+            return ended(held)
         # THE FLOOR KNOWS WHAT THE PROJECT CAN PROVE AND WHAT IS ON THE BOARD (S1 check (c), wired
         # in S3): the gates the sources declared, read once for the prompt above, and the board
         # this breakdown already read. Handed only to a vetter that takes them.
+        chosen = (lacking.Chosen(fronts=list(drafts.issues)) if named is None
+                  else lacking.only_those(drafts.issues, [p[0] for p in missing]))
+        fronts = chosen.fronts
+        titled = [f.title.strip() for f in fronts]
+        filed: dict[int, WriteResult] = {}
+
+        def beside(draft) -> list:
+            """THE BREAKDOWN AS THE WRITER OF `draft` IS SHOWN IT when its card is written again
+            (`cards.Front`): every front by its position, with its card's number once it has one —
+            and the cards of the requirement filed before, which a later round's list leaves out."""
+            from beeverforge.product.cards import Front
+
+            listed = [Front(f.title.strip(), position=i + 1, own=f is draft,
+                            ref=filed[i].ref if i in filed and filed[i].ok else "")
+                      for i, f in enumerate(fronts)]
+            named = {canonical_ref(f.ref) for f in listed}
+            return listed + [Front(str(t.title or "").strip(), ref=ref_label(t.number))
+                             for t in carrying or () if canonical_ref(t.number) not in named]
+
         wanted = {"gates": _gates_known(inputs.get("rules")),
                   "board": None if shown is None else {str(t.number): str(t.state or "")
                                                        for t in shown},
-                  "author": author}
+                  "author": author, "fronts": beside}
         vet = self._vetter(requirement, tracker,
                            **{k: v for k, v in wanted.items() if _takes(self._vetter, k)})
         from beeverforge.product.cards import BREAKDOWN_BUDGET_SECONDS
@@ -3957,13 +4759,33 @@ class ProductModule:
         # one. A waiting front that is itself refused is its own front not filed. The decomposition
         # says what each front builds on (`IssueDraft.builds_on`); the results keep its order,
         # whatever order they were filed in, and each carries its front's whole title.
-        fronts = drafts.issues
-        filed: dict[int, WriteResult] = {}
         root: dict[int, int] = {}
+        put_off: set[int] = set()
         fence = _Fence(self, requirement.number, carrying, getattr(requirement, "path", ""))
-        for index in _filing_order(fronts):
+        from beeverforge.runtime import circles
+
+        # NO CARD OF A CIRCLE OF WAITS IS FILED: its writer is asked what is wrong before anything
+        # of it reaches the board, and what is still in a circle is refused with the circle named
+        waits_of = _Waits(shown, titled, default_repo=circles.repo_of(self.project))
+        left = _filing_order(fronts)
+        while left:
+            index = left.pop(0)
             draft = fronts[index]
-            if fence.stopped is not None:
+            if index in chosen.beside:
+                filed[index] = _beside_the_parts(draft, lacking.card_for(
+                    draft, known_open, named.there), lang)
+                continue
+            circle = waits_of.circle(fronts, index)
+            if circle and _the_circle_is_mended(self, waits_of, fronts, circle, requirement,
+                                                author):
+                left = _filing_order(fronts, filed)
+                continue
+            if circle:
+                filed[index] = _not_vetted(
+                    self.project, draft, waits_of.said(fronts, circle), lang,
+                    requirement=requirement, filing=_Filing(rounds_left=rounds_left,
+                                                            conversation=conversation))
+            elif fence.stopped is not None:
                 # A CARD OF THIS REQUIREMENT APPEARED WHILE IT WAS BROKEN DOWN, and every front not
                 # yet filed is held, naming it: the next breakdown starts from the list that now
                 # includes it
@@ -3982,21 +4804,57 @@ class ProductModule:
                 # so their refs are known; the prose above stays for a base that was not filed
                 bases = tuple(filed[b - 1].ref for b in getattr(draft, "builds_on", None) or []
                               if b - 1 in filed and filed[b - 1].ok and filed[b - 1].ref)
-                filed[index] = self._file_one(draft, requirement, tracker, board, vet=vet,
-                                              known_open=known_open,
-                                              filing=_Filing(actor, fence, waiting_on, bases,
-                                                             waits_by=_decider(author)))
-                fence.filed(filed[index])
+
+                def again(vetted, index=index) -> None:
+                    fronts[index] = vetted
+                    put_off.add(index)
+
+                result = self._file_one(draft, requirement, tracker, board, vet=vet,
+                                        known_open=known_open,
+                                        filing=_Filing(actor, fence, waiting_on, bases,
+                                                       waits_by=_decider(author),
+                                                       rounds_left=rounds_left,
+                                                       conversation=conversation,
+                                                       written_again=again,
+                                                       vetted=index in put_off))
+                if result is None:
+                    # ITS SECOND DRAFT BUILDS ON OTHER FRONTS: it takes its place among the ones
+                    # not filed yet, as a first draft that said so would have (`_filing_order`) —
+                    # after a later one it needs. It is not reviewed again
+                    left = _filing_order(fronts, filed)
+                    continue
+                filed[index] = result
+                fence.filed(result)
                 # A CARD ALREADY ON THE BOARD IS NOT WAITING (review of PR #867): its body never got
                 # the waiting mark, so the queue offers it — the summary must not say it waits
                 if waits is not None and filed[index].ok and not filed[index].existed:
                     root[index] = waits
         filed = {index: _as_front(result, fronts, index, root.get(index))
                  for index, result in filed.items()}
-        results = [filed[index] for index in range(len(fronts))]
+        # THE PART EACH FRONT IS: what a person named, or, for the whole breakdown, which of the
+        # parts recorded as missing it says it completes — and for a card that was there already,
+        # the criterion of it that covers the part, quoted (`lacking.quote`)
+        part_of = chosen.part if named is not None else lacking.answers(
+            fronts, [p[0] for p in missing])
+        results = [filed[index] if index not in part_of
+                   else replace(filed[index], part=part_of[index],
+                                criterion=lacking.quote(whole, filed[index].ref, part_of[index])
+                                if filed[index].ok and filed[index].existed else "")
+                   for index in range(len(fronts))]
+        # THE PARTS ITS WRITER LEFT OUT, each said, and asked for again while a round is left
+        unwritten = [replace(_not_vetted(
+            self.project, _ByTitle(part), breakdown_said("unwritten", language=lang),
+            lang, requirement=requirement,
+            filing=_Filing(rounds_left=rounds_left, conversation=conversation)),
+            front=part, part=part) for part in chosen.unwritten]
         self._open_delivery(requirement, results, by=actor, tracker=tracker,
                             conversation=conversation, requester=requester)
-        return results
+        _the_waiting_are_settled(self, requirement, whole, missing, fronts, titled, results,
+                                 tracker=tracker, board=board)
+        # THE PARTS RECORDED AS MISSING THAT A CARD CARRIES BY ITS TITLE NOW were not asked for,
+        # and are answered for here, with the card
+        carded = (lacking.carded_by_title(self, requirement, whole) if named is None else [])
+        return [*results, *unwritten, *(named.carried if named is not None else ()), *carded]
 
     def compose_card(self, *, request: str, conversation: str = "", reply: str = "",
                      intake: str = "", title: str = "", answered=None, kind: str = "ticket",
@@ -4027,6 +4885,7 @@ class ProductModule:
             harness = build_product(self.project)
         draft = cards.as_json(cards.in_a_room(self.project, harness, cards.DRAFT_PHASE))
         judge = self._card_judge(harness)
+        facts = known.of(self)
 
         return cards.compose(
             draft=draft, judge=judge,
@@ -4034,7 +4893,159 @@ class ProductModule:
             template=cards.load_template(ctx.docs_path, kind, lang),
             conversation=conversation, request=request, reply=reply, intake=intake, title=title,
             project_name=getattr(self.project, "name", "") or "", answered=answered, kind=kind,
-            language=lang, replacing=replacing)
+            language=lang, replacing=replacing,
+            # WHERE THIS PROJECT'S DESIGN RECORDS LIVE, told to the drafter and held by the floor
+            records=facts.home, known=facts.rule())
+
+    def _ticket_refused(self, name: str, described: str, card: str, ctx) -> WriteResult | None:
+        """Why a requested card is not filed as it is — its title missing or too long, or the work
+        of an accepted requirement — or None. ONE CHECK, ASKED TWICE: before the person is asked
+        (`refused_before`) and before the card is written."""
+        from beeverforge.product.cards import TITLE_LIMIT
+        from beeverforge.product.voice import _pick
+
+        said = _pick(_FILING, getattr(getattr(self, "project", None), "language", None))
+        if not name:
+            return WriteResult(ok=False, refusal=NOT_VALID, detail=said["no_title"])
+        if len(name) > TITLE_LIMIT:
+            # NEVER SLICED (#383): a cut title is one nobody confirmed. The gesture's card is
+            # checked against the bound before it is staged, so this refuses only a caller that
+            # wrote a title by hand — and says so, rather than filing the first 80 characters.
+            return WriteResult(ok=False, refusal=NOT_VALID,
+                               detail=said["title_too_long_ticket"].format(limit=TITLE_LIMIT))
+        # A CARD FOR AN ACCEPTED REQUIREMENT IS ITS BREAKDOWN'S (#563 slice 18c, ADR-0051 D18 item
+        # 4): asked before anything is written, and never filed here — BUT FOR THE RECORD OF ONE OF
+        # ITS DECISIONS, which is no part of building it: a design record about an accepted
+        # requirement was refused as work that its breakdown's cards carry, and none of them
+        # writes it
+        if self._records_a_decision(name, described, card):
+            return None
+        return self._held_for_its_requirement(f"{name}\n{described}", ctx)
+
+    def _records_a_decision(self, name: str, described: str, card: str) -> bool:
+        """Whether the requested card delivers the record of a decision, and changes no code
+        (`delivery.records_a_decision`) — read from the card as it will be filed."""
+        from beeverforge.adapters.tracker.parse import parse_ticket_body
+        from beeverforge.product.delivery import records_a_decision
+
+        ticket = parse_ticket_body(id="", title=name, body=card or described, repo="")
+        found = records_a_decision(ticket, also=described)
+        if found:
+            log.info("BEEVERFORGE_PRODUCT_TICKET_IS_A_RECORD project=%s title=%r — it records a "
+                     "decision, so no requirement's breakdown holds it",
+                     getattr(getattr(self, "project", None), "name", "?"), name[:80])
+        return found
+
+    #: THE ACTS WHOSE WRITE MAY BE REFUSED FOR WHAT THE BOARD, THE CARD OR THE CORPUS SAYS, each
+    #: with what asks it before the person is (`refused_before`). The acts that are not here are
+    #: asked in their own branch of the engine (`engine._run_intent`), or have nothing to refuse:
+    #: `tests/test_what_can_be_refused_is_refused_before_the_yes.py` names each.
+    _ASKED_BEFORE = {"ticket": "_a_ticket_staged", "defect": "_a_defect_staged",
+                     "close": "_a_close_staged", "waits": "_a_wait_staged",
+                     "refine": "_a_refine_staged", "align": "_an_align_staged",
+                     "instruct": "_an_instruction_staged"}
+
+    def refused_before(self, entry: dict) -> str:
+        """WHY A YES TO `entry` WOULD BE REFUSED, ASKED BEFORE THE PERSON IS — `""` when nothing is
+        known against it.
+
+        SEEN ON A DEPLOYMENT: a person asked for a card, read it whole, said yes, and only then was
+        told the platform does not file it. The check was right to run at the write, where the
+        board may have moved; it had to run before the question too. THE SAME CHECKS, never a
+        second copy of them: each writer's own refusal, asked with nothing written.
+
+        ONLY A DECISION IS SAID HERE (`WriteResult.refusal`). A board that could not be read refuses
+        nothing before the yes — the write asks again, and says it then."""
+        ask = self._ASKED_BEFORE.get(str(entry.get("kind") or ""))
+        if not ask:
+            return ""
+        try:
+            found = getattr(self, ask)(entry)
+        except Exception as exc:  # noqa: BLE001 — not known is not refused: the write asks again
+            log.warning("BEEVERFORGE_PRODUCT_NOT_ASKED_BEFORE project=%s kind=%s (%s) — the "
+                        "proposal is staged, and what it meets is said at the write",
+                        getattr(self.project, "name", "?"), entry.get("kind"), str(exc)[:160])
+            return ""
+        if found is None or not (found.refusal or found.existed):
+            return ""
+        log.info("BEEVERFORGE_PRODUCT_REFUSED_BEFORE project=%s kind=%s refusal=%s — nothing was "
+                 "staged", getattr(self.project, "name", "?"), entry.get("kind"),
+                 found.refusal or "already so")
+        return found.detail
+
+    def _a_ticket_staged(self, entry: dict) -> WriteResult | None:
+        ctx = self.context()
+        if not ctx.available:
+            return None
+        name = _in_repository_terms(self, str(entry.get("title") or "").strip().rstrip("."))
+        described = _in_repository_terms(self, str(entry.get("described") or ""))
+        return (self._ticket_refused(name, described, str(entry.get("card") or ""), ctx)
+                or self._born_in_the_queue(self._tracker(), self._board(), act="file a ticket"))
+
+    def _a_defect_staged(self, entry: dict) -> WriteResult | None:
+        return self._born_in_the_queue(self._tracker(), self._board(), act="file a defect")
+
+    def _a_close_staged(self, entry: dict) -> WriteResult | None:
+        number = canonical_ref(entry.get("number"))
+        return self._what_a_close_meets(number, canonical_ref(entry.get("in_favour_of")) or None,
+                                        language=getattr(self.project, "language", None))[0]
+
+    def _a_wait_staged(self, entry: dict) -> WriteResult | None:
+        from beeverforge.product.voice import correction_refused, wait_cannot_be
+
+        lang = getattr(self.project, "language", None)
+        number = canonical_ref(entry.get("number"))
+        waits = list(entry.get("depends_on") or ())
+        refusal, card, _requirement, tickets = self._what_a_split_meets(
+            number, only_the_waits=True, ctx=self.context(), language=lang)
+        if refusal is not None:
+            return refusal
+        number = str(card.number)   # as the board spells it
+        refusal = self._taken_up(number, (card.column or "").strip(), language=lang)
+        if refusal is not None:
+            return refusal
+        bad = _a_wait_that_cannot_be(number, waits, tickets, default_repo=self._source_repo())
+        return None if not bad else WriteResult(
+            ok=False, ref=f"#{number}", refusal=NOT_VALID,
+            detail=correction_refused("dependency", number=number, language=lang,
+                                      detail=wait_cannot_be(bad, language=lang)))
+
+    def _a_refine_staged(self, entry: dict) -> WriteResult | None:
+        return self._what_a_refine_meets(canonical_ref(entry.get("number")),
+                                         language=getattr(self.project, "language", None))[0]
+
+    def _an_align_staged(self, entry: dict) -> WriteResult | None:
+        return self._the_card_on_the_board(canonical_ref(entry.get("number")), act="align",
+                                           language=getattr(self.project, "language", None))[0]
+
+    def _an_instruction_staged(self, entry: dict) -> WriteResult | None:
+        """What the card's own door would say to the write: an instruction is an `edited`."""
+        from beeverforge.lifecycle.ports import Ports
+        from beeverforge.lifecycle.table import CardEvent, allowed
+        from beeverforge.product.voice import card_refused
+
+        number = canonical_ref(entry.get("number"))
+        seen = Ports(self.project, tracker=self._tracker(), board=self._board()).seen(number)
+        if seen.cannot_tell or allowed(seen.state, CardEvent.EDITED, open_card=seen.open) is None:
+            return None
+        return WriteResult(ok=False, ref=f"#{number}", refusal=NOT_WAITING, detail=card_refused(
+            CardEvent.EDITED.value, state=seen.state.value if seen.state else "", ref=number,
+            language=getattr(self.project, "language", None), column=seen.column))
+
+    def _the_card_on_the_board(self, number: str, *, act: str, language):
+        """`(refusal, card, every card)` — the read of the board every act on a card begins with:
+        a board that could not be read (a failure, never a refusal) or a card it does not hold."""
+        from beeverforge.product.voice import card_said
+
+        tickets, error = self._read_board()
+        if error:
+            return (_could_not(card_said("board_unreadable", language=language),
+                               act=f"{act} #{number}", cause=error), None, [])
+        card = next((t for t in tickets if t.number == number), None)
+        if card is None:
+            return (WriteResult(ok=False, refusal=NOT_FOUND, detail=card_said(
+                "not_found", number=number, language=language)), None, tickets)
+        return None, card, tickets
 
     def _held_for_its_requirement(self, text: str, ctx) -> WriteResult | None:
         """The requested card held, when it names an accepted requirement — or None to file it.
@@ -4061,11 +5072,15 @@ class ProductModule:
                 continue
             running = self._breakdown_running(number)
             cards = [] if running else self._cards_executing(number)
-            log.info("BEEVERFORGE_PRODUCT_TICKET_HELD project=%s req=%s running=%s cards=%s — "
-                     "a requested card names an accepted requirement; nothing was filed",
-                     getattr(self.project, "name", "?"), number, running, ",".join(cards))
+            missing = [title for title, _why, _cards in _parts_missing(
+                self, number, self._read_board(whole=True)[0],
+                path=getattr(requirement, "path", ""))] if cards else []
+            log.info("BEEVERFORGE_PRODUCT_TICKET_HELD project=%s req=%s running=%s cards=%s "
+                     "missing=%d — a requested card names an accepted requirement; nothing was "
+                     "filed", getattr(self.project, "name", "?"), number, running,
+                     ",".join(cards), len(missing))
             return WriteResult(ok=False, detail=ticket_held_for_its_requirement(
-                number=number, running=running, cards=cards, language=lang),
+                number=number, running=running, cards=cards, missing=missing, language=lang),
                                refusal=NOT_WAITING)
         return None
 
@@ -4127,7 +5142,6 @@ class ProductModule:
         (`conversation`, `requester`: the staged record's, as for a defect) now opens one; a card
         filed with no conversation — the panel's and the API's row — opens nothing, as before."""
         from beeverforge.product.authoring import ticket_body
-        from beeverforge.product.cards import TITLE_LIMIT
         from beeverforge.product.voice import _pick
         lang = getattr(getattr(self, "project", None), "language", None)
         said = _pick(_FILING, lang)
@@ -4138,17 +5152,7 @@ class ProductModule:
         # A TITLE MISSING OR TOO LONG IS THE PERSON'S TO MEND, NOT A WRITE THAT FAILED (#908):
         # through `_could_not` an 81-character title answered 500 `failed` with a reference
         # (measured by the review of PR #970 on a647d604, 2026-10-20); it is `NOT_VALID`, a 400
-        if not name:
-            return WriteResult(ok=False, refusal=NOT_VALID, detail=said["no_title"])
-        if len(name) > TITLE_LIMIT:
-            # NEVER SLICED (#383): a cut title is one nobody confirmed. The gesture's card is
-            # checked against the bound before it is staged, so this refuses only a caller that
-            # wrote a title by hand — and says so, rather than filing the first 80 characters.
-            return WriteResult(ok=False, refusal=NOT_VALID,
-                               detail=said["title_too_long_ticket"].format(limit=TITLE_LIMIT))
-        # A CARD FOR AN ACCEPTED REQUIREMENT IS ITS BREAKDOWN'S (#563 slice 18c, ADR-0051 D18 item
-        # 4): asked before anything is written, and never filed here
-        held = self._held_for_its_requirement(f"{name}\n{described}", ctx)
+        held = self._ticket_refused(name, described, card, ctx)
         if held is not None:
             return held
         tracker = tracker or self._tracker()
@@ -4455,7 +5459,8 @@ class ProductModule:
         """File one file from a conversation into the product's documents (#336): committed to
         `from-chat/` in the context repository (`authoring.file_document`) THROUGH THE PRODUCT'S
         SEMAPHORE, like every write of its record. The caller has checked the person may write:
-        filing is a write, and whose yes writes is `admins`' (`may_act`)."""
+        filing is a write: an admin's yes (`may_act`), or the yes of the person who shared the file
+        themselves (`confirm._their_own_files`)."""
         from datetime import UTC, datetime
 
         from beeverforge.product.authoring import file_document
@@ -4662,6 +5667,7 @@ class ProductModule:
 
         WHOSE YES IS A CONFIRMATION'S: the requester's, on the question the conversation asked them
         for this card (`confirm._confirm_manual_verify`); this writes what they said."""
+        from beeverforge.adapters.board_db import now_iso
         from beeverforge.product import readiness
         from beeverforge.product.voice import breakdown_said
 
@@ -4669,13 +5675,49 @@ class ProductModule:
         try:
             tracker = self._tracker()
             body = str(tracker.get_ticket(ref).raw or "")
-            accepted = readiness.accept_manual_verify(body, by)
+            accepted = readiness.accept_manual_verify(body, by, at=now_iso())
             if accepted != body:
                 tracker.update_body(ref, accepted)
         except Exception as exc:  # noqa: BLE001 — the card keeps waiting for its acceptance
             return _could_not(breakdown_said("not_accepted", ref=ref, language=lang),
                               act=f"accept manual verification on {ref}", cause=exc, ref=str(ref))
         return WriteResult(ok=True, ref=str(ref), existed=accepted == body)
+
+    def prepare_manual_verify(self, number: str, *, actor: str,
+                              language: str | None = None) -> tuple[dict | None, str]:
+        """What the conversation stages when a person says they accept that a card is verified by
+        hand: `(entry, "")` — the `manual_verify` question for their one yes — or `(None, said)`,
+        the sentence to say instead, or `(None, "")` when the card waits for no such acceptance
+        and the person meant another act. READ-ONLY.
+
+        SEEN ON A DEPLOYMENT: the question was staged only for a card the conversation had just
+        written (`confirm._what_waits_after_the_cards`), so a requester who accepted, in the
+        conversation, a card written anywhere else was asked again and again, and nothing could
+        record it. WHOSE YES: the card's requester's alone (`confirm._their_own_question`, #1085),
+        named on the card itself."""
+        from beeverforge.product import readiness
+        from beeverforge.product.voice import manual_verify_already, manual_verify_not_theirs
+
+        number = canonical_ref(number)
+        lang = language or getattr(self.project, "language", None)
+        try:
+            card = self._tracker().get_ticket(number)
+        except Exception as exc:  # noqa: BLE001 — not read is never "not held"; another act may be
+            log.info("BEEVERFORGE_MANUAL_VERIFY_UNREAD project=%s card=%s — the card could not be "
+                     "read (%s)", self.project.name, number, str(exc)[:160])
+            return None, ""
+        if not (card.manual_verify or any(readiness._is_manual(c.verified_by)
+                                          for c in card.acceptance_criteria)):
+            return None, ""
+        if card.manual_verify_accepted_by:
+            return None, manual_verify_already(ref=number, language=lang)
+        requester = str(card.requester or "").strip()
+        if not requester or requester != str(actor or "").strip():
+            return None, manual_verify_not_theirs(ref=number, language=lang)
+        entry = {"kind": "manual_verify", "card": number,
+                 "criteria": [c for c in readiness._manual(card) if c != "the card"],
+                 "requester": requester}
+        return entry, ""
 
     # ---- an import (#993) ---------------------------------------------------------------------
 
@@ -5082,7 +6124,8 @@ class ProductModule:
 
             tracker.comment(
                 f"#{claimed}",
-                _pick(_ALSO_SERVES, getattr(self.project, "language", None)).format(
+                # THE RECORD'S LANGUAGE: a note on the team's card, whoever is spoken to meanwhile
+                _pick(_ALSO_SERVES, recorded(self.project)).format(
                     number=f"REQ-{requirement.number:04d}", title=requirement.title))
         except Exception as exc:  # noqa: BLE001
             log.info("BEEVERFORGE_PRODUCT_REUSE_UNANNOTATED ref=#%s req=%s (%s) — the card is "
@@ -5090,7 +6133,8 @@ class ProductModule:
                      "the citation is only in this line", claimed, requirement.number, exc)
         return claimed
 
-    def _vetter(self, requirement, tracker, *, gates=None, board=None, author: str = ""):
+    def _vetter(self, requirement, tracker, *, gates=None, board=None, author: str = "",
+                fronts: Callable | None = None):
         """The check every card of this requirement passes before it is filed (#392): the floor
         and the judge of `cards.vet_issue`, over the body `_issue_body` renders, with one redraft
         on the AUTHOR's engine in a room with nothing to open — the tech-lead's for the cards it
@@ -5099,8 +6143,10 @@ class ProductModule:
         `gates` and `board` are what readiness check (c) and the undeclared-reference check need
         at writing time (S1, wired in S3): the project's blocking checks as `name: command`, and
         the cards the board holds by their tracker state. None — not read — says nothing on them.
+        `fronts(draft)` is the breakdown as `draft`'s writer is shown it (`cards.Front`).
         THE JUDGE IS NOT THE AUTHOR'S: `_card_judge` builds it on the reviewer's axis."""
         from beeverforge.product import cards
+        from beeverforge.runtime import product_material
 
         ctx = self.context()
         harness = self._techlead_harness() if author == cards.AUTHOR_TECHLEAD else self._agent
@@ -5113,6 +6159,11 @@ class ProductModule:
         redraft = cards.as_json(cards.in_a_room(self.project, harness, cards.DRAFT_PHASE))
         source = (f"REQ-{requirement.number:04d} — {requirement.title}\n\n"
                   f"{getattr(requirement, 'body', '') or ''}")
+        # WHAT THE PRODUCT'S DOCUMENTS HOLD IS IN THE BUILDER'S REACH (builder-has-the-product): the
+        # builder is lent this context repository read only, so a card may cite what lives there
+        product = (product_material.reach_in(Path(ctx.docs_path)) if ctx.docs_path
+                   else None)
+        records = _records_home(self)
 
         def vet(draft):
             fields = draft.model_dump()
@@ -5121,7 +6172,11 @@ class ProductModule:
                 body_of=lambda f: self._issue_body(draft.model_copy(update=f), requirement,
                                                    tracker),
                 project_name=getattr(self.project, "name", "") or "",
-                language=getattr(self.project, "language", None), gates=gates, board=board)
+                language=getattr(self.project, "language", None), gates=gates, board=board,
+                product_reach=product,
+                # THE REQUIREMENT'S TEXT, what a card's `requirement:` references resolve in
+                requirement=getattr(requirement, "body", None), records=records,
+                fronts=fronts(draft) if fronts is not None else None)
             return (None if kept is None else draft.model_copy(update=kept)), why
 
         return vet
@@ -5161,7 +6216,9 @@ class ProductModule:
 
     def _file_one(self, draft, requirement, tracker, board,
                   *, known_open: set[str] | None = None, vet=None,
-                  filing: _Filing = _ALONE) -> WriteResult:
+                  filing: _Filing = _ALONE) -> WriteResult | None:
+        """One front filed, or why it was not — None when the review passed a draft that waits for
+        other cards than `draft` did (`_Filing.written_again`), and its turn is read again."""
         from beeverforge.product.voice import breakdown_said
 
         lang = getattr(self.project, "language", None)
@@ -5187,10 +6244,15 @@ class ProductModule:
         # EVERY CARD OF A REQUIREMENT IS CHECKED BEFORE THE BOARD SEES IT (#392) — the floor and
         # the judge a requested card and a defect already pass; one the judge still blocks after a
         # redraft is not filed, and the breakdown says which front and why
-        if vet is not None:
+        if vet is not None and not filing.vetted:
             vetted, why = vet(draft)
             if vetted is None:
-                return _not_vetted(draft, why, lang)
+                return _not_vetted(self.project, draft, why, lang, requirement=requirement,
+                                   filing=filing)
+            if filing.written_again is not None and (
+                    vetted.builds_on != draft.builds_on or vetted.depends_on != draft.depends_on):
+                filing.written_again(vetted)
+                return None
             draft = vetted
         where, elsewhere = self._filing_repo(draft, tracker)
         # IN THE TERMS OF THE REPOSITORY IT IS FILED IN (journey 0, #640): the role wrote its
@@ -5622,7 +6684,7 @@ class ProductModule:
                                                                 language=lang),
                                 refusal=NOT_WAITING)]
         return self.file_issues(requirement, actor=actor, tracker=tracker, board=board,
-                                conversation=conversation, requester=requester,
+                                conversation=conversation, requester=requester, asked_for=False,
                                 **({"documents": documents} if documents else {}))
 
     def stamp_acceptance(self, number: int, cards: list[str], *, actor: str, requester: str = "",
@@ -5666,12 +6728,13 @@ class ProductModule:
         return results
 
     def break_down(self, number: int, *, actor: str, asked_for: bool, board=_UNSET,
-                   conversation: str = "", requester: str = ""):
+                   conversation: str = "", requester: str = "", rounds_left: int = 0):
         """Turn one requirement into units of work, filed into Backlog. Gated: this writes.
 
         `conversation` and `requester` are where the requirement was asked for, when the caller
         knows (the acceptance's second act, `confirm._also_broke_it_down`) — its delivery is
-        announced there (#267 slice 3).
+        announced there (#267 slice 3). `rounds_left` is how many rounds of the breakdown follow
+        this one, handed to `file_issues` (`ProductBreakdownWorkflow` runs them).
 
         `asked_for` HAS NO DEFAULT, ON PURPOSE (#182). It says whether a PERSON asked for this
         breakdown — "quebra o requisito 7", the `product_break_down` row — or whether it is the
@@ -5716,7 +6779,8 @@ class ProductModule:
                                     number=number,
                                     language=getattr(self.project, "language", None)))]
         return self.file_issues(requirement, actor=actor, board=board,
-                                conversation=conversation, requester=requester)
+                                conversation=conversation, requester=requester,
+                                rounds_left=rounds_left, asked_for=asked_for)
 
     def _name(self) -> str:
         return getattr(getattr(self.project, "product", None), "agent_name", "") or ""
@@ -5730,13 +6794,23 @@ class ProductModule:
     #: promotion. The key is what stays closed.
     QUEUE_KEY = "todo"
 
-    def propose_queue(self, *, limit: int = 5, token: str | None = None):
-        """What should start next, in order — and why each one, and why not the others.
+    def propose_queue(self, *, limit: int = PROPOSED_AT_ONCE, token: str | None = None,
+                      named: list[str] | None = None):
+        """What should JOIN THE QUEUE next, in order — and why each one, and why not the others.
+
+        ONLY CARDS NOT AUTHORISED YET. The cards already queued were candidates too, and were
+        ordered with the rest: a proposal put five of them in another order and its yes wrote it,
+        over an order somebody had authorised. Moving a queued card is an act of its own
+        (`queueing`), which names it.
 
         Returns `(readiness, proposal, error)`. The readiness is arithmetic over the board and is
         true whatever the model says; the ordering is the judgement. Keeping them separate is what
         makes "nothing is ready, these eleven need criteria first" an answer the role can give
-        instead of a confident list it invented."""
+        instead of a confident list it invented.
+
+        `named` is the cards the person's own message names: the prompt says they go where the
+        person put them, and one still waiting in the backlog that the answer leaves out is told on
+        the proposal (`named_left_out`), never left for the person to notice."""
         from beeverforge.product.queue import (
             QueueProposal,
             proposal_prompt,
@@ -5744,13 +6818,14 @@ class ProductModule:
             whole_batches,
         )
         from beeverforge.product.voice import queue_said
+        from beeverforge.runtime import circles
 
         lang = getattr(self.project, "language", None)
         ctx = self.context()
         if not ctx.available:
             return None, None, ctx.reason
 
-        tickets, error = self._read_board(token=token)
+        tickets, error = self._read_board(token=token, whole=True)
         if error:
             return None, None, error
 
@@ -5759,17 +6834,21 @@ class ProductModule:
         state = readiness(tickets, stages=self._stages(tickets))
         self._board_tickets = tickets   # kept so the reply can show titles without reading again
         by_number = {t.number: t for t in tickets}
-        # TO-DO is included in the ordering, not just the backlog: the poller pulls in board order,
-        # so an unordered queue is the factory doing the right work at the wrong time.
-        candidates = [by_number[n] for n in (state.todo + state.ready + state.waiting)
+        # IN THE BACKLOG'S OWN ORDER, which a person writes: the board read lists the card touched
+        # last first, and the model read whole whichever forty had been touched
+        at = {n: i for i, n in enumerate(self.backlog_order() or ())}
+        candidates = [by_number[n] for n in sorted(
+            state.ready + state.waiting, key=lambda n: at.get(canonical_ref(n), len(at)))
                       if n in by_number]
         # A CARD FILED WAITING ON A FRONT NOT FILED IS NEVER OFFERED (#487): left out of the
         # candidates — so out of what the confirmation queues — and named, with what it waits on.
         # `readiness` keeps it apart from the ready work (`state.waiting`); it is handed here only
         # to be named
-        candidates, said_waiting = _not_waiting(candidates, tickets, lang)
+        candidates, said_waiting = _not_waiting(candidates, tickets, lang,
+                                                repo=circles.repo_of(self.project))
         if not candidates:
-            return state, QueueProposal(left_waiting=said_waiting), ""
+            return state, QueueProposal(left_waiting=said_waiting, named_left_out=_named_left_out(
+                named, by_number, state, ())), ""
 
         sandbox, ws = self._workspace()
         answer = self._role().ask_json(
@@ -5781,14 +6860,18 @@ class ProductModule:
             # reading "Candidates" says "this is everything ready", and 20 tickets could never be
             # proposed while the reply called the list complete.
             prompt=proposal_prompt(
-                readiness=state, candidates=candidates[:40], limit=limit,
+                readiness=state.model_copy(update={
+                    "todo": self._in_the_order_they_start(state.todo)}),
+                candidates=candidates[:READ_WHOLE],
+                by_title=candidates[READ_WHOLE:NAMED_CANDIDATES], limit=limit,
                 titles={t.number: t.title for t in tickets},
-                total_candidates=len(candidates)))
+                total_candidates=len(candidates), named=_on_this_board(named, by_number)))
         if not isinstance(answer, dict):
             return state, None, queue_said("unproposed", language=lang)
 
         proposal = QueueProposal(**_in_repository_terms(self, answer))
         proposal.left_waiting = said_waiting
+        proposal.candidates = len(candidates)
         # never propose something that is not a candidate: a model naming a ticket that is parked,
         # unrefined or imaginary would have a person approving work that cannot start
         allowed = {t.number for t in candidates}
@@ -5804,6 +6887,7 @@ class ProductModule:
             # as their tracker names them, in the conversation's language (#513).
             trailer = queue_said("left_for_later", cards=[i.ticket for i in cut], language=lang)
             proposal.note = f"{proposal.note} {trailer}".strip() if proposal.note else trailer
+        proposal.named_left_out = _named_left_out(named, by_number, state, proposal.items)
         return state, proposal, ""
 
     def promote(self, numbers: list[str], *, actor: str, board=None) -> list[WriteResult]:
@@ -5815,9 +6899,10 @@ class ProductModule:
 
         AND RANKED IN IT (#512), because moving them in sequence is not what orders them: the local
         board served its queue by card number, and on Jira a card keeps its rank when it changes
-        status, so the poller took whichever card the board already put first — under a reply
-        saying "a fábrica começa pelo primeiro". Each card that went in is placed after the one
-        before it, the first at the top of the queue.
+        status, so the poller took whichever card the board already put first. Each card that went
+        in is placed after the one before it, THE FIRST AFTER THE LAST CARD ALREADY THERE: the
+        cards authorised before this yes keep their order, and one of `numbers` already in the
+        queue keeps its place.
 
         WHAT IT ANSWERS IS SAID IN THE CONVERSATION'S LANGUAGE, the card named as its tracker names
         it (`voice.board_move_said`, #497): `CONT-412` on Jira, never `#CONT-412`.
@@ -5855,6 +6940,24 @@ class ProductModule:
         except Exception:  # noqa: BLE001 — unread is what the door reads again, and refuses on
             log.info("could not read the board before queueing", exc_info=True)
             where = None
+        # THE QUEUE AS IT STANDS BEFORE ANYTHING MOVES, in the board's order: what joins it is
+        # placed after its last card, and None — unread — is never an empty queue
+        already: list[str] | None
+        try:
+            already = [str(n) for n in board.items_in_status(queue)]
+        except Exception as exc:  # noqa: BLE001 — the cards are queued; their place is said unknown
+            log.warning("BEEVERFORGE_QUEUE_END_UNREAD project=%s — the queue could not be read "
+                        "before cards joined it (%s); they are not placed",
+                        getattr(self.project, "name", "?"), str(exc)[:160])
+            already = None
+        if already == [] and any(c == queue for c in (where or {}).values()):
+            # AN EMPTY ANSWER BESIDE CARDS THE SAME BOARD PLACES THERE is a read that failed and
+            # said nothing (a board's own "one bad read must not stop the tick"), never an empty
+            # queue: the new cards would be written above them
+            log.warning("BEEVERFORGE_QUEUE_END_UNREAD project=%s — the board places cards in %r "
+                        "and answered that column empty; the cards that join it are not placed",
+                        getattr(self.project, "name", "?"), queue)
+            already = None
         out: list[WriteResult] = []
         for number in numbers:
             # A KEY TYPED IN LOWERCASE IS THE SAME CARD (#108): `dar-2` is resolved to the read's
@@ -5926,22 +7029,33 @@ class ProductModule:
         # writes the backlog's (#511) — `Rankable.place_after`, through this module's own watched
         # board, so a rank the board refused or that raised is reported like a refused column.
         #
-        # THE FIRST TO THE TOP OF THE QUEUE, ahead of anything already waiting there, and each next
-        # one right after the one before it: "a fábrica começa pelo primeiro" names the card the
-        # poller takes next, and a card queued yesterday that nobody re-approved does not outrank
-        # the order a person just gave. A card whose place was refused leaves the anchor where it
-        # was, so the rest still follow the last one placed. A board that cannot rank is said to,
-        # for that board only (`voice.queued`): its cards are queued, in the board's own order.
+        # THE FIRST AFTER THE LAST CARD THE QUEUE ALREADY HELD, and each next one right after the
+        # one
+        # before it. It went to the TOP until 2026-12-14, on the reading that a card queued
+        # yesterday
+        # does not outrank an order just given — but a proposal is an order of NEW work, and its yes
+        # put five cards above what somebody had authorised, all day. A card whose place was refused
+        # leaves the anchor where it was, so the rest still follow the last one placed. A queue that
+        # could not be read before the move has no last card anybody knows: nothing is placed, and
+        # the reply says so. A board that cannot rank is said to, for that board only
+        # (`voice.queued`): its cards are queued, in the board's own order.
         from beeverforge.adapters.board.base import Rankable
 
         landed = [r for r in out if r.ok]
         rankable = isinstance(board, Rankable)
-        anchor: str | None = None
+        there = {canonical_ref(n) for n in already or ()}
+        anchor: str | None = already[-1] if already else None
         for result in landed:
             if not rankable:
                 result.ranked = "unrankable"
                 continue
             card = canonical_ref(result.ref)
+            if card in there:
+                result.ranked = "kept"
+                continue
+            if already is None:
+                result.ranked = "not_kept"
+                continue
             try:
                 kept = bool(board.place_after(issue=card, issue_url=self._issue_url(tracker, card),
                                               after=anchor, column=queue))
@@ -6003,11 +7117,19 @@ class ProductModule:
         A CARD OUTSIDE THIS PROJECT'S SLICE IS NOT RANKED (#752): each card is asked of the board's
         `holds`, and one another project's `scope_jql` selects is refused by name (`False`) or as
         an unreachable board (`None`), as `promote` refuses it; the chain goes on from the last
-        card placed."""
+        card placed.
+
+        EACH CARD AMONG THE CARDS OF ITS OWN COLUMN, AND ONLY THERE. Every card was placed in the
+        backlog, whatever column it was in, so an order of queued cards was refused whole, and one
+        of a backlog card and four queued ones wrote the first alone. The queued cards are ranked in
+        the queue and the waiting ones in the backlog, each in the sequence given; a backlog card
+        asked AHEAD of a queued one cannot be had where it is, and is refused by name — it goes in
+        the queue first (`queueing`), and this spends nothing itself. A card neither waiting nor
+        queued has no place to be given. A column this board maps to no stage is the backlog's, as
+        it always was."""
         from beeverforge.product.voice import board_move_said
 
         lang = getattr(self.project, "language", None)
-        refused = board_move_said("order_refused", language=lang)
         if not may_act(self.project, actor, via=self._via):
             return [WriteResult(ok=False, detail=unauthorized_message(self.project),
                                 refusal=NOT_YOURS)]
@@ -6020,12 +7142,18 @@ class ProductModule:
             return [WriteResult(ok=False, detail=board_move_said("unrankable", language=lang),
                                 refusal=NOT_VALID)]
         from beeverforge.product.board import forget_board
+        from beeverforge.product.queueing import BACKLOG, QUEUE, ahead_of_the_queue
         forget_board(getattr(self.project, "name", ""))
         tracker = self._tracker()
-        # the column a row reads the neighbours from is the backlog BY THE BOARD'S NAME (#496)
+        # the column a row reads the neighbours from is the backlog BY THE BOARD'S NAME (#496) —
+        # and, for the cards already in it, the queue by its own
         backlog = stage_column(board, self.FILING_KEY)
+        numbers = [str(n) for n in numbers]
+        where = self.where_cards_are(numbers, board=board) or {}
+        stages = {n: stage or BACKLOG for n, (_ref, stage, _column) in where.items()}
+        ahead = set(ahead_of_the_queue(numbers, stages))
         out: list[WriteResult] = []
-        previous: str | None = None
+        previous: dict[str, str | None] = {BACKLOG: None, QUEUE: None}
         project = getattr(self.project, "name", "")
         holds = getattr(board, "holds", None)
         for number in numbers:
@@ -6046,18 +7174,82 @@ class ProductModule:
                                            detail=board_move_said("unreachable", ref=number,
                                                                   project=project, language=lang)))
                 continue
+            stage, column = stages.get(number, BACKLOG), where.get(number, ("", "", ""))[2]
+            if stage not in previous:
+                out.append(WriteResult(ok=False, refusal=NOT_WAITING, ref=f"#{number}",
+                                       detail=board_move_said("not_waiting", ref=number,
+                                                              column=column, language=lang)))
+                continue
+            if number in ahead:
+                out.append(WriteResult(ok=False, refusal=NOT_WAITING, ref=f"#{number}",
+                                       detail=board_move_said(
+                                           "ahead_of_the_queue", ref=number, language=lang,
+                                           column=column or backlog)))
+                continue
             try:
                 url = self._issue_url(tracker, number)
-                placed = bool(board.place_after(issue=str(number), issue_url=url, after=previous,
-                                                column=backlog))
+                if stage == QUEUE:
+                    # RANKED WHERE IT IS, never moved there: a card reaches the queue by `promote`
+                    # or by the Tech Lead's ask, and this column is named only for one already in it
+                    queue = stage_column(board, self.QUEUE_KEY)
+                    placed = bool(board.place_after(issue=number, issue_url=url,
+                                                    after=previous[stage], column=queue))
+                else:
+                    placed = bool(board.place_after(issue=number, issue_url=url,
+                                                    after=previous[stage], column=backlog))
                 out.append(WriteResult(ok=placed, ref=f"#{number}",
-                                       detail="" if placed else refused))
+                                       detail="" if placed else board_move_said(
+                                           "order_refused", ref=number, language=lang)))
                 if placed:
-                    previous = str(number)
+                    previous[stage] = str(number)
             except Exception as exc:  # noqa: BLE001 — one failure must not lose the rest
                 out.append(_could_not(board_move_said("order_failed", ref=number, language=lang),
                                       act="reorder the backlog", cause=exc, ref=f"#{number}"))
+        # …and what was read while it was being written is not the order the board holds now
+        forget_board(getattr(self.project, "name", ""))
         return out
+
+    def where_cards_are(self, numbers: list[str], *,
+                        board=None) -> dict[str, tuple[str, str, str]] | None:
+        """`{card as asked: (the card as the board spells it, its stage's neutral key, its
+        column)}` from ONE read of the board — `("…", "", "")` for a card the board places nowhere,
+        and None when the board could not be read: "could not see" is never "in the backlog"."""
+        from beeverforge.adapters.board.base import stage_key
+
+        board = board or self._board()
+        read = getattr(board, "columns", None)
+        try:
+            where = read() if callable(read) else None
+        except Exception as exc:  # noqa: BLE001 — unread, said by the caller
+            log.warning("BEEVERFORGE_PRODUCT_ORDER_UNREAD project=%s — the board could not be read "
+                        "to see where %s are (%s)",
+                        getattr(self.project, "name", "?"), ", ".join(numbers), str(exc)[:160])
+            return None
+        if where is None:
+            return None
+        found = {}
+        for number in numbers:
+            ref = board_key(where, number)
+            column = str(where.get(ref) or "") if ref else ""
+            found[str(number)] = (ref or canonical_ref(number),
+                                  stage_key(board, column) if column else "", column)
+        return found
+
+    def backlog_order(self) -> list[str] | None:
+        """The backlog's cards, top first, AS THE BOARD HOLDS THEM — read after an order is written,
+        so the reply says what is there. None when the board could not be read. The queue's own
+        order is `sight.queue`'s, which says what starts and what waits."""
+        board = self._board_to_ask()
+        if board is None:
+            return None
+        try:
+            return [canonical_ref(r)
+                    for r in board.items_in_status(stage_column(board, self.FILING_KEY))]
+        except Exception as exc:  # noqa: BLE001 — unread, said by the caller
+            log.warning("BEEVERFORGE_PRODUCT_ORDER_UNREAD project=%s — the backlog could not be "
+                        "read back after an order (%s)",
+                        getattr(self.project, "name", "?"), str(exc)[:160])
+            return None
 
     def _board_or_default(self, board):
         """The board a filed card is placed on — the real one unless a caller injected something.
@@ -6075,6 +7267,61 @@ class ProductModule:
         `_UNSET` sentinel keeps distinguishable — `None` alone could not express both.
         """
         return self._board() if board is _UNSET else board
+
+    def _in_the_order_they_start(self, queued: list[str]) -> list[str]:
+        """`queued`, in the order the cards will start — the pickup's own, read once by
+        `sight.queue` out of the board read (T6): `readiness().todo` says which cards are queued
+        and never their order. A queue that could not be read keeps `queued` as it came."""
+        from beeverforge.techlead import sight
+
+        found = sight.queue(self.project, from_the_board=True)
+        return sight.in_the_order_they_start(found, list(queued))
+
+    def _held_by_its_job(self, number: str, column: str, key: str, *,
+                         actor: str) -> tuple[WriteResult | None, str]:
+        """`(the refusal, the column the card is in now)` for a correction of a card whose column
+        (`key`) says the factory took it up — asked of the card's REAL STATE (T1,
+        `runtime/card_state.py`) where the column cannot say: a needs-action column holds parked
+        jobs, questions waiting, merged changes whose delivery is to come — and cards nothing is
+        behind. A card no job holds is not started: a STRANDED one is first moved to the backlog
+        through its door with one comment (`card_state.settle`), and the correction goes on there.
+        `(None, column)` when it may be corrected.
+
+        Every other started column refuses as it did: the engine is asked only where the column
+        is ambiguous, so a correction of a card in progress costs no read of the engine."""
+        from beeverforge.adapters.board.columns import WAITING_ON_A_PERSON_KEYS
+        from beeverforge.product.voice import correction_refused
+        from beeverforge.runtime import card_state
+
+        lang = getattr(self.project, "language", None)
+        started = WriteResult(ok=False, ref=f"#{number}", refusal=NOT_WAITING,
+                              detail=correction_refused("started", number=number, column=column,
+                                                        language=lang))
+        if key not in WAITING_ON_A_PERSON_KEYS:
+            return started, column
+        state = card_state.of(self.project, number, board=self._board(), column=(column, key))
+        if state.live:
+            return started, column
+        if state.kind in (card_state.UNREADABLE, card_state.UNKNOWN):
+            return WriteResult(ok=False, ref=f"#{number}", refusal=NOT_REFUSED,
+                               detail=correction_refused(
+                                   "held_unread", number=number, language=lang,
+                                   detail=card_state.said(state, language=lang))), column
+        if not state.stranded:
+            return WriteResult(ok=False, ref=f"#{number}", refusal=NOT_WAITING,
+                               detail=correction_refused(
+                                   "held", number=number, language=lang,
+                                   detail=card_state.said(state, language=lang))), column
+        now = card_state.settle(self.project, state, by=actor, tracker=self._tracker(),
+                                board=self._board())
+        if not now:
+            # THE DOOR DID NOT MOVE IT (said in the log by `settle`): the card is not started,
+            # and it is still where nothing holds it — said as that, and nothing is changed
+            return WriteResult(ok=False, ref=f"#{number}", refusal=NOT_REFUSED,
+                               detail=correction_refused(
+                                   "held_unread", number=number, language=lang,
+                                   detail=card_state.said(state, language=lang))), column
+        return None, now
 
     def _board(self):
         """The board this module places cards on — watched, like the tracker and for the same
@@ -6140,6 +7387,30 @@ class ProductModule:
         'warning sign, not a success: say what a person still has to answer.'
     )
 
+    def _what_a_refine_meets(self, number: str, *, language):
+        """`(refusal, card)` — asked before the person is, and before the write. A card that has its
+        criteria already is `ok` and `existed`: nothing to write, and nothing to ask for."""
+        from beeverforge.adapters.tracker.parse import criteria_heading
+        from beeverforge.product.queue import has_criteria
+        from beeverforge.product.voice import card_said, refine_would_be_ignored
+
+        # `read_board`'s error is written for an operator and NAMES THE REPOSITORY, so what is said
+        # is the card's own sentence (`_the_card_on_the_board`), never that error
+        refusal, ticket, _tickets = self._the_card_on_the_board(number, act="refine",
+                                                                language=language)
+        if refusal is not None:
+            return refusal, None
+        if has_criteria(ticket):
+            return WriteResult(ok=True, ref=f"#{number}", existed=True,
+                               detail=card_said("has_criteria", language=language)), None
+        if criteria_heading(ticket.body or "") is not None:
+            # see `voice._REFINE_WOULD_BE_IGNORED`: an appended set under the first section is a
+            # set the parser never reads, and the next refine would append another
+            return WriteResult(ok=False, ref=f"#{number}", refusal=NOT_WAITING,
+                               detail=refine_would_be_ignored(number=number,
+                                                              language=language)), None
+        return None, ticket
+
     def refine(self, number: str, *, actor: str, tracker=None):
         """Give a backlog ticket something testable to be judged against.
 
@@ -6152,7 +7423,6 @@ class ProductModule:
         # and a stray space are the same card, and `t.number == number` is an identity
         # test that fails silently on the difference.
         number = canonical_ref(number)
-        from beeverforge.product.queue import has_criteria
         from beeverforge.product.voice import card_said, criteria_counted, refine_note
 
         lang = getattr(self.project, "language", None)
@@ -6163,33 +7433,9 @@ class ProductModule:
             return WriteResult(ok=False, detail=unauthorized_message(self.project),
                                refusal=NOT_YOURS)
 
-        tickets, error = self._read_board()
-        if error:
-            # `read_board`'s error is written for an operator and NAMES THE REPOSITORY — "could not
-            # list the issues of ClientOrg/client-repo". Returned as the detail, it was the
-            # client's whole reply on the ordinary transient this deployment lives with, a
-            # throttled quota. The two siblings below already said this in pt-BR; refine is the one
-            # that had never been given a sentence.
-            return _could_not(card_said("board_unreadable", language=lang),
-                              act=f"refine #{number}", cause=error)
-        ticket = next((t for t in tickets if t.number == number), None)
-        if ticket is None:
-            return WriteResult(ok=False, detail=card_said("not_found", number=number,
-                                                          language=lang),
-                               refusal=NOT_FOUND)
-        if has_criteria(ticket):
-            return WriteResult(ok=True, ref=f"#{number}", existed=True,
-                               detail=card_said("has_criteria", language=lang))
-        from beeverforge.adapters.tracker.parse import criteria_heading
-
-        if criteria_heading(ticket.body or "") is not None:
-            # see `voice._REFINE_WOULD_BE_IGNORED`: an appended set under the first section is a
-            # set the parser never reads, and the next refine would append another
-            from beeverforge.product.voice import refine_would_be_ignored
-
-            return WriteResult(ok=False, ref=f"#{number}", detail=refine_would_be_ignored(
-                number=number, language=lang),
-                               refusal=NOT_WAITING)
+        refusal, ticket = self._what_a_refine_meets(number, language=lang)
+        if refusal is not None:
+            return refusal
 
         sandbox, ws = self._workspace()
         answer = self._role().ask_json(
@@ -6359,6 +7605,37 @@ class ProductModule:
                                              f"this project's slice"),
                           ref=f"#{number}")
 
+    def _what_a_close_meets(self, number: str, in_favour_of: str | None, *, language):
+        """`(refusal, the card that stays)` — asked before the person is, and before the write."""
+        from beeverforge.product.voice import card_said
+
+        refusal, card, tickets = self._the_card_on_the_board(number, act="close",
+                                                             language=language)
+        if refusal is not None:
+            return refusal, None
+        if card.state != "open":
+            # A BUSINESS ANSWER, NOT A BREAKAGE. Somebody got there first — say so and stop; the
+            # confirmation that authorised this was about a card that no longer needs it.
+            return WriteResult(ok=False, refusal=ALREADY_CLOSED, existed=True, ref=f"#{number}",
+                               detail=card_said("already_closed", number=number,
+                                                language=language)), None
+        # STILL THIS PROJECT'S (#122): the snapshot keeps a card relabelled out of the slice
+        outside = self._outside_the_slice(number, act=f"close #{number}", language=language)
+        if outside is not None or in_favour_of is None:
+            return outside, None
+        survivor = next((t for t in tickets if t.number == in_favour_of), None)
+        if survivor is None:
+            return WriteResult(ok=False, refusal=NOT_FOUND, detail=card_said(
+                "survivor_missing", number=number, other=in_favour_of, language=language)), None
+        if survivor.state != "open":
+            # THE BOARD IS READ WITH `--state all`, so a card closed last month is on this list
+            # and passes the check above. Folding work into it closes both and the work is
+            # tracked nowhere — worse than the dangling pointer refused just above, because
+            # this one reads as correct on the way past. `_orphans` applies the same rule.
+            return WriteResult(ok=False, refusal=ALREADY_CLOSED, detail=card_said(
+                "survivor_closed", number=number, other=in_favour_of, language=language)), None
+        return None, survivor
+
     def _close_one(self, number: str, *, actor: str, in_favour_of: str | None, reason: str,
                    delivered: bool = False, event: str = "closed") -> WriteResult:
         """`close_card` once the person is authorised — shared with `withdraw_card` (#384), so the
@@ -6371,38 +7648,9 @@ class ProductModule:
         from beeverforge.product.voice import card_said, closing_note, survivor_note
 
         lang = getattr(self.project, "language", None)
-        tickets, error = self._read_board()
-        if error:
-            return _could_not(card_said("board_unreadable", language=lang),
-                              act=f"close #{number}", cause=error)
-        card = next((t for t in tickets if t.number == number), None)
-        if card is None:
-            return WriteResult(ok=False, detail=card_said("not_found", number=number,
-                                                          language=lang),
-                               refusal=NOT_FOUND)
-        if card.state != "open":
-            # A BUSINESS ANSWER, NOT A BREAKAGE. Somebody got there first — say so and stop; the
-            # confirmation that authorised this was about a card that no longer needs it.
-            return WriteResult(ok=False, refusal=ALREADY_CLOSED, existed=True, ref=f"#{number}",
-                               detail=card_said("already_closed", number=number, language=lang))
-        # STILL THIS PROJECT'S (#122): the snapshot keeps a card relabelled out of the slice
-        outside = self._outside_the_slice(number, act=f"close #{number}", language=lang)
-        if outside is not None:
-            return outside
-
-        survivor = None
-        if in_favour_of is not None:
-            survivor = next((t for t in tickets if t.number == in_favour_of), None)
-            if survivor is None:
-                return WriteResult(ok=False, refusal=NOT_FOUND, detail=card_said(
-                    "survivor_missing", number=number, other=in_favour_of, language=lang))
-            if survivor.state != "open":
-                # THE BOARD IS READ WITH `--state all`, so a card closed last month is on this list
-                # and passes the check above. Folding work into it closes both and the work is
-                # tracked nowhere — worse than the dangling pointer refused just above, because
-                # this one reads as correct on the way past. `_orphans` applies the same rule.
-                return WriteResult(ok=False, refusal=ALREADY_CLOSED, detail=card_said(
-                    "survivor_closed", number=number, other=in_favour_of, language=lang))
+        refusal, survivor = self._what_a_close_meets(number, in_favour_of, language=lang)
+        if refusal is not None:
+            return refusal
 
         tracker = self._tracker()
         # NOT A DELIVERY. This act takes an item off the list of work — "deixa de ser algo a
@@ -6653,10 +7901,16 @@ class ProductModule:
             # rewriting the pull request too — so the admission is the ENGINE's answer for this
             # card (`at_the_gate`), and a card the factory finished is never reopened by it.
             if not key or (has_started(key) and not (at_the_gate and not has_finished(key))):
-                return WriteResult(ok=False, ref=f"#{number}", detail=correction_refused(
-                    "started" if key else "unmapped", number=number, column=column,
-                    language=lang),
-                                   refusal=NOT_WAITING)
+                # THE COLUMN SAYS STARTED; THE CARD'S REAL STATE DECIDES (T1): a needs-action
+                # column also holds cards no job is behind, which are corrected after all
+                refusal, column = (self._held_by_its_job(number, column, key, actor=actor)
+                                   if key else (WriteResult(
+                                       ok=False, ref=f"#{number}", refusal=NOT_WAITING,
+                                       detail=correction_refused("unmapped", number=number,
+                                                                 column=column, language=lang)),
+                                                column))
+                if refusal is not None:
+                    return refusal
 
         tracker = self._tracker()
         rename = getattr(tracker, "update_title", None) if title else None
@@ -6669,6 +7923,9 @@ class ProductModule:
         old_bar: list[str] = []
         if bar:
             after, old_bar = _with_the_bar(after, bar)
+        if after != before:
+            # EACH PROOF STAYS BESIDE ITS OWN CRITERION: the fence is read by position
+            after = proofs_follow_their_criteria(before, after)
         bar_changed = bool(bar) and [_as_said(c) for c in old_bar] != [_as_said(c) for c in bar]
         text_changed = bool(text) and _as_said(old_text) != _as_said(text)
         title_changed = bool(title) and title != (card.title or "").strip()
@@ -6770,6 +8027,69 @@ class ProductModule:
                            detail=("" if removed is None
                                    else criteria_counted(removed, language=lang)))
 
+    def _what_a_split_meets(self, number: str, *, only_the_waits: bool, ctx, language):
+        """`(refusal, card, the requirement it executes, every card)` — what a correction of how the
+        work is split meets on the card itself, asked before the person is and before the write."""
+        from beeverforge.product.voice import card_said, correction_refused
+
+        tickets, error = self._read_board()
+        if error:
+            return (_could_not(card_said("board_unreadable", language=language),
+                               act=f"correct the split of #{number}", cause=error), None, None, [])
+        # A KEY TYPED IN LOWERCASE IS THE SAME CARD (as in `board_key`): `dar-7`, said in a
+        # conversation, is looked up, compared and written as the board spells it
+        number = _as_the_board_spells(tickets).get(number.upper(), number)
+        card = next((t for t in tickets if t.number == number), None)
+        if card is None:
+            return WriteResult(ok=False, ref=f"#{number}", refusal=NOT_FOUND,
+                               detail=correction_refused("not_found", number=number,
+                                                         language=language)), None, None, []
+        if card.state != "open":
+            return WriteResult(ok=False, ref=f"#{number}", refusal=ALREADY_CLOSED, existed=True,
+                               detail=correction_refused("closed", number=number,
+                                                         language=language)), None, None, []
+        outside = self._outside_the_slice(number, act=f"correct the split of #{number}",
+                                          language=language)
+        if outside is not None:
+            return outside, None, None, []
+        kind = filed_by_the_product_role(card.body or "")
+        if kind != "requirement" and not only_the_waits:
+            if kind:
+                return WriteResult(ok=False, ref=f"#{number}", refusal=NOT_VALID,
+                                   detail=correction_refused(
+                                       "split_not_requirement", number=number,
+                                       language=language)), None, None, []
+            return WriteResult(ok=False, ref=f"#{number}", refusal=NOT_VALID,
+                               detail=correction_refused("board", number=number,
+                                                         language=language)), None, None, []
+        requirement = (None if kind != "requirement" or not ctx.available else
+                       ctx.corpus.by_number(requirement_a_card_executes(card.body or "") or 0))
+        if not only_the_waits and (requirement is None or not requirement.is_live):
+            return WriteResult(ok=False, ref=f"#{number}", refusal=NOT_VALID,
+                               detail=correction_refused(
+                                   "split_requirement_gone", number=number,
+                                   language=language)), None, None, []
+        return None, card, requirement, tickets
+
+    def _taken_up(self, number: str, column: str, *, language) -> WriteResult | None:
+        """The refusal for a card whose column says, WITHOUT ASKING THE ENGINE, that the factory
+        took it up, or that no stage is mapped to — None for any other, a needs-action column
+        included: what holds a card there is the engine's to say, at the write."""
+        from beeverforge.adapters.board.base import stage_key
+        from beeverforge.adapters.board.columns import WAITING_ON_A_PERSON_KEYS, has_started
+        from beeverforge.product.voice import correction_refused
+
+        stage = stage_key(self._board(), column) if column else "backlog"
+        if stage and (not has_started(stage) or stage in WAITING_ON_A_PERSON_KEYS):
+            return None
+        if stage:
+            return WriteResult(ok=False, ref=f"#{number}", refusal=NOT_WAITING,
+                               detail=correction_refused("started", number=number, column=column,
+                                                         language=language))
+        return WriteResult(ok=False, ref=f"#{number}", refusal=NOT_WAITING,
+                           detail=correction_refused("unmapped", number=number, column=column,
+                                                     language=language))
+
     def correct_split(self, number: str, *, actor: str,
                       criteria: list[str] | tuple[str, ...] | None = None,
                       depends_on: list[str] | tuple[str, ...] | None = None,
@@ -6811,7 +8131,7 @@ class ProductModule:
         from beeverforge.adapters.board.base import stage_key
         from beeverforge.adapters.board.columns import has_started
         from beeverforge.adapters.tracker.parse import parse_ticket_body
-        from beeverforge.product.voice import card_said, correction_refused, split_note
+        from beeverforge.product.voice import correction_refused, split_note, wait_cannot_be
 
         number = canonical_ref(number)
         lang = getattr(self.project, "language", None)
@@ -6822,51 +8142,28 @@ class ProductModule:
         if not ctx.available:
             return self._cannot_see_the_product()
 
-        tickets, error = self._read_board()
-        if error:
-            return _could_not(card_said("board_unreadable", language=lang),
-                              act=f"correct the split of #{number}", cause=error)
-        # A KEY TYPED IN LOWERCASE IS THE SAME CARD (as in `board_key`): `dar-7`, said in a
-        # conversation, is looked up, compared and written as the board spells it
-        spelled = {str(t.number).upper(): t.number for t in tickets}
-        number = spelled.get(number.upper(), number)
-        card = next((t for t in tickets if t.number == number), None)
-        if card is None:
-            return WriteResult(ok=False, ref=f"#{number}", refusal=NOT_FOUND,
-                               detail=correction_refused("not_found", number=number, language=lang))
-        if card.state != "open":
-            return WriteResult(ok=False, ref=f"#{number}", refusal=ALREADY_CLOSED, existed=True,
-                               detail=correction_refused("closed", number=number, language=lang))
-        outside = self._outside_the_slice(number, act=f"correct the split of #{number}",
-                                          language=lang)
-        if outside is not None:
-            return outside
-        kind = filed_by_the_product_role(card.body or "")
         only_the_waits = criteria is None and not verified_by and depends_on is not None
-        if kind != "requirement" and not only_the_waits:
-            if kind:
-                return WriteResult(ok=False, ref=f"#{number}", refusal=NOT_VALID,
-                               detail=correction_refused(
-                                   "split_not_requirement", number=number, language=lang))
-            return WriteResult(ok=False, ref=f"#{number}", refusal=NOT_VALID,
-                               detail=correction_refused("board", number=number, language=lang))
-        requirement = (None if kind != "requirement" else
-                       ctx.corpus.by_number(requirement_a_card_executes(card.body or "") or 0))
-        if not only_the_waits and (requirement is None or not requirement.is_live):
-            return WriteResult(ok=False, ref=f"#{number}", refusal=NOT_VALID,
-                               detail=correction_refused(
-                                   "split_requirement_gone", number=number, language=lang))
+        refusal, card, requirement, tickets = self._what_a_split_meets(
+            number, only_the_waits=only_the_waits, ctx=ctx, language=lang)
+        if refusal is not None:
+            return refusal
+        spelled = _as_the_board_spells(tickets)
+        number = str(card.number)   # as the board spells it
         column = (card.column or "").strip()
         if column:
             stage = stage_key(self._board(), column)
-            if not stage or has_started(stage):
+            if not stage:
                 return WriteResult(ok=False, ref=f"#{number}", refusal=NOT_WAITING,
-                                   detail=correction_refused(
-                                       "started" if stage else "unmapped", number=number,
-                                       column=column, language=lang))
+                                   detail=correction_refused("unmapped", number=number,
+                                                             column=column, language=lang))
+            if has_started(stage):
+                # the card's REAL state decides, never the column's name (T1)
+                refusal, column = self._held_by_its_job(number, column, stage, actor=actor)
+                if refusal is not None:
+                    return refusal
 
         before = card.body or ""
-        old_criteria = [re.sub(r"^\[[ xX]\]\s*", "", c.text) for c in parse_ticket_body(
+        old_criteria = [c.text for c in parse_ticket_body(
             id="", title="", body=before, repo="").acceptance_criteria]
         new_criteria = (list(dict.fromkeys(
             " ".join(re.sub(r"^\s*(?:[-*+]\s*)?(?:\[[ xX]\]\s*)?", "", str(c)).split())
@@ -6892,7 +8189,7 @@ class ProductModule:
         carried = new_criteria if new_criteria is not None else old_criteria
 
         was = parse_ticket_body(id=f"#{number}", title="", body=before, repo="")
-        old_waits = list(was.depends_on)
+        old_waits = _waits_as_written(was)
         undecided = was.waits_decided is None
         waits_changed = False
         waits: list[str] = []
@@ -6907,12 +8204,13 @@ class ProductModule:
             was_theirs = (not undecided and was.waits_decided.by == actor
                           and (not because or because == was.waits_decided.because))
             if waits != old_waits or undecided or not was_theirs:
-                bad = _a_wait_that_cannot_be(number, waits, tickets, stood=old_waits,
+                bad = _a_wait_that_cannot_be(number, waits, tickets, stood=was.depends_on,
                                              default_repo=self._source_repo())
                 if bad:
                     return WriteResult(ok=False, ref=f"#{number}", refusal=NOT_VALID,
                                detail=correction_refused(
-                                   "dependency", number=number, detail=bad, language=lang))
+                                   "dependency", number=number, language=lang,
+                                   detail=wait_cannot_be(bad, language=lang)))
                 try:
                     body = with_depends_on(body, waits, by=actor, at=_now_utc(),
                                            because=because)
@@ -7288,6 +8586,63 @@ class ProductModule:
         return self._resumed_through_the_door(number, body or "", said=said, bar=bar,
                                               actor=actor)
 
+    def the_instruction_refused(self, number: str, *, actor: str, instruction: str = "",
+                                criteria: list[str] | tuple[str, ...] = (),
+                                vouched: bool = False) -> WriteResult | None:
+        """The refusals `write_the_instruction` would give before it writes anything — who may, and
+        what was given — asked BEFORE a card is moved for it: a send-back a person is refused has
+        moved nothing. None when none applies."""
+        bar = [str(c).strip() for c in criteria or () if str(c).strip()]
+        return self._resume_refused(canonical_ref(number), actor=actor,
+                                    said=(instruction or "").strip(), bar=bar, vouched=vouched)
+
+    def write_the_instruction(self, number: str, *, actor: str, instruction: str = "",
+                              criteria: list[str] | tuple[str, ...] = (),
+                              vouched: bool = False) -> WriteResult:
+        """Write the instruction for the next attempt — and the narrower bar — on a card NO JOB
+        HOLDS (T1), as the person's: "send back to work" on a card that is not started. The same
+        who-may, the same limits and the same sections as `resume_parked`, written through the
+        card's own `edited` door with one comment naming who wrote it; the caller then asks for
+        it to be queued through the start doors. A changed card is what lifts a hold on an
+        unchanged one (`endings.digest`)."""
+        from beeverforge.lifecycle import CardEvent, transition
+        from beeverforge.product.board import forget_board
+        from beeverforge.product.voice import correction_refused, instructed_note
+
+        number = canonical_ref(number)
+        said = (instruction or "").strip()
+        bar = [str(c).strip() for c in criteria or () if str(c).strip()]
+        lang = getattr(self.project, "language", None)
+        refused = self._resume_refused(number, actor=actor, said=said, bar=bar, vouched=vouched)
+        if refused is not None:
+            return refused
+        body = self._card_body(number)
+        refused = self._the_body_refused(number, body, bar)
+        if refused is not None:
+            return refused
+        after = _with_the_bar(body or "", bar)[0] if bar else body or ""
+        after = _with_the_instruction(after, said) if said else after
+
+        def act() -> WriteResult | None:
+            try:
+                self._tracker().update_body(f"#{number}", after)
+            except Exception as exc:  # a press must not see a traceback
+                return _could_not(correction_refused("failed", number=number, language=lang),
+                                  act=f"write the next attempt on #{number}", cause=exc,
+                                  ref=f"#{number}")
+            forget_board(getattr(self.project, "name", ""))
+            return None
+
+        moved = transition(self.project, f"#{number}", CardEvent.EDITED, by=actor,
+                           why=" ".join(said.split())[:280],
+                           facts={"note": instructed_note(who=actor, language=lang)}, act=act,
+                           tracker=self._tracker())
+        if isinstance(moved.answer, WriteResult):
+            return moved.answer
+        if moved.refused:
+            return _the_door_said(moved, ref=f"#{number}")
+        return WriteResult(ok=True, ref=f"#{number}")
+
     def _the_body_refused(self, number: str, body: str | None,
                           bar: list[str]) -> WriteResult | None:
         """The card as the tracker holds it: readable, and narrowed only where its bar may move."""
@@ -7543,15 +8898,9 @@ class ProductModule:
             return WriteResult(ok=False, detail=_not_a_promise(requirement, req, language=lang),
                                refusal=NOT_VALID)
 
-        tickets, error = self._read_board()
-        if error:
-            return _could_not(card_said("board_unreadable", language=lang),
-                              act=f"align #{number}", cause=error)
-        card = next((t for t in tickets if t.number == number), None)
-        if card is None:
-            return WriteResult(ok=False, detail=card_said("not_found", number=number,
-                                                          language=lang),
-                               refusal=NOT_FOUND)
+        refusal, card, _tickets = self._the_card_on_the_board(number, act="align", language=lang)
+        if refusal is not None:
+            return refusal
 
         sandbox, ws = self._workspace()
         answer = self._role().ask_json(
@@ -7892,28 +9241,38 @@ def _with_section(body: str, heading: str, section: str) -> str:
     if not section:
         return body
     text = body or ""
-    pattern = _section_re(heading)
-    if pattern.search(text):
-        # A function rather than a replacement string, so a `\g` or a backslash inside the rendered
-        # section is not read as a backreference by `re.sub` — the citation carries a path and a
-        # repository name. EVERY block of this section is consumed and only the first is written
-        # back: a card that already carries two (one under each name the platform has used for it)
-        # must not come out of a replacement still carrying a stale one.
-        written = []
-
-        def _replace(_match: re.Match[str]) -> str:
-            written.append(True)
-            return section + "\n\n" if len(written) == 1 else ""
-
-        return pattern.sub(_replace, text).rstrip() + "\n"
+    section = section.rstrip()
+    found = list(_section_re(heading).finditer(text))
+    if found:
+        # EVERY block of this section is consumed and only the first is written back: a card that
+        # already carries two (one under each name the platform has used for it) must not come out
+        # of a replacement still carrying a stale one. EVERY BYTE AROUND THEM STAYS (the live check
+        # of 2026-12-15: correcting a card's split ended it with a newline it was not written with)
+        # — the blank lines a block ended with are the seam to what follows it, and the last
+        # block's are the card's own ending.
+        out, at = [], 0
+        for n, match in enumerate(found):
+            block = match.group(0)
+            out.append(text[at:match.start()])
+            if n == 0:
+                out.append(section + block[len(block.rstrip()):])
+            at = match.end()
+        out.append(text[at:])
+        return "".join(out)
     # SOURCE IS THE LAST SECTION A CARD CARRIES — `issue_body` puts it there, and it ends with the
     # rule about not going beyond the requirement. Anything else being ADDED goes above it, so the
-    # criteria never land underneath the sentence that closes the card.
+    # criteria never land underneath the sentence that closes the card. What is added is the
+    # section and one blank line beside it; the card on either side stays as it was.
     anchor = _section_re("Source").search(text) if heading.lower() != "source" else None
     if anchor:
-        return (text[:anchor.start()].rstrip() + "\n\n" + section + "\n\n"
-                + text[anchor.start():].strip() + "\n")
-    return text.rstrip() + "\n\n" + section + "\n"
+        before = text[:anchor.start()]
+        stem = before.rstrip()
+        return ((stem + "\n\n" if stem else "") + section + (before[len(stem):] or "\n\n")
+                + text[anchor.start():])
+    stem = text.rstrip()
+    if not stem:
+        return section + "\n"
+    return stem + "\n\n" + section + text[len(stem):]
 
 
 def _without_section(body: str, heading: str) -> str:
@@ -7921,10 +9280,19 @@ def _without_section(body: str, heading: str) -> str:
 
     EVERY block, not the first: a card that has been through both writers carries the section twice
     (`_ALSO_CALLED`), and removing one of the two leaves the reader the older half."""
-    pattern = _section_re(heading)
-    if not pattern.search(body or ""):
+    text = body or ""
+    found = list(_section_re(heading).finditer(text))
+    if not found:
         return body
-    return re.sub(r"\n{3,}", "\n\n", pattern.sub("", body or "")).rstrip() + "\n"
+    # EVERY OTHER BYTE AS IT WAS: a block goes with the blank lines it ended with, and the card's
+    # own ending stays its ending when the block taken out was the last one
+    starts = [0, *(m.end() for m in found[:-1])]
+    kept = "".join(text[at:match.start()] for at, match in zip(starts, found, strict=True)) + (
+        text[found[-1].end():])
+    if found[-1].end() == len(text):
+        last = found[-1].group(0)
+        return kept.rstrip() + last[len(last.rstrip()):]
+    return kept
 
 
 #: The section that holds what a request asked for, or what a defect reports — the part of the card
@@ -7987,15 +9355,56 @@ def _with_the_bar(body: str, criteria: list[str]) -> tuple[str, list[str]]:
     IT WAS WRITTEN WITH (#429) — a Portuguese card's `## Critérios de aceite` is rewritten under
     that heading — and a card with none gains the identity's own (`_with_criteria`, #160), above
     its Source line. What it said before is read by the parser the pickup gate reads with, so the
-    "before" a note keeps is the list the last pass was judged against."""
-    from beeverforge.adapters.tracker.parse import parse_ticket_body
+    "before" a note keeps is the list the last pass was judged against.
+
+    EACH CRITERION THE CARD HOLDS IS WRITTEN AS IT WROTE IT (`_bar_lines`), and a new one with the
+    card's `[ ]` — or with none, on a card written with no box."""
+    from beeverforge.adapters.tracker.parse import parse_ticket_body, written_criteria
 
     before = [c.text for c in parse_ticket_body(id="", title="", body=body or "",
                                                 repo="").acceptance_criteria]
     old = _section_of(body, "Acceptance criteria")
     named = old.split("\n", 1)[0].lstrip("#").strip() if old else "Acceptance criteria"
-    listed = "\n".join(f"- {c}" for c in criteria)
+    boxed = any(c.box for c in written_criteria(old))
+    listed = _bar_lines(old, criteria, box="[ ]" if boxed else "")
     return _with_section(body, "Acceptance criteria", f"## {named}\n\n{listed}"), before
+
+
+#: A criterion's checkbox at the head of its text, as a writer's form and a page drawn before the
+#: parser took it off hand it back.
+_WRITTEN_BOX = re.compile(r"^\[[ xX]\]\s+(?=\S)")
+
+
+def _bar_lines(section: str, criteria: list[str], *, box: str) -> str:
+    """The lines of a criteria `section` written again for `criteria`: ONE THE CARD ALREADY HOLDS IS
+    ITS OWN LINES — its tick, its wrapped tail, its steps — and a new one is a bullet with `box`.
+
+    A CRITERION COMES BACK WITHOUT ITS BOX AND, FROM A FIELD THAT HOLDS ONE A LINE, WITHOUT ITS
+    SHAPE: a scenario of four lines is four items there. So what is compared is the criterion's
+    text, whole, or as the next items of the list. Compared by its first line, as written, a wrapped
+    criterion lost its tick and every step of a scenario became a criterion. One written twice is
+    two: each is used once, in the card's order."""
+    from beeverforge.adapters.tracker.parse import written_criteria
+    from beeverforge.contracts.ticket import AcceptanceCriterion
+
+    held = written_criteria(section)
+    said = [_WRITTEN_BOX.sub("", str(c), count=1) for c in criteria]
+    out: list[str] = []
+    n = 0
+    while n < len(said):
+        for mine in held:
+            took = next((k for k in (1, len(mine.text.splitlines())) if _as_said(mine.text)
+                         == _as_said(" ".join(said[n:n + k]))), 0)
+            if took:
+                held.remove(mine)
+                out.append(mine.lines)
+                n += took
+                break
+        else:
+            text = f"{box} {said[n]}" if box else said[n]
+            out.append(AcceptanceCriterion(text=text).bullet())
+            n += 1
+    return "\n".join(out)
 
 
 def _as_a_card_ref(ref: object) -> str:
@@ -8004,50 +9413,64 @@ def _as_a_card_ref(ref: object) -> str:
     return ref_label(ref)
 
 
-def _a_wait_that_cannot_be(number: str, waits: list[str], tickets, *,
-                           default_repo: str = "", stood: list[str] | tuple = ()) -> str:
+def _as_the_board_spells(tickets) -> dict[str, str]:
+    """Each card of `tickets` by its key in capitals, as the board spells it."""
+    return {str(t.number).upper(): t.number for t in tickets}
+
+
+def _waits_as_written(card) -> list[str]:
+    """What `card` said it waits for, whole: its cards, and the words that name none."""
+    return [*card.depends_on, *card.waits_unread]
+
+
+class WaitRefused(str):
+    """Why a card cannot wait for another: the rule's clause in English — what the log and the
+    operators' commands read, as before — that also carries its reason (`kind`: "itself",
+    "absent", "circle"), the card (`ref`) and the circle shown (`path`), so a person's refusal says
+    it in their language (`voice.wait_cannot_be`)."""
+
+    kind: str
+    ref: str
+    path: str
+
+    def __new__(cls, kind: str, ref: str, path: str = "") -> WaitRefused:
+        from beeverforge.product.voice import _WAIT_CANNOT_BE
+
+        made = super().__new__(cls, _WAIT_CANNOT_BE["en"][kind].format(ref=ref, path=path))
+        made.kind, made.ref, made.path = kind, ref, path
+        return made
+
+
+def _a_wait_that_cannot_be(number: str, waits: list[str], tickets, *, default_repo: str = "",
+                           graph: dict[str, list[str]] | None = None, named: str = "",
+                           stood: list[str] | tuple = ()) -> str:
     """Why `number` cannot wait for `waits` — `""` when it can: a card waits for itself, for a
-    card the board does not hold, or in a circle with another (lot 3 S2). A ref qualified with
-    ANOTHER repository is that repository's card, never the default's of the same number.
+    card the board does not hold, or in a circle with others (lot 3 S2), which is shown whole,
+    through cards of any requirement. A ref qualified with ANOTHER repository is that repository's
+    card, never the default's of the same number. `graph` is the board's (`circles.of_the_board`),
+    for a caller that asks about many cards; `named` is how the circle shows `number` when it is
+    not its number (a card not opened yet, by its title).
 
     `stood` are the waits the card already carries: one on a card this board does not show is not
     refused again, or a person could not take another out. Itself and a circle always are."""
-    from beeverforge.adapters.tracker.parse import front_matter_of
+    from beeverforge.runtime import circles
 
-    def canon(ref: str) -> str | tuple[str, str]:
-        # a card of ANOTHER repository is keyed `(repo, number)`: only a board that shows that
-        # repository has the key, and it is never shown to anybody (the sentences below name `ref`
-        # as it was written)
-        repo, bare = split_repo_ref(ref, default_repo)
-        if repo and default_repo and repo.lower() != default_repo.lower():
-            return (repo.lower(), bare)
-        return canonical_ref(bare or ref)
-
-    this = canon(number)
-    held = {canon(t.number): t for t in tickets}
-    known = {*held, *(canon(w) for w in stood)}
+    me = circles.key(number, default_repo)
+    held = {circles.key(t.number, default_repo): ref_label(t.number) for t in tickets}
+    if named:
+        held[me] = named
+    known = {*held, *(circles.key(w, default_repo) for w in stood)}
     for ref in waits:
-        if canon(ref) == this:
-            return f"itself ({ref})"
-        if canon(ref) not in known:
-            return f"{ref}, which is not on the board"
-    edges: dict[str | tuple[str, str], list[str | tuple[str, str]]] = {}
-    for n, t in held.items():
-        # ANOTHER CARD'S FENCE IS TYPED BY HAND: a shape that is neither a ref nor a list (`7`)
-        # is no wait, as the parser reads it, and must not stop this card from being corrected
-        declared = front_matter_of(t.body or "").get("depends_on")
-        edges[n] = [canon(str(d)) for d in ([declared] if isinstance(declared, str) else
-                                            declared if isinstance(declared, list) else [])]
-    edges[this] = [canon(w) for w in waits]
+        if circles.key(ref, default_repo) == me:
+            return WaitRefused("itself", ref)
+        if circles.key(ref, default_repo) not in known:
+            return WaitRefused("absent", ref)
+    if graph is None:
+        graph = circles.of_the_board(tickets, default_repo=default_repo)
     for ref in waits:
-        seen, todo = set(), [canon(ref)]
-        while todo:
-            at = todo.pop()
-            if at == this:
-                return f"{ref}, which already waits for it"
-            if at not in seen:
-                seen.add(at)
-                todo.extend(edges.get(at, []))
+        found = circles.through({**graph, me: [circles.key(ref, default_repo)]}, me)
+        if found:
+            return WaitRefused("circle", ref, circles.shown([held.get(k, k) for k in found]))
     return ""
 
 
@@ -8102,11 +9525,14 @@ def _split_uncovers(requirement, tickets, card, new_criteria: list[str],
 
 def _with_the_listed_bar(body: str, criteria: list[str]) -> str:
     """`body` with its acceptance criteria rewritten as the checkbox list `issue_body` writes,
-    under the heading the card was written with — every other line as it was."""
+    under the heading the card was written with — every other line as it was. The section ends at
+    its last criterion: `_with_section` puts the one blank line after it, and a newline here was a
+    second one the card had not been written with. A CRITERION THAT STAYS KEEPS ITS TICK
+    (`_bar_lines`): correcting how a card is split unticked every one of them."""
     old = _section_of(body, "Acceptance criteria")
     heading = old.split("\n", 1)[0].lstrip("#").strip() if old else "Acceptance criteria"
-    listed = "\n".join(f"- [ ] {c}" for c in criteria)
-    return _with_section(body, "Acceptance criteria", f"## {heading}\n\n{listed}\n")
+    listed = _bar_lines(old, criteria, box="[ ]")
+    return _with_section(body, "Acceptance criteria", f"## {heading}\n\n{listed}")
 
 
 #: The heading of the section that says how each criterion of a card is verified (lot 3 S2). A
@@ -8331,16 +9757,32 @@ def _breakdowns_of(project):
     reads as unknown, never as "not running"."""
     import logging
 
-    from beeverforge.product import breaking
+    from beeverforge.product import breaking, unfiled
     from beeverforge.product.role import Breakdowns
 
     try:
-        return Breakdowns(running=frozenset(breaking.running_numbers_now(project)))
+        missing = {n: [f["front"] for f in fronts if f["front"]]
+                   for n, fronts in unfiled.left_out(project).items()}
+    except Exception:  # noqa: BLE001 — the parts cards wait on are read off the board all the same
+        logging.getLogger("beeverforge.product").info(
+            "the parts of %s's requirements with no card could not be listed; the role reads only "
+            "the ones its cards wait on", getattr(project, "name", "?"), exc_info=True)
+        missing = {}
+    try:
+        outcomes = unfiled.outcomes(project)
+    except Exception:  # noqa: BLE001 — the role reads the parts without what became of them
+        logging.getLogger("beeverforge.product").info(
+            "what became of the missing parts of %s could not be read",
+            getattr(project, "name", "?"), exc_info=True)
+        outcomes = {}
+    try:
+        return Breakdowns(running=frozenset(breaking.running_numbers_now(project)),
+                          missing=missing, outcomes=outcomes)
     except Exception:  # noqa: BLE001 — unknown is an answer the index says
         logging.getLogger("beeverforge.product").info(
             "the running breakdowns of %s could not be listed; the role reads them as unknown",
             getattr(project, "name", "?"), exc_info=True)
-        return Breakdowns(running=None)
+        return Breakdowns(running=None, missing=missing, outcomes=outcomes)
 
 
 def _cited_requirement(body: str) -> int | None:

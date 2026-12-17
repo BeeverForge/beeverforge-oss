@@ -64,7 +64,8 @@ MUTATIONS = [
      WAITS + "::test_a_waiting_front_the_review_refuses_is_its_own_front_not_filed"),
 
     # 2. the mark on the card
-    ("the card filed waiting does not say what it waits on", AUTHORING,
+    # re-pinned 2026-12-14: the section is written, read and taken out in one module
+    ("the card filed waiting does not say what it waits on", "beeverforge/contracts/waiting.py",
      "    if not title:\n        return \"\"\n    return (f\"\\n\\n## Waiting on",
      "    if True:\n        return \"\"\n    return (f\"\\n\\n## Waiting on",
      FILED_WAITING),
@@ -134,25 +135,29 @@ MUTATIONS = [
      OPEN_QUESTION),
 
     # 6. #576's concern, kept: a card filed waiting is never offered for the queue
+    # re-pinned 2026-12-14: a card in a circle of waits is left out beside it
     ("TODAY'S DEFECT: the queue proposal offers a card waiting on a front not filed", MODULE,
-     "    candidates = [t for t in candidates if t.number not in left]\n",
-     "",
+     '    candidates = [t for t in candidates if t.number not in left and t.number not in round_]\n',
+     '    candidates = [t for t in candidates if t.number not in round_]\n',
      QUEUE_LEFT),
-    ("the waiting mark is not read back from the card", AUTHORING,
+    # re-pinned 2026-12-14: moved with the section
+    ("the waiting mark is not read back from the card", "beeverforge/contracts/waiting.py",
      "    return \" \".join(found.group(1).split()) if found else \"\"\n",
      "    return \"\"\n",
      QUEUE_LEFT),
+    # RE-PINNED 2026-12-12: a title is compared as a person reads it (`queue._as_titled`)
     ("a card waits on for ever, even once its front is on the board", QUEUE,
-     "    return {n: title for n, title in marked.items() if title and title not in on_the_board}\n",
-     "    return {n: title for n, title in marked.items() if title}\n",
+     "            if title and _as_titled(title) not in on_the_board}\n",
+     "            if title}\n",
      QUEUE_LEFT),
     ("the proposal does not say which cards it left out, nor on what they wait", MODULE,
      "        proposal.left_waiting = said_waiting\n",
      "",
      QUEUE_LEFT),
-    ("the waiting mark stops at the first closing quote inside the title", AUTHORING,
-     'This card builds on “([^\\n]+?)”, a part of ",\n',
-     'This card builds on “([^”]+)”",\n',
+    # re-pinned 2026-12-14: moved with the section
+    ("the waiting mark stops at the first closing quote inside the title", "beeverforge/contracts/waiting.py",
+     '^## Waiting on[ \\t]*\\n+This card builds on “([^\\n]+?)”, a part of ",\n',
+     '^## Waiting on[ \\t]*\\n+This card builds on “([^”]+)”",\n',
      TEST + "::test_the_waiting_mark_reads_back_a_title_that_carries_a_closing_quote"),
 
     # 7. review of PR #867
@@ -178,8 +183,9 @@ MUTATIONS = [
      "",
      PANEL),
     ("the panel's rows carry no position of the front waited on", ACTIVITIES,
-     "            \"waiting_at\": int(getattr(r, \"waiting_at\", 0) or 0)}\n",
-     "            }\n",
+     # re-pinned when the row learned `retry` and `notice`, which follow it
+     "            \"waiting_at\": int(getattr(r, \"waiting_at\", 0) or 0),\n",
+     "",
      PANEL),
     ("a card filed waiting is counted as ready work", QUEUE,
      "    out.ready = [n for n in out.ready if n not in held]\n",

@@ -389,6 +389,16 @@ def stand_up(tmp_path, monkeypatch) -> dict:
     monkeypatch.setattr(board_axis, "build_board", lambda project, *a, **k: Board(project.name))
     monkeypatch.setattr(forge_axis, "build_forge", lambda project, *a, **k: Forge(project.name))
 
+    # THE START CHECK'S TWO CHECKOUTS, which the role's files read since they say which backlog cards
+    # are ready: the project's checks, and the product's documents within a builder's reach
+    from types import SimpleNamespace
+
+    from beeverforge.techlead import sight
+
+    monkeypatch.setattr(sight, "_manifest_of", lambda project: SimpleNamespace(
+        validation={"test": "pytest"}, components={}))
+    monkeypatch.setattr(sight, "_product_reach", lambda project: None)
+
     from beeverforge.runtime.temporal import view as tv
 
     engine = Engine()

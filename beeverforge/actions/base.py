@@ -360,6 +360,7 @@ PARAMS: dict[str, str] = {
                  "not name the product role — it is kept, and starts no turn; the default is "
                  "that calling this row names the role",
     "in_favour_of": "the number of the card that STAYS — the one this duplicates",
+    "language": "the language to answer in (`en`, `pt-PT`, …); the project's when not given",
     "requirement": "the requirement's id in its register, e.g. `REQ-014`",
     "decision": "the decision, stated as what will now be true",
     "term": "the word or phrase being defined, as the business says it",

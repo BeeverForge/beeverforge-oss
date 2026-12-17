@@ -41,9 +41,28 @@ CANONICAL_COLUMNS: dict[str, str] = {
     "needs_review": "Needs Review",
     # Parked waiting on a HUMAN → a column of its own, never Backlog: a ticket that needs you must
     # not hide among the ones nobody has started.
-    "needs_action": "Needs Action",
+    "needs_action": "Needs Tech Intervention",
     "done": "Done",
 }
+
+#: Names a column of the `needs_action` key carried before it was called what it is called now.
+#: A board that still says so keeps working: `key_for` reads the old spelling as that key, so no
+#: card changes meaning and nothing is migrated. The one-off act `board_rename_column` renames the
+#: column on an existing board; until it runs, the old name is understood everywhere.
+LEGACY_COLUMN_NAMES: dict[str, str] = {
+    "needs action": "needs_action",
+}
+
+def legacy_spellings(name: str) -> tuple[str, ...]:
+    """The old names of the column whose current default name is `name`, or `()`.
+
+    For an adapter that looks a column up by NAME on a board a person has not renamed yet: it asks
+    for the current name first and, when the board has no such column, for these."""
+    key = key_for(name)
+    current = CANONICAL_COLUMNS.get(key, "").casefold()
+    return tuple(old.title() for old, k in LEGACY_COLUMN_NAMES.items()
+                 if k == key and current == (name or "").casefold())
+
 
 #: The keys in BOARD ORDER — left to right as a person reads the board, which is the order a
 #: creating act writes its columns in and is NOT the order a dict literal happens to carry.
@@ -150,6 +169,11 @@ def key_for(name: str, *, renamed: dict[str, str] | None = None) -> str:
     merged = {**CANONICAL_COLUMNS, **(renamed or {})}
     hits = [str(key) for key, spelled in merged.items()
             if str(spelled).strip().casefold() == wanted]
+    # The legacy spelling of a key's default name, unless the deployment gave that name to a key
+    # of its own (then the deployment's word wins, as it does everywhere else in this file).
+    legacy = LEGACY_COLUMN_NAMES.get(wanted, "")
+    if legacy and not hits:
+        hits = [legacy]
     # A board whose park was already called "Needs Review" before 0.7 (`needs_action` mapped to
     # it) read its parked cards as `needs_review` once that key's default name was the same word,
     # and the product role's parked review went empty (#753's review, measured 2026-10-21: `main`
@@ -259,3 +283,31 @@ def name_for(key: str, *, renamed: dict[str, str] | None = None) -> str:
     if said:
         return said
     return CANONICAL_COLUMNS.get((key or "").strip().lower(), "")
+
+
+class ColumnRenameRefused(ValueError):
+    """A column rename a board will not do; the message is the sentence to say to a person."""
+
+
+def renamed_in_place(key: str, name: str, rows: list[tuple[str, str]]) -> str | None:
+    """The rule every board's `rename_column` follows, on `rows` = `[(column key, column name)]`.
+
+    Returns the column's CURRENT name when it differs from `name` (so the caller renames it),
+    `None` when it already carries exactly `name` (nothing to do), and raises `ColumnRenameRefused`
+    when the board has no such column or another column already has that name. One rule, so a
+    local board and a hosted one cannot answer the same question two ways."""
+    wanted = (name or "").strip()
+    if not wanted:
+        raise ColumnRenameRefused("say the new name of the column.")
+    mine = next((spelled for k, spelled in rows if k == key), None)
+    if mine is None:
+        raise ColumnRenameRefused(f"the board has no column for the stage {key!r}.")
+    if mine == wanted:
+        return None
+    clash = next((spelled for k, spelled in rows
+                  if k != key and spelled.strip().casefold() == wanted.casefold()), None)
+    if clash is not None:
+        raise ColumnRenameRefused(
+            f"another column of the board is already called {clash!r}; two columns cannot share "
+            f"a name, so nothing was renamed.")
+    return mine

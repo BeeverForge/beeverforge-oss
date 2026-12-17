@@ -204,3 +204,22 @@ of them, the decision was recorded and the document still listed all four.
 - **What does not change.** A requirement with open questions and no gate conversation (its
   conversation could not be opened, or was settled) is not held: the questions stay in the
   document, and the gate is the conversation.
+
+## Amended 2026-12-13 — an answer closes its question wherever it is given, and no agreement is offered that would be refused
+
+On a sandbox project a person answered the three open questions of a requirement in its own
+conversation. The answers were recorded as a decision and the questions stayed open; the agreement
+was then staged for their yes, and the yes was refused for the same three questions. Only the same
+answers, typed again in the needs-action conversation, closed them.
+
+- **What is open is the document's.** A decision on a requirement that still has open questions is
+  asked which of them it answers, whichever conversation it is taken in and whichever door records
+  it: a confirmed decision, the `product_record_decision` row, an answer written on a card
+  (`action_sessions.settles_of`). The needs-action conversation, when there is one, follows: it
+  lists what is left, or is settled. This replaces "a decision taken in the requirement's own gate
+  conversation" above.
+- **What would refuse the yes is asked before the question.** `ProductModule.acceptance_refused` is
+  the rule `accept` applies (the questions open, and §4's requester), asked by the conversation
+  before it stages an agreement: when the person says the requirement is agreed, and right after the
+  first yes, which used to stage the second over the questions it had just written. The person reads
+  each question still open, and answers them right there (`voice.questions_before_agreeing`).

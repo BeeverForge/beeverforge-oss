@@ -9,7 +9,7 @@ it waits on. Driven here through `scan_todo`, on real `Ticket`s read through a t
   * A in progress (its job runs): B is not admitted until A closes;
   * A closed: B is admitted;
   * a split's parts on a two-slot floor start one at a time;
-  * a dependency off this board does not hold a card, and a cycle does not hold both for ever;
+  * a dependency off this board does not hold a card, and a cycle holds every card in it;
   * the check adds no forge read: it uses the column read and the floor's running jobs.
 """
 
@@ -124,8 +124,11 @@ def test_a_card_waits_while_its_prerequisite_runs_and_starts_when_it_closes(monk
     assert _scan() == ["2"]
 
 
-def test_a_dependency_closed_or_off_the_board_does_not_hold_a_card(monkeypatch, tmp_path):
-    _world(monkeypatch, tmp_path, cards=[("5", ["1", "other/repo#7"])], closed=("1",))
+def test_a_dependency_delivered_holds_nothing_and_one_nobody_finds_does(monkeypatch, tmp_path):
+    """A card that is not found used to hold nothing, and the card started without it: not found
+    is not delivered (`runtime/predecessors.py`)."""
+    cards = [("1", []), ("5", ["1"]), ("6", ["1", "other/repo#7"])]
+    _world(monkeypatch, tmp_path, cards=cards, closed=("1",))
     _floor(monkeypatch, 2)
 
     assert _scan() == ["5"]
@@ -140,11 +143,13 @@ def test_a_splits_parts_on_two_slots_start_one_at_a_time(monkeypatch, tmp_path):
     assert _scan() == ["11"]
 
 
-def test_a_cycle_of_waits_does_not_hold_both_cards_for_ever(monkeypatch, tmp_path):
+def test_a_cycle_of_waits_holds_both_cards_until_a_person_corrects_it(monkeypatch, tmp_path):
+    """They used to start together, each beside the card it waits for; what is said of them is in
+    `test_no_circle_of_waits_is_filed_nor_started.py`."""
     _world(monkeypatch, tmp_path, cards=[("1", ["2"]), ("2", ["1"])])
     _floor(monkeypatch, 2)
 
-    assert _scan() == ["1", "2"]
+    assert _scan() == []
 
 
 def test_the_check_makes_no_forge_read_of_its_own(monkeypatch, tmp_path):

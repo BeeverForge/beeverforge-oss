@@ -173,14 +173,16 @@ def _joins(named: list[str], others: set[str]) -> bool:
 def _concepts_of(bundle: Path | None) -> list[tuple[Concept, str, list[str]]]:
     """`(concept, its file in the context repository, what it names)` for every concept of one
     bundle — the bundle being `.okf/repos/<source>/` of that repository."""
-    from beeverforge.knowledge.okf import assign_paths, read_concepts
+    from beeverforge.knowledge.okf import placed, read_concepts
     from beeverforge.knowledge.pipeline import OKF_DIRNAME, OKF_REPOS_DIRNAME
     from beeverforge.knowledge.system.tree import read_text
 
     if bundle is None:
         return []
     out = []
-    for concept, rel in assign_paths(read_concepts(bundle)):
+    # THE FILE EACH IS IN, not the one its title gives (`okf.placed`): a flow linked a twin's
+    # removed file while the concept it meant was in `-2`
+    for concept, rel in placed(read_concepts(bundle)):
         # through the tree's reader, like every file of a checkout: never through a link
         text = read_text(Path(bundle), rel.as_posix()).text or ""
         home = f"{OKF_DIRNAME}/{OKF_REPOS_DIRNAME}/{Path(bundle).name}/{rel.as_posix()}"

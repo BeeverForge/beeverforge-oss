@@ -109,21 +109,35 @@ def _said(lang) -> dict:
 
 # ── the sanitising boundary ──────────────────────────────────────────────────────────────────────
 
-def _client_detail(detail: str, lang, *, project=None) -> str:
+def _client_detail(detail: str, lang, *, project=None, refused: bool = False) -> str:
     """A failure detail the client may read, with the raw diagnosis sent to the log instead.
+
+    `refused` IS THE OUTCOME'S TO SAY — the module's word (`_why`), the Tech Lead's answer
+    (`queueing.Outcome.refused`) — never read off the words: a card held for a question that named
+    a file was told as "the problem is on my side". A refusal's reason is read
+    (`client_safe_refusal`).
 
     `WriteResult.detail` is written for whoever reads it, and BOTH the team's log and the client's
     channel read it — so git stderr, a branch name or a file path went straight into a business
     conversation. Sanitised at the boundary rather than at every raise site: there are a dozen of
     those and one of this.
     """
-    from beeverforge.product.voice import client_safe_detail
+    from beeverforge.product.voice import client_safe_detail, client_safe_refusal
 
-    safe, raw = client_safe_detail(detail, language=lang)
+    safe, raw = (client_safe_refusal if refused else client_safe_detail)(detail, language=lang)
     if raw:
-        log.warning("[%s] a write failed with a detail the client must not read: %s",
-                    getattr(project, "name", "?"), raw[:400])
+        log.warning("[%s] a write %s with a detail the client must not read: %s",
+                    getattr(project, "name", "?"), "was refused" if refused else "failed",
+                    raw[:400])
     return safe
+
+
+def _why(result, lang, *, project=None, detail: str | None = None) -> str:
+    """Why `result` — a write that did not happen — did not, as the client reads it: the reason of a
+    refusal (`WriteResult.refusal`), or a failure's sentence."""
+    said = getattr(result, "detail", "") if detail is None else detail
+    return _client_detail(said or "", lang, project=project,
+                          refused=bool(getattr(result, "refusal", "")))
 
 
 #: A success detail that MEASURES what was written — "3 critérios" — rather than reporting what was
@@ -193,12 +207,115 @@ class Refused(str):
         return said
 
 
+class Performed(str):
+    """The sentence a yes says, carrying WHAT IT PERFORMED, card by card (the sandbox check of
+    2026-12-12): `performed`, each `{act, card, written, said}`. A `str`, so every caller says it as
+    before; the turn and the click record `performed` on the answer's row
+    (`transcript.PERFORMED_MARK`), the role reads that row at its next turn as the platform's record
+    of the write, and the reply frame carries it. A `Refused`, a `NotDone` or a `Filings` carries
+    it as an attribute and keeps its own type (`_with_performed`)."""
+
+    performed: list
+
+    def __new__(cls, sentence: str, *, performed=()):
+        said = super().__new__(cls, sentence)
+        said.performed = list(performed or ())
+        return said
+
+
+def _with_performed(said, rows):
+    """`said` carrying `rows` as what it performed — a `Performed` for a plain `str`, the same
+    object for an executor's own sentence type."""
+    if not rows or said is None:
+        return said
+    try:
+        said.performed = list(rows)
+        return said
+    except AttributeError:
+        return Performed(str(said), performed=rows)
+
+
+#: The acts whose `number` is a REQUIREMENT's, said `REQ-NNNN` in what a yes performed.
+_ON_A_REQUIREMENT = frozenset({"accept", "drop", "decision", "breakdown"})
+
+
+def _performed_row(entry: dict, said) -> dict:
+    """What one act a yes performed did, as the platform records it: the act, what it was on — the
+    card as the board spells it, a requirement as `REQ-NNNN`, or "" — whether it was written now,
+    whether it was found unchanged (`Already`), and the executor's own sentence."""
+    from beeverforge.contracts.refs import ref_label
+
+    kind = str(entry.get("kind") or "draft")
+    number = entry.get("number") or entry.get("for_card") or ""
+    if kind == "draft":
+        # A REQUIREMENT BEING WRITTEN, whose `number` is the staged prediction the write may not
+        # mint (the second review of the fix): no card, and no number the record cannot vouch for
+        on = ""
+    elif kind in _ON_A_REQUIREMENT and str(number).isdigit():
+        on = f"REQ-{int(number):04d}"
+    else:
+        on = ref_label(number) if number else ""
+    return {"act": kind, "card": on, "written": _written(said),
+            "unchanged": isinstance(said, Already), "said": str(said)}
+
+
+def _written(said) -> bool:
+    """Whether a yes's sentence is of a write made NOW: not refused, not broken, not found there,
+    not said as nothing written — and, for files, at least one filed."""
+    if isinstance(said, Filings) and not said.filed:
+        return False
+    return not isinstance(said, Refused | NotDone | Already | Unwritten)
+
+
+class Filings(str):
+    """The sentence a yes that filed documents says, carrying WHAT it filed (K3): `filed`, each
+    `{id, name, cards}` — the document's id as the Documents rows give it, the title the person
+    agreed to, the cards the filing was cited on. A `str`, so every caller says it as before; the
+    turn and the click record `filed` on the reply's row, and the reply carries it."""
+
+    filed: list
+
+    def __new__(cls, sentence: str, *, filed=()):
+        said = super().__new__(cls, sentence)
+        said.filed = list(filed or ())
+        return said
+
+
+class Already(str):
+    """The sentence an executor says for a yes that WROTE NOTHING NEW and was not refused (the
+    review of the fix of 2026-12-12): what it asked for was already so — a card or a defect filed
+    before, a decision already in the register, an acceptance given before, criteria the card
+    already had, a Tech Lead answer given before — or it waits for the code before it can be (a
+    breakdown). The person hears the same sentence; what the yes performed records the act as
+    `unchanged`, never `written` — the role reads that record as the platform's, and a "written"
+    nobody wrote would be a false "Done" it can no longer correct."""
+
+
+def _unchanged(said, result):
+    """`said` as an `Already` when the write found it there (`result.existed`)."""
+    found = bool(getattr(result, "existed", False))
+    return Already(str(said)) if found and said is not None else said
+
+
+class Unwritten(str):
+    """The sentence an executor says for a yes after which NOTHING WAS WRITTEN, said as its answer
+    rather than as a refusal (the second review of the fix): an instruction empty or not written
+    on its card. What the yes performed records it `written: False`, with the sentence as why; the
+    outcome a click is told stays what it was."""
+
+
 class NotDone(str):
     """The sentence an executor says for a write that BROKE before it was made (review of #440).
 
     `Refused`'s sibling, for the act the executor itself caught raising: the person hears the
     executor's own sentence (`breakdown_not_begun`, not `broke()`), and `answer_staged` names the
     outcome `failed` — never `done` for a yes after which nothing was filed."""
+
+
+class Unread(NotDone):
+    """The sentence of a write that was SENT AND COULD NOT BE READ BACK (2026-12-14): neither done
+    nor refused, so it is never recorded as written, and the person is told to look at the card
+    before asking for it again."""
 
 
 def _refused(result, lang, *, project=None, head: str = "") -> Refused:
@@ -209,8 +326,8 @@ def _refused(result, lang, *, project=None, head: str = "") -> Refused:
     failed = [r for r in results if not getattr(r, "ok", False)]
     words = {str(getattr(r, "refusal", "") or "") for r in failed}
     word = next(iter(words)) if len(words) == 1 else ""
-    detail = getattr(failed[0], "detail", "") if failed else ""
-    return Refused(head + _client_detail(detail, lang, project=project), refusal=word)
+    why = _why(failed[0], lang, project=project) if failed else ""
+    return Refused(head + why, refusal=word)
 
 
 # ── provenance and the receipt ───────────────────────────────────────────────────────────────────
@@ -343,6 +460,8 @@ def _whose(write, entry: dict) -> dict:
 
 def _confirm_queue(project, entry, *, module, user, lang) -> str:
     """the action that spends money."""
+    if entry.get("named"):
+        return _confirm_named_queue(project, entry, module=module, user=user, lang=lang)
     numbers = entry["numbers"]
     results = module.promote(numbers, actor=user)
     from beeverforge.contracts.refs import canonical_ref
@@ -355,26 +474,138 @@ def _confirm_queue(project, entry, *, module, user, lang) -> str:
     landed = list(dict.fromkeys(canonical_ref(r.ref) for r in results if r.ok and r.ref))
     failed = [r for r in results if not r.ok]
     if not landed:
-        return (_refused(results, lang, project=project) if failed
-                else _said(lang)["not_queued"])
+        return _card_by_card(_refused(results, lang, project=project) if failed
+                             else _said(lang)["not_queued"], "queue", results, numbers, lang,
+                             project=project)
     from beeverforge.product.voice import queued
 
-    # THE ORDER IS PROMISED ONLY WHERE IT WAS WRITTEN (#512): "a fábrica começa pelo primeiro"
-    # names the card the poller takes next, and only a board that ranked every card named makes
-    # that true. One card the board would not place, or a board that keeps no order, and the reply
-    # says the factory takes them in the board's own order. A module that says nothing of the order
-    # (`ranked` empty — a double, or one written before #512) is read as it always was.
+    # THE ORDER IS PROMISED ONLY WHERE IT WAS WRITTEN (#512): the cards stand in it only on a board
+    # that ranked every card named. One card the board would not place, or a board that keeps no
+    # order, and the reply says the factory takes them in the board's own order — READ BACK where
+    # it can be. WHAT STARTS NEXT IS THE WHOLE QUEUE'S TO SAY, read back once below: these cards
+    # joined it after the ones already authorised. A module
+    # that says nothing of the order (`ranked` empty — a double, or one written before #512) is
+    # read as it always was.
     ranks = {getattr(r, "ranked", "") or "kept" for r in results if r.ok and r.ref}
     ranked = next((why for why in ("unrankable", "not_kept") if why in ranks), "kept")
+    if ranked == "not_kept":
+        landed, read = _read_back(project, landed)
+        ranked = "not_kept" if read else "not_read"
     cfg = getattr(project, "product", None)
     out = queued(landed, language=lang, agent_name=getattr(cfg, "agent_name", "") or "",
                  ranked=ranked)
+    if ranked == "kept":
+        from beeverforge.product import queueing
+
+        out += "\n" + (queueing.queue_said(project, lang, about=landed)
+                       or queueing.say("unread", lang))
     if failed:
-        # the partial-failure line reads the SAME detail the total-failure branch above already
-        # sanitises — one raw and one clean was the sibling divergence, found by the sweep
         out += (_said(lang)["not_queued_some"].format(n=len(failed))
-                + _client_detail(failed[0].detail, lang, project=project))
-    return out
+                + _each_with_its_reason(failed, lang, project=project))
+    return _card_by_card(out, "queue", results, numbers, lang, project=project)
+
+
+def _confirm_named_queue(project, entry, *, module, user, lang) -> str:
+    """The cards a person named, in the queue where they asked (`queueing`): each asked of the Tech
+    Lead with its start check, then placed — and the queue said once, AS IT IS NOW, with every card
+    that is not where it was asked and its reason. The cards past the bound of one yes are asked
+    for next, by name (`entry["next"]`, ADR-0047)."""
+    from beeverforge.contracts.refs import ref_label
+    from beeverforge.product import queueing
+    from beeverforge.product.role import BATCH_LIMIT
+
+    done: list = []
+    for move in queueing.moves_of(entry):
+        done += queueing.put_in_queue(project, [str(n) for n in move["numbers"]],
+                                      place=move["place"], anchor=move["anchor"], by=user,
+                                      language=lang)
+    inside = [c for c in done if c.queued]
+    kept = [queueing.say("not_placed" if c.queued else "not_queued", lang, card=ref_label(c.ref),
+                         why=_client_detail(c.why, lang, project=project, refused=c.refused))
+            for c in done if c.why]
+    asked = ""
+    rest = queueing.rest_of(entry, done)
+    if rest:
+        follow = entry["next"] = queueing.staged(rest, channel=str(entry.get("channel") or ""),
+                                                 limit=BATCH_LIMIT)
+        left = len(follow["numbers"]) + len(follow.get("more") or ())
+        asked = (f"\n\n{queueing.say('ask.next', lang, m=left)} "
+                 f"{queueing.ask_to_queue_text(follow, module, lang)}")
+    if not inside:
+        said: str = Refused(("\n".join(kept) or _said(lang)["not_queued"]) + asked)
+    else:
+        now = queueing.queue_said(project, lang, about=[c.ref for c in inside]) or " ".join((
+            queueing.say("took", lang, cards=queueing.listed(c.ref for c in inside)),
+            queueing.say("unread", lang)))
+        said = _signed(project, "\n".join((now, *kept)) + asked)
+    return _with_performed(said, [
+        {"act": "queue", "card": ref_label(c.ref), "written": c.moved,
+         "unchanged": c.queued and not c.moved,
+         "said": str(said) if not c.why else _client_detail(c.why, lang, project=project,
+                                                            refused=c.refused)}
+        for c in done])
+
+
+def _signed(project, text: str) -> str:
+    """`text` under the role's name, where the product gave it one."""
+    name = str(getattr(getattr(project, "product", None), "agent_name", "") or "").strip()
+    return f"{name}: {text}" if name else text
+
+
+#: How many cards a reply names one by one with why each is not where it was asked.
+REASONS_MAX = 10
+
+
+def _each_with_its_reason(failed, lang, *, project=None) -> str:
+    """EVERY CARD NAMED WITH ITS REASON, one a line — the first one's stood for all of them. A
+    reason that names its card already is not given the name twice; one shared is said once."""
+    from beeverforge.contracts.refs import ref_label
+
+    said: list[str] = []
+    for r in failed:
+        detail = _why(r, lang, project=project)
+        name = ref_label(getattr(r, "ref", "") or "")
+        line = detail if not name or name in detail else f"{name} — {detail}"
+        if line and line not in said:
+            said.append(line)
+    if len(said) == 1:
+        return said[0]
+    more = len(said) - REASONS_MAX
+    return "".join(f"\n• {line}" for line in said[:REASONS_MAX]) + (f"\n• +{more}" if more > 0
+                                                                    else "")
+
+
+def _card_by_card(said, kind: str, results, numbers, lang, *, project=None):
+    """`said` carrying ONE ROW PER CARD a queue or an order was asked for (the second review of the
+    fix): a card the board took is written, one it refused is not, with its reason — one row
+    reading `written` over a partial failure was a write claimed on a card that has none. A yes
+    the board answered nothing for is every card asked for, not written."""
+    from beeverforge.contracts.refs import ref_label
+
+    rows = [{"act": kind, "card": ref_label(r.ref) if getattr(r, "ref", "") else "",
+             "written": bool(getattr(r, "ok", False)), "unchanged": False,
+             "said": str(said) if getattr(r, "ok", False)
+             else _why(r, lang, project=project)}
+            for r in results or ()]
+    if not rows:
+        rows = [{"act": kind, "card": ref_label(n), "written": False, "unchanged": False,
+                 "said": str(said)} for n in numbers or ()]
+    return _with_performed(said, rows)
+
+
+def _read_back(project, refs: list[str]) -> tuple[list[str], bool]:
+    """`(refs, just queued, IN THE ORDER THEY WILL START, whether the queue was read)` — read back
+    from the one function every reader of the queue asks (`sight.queue`, the pickup's own order,
+    T6): a project's `pickup_priority` or a card that waits for another can put another of them
+    first. A queue that could not be read keeps the order given."""
+    try:
+        from beeverforge.techlead import sight
+
+        found = sight.queue(project)
+    except Exception as exc:  # noqa: BLE001 — the sentence stands in the order given
+        log.info("the queue could not be read back to say its order (%s)", str(exc)[:120])
+        return refs, False
+    return sight.in_the_order_they_start(found, refs), found.cards is not None
 
 
 def _confirm_defect(project, entry, *, module, user, lang) -> str:
@@ -400,14 +631,14 @@ def _confirm_defect(project, entry, *, module, user, lang) -> str:
     # the sibling of the close below: `file_defect` returns ok with a sentence when the card
     # was created and the board refused to place it, and that card is invisible to the queue
     # until a person moves it
-    return _still_to_say(
+    return _unchanged(_still_to_say(
         defect_filed(ref=result.ref, violates=entry.get("violates"),
                      language=lang, existed=result.existed,
                      # found among what was saved after this report was checked — somebody else
                      # reported it moments ago, and the reply says so without saying who
                      just_asked=bool(getattr(result, "just_asked", False)),
                      url=getattr(result, "url", "") or ""),
-        result, lang, project=project)
+        result, lang, project=project), result)
 
 
 def _board_word(module, key: str) -> str:
@@ -456,32 +687,75 @@ def _confirm_ticket(project, entry, *, module, user, lang) -> str:
     if not result.ok:
         return _refused(result, lang, project=project)
     from beeverforge.product.voice import ticket_filed
-    return _still_to_say(
+    return _unchanged(_still_to_say(
         ticket_filed(ref=result.ref, url=getattr(result, "url", ""), language=lang,
                      existed=result.existed,
                      just_asked=bool(getattr(result, "just_asked", False)),
                      backlog=_board_word(module, "backlog")),
-        result, lang, project=project)
+        result, lang, project=project), result)
 
 
 def _confirm_reorder(project, entry, *, module, user, lang) -> str:
-    """writes the backlog order the person confirmed — top first, as they said it."""
+    """writes the order the person confirmed — top first, as they said it: THE MOVE FIRST, for the
+    backlog cards the proposal said go in the queue (`to_queue`), then the order, and the reply
+    says what the board holds after it."""
+    from beeverforge.product import queueing
+
     numbers = [str(n) for n in entry["numbers"]]
-    results = module.reorder(numbers, actor=user)
-    # IN SEQUENCE, NEVER SORTED: the reply reads back the order the board now has. `ref_numbers`
-    # would sort it, and a sorted order is not the order anybody asked for.
+    # ONLY WHAT THE PERSON READ IS QUEUED: a card the proposal did not say goes in the queue (one
+    # staged before it could say so, or a board that moved since) is named, and spends nothing
+    asked = [str(n) for n in entry.get("to_queue") or () if str(n) in numbers]
+    out_of_it = [c for c in (queueing.queue_each(project, asked, by=user, language=lang)
+                             if asked else ()) if not c.queued]
+    left = {c.ref for c in out_of_it}
+    results = [*(_not_queued(c, lang) for c in out_of_it),
+               *module.reorder([n for n in numbers if n not in left], actor=user)]
+    # IN SEQUENCE, NEVER SORTED: the order is what the person asked for. `ref_numbers` would sort
+    # it, and a sorted order is not the order anybody asked for.
     placed = [str(r.ref).lstrip("#") for r in results if r.ok and r.ref]
     failed = [r for r in results if not r.ok]
     if not placed:
-        return (_refused(results, lang, project=project) if failed
+        said = (Refused(_each_with_its_reason(failed, lang, project=project).strip(),
+                        refusal=_refused(results, lang, project=project).refusal) if failed
                 else _said(lang)["not_ordered"])
-    from beeverforge.product.voice import reordered
-    cfg = getattr(project, "product", None)
-    out = reordered(placed, language=lang, agent_name=getattr(cfg, "agent_name", "") or "")
+        return _card_by_card(said, "reorder", results, numbers, lang, project=project)
+    out = _the_order_now(project, module, placed, lang, whole=not failed)
     if failed:
         out += (_said(lang)["not_ordered_some"].format(n=len(failed))
-                + _client_detail(failed[0].detail, lang, project=project))
-    return out
+                + _each_with_its_reason(failed, lang, project=project))
+    return _card_by_card(out, "reorder", results, numbers, lang, project=project)
+
+
+def _not_queued(card, lang):
+    """A card the Tech Lead did not queue, as the failed result of the order it was in."""
+    from types import SimpleNamespace
+
+    from beeverforge.contracts.refs import ref_label
+    from beeverforge.product import queueing
+
+    return SimpleNamespace(ok=False, ref=f"#{card.ref}", refusal="", detail=queueing.say(
+        "not_queued", lang, card=ref_label(card.ref), why=card.why))
+
+
+def _the_order_now(project, module, placed: list[str], lang, *, whole: bool) -> str:
+    """THE ORDER, ONCE, AS THE BOARD HOLDS IT. "Recorded" is said of an order of backlog cards the
+    board took whole and holds, read back, and of nothing else; any other order is the touched
+    columns as they read now; one that cannot be read back — a failed read, or a module that has
+    no word for it — is said as that."""
+    from beeverforge.product import queueing
+    from beeverforge.product.voice import reordered
+
+    found = queueing.where(module, placed)
+    stages = {stage or queueing.BACKLOG for _ref, stage, _column in (found or {}).values()}
+    if stages == {queueing.BACKLOG} and whole:
+        now = queueing.backlog_now(module)
+        if now is not None and now[:len(placed)] == placed:
+            cfg = getattr(project, "product", None)
+            return reordered(placed, language=lang,
+                             agent_name=getattr(cfg, "agent_name", "") or "")
+    said = queueing.order_said(project, module, lang, stages=stages, about=placed) if stages else ""
+    return _signed(project, said or " ".join((
+        queueing.say("took", lang, cards=queueing.listed(placed)), queueing.say("unread", lang))))
 
 
 def _answer_written(project, module, *, where, user: str, channel: str) -> None:
@@ -573,7 +847,8 @@ def _confirm_accept(project, entry, *, module, user, lang) -> str:
     head = accepted(number=entry["number"], language=lang,
                     agent_name=getattr(cfg, "agent_name", "") or "")
     if result.existed:
-        return head     # nothing was agreed just now, so there is nothing new to break down
+        # nothing was agreed just now, so there is nothing new to break down — and nothing written
+        return Already(head)
     from beeverforge.product.plans import AGREED
 
     _requirement_moved(project, entry["number"], AGREED)
@@ -612,15 +887,20 @@ def _confirm_drop(project, entry, *, module, user, lang) -> str:
     from beeverforge.product.voice import dropped
 
     cfg = getattr(project, "product", None)
-    return dropped(number=entry["number"], was_a_promise=entry.get("was_a_promise", False),
-                   language=lang, agent_name=getattr(cfg, "agent_name", "") or "")
+    # DROPPED BEFORE: nothing written now (the second review of the fix)
+    return _unchanged(dropped(number=entry["number"],
+                              was_a_promise=entry.get("was_a_promise", False), language=lang,
+                              agent_name=getattr(cfg, "agent_name", "") or ""), result)
 
 
 def _confirm_decision(project, entry, *, module, user, lang) -> str:
     """the act that puts words in a person's mouth, for keeps."""
-    # A DECISION TAKEN IN THE GATE CONVERSATION OF ITS REQUIREMENT ANSWERS QUESTIONS: which ones is
+    from beeverforge.product import action_sessions
+
+    # A DECISION ANSWERS OPEN QUESTIONS OF ITS REQUIREMENT, WHEREVER IT IS TAKEN: which ones is
     # said by the model, by index, and they leave the document's open questions with the decision
-    settles, spoken = _the_questions_it_settles(project, module, entry, lang)
+    settles, spoken = action_sessions.settles_of(project, module, entry["number"],
+                                                 entry.get("decision", ""), language=lang)
     result = module.record_decision(
         entry["number"], decision=entry.get("decision", ""), actor=user,
         # WHERE IT CAME FROM, which is half of what this register answers. A decision whose
@@ -639,45 +919,11 @@ def _confirm_decision(project, entry, *, module, user, lang) -> str:
     said = decision_recorded(number=entry["number"], existed=result.existed, language=lang,
                              agent_name=getattr(cfg, "agent_name", "") or "")
     if settles:
-        from beeverforge.product import action_sessions
-
         follow = action_sessions.after_an_answer(project, module, int(entry["number"]),
                                                  language=lang, spoken=spoken, by=user)
         if follow:
             said += "\n\n" + follow
-    return said
-
-
-def _the_questions_it_settles(project, module, entry: dict, lang) -> tuple[list[str], dict]:
-    """`(the open questions a decision answers, them in the person's language)` — only for a
-    decision taken in the open gate conversation of its own requirement; `([], {})` for any other.
-    One model call names them by index. A call that fails is
-    `BEEVERFORGE_GATE_QUESTIONS_NOT_MATCHED` in the log: the decision is recorded and the
-    questions stay open, never guessed at."""
-    from beeverforge.product import action_sessions
-    from beeverforge.product.language import recorded
-
-    item = action_sessions.the_gate_of_a_conversation(
-        project, str(entry.get("conversation") or ""), entry.get("number"))
-    if item is None:
-        return [], {}
-    questions = action_sessions.session_questions(item)
-    if not questions:
-        return [], {}
-    try:
-        settled, spoken = action_sessions.which_it_settles(
-            project, module, number=int(entry["number"]), questions=questions,
-            decision=str(entry.get("decision") or ""), person_language=str(lang or ""),
-            record_language=recorded(project))
-        if not settled:
-            log.warning("BEEVERFORGE_GATE_QUESTIONS_NOT_MATCHED requirement=%s - the decision "
-                        "settles none of its %d open questions; it is recorded and they stay "
-                        "open", entry.get("number"), len(questions))
-        return settled, spoken
-    except Exception as exc:  # noqa: BLE001 — said; the decision is still recorded
-        log.warning("BEEVERFORGE_GATE_QUESTIONS_NOT_MATCHED requirement=%s (%s) — the decision is "
-                    "recorded and its questions stay open", entry.get("number"), str(exc)[:120])
-        return [], {}
+    return _unchanged(said, result)
 
 
 def _confirm_close(project, entry, *, module, user, lang) -> str:
@@ -724,11 +970,11 @@ def _confirm_correct(project, entry, *, module, user, lang) -> str:
     # THE SAME TWO READINGS OF AN OK AS CLOSE AND ALIGN. A measure is how many criteria went with
     # the old text; anything else is what did not happen, said after the headline.
     measured = bool(_A_MEASURE.fullmatch((getattr(result, "detail", "") or "").strip()))
-    return _still_to_say(
+    return _unchanged(_still_to_say(
         card_corrected(number=entry["number"], existed=bool(result.existed),
                        noted=not _unfinished(result), criteria_removed=measured, language=lang,
                        agent_name=getattr(cfg, "agent_name", "") or ""),
-        result, lang, project=project)
+        result, lang, project=project), result)
 
 
 def _confirm_adjust(project, entry, *, module, user, lang) -> str:
@@ -763,6 +1009,17 @@ def _confirm_accept_change(project, entry, *, module, user, lang) -> str:
     return _still_to_say(headline(result, language=lang), result, lang, project=project)
 
 
+def _confirm_tests(project, entry, *, module, user, lang) -> str:
+    """the act that runs the project's pipeline for the evidence of a card's tests."""
+    from beeverforge.runtime import test_evidence
+
+    begun, said = test_evidence.start(
+        project, entry["number"], pipeline=str(entry.get("pipeline") or ""),
+        branch=str(entry.get("branch") or ""), by=user,
+        conversation=str(entry.get("conversation") or ""), language=lang)
+    return said if begun else Refused(said)
+
+
 def _confirm_align(project, entry, *, module, user, lang) -> str:
     """the act that changes what gets BUILT."""
     result = module.align_card(entry["number"], requirement=entry["requirement"], actor=user)
@@ -792,25 +1049,56 @@ def _confirm_waits(project, entry, *, module, user, lang) -> str:
                                   **({"because": reason} if reason else {}))
     if not result.ok:
         return _refused(result, lang, project=project)
-    from beeverforge.product.voice import waits_recorded
+    from beeverforge.product.voice import waits_not_there, waits_recorded
 
+    # WHAT THE CARD SAYS NOW IS WHAT IS REPORTED, never that the call came back: read back, and a
+    # card that does not hold the decision, or could not be read, is said as that
+    held = getattr(module, "waits_held", None)
+    if callable(held):
+        # read by the card's own spelling, which `correct_split` answers (a key typed in lowercase)
+        from beeverforge.contracts.refs import canonical_ref
+
+        now = held(canonical_ref(getattr(result, "ref", "")) or str(entry["number"]))
+        if now is None or {_bare_ref(w) for w in now} != {_bare_ref(w) for w in waits}:
+            log.warning("BEEVERFORGE_PRODUCT_WAITS_NOT_HELD project=%s card=%s read=%s — a "
+                        "decision was sent to the card and is not confirmed",
+                        getattr(project, "name", "?"), entry["number"], now is not None)
+            kind = Unread if now is None else NotDone
+            return kind(waits_not_there(number=entry["number"], read=now is not None,
+                                        language=lang))
     # TWO MARKS, `align`'s pattern: the card's fence, then the note saying who decided it — a note
     # that could not be left is said, never claimed
-    return _still_to_say(
+    # …AND A DECISION THE CARD ALREADY HELD IS NOT ONE WRITTEN NOW, like every other act's
+    return _unchanged(_still_to_say(
         waits_recorded(number=entry["number"], waits=waits, noted=not _unfinished(result),
                        already=bool(result.existed), language=lang),
-        result, lang, project=project)
+        result, lang, project=project), result)
 
 
 def _confirm_breakdown(project, entry, *, module, user, lang) -> str:
     """the requirement's cards, started on the worker (#565 slice c, #563 slice 18b): the yes is
     the person's, so `asked_for` is True, and the conversation the entry was asked in is told what
     was filed when the breakdown ends."""
-    from beeverforge.product import breaking
+    from beeverforge.product import breaking, unfiled
     from beeverforge.product.staging import requester_of
-    from beeverforge.product.voice import breakdown_begun, breakdown_not_begun
+    from beeverforge.product.voice import (
+        breakdown_begun,
+        breakdown_not_begun,
+        parts_kept,
+        parts_not_kept,
+    )
 
     number = int(entry["number"])
+    missing = list(entry.get("missing") or ())
+    if missing:
+        # WRITTEN DOWN FIRST, AND NOTHING STARTS WITHOUT IT (`product/lacking.py`): a breakdown that
+        # finds no part named is of the whole requirement, which is not what the yes answered
+        try:
+            unfiled.name(project, number, missing, language=lang)
+        except Exception:  # noqa: BLE001 — a ledger that took nothing is a sentence
+            log.exception("BEEVERFORGE_PRODUCT_PARTS_NOT_KEPT project=%s req=%s — the breakdown "
+                          "was not started", getattr(project, "name", "?"), number)
+            return NotDone(parts_not_kept(number=number, language=lang))
     try:
         how = breaking.start_now(project, number, actor=user, asked_for=True,
                                  conversation=str(entry.get("conversation") or ""),
@@ -823,11 +1111,14 @@ def _confirm_breakdown(project, entry, *, module, user, lang) -> str:
     if how == breaking.WAITS:
         from beeverforge.product.voice import breakdown_waits_for_code
 
-        return breakdown_waits_for_code(number=number, language=lang)
+        # NOTHING WRITTEN NOW: the requirement's cards wait for its code (the review of the fix)
+        return Already(breakdown_waits_for_code(number=number, language=lang))
     from beeverforge.product.plans import BROKEN_DOWN
 
     _requirement_moved(project, number, BROKEN_DOWN)
-    return breakdown_begun(number=number, running=how == breaking.RUNNING, language=lang)
+    running = how == breaking.RUNNING
+    return (breakdown_begun(number=number, running=running, language=lang)
+            + (" " + parts_kept(language=lang) if missing and running else ""))
 
 
 def _confirm_refine(project, entry, *, module, user, lang) -> str:
@@ -874,7 +1165,8 @@ def _confirm_draft(project, entry, *, module, user, lang) -> str:
         # more — no cards are opened for it, and the requirement it came from still waits for its
         # second yes (`then`, staged by `confirm` after this)
         return written_up(title=entry["answer"].draft.title, url=result.url,
-                          merged=getattr(result, "merged", True), number=number, language=lang)
+                          merged=getattr(result, "merged", True), number=number, language=lang,
+                          questions=getattr(entry["answer"].draft, "questions", None))
     said = written_up(title=entry["answer"].draft.title, url=result.url,
                       # "landed in the base" and "still a proposal nobody merged" are different
                       # facts and get different sentences — the second one also warns that she
@@ -889,7 +1181,9 @@ def _confirm_draft(project, entry, *, module, user, lang) -> str:
                       # as a fallback for a result that carries none, never as a correction of
                       # one that does.
                       number=number,
-                      language=lang)
+                      language=lang,
+                      # NOT OFFERED FOR AGREEMENT WHILE A QUESTION OF IT IS OPEN
+                      questions=getattr(entry["answer"].draft, "questions", None))
     # WHERE THE PLAN STANDS (#485), on the write that happened — merged or not, it is written
     plan = _plan_written(project, entry, number, lang)
     said += plan
@@ -918,14 +1212,23 @@ def _confirm_draft(project, entry, *, module, user, lang) -> str:
     # A PRODUCT BEFORE ITS CODE FILES THEM TOO (#1085, review): the file stayed with the
     # conversation there, because this ran only where cards are opened
     documents, said = _the_documents(module, project, entry, user, lang, said)
+    # THE SECOND YES IS ASKED ONLY WHEN IT WOULD BE TAKEN (2026-12-13): this yes writes the draft's
+    # open questions and, with them, what refuses the agreement — which was asked for right here
+    # and then refused. What is said instead names each question, to be answered right here
+    from beeverforge.product.action_sessions import why_not_agreed_yet
+    from beeverforge.product.staging import requester_of
+
+    held = why_not_agreed_yet(module, number, actor=requester_of(entry) or user, language=lang)
     if code_less:
         from beeverforge.product.voice import written_before_code
 
-        said, cards = said + "\n\n" + written_before_code(number=number, language=lang), []
+        said, cards = said + "\n\n" + written_before_code(number=number, held=held,
+                                                          language=lang), []
     else:
         said, cards = _the_official_cards(module, number, user, project, lang, said, entry=entry,
-                                          documents=documents, into=results)
-    follow = _what_waits_after_the_cards(project, entry, results, number, cards, code_less, lang)
+                                          documents=documents, into=results, held=held)
+    follow = _what_waits_after_the_cards(project, entry, results, number,
+                                         [] if held else cards, code_less and not held, lang)
     if follow:
         said += "".join(text for _entry, text in follow)
         entry["next"] = _chained([e for e, _text in follow])
@@ -933,10 +1236,12 @@ def _confirm_draft(project, entry, *, module, user, lang) -> str:
 
 
 def _the_official_cards(module, number: int, user: str, project, lang, said: str, *,
-                        entry: dict | None = None, documents=None, into: list | None = None):
+                        entry: dict | None = None, documents=None, into: list | None = None,
+                        held: str = ""):
     """`said` plus the card sentence, and the refs of the cards opened for a just-written
     requirement — ([], unchanged) when none could be. `entry` is the draft that was confirmed:
-    where it was asked, and by whom, is where its delivery is announced (`_whose`).
+    where it was asked, and by whom, is where its delivery is announced (`_whose`). `held` is what
+    is said instead of asking for the agreement, when it would be refused.
 
     NEVER COSTS THE WRITE: the requirement is in the base when this runs; a card that could not
     be opened is logged under its own code and the person is told what did land. TWO MARKS PER
@@ -958,7 +1263,7 @@ def _the_official_cards(module, number: int, user: str, project, lang, said: str
         into.extend(results)
     cards = [str(r.ref) for r in results if getattr(r, "ok", False) and getattr(r, "ref", "")]
     if cards:
-        said += "\n\n" + cards_opened_awaiting(cards=cards, number=number, language=lang,
+        said += "\n\n" + cards_opened_awaiting(cards=cards, number=number, language=lang, held=held,
                                                 backlog=_board_word(module, "backlog"))
     for result in results:
         if getattr(result, "ok", False):
@@ -1093,8 +1398,181 @@ def _confirm_tl_answer(project, entry, *, module, user, lang) -> str:
         return _refused(result, lang, project=project)
     already = getattr(result, "already", "")
     if already:
-        return tl_answer_said("already", language=lang, where=already)
+        return Already(tl_answer_said("already", language=lang, where=already))
     return tl_answer_said("given", language=lang, ack=getattr(result, "ack", "") or "")
+
+
+def _confirm_file(project, entry, *, module, user, lang) -> str:
+    """What a person shared, filed on their yes (K3): each file into the product's documents with
+    its title, audience and provenance, and — for a card — cited on it through its door."""
+    from beeverforge.product import shared_files
+    from beeverforge.product.documents_view import doc_id
+    from beeverforge.product.voice import files_filed
+
+    filed, failed = shared_files.file_them(project, module, entry, by=user)
+    card = str(entry.get("for_card") or "")
+    cited = shared_files.cite_on_card(project, card, filed, by=user) if (card and filed) else None
+    said = files_filed(filed=filed, failed=failed, card=card,
+                       cited=cited is None or cited.ok,
+                       why=getattr(cited, "why", "") if cited is not None else "", language=lang)
+    on = [card] if (cited is not None and cited.ok) else []
+    return Filings(said, filed=[{"id": doc_id(f.path), "name": f.title or f.name or f.path,
+                                 "cards": list(on)} for f in filed])
+
+
+def _confirm_instruct(project, entry, *, module, user, lang) -> str:
+    """A card's instruction, written as the person's on their yes, and the ask to queue it (K3)."""
+    from beeverforge.product import shared_files
+    from beeverforge.product.voice import instruction_refused, instruction_written
+
+    card = str(entry.get("number") or "").lstrip("#")
+    text = str(entry.get("instruction") or "")
+    if not text.strip():
+        # NEVER A HEADER WITH NOTHING UNDER IT, and never "I wrote" for it
+        return Unwritten(instruction_refused("empty", card=card, language=lang))
+    told = shared_files.instruct_card(project, card, text, by=user,
+                                      conversation=str(entry.get("conversation") or ""))
+    if not told.ok:
+        return Unwritten(instruction_written(card=card, written=False, why=told.why,
+                                             language=lang))
+    queued = shared_files.ask_to_queue(project, card, by=user)
+    # NOTHING SAID BY THE TECH LEAD AND A REASON GIVEN: it was never asked (`ask_to_queue` says why)
+    asked = bool(queued.said or queued.ok)
+    return instruction_written(card=card, written=True, queued=queued.ok, first=text,
+                               said=queued.said or queued.why, why=queued.why, asked=asked,
+                               language=lang)
+
+
+def _bare_ref(ref) -> str:
+    from beeverforge.contracts.refs import canonical_ref
+
+    return canonical_ref(ref).upper()
+
+
+def _confirm_together(project, entry, *, module, user, lang) -> str:
+    """SEVERAL PROPOSALS UNDER ONE YES (`engine._stage_together`): each part performed by its own
+    executor, in the order shown, and what each did said and recorded card by card. A part that
+    broke never loses the next one; what a part leaves to ask next — the cards past the bound, the
+    ones the product's semaphore refused — is asked next, whole."""
+    from beeverforge.product.voice import batch_broke
+
+    said, rows, follow = [], [], []
+    for part in [dict(p) for p in entry.get("parts") or [] if isinstance(p, dict)]:
+        kind = str(part.get("kind") or "")
+        before = _writes_so_far(module)
+        try:
+            done = _EXECUTORS[kind](project, part, module=module, user=user, lang=lang)
+        except Exception:  # noqa: BLE001 — one part's write must never cost the others theirs
+            log.exception("BEEVERFORGE_PRODUCT_TOGETHER_PART_BROKE project=%s act=%s — the other "
+                          "parts go on", getattr(project, "name", "?"), kind)
+            done = NotDone(batch_broke(language=lang))
+        if kind != "batch" and _refused_for_contention(module, before):
+            follow.append({k: v for k, v in part.items() if k != "next"})
+            entry[_PUT_BACK] = True
+        elif isinstance(part.get("next"), dict):
+            follow.append(part["next"])
+            entry[_PUT_BACK] = entry.get(_PUT_BACK) or bool(part.get(_PUT_BACK))
+        mine = list(getattr(done, "performed", None) or []) or [_performed_row(part, done)]
+        if kind != "batch" and any(r.get("written") for r in mine):
+            wrote(module)
+        rows += mine
+        said.append(str(done))
+    if follow:
+        entry["next"] = follow[0] if len(follow) == 1 else {
+            "kind": "together", "parts": follow, "channel": entry.get("channel") or "",
+            "asked_by": entry.get("asked_by") or ""}
+    text = "\n\n".join(said)
+    stands = any(r.get("written") or r.get("unchanged") for r in rows)
+    return _with_performed(text if stands else Refused(text), rows)
+
+
+def _confirm_batch(project, entry, *, module, user, lang) -> str:
+    """SEVERAL DECISIONS OF ONE KIND, ON ONE YES (the call of 2026-12-12): each item performed by
+    its own act's executor — what a card waits for through `correct_split`, a close through
+    `close_card`: each card's own door, with its own note that the decision was the person's — and
+    what each did said card by card.
+
+    A FAILURE ON ONE CARD NEVER LOSES THE OTHERS. An item its door refused, or whose write raised,
+    is said with its reason and what to do about it, and the next item is written all the same;
+    an item the product's semaphore refused (`_refused_for_contention`) is staged again under the
+    same key (`next`), so the person's next yes writes it. Nothing written at all is a refusal —
+    the one word every refused card shared, or none — so a click is told `refused`, never
+    `done`."""
+    from beeverforge.product.voice import batch_broke, batch_written
+
+    kind = str(entry.get("of") or "")
+    run = _EXECUTORS.get(kind)
+    items = [i for i in entry.get("items") or [] if isinstance(i, dict)]
+    if run is None or run is _confirm_batch or not items:
+        log.error("BEEVERFORGE_PRODUCT_BATCH_UNREADABLE project=%s act=%r items=%d — a yes found "
+                  "a batch it cannot perform; nothing was written", getattr(project, "name", "?"),
+                  kind, len(items))
+        return NotDone(batch_written(kind, written=[], failed=[], language=lang))
+    written: list[tuple[str, str]] = []
+    failed: list[tuple[str, str]] = []
+    refusals: list[str] = []
+    unread: list[tuple[str, str]] = []
+    busy: list[dict] = []
+    for item in items:
+        card = str(item.get("number") or "")
+        before = _writes_so_far(module)
+        try:
+            said = run(project, item, module=module, user=user, lang=lang)
+        except Exception:  # noqa: BLE001 — one card's write must never cost the others theirs
+            log.exception("BEEVERFORGE_PRODUCT_BATCH_ITEM_BROKE project=%s act=%s card=%s — the "
+                          "other cards go on", getattr(project, "name", "?"), kind, card)
+            failed.append((card, batch_broke(language=lang)))
+            refusals.append("")
+            continue
+        if _refused_for_contention(module, before):
+            busy.append(item)
+        elif isinstance(said, Unread):
+            unread.append((card, str(said)))
+        elif isinstance(said, Refused | NotDone):
+            failed.append((card, str(said)))
+            refusals.append(str(getattr(said, "refusal", "") or ""))
+        else:
+            # the sentence itself, so a card found unchanged is recorded so (`Already`)
+            written.append((card, said))
+            if _written(said):
+                # EACH CARD THE BATCH WROTE IS A WRITE OF THE TURN, counted as it is written
+                # (#1016): the batch runs the table's executors itself, so it counts them as
+                # `confirm` does — a Stop heard at a later card ends the batch there, and the line
+                # it says knows that the cards already written stay
+                wrote(module)
+    if busy:
+        # STAGED AGAIN FOR THE NEXT YES: `confirm` stages what an executor leaves in `next` — PUT
+        # BACK, as a single act refused for contention is (`_PUT_BACK`)
+        entry["next"] = {**{k: v for k, v in entry.items()
+                            if k not in ("next", "items", "more", "staged_at", _PUT_BACK)},
+                         "items": busy, "more": []}
+        entry[_PUT_BACK] = True
+    log.info("BEEVERFORGE_PRODUCT_BATCH_WRITTEN project=%s act=%s written=%d refused=%d unread=%d "
+             "busy=%d", getattr(project, "name", "?"), kind, len(written), len(failed),
+             len(unread), len(busy))
+    said = batch_written(kind, written=written, failed=failed, unread=unread,
+                         busy=[str(i.get("number") or "") for i in busy], language=lang)
+    # WHAT IT PERFORMED, CARD BY CARD, in the order the cards were written (the sandbox check of
+    # 2026-12-12): the role reads it at its next turn as the platform's record of each write
+    from beeverforge.contracts.refs import ref_label
+    from beeverforge.product.voice import batch_busy
+
+    rows = ([{"act": kind, "card": ref_label(card), "written": _written(s),
+              "unchanged": isinstance(s, Already), "said": str(s)} for card, s in written]
+            + [{"act": kind, "card": ref_label(card), "written": False, "unchanged": False,
+                "said": s} for card, s in [*failed, *unread]]
+            + [{"act": kind, "card": ref_label(i.get("number")), "written": False,
+                "unchanged": False, "said": batch_busy(language=lang)} for i in busy])
+    if written:
+        return _with_performed(said, rows)
+    words = set(refusals)
+    return _with_performed(Refused(said, refusal=next(iter(words)) if len(words) == 1 else ""),
+                           rows)
+
+
+#: Set on a batch whose cards the product's semaphore refused (`_confirm_batch`): its `next` is
+#: those cards PUT BACK under the person's yes, not a new question, and `confirm` stages it so.
+_PUT_BACK = "_put_back"
 
 
 def _bare_id(decorated: str) -> str:
@@ -1105,6 +1583,8 @@ def _bare_id(decorated: str) -> str:
 #: ended with a bare `if waiting and is_yes(...)`, so an entry whose kind nobody typed is a
 #: requirement draft. Changing that here would silently stop writing requirements.
 _EXECUTORS = {
+    "file": _confirm_file,
+    "instruct": _confirm_instruct,
     "queue": _confirm_queue,
     "defect": _confirm_defect,
     "ticket": _confirm_ticket,
@@ -1123,6 +1603,9 @@ _EXECUTORS = {
     "refine": _confirm_refine,
     "manual_verify": _confirm_manual_verify,
     "tl_answer": _confirm_tl_answer,
+    "tests": _confirm_tests,
+    "batch": _confirm_batch,
+    "together": _confirm_together,
 }
 
 #: THE PROPOSALS A CARD'S OWN REQUESTER MAY SAY YES TO, though no allowlist names them (#448). The
@@ -1130,7 +1613,18 @@ _EXECUTORS = {
 #: the change THEY asked for, judged by the one person who tried it — `withdraw_card`'s rule for the
 #: card's own controls (#384), asked of the module that reads the card (`may_send_back`). Every
 #: other kind still needs an approver. Its other half since slice 3: their "that's it" on it.
-_THE_REQUESTERS_OWN = frozenset({"adjust", "accept_change"})
+_THE_REQUESTERS_OWN = frozenset({"adjust", "accept_change", "instruct"})
+
+
+def _their_own_files(entry: dict, user: str) -> bool:
+    """Filing what THEY shared (K3): every file of the act was sent by this person, here. A guest is
+    nobody (`is_guest`): the chat user an add-on could not map to a person files nothing on their
+    own word."""
+    from beeverforge.product.speaker import is_guest
+
+    files = entry.get("files") or []
+    return (str(entry.get("kind") or "") == "file" and bool(user) and not is_guest(user)
+            and bool(files) and all(str(f.get("shared_by") or "") == user for f in files))
 
 
 def _their_delivery_did_not_work(entry: dict, user: str) -> bool:
@@ -1236,7 +1730,7 @@ def _may_say_yes(project, entry: dict, user: str, *, via: str, module=None) -> s
     if _their_delivery_did_not_work(entry, user):
         return ""
     if (_their_own_draft(entry, user) or _their_own_question(entry, user)
-            or _their_own_answer(entry, user)):
+            or _their_own_answer(entry, user) or _their_own_files(entry, user)):
         return ""
     if str(entry.get("kind") or "") in _THE_REQUESTERS_OWN and user:
         if module is None:
@@ -1246,8 +1740,12 @@ def _may_say_yes(project, entry: dict, user: str, *, via: str, module=None) -> s
         asks = getattr(module, "may_send_back", None)
         if callable(asks) and asks(str(entry.get("number") or ""), user):
             return ""
-        from beeverforge.product.voice import accept_change_said, adjust_said
+        from beeverforge.product.voice import accept_change_said, adjust_said, instruction_refused
 
+        if entry.get("kind") == "instruct":
+            # NOT "nothing was sent back": they tried to instruct a card, not to send one back
+            return instruction_refused("not_yours", card=str(entry.get("number") or ""),
+                                       language=getattr(project, "language", None))
         # THE REFUSAL OF THE ACT THEY TRIED, never another's: "nothing was sent back" to a yes
         said = accept_change_said if entry.get("kind") == "accept_change" else adjust_said
         from beeverforge.product.module import approvers_of
@@ -1258,7 +1756,7 @@ def _may_say_yes(project, entry: dict, user: str, *, via: str, module=None) -> s
 
 
 def confirm(project, *, key: str, entry: dict, fingerprint: str = "", module, user: str,
-            lang=None, on_it=None, via: str = "api") -> str:
+            lang=None, on_it=None, via: str = "api", restated: str = "") -> str:
     """A person said yes to what is staged at `key`. Returns what to say back.
 
     `may_act` → `consume` (compare-and-swap) → perform → compose, in that order and never another.
@@ -1319,10 +1817,17 @@ def confirm(project, *, key: str, entry: dict, fingerprint: str = "", module, us
     from beeverforge.product.progress import stage
 
     stage("writing")
+    if restated and str(performed.get("kind") or "") == "instruct":
+        # THE PERSON'S YES POINTED AT THEIR OWN MESSAGE ("as stated in my previous message"): what
+        # is written is that message, read from the conversation by the caller (the live defect of
+        # 2026-12-12) — never the role's rendering of it
+        performed = {**performed, "instruction": restated}
     run = _EXECUTORS.get(str(performed.get("kind") or ""), _confirm_draft)
     before = _writes_so_far(module)
     said = run(project, performed, module=module, user=user, lang=lang)
-    if _refused_for_contention(module, before):
+    # A BATCH KEEPS ITS OWN ACCOUNT, card by card (`_confirm_batch`): read whole here, one card the
+    # semaphore refused before others were written would stage the written ones again
+    if str(performed.get("kind") or "") != "batch" and _refused_for_contention(module, before):
         # A YES IS NEVER LOST TO CONTENTION (#269 slice 3, ADR-0051 D10). The write waited for
         # the product's semaphore and did not get it, or the write sequence kept moving past every
         # round — nothing was written, and the person was told to ask again. The proposal was
@@ -1337,21 +1842,39 @@ def confirm(project, *, key: str, entry: dict, fingerprint: str = "", module, us
         # this is the proposal the person already had, and the staging door's stop is not its
         with stop.holding(None):
             return remember(key, again, lang=lang, project=project) + said
+    put_back = bool(performed.pop(_PUT_BACK, False))
+    # WHAT THIS YES PERFORMED, card by card, travels on its sentence (the sandbox check of
+    # 2026-12-12): a batch said its own (`_confirm_batch`), and any other act is one row
+    if not getattr(said, "performed", None):
+        said = _with_performed(said, [_performed_row(performed, said)])
     # A YES THAT WAS CARRIED OUT IS A WRITE (#1016). Counted HERE, where every executor of the
-    # table runs and nowhere else, so an executor written tomorrow cannot forget it, whatever door
-    # its writes go through: a Stop heard after a close — at the second yes staged just below —
-    # said "nothing was recorded" over a card already closed. (An act a Stop ends part-way is
+    # table runs (and, card by card, in the batch that runs them itself), so an executor written
+    # tomorrow cannot forget it, whatever door its writes go through: a Stop heard after a close —
+    # at the second yes staged just below — said "nothing was recorded" over a card already
+    # closed. WRITTEN AS WHAT IT PERFORMED SAYS (`_written`): an act refused or broken, one that
+    # found it already so, or one after which nothing was written is the platform's record of no
+    # write, and the line a stopped turn says agrees with it. (An act a Stop ends part-way is
     # counted by the doors it went through; the yes itself was recorded when it was taken.)
-    if not isinstance(said, Refused | NotDone):
+    for row in getattr(said, "performed", None) or ():
+        row.setdefault("by", user)   # WHOSE YES, kept with what it did (`facts.render_written`)
+    if any(row.get("written") for row in getattr(said, "performed", None) or ()):
         wrote(module)
     # THE SECOND YES IS STAGED BY THE FIRST (ADR-0047). An executor that leaves `next` on what it
     # performed is asking the conversation one more question; it waits under the same key, so the
     # person's next yes finds it exactly where this one was found.
     follow = performed.get("next") or performed.get("then")
     if isinstance(follow, dict) and follow:
+        from beeverforge.product import stop
         from beeverforge.product.staging import remember
 
-        remember(key, follow, lang=lang, project=project)
+        if put_back:
+            # A BATCH'S CARDS THE SEMAPHORE REFUSED ARE PUT BACK, NOT STAGED (#1016), as a single
+            # act refused for contention is: a Stop pressed meanwhile does not lose the person's
+            # yes to them
+            with stop.holding(None):
+                remember(key, follow, lang=lang, project=project)
+        else:
+            remember(key, follow, lang=lang, project=project)
     # THE CASE IS FILED with what the executor said — the ref and the URL a person can follow.
     from beeverforge.product import case as _case
     _case.hook("filed", project, key, performed, said=said)
@@ -1469,9 +1992,10 @@ def breakdown_told(project, number: int, results, *, asked_for: bool, module=Non
     Two shapes, and they are not the same news:
       - a person asked (`asked_for`): the breakdown sentence, which says what landed, what was
         already there, what failed and why — the module's refusal of an unagreed requirement too;
-      - an acceptance's second act: the same sentence when something landed; the module's own
-        refusal of a reading of the code (#182); and otherwise that nothing was filed, that the
-        agreement holds, and that asking again retries."""
+      - an acceptance's second act: the same sentence when something landed, or when a card only
+        its writer can mend is asked for again or told to the operators (`retry`, `notice`); the
+        module's own refusal of a reading of the code (#182); and otherwise that nothing was
+        filed, that the agreement holds, and that asking again retries."""
     lang = language or getattr(project, "language", None)
     if results is None:
         # IT DID NOT FINISH, AND MAY HAVE FILED SOME (review of #619): never "nothing was filed"
@@ -1488,7 +2012,10 @@ def breakdown_told(project, number: int, results, *, asked_for: bool, module=Non
     if waiting is not None:
         # THE SINK'S OWN WAIT (#992), said as the module said it — never "nothing was filed"
         return str(getattr(waiting, "detail", "") or "")
-    if asked_for or any(getattr(r, "ok", False) for r in results):
+    # A CARD ONLY ITS WRITER CAN MEND is asked for again, or told to the operators: never "ask me
+    # to break it down again" over it, which would hand the person what is not theirs to do
+    if asked_for or any(getattr(r, "ok", False) or getattr(r, "retry", False)
+                        or getattr(r, "notice", "") for r in results):
         if module is None:
             from beeverforge.product.module import ProductModule
 
@@ -1496,7 +2023,7 @@ def breakdown_told(project, number: int, results, *, asked_for: bool, module=Non
         return _breakdown_reply(results, number, "", lang, project=project,
                                 backlog=_board_word(module, "backlog"))
     failed = [r for r in results if not getattr(r, "ok", False)]
-    detail = _client_detail(failed[0].detail, lang, project=project) if failed else ""
+    detail = _why(failed[0], lang, project=project) if failed else ""
     said = _said(lang)
     return (said["no_breakdown"] + (f": {detail}" if detail else said["no_breakdown_now"])
             + said["agreement_holds"])
@@ -1526,7 +2053,7 @@ def _refine_reply(result, number: str, name: str, lang=None, project=None) -> st
     if getattr(result, "existed", False):
         from beeverforge.product.voice import refine_refused
 
-        return head + refine_refused(number=number, language=lang)
+        return Already(head + refine_refused(number=number, language=lang))
     from beeverforge.product.voice import criteria_written
 
     # the count is shown only when there is a count: the same field carries the residue instead
@@ -1546,9 +2073,10 @@ def _breakdown_reply(results, number: int, name: str, lang=None, project=None, *
                      backlog: str = "", marked: bool = True) -> str:
     """What the client reads after a requirement was broken into tasks.
 
-    BOTH failure branches pass through `_client_detail`: the guard that found the second one is the
-    reason it exists — four sites were sanitised by hand and this fifth, inside a reply builder
-    rather than a handler branch, was missed. A per-site fix would have shipped looking complete.
+    BOTH failure branches pass through `_client_detail` (`_why`): the guard that found the second
+    one is the reason it exists — four sites were sanitised by hand and this fifth, inside a reply
+    builder rather than a handler branch, was missed. A per-site fix would have shipped looking
+    complete.
 
     AND `ok` IS THREE OUTCOMES HERE, NOT ONE — the FIFTH two-write branch, and the last to learn the
     rule `close`, `defect`, `align` and `refine` share. `_file_one` creates the issue and then
@@ -1567,9 +2095,22 @@ def _breakdown_reply(results, number: int, name: str, lang=None, project=None, *
     (`WriteResult.front`), "k of n filed", each front not filed with its cause, and the fronts filed
     waiting on it — `_summary`. A row that carries no front (an older worker's) is said as before.
     """
-    from beeverforge.product.voice import breakdown_routed, column_said
+    from beeverforge.product.voice import breakdown_routed, column_said, parts_already_there
+    from beeverforge.product.voice import parts_have_cards as have_cards
 
     head = f"{name}: " if name else ""
+    # A PART A PERSON NAMED THAT TURNED OUT TO HAVE ITS CARD (`product/lacking.py`) is said by name,
+    # with the card: "already split into tasks" answers another question
+    carried = [(r.part, r.ref) for r in results
+               if r.ok and r.ref and getattr(r, "existed", False) and getattr(r, "part", "")]
+    if carried and len(carried) == len(results):
+        return head + have_cards(carried, number=number, language=lang)
+    if carried:
+        others = [r for r in results if not (r.ok and getattr(r, "part", "")
+                                             and getattr(r, "existed", False))]
+        return (_breakdown_reply(others, number, name, lang, project, backlog=backlog,
+                                 marked=marked)
+                + "\n\n" + parts_already_there(carried, language=lang))
     # A FRONT THAT WAS A DELIVERABLE FOR THE REQUIREMENTS AND NOT A CARD (S3) is said in its own
     # sentence, and is never counted among the cards
     routed = [r for r in results if getattr(r, "routed", None)]
@@ -1586,7 +2127,7 @@ def _breakdown_reply(results, number: int, name: str, lang=None, project=None, *
         return _summary(results, head, lang, project=project)
     # EVERY FRONT THAT WAS NOT OPENED, each in its own sentence (#576): the first alone was said,
     # and a front held because the one it builds on was refused went unnamed behind it
-    told = list(dict.fromkeys(_client_detail(r.detail, lang, project=project) for r in failed))
+    told = list(dict.fromkeys(_why(r, lang, project=project) for r in failed))
     if failed and len(failed) == len(results):
         return head + " ".join(told)
     if not results:
@@ -1669,7 +2210,7 @@ def _summary(results, head: str, lang, *, project=None) -> str:
     landed = [r for r in results if r.ok]
     # BY POSITION, NEVER BY TITLE (#487): two fronts of one title would each be said with the
     # other's waiting fronts
-    not_filed = [(r.front, _client_detail(r.because or r.detail, lang, project=project),
+    not_filed = [(r.front, _why(r, lang, project=project, detail=r.because or r.detail),
                   [w.front for w in landed if getattr(w, "waiting_at", 0) == at],
                   getattr(r, "question", ""), getattr(r, "proposed", ""))
                  for at, r in enumerate(results, 1) if not r.ok]
@@ -1871,11 +2412,21 @@ def answer_staged(project, *, token: str, approved: bool, user: str, module=None
     same function. What the detour cost was the panel reaching into a vendor package to run a
     write, and a second read of the staged entry between the fingerprint check and the pop.
     """
-    from beeverforge.product.staging import _expired_recently, pending_for, proposal_token
+    from beeverforge.product.language import CLICKED_YES, held_where
+    from beeverforge.product.staging import (
+        _expired_recently,
+        conversation_of,
+        pending_for,
+        proposal_token,
+    )
 
-    lang = getattr(project, "language", None)
     key, _, fingerprint = (token or "").partition("|")
     entry = pending_for(key, project=project)
+    # A CLICK IS ANSWERED IN THE LANGUAGE ITS CONVERSATION IS HELD IN (2026-12-13), as the typed yes
+    # is: it was answered in the project's, so a proposal read in Portuguese and confirmed with a
+    # button was answered in English. The gates below, the write and its refusals all read it here.
+    project, module = held_where(project, conversation_of(key, entry, person=user), module)
+    lang = getattr(project, "language", None)
     if entry is None:
         if _expired_recently(key, project=project):
             from beeverforge.product.voice import proposal_expired
@@ -1940,8 +2491,6 @@ def answer_staged(project, *, token: str, approved: bool, user: str, module=None
     # word is what the typed path would have carried, because that is the act being recorded.
     # IN THE PROPOSAL'S CONVERSATION, not under its key: a key names one person's proposal in it
     # (#266 slice 4), and the conversation's memory is read by the conversation, not by the key.
-    from beeverforge.product.staging import conversation_of
-
     where = conversation_of(key, entry)
     # AND WHICH MESSAGE IT IS, AND WHAT ANSWERS IT (#402). This recorded the click's "sim" with no
     # id and its answer with no `in_reply_to` — the one pair of rows in a conversation that could
@@ -1954,8 +2503,8 @@ def answer_staged(project, *, token: str, approved: bool, user: str, module=None
     try:
         from beeverforge.memory import transcript
 
-        arrived = transcript.record(project, thread=where, role="person", text="sim", actor=user,
-                                    channel=where, message_id=said_id) or ""
+        arrived = transcript.record(project, thread=where, role="person", text=CLICKED_YES,
+                                    actor=user, channel=where, message_id=said_id) or ""
     except Exception:  # noqa: BLE001 — the record must never cost the person their answer
         log.warning("[%s] could not record the confirming turn", name, exc_info=True)
 
@@ -1998,9 +2547,21 @@ def answer_staged(project, *, token: str, approved: bool, user: str, module=None
         outcome = "refused"
     try:
         if sentence:
+            # WHAT THIS ANSWER ASKS NEXT (K2): an executor may have staged the next yes under the
+            # same key (a draft that landed stages its cards' acceptance), and the person's typed
+            # "sim" answers it only if the record says the last line asked it — as the typed path
+            # records it. Nothing staged: it asks nothing.
+            from beeverforge.product import last_asked
+
+            still = pending_for(key, project=project)
+            asks = (last_asked.staged(proposal_token(key, still)) if still is not None
+                    else last_asked.SAID)
             # HOW LONG THE CLICK'S ANSWER TOOK (#1017), from the click to this line
             transcript.record(project, thread=where, role="agent", text=str(sentence),
-                              channel=where, in_reply_to=said_id, kind=kind, received=arrived)
+                              channel=where, in_reply_to=said_id, kind=kind, received=arrived,
+                              asks=asks, filed=getattr(sentence, "filed", None),
+                              # WHAT THE CLICK'S YES PERFORMED, card by card (2026-12-12)
+                              performed=getattr(sentence, "performed", None))
     except Exception:  # noqa: BLE001 — the reply is already earned; the record must not eat it
         log.warning("[%s] could not record the answer to the confirmation", name, exc_info=True)
     return outcome, sentence

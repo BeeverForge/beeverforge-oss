@@ -192,7 +192,8 @@ def test_each_layer_says_what_went_with_its_count(remembered):
     assert "1 files sent in them" in lines["conversations"], lines
     assert "1 ledger rows" in lines["loops"], lines
     assert "1 card verdicts, 1 preview records, 1 panel messages" in lines["records"], lines
-    assert lines["records"].endswith(", 1 preview allowances"), lines
+    assert lines["records"].endswith(", 1 preview allowances, 0 readiness verdicts, "
+                                     "0 readiness counts, 0 start-check escapes"), lines
     assert "1 intake cases, 2 events told" in lines["intake"], lines
     assert "1 closed cards" in lines["closed cards"], lines
     assert lines["context"].startswith("· context: kept"), lines
@@ -588,6 +589,7 @@ def test_every_kind_it_forgets_is_one_the_store_knows_and_never_the_people():
     from typing import get_args
 
     from beeverforge.identity.people import KIND as PEOPLE
+    from beeverforge.identity.people import NAME_KIND as NAMES
     from beeverforge.memory import people as role_memory
     from beeverforge.memory import thread
     from beeverforge.memory.store import LEDGER_KIND
@@ -597,6 +599,7 @@ def test_every_kind_it_forgets_is_one_the_store_knows_and_never_the_people():
     known = set(get_args(MetricKind))
     assert set(forget.RECORD_KINDS) | {LEDGER_KIND} <= known
     assert PEOPLE not in forget.RECORD_KINDS and PEOPLE != LEDGER_KIND
+    assert NAMES not in forget.RECORD_KINDS, "what a login is called is the deployment's"
     # the card's door keeps a record of every transition (ADR-0055); a forgotten project's cards
     # are removed, and that record must not outlive them
     assert "card_transition" in forget.RECORD_KINDS
@@ -609,7 +612,8 @@ def test_every_kind_it_forgets_is_one_the_store_knows_and_never_the_people():
     # its people - goes with the conversations (`forget.conversations`)
     forgotten = set(forget.RECORD_KINDS) | {LEDGER_KIND, TRANSCRIPT_KIND, thread.KIND,
                                             role_memory.KIND}
-    assert known == forgotten | kept | {PEOPLE}, sorted(known - forgotten - kept - {PEOPLE})
+    assert known == forgotten | kept | {PEOPLE, NAMES}, sorted(
+        known - forgotten - kept - {PEOPLE, NAMES})
 
 
 def test_the_plans_the_role_laid_out_go_with_the_intake_and_another_projects_stay(remembered):

@@ -147,6 +147,7 @@ issue; two unrelated fixes in one file are two.
 
 # The board (already read for you — do NOT run any command to fetch it)
 This is the board AS READ FOR THIS MESSAGE — 6 cards. A card absent from it is absent from this reading, which is not the same as absent from the product: say the first, never the second.
+WHAT A CARD IS NOW — its column, its place in the queue, whether it started, and what awaits approval — is what this reading says. What this conversation, or another one, said of a card's place or state was so WHEN it was said: never repeat it as now, read it here.
 
 ## Done (5)
 (titles left out to save space; the numbers stay. Unmarked means finished and delivered — only what contradicts that is marked.)
@@ -224,7 +225,7 @@ Return ONLY a JSON object (no prose, no code fences):
              "out_of_scope": [str], "target_repo": str, "cites": int,
              "already_on_board": str|null, "builds_on": [int],
              "deliverable": "code"|"document"|"decision", "proves_with": [str],
-             "depends_on": [str]}]}
+             "depends_on": [str], "needs": [[str]], "deliverable_path": str}]}
 Each issue must be ONE cohesive, independent, testable outcome. If describing it honestly needs the
 word "and", split it. Every issue cites the requirement number it executes.
 
@@ -239,24 +240,45 @@ work. Use it whenever an open card covers the same outcome, EVEN IF it is worded
 another language; matching by title is not the test, matching by outcome is. Leave it null when the
 work is genuinely new.
 
-`deliverable` says what the card hands over. `code` is a change to the code repository (an ADR or a
-runbook that lives there is code). `document` is a business document and `decision` something a
-person decides — both belong with the requirements, not with the builder, who only changes the code
-repository: do not write a card for them, write `document` or `decision` so they are told apart.
+`deliverable` says what the card hands over. `code` is a change to the code repository. `document`
+is a document the builder writes — into the repository's docs or the product's documents (an ADR, a
+runbook, an analysis, a mapping) — proven by reading it. `decision` is something a person decides:
+it belongs with the requirements, not with the builder — write `decision` so it is told apart.
 
-`proves_with` has ONE entry per acceptance criterion, in order, naming the check of the project
-that will EXECUTE it: `gate:<name>` for a gate the repositories above declare, or `new test: <path>`
-when the card adds its own test. A criterion no gate can execute (a layout in a project with no
-browser test, a comparison by eye) is first rewritten into one that can be, or the card gets its
-test; only when neither is possible, write `manual-verify` — a person must then accept it before
-the card starts. Never leave a criterion with no check named.
+`proves_with` has ONE entry per acceptance criterion, in order: its PROOF, one of five. Where the
+person, or the requirement, says how it is proven ("proven by reading"), that is the entry.
+`test` (or `new test: <path>`): the project's tests, run by a gate, with a test the card adds or
+changes.
+`gate:<name>`: a gate the repositories above declare. `reading`: the CONTENT of a document the card
+delivers, read by the independent review (never behaviour: anything run, returned, loaded or
+validated is a test). `after-merge` (or `after-merge: <what>`): ONLY that the default branch's
+watched run goes green or the change is deployed — what a run builds, publishes or records is a
+`test` the card adds, that fails without it. `manual-verify`: a person by hand, accepted before the
+start — only when nothing else can prove it. A criterion with no proof named is refused.
 
 `depends_on` is your DECISION about what the card waits for, written on the card: decide, for
 EVERY card of the BOARD (`#12`) a card's text names, whether its delivered work is needed before
 this card can be done and proven, and list only those. A card named for another reason — it does
 another part of the work, it is related, it is different, this card replaces it — is not listed.
+Each entry is ONE card by its number alone (`"#12"`): never a title, a position, a range or a
+sentence. An issue of this same list has no number yet: it goes in `builds_on`, never in
+`depends_on`.
 `"depends_on": []` says the card waits for no card of the board, and that is an answer. A card that
 cites a table, a section or an attachment of a document the builder cannot open must quote the part
 it needs on the card itself.
+
+`needs` has ONE list per acceptance criterion, in order: what the criterion relies on, each as a
+reference the platform resolves before the card is filed and again before it starts —
+`context:<path>` (a document of the product's documents), `requirement:<section>` (a section of the
+requirement the card executes), `code:<path>` (a file or folder of the code repository),
+`attachment:<name>` (a file filed with the requirement), `body:<passage>` (a passage you quoted on
+the card), or `card:#N` (another card's delivery — then list it in `depends_on` too). `[]` when the
+criterion relies on nothing outside the card. Never cite a comment or a conversation: the builder
+cannot open them. A reference that does not resolve refuses the card, and you are told which.
+
+`deliverable_path` is where the card writes its document in the code repository (an analysis, a
+runbook), under a folder the repository has; "" for a card that changes code. A DESIGN RECORD (an
+ADR) goes where this project keeps its design records, when the text above says where: for records
+kept in the product's documents leave it "" and name the record's path there in the objective.
 
 Each `title` is at most 80 characters, counting everything in it, a `REQ-NNNN: ` prefix included: write a shorter one, never a cut one. A longer title is sent back to be written again, and a front with no title within the bound is not opened.

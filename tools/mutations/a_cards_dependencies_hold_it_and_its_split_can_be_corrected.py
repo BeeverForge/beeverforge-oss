@@ -6,8 +6,9 @@ SIX CLAIMS:
   1. **A breakdown writes `depends_on`** from `builds_on`, in the fence, for the bases it filed.
   2. **The pickup reads what a legacy card's criteria name** (card #53), never the card itself, and
      a declared `depends_on` wins over the criteria.
-  3. **A held card says which card it waits for, once** — and a wait that can never end (a card
-     closed without delivery, or not found) is reported and does not hold.
+  3. **A held card says which card it waits for, once** — and a wait that no delivery will end (a
+     card closed without delivery, or not found) holds it and says that, until a person says what
+     it waits for (RE-PINNED 2026-12-14: it used to be reported and not hold).
   4. **`correct_split` loses no criterion of the requirement**: it refuses what no other card
      carries, and what it cannot tell apart from that, and leaves the old text in a comment.
   5. **A wait is only for a card that exists, is not the card itself and makes no circle.**
@@ -22,6 +23,7 @@ TEST = "tests/test_a_cards_dependencies_hold_it_and_its_split_can_be_corrected.p
 AUTHORING = "beeverforge/product/authoring.py"
 MODULE = "beeverforge/product/module.py"
 WAITS = "beeverforge/runtime/waits.py"
+PREDECESSORS = "beeverforge/runtime/predecessors.py"
 ACTIVITIES = "beeverforge/runtime/temporal/activities.py"
 VOICE = "beeverforge/product/voice.py"
 CATALOG = "beeverforge/actions/catalog.py"
@@ -57,9 +59,14 @@ MUTATIONS = [
      "_CARD_REF = re.compile(r\"((?:[\\w.-]+/[\\w.-]+)?#\\d+)\\b(?!\\.\\d)\")"),
 
     # ── 3. the board says it ───────────────────────────────────────────────────────────────────
+    # re-pinned 2026-12-14: a card of a circle is told the circle first
+    # re-pinned 2026-12-17: …and a part whose earlier part's pull request was closed unmerged is
+    # told that before it is told it waits (#1160)
     ("a card that waits never says which card it waits for", ACTIVITIES,
-     "        if tracker is not None:\n            wrote = written(ref)",
-     "        if False:\n            wrote = written(ref)"),
+     "            elif tracker is not None:\n"
+     "                # A PART BEFORE THIS ONE STILL OPEN BUT WITH ITS PULL REQUEST CLOSED",
+     "            elif False:\n"
+     "                # A PART BEFORE THIS ONE STILL OPEN BUT WITH ITS PULL REQUEST CLOSED"),
 
     ("a wait is said again at every tick", ACTIVITIES,
      "    if key in _WAITS_SAID:\n        return",
@@ -74,16 +81,18 @@ MUTATIONS = [
      "    except ZeroDivisionError as exc:  # noqa: BLE001 — the wait holds the card whether or not it was said"),
 
     ("a wait on a card closed without delivery is never reported", ACTIVITIES,
-     "                if verdict is None:\n                    continue",
-     "                if True:\n                    continue"),
+     "        if tracker is not None:\n"
+     "            await asyncio.to_thread(_say_on_the_card, project, tracker, ref,\n"
+     "                                    said_blocked(",
+     "        if False:\n"
+     "            await asyncio.to_thread(_say_on_the_card, project, tracker, ref,\n"
+     "                                    said_blocked("),
 
-    ("a card closed as completed is reported as a dead wait", ACTIVITIES,
-     "dead[dep] = True if closed and withdrawn(card) else None",
-     "dead[dep] = True if closed else None"),
+    ("a card closed as completed is reported as a dead wait", PREDECESSORS,
+     "    if closed and withdrawn(card):\n", "    if closed:\n"),
 
-    ("a card the tracker does not know is never reported", ACTIVITIES,
-     "                    if _not_found(exc):",
-     "                    if False:"),
+    ("a card the tracker does not know is never reported", PREDECESSORS,
+     "            if not_found(exc):\n", "            if False:\n"),
 
     ("a card the tracker could not be asked about is reported as not found", ACTIVITIES,
      "    if isinstance(exc, (LookupError, FileNotFoundError)):\n        return True\n    said = str(exc).lower()",
@@ -119,12 +128,20 @@ MUTATIONS = [
      "        if not only_the_waits and requirement is None:"),
 
     ("a card the factory has is split-corrected", MODULE,
-     "            if not stage or has_started(stage):\n                return WriteResult(ok=False, ref=f\"#{number}\", refusal=NOT_WAITING,",
-     "            if not stage:\n                return WriteResult(ok=False, ref=f\"#{number}\", refusal=NOT_WAITING,"),
+     "            if has_started(stage):\n                # the card's REAL state decides, never the column's name (T1)\n",
+     "            if False:\n                # the card's REAL state decides, never the column's name (T1)\n"),
 
+    # RE-PINNED 2026-12-13: what the card itself meets is read in `_what_a_split_meets`
     ("anybody may correct a split", MODULE,
-     "        if not may_act(self.project, actor, via=self._via):\n            return WriteResult(ok=False, detail=unauthorized_message(self.project),\n                               refusal=NOT_YOURS)\n        ctx = self.context()\n        if not ctx.available:\n            return self._cannot_see_the_product()\n\n        tickets, error = self._read_board()\n        if error:\n            return _could_not(card_said(\"board_unreadable\", language=lang),\n                              act=f\"correct the split of #{number}\"",
-     "        ctx = self.context()\n        if not ctx.available:\n            return self._cannot_see_the_product()\n\n        tickets, error = self._read_board()\n        if error:\n            return _could_not(card_said(\"board_unreadable\", language=lang),\n                              act=f\"correct the split of #{number}\""),
+     "        if not may_act(self.project, actor, via=self._via):\n"
+     "            return WriteResult(ok=False, detail=unauthorized_message(self.project),\n"
+     "                               refusal=NOT_YOURS)\n"
+     "        ctx = self.context()\n        if not ctx.available:\n"
+     "            return self._cannot_see_the_product()\n\n"
+     "        only_the_waits = ",
+     "        ctx = self.context()\n        if not ctx.available:\n"
+     "            return self._cannot_see_the_product()\n\n"
+     "        only_the_waits = "),
 
     ("a verification is written for a criterion the card does not have", MODULE,
      "            if stray is not None:",
@@ -135,21 +152,32 @@ MUTATIONS = [
      "        if False:\n            return WriteResult(ok=True, existed=True, ref=f\"#{number}\")"),
 
     # ── 5. a wait is for a card that exists, not itself, in no circle ──────────────────────────
+    # re-pinned 2026-12-14: cards are compared by `circles.key`
+    # RE-PINNED 2026-12-15: the reason is a `WaitRefused`, said in the person's language
     ("a card may wait for itself", MODULE,
-     "        if canon(ref) == this:\n            return f\"itself ({ref})\"",
-     "        if False:\n            return f\"itself ({ref})\""),
+     '        if circles.key(ref, default_repo) == me:\n'
+     '            return WaitRefused("itself", ref)\n',
+     '        if False:\n'
+     '            return WaitRefused("itself", ref)\n'),
 
+    # re-pinned 2026-12-14: cards are compared by `circles.key`
     ("a card may wait for a card the board does not hold", MODULE,
-     "        if canon(ref) not in known:",
-     "        if False:"),
+     '        if circles.key(ref, default_repo) not in known:\n',
+     '        if False:\n'),
 
+    # re-pinned 2026-12-14: the circle is `circles.through`'s
     ("two cards may wait for each other", MODULE,
-     "            if at == this:\n                return f\"{ref}, which already waits for it\"",
-     "            if False:\n                return f\"{ref}, which already waits for it\""),
+     '        found = circles.through({**graph, me: [circles.key(ref, default_repo)]}, me)\n'
+     '        if found:\n',
+     '        found = circles.through({**graph, me: [circles.key(ref, default_repo)]}, me)\n'
+     '        if False:\n'),
 
+    # re-pinned 2026-12-14: waits still in words are written beside it
     ("the dependency is written without the fence's other keys", AUTHORING,
-     "    front[\"depends_on\"] = waits\n    front[DECIDED_BY]",
-     "    front = {\"depends_on\": waits}\n    front[DECIDED_BY]"),
+     '    front["depends_on"] = waits\n'
+     '    if unread:\n',
+     '    front = {"depends_on": waits}\n'
+     '    if unread:\n'),
 
     # ── 6. the two paths are said, and the row is the one door ─────────────────────────────────
     ("the refusal of a requirement's card does not say it can be realigned", VOICE,
@@ -173,35 +201,47 @@ MUTATIONS = [
      "        depends_on=waits or None,"),
 
     # ── a prerequisite open in Backlog holds, and another repository's card is not this one's ────
+    # re-pinned 2026-12-14: one line since a circle holds its cards
     ("a card open in no column the scan reads and not running holds nothing again", ACTIVITIES,
-     "                                or d in still_open or d in unread)]\n",
-     "                                or d in unread)]\n"),
+     "                if d in in_column or d in running or (d in found and not found[d].delivered)]\n",
+     "                if d in in_column or d in running or (d in found and found[d].kind not in (\n"
+     "                    predecessors.OPEN, predecessors.DELIVERED))]\n"),
 
     # a prerequisite that cannot be read holds the scan, and is said nowhere (review of #1082)
+    # re-pinned 2026-12-14: one line since a circle holds its cards
     ("a prerequisite that could not be read holds nothing again (a rate limit starts the card)",
      ACTIVITIES,
-     "                                or d in still_open or d in unread)]\n",
-     "                                or d in still_open)]\n"),
+     "                if d in in_column or d in running or (d in found and not found[d].delivered)]\n",
+     "                if d in in_column or d in running or (d in found and found[d].kind not in (\n"
+     "                    predecessors.UNREAD, predecessors.DELIVERED))]\n"),
 
     ("a prerequisite that could not be read is said on the card as open", ACTIVITIES,
-     "        is_open = [d for d in held_by if d not in unread]\n",
+     "        is_open = [d for d in held_by if d not in found\n"
+     "                   or (found[d].kind == predecessors.OPEN and not found[d].part)]\n",
      "        is_open = list(held_by)\n"),
 
     # RETIRED 2026-12-13 (#1187): "a card whose criteria name a card is told it waits for nothing"
     # cut the refusal `named_in_criteria`, which is gone: such a card CAN be told it waits for
     # nothing (`test_a_card_whose_criterion_names_another_is_corrected_to_wait_for_nothing`).
 
-    ("a card that is open is never recorded as open", ACTIVITIES,
-     "            if card is not None and not closed and not from_the_column:\n",
-     "            if False:\n"),
+    ("a card that is open is never recorded as open", PREDECESSORS,
+     "        return Verdict(DELIVERED)\n    return Verdict(OPEN)\n",
+     "        return Verdict(DELIVERED)\n    return Verdict(DELIVERED)\n"),
 
     ("the cards outside the column are not asked before they are held", ACTIVITIES,
-     "            for dep, spelled in outside_waits.items():\n                await is_dead(dep, spelled)\n",
-     "            pass\n"),
+     "            for dep, named in spelled.items():\n                if dep in in_column",
+     "            for dep, named in []:\n                if dep in in_column"),
 
-    ("another repository's card is read as this board's card of the same number", MODULE,
-     "        if repo and default_repo and repo.lower() != default_repo.lower():\n",
-     "        if False:\n"),
+    # re-pinned 2026-12-14: cards are compared by `circles.key`
+    ("another repository's card is read as this board's card of the same number", "beeverforge/runtime/circles.py",
+     '    return (bare if own else f"{repo}#{bare}").upper()\n'
+     '\n'
+     '\n'
+     'def of_the_board(',
+     '    return bare.upper()\n'
+     '\n'
+     '\n'
+     'def of_the_board('),
 
     # an empty depends_on is "unchanged"; clearing says none (review of the flow-v2 PR)
     ("an empty depends_on clears every dependency again", CATALOG,

@@ -27,6 +27,7 @@ from beeverforge.knowledge.pipeline import (
     okf_subpath,
     publish_bundle,
 )
+from beeverforge.knowledge.rounds import cache_key
 
 _ENV = {
     "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t",
@@ -469,7 +470,7 @@ def test_activity_leaves_no_bundle_in_the_shared_repo_cache(tmp_path: Path, monk
     context = _context_repo(tmp_path, with_docs=False)
     acts = _patch_activity(monkeypatch, tmp_path, remote, context)
     assert _word(acts._do_refresh_knowledge(KnowledgeRefreshInput(project="p"))) == "published"
-    assert not (tmp_path / "cache" / "p" / BUNDLE_DIRNAME).exists()
+    assert not (tmp_path / "cache" / cache_key("p") / BUNDLE_DIRNAME).exists()
 
 
 def test_activity_is_inert_when_the_project_has_not_opted_in(tmp_path: Path, monkeypatch):
@@ -482,12 +483,15 @@ def test_activity_is_inert_when_the_project_has_not_opted_in(tmp_path: Path, mon
     assert _branch_commits(context, "main") == []
 
 
-def test_activity_never_raises_when_the_repo_is_unreachable(tmp_path: Path, monkeypatch):
+def test_an_unreachable_repo_is_a_failure_with_its_cause(tmp_path: Path, monkeypatch):
+    """CHANGED ON PURPOSE: it answered "no-repo", the word of a project with no code at all, so a
+    forge that was down read as nothing to map and nobody tried again."""
     from beeverforge.runtime.temporal.io import KnowledgeRefreshInput
 
     context = _context_repo(tmp_path, with_docs=False)
     acts = _patch_activity(monkeypatch, tmp_path, tmp_path / "does-not-exist.git", context)
-    assert acts._do_refresh_knowledge(KnowledgeRefreshInput(project="p")) == "no-repo"
+    said = acts._do_refresh_knowledge(KnowledgeRefreshInput(project="p"))
+    assert _word(said) == "failed" and "could not be checked out" in said, said
 
 
 def test_activity_reports_no_context_when_the_project_was_never_onboarded(tmp_path: Path,
@@ -502,7 +506,7 @@ def test_activity_reports_no_context_when_the_project_was_never_onboarded(tmp_pa
     acts = _patch_activity(monkeypatch, tmp_path, remote, context, docs_repo=None)
     assert acts._do_refresh_knowledge(KnowledgeRefreshInput(project="p")) == "no-context"
     # nothing was cloned at all — the source repo cache was never populated
-    assert not (tmp_path / "cache" / "p").exists()
+    assert not (tmp_path / "cache" / cache_key("p")).exists()
 
 
 # ── audit hardening ──────────────────────────────────────────────────────────────────────────────
@@ -586,9 +590,9 @@ def test_activity_preserves_a_bundle_the_client_keeps_committed(tmp_path: Path, 
     acts = _patch_activity(monkeypatch, tmp_path, remote, context)
     acts._do_refresh_knowledge(KnowledgeRefreshInput(project="p"))
 
-    cached = tmp_path / "cache" / "p" / BUNDLE_DIRNAME
+    cached = tmp_path / "cache" / cache_key("p") / BUNDLE_DIRNAME
     assert (cached / "modules.yaml").is_file()  # the TRACKED bundle survived
-    status = subprocess.run(["git", "-C", str(tmp_path / "cache" / "p"), "status",
+    status = subprocess.run(["git", "-C", str(tmp_path / "cache" / cache_key("p")), "status",
                              "--porcelain", "--", BUNDLE_DIRNAME],
                             capture_output=True, text=True, check=True)
     assert status.stdout.strip() == ""  # and the cache is clean, not left modified
@@ -784,4 +788,5 @@ def test_a_DECLARED_base_branch_is_obeyed_even_when_it_disagrees_with_the_reposi
     context = _context_repo(tmp_path, with_docs=False)
     acts = _patch_activity(monkeypatch, tmp_path, remote, context, base_branch="main")
 
-    assert acts._do_refresh_knowledge(KnowledgeRefreshInput(project="p")) == "no-repo"
+    said = acts._do_refresh_knowledge(KnowledgeRefreshInput(project="p"))
+    assert _word(said) == "failed" and "at main" in said, said

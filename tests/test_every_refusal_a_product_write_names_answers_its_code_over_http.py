@@ -93,6 +93,11 @@ ROWS: dict[str, tuple[dict[str, object], str]] = {
     "product_import": ({"source": INBOX, "yes": True}, "import_requirements"),
 }
 
+#: THE ROWS WHOSE OWN WORK IS DONE WHEN THE WRITE IS REFUSED: what somebody outside had to do is
+#: closed first, and the card's return to work is a second act, whose refusal is said whole beside
+#: it (`test_what_somebody_outside_must_do_is_written_until_it_is_done`). Their code is their own.
+BESIDE = {"product_outside_done"}
+
 #: One fictitious operator — named, unscoped — so every row above, floor or product, is reachable.
 OPERATOR = "fictitious-operator-credential-6604"
 
@@ -102,6 +107,26 @@ OPERATOR = "fictitious-operator-credential-6604"
 #: either is in the family — the second joined after the review of PR #970 found a future list row
 #: would not be driven.
 _RENDERINGS = {"_write_outcome", "_none_done"}
+
+
+@pytest.fixture(autouse=True)
+def _breakdowns_answered_as_the_command_line_does(monkeypatch):
+    """The panel's breakdown answers before its cards exist, so what the rows of a breakdown are
+    answered as is read through the door that waits for them: same route, the command line's
+    actor."""
+    import dataclasses
+
+    from beeverforge.api import app as panel
+
+    was = panel._actor
+
+    def _actor(request):
+        by = was(request)
+        if request.url.path.endswith("/product_break_down"):
+            return dataclasses.replace(by, via="cli")
+        return by
+
+    monkeypatch.setattr(panel, "_actor", _actor)
 
 
 def _rendering_a_write() -> set[str]:
@@ -179,9 +204,10 @@ def test_every_row_that_renders_a_write_is_in_the_table_this_family_drives():
     """A row added tomorrow that renders a module's `WriteResult` fails here until it is driven."""
     derived = _rendering_a_write()
     assert derived, "the walk found no row reaching `_write_outcome` — the family is empty"
-    assert set(ROWS) == derived, (
-        f"driven but not rendering a write: {sorted(set(ROWS) - derived)}; "
-        f"rendering a write and not driven: {sorted(derived - set(ROWS))}")
+    driven = set(ROWS) | BESIDE
+    assert driven == derived and not set(ROWS) & BESIDE, (
+        f"driven but not rendering a write: {sorted(driven - derived)}; "
+        f"rendering a write and not driven: {sorted(derived - driven)}")
 
 
 def test_every_refusal_reason_names_a_code_and_none_names_failed():

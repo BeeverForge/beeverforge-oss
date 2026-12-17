@@ -3719,6 +3719,7 @@ def probes_for(project) -> Probes:
             prompt_floor_bytes,
         )
         from beeverforge.policy.profiles import ProfileError, resolve_profile
+        from beeverforge.runtime.product_material import records_at_rest
 
         try:
             manifest = load_manifest(project)
@@ -3739,18 +3740,22 @@ def probes_for(project) -> Probes:
             log.info("could not resolve %s's profile to size its documents (%s)",
                      getattr(project, "name", "?"), str(exc)[:120])
             return None
-        per_role = inlined_document_bytes(manifest, pathlib.Path(root), profile=profile)
+        # THE DESIGN RECORDS WHERE THEY LIVE, as a run is handed them: a product that keeps them in
+        # its context repository is not measured by the copies left in the code's
+        records = records_at_rest(project)
+        per_role = inlined_document_bytes(manifest, pathlib.Path(root), profile=profile,
+                                          records=records)
         # THE PROMPT A PASS CARRIES, NOT THE DOCUMENTS ALONE (#418): the note is decided on what
         # `stage_prompt` will measure — the documents behind the role's instructions and the
         # brief, quoted — so it cannot call fitting a project the pass refuses at pickup.
-        floor = prompt_floor_bytes(manifest, pathlib.Path(root), profile=profile)
+        floor = prompt_floor_bytes(manifest, pathlib.Path(root), profile=profile, records=records)
         note = inlined_document_overflow(sum(per_role.values()), prompt_bytes=floor,
                                          stages_input=_box_stages_input(_sandbox()),
                                          harness=harness_kind(project, "executor"))
         # WHERE THIS DEPLOYMENT'S BOX OPENS THE OPERATOR'S GUIDELINES, as the job asks it — so the
         # fit leaves out and names what a pass would, and pins what no path in the box reaches
         fit = blank_card_fit(manifest, pathlib.Path(root), profile=profile,
-                             operator_root=_box_operator_root(_sandbox()))
+                             operator_root=_box_operator_root(_sandbox()), records=records)
         return per_role, note, fit
 
     def _checkout() -> pathlib.Path | None:

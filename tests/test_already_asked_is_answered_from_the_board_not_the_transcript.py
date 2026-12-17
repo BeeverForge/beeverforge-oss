@@ -159,7 +159,7 @@ def test_the_role_puts_the_section_with_the_question_after_the_stable_half(monke
 def _module(monkeypatch, *, loops=LOOPS, role=None):
     from beeverforge.memory import store
 
-    monkeypatch.setattr(store, "read", lambda project: list(loops))
+    monkeypatch.setattr(store, "read", lambda project, **_k: list(loops))
     return SimpleNamespace(project=SimpleNamespace(name="acme"),
                            _board_cards=lambda: CARDS,
                            context=lambda: SimpleNamespace(available=True, corpus=CORPUS),

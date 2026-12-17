@@ -306,6 +306,21 @@ class PullRequestDetail(ReadModel):
     can_merge_here: bool | None = None
 
 
+class ColumnWindow(ReadModel):
+    """What one column of a board read shows and how much there is (T5): `shown` cards in it,
+    `total` in all (None when they could not be counted), the window — the last `days` days (None
+    for every card), at most `at_most`, from the `offset`-th newest — whether `more` follow, and
+    `said`, the sentence a header shows ("19 delivered in the last 14 days, 53 in all")."""
+
+    shown: int | None = None
+    total: int | None = None
+    days: int | None = None
+    at_most: int | None = None
+    offset: int | None = None
+    more: bool | None = None
+    said: str | None = None
+
+
 class BoardRead(ReadModel):
     """`/api/board/{project}` — `columns`/`cards` are `None` when the board could not be read.
 
@@ -322,6 +337,9 @@ class BoardRead(ReadModel):
     pickup_column: str | None = None
     backlog_column: str | None = None
     cards: list[BoardCard] | None = None
+    #: per column key (`done`), what the read shows and how much there is (T5); `done=all` and
+    #: `done_offset` page through every delivered card
+    windows: dict[str, ColumnWindow] | None = None
     poll_seconds: Number | None = None
     board: bool | None = None
     card: CardDetail | None = None
@@ -576,6 +594,9 @@ class MetricsRead(ReadModel):
     tasks: list[dict[str, Any]] | None = None
     totals: MetricsTotals | None = None
     autonomy: dict[str, Any] | None = None
+    #: the door before the lane, measured: ESCAPED and FALSE HOLDS and their rows
+    #: (`metrics_view.readiness_block`)
+    readiness: dict[str, Any] | None = None
 
 
 # ── the product's system layer ──────────────────────────────────────────────────────────────────

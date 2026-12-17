@@ -217,7 +217,13 @@ class Chain:
             concept = next((c for c in read_concepts(home)
                             if c.title.strip().lower() == link.title.strip().lower()), None)
             if concept is None:
-                out.append(f"`{link.repo}` — {link.title}: no longer in its bundle")
+                left = next((t for r, t in (getattr(self.sight, "left_out_titles", None)
+                                            or {}).items() if r and repo_match(r, link.repo)),
+                            set())
+                out.append(f"`{link.repo}` — {link.title}: "
+                           + ("no longer matches its code and was left out: read its code"
+                              if link.title.strip().lower() in left else
+                              "no longer in its bundle"))
                 continue
             out += [f"`{link.repo}` `{s.path}" + (f":{s.lines}`" if s.lines else "`")
                     + f" ({link.title})" for s in concept.sources]

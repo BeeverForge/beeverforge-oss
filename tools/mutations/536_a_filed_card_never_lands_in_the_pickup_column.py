@@ -92,7 +92,7 @@ MUTATIONS = [
      ""),
     ("a breakdown is filed without asking where its cards are born", MODULE,
      '        held = self._born_in_the_queue(tracker, board, act="break a requirement into work")\n'
-     "        if held is not None:\n            return [held]\n",
+     "        if held is not None:\n            return ended(held)\n",
      ""),
     ("the English sentence drops what it would have cost", VOICE,
      '"the factory picks work up from, so it would start being built — and paid "',

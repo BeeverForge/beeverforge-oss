@@ -58,7 +58,7 @@ def test_the_board_is_one_read_through_the_two_ports(deployment, tracker):
     got = board_view("acme")
     # the board `project init` makes, seven columns since #753
     assert got["columns"] == ["Backlog", "TO-DO", "In progress", "In review", "Needs Review",
-                              "Needs Action", "Done"]
+                              "Needs Tech Intervention", "Done"]
     # a hand-written card: its text was read, and names nobody (#904)
     assert got["cards"] == [{"ref": "1", "column": "TO-DO", "title": "Render the board",
                              "labels": [], "updated_at": got["cards"][0]["updated_at"],

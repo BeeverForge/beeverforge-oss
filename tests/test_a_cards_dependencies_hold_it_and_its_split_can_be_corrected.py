@@ -251,23 +251,25 @@ def test_the_wait_is_said_in_the_projects_language(monkeypatch, tmp_path):
     assert said and "#1" in said[0][1] and "espera" in said[0][1].lower(), said
 
 
-def test_a_wait_on_a_card_closed_without_delivery_is_reported_and_does_not_hold(
+def test_a_wait_on_a_card_closed_without_delivery_holds_with_the_reason_said(
         monkeypatch, tmp_path):
+    """It started, and was built without what it needed: a withdrawn prerequisite ends no wait. A
+    person says what the card waits for now (`correct_split`), and the factory never does."""
     gone = Ticket(id="9", title="Dropped", objective="x", repo="acme/api", state="closed",
                   state_reason="not_planned")
     said, _ = _world(monkeypatch, tmp_path, cards=[("5", ["9"], [])], elsewhere={"9": gone})
     _floor(monkeypatch, 2)
 
-    assert _scan() == ["5"], "a card waited for ever on a card that will never be delivered"
+    assert _scan() == [], "a card started without the prerequisite somebody withdrew"
     assert len(said) == 1 and said[0][0] == "5"
-    assert "#9" in said[0][1] and "not delivered" in said[0][1].lower(), said
+    assert "#9" in said[0][1] and "without being delivered" in said[0][1].lower(), said
 
 
-def test_a_wait_on_a_card_that_is_not_found_is_reported_and_does_not_hold(monkeypatch, tmp_path):
+def test_a_wait_on_a_card_that_is_not_found_holds_with_the_reason_said(monkeypatch, tmp_path):
     said, _ = _world(monkeypatch, tmp_path, cards=[("5", ["404"], ["it follows #404"])])
     _floor(monkeypatch, 2)
 
-    assert _scan() == ["5"]
+    assert _scan() == []
     assert len(said) == 1 and "#404" in said[0][1] and "not found" in said[0][1].lower(), said
 
 
@@ -334,8 +336,8 @@ def test_a_dead_wait_is_said_once_and_a_delivered_prerequisite_is_not_a_dead_wai
                      elsewhere={"8": done, "9": gone})
     _floor(monkeypatch, 2)
 
-    assert _scan() == ["5"]
-    assert _scan() == ["5"]
+    assert _scan() == []
+    assert _scan() == []
 
     assert len(said) == 1, said
     assert "#9" in said[0][1] and "#8" not in said[0][1], said

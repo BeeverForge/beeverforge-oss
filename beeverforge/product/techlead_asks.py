@@ -5,7 +5,9 @@ THE PRODUCT OWNER HAS NO POWER TO PUT A CARD IN TO DO. The Tech Lead says what i
 may ASK that a card be queued, or moved up or down in the queue; the Tech Lead decides with ITS
 authority — never the person's — and answers in place, in the project's language.
 
-QUEUE: the start check runs (`sight.judge`, with the project's gates).
+QUEUE: a card unchanged since its last run ended without delivering is not queued
+(`runtime/endings.py`, `World.unchanged`); then the start check runs (`sight.judge`, with the
+project's gates).
   - ready            -> the card moves to To do through the card's one door (`World.move_to_todo`),
                         and the answer is its place in the queue;
   - not ready        -> the plain reason, and nothing moves;
@@ -15,6 +17,11 @@ QUEUE: the start check runs (`sight.judge`, with the project's gates).
                         settle becomes a needs-action conversation (`action_sessions`).
 REORDER: refused when the card would go before one it waits for (or after one that waits for it);
 otherwise the order is applied through the existing reorder mechanism (`World.reorder`).
+
+ONE ORDER (T6): "before", "after", a card's number and the queue `World.todo` lists are the order
+the cards will start in — the pickup's own (`sight.queue`, `pickup_order.start_order`), which the
+board read's `position` says too. A queued card that waits for a card still open has no number,
+and the answer says what it waits for instead.
 
 EVERY REQUEST AND ITS ANSWER IS KEPT (ledger kind `TL_REQUEST`), bounded, and listed newest first
 (`requests`). A request is OPENED when it arrives — an ask in flight, for as long as it is recent
@@ -50,6 +57,11 @@ IN_FLIGHT_MINUTES = 10
 #: How many questions one refused card puts to the person (the gather's own bound).
 MAX_QUESTIONS = 2
 QUEUE, REORDER = "queue", "reorder"
+#: THE OUTCOMES SOMEBODY DECIDED, of the ones that leave a card where it was: the start check, the
+#: state of the card, an order that cannot be. Any other is a write or a read that failed — and
+#: what a person is told of one is never said of the other (`confirm._client_detail`).
+DECIDED = frozenset({"not-ready", "needs-person", "answered", "unchanged", "not-found",
+                     "not-in-backlog", "started", "not-queued", "waits", "invalid"})
 #: The kind of a start check that did not run: the readiness module is absent, or the check failed
 #: for this card. It is not a verdict "ready" — the card is not queued (`unchecked`).
 UNCHECKED = "unchecked"
@@ -91,6 +103,12 @@ def _say(key: str, language, **params) -> str:
     from beeverforge.techlead import voice
 
     return voice.say(voice.NARRATION, key, language, **params)
+
+
+def refused_head(language) -> str:
+    """"Not queued.", as the sentence of a refused card opens: whoever quotes the reason in a
+    sentence that says it already leaves it out."""
+    return _say("board.not-ready", language, reason="").strip()
 
 
 # ── the ledger: every request and its answer ───────────────────────────────────────────────────
@@ -193,9 +211,49 @@ async def ask_queue(world, card: str, *, by: str) -> dict:
     return {**answer, "request": ident}
 
 
+def _place(world, ref: str):
+    """Where `ref` stands in the order the queue's cards will start (`pickup_order.Place`), or None
+    for a card not in the queue. THE ONE ORDER (T6): the world's own places when it reads them
+    (`sight.queue`, what the board read says), else numbered by the same function over its queue."""
+    from beeverforge.runtime.pickup_order import places
+
+    read = getattr(world, "places", None)
+    if callable(read):
+        return read().get(ref)
+    queue = world.todo()
+    return places([_bare(c.id) for c in queue], {_bare(c.id): c for c in queue}).get(ref)
+
+
+def _place_after(world, ref: str):
+    """`(where `ref` stands, whether the queue could be read)` AFTER A WRITE THAT WAS DONE. A read
+    that fails here is no reason to answer "I changed nothing": the card was moved, and the answer
+    says so without a number."""
+    try:
+        return _place(world, ref), True
+    except Exception:  # noqa: BLE001 — the read-back says where it stands, never whether it moved
+        log.warning("BEEVERFORGE_TL_ASK_READBACK_UNREAD card=%s — moved, and the queue could not "
+                    "be read afterwards", ref, exc_info=True)
+        return None, False
+
+
 def _position(world, ref: str) -> int | None:
-    refs = [_bare(c.id) for c in world.todo()]
-    return refs.index(ref) + 1 if ref in refs else None
+    place = _place(world, ref)
+    return None if place is None else place.position
+
+
+def _said_place(world, key: str, waits_key: str, ref: str, place) -> str:
+    """The answer that says where a queued card stands: its number, or what it waits for."""
+    held = list(getattr(place, "held_by", ()) or ())
+    if held:
+        return _say(waits_key, world.language, card=_shown(ref),
+                    deps=", ".join(_shown(d) for d in held))
+    lacks = list(getattr(place, "needs_label", ()) or ())
+    if lacks:
+        # HELD BACK FOR A LABEL: no number, and the labels it needs one of
+        return _say(f"{key}-needs-label", world.language, card=_shown(ref),
+                    labels=", ".join(lacks))
+    return _say(key, world.language, card=_shown(ref),
+                n=getattr(place, "position", None) or "?")
 
 
 async def _queue(world, ref: str) -> dict:
@@ -204,22 +262,84 @@ async def _queue(world, ref: str) -> dict:
     ticket = await asyncio.to_thread(world.card, ref)
     if ticket is None:
         return _answer(False, "not-found", _say("board.not-found", lang, card=shown))
-    place = await asyncio.to_thread(_position, world, ref)
+    place = await asyncio.to_thread(_place, world, ref)
     if place is not None:
-        return _answer(True, "already", _say("board.already", lang, card=shown, n=place),
-                       position=place)
-    if await asyncio.to_thread(world.stage_of, ref) != "backlog":
-        return _answer(False, "not-in-backlog", _say("board.not-in-backlog", lang, card=shown))
+        return _answer(True, "already", _said_place(world, "board.already",
+                                                    "board.already-waits", ref, place),
+                       position=place.position, waits_for=[_shown(d) for d in place.held_by])
+    stage = await asyncio.to_thread(world.stage_of, ref)
+    if stage != "backlog":
+        held = await _held_by_its_job(world, ref, stage)
+        if held is not None:
+            return held
+    # A CARD UNCHANGED SINCE ITS LAST RUN ENDED WITHOUT DELIVERING — awaiting refinement with the
+    # product owner, or skipped or stopped and not changed since — is not queued as it is
+    # (`runtime/endings.py`): the answer says why, and what lets it run. A world that cannot tell
+    # (a test's own) is asked nothing
+    unchanged = getattr(world, "unchanged", None)
+    said = await asyncio.to_thread(unchanged, ticket) if callable(unchanged) else ""
+    if said:
+        return _answer(False, "unchanged", said)
+    # IN A THREAD: the door before the lane brings up a checkout and may ask a model for minutes,
+    # and this coroutine runs on the loop that serves every other request
     verdict = await asyncio.to_thread(world.verdict, ticket)
     if verdict is not None:
         return await asyncio.to_thread(_refused, world, ticket, verdict)
     moved, why = await world.move_to_todo(ref)
     if not moved:
         return _answer(False, "not-moved", _say("board.not-moved", lang,
-                                                 why=_cut(why, 160) or "no reason was given"))
-    place = await asyncio.to_thread(_position, world, ref)
-    return _answer(True, "queued", _say("board.queued", lang, card=shown, n=place or "?"),
-                   position=place)
+                                                 why=_cut(why, 160)
+                                                 or why_not_moved("unsaid", lang)))
+    place, read = await asyncio.to_thread(_place_after, world, ref)
+    if not read:
+        return _answer(True, "queued", _say("board.queued-unread", lang, card=shown))
+    return _answer(True, "queued", _said_place(world, "board.queued", "board.queued-waits", ref,
+                                               place),
+                   position=getattr(place, "position", None),
+                   waits_for=[_shown(d) for d in getattr(place, "held_by", ())])
+
+
+async def _held_by_its_job(world, ref: str, stage: str) -> dict | None:
+    """The refusal for a card outside the backlog — or None for one NO JOB HOLDS in a needs-action
+    column (T1): it is not started, and it is queued like a card of the backlog. Asked of the card's
+    REAL state (`runtime/card_state.py`, the world's `state_of`), never of its column; a world
+    that cannot tell keeps the backlog-only rule."""
+    from beeverforge.adapters.board.columns import WAITING_ON_A_PERSON_KEYS
+    from beeverforge.runtime import card_state
+
+    lang, shown = world.language, _shown(ref)
+    state_of = getattr(world, "state_of", None)
+    if stage not in WAITING_ON_A_PERSON_KEYS or not callable(state_of):
+        return _answer(False, "not-in-backlog", _say("board.not-in-backlog", lang, card=shown))
+    import inspect
+
+    state = state_of(ref)
+    state = await state if inspect.isawaitable(state) else state
+    if state.started or state.kind in (card_state.ASKED, card_state.UNREADABLE,
+                                       card_state.UNKNOWN, card_state.CLOSED):
+        # A STATE THAT COULD NOT BE READ IS NOT "STARTED": a reader of the outcome would say the
+        # factory had taken it up
+        outcome = ("unreadable" if state.kind in (card_state.UNREADABLE, card_state.UNKNOWN)
+                   else "started")
+        return _answer(False, outcome, _say("board.held", lang,
+                                            state=card_state.said(state, language=lang)))
+    return None
+
+
+def could_not_read(language) -> str:
+    """The board could not be read, so nothing was changed."""
+    return _say("board.unreadable", language)
+
+
+def written_on(card: str, language) -> str:
+    """The start door's reason, for somebody who reads another language than the one it wrote on the
+    card: where it is written, in theirs."""
+    return _say("board.why.on-the-card", language, card=_shown(card))
+
+
+def why_not_moved(kind: str, language, *, card: str = "") -> str:
+    """Why the board did not take a move, inside `board.not-moved`'s sentence, in its language."""
+    return _say(f"board.why.{kind}", language, card=_shown(card))
 
 
 def questions_for(verdict, card, language) -> list[str]:
@@ -236,8 +356,13 @@ def questions_for(verdict, card, language) -> list[str]:
             out.append(_say("board.q.uncited", language, card=shown, material=text))
         elif kind == "manual_verify_unaccepted":
             out.append(_say("board.q.manual", language, criteria=text))
-    return out[:MAX_QUESTIONS] or [_say("board.q.generic", language, card=shown,
-                                        reason=verdict.reason)]
+    from beeverforge.product.voice import _in_their_language
+
+    # THE CHECK'S OWN WORDS ONLY IN THEIR LANGUAGE (`runtime/startable.py`): else where they are
+    reason = str(getattr(verdict, "reason", "") or "")
+    if language is not None and not _in_their_language(reason, language):
+        reason = written_on(shown, language)
+    return out[:MAX_QUESTIONS] or [_say("board.q.generic", language, card=shown, reason=reason)]
 
 
 def unchecked(ticket, language):
@@ -318,6 +443,33 @@ async def ask_reorder(world, card: str, *, before: str = "", after: str = "", by
     return {**answer, "request": ident}
 
 
+def _stands_there(world, ref: str, other: str, side: str) -> bool:
+    """Whether, in the order the cards START in (read back after a move), `ref` is on the asked
+    `side` of `other`. A world that cannot read the queue back is taken at its word."""
+    try:
+        now = [_bare(c.id) for c in world.todo()]
+    except Exception:  # noqa: BLE001 — the read-back is a check, never the move
+        log.info("BEEVERFORGE_QUEUE_READBACK_UNREAD the queue could not be read back to check a "
+                 "placement", exc_info=True)
+        return True
+    if ref not in now or other not in now:
+        return True
+    return now.index(ref) < now.index(other) if side == "before" else (
+        now.index(ref) > now.index(other))
+
+
+def _stored_there(world, ref: str, other: str, side: str) -> bool:
+    """Whether the BOARD'S OWN column has `ref` on the asked `side` of `other` too. The order the
+    cards start in can already have it there only because it waits: left above the others on the
+    board, it would go ahead of them the day its wait ended. A world that keeps no column is taken
+    by the order the cards start in, as before."""
+    read = getattr(world, "column", None)
+    column = [_bare(r) for r in read()] if callable(read) else []
+    if ref not in column or other not in column:
+        return True
+    return (column.index(ref) < column.index(other)) is (side == "before")
+
+
 async def _reorder(world, ref: str, other: str, side: str, ambiguous: bool) -> dict:
     lang = world.language
     queue = await asyncio.to_thread(world.todo)
@@ -329,9 +481,18 @@ async def _reorder(world, ref: str, other: str, side: str, ambiguous: bool) -> d
     rest = [r for r in order if r != ref]
     at = rest.index(other) + (0 if side == "before" else 1)
     new = [*rest[:at], ref, *rest[at:]]
-    if new == order:
-        return _answer(True, "same", _say("board.same", lang, card=_shown(ref)),
-                       position=order.index(ref) + 1)
+    if new == order and await asyncio.to_thread(_stored_there, world, ref, other, side):
+        # THE NUMBER THE BOARD SHOWS, read back (T6) — never the line this list was read in: a card
+        # ahead that waits has no number, and a card that waits has none either
+        place = await asyncio.to_thread(_place, world, ref)
+        held = list(getattr(place, "held_by", ()) or ())
+        said = (_say("board.same-waits", lang, card=_shown(ref),
+                     deps=", ".join(_shown(d) for d in held)) if held
+                else _say("board.same", lang, card=_shown(ref)))
+        if getattr(place, "position", None):
+            said = f"{said} {_say('board.now-number', lang, n=place.position)}"
+        return _answer(True, "same", said, position=getattr(place, "position", None),
+                       waits_for=[_shown(d) for d in held])
     waits = {_bare(c.id): _waits_of(c) for c in queue}
     broken = _violation(new, waits, ref)
     if broken is not None:
@@ -349,10 +510,34 @@ async def _reorder(world, ref: str, other: str, side: str, ambiguous: bool) -> d
         return _answer(False, "waits", _say("board.waits-after", lang, card=_shown(ref),
                                             dep=_shown(who)) + tail,
                        waits_for=[_shown(ref)], waits_cause=cause)
-    applied, why = await world.reorder(new)
+    # ONE CARD MOVES (T6): placed right before or after the other in the board's own column,
+    # which the pickup reads; a world that cannot place one card writes the whole order
+    move = getattr(world, "move", None)
+    if callable(move):
+        applied, why = await move(ref, **{side: other})
+    else:
+        applied, why = await world.reorder(new)
     if not applied:
         return _answer(False, "not-moved", _say("board.not-moved", lang,
-                                                 why=_cut(why, 160) or "no reason was given"))
+                                                 why=_cut(why, 160)
+                                                 or why_not_moved("unsaid", lang)))
     key = "board.moved-before" if side == "before" else "board.moved-after"
-    return _answer(True, "moved", _say(key, lang, card=_shown(ref), other=_shown(other)),
-                   position=new.index(ref) + 1)
+    # WHERE IT NOW STANDS, READ BACK in the order the cards will start — the same read the board
+    # shows — never the index of the list just written: a card that waits has no number
+    place, _read = await asyncio.to_thread(_place_after, world, ref)
+    held = [_shown(d) for d in getattr(place, "held_by", ())]
+    there = await asyncio.to_thread(_stands_there, world, ref, other, side)
+    if held:
+        # PLACED, AND NOT STARTING: "now before" would say the card starts there
+        said = _say(f"board.placed-held-{side}", lang, card=_shown(ref), other=_shown(other),
+                    deps=", ".join(held))
+    elif not there:
+        # PLACED IN THE COLUMN, AND THE ORDER THE CARDS START IN DID NOT FOLLOW (a priority label
+        # the project takes first): the answer says where the card starts, not where it was put
+        said = _say(f"board.placed-outranked-{side}", lang, card=_shown(ref),
+                    other=_shown(other), n=getattr(place, "position", None) or "?")
+    else:
+        said = _say(key, lang, card=_shown(ref), other=_shown(other))
+        if getattr(place, "position", None):
+            said = f"{said} {_say('board.now-number', lang, n=place.position)}"
+    return _answer(True, "moved", said, position=getattr(place, "position", None), waits_for=held)

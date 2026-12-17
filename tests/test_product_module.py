@@ -247,9 +247,14 @@ class _Board:
         return True
 
 
+#: TWO FRONTS AS THE TECH LEAD WRITES THEM: every criterion names its proof (`proves_with`, one of
+#: `contracts.criteria.PROOFS`), or the write floor refuses the card (proof at the source) and
+#: nothing these tests are about — filing, placement, duplicates — happens at all.
 _TWO_ISSUES = ('{"issues": [{"title": "Add the review queue", "objective": "o", '
-               '"acceptance_criteria": ["c"], "target_repo": "AcmeCorp/acme-books"}, '
-               '{"title": "Badge the nav", "objective": "o", "acceptance_criteria": ["c"]}]}')
+               '"acceptance_criteria": ["c"], "proves_with": ["test"], '
+               '"target_repo": "AcmeCorp/acme-books"}, '
+               '{"title": "Badge the nav", "objective": "o", "acceptance_criteria": ["c"], '
+               '"proves_with": ["test"]}]}')
 
 
 def _req():

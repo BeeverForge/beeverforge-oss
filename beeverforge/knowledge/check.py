@@ -24,22 +24,29 @@ a measurement is not a measurement. And like everything under `knowledge/`, this
 caller and never raises: a checker that takes the tech-lead's answer down with it has not checked
 anything.
 
-WHAT A READER DOES WITH THE VERDICT IS THE READER'S, and the two readers differ on purpose. The
-module map is dropped whole when stale (`staleness.is_trustworthy`), because it is regenerated in
-0.24s. A concept cost a model call under a budget the project declared, and a stale one is still
-history worth opening — so the tech-lead keeps the bundle in its pack and NAMES the stale concepts
-as a gap, rather than losing forty concepts to one moved file.
+WHAT A READER IS GIVEN IS DECIDED IN ONE PLACE. The module map is dropped whole when stale
+(`staleness.is_trustworthy`), because it is regenerated in 0.24s. A concept cost a model call under
+a budget the project declared, so one moved file does not cost the other forty: the bundle is
+kept, and every concept this check finds stale or missing is removed from the reader's own copy,
+with one line saying how many and which folders' code to read instead
+(`knowledge/reader_view.py`, which every reader goes through).
+
+**Amended (2026-12-14, #1460):** the stale concepts used to be kept in the pack and NAMED as a gap,
+as "history worth opening". They were opened and believed: knowledge of the code that is out of
+date is worse than none. `stale_bundle_gap` stays for a caller that only reports.
 """
 
 from __future__ import annotations
 
 import logging
+import re
+import subprocess
 from collections.abc import Mapping
 from pathlib import Path
 from typing import NamedTuple
 
 from beeverforge.knowledge.bundle import _sha256
-from beeverforge.knowledge.okf import read_concepts
+from beeverforge.knowledge.okf import read_concepts, with_sources
 
 _log = logging.getLogger("beeverforge.knowledge.check")
 
@@ -70,6 +77,9 @@ class ConceptCheck(NamedTuple):
     type: str
     verdict: str
     sources: tuple[SourceCheck, ...]
+    #: the concept's file in its bundle (`concepts/<type>/<name>.md`) — what tells two concepts of
+    #: one title apart, and what a reader leaves out or a round removes
+    file: str = ""
 
     @property
     def broken(self) -> bool:
@@ -125,7 +135,7 @@ def check_concepts(bundle_dir: Path, repo: Path) -> CheckReport:
     for concept in concepts:
         checks = tuple(_check_source(root, s.path, s.fingerprint) for s in concept.sources)
         out.append(ConceptCheck(title=concept.title, type=concept.type, verdict=_worst(checks),
-                                sources=checks))
+                                sources=checks, file=concept._file))
     return CheckReport(tuple(out))
 
 
@@ -165,7 +175,7 @@ def check_across(bundle_dir: Path, checkouts: Mapping[str, Path]) -> CheckReport
                                            f"its repository `{s.repo or '?'}` is not mounted "
                                            f"here"))
         out.append(ConceptCheck(title=concept.title, type=concept.type, verdict=_worst(checks),
-                                sources=tuple(checks)))
+                                sources=tuple(checks), file=concept._file))
     return CheckReport(tuple(out))
 
 
@@ -224,3 +234,95 @@ def stale_bundle_gap(report: CheckReport) -> str:
     return (f"{len(broken)} of {len(report.concepts)} concepts in the knowledge bundle no longer "
             f"match this checkout ({report.count(STALE)} stale, {report.count(MISSING)} missing): "
             f"{titles}{more} — read those as history, not as what the code does today")
+
+
+
+# ── a source read at a commit, fingerprinted from it ───────────────────────────────────────────
+
+#: The log line of a source that names the commit it was read at, whose bytes at that commit this
+#: checkout could not give: it stays `unverifiable`, as it was.
+NO_BYTES_AT_ITS_COMMIT = "BEEVERFORGE_OKF_NO_BYTES_AT_ITS_COMMIT"
+#: A commit as a description records it: a hash, never an option or a range git would read.
+_A_COMMIT = re.compile(r"[0-9a-f]{7,64}")
+
+
+def fingerprint_from_its_commit(bundle_dir: Path, repo: Path) -> int:
+    """Every source of the bundle at `bundle_dir` that records the commit it was read at and no
+    fingerprint gets one from that commit's bytes in the checkout at `repo` (`git cat-file blob
+    <commit>:<path>`), written into its concept's front matter — every other byte of the file as it
+    was. How many were fingerprinted. NEVER RAISES.
+
+    WHY (the live refresh of 2026-12-15): a description was written with sources and no
+    fingerprint — only the module map's own files had one — so the check reported it
+    unverifiable for ever and the renewal never described it again. The bytes it was read from
+    are in the repository's history, at the commit it records. The refresh does this before it
+    checks; the check then compares with today's bytes as for any source: unchanged is fresh,
+    moved is stale and described afresh. A source with no commit, or one this checkout does not
+    hold, stays unverifiable, and the log says which (`NO_BYTES_AT_ITS_COMMIT`)."""
+    root = Path(repo).expanduser().resolve()
+    done = 0
+    try:
+        concepts = read_concepts(Path(bundle_dir))
+    except Exception as exc:  # noqa: BLE001 — the check that follows says what it can
+        _log.warning("knowledge: could not read the bundle at %s to fingerprint (%s)",
+                     bundle_dir, exc)
+        return 0
+    for concept in concepts:
+        sources, filled = [], 0
+        for source in concept.sources:
+            # no commit, or a directory (a pass whose citations did not anchor names its module's):
+            # no bytes to hash, and the check says so, as it did
+            if source.fingerprint or not source.commit or (root / source.path).is_dir():
+                sources.append(source)
+                continue
+            data = _bytes_at(root, source.commit, source.path)
+            if data is None:
+                sources.append(source)
+                continue
+            sources.append(source.model_copy(update={"fingerprint": _sha256(data)}))
+            filled += 1
+        if filled and _rewrite(Path(bundle_dir) / concept._file, sources):
+            done += filled
+    if done:
+        _log.info("BEEVERFORGE_OKF_FINGERPRINTED_FROM_COMMIT bundle=%s sources=%d", bundle_dir,
+                  done)
+    return done
+
+
+def _bytes_at(root: Path, commit: str, rel: str) -> bytes | None:
+    """The bytes of `rel` at `commit` in the repository at `root`, or None — said in the log."""
+    commit, rel = str(commit or "").strip(), str(rel or "").strip()
+    if not _A_COMMIT.fullmatch(commit) or not rel or rel.startswith(("/", "-")) \
+            or ".." in Path(rel).parts:
+        _log.info("%s %s@%s — not a commit and a path inside the repository",
+                  NO_BYTES_AT_ITS_COMMIT, rel, commit[:12])
+        return None
+    try:
+        done = subprocess.run(["git", "-C", str(root), "cat-file", "blob", f"{commit}:{rel}"],
+                              capture_output=True, timeout=30, check=False)
+    except (OSError, subprocess.SubprocessError) as exc:
+        _log.info("%s %s@%s — git could not be asked (%s)", NO_BYTES_AT_ITS_COMMIT, rel,
+                  commit[:12], exc)
+        return None
+    if done.returncode != 0:
+        _log.info("%s %s@%s — %s", NO_BYTES_AT_ITS_COMMIT, rel, commit[:12],
+                  " ".join(done.stderr.decode("utf-8", "replace").split())[:160] or "no blob")
+        return None
+    return done.stdout
+
+
+def _rewrite(path: Path, sources) -> bool:
+    """The concept file at `path` with its sources written as `sources` — False, said, when it
+    could not be."""
+    try:
+        text = path.read_text(encoding="utf-8")
+        written = with_sources(text, sources)
+        if written is None:
+            _log.info("%s %s — its front matter could not be rewritten", NO_BYTES_AT_ITS_COMMIT,
+                      path.name)
+            return False
+        path.write_text(written, encoding="utf-8")
+    except OSError as exc:
+        _log.warning("knowledge: the concept %s could not be written (%s)", path.name, exc)
+        return False
+    return True

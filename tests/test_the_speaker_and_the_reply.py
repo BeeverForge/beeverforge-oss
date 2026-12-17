@@ -76,7 +76,7 @@ def table(monkeypatch) -> _Table:
 def ledger(monkeypatch) -> list:
     """The loop ledger as a list, append-only like the real one."""
     rows: list = []
-    monkeypatch.setattr(loop_store, "read", lambda project: list(rows))
+    monkeypatch.setattr(loop_store, "read", lambda project, **_k: list(rows))
     monkeypatch.setattr(loop_store, "write", lambda project, loops: rows.extend(loops))
     return rows
 
@@ -200,7 +200,7 @@ def test_a_start_proposed_to_one_admin_is_that_admin_s_to_confirm(table, ledger)
     project = _project()
     module = _Room(project)
     talk = _Conversation(project, module)
-    talk.say("o que entra agora?", user=ANA)
+    talk.say("monta a fila agora", user=ANA)
 
     refused = talk.say("sim", user=BIA)
 

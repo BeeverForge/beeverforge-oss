@@ -68,8 +68,9 @@ MUTATIONS = [
 
     ("a person off the allowlist is refused at their own yes",
      "beeverforge/product/confirm.py",
+     # re-pinned 2026-12-11 (K3): the line also reads a person's own files
      "    if (_their_own_draft(entry, user) or _their_own_question(entry, user)\n"
-     "            or _their_own_answer(entry, user)):\n"
+     "            or _their_own_answer(entry, user) or _their_own_files(entry, user)):\n"
      "        return \"\"\n",
      "    if False:\n        return \"\"\n"),
 
@@ -117,8 +118,9 @@ MUTATIONS = [
 
     ("an assent after a lapse does not bring the proposal back",
      "beeverforge/product/engine.py",
-     "            if is_yes(text, project=project) or brings_back(text):\n",
-     "            if False:\n"),
+     # re-pinned 2026-12-11: a bare yes brings it back only right after the line about it (K2)
+     "            if ((is_yes(text, project=project) and asked.answers(last_asked.STAGED))\n",
+     "            if (False\n"),
 
     ("any other message after a lapse never hears about it",
      "beeverforge/product/engine.py",
@@ -179,7 +181,9 @@ MUTATIONS = [
      "    return any(p in body for p in _flat(SHOW_IT))", PROPOSAL),
 
     ("the structured reply carries no proposal", "beeverforge/product/engine.py",
-     "                 proposal=proposal_of(entry, project))", "                 proposal=None)",
+     # RE-PINNED 2026-12-12: the reply carries a batch beside the proposal
+     "                 proposal=proposal_of(entry, project), batch=batch_of(entry, project))",
+     "                 proposal=None, batch=batch_of(entry, project))",
      PROPOSAL),
 
     ("the structured reply cuts the criteria", "beeverforge/product/engine.py",

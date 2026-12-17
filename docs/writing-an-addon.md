@@ -489,8 +489,9 @@ is yours: a verified email against the deployment's people, a table of your own,
 lookup.
 
 **What the core decides, and you do not.** A message is addressed to the role when it is in a
-direct conversation, when it mentions the role, or when it replies inside a conversation the role
-takes part in (`beeverforge/product/addressing.py`). Anything else is kept in the product's memory,
+direct conversation, when it is in a conversation the platform opened to ask its speaker something
+(a needs-action conversation), when it mentions the role, or when it replies inside a conversation
+the role takes part in (`beeverforge/product/addressing.py`). Anything else is kept in the product's memory,
 found by `product_recall`, and starts no turn: `handle` returns `None` for it, and the door's
 acknowledgement is not sent to `notify` — nothing is posted into the room.
 

@@ -798,6 +798,13 @@ class Probes:
     #: report says so, rather than presenting a bound nobody holds.
     turn_cap_enforced: Callable[[], bool]
     turn_cap: int = DEFAULT_TURN_CAP
+    #: `(ticket) -> LentRecords | None` — the product's design records as this round's box was lent
+    #: them, for the reviewer (`context` carries them for the agent). None for a project that keeps
+    #: them in its code repository.
+    records: Callable[[object], object | None] = lambda _ticket: None
+    #: Give back what the round's box was lent of the product (`build_box` lends it). Nothing lent,
+    #: nothing done.
+    give_back: Callable[[], None] = lambda: None
 
 
 # ── the round ───────────────────────────────────────────────────────────────────────────────────
@@ -1429,7 +1436,8 @@ class _Runner:
         bare = ReviewInput(ticket=self.ticket, diff=self.diff_text,
                            validations=list(self.validations))
         try:
-            records = records_for(self.p.manifest(), self.p.repo_path(), bare)
+            records = records_for(self.p.manifest(), self.p.repo_path(), bare,
+                                  records=self.p.records(self.ticket))
         except ReviewRecordsUnreadable as exc:
             self.finish(_fail("review", _cause(exc),
                               _remedy_for(exc, "check the paths `docs.constraints` names and the "
@@ -1582,6 +1590,12 @@ def rehearse(p: Probes, *, consent: Consent,
         if not any(s.name == "teardown" and s.reached for s in runner.stages):
             runner.stages = [s for s in runner.stages if s.name != "teardown"]
             runner.teardown_stage()
+        try:
+            p.give_back()
+        except Exception as exc:  # noqa: BLE001 — the round's verdict stands; the copy is named
+            log.warning("BEEVERFORGE_PRODUCT_MATERIAL_KEPT project=%s — what the first round was "
+                        "lent of the product could not be given back (%s)", p.project_name,
+                        str(exc)[:160])
     run.stages = sorted(runner.stages, key=lambda s: STAGES.index(s.name))
     return run
 
@@ -1691,10 +1705,64 @@ def probes_for(project, *, image: str | None = None, turn_cap: int = DEFAULT_TUR
 
         if volume := (os.environ.get("BEEVERFORGE_TOOLBOX_VOLUME") or "").strip():
             knobs["toolbox"] = volume
-        return build_sandbox(default_sandbox(), image=_image(),
-                             project=f"{project.name}-rehearsal",
-                             root=_repo().parent / ".beeverforge-worktrees",
-                             extra_env=_route_env(), **knobs)
+        box = build_sandbox(default_sandbox(), image=_image(),
+                            project=f"{project.name}-rehearsal",
+                            root=_repo().parent / ".beeverforge-worktrees",
+                            extra_env=_route_env(), **knobs)
+        cached["box"] = box
+        _lend_the_product(box)
+        return box
+
+    def _lend_the_product(box) -> None:
+        """THE PRODUCT'S DOCUMENTS, LENT READ ONLY TO THE ROUND'S BOX as a job's is
+        (`machine._lend_the_product`), before it starts — a mount is decided then. The round built
+        its context from the code repository alone, so a product whose design records live in its
+        context repository had its first pass run without them. Kept as no run's lending: the
+        round's ticket is no card."""
+        from beeverforge.runtime import product_material
+
+        # A CREDENTIAL CROSSES NOTHING HERE: the repository is read by this process and exported
+        # with no `.git`; the box is handed files, as `extra_env` hands it names
+        material = product_material.lend(project, None, for_a_run=False)
+        cached["material"] = material
+        if material is None or material.host_dir is None:
+            return
+        lend = getattr(box, "lend_read_only", None)
+        root = lend(material.host_dir) if callable(lend) else None
+        if root:
+            material.in_box = str(root)
+        else:
+            material.unread = ("this round's box cannot open a directory read only beside the "
+                               "code, so the product's documents were not lent to it")
+            log.warning("BEEVERFORGE_PRODUCT_MATERIAL_UNREAD project=%s — %s", project.name,
+                        material.unread)
+
+    def _opened(workspace):
+        """What was lent, once the box has shown it can open it (`product_material.opened_in`):
+        asked once, at the first context, when the box is up."""
+        from beeverforge.runtime import product_material
+
+        material = cached.get("material")
+        if material is not None and material.in_box and not material.unread \
+                and "opened" not in cached:
+            material.unread = product_material.opened_in(
+                material, lambda command: cached["box"].run(workspace=workspace,
+                                                            command=command, timeout=60))
+            if material.unread:
+                log.warning("BEEVERFORGE_PRODUCT_MATERIAL_UNREAD project=%s — %s", project.name,
+                            material.unread)
+        cached["opened"] = True
+        return material
+
+    def _records(ticket):
+        from beeverforge.runtime import product_material
+
+        return product_material.lent_records(cached.get("material"), ticket)
+
+    def _give_back() -> None:
+        from beeverforge.runtime import product_material
+
+        product_material.give_back(cached.pop("material", None))
 
     def _agent():
         """The executor adapter, built AT MOST ONCE.
@@ -1722,8 +1790,11 @@ def probes_for(project, *, image: str | None = None, turn_cap: int = DEFAULT_TUR
     def _context(ticket, workspace):
         from beeverforge.orchestrator.context import build_context
 
+        material = _opened(workspace)
         return build_context(_manifest(), _repo(), ticket,
-                             knowledge_path=getattr(workspace, "host_path", None))
+                             knowledge_path=getattr(workspace, "host_path", None),
+                             product=material.for_the_brief() if material is not None else None,
+                             records=_records(ticket))
 
     def _past_runs() -> list[dict] | None:
         """This deployment's own recorded spend, or None when there is no memory to read.
@@ -1763,6 +1834,8 @@ def probes_for(project, *, image: str | None = None, turn_cap: int = DEFAULT_TUR
         bot=bot_identity,
         turn_cap_enforced=_cap_enforced,
         turn_cap=turn_cap,
+        records=_records,
+        give_back=_give_back,
     )
 
 

@@ -174,7 +174,7 @@ class _World:
                             lambda p: self.discarded.append(p))
         monkeypatch.setattr(cover_mod, "cover_paths", cover_paths)
         monkeypatch.setattr(product, "ProductModule", self.role)
-        monkeypatch.setattr(loop_store, "read", lambda name: list(ledger or []))
+        monkeypatch.setattr(loop_store, "read", lambda name, **_k: list(ledger or []))
         monkeypatch.setattr(loop_store, "write",
                             lambda name, rows: self.loops_written.extend(rows) or len(rows))
 
@@ -309,28 +309,54 @@ def test_an_answer_that_cites_nothing_is_an_opinion(tmp_path, monkeypatch):
 
 # ── the question ────────────────────────────────────────────────────────────────────────────────
 
+def _the_backlog(w, monkeypatch, *, opens=True):
+    """NO NEEDS ACTION BEFORE A JOB EXISTS (ready-before-the-lane, ADR-0048 amended 2026-12-11):
+    the gather's question is a question about a card in the backlog — the needs-action
+    conversation, opened here as the product's shared conversations would open it (`opens`), and
+    the card routed back to the backlog awaiting refinement (`endings.route`, recorded)."""
+    from types import SimpleNamespace
+
+    from beeverforge.product import action_sessions
+    from beeverforge.runtime import endings
+
+    w.opened, w.routed = [], []
+    monkeypatch.setattr(action_sessions, "find", lambda *a, **k: None)
+    monkeypatch.setattr(action_sessions, "open_session",
+                        lambda project, **kw: (w.opened.append(kw) or "thread-41") if opens
+                        else "")
+
+    def route(project, card, **kw):
+        w.routed.append((card, kw))
+        return endings.Routed(owner="product-owner", cause=kw["cause"],
+                              moved=SimpleNamespace(refused=""))
+
+    monkeypatch.setattr(endings, "route", route)
+
+
 def test_the_question_is_one_comment_marker_first_to_the_requester_the_tracker_knows(
         tmp_path, monkeypatch):
     w = _World(tmp_path, monkeypatch)
+    _the_backlog(w, monkeypatch)
     v = w.gather("billing/fees.py")
     assert v.verdict == "asked" and v.asked == 1
     (ref, body), = w.tracker.said
     assert body.splitlines()[0].startswith("[beeverforge:question] "), body
     assert "@octocat" in body and "`billing/fees.py`" in body
     assert all(ord(ch) < 128 for ch in body.splitlines()[0]), "the marker is ASCII"
+    [opened] = w.opened
+    assert opened["group"] == "gate" and "`billing/fees.py`" in opened["to_person"][0]
 
 
-def test_the_bundles_open_questions_about_the_file_ride_the_comment_and_their_keys_the_loop(
-        tmp_path, monkeypatch):
-    """ADR-0048 §7's other half, wired after the slice shipped: the author's own caveats about the
-    file nobody described are put to the one person being asked about it, in the same comment —
-    and their keys travel with the loop, so the answer retires them in the bundle. An answered one
-    does not ride again, a caveat about another file does not ride at all, and the bound holds:
-    two per file, not every caveat the author ever had."""
+def test_the_bundles_open_questions_about_the_file_ride_the_question(tmp_path, monkeypatch):
+    """ADR-0048 §7's other half: the author's own caveats about the file nobody described are put
+    to the one person being asked about it, in the same question. An answered one does not ride
+    again, a caveat about another file does not ride at all, and the bound holds: two per file,
+    not every caveat the author ever had."""
     from beeverforge.knowledge.contracts import ANSWERED, Gap
     from beeverforge.knowledge.okf import read_concepts
 
     w = _World(tmp_path, monkeypatch)
+    _the_backlog(w, monkeypatch)
     asked = [Gap(kind="open-question", path="billing/fees.py", detail=f"Caveat {n} about fees?")
              for n in range(3)]
     done = Gap(kind="open-question", path="billing/fees.py", detail="Settled already?",
@@ -346,39 +372,37 @@ def test_the_bundles_open_questions_about_the_file_ride_the_comment_and_their_ke
     assert "Caveat 0 about fees?" in body and "Caveat 1 about fees?" in body, body
     assert "Caveat 2 about fees?" not in body, "two per file, not every caveat the author had"
     assert "Settled already?" not in body and "About tax" not in body, body
-    (loop,) = w.loops_written
-    assert loop.context["gap_keys"] == "\n".join(gp.key for gp in asked[:2])
 
 
-def test_the_order_is_comment_park_loop_and_the_park_asks_for_a_person(tmp_path, monkeypatch):
-    from beeverforge.adapters.tracker.base import column_key
+def test_the_card_goes_back_to_the_backlog_awaiting_refinement_and_is_never_parked(
+        tmp_path, monkeypatch):
+    """The gather runs before the job's first pass: what it could not establish is the card's
+    content. The card is routed back to the backlog awaiting refinement with the product owner —
+    found by the start check, the questions as the reason — and never parked in Needs Action; no
+    loop waits on it: the needs-action conversation holds the question."""
+    from beeverforge.contracts import refinement
+    from beeverforge.runtime import endings
 
     w = _World(tmp_path, monkeypatch)
+    _the_backlog(w, monkeypatch)
     w.gather("billing/fees.py")
-    assert w.tracker.order == ["comment", "park"]
-    # THROUGH THE CARD'S DOOR SINCE #414 (`question_asked`): the card by its canonical ref, and a
-    # park that is a person's by its state — Needs Action on every row, `needs_person` or not
-    assert [(ref, state) for ref, state, _ in w.tracker.moves] == [
-        ("41", JobState.NEEDS_REFINEMENT)]
-    assert column_key(JobState.NEEDS_REFINEMENT) == "needs_action"
-    (loop,) = w.loops_written
-    assert loop.kind == "card_question" and loop.subject == "41"
-    assert loop.context["requester"] == "octocat" and loop.context["paths"] == "billing/fees.py"
-    assert "trigger" not in loop.context and "requirement" not in loop.context, (
-        "a question about a FILE is not the Tech Lead's question about a card (S4): its answer is "
-        "a fact about the file, never written into the card's body")
-    assert loop.context["asked_at"] and loop.ts == loop.context["asked_at"]
+    assert w.tracker.order == ["comment"] and not w.tracker.moves, "nothing parks the card"
+    [(card, how)] = w.routed
+    assert card == "#41" and how["cause"] == refinement.CARD_CONTENT
+    assert how["found_by"] == endings.START_CHECK and "`billing/fees.py`" in how["reason"]
+    assert how["asking"] is None, "the question was put already: nobody is asked twice"
+    assert not w.loops_written, "no loop waits on a card that is not parked"
 
 
-def test_a_park_that_did_not_land_is_not_a_park(tmp_path, monkeypatch):
-    """Two vendors have no Needs Action unless mapped; their `set_state` is a no-op with a warning.
-    A card left in the pickup column with the job ended `skipped` is re-picked next tick and asked
-    again — a new loop every hour (refutation 13)."""
-    w = _World(tmp_path, monkeypatch, park_lands=False)
+def test_a_question_that_could_not_be_put_lets_the_work_proceed_and_says_so(tmp_path,
+                                                                            monkeypatch):
+    """The conversation could not be opened: the question is on the card, nothing was routed, and
+    the gather says it degraded — the work proceeds as it would without the gather."""
+    w = _World(tmp_path, monkeypatch)
+    _the_backlog(w, monkeypatch, opens=False)
     v = w.gather("billing/fees.py")
-    assert v.verdict == "proceed" and v.degraded and "park" in v.degraded
-    assert not w.loops_written, "no loop waits on a card that did not move"
-    assert len(w.tracker.said) == 2 and "Needs Action" in w.tracker.said[1][1]
+    assert v.verdict == "proceed" and v.degraded and "conversation" in v.degraded
+    assert not w.routed and not w.tracker.moves and not w.loops_written
 
 
 def test_an_adapter_that_does_not_say_is_trusted(tmp_path, monkeypatch):

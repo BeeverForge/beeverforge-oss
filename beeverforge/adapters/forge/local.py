@@ -53,7 +53,17 @@ from pathlib import Path
 from beeverforge import gitowner, gitpin
 from beeverforge.adapters import gitworktrees
 from beeverforge.adapters.board_db import connect, next_pr, now_iso
-from beeverforge.adapters.forge.base import Claimed, HeldBy, Holder, claim_key, settled
+from beeverforge.adapters.forge.base import (
+    ADDED,
+    CHANGED,
+    REMOVED,
+    ChangedFile,
+    Claimed,
+    HeldBy,
+    Holder,
+    claim_key,
+    settled,
+)
 
 log = logging.getLogger("beeverforge.forge.local")
 
@@ -516,6 +526,34 @@ class LocalForge:
         # that ends there — which is a claim about somebody's pull request that nobody made.
         return text[:max_chars] + f"\n… truncated at {max_chars} characters …\n"
 
+    def changed_files(self, *, pr: str) -> list[ChangedFile] | None:
+        """`ChangedFilesForge.changed_files`, from git. A merge here is a fast-forward, after which
+        the branch and its base are one commit: what the pull request changed is then read from
+        where the base stood before it (`_before_the_merge`). This row has no page for a file, so
+        it has no `file_link`: the file is named, in the person's own repository."""
+        row = self._row(pr)
+        if row is None:
+            return None
+        where = self._where(row)
+        head = str(row.get("merge_sha") or "") or str(row["head"])
+        base = (self._before_the_merge(row, where) if row.get("merge_sha")
+                else self._out("merge-base", row["base"], row["head"], cwd=where))
+        if not base:
+            return None
+        p = self._git("diff", "--name-status", "--no-renames", "-z", base, head, cwd=where)
+        if p.returncode != 0:
+            return None
+        parts = [x for x in (p.stdout or "").split("\0") if x]
+        return [ChangedFile(path=path, how={"A": ADDED, "D": REMOVED}.get(status[:1], CHANGED))
+                for status, path in zip(parts[::2], parts[1::2], strict=False)]
+
+    def _before_the_merge(self, row: dict, where: str) -> str:
+        """The commit the base stood at before this pull request was fast-forwarded into it, from
+        git's own record of where the branch pointed — "" when it no longer says."""
+        moves = self._out("log", "-g", "--format=%H", str(row["base"]), "--", cwd=where).split()
+        merged = str(row.get("merge_sha") or "")
+        return next((was for now, was in zip(moves, moves[1:], strict=False) if now == merged), "")
+
     # ---- there is no CI here, and every answer says so --------------------------------------
 
     def pr_ci_status(self, *, pr: str) -> str:
@@ -549,6 +587,21 @@ class LocalForge:
 
     def deploy_run_status(self, *, sha: str, workflow: str) -> tuple[str, str | None]:
         return "none", None
+
+    def deploy_runs(self, *, workflow: str, branch: str, limit: int = 20) -> list[dict] | None:
+        """`[]` — asked, and no run ever happens here: there is no CI on this machine."""
+        return []
+
+    def contains(self, *, sha: str, commit: str) -> bool | None:
+        """Whether `sha` is `commit` or one of its ancestors, asked of git itself — None when
+        either commit is not in this repository, which is "could not tell", never "no"."""
+        if not self._out("cat-file", "-t", sha) or not self._out("cat-file", "-t", commit):
+            return None
+        return self._git("merge-base", "--is-ancestor", sha, commit).returncode == 0
+
+    def deploy_failure(self, *, run: str) -> dict | None:
+        """None — no run happens here, so none failed."""
+        return None
 
     def disabled_ci_paths(self, repo: str = "") -> list[str] | None:
         """`[]` — asked, and none are disabled. `None` would say this row cannot tell, and it

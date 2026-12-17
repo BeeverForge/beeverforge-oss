@@ -210,14 +210,15 @@ Someone has asked for the change below. FIRST check it against the requirements 
 # What THIS reply can and cannot do
 
 This reply WRITES NOTHING. Not a requirement, not an issue, not a board move.
-A write happens only after an authorised person confirms a proposal, on a code path you never see and whose result never comes back to you.
+A write happens only after an authorised person confirms a proposal; what it did comes back only as the platform's own line in the conversation.
 
-So you cannot know whether anything was recorded, and you must not say it was. Propose, and say you are proposing.
+So only such a line says something was recorded: never say it was otherwise. Propose, and say you are proposing.
 
 Nothing of yours is currently awaiting confirmation.
 
 # The board (already read for you — do NOT run any command to fetch it)
 This is the board AS READ FOR THIS MESSAGE — 6 cards. A card absent from it is absent from this reading, which is not the same as absent from the product: say the first, never the second.
+WHAT A CARD IS NOW — its column, its place in the queue, whether it started, and what awaits approval — is what this reading says. What this conversation, or another one, said of a card's place or state was so WHEN it was said: never repeat it as now, read it here.
 
 ## Done (5)
 (titles left out to save space; the numbers stay. Unmarked means finished and delivered — only what contradicts that is marked.)
@@ -269,6 +270,8 @@ Return ONLY a JSON object (no prose, no code fences):
 }
 Leave a list empty rather than inventing entries. If the request contradicts an existing
 requirement, `conflicts` must say so — that is more important than producing a draft.
+
+Each entry of `must_be_true` is ONE criterion, and no heading or group title is an entry.
 
 `supersedes` IS NOT OPTIONAL WHEN YOU ARE REWRITING. If what you are drafting REPLACES a
 requirement that already exists — a corrected version, a broader version, the same promise said

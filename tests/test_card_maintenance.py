@@ -995,7 +995,7 @@ def test_every_citation_points_at_the_file_as_it_lives_in_the_docs_repo(world):
 
     filing = _Filing()
     filer, _ = world('{"issues": [{"title": "Uma frente", "objective": "o", '
-                     '"acceptance_criteria": ["c"]}]}')
+                     '"acceptance_criteria": ["c"], "proves_with": ["test"]}]}')
     filer.file_issues(_corpus().by_number(6), actor=ADMIN, tracker=filing, board=None)
     assert filing.created and all(where in body for _t, body in filing.created)
 
@@ -1104,7 +1104,7 @@ def test_a_LOOKUP_that_aborts_a_write_is_the_write_failing(world):
             raise RuntimeError("the forge could not be reached")
 
     mod, _ = world('{"issues": [{"title": "Uma frente", "objective": "o", '
-                   '"acceptance_criteria": ["c"]}]}')
+                   '"acceptance_criteria": ["c"], "proves_with": ["test"]}]}')
     mod._given_tracker = _Blind()
 
     results = mod.file_issues(_corpus().by_number(6), actor=ADMIN, board=None)
@@ -1194,7 +1194,7 @@ def test_a_board_that_REFUSES_a_placement_is_a_machine_failure_too(world):
             return SimpleNamespace(title="Uma frente", state="open", raw="")
 
     mod, _ = world('{"issues": [{"title": "Uma frente", "objective": "o", '
-                   '"acceptance_criteria": ["c"]}]}')
+                   '"acceptance_criteria": ["c"], "proves_with": ["test"]}]}')
     mod._given_tracker, mod._given_board = _Filing(), _Refusing()
 
     mod.file_issues(_corpus().by_number(6), actor=ADMIN)
@@ -1606,6 +1606,24 @@ def test_the_criteria_written_from_the_old_text_go_with_it(world):
     [(_, note)] = world.tracker.comments
     assert "acceptance criteria written from the previous text were removed" in note, (
         f"the card does not say its criteria were removed: {note}")
+
+
+def test_a_corrected_bar_keeps_each_proof_beside_its_own_criterion(world):
+    """The fence is read by position: the bar without its first criterion handed that one's proof
+    to the next."""
+    from beeverforge.adapters.tracker.parse import parse_ticket_body
+    from beeverforge.product.authoring import with_proves_with
+
+    body = with_proves_with(_refined(_asked()), ["test", "reading"])
+    world.board._add(705, "Relatório de vendas", body)
+    mod, _ = world()
+
+    assert mod.correct_card(705, actor=ADMIN, criteria=["inclui as vendas", "sai em PDF"]).ok
+
+    [(_, after)] = world.tracker.bodies
+    read = parse_ticket_body(id="#705", title="t", body=after, repo="o/r")
+    assert [(c.text, c.verified_by) for c in read.acceptance_criteria] == [
+        ("inclui as vendas", "reading"), ("sai em PDF", None)]
 
 
 def test_a_defect_card_is_corrected_in_the_section_that_reports_it(world):

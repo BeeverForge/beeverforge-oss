@@ -27,23 +27,37 @@ nothing to build against or to verify, so the ticket is sent back as `needs_refi
 (→ Backlog) instead of guessing. This is the cheapest possible gate: reject an under-specified
 ticket before spending a cent on an agent.
 
-Before it, on the worker, the **sizing** (ADR-0013) judges the ticket by INVEST and names the
-files it expects the change to touch; and — where the project opted in with `preflight.gather`
-under `okf_gate: enforce` — the **gather** (ADR-0048) reads what the published knowledge says
-about those files, authors and publishes concepts for what nothing describes, asks the product
-role, and puts what neither could establish to the card's requester as **one comment on the
-card**. The card waits in Needs Action; the job ends `skipped`, the floor is free, and an hourly
-sweep records the answer in the requester's name, writes it into the bundle, and returns the card
-to the queue.
+BEFORE THE JOB EXISTS — before the card takes its project's lane — every start door asks the
+**door before the lane** (ADR-0013 amended, `runtime/ready.py`): a verdict for the card's text and
+the commits a run would have is not judged again; else its **contract** is validated
+deterministically (every reference a criterion `needs` resolves in the builder's reach, every check
+runs, the document has a place — a complete contract that resolves is born ready); else the card is
+**rehearsed** — ONE read-only model call carrying the sizing by INVEST, the waits question and a plan
+of every criterion, judged with the builder's bar (what is not there yet is work; only material or
+a decision no tree holds is missing) — and the platform **verifies the plan**. A verified plan is
+recorded; it reaches the builder as its `## Plan` only where the project's door is a `gate` (in
+shadow, the default, the run is the run it would have been, and the plan is compared with what
+the run changed). A card that is not ready never takes the lane, and is routed
+by cause: its content to the product owner (with a proposed wording), a capability the deployment
+lacks — or the rehearsal's own failure — to the operators (with the requester told), a true wait to
+a decision. The job's own pre-flight only reads the verdict. **The door stands in shadow** until
+the project's registry entry says `door: gate`: it judges every card and records what it would
+have done, holds nothing for it, and what then happens to the card is counted against the verdict
+(ADR-0013, amended twice on 2026-12-11).
 
-And, on every project (it does not wait for `okf_gate` or `preflight.gather`), the **question
-before the work** (ADR-0048 as amended): when the card cites material the builder cannot open, when
-the sizer cannot size it, or when a job parks for the requirement, the Tech Lead asks the product
-role first. The role answers only from the product's record, quoting the passage; the code checks
-the passage is there. What the record settles is written on the card and the card returns to TO-DO;
-what it cannot goes to the requester as one comment, and the same hourly sweep, chase at 48 hours
-and `skipped` ending apply. One round per question and two questions per requirement, counted in the
-ledger.
+Then — where the project opted in with `preflight.gather` under `okf_gate: enforce` — the
+**gather** (ADR-0048) reads what the published knowledge says about the files the plan touches,
+authors and publishes concepts for what nothing describes, asks the product role, and puts what
+neither could establish to the card's requester as a question about a card in the backlog: the
+comment on the card and the needs-action conversation, NEVER a park (ADR-0048 amended 2026-12-11);
+the card goes back to the backlog awaiting refinement, the job ends `skipped` and the lane is free.
+
+And, on every project, the **question before the work** (ADR-0048 as amended): when the card cites
+material the builder cannot open or the rehearsal cannot size it, the product role is asked first,
+from the product's record, quoting the passage; what it cannot settle goes to the requester in the
+needs-action conversation. Nothing parks a card before a job exists. A job parked for the
+requirement asks the same way. One round per question and two questions per requirement, counted in
+the ledger.
 
 ### 2. Prep — an isolated, real workspace
 Clones the repo into a **fresh, isolated sandbox** (an ephemeral container)
@@ -51,6 +65,31 @@ and runs the project's `setup` commands. Every ticket gets a clean checkout — 
 no leftovers from a previous run. This is also where the project's own config
 (`.beeverforge/project.yaml`) is loaded, so the rest of the run is driven by *that project's* gates,
 docs, and components (nothing project-specific lives in the framework).
+
+A `setup` command that fails is asked one question, answered from its output and never by a model:
+whose is it (`orchestrator/setup_failure.py`)? A credential that was refused, a network that does not
+answer, a tool or the room the box lacks — the job stops there and the operators are told. Anything
+else is the repository's own content (a lockfile out of step with its manifest, a build script that
+fails), and the builder has **one pass** to repair it, before any of the card's work: its commit is
+part of the change, under the same gates, protected paths and review, and the pull request lists it
+as a pass of its own. The setup is then run again, and the job goes on. If it still fails, or the
+builder changed nothing, the job stops and the operators are told, with the failure and what the
+builder said. There is no second pass, and whoever asked for the card is asked nothing. The same pass
+precedes the repair of an open pull request whose own change broke the setup.
+
+When the project has a **context repository** (the product's requirements and documents), it is
+lent to the builder **read only, beside the code**: exported at its head as the run starts — a
+document filed after the card was written is there — outside the code repository's tree so nothing
+of it is committed, mounted `:ro` in a container box, and removed when the run ends. The card's pin
+fixes the REQUIREMENT, not the library: the brief carries the requirement's text at the commit the
+card pins, which is the authority, and says when the file in the lent tree has moved on from it (a
+requirement too long to inline is lent at the pin beside the tree, under `.beeverforge-at-the-pin/`).
+The start check asks the same tree. What each run was lent — the commit and when — is kept for the
+product owner role's view of the card (`lent.json` in the product's state). A context repository that cannot be read is said in the log and
+in the brief (`runtime/product_material.py`).
+What people said to the product owner role is never lent: the conversation folders of that
+repository (`conversations/`, `.distilled/`) are left out of the export and of what the start check
+counts as material, because they are held in confidence.
 
 ### 3. Plan — a short, testable plan (read-only)
 The **planner** (a coding agent restricted to `Read`/`Grep`/`Glob` — it *cannot* edit or run
@@ -67,6 +106,19 @@ The **executor** (a coding agent that *can* edit and run commands, but has **no 
 credentials** on purpose) implements the plan test-first. It writes tests and code; it does
 **not** commit, push, or open PRs — the platform owns all of that. Bounded by a turn cap
 (runaway breaker, not a task-size limit).
+
+A card whose deliverable is a **document in the repository** (an ADR, an analysis, a mapping under
+`docs/`) is written as a document: each criterion is checked by reading it, and each gap the card
+allows is written as an explicit open point; a document with its open points is a delivery. When the
+material a card needs is in neither repository, the executor says so in a **missing-material
+block** (what it needed, where it looked, what would unblock it): the run ends *needs refinement*
+with that finding, word for word, on the card — never the generic "changed nothing" — and it does
+not park: the job ends, the lane frees, the card goes back to the backlog **awaiting refinement
+with the product owner**, its record keeps the finding part by part, and the product owner's
+question to the requester is built from those parts. A pass that changed nothing and gave no block
+says "the builder gave no reason". When the product's documents **could not be read this run**, a
+pass that delivered nothing is not the card's: the job parks as an impediment about the run, for
+the people who run the deployment, with the builder's finding beside it.
 
 ### 5. Test — the project's own gates, run by the platform
 The **platform** runs the project's declared validation commands and reads their exit codes:
@@ -100,13 +152,27 @@ in only when a flag is raised.
 - The diff **adds a gate-suppression** (`# noqa`, `pragma: no cover`, `type: ignore`,
   `nosec`)? → **forced to human review** regardless of the reviewer's verdict — you cannot
   pass a quality gate by silencing it (detected deterministically from the diff).
-- **Not verified** — a criterion that no gate executed (the reviewer must cite the gate as
-  `gate:<name>`, and the platform checks the citation against the gates that ran)? → **not**
-  auto-merged, whatever the review mode, and announced as "Review could not verify it", never as
-  approved (#447). When a test in the repository would verify it but no gate runs it, the card
-  says which one to wire into `validate`.
-- `approved` **+** every criterion executed by a gate **+** green gates **+** policy allows →
-  cleared for auto-merge.
+- **The plan, verified** — every criterion's proof was fixed before the card started
+  (`test`, `gate:<name>`, `reading`, `after-merge`, `manual-verify`; ADR-0054, amended
+  2026-12-12), and the end checks it, never a model's opinion of whether something "was
+  executed": a `test` is proven when every gate passed and the test the builder NAMED for that
+  criterion exists at the head of the change — in the change or already in the tree — and a gate
+  that passed runs tests of that kind (a job begun before names were asked for is read per card:
+  its change adds or changes a test); a `gate:<name>` when that gate passed; a `reading` when the review answers it met,
+  by the criterion's number; an `after-merge` criterion holds nothing at the merge — the card says
+  what is still to be seen and the watch confirms it. The reviewer's `unknown` about execution
+  holds nothing. What holds: a criterion found not met, a proof that did not happen (a `test`
+  with no test named for it, or one that is not there, gets ONE repair pass, then the operators are
+  told), a reading the review did not
+  answer (read once more, never passed), a declared `manual-verify`, a criterion no proof was
+  fixed for (an escape of the start check, counted). The pull request says how each criterion
+  was proven.
+- **Not verified**, on a card from before proofs — a criterion that no gate executed (the reviewer
+  must cite the gate as `gate:<name>`, and the platform checks the citation against the gates that
+  ran)? → **not** auto-merged, whatever the review mode, and announced as "Review could not verify
+  it", never as approved (#447).
+- `approved` **+** the plan verified **+** green gates **+** policy allows → cleared for
+  auto-merge.
 
 **A criterion that asks for a written answer** ("say which root causes you found") is answered in
 the implementing agent's final message, which the reviewer is never shown. Every reviewer is told

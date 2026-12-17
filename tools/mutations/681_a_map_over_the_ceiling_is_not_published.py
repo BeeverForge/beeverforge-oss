@@ -21,18 +21,21 @@ MUTATIONS = [
      ACTIVITIES, "        except BundleOverCeiling as exc:",
      "        except KeyboardInterrupt as exc:"),
 
+    # re-pinned 2026-12-14: the refusal is kept, for the judgement to say by how much (#1460)
     ("the refusal returns from the refresh and the concept renewal never runs",
-     ACTIVITIES, "            map_changed = False\n",
+     ACTIVITIES, "            map_changed, over = False, exc\n",
      '            return "unchanged"\n'),
 
     ("the refresh counts the refused map as changed",
-     ACTIVITIES, "            map_changed = False\n", "            map_changed = True\n"),
+     ACTIVITIES, "            map_changed, over = False, exc\n",
+     "            map_changed, over = True, exc\n"),
 
     ("the refusal does not name the largest module",
      BUNDLE,
+     # re-pinned 2026-12-14: the refusal carries by how much (#1460)
      'f"read back, it would be refused and the map ignored; largest module: "\n'
-     '            f"{_largest_module(bundle)}")',
-     '"read back, it would be refused and the map ignored")'),
+     '            f"{_largest_module(bundle)}", over=',
+     '"read back, it would be refused and the map ignored", over='),
 
     ("the refusal is not logged",
      ACTIVITIES,

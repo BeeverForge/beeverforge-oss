@@ -84,8 +84,9 @@ ENGINEER_IN_PRIVATE = _node(
 
 MUTATIONS = [
     # ── P: which cards are parked ─────────────────────────────────────────────────────────────
+    # re-pinned 2026-12-15: the parked read asks the one definition of a held job
     ("P1 the parked read keeps a job whatever its state, not only a parked one", PARKED,
-     '        if row.get("project") != project or row.get("state") not in PARKED:\n',
+     '        if row.get("project") != project or held_at(row) not in ANSWERED_BY_A_RESUME:\n',
      '        if row.get("project") != project:\n',
      LIVE_ONLY),
     ("P2 the parked read keeps a closed run that ended on hold", PARKED,
@@ -187,8 +188,9 @@ MUTATIONS = [
      '        if False:\n',
      _node("test_an_instruction_longer_than_the_limit_is_refused")),
     ("R4 the instruction never reaches the card", MODULE,
+     '        after = _with_the_bar(body, bar)[0] if bar else body\n'
      '        after = _with_the_instruction(after, said) if said else after\n',
-     '',
+     '        after = _with_the_bar(body, bar)[0] if bar else body\n',
      _node("test_a_product_admin_sends_a_parked_card_back_with_an_instruction")),
     ("R4b a heading inside the instruction opens a section of its own", MODULE,
      '    said = "\\n".join(re.sub(r"^\\s*#+\\s*", "", line) '
@@ -272,7 +274,8 @@ MUTATIONS = [
 
     # ── S: the second round of the review of PR #837, the maintainer's scope on #482 ──────────
     ("S1 the card view carries no comments by people", CATALOG,
-     '                          "comments": _people_comments(tracker, wanted),\n',
+     '                          "comments": _people_comments(tracker, wanted, thread=(\n'
+     '                              kept.setdefault("thread", _the_thread(tracker, wanted)))),\n',
      '',
      ADMIN_OR_CLIENT),
     ("S2 a comment the tech-lead signs is shown, with the marker in its author", BOARD,
@@ -288,8 +291,9 @@ MUTATIONS = [
      '',
      _node("test_the_product_card_shows_its_latest_comments_by_people")),
     ("S5 the card view carries a card's whole thread, not its latest comments", BOARD,
-     '            for c in kept[-limit:]] if limit > 0 else []\n',
-     '            for c in kept] if limit > 0 else []\n',
+     # re-pinned 2026-12-12: the person's instruction the platform wrote is read as theirs
+     '    return kept[-limit:] if limit > 0 else []\n',
+     '    return kept if limit > 0 else []\n',
      _node("test_a_comment_whose_author_carries_a_diagnosis_marker_is_left_out")),
     ("S6 the module drops the park's asks from the role's map", MODULE,
      '    return None if found is None else dict(found)\n',
@@ -303,9 +307,13 @@ MUTATIONS = [
      '        return mark + (_PARKED_DECISION.format(asks) if asks else "")\n',
      '        return mark\n',
      DECISION_ROLE + "[engineer]"),
-    ("S9 the parked read keeps on_hold alone, not the briefing's other parked state", PARKED,
-     '    from beeverforge.product.briefing import PARKED\n',
-     '    PARKED = ("on_hold",)\n',
+    # re-pinned 2026-12-15: the briefing's parked states are read through `held_at`
+    ("S9 the parked read keeps on_hold alone, not the briefing's other parked state",
+     "beeverforge/product/briefing.py",
+     '    if not (waits_on_a_person(row) or str(row.get("state") or "") in (*PARKED, '
+     '*AT_A_GATE)):\n',
+     '    if not (waits_on_a_person(row) or str(row.get("state") or "") in ("on_hold", '
+     '*AT_A_GATE)):\n',
      _node("test_a_card_parked_for_refinement_in_the_briefing_is_parked_on_the_product_page")),
     # S10-S13 RETIRED (the final change pass on PR #837): the maintainer decided a parked card is
     # in a product admin's Pending alone, so nobody else is told anything there — N1 holds it.
@@ -354,8 +362,9 @@ MUTATIONS = [
      '            or False\n',
      PLATFORM_WROTE),
     ("C7 a comment nobody is known to have written is shown as a person's", BOARD,
-     '    kept = [c for c in thread if str(getattr(c, "author", "") or "").strip()\n',
-     '    kept = [c for c in thread if True\n',
+     # re-pinned 2026-12-12: the comments are read one by one, the person's instruction kept
+     "        elif not author.strip() or by_the_platform(author, body):\n",
+     "        elif by_the_platform(author, body):\n",
      PLATFORM_WROTE),
     ("C8 a person's comment that mentions a diagnosis is read as the tech-lead's", BOARD,
      '    return first.startswith("#") and any(m in first.lower() for m in _DIAGNOSIS_MARKERS)\n',

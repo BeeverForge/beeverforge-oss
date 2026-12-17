@@ -247,6 +247,80 @@
       "title": "Audience",
       "type": "object"
     },
+    "Batch": {
+      "additionalProperties": true,
+      "description": "SEVERAL DECISIONS OF ONE KIND behind one question, confirmed by one yes: the act (`waits`,\n`close`), every card and its decision, and the cards past `limit` that come after it.",
+      "properties": {
+        "kind": {
+          "title": "Kind",
+          "type": "string"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/BatchItem"
+          },
+          "title": "Items",
+          "type": "array"
+        },
+        "more": {
+          "items": {
+            "type": "string"
+          },
+          "title": "More",
+          "type": "array"
+        },
+        "limit": {
+          "title": "Limit",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "kind",
+        "items",
+        "more",
+        "limit"
+      ],
+      "title": "Batch",
+      "type": "object"
+    },
+    "BatchItem": {
+      "additionalProperties": true,
+      "description": "One decision of a batch: the card as the board spells it, the line the person reads, the\ncards it waits for, the card a close favours and the person's reason.",
+      "properties": {
+        "card": {
+          "title": "Card",
+          "type": "string"
+        },
+        "decision": {
+          "title": "Decision",
+          "type": "string"
+        },
+        "waits": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Waits",
+          "type": "array"
+        },
+        "in_favour_of": {
+          "title": "In Favour Of",
+          "type": "string"
+        },
+        "reason": {
+          "title": "Reason",
+          "type": "string"
+        }
+      },
+      "required": [
+        "card",
+        "decision",
+        "waits",
+        "in_favour_of",
+        "reason"
+      ],
+      "title": "BatchItem",
+      "type": "object"
+    },
     "ByeData": {
       "additionalProperties": true,
       "description": "A socket is closing. `ended` is there when the credential stopped opening it; without it,\n`reason` is what broke.",
@@ -836,6 +910,34 @@
       "description": "What one kind of event carries: its named fields, and whatever else it carries.",
       "properties": {},
       "title": "EventData",
+      "type": "object"
+    },
+    "Filed": {
+      "additionalProperties": true,
+      "description": "One document a turn filed into the product's documents (K3): `id` is the document's id as\nthe Documents rows give it, `name` the title the person agreed to, `cards` the cards the filing\nwas cited on (empty when none).",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "cards": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Cards",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "cards"
+      ],
+      "title": "Filed",
       "type": "object"
     },
     "HelloData": {
@@ -1442,6 +1544,46 @@
       "title": "PendingQuestion",
       "type": "object"
     },
+    "Performed": {
+      "additionalProperties": true,
+      "description": "One act a person's yes performed, as the platform records it: the act, what it was on (the\ncard as the board spells it, a requirement as `REQ-NNNN`, or \"\"), whether it was written now,\nwhether it was found UNCHANGED — already so, or waiting for the code, with nothing new written\n— and the sentence the platform said for it. Neither `written` nor `unchanged` is a refusal.",
+      "properties": {
+        "act": {
+          "title": "Act",
+          "type": "string"
+        },
+        "card": {
+          "title": "Card",
+          "type": "string"
+        },
+        "written": {
+          "title": "Written",
+          "type": "boolean"
+        },
+        "unchanged": {
+          "default": false,
+          "title": "Unchanged",
+          "type": "boolean"
+        },
+        "said": {
+          "title": "Said",
+          "type": "string"
+        },
+        "by": {
+          "default": "",
+          "title": "By",
+          "type": "string"
+        }
+      },
+      "required": [
+        "act",
+        "card",
+        "written",
+        "said"
+      ],
+      "title": "Performed",
+      "type": "object"
+    },
     "PresenceData": {
       "additionalProperties": true,
       "description": "What the role is doing, as this person may see it: `ahead` is how many turns come before\ntheirs, `stage` what it is doing while it thinks.",
@@ -1918,6 +2060,16 @@
             }
           ]
         },
+        "batch": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Batch"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "final": {
           "title": "Final",
           "type": "boolean"
@@ -1932,6 +2084,20 @@
             }
           ],
           "title": "Took S"
+        },
+        "filed": {
+          "items": {
+            "$ref": "#/$defs/Filed"
+          },
+          "title": "Filed",
+          "type": "array"
+        },
+        "performed": {
+          "items": {
+            "$ref": "#/$defs/Performed"
+          },
+          "title": "Performed",
+          "type": "array"
         }
       },
       "required": [
@@ -1942,8 +2108,11 @@
         "in_reply_to",
         "options",
         "proposal",
+        "batch",
         "final",
-        "took_s"
+        "took_s",
+        "filed",
+        "performed"
       ],
       "title": "ReplyData",
       "type": "object"
@@ -2253,6 +2422,17 @@
           "anyOf": [
             {
               "$ref": "#/$defs/Proposal"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "batch": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Batch"
             },
             {
               "type": "null"
@@ -2674,6 +2854,36 @@
             }
           ],
           "title": "Took S"
+        },
+        "filed": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/Filed"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Filed"
+        },
+        "performed": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/Performed"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Performed"
         }
       },
       "required": [

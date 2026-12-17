@@ -68,18 +68,18 @@ MUTATIONS = [
     ("a module whose agent pass raised is skipped without a word, so the bundle cannot tell a "
      "module nobody needed to describe from one the platform tried and failed on",
      "beeverforge/onboarding/concepts.py",
+     # re-pinned 2026-12-14: the words are named, for the renewal to say why (#1460)
      '            gaps.append(Gap(kind="not-described", path=module.path,\n'
-     '                            detail=f"the agent pass failed for this module '
-     '({str(exc)[:120]})"))\n'
+     '                            detail=f"{PASS_FAILED} ({str(exc)[:120]})"))\n'
      "            continue",
      "            continue"),
 
     ("an unreadable answer stops being recorded, which is the same silence one line earlier: the "
      "module was chosen, a model was paid, and nothing says so",
      "beeverforge/onboarding/concepts.py",
-     '            gaps.append(Gap(kind="not-described", path=module.path,\n'
-     '                            detail="the agent\'s answer could not be read as the requested '
-     'json"))\n'
+     # re-pinned 2026-12-14: the words are named, for the renewal to say why (#1460)
+     '            gaps.append(Gap(kind="not-described", path=module.path, '
+     'detail=UNREADABLE_ANSWER))\n'
      "            continue",
      "            continue"),
 
@@ -88,8 +88,9 @@ MUTATIONS = [
      "the first and the bundle still reads as complete — found by the first end-to-end run while "
      "every unit test was green",
      "beeverforge/knowledge/okf.py",
+     # re-pinned 2026-12-14: the files a write keeps are taken too, held under one name (#1460)
      "        candidate, n = base, 1\n"
-     "        while candidate.as_posix() in taken:\n"
+     "        while candidate.as_posix() in held:\n"
      "            n += 1\n"
      '            candidate = base.with_name(f"{base.stem}-{n}{base.suffix}")',
      "        candidate = base"),
@@ -98,8 +99,9 @@ MUTATIONS = [
      "used, so a link opens a concept it does not name — the failure is a wrong answer to a "
      "reader's click, which nothing else in the bundle would contradict",
      "beeverforge/knowledge/okf.py",
-     "        placed = assign_paths(concepts)",
-     "        placed = [(c, concept_path(c)) for c in concepts]"),
+     # re-pinned 2026-12-14: the index links the file each concept is in, `placed` (#1460)
+     "        where_each = placed(concepts)",
+     "        where_each = [(c, concept_path(c)) for c in concepts]"),
 
     # ── the layout loses the whole pass ─────────────────────────────────────────────────────────
     ("the per-repo index goes back one directory deeper — `<bundle>/.okf/index.md`, the path that "

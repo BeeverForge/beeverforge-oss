@@ -155,20 +155,28 @@ async def test_the_floor_reads_the_slots_the_poller_counts_against(monkeypatch):
 
 # ── 2. the role is told what a live job costs, and what its deadline does ──────────────────────
 
-def test_the_role_is_told_a_parked_job_holds_a_slot_and_the_cards_wait_behind_it(monkeypatch):
-    monkeypatch.setenv("BEEVERFORGE_MAX_CONCURRENT_JOBS", "1")
+def test_the_role_is_told_a_parked_job_holds_its_projects_lane_and_the_cards_wait_behind_it():
+    """Said as the PROJECT'S LANE since the lane was told to the roles: the floor is the
+    deployment's ceiling, and a role told only the floor counted its other slots as free."""
+    from beeverforge.runtime import lanes
 
-    said = "\n".join(product_model._render_job("reservas-web", _park("reservas-web"), live=True))
+    lane = lanes.told("reservas-web", 1, [_park("reservas-web")], {"5": ["4"]}, slots=1)
+    said = "\n".join(product_model._render_job("reservas-web", _park("reservas-web"), live=True,
+                                               lane=lane))
 
-    assert "it holds one of this deployment's 1 job slot:" in said, said
-    assert "no card on any project starts — the cards in TO-DO wait behind it" in said, said
+    assert ("reservas-web's lane: it builds one card at a time, and 1 of its cards run now — the "
+            "lane is full") in said, said
+    assert "waiting behind it: #5" in said, said
+    assert "the floor is the deployment's ceiling — 1 jobs at once over every project" in said
+    assert "job slot" not in said, said
 
 
 def test_an_impediments_deadline_is_said_as_the_card_set_aside_not_a_wake_up():
     said = "\n".join(product_model._render_job("reservas-web", _park("reservas-web"), live=True))
 
     assert ("if nobody answers it by 2026-10-15T00:00:00+00:00, the platform sets the card aside "
-            "then (`skip`) and frees its slot — it does not wake up and carry on by itself") in said
+            "then (`skip`) and frees its place in the lane — it does not wake up and carry on "
+            "by itself") in said
 
 
 def test_a_rate_limit_park_still_resumes_by_itself():

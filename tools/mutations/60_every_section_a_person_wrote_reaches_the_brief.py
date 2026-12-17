@@ -23,8 +23,9 @@ MUTATIONS = [
      '    if also := ["## x\\ny"]:'),
 
     ('the carried text is left out of the fence marker draw', 'beeverforge/adapters/agent/base.py',
-     '                                           *_also_written(t))\n',
-     '                                           )\n'),
+     # RE-PINNED 2026-12-10: the draw also reads the product's lent text (builder-has-the-product)
+     '                                           *_also_written(t), *lent)\n',
+     '                                           *lent)\n'),
 
     ('a repeat of a named section is dropped: only its first fills the field', 'beeverforge/adapters/tracker/parse.py',
      '        if key is None or key in seen:\n            if text:',

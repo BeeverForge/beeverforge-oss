@@ -35,13 +35,15 @@ MUTATIONS = [
 
     ("the rewritten concepts are authored, paid for, and not written",
      "beeverforge/onboarding/renew.py",
-     "    write_okf(bundle_dir, manifest=manifest, concepts=rewritten)",
-     "    write_okf(bundle_dir, manifest=manifest, concepts=[])"),
+     # re-pinned 2026-12-14: the write names the descriptions it replaces (#1460)
+     "    write_okf(bundle_dir, manifest=manifest, concepts=rewritten, replaced=plan.remove)",
+     "    write_okf(bundle_dir, manifest=manifest, concepts=[], replaced=plan.remove)"),
 
     ("a broken concept the round could not rewrite vanishes instead of becoming a named gap",
      "beeverforge/onboarding/renew.py",
-     "        for b in left",
-     "        for b in []"),
+     # re-pinned 2026-12-14: what the round keeps is the plan's (`identity.settle`, #1460)
+     "        for k in plan.kept\n",
+     "        for k in []\n"),
 
     ("`modules=` is ignored and the budget goes to the ranking, not to the concepts known to be "
      "wrong",
@@ -52,7 +54,8 @@ MUTATIONS = [
 
     ("the first matching module owns the file instead of the longest, so `core/sub/x.py` is "
      "re-authored as `core`",
-     "beeverforge/onboarding/concepts.py",
+     # re-pinned 2026-12-14: the rule lives in `identity.owners`, which this reads (#1460)
+     "beeverforge/knowledge/identity.py",
      "            if file_parts[:len(mod_parts)] == mod_parts and len(mod_parts) > best_len:",
      "            if file_parts[:len(mod_parts)] == mod_parts and best is None:"),
 

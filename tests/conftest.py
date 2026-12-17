@@ -451,6 +451,63 @@ def _the_suite_never_reads_the_operators_registry(monkeypatch, tmp_path_factory)
         tmp_path_factory.getbasetemp() / "registries" / f"{uuid.uuid4().hex}.yaml"))
 
 
+def _the_door_a_project_that_says_nothing_meets() -> str:
+    from beeverforge.runtime import ready
+
+    return ready.DEFAULT_DOOR
+
+
+#: How the door stands for a project that says nothing, AS THE CODE SHIPS IT — read when the suite
+#: is collected, before any test's fixture sets the suite's own (`the_door_as_it_ships`).
+_SHIPPED_DOOR = _the_door_a_project_that_says_nothing_meets()
+
+
+@pytest.fixture
+def the_door_as_it_ships(monkeypatch,
+                         _a_card_is_verified_before_the_lane_unless_the_test_meets_the_door) -> str:
+    """The door's default as the code ships it, put back for this test (the suite runs its
+    projects against a gate). Returns it."""
+    from beeverforge.runtime import ready
+
+    monkeypatch.setattr(ready, "DEFAULT_DOOR", _SHIPPED_DOOR)
+    return _SHIPPED_DOOR
+
+
+@pytest.fixture(autouse=True)
+def _a_card_is_verified_before_the_lane_unless_the_test_meets_the_door(monkeypatch,
+                                                                        request) -> None:
+    """EVERY START DOOR ASKS THE DOOR BEFORE THE LANE (ready-before-the-lane, `runtime/ready.py`):
+    the pickup, the scan, a start by name, the ask to queue and the attended run. It brings up the
+    card's checkout, reads the product's documents and may ask a model — none of which a test of
+    the lane, the box, the merge or the refinement routing is about. Such a test starts its cards
+    as verified, and its job's pre-flight reads them as verified, with no plan.
+
+    A TEST OF THE DOOR ITSELF CARRIES `@pytest.mark.the_door` and meets the real one: the files
+    that prove it (`test_a_card_is_*`, `test_readiness_*`, `test_an_escape_*`) carry it whole."""
+    from beeverforge.runtime import ready
+
+    # WHAT A DOOR REMEMBERS IN THIS PROCESS STARTS EMPTY: two tests' repositories made in the same
+    # second have the same head, and a verdict one left would answer the next one's door
+    for memory in (ready._LATEST, ready._TRIED, ready._TOLD, ready._SAID):
+        memory.clear()
+    # THE SUITE'S PROJECTS MEET THE DOOR AS A GATE unless one says otherwise: what the door and
+    # the pre-flight HOLD is what most of these tests are about, and their projects were written
+    # before a project could say how its door stands. The default AS IT SHIPS is SHADOW — a
+    # project that says nothing is held for nothing new — and
+    # `tests/test_a_new_gate_starts_as_a_witness.py` holds that on the shipped value
+    # (`the_door_as_it_ships`), and what shadow does on a project that says so.
+    monkeypatch.setattr(ready, "DEFAULT_DOOR", ready.GATE)
+    if request.node.get_closest_marker("the_door"):
+        return
+    from beeverforge.runtime.temporal.io import PreflightVerdict
+
+    monkeypatch.setattr(ready, "before_the_lane",
+                        lambda project, ref, *, by="the workflow": ready.Ready(
+                            ok=True, card=str(ref), kind="verified-by-the-suite"))
+    monkeypatch.setattr(ready, "in_the_job", lambda project, issue: PreflightVerdict(
+        verdict="fit", reasons="verified-by-the-suite"))
+
+
 @pytest.fixture(autouse=True)
 def _the_streams_box_memo_starts_empty() -> None:
     """The panel stream's box-health memo (`api.app._box_memo`, #86) is module state: a stream test

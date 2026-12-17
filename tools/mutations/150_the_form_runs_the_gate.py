@@ -46,8 +46,9 @@ MUTATIONS = [
 
     ("the page is handed a draft read with the old one-line-per-bullet rule, so a scenario is not "
      "one row", PARSE,
-     '        "criteria": _criteria_items(sections.get("acceptance criteria", "")),',
-     '        "criteria": _list_items(sections.get("acceptance criteria", "")),'),
+     '        "criteria": [f"{c.box} {c.text}" if c.box else c.text\n'
+     '                     for c in written_criteria(sections.get("acceptance criteria", ""))],\n',
+     '        "criteria": _list_items(sections.get("acceptance criteria", "")),\n'),
 
     # ── 2. saved, and says so ──────────────────────────────────────────────────────────────────
     ("a card saved as pickup would refuse it says nothing about it — the old button's silence",

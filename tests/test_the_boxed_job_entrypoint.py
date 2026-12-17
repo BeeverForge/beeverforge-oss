@@ -165,7 +165,7 @@ def test_run_boxed_clones_registers_and_runs(tmp_path: Path, monkeypatch):
         captured.update(project=project.name, repo_path=project.repo_path, sandbox=sandbox)
 
         class _R:
-            def run(self, ref, resume_handle=None, spent_turns=0, decision=""):
+            def run(self, ref, resume_handle=None, spent_turns=0, decision="", **_k):
                 captured["ran"] = ref
                 captured["resume_handle"] = resume_handle
                 captured["decision"] = decision

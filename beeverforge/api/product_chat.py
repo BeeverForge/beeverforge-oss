@@ -100,25 +100,31 @@ def staged_for(project, conversation: str, person: str) -> dict | None:
     waiting = waiting_in(project, conversation, person)
     if waiting is None:
         return None
-    return {**waiting, "proposal": _proposal_waiting(project, conversation, person,
-                                                      waiting["token"])}
+    proposal, batch = _what_waits(project, conversation, person, waiting["token"])
+    # THE BATCH ONLY WHEN THERE IS ONE: what a subscriber was last told is compared whole, and a
+    # key that is always null would read as a change to every page told before it existed
+    return {**waiting, "proposal": proposal, **({"batch": batch} if batch else {})}
 
 
-def _proposal_waiting(project, conversation: str, person: str, token: str) -> dict | None:
-    """The whole requirement behind the proposal `token` names, as its staged entry holds it — or
-    None when it stages none, or the entry cannot be read (the buttons still stand)."""
+def _what_waits(project, conversation: str, person: str,
+                token: str) -> tuple[dict | None, dict | None]:
+    """`(proposal, batch)` behind the proposal `token` names, as its staged entry holds it: the
+    whole requirement a draft stages, and every decision a batch stages for one yes (the call of
+    2026-12-12) — each None when it stages none, or when the entry cannot be read (the buttons
+    still stand)."""
     try:
-        from beeverforge.product.engine import proposal_of
+        from beeverforge.product.engine import batch_of, proposal_of
         from beeverforge.product.staging import key_for, pending_for, proposal_token
 
         for key in dict.fromkeys((key_for(conversation, person), conversation)):
             entry = pending_for(key, project=project)
             if entry is not None and proposal_token(key, entry) == token:
-                found = proposal_of(entry, project)
-                return found.framed() if found is not None else None
+                found, batch = proposal_of(entry, project), batch_of(entry, project)
+                return (found.framed() if found is not None else None,
+                        batch.model_dump(mode="json") if batch is not None else None)
     except Exception:  # noqa: BLE001 — the buttons are right without the card, and the log says why
         log.warning("the proposal waiting in %s could not be read", conversation, exc_info=True)
-    return None
+    return None, None
 
 
 @dataclass(eq=False)
@@ -210,19 +216,29 @@ def frames_of(entry: dict, sub: Subscriber) -> list[dict]:
                  "overheard": bool(entry.get("overheard")),
                  **({"attachments": list(entry["attachments"])}
                     if entry.get("attachments") else {})}]
+    from beeverforge.memory.transcript import filed_rows, performed_rows
     from beeverforge.product.engine import proposal_frame
+    from beeverforge.product.links import served
 
     out = []
     for n, reply in enumerate(entry.get("replies") or []):
         out.append({"kind": "reply", "seq": seq, "id": f"{seq}.{n}",
-                    "text": str(reply.get("text") or ""),
+                    # WHAT THE ROLE NAMES CARRIES ITS LINK HERE, where the panel is served it — the
+                    # answer itself is stored and parsed as plain text (T4)
+                    "text": served(str(reply.get("text") or ""), getattr(sub, "project", "")),
                     "type": str(reply.get("kind") or "answer"),
                     "in_reply_to": str(reply.get("in_reply_to") or ""),
                     "options": reply.get("options") or None,
                     "proposal": proposal_frame(reply.get("proposal")),
+                    # EVERY DECISION OF A BATCH behind its one question — `null` for any other
+                    "batch": reply.get("batch") or None,
                     "final": bool(entry.get("final", True)),
                     # HOW LONG THE ANSWER TOOK, in seconds (#1017) - `null` when not measured
-                    "took_s": _seconds(reply.get("took_s"))})
+                    "took_s": _seconds(reply.get("took_s")),
+                    # WHAT IT FILED into the product's documents (K3), `[]` when nothing
+                    "filed": filed_rows(reply.get("filed")),
+                    # WHAT A YES PERFORMED, card by card (2026-12-12) - `[]` when nothing
+                    "performed": performed_rows(reply.get("performed"))})
     return out
 
 
@@ -582,15 +598,12 @@ def conversation_for(actor, project, asked: dict) -> tuple[str, str]:
 
 def _reads_the_action(project, actor, item) -> bool:
     """Whether `actor` reads the needs-action conversation `item`: the person asked, and the
-    product's admins (`shared.may_read`) — for anybody else it does not exist."""
-    from beeverforge.actions.catalog import _tracker_identity
-    from beeverforge.product import shared
-    from beeverforge.product.module import may_act
+    product's admins (`action_sessions.may_answer`, the rule the door reads who a message there is
+    for by) — for anybody else it does not exist."""
+    from beeverforge.product.action_sessions import may_answer
 
-    person = str(getattr(actor, "id", "") or "")
-    return shared.may_read(item, person,
-                           admin=may_act(project, person, via=getattr(actor, "via", "") or "api"),
-                           identity=_tracker_identity(project, actor))
+    return may_answer(project, item, str(getattr(actor, "id", "") or ""),
+                      via=getattr(actor, "via", "") or "api")
 
 
 def _echo_key(role: str, ident, text) -> tuple[str, str]:
@@ -613,6 +626,7 @@ def _history(project, key: str, person: str, *, before: str = "") -> tuple[list[
     within 6,000 characters, so a person who reopened their own conversation saw its end — the
     first four of fourteen turns, where the requirement was worked out, were unreachable."""
     from beeverforge.memory import transcript
+    from beeverforge.product.links import served
 
     agent = getattr(getattr(project, "product", None), "agent_name", "") or "product"
     turns, cursor = transcript.page(project, thread=key, before=before)
@@ -621,12 +635,22 @@ def _history(project, key: str, person: str, *, before: str = "") -> tuple[list[
     # both since #266 slice 4 and this read dropped them, so the page could reconcile what it
     # already showed with what the store repaints by nothing but the words: a clicked yes's answer
     # it had drawn itself came back beside the same row, and was shown twice.
+    # THE ROLE'S ANSWERS CARRY THEIR LINKS, as the live frame does (`frames_of`); what people
+    # said is drawn as they said it
     return [{"role": t.role, "actor": agent if t.role == "agent" else (t.actor or ""),
-             "text": t.text, "ts": t.ts, "id": t.id, "in_reply_to": t.in_reply_to,
+             "text": served(t.text, project) if t.role == "agent" else t.text, "ts": t.ts,
+             "id": t.id, "in_reply_to": t.in_reply_to,
              "mine": t.role != "agent" and bool(t.actor) and t.actor == person,
              "overheard": not t.addressed, "took_s": t.took_s,
              **({"attachments": [_marked(f, held) for f in t.attachments]}
-                if t.attachments else {})}
+                if t.attachments else {}),
+             # WHAT THE TURN FILED (K3), READ WITH A DEFAULT: a turn of an older store, or a reader
+             # that predates the field, carries none — and none is what it filed
+             **({"filed": [dict(f) for f in getattr(t, "filed", ())]}
+                if getattr(t, "filed", ()) else {}),
+             # …AND WHAT A YES PERFORMED, card by card, read with a default the same way
+             **({"performed": [dict(p) for p in getattr(t, "performed", ())]}
+                if getattr(t, "performed", ()) else {})}
             for t in turns], cursor
 
 
@@ -745,8 +769,9 @@ async def serve(ws, *, actor, watch, close_code) -> None:
             return
         text = str(asked.get("text") or "")
         # THE PANEL DETECTS THE MENTION ITS OWN WAY, here, from the words — never from a flag the
-        # page could set (ADR-0051 D14). In a person's own conversation every message is for the
-        # role; the core reads that from the key, whatever this says.
+        # page could set (ADR-0051 D14). In a person's own conversation, and in one the platform
+        # opened to ask this person (a needs-action one), every message is for the role; the core
+        # reads that from what the conversation is, whatever this says.
         mentioned = mentions_the_role(text, state.get("project"))
         files = asked.get("attachments") or []
         outcome = await actions.perform(
@@ -762,17 +787,13 @@ async def serve(ws, *, actor, watch, close_code) -> None:
         if outcome.ok and data.get("state") == "queued" and int(data.get("ahead") or 0) >= 1:
             # A MESSAGE SENT WHILE THE ROLE ANSWERS IS KEPT, IN ITS PLACE — and says so on the
             # status line (#1030), for the sender's socket alone
-            from beeverforge.language import spoken
             from beeverforge.product import voice
-            from beeverforge.product.language import installation_portuguese, recorded
 
-            # IN THE LANGUAGE OF THE MESSAGE, as the answer will be (#1028): the message itself
-            # says it, and the project's says it when the message does not
-            project = state.get("project")
+            # IN THE MESSAGE'S LANGUAGE, as the door read it (K6)
             await _tell({"kind": "status", "conversation": sub.conversation, "turn": said_id,
-                         "text": voice.queued_status(language=spoken.speaking(
-                             text, project=recorded(project),
-                             portuguese=installation_portuguese(project)))})
+                         "text": voice.queued_status(
+                             language=data.get("language")
+                             or getattr(state.get("project"), "language", None))})
         if outcome.ok:
             fan.poke(sub.product, sub.conversation)
 

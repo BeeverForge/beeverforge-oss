@@ -133,7 +133,19 @@ What the code does today, and where this ADR's first reading was wrong:
 - The product role writes `depends_on` in the fence of every card of a breakdown that builds on a
   card it filed (`IssueDraft.builds_on`), beside the prose `## Waiting on`, which stays for a base
   that was not filed. A card written before that, which declares none, is held on the cards its
-  acceptance criteria name (`#N`).
+  acceptance criteria name (`#N`) — withdrawn on 2026-12-10 (#1025, ADR-0054 amended): a mention is
+  not a wait. Such a card is decided once, by the Tech Lead's judgement in the sizing call, when it
+  reaches the queue, and a person's `depends_on` decision sticks.
+- **A person's decision also outranks the prose `## Waiting on` (2026-12-12).** The queue proposal
+  and the board's arithmetic held a card whose `## Waiting on` named a base by a title no card on
+  the board carried — after a person had decided the card waits on the card that is that base, by
+  number: "#78 now waits on #123, but my list still left it out for a missing card title". The
+  mark holds a card only while what it waits for was decided by the breakdown itself (the Tech
+  Lead or the product role, written beside the mark); a person's decision is the last word. A title
+  is compared as a person reads it — spacing and case aside — and a card with no title carries
+  none. A queued card the Tech Lead's queue read could not read is listed by its reference, saying
+  what is not known of it, never left out of the queue, the dependencies or the product owner
+  role's board.
 - A wait on a card closed without delivery, or not found, is reported on the card and never kept:
   the card starts.
 - `correct_split` (the `product_correct_split` row) sets and corrects a card's dependencies without
@@ -142,3 +154,58 @@ What the code does today, and where this ADR's first reading was wrong:
 What does not change: a park still holds the floor until the operator acts (the single line above).
 The readiness half of the sentence, that a card which cannot start for readiness reasons does not
 hold the floor, is carried by ADR-0048's `SKIPPED` park and is the work of slice S1.
+
+## Amended 2026-12-10 — a refinement ends the job; it never parks on the lane
+
+**A run that finds the CARD needs refinement does not park.** Before, every non-progressing outcome
+parked and held the floor and the project's lane until a person answered — including the ones whose
+cause is the card itself: the run changed nothing, the card is not code, its spec or its size is
+the card's own problem (`needs_refinement`). Measured on a deployment: a card whose source material
+was not in the repository changed nothing and parked; skipped and queued again unchanged, it ran
+again, parked again, and held its project's one lane for hours while five cards waited behind it.
+Nothing a person could answer at that park would let the run succeed: the card had to change.
+
+- A `needs_refinement` result with no decision to answer ENDS THE JOB (`JobWorkflow.
+  _ends_for_refinement`, patched `refinement-ends-the-job`): the lane frees at once, the card goes
+  back to the backlog awaiting refinement through its door (`refused`) with the run's own finding,
+  and the product owner takes it to its requester in a needs-action conversation — to the product
+  admins when it comes back twice unchanged. The ending is journalled `awaiting_refinement`, which
+  is no park an operator answers, and the job's claim is released.
+- **A park that is about the RUN stays a park**, exactly as above: a decision mid-run, the review,
+  the merge, a check the builder can repair, a rate limit, a crash — and a pass that delivered
+  nothing while the run was not lent the product's documents it should have had (the context
+  repository could not be read, or the box cannot be lent it): its cause is the operators'
+  (`contracts/refinement.py`), it parks `on_hold` with the builder's finding in its payload, and it
+  is never sent to the product owner as a card to rewrite.
+- **Whose an end is turns on its declared cause** (`RunResult.refinement_cause`,
+  `refinement.goes_to_the_product_owner`), never on the note's prose: the card's content and a
+  builder that gave no reason end the job; a capability the deployment lacks and a broken
+  environment park, whatever state named them.
+- A job a former build parked this way is ended once by `end_refinement_parks`, an operator
+  command that lists what it did and changes nothing the second time.
+- A card whose last run ended without delivering — a refinement, a skip, a stop — is not started
+  again by any door while nothing on it changed (ADR-0054, amended 2026-12-10).
+
+## Amended 2026-12-11 — readiness moves before the lane
+
+A card the pre-flight does not verify never takes the lane: the check runs at every start door
+before a job exists (ADR-0013 amended), and the job's own pre-flight reads its verdict. Not ready is
+routed by cause — the card's content to the product owner with a proposed wording, a capability the
+deployment lacks to the operators with the requester told, a true wait to a decision — and nothing
+parks. A run that still ends without delivery for a cause the door should have caught is an
+ESCAPE: routed by its cause as above, and counted (`ready.escaped`).
+
+## Amended 2026-12-12 — a pull request a person holds says so while cards wait behind it
+
+A job waiting at its merge gate for a person holds its project's lane, as a park does — seen live:
+fourteen hours, five cards behind it, until an operator merged it by hand. Its requester was told
+once, when the wait began, and the only other telling waited 48 hours and said nothing of the lane.
+Now the Tech Lead's round, which sees every gate a person holds, tells the card's requester and the
+operators when cards have waited behind it on the lane (`runtime/lanes.behind`, the poller's record)
+for `BEEVERFORGE_LANE_HELD_TELL_AFTER_HOURS` (default 4, bounded 1 to 72) counted from the first round
+that saw the gate (`events.lanes_held_at_the_gate`): the requester in the conversation they asked in
+— how long, how many cards wait and the first three by reference, and the one thing they can do,
+accept the change or say what to change — and the operators on the card, with `BEEVERFORGE_LANE_HELD`
+in the log. Again every 24 hours while the wait lasts, at most 7 times per wait, the seventh saying
+it is the last. A gate with no card behind it is said by the 48-hour telling alone, as before.
+
