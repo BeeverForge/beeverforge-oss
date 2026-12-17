@@ -24,7 +24,7 @@ from collections.abc import Callable
 from contextlib import ExitStack
 from dataclasses import dataclass, field
 from pathlib import Path
-from tempfile import mkdtemp
+from tempfile import TemporaryDirectory, mkdtemp
 from unittest import mock
 
 from beeverforge import namespace
@@ -429,4 +429,87 @@ def run_flow(*, seed_title: str, sizer, seed_body: str = "A big bundle of work."
 
     run.sizer_calls = sizer_adapter.calls
     run.sizer_prompts = sizer_adapter.prompts
+    return run
+
+
+# ── the queue: a lane of two, cards that touch the same areas (#1163) ───────────────────────────
+
+class _EngineWithJobs:
+    """The engine's list of running jobs, as the poller reads it: what the harness started."""
+
+    def __init__(self, running: list[str]) -> None:
+        self.running = running
+
+    async def list_workflows(self, query: str):
+        for ref in self.running:
+            yield type("Job", (), {"id": f"beeverforge-testbed-{ref}"})()
+
+
+@dataclass
+class QueueRun:
+    """What `run_queue` saw, scan by scan: the cards each scan started, the cards it left waiting
+    (`lanes.recorded`) and the area each waited on."""
+    tracker: InMemoryTracker
+    started: list[list[str]] = field(default_factory=list)
+    waiting: list[dict[str, list[str]]] = field(default_factory=list)
+    holds: list[dict] = field(default_factory=list)
+    #: the number of each card, in the order given
+    refs: list[str] = field(default_factory=list)
+
+
+def run_queue(*, cards: list[tuple[str, str]], lane: int = 2,
+              manifest_extra: str = "areas:\n  api: ['api/**']\n  web: ['web/**']\n",
+              hold_overlap: bool | None = None, scans: int = 3) -> QueueRun:
+    """Drive the REAL poller read (`scan_todo`) and its queue — the order, the overlap hold, the
+    lane and the floor — over a real project of `lane` places and a real manifest declaring its
+    areas, with `cards` (title, body) in TO-DO in that order.
+
+    Each scan starts the cards it returns (their jobs now run and their cards leave TO-DO). After
+    every scan but the first, the OLDEST running job ends — its change merged, its card closed as
+    delivered, as `FlowRun`'s stub does — so what it held starts at the next scan. Only the forge's
+    answers, the tracker and the engine's list are doubles."""
+    import os
+
+    from beeverforge.contracts.project import Project, ProviderRef
+    from beeverforge.runtime.temporal import activities as acts
+    from beeverforge.runtime.temporal.io import ScanInput
+
+    origin = _tiny_repo(manifest_extra)
+    tracker = InMemoryTracker()
+    run = QueueRun(tracker=tracker)
+    run.refs = [tracker.create(title, body, column="TO-DO").lstrip("#") for title, body in cards]
+    extra = {} if hold_overlap is None else {"hold_overlap": hold_overlap}
+    project = Project(name="testbed", repo_path=str(origin), lane=lane,
+                      tracker=ProviderRef(kind="github", repo="testbed/app"), **extra)
+    running: list[str] = []
+    state = TemporaryDirectory(prefix="beeverforge-queue-state-")
+    env = {"BEEVERFORGE_STATE_DIR": state.name, "BEEVERFORGE_SANDBOX": "worktree",
+           "BEEVERFORGE_MAX_CONCURRENT_JOBS": "8"}
+
+    from beeverforge.runtime import lanes
+
+    with ExitStack() as st:
+        st.enter_context(state)
+        st.enter_context(mock.patch.dict(os.environ, env))
+        st.enter_context(mock.patch.object(acts, "_tracker_for", lambda p: tracker))
+        st.enter_context(mock.patch.object(acts.ProjectRegistry, "get",
+                                           lambda self, name: project))
+        st.enter_context(mock.patch.object(acts.ProjectRegistry, "list",
+                                           lambda self: [project]))
+        st.enter_context(mock.patch("beeverforge.adapters.board.build_board",
+                                    lambda *_a, **_kw: tracker))
+        st.enter_context(mock.patch.object(acts, "engine_client",
+                                           lambda: _EngineWithJobs(running)))
+        st.enter_context(mock.patch.object(acts, "_forge_for", lambda p: _NoPullRequests()))
+        for tick in range(scans):
+            started = asyncio.run(acts.scan_todo(ScanInput(
+                project="testbed", board_owner="", board_number="", pickup_status="TO-DO")))
+            for ref in started:
+                tracker._tickets[ref]["column"] = "In Progress"
+                running.append(ref)
+            run.started.append(list(started))
+            run.waiting.append(lanes.recorded("testbed"))
+            run.holds.append(lanes.recorded_overlaps("testbed"))
+            if tick >= 1 and running:
+                tracker.coded(running.pop(0))
     return run

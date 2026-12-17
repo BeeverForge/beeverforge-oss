@@ -6511,6 +6511,12 @@ async def scan_todo(inp: ScanInput) -> list[str]:
             if read.get(ref) is not None:
                 await asyncio.to_thread(_record_the_areas, tracker, read[ref], area_map)
 
+    # A CARD THAT TOUCHES THE SAME AREAS AS ONE RUNNING WAITS, inside the lane's own read of what
+    # runs, so no second question is asked of the engine (#1163)
+    async def beside(running: list, lane: int, ordered: list[str]):
+        return await _not_beside_an_overlapping_card(project, lane, running, ordered, read,
+                                                     tracker=tracker, area_map=area_map)
+
     # C-18'S HALF OF THE GATE (2026-08-13). The project-level gate at the top answered for the
     # DEFAULT repository — it runs before the board is read, so no card and therefore no repo is
     # known there. A qualified card belongs to ANOTHER repository, with its own manifest, its
@@ -6576,7 +6582,7 @@ async def scan_todo(inp: ScanInput) -> list[str]:
     # `admitted`, so the lane keeps the cards `pickup_priority` puts first, as the floor's cut does.
     if priority:
         admitted = _in_pickup_order(open_refs, admitted, labels_of, read, priority)
-    admitted = await _within_the_projects_lane(inp.project, admitted)
+    admitted = await _within_the_projects_lane(inp.project, admitted, beside=beside)
     return await _no_more_than_the_floor_has_free(admitted)
 
 
@@ -7159,7 +7165,54 @@ async def _no_more_than_the_floor_has_free(admitted: list[str]) -> list[str]:
     return admitted[:free]
 
 
-async def _within_the_projects_lane(project_name: str, admitted: list[str]) -> list[str]:
+async def _not_beside_an_overlapping_card(project, lane: int, running: list, admitted: list[str],
+                                          read: dict[str, object], *, tracker,
+                                          area_map) -> tuple[list[str], dict]:
+    """`(admitted, holds)`: `admitted` without the cards whose areas overlap a running card's, or
+    an earlier card's of this scan, and for each held card the `Hold` that says behind which card
+    and in which area (#1163). The running cards are those whose jobs hold a place in the lane,
+    parked ones too: a job holds its place until its pull request is merged or closed (ADR-0007),
+    so a held card starts by itself on a later scan.
+
+    THE PLATFORM READS: the cards of the column (already read by this scan) and each running card
+    (one `get_ticket`, bounded, off the event loop). A card that cannot be read — the tracker
+    failed or timed out — has no areas: it is `None`, and what that touches is a guess nobody
+    makes, so the waiting card is HELD with a sentence that says so and nothing is parked or
+    moved. With one lane, or the project's `hold_overlap` off, `admitted` is returned as it came."""
+    from beeverforge import areas as _areas
+    from beeverforge.runtime import overlap
+    from beeverforge.runtime.waits import waits_of as card_waits
+
+    if not admitted or not overlap.is_on(project, lane):
+        return admitted, {}
+    mine = {str(r) for r in admitted}
+    theirs = [str(r) for r in running if r not in (None, "") and str(r) not in mine]
+    found: dict[str, list[str] | None] = {}
+    for ref in admitted:
+        card = read.get(ref)
+        found[ref] = None if card is None else _areas.of_card(card, area_map)
+    for ref in theirs:
+        card = read.get(ref)
+        try:
+            if card is None:
+                card = await asyncio.wait_for(
+                    asyncio.to_thread(tracker.get_ticket, ref.lstrip("#")), timeout=30)
+            found[ref] = _areas.of_card(card, area_map)
+        except Exception as exc:  # noqa: BLE001 — an unread card is held on, never guessed at
+            activity.logger.warning("BEEVERFORGE_OVERLAP_UNREAD #%s: its areas could not be read "
+                                    "(%s) — the cards that would start beside it wait",
+                                    ref.lstrip("#"), str(exc)[:120])
+            found[ref] = None
+    depends = {ref: card_waits(read.get(ref)) for ref in admitted}
+    kept, held = overlap.decide(admitted, theirs, found, depends_on=depends)
+    for ref, hold in held.items():
+        activity.logger.info("BEEVERFORGE_OVERLAP_WAITS #%s waits behind #%s: %s", ref.lstrip("#"),
+                             hold.behind.lstrip("#"), hold.area)
+    return kept, held
+
+
+async def _within_the_projects_lane(project_name: str, admitted: list[str], *,
+                                    beside=None) -> list[str]:
     """`admitted`, cut to what this project's lane has room for, its first cards kept (#473).
 
     HERE, in the activity, for the reason the box gate above is here: a change to the workflow body
@@ -7197,9 +7250,15 @@ async def _within_the_projects_lane(project_name: str, admitted: list[str]) -> l
         name, ref = parse_job_id(wf.id, known_projects=names)
         if name == project_name:
             running.append(ref)
+    # A CARD THAT TOUCHES THE SAME AREAS AS A RUNNING ONE IS HELD BEFORE THE LANE CUTS, so the free
+    # place goes to the next card that does not (#1163). The lane's own waits come after.
+    held: dict = {}
+    if beside is not None:
+        admitted, held = await beside(running, lane, admitted)
     kept, waits = lanes.cut(lane, running, admitted)
+    waits = {**{ref: [hold.behind] for ref, hold in held.items()}, **waits}
     # WHAT WAITS BEHIND WHAT, left for the board (it reads it in the panel's process).
-    lanes.record(project_name, waits)
+    lanes.record(project_name, waits, held)
     if waits:
         activity.logger.info("BEEVERFORGE_PROJECT_LANE %s: %d of %d running; %d of %d TO-DO "
                              "card(s) wait their turn", project_name, len(running), lane,

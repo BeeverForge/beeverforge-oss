@@ -855,6 +855,7 @@ def _walk(inputs: FloorInputs) -> tuple[dict, dict]:
 
             per[name]["lane"] = lanes.reading(name, int(p["lane"]), inputs.jobs,
                                               p.get("lane_waits") or {},
+                                              overlaps=p.get("lane_overlaps") or {},
                                               language=p.get("language"))
         # THE DOOR BEFORE THE LANE, MEASURED (ready-before-the-lane §4): what escaped it and what
         # it held for nothing — left out when the counters could not be read

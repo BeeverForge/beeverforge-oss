@@ -110,6 +110,7 @@ def _local(monkeypatch, tmp_path, *, lang: str = "pt-BR"):
     registry.add(Project(name=ROOM, repo_path=str(tmp_path), language=lang,
                          tracker=ProviderRef(kind="local", repo=ROOM, options={}),
                          lane=5,  # wide: these rows are about the order, not about the lane
+                         hold_overlap=False,  # …nor about areas (#1163)
                          product=ProductConfig(docs_repo="acme/acme-docs", admins=[ANA],
                                                agent_name=AGENT)))
     project = registry.get(ROOM)
@@ -269,6 +270,7 @@ def jira(monkeypatch, tmp_path):
                                          "done": "Concluído"})}
     project = Project(name=ROOM, repo_path=str(tmp_path), language="pt-BR",
                       tracker=ProviderRef(kind="jira", repo="DAR", options=options), lane=5,
+                      hold_overlap=False,  # these rows are about the order, not about areas (#1163)
                       product=ProductConfig(docs_repo="acme/acme-docs", admins=[ANA],
                                             agent_name=AGENT))
     tracker, board = build_tracker(project, token="t"), build_board(project, token="t")

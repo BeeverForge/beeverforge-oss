@@ -155,6 +155,7 @@ def _local(monkeypatch, tmp_path, *, priority=None, cards=()):
     registry.add(Project(name=ROOM, repo_path=str(tmp_path),
                          tracker=ProviderRef(kind="local", repo=ROOM, options={}),
                          lane=5,  # wide: these rows are about the order, not about the lane
+                         hold_overlap=False,  # …nor about areas (#1163)
                          **extra))
     project = registry.get(ROOM)
     LocalBoardSetup().create(project=project, owner="", title=ROOM, token=None)
@@ -245,7 +246,7 @@ def _two_repositories(monkeypatch, tmp_path, *, cards, unproven=("acme/web",)):
                       tracker=ProviderRef(kind="github", repo="acme/api",
                                           options={"board_owner": "acme", "board_number": "1"}),
                       forge=ProviderRef(kind="github", repo="acme/api"),
-                      pickup_priority=["hotfix"], lane=5)
+                      pickup_priority=["hotfix"], lane=5, hold_overlap=False)
     monkeypatch.setattr(acts.ProjectRegistry, "get", lambda self, name: project)
     tickets = {ref: Ticket(id=ref, title=f"Card {ref}", objective="x", repo="acme/api",
                            state="open", depends_on=list(waits))

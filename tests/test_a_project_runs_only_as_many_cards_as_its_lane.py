@@ -254,7 +254,8 @@ def _a_project_with_three_cards_in_todo(monkeypatch, tmp_path, *, hotfix_first: 
     monkeypatch.setenv("BEEVERFORGE_SANDBOX", "worktree")
     registry = ProjectRegistry()
     for name in ("shop", "shop-admin"):
-        registry.add(Project(name=name, repo_path=str(tmp_path), language="en",
+        # these rows are about the lane, not about areas: the cards carry none (#1163)
+        registry.add(Project(name=name, repo_path=str(tmp_path), language="en", hold_overlap=False,
                              tracker=ProviderRef(kind="local", repo=name, options={}),
                              **({"pickup_priority": ["hotfix"]} if hotfix_first else {})))
     project = registry.get("shop")

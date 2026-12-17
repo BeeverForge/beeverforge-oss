@@ -510,7 +510,7 @@ def _scan(monkeypatch, free: int) -> list[str]:
     async def floor_free():
         return free
 
-    async def nobody_running(project_name, admitted):
+    async def nobody_running(project_name, admitted, **_):
         return admitted
 
     monkeypatch.setattr(act, "_floor_free", floor_free)
