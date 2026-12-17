@@ -36,7 +36,7 @@ from beeverforge.adapters.agent.base import DELIVERY_HEADING, AgentContext, tick
 from beeverforge.adapters.tracker.parse import parse_ticket_body
 from beeverforge.contracts import AcceptanceCheck, AgentRunResult, JobState, Manifest, ReviewResult
 from beeverforge.contracts.product import ProductDocs, records_folder
-from beeverforge.contracts.run import DeliveredDocument
+from beeverforge.contracts.run import PR_NOTES_FILE, DeliveredDocument
 from beeverforge.contracts.ticket import AcceptanceCriterion, Ticket
 from beeverforge.product import delivery
 from beeverforge.product.authoring import file_delivered_documents, with_delivers
@@ -280,6 +280,30 @@ def test_a_document_written_in_the_code_repository_instead_is_held_and_named(git
     result = _runner(repo, A_RECORD_CARD, agent, _Reviewer(), tmp_path).run("#31")
     assert result.state is JobState.ON_HOLD
     assert "docs/adr/0004-history.md" in result.note and f"`{OUTBOX}/`" in result.note
+
+
+# THE CHANGE NOTES FILE IS NOT A DOCUMENT AND NOT A CODE CHANGE. The executor's brief asks every
+# pass to leave its notes for the pull request in `PR_NOTES_FILE`, a card of documents included; the
+# outbox is a different folder, and the file is the platform's, never the builder's change.
+
+def test_the_change_notes_file_is_never_delivered_as_a_document(git_bed, context, tmp_path):
+    repo = a_code_repository(git_bed, tmp_path / "repo")
+    agent = _Writes({f"{OUTBOX}/{NEW_RECORD}": RECORD_TEXT, PR_NOTES_FILE: "the notes\n"})
+    runner = _runner(repo, A_RECORD_CARD, agent, _Reviewer(), tmp_path)
+
+    result = runner.run("#31")
+
+    assert result.state is JobState.DOCUMENTS_READY, result.note
+    assert result.documents == [DeliveredDocument(path=NEW_RECORD, text=RECORD_TEXT)]
+
+
+def test_a_card_of_documents_that_wrote_only_its_change_notes_delivered_nothing(
+        git_bed, context, tmp_path):
+    repo = a_code_repository(git_bed, tmp_path / "repo")
+    agent = _Writes({PR_NOTES_FILE: "the notes\n"})
+    result = _runner(repo, A_RECORD_CARD, agent, _Reviewer(), tmp_path).run("#31")
+    assert result.state is JobState.NEEDS_REFINEMENT and "changed nothing" in result.note, \
+        result.note
 
 
 @pytest.mark.parametrize("where", ["requirements/0009-sneaky.md", f"{RECORDS}/0004-x.sh",
