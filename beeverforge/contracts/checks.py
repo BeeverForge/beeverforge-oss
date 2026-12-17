@@ -386,7 +386,7 @@ def _findings_of(forge: object, pr: str, name: str) -> tuple[str, str]:
         return "", ""
     try:
         text, why = reader(pr=pr, name=name)
-    except Exception as exc:  # noqa: BLE001 — any failed read is the same answer: no findings
+    except Exception as exc:  # any failed read is the same answer: no findings
         log.warning("could not read the findings of '%s' on %s (%s)", name, pr, str(exc)[:160])
         return "", f"the forge could not be read for its findings ({str(exc)[:120]})"
     text = bounded_evidence(str(text or ""))

@@ -4815,7 +4815,7 @@ def _forge_reading_declared_checks(project, pr_url: str):
         _path, manifest, _url, _token = _worker_checkout(project, repo)
         declared = {name: d.marker for name, d in manifest.checks.items()
                     if d.findings == "comment" and d.marker.strip()}
-    except Exception as exc:  # noqa: BLE001 — see the docstring
+    except Exception as exc:  # unreadable declarations: said, and the checks read as before
         activity.logger.warning("could not read the project's declared checks for %s (%s) — "
                                 "reading its checks as before", pr_url, str(exc)[:160])
         return forge

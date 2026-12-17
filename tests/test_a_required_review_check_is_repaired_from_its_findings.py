@@ -41,6 +41,11 @@ from beeverforge.testing.local_flow import (
     run_the_gate,
 )
 from tests import test_a_failing_check_is_read_for_what_it_is as base
+from tests.test_the_repair_brief_states_the_failure_it_was_given import (
+    _an_open_pull_request,
+    _machine,
+)
+from tests.test_walking_skeleton import _git
 
 NAME = "opus/semantic-review"
 MARKER = "<!-- beeverforge-opus-semantic-review -->"
@@ -61,7 +66,7 @@ def _forge(*, comments=(), declared=DECLARED, head=HEAD, unreadable="", plain_st
         gh.comment(body)
     gh.unreadable = unreadable
     f = GitHubForge("acme/x")
-    f._gh = gh  # type: ignore[method-assign]
+    vars(f)["_gh"] = gh  # the seam the adapter itself uses: an instance attribute shadows it
     if declared:
         f.declared_checks = dict(declared)
     return f, gh
@@ -188,8 +193,8 @@ def test_no_findings_asks_a_person_with_the_cause(comments, unreadable, cause):
             return (subprocess.CompletedProcess(args, 1, "", unreadable)
                     if "headRefOid,comments" in args else real(args, timeout))
 
-        gh.calls = real.calls  # type: ignore[attr-defined]
-        f._gh = gh  # type: ignore[method-assign]
+        vars(gh)["calls"] = real.calls
+        vars(f)["_gh"] = gh
         f.checks_are_typed = True
         real.unreadable = ""
     d = decide(checks.read(f, PR))
@@ -277,10 +282,10 @@ def _mocks(*, read=None, repair=None):
 
 
 async def _run(env: WorkflowEnvironment, mocks, *, open_for: int):
-    base._reset(base.GREEN, open_for=open_for)  # noqa: SLF001
+    base._reset(base.GREEN, open_for=open_for)
     _MARKS.clear()
     async with Worker(env.client, task_queue=base.TQ, workflows=[JobWorkflow], activities=mocks):
-        h = await base._start(env.client)  # noqa: SLF001
+        h = await base._start(env.client)
         return h, await h.result()
 
 
@@ -294,16 +299,16 @@ async def test_a_job_parked_on_a_check_before_this_reads_the_checks_again_and_re
     found = decide([checks.Check(name=NAME, bucket="fail", kind="code",
                                  evidence=f"{FINDINGS_HEADING} '{NAME}':\n\n{_review()}")])
     assert blind.action == ASK and found.action == REPAIR
-    base._reset(blind, found, base.GREEN, open_for=4)  # noqa: SLF001
+    base._reset(blind, found, base.GREEN, open_for=4)
     async with Worker(env.client, task_queue=base.TQ, workflows=[JobWorkflow],
                       activities=base.MOCKS):
-        h = await base._start(env.client)  # noqa: SLF001
-        parked = await base._wait_for_park(h, env)  # noqa: SLF001
+        h = await base._start(env.client)
+        parked = await base._wait_for_park(h, env)
         assert NAME in parked["note"]
         await h.signal(JobWorkflow.act_on_impediment, args=["resume", "resume"])
         result = await h.result()
         history = await h.fetch_history()
-    assert result.state == JobState.MERGED and len(base._REPAIRS) == 1  # noqa: SLF001
+    assert result.state == JobState.MERGED and len(base._REPAIRS) == 1
     await Replayer(workflows=[JobWorkflow],
                    data_converter=pydantic_data_converter).replay_workflow(history)
 
@@ -337,7 +342,7 @@ async def test_the_watch_repairs_a_failed_review_check_from_its_findings__real_g
     gh.set_check(NAME, "fail")
     gh.comment(_review(gh.head, "1. `app.add` subtracts: it must add."))
     forge = GitHubForge("acme/x")
-    forge._gh = gh  # type: ignore[method-assign]
+    vars(forge)["_gh"] = gh  # the seam the adapter itself uses
     briefs: list[str] = []
 
     def runner(*a, **kw):
@@ -369,7 +374,7 @@ async def test_the_watch_repairs_a_failed_review_check_from_its_findings__real_g
 
     @activity.defn(name="repair_ci")
     async def repair(inp: CiRepairInput) -> RunResult:
-        return await asyncio.to_thread(acts._run_ci_repair, inp, "run")  # noqa: SLF001
+        return await asyncio.to_thread(acts._run_ci_repair, inp, "run")
 
     h, result = await _run(env, [m for m in base.MOCKS if m not in (base.mock_read, base.mock_repair,
                                                                     base.mock_mark)]
@@ -384,16 +389,30 @@ async def test_the_watch_repairs_a_failed_review_check_from_its_findings__real_g
     assert _MARKS == [], f"the job parked on a check: {_MARKS}"
 
 
+@pytest.fixture
+def repo(tmp_path):
+    """A real repository with a bare origin to push to."""
+    origin = tmp_path / "origin.git"
+    subprocess.run(["git", "init", "--bare", "-b", "main", str(origin)], check=True,
+                   capture_output=True)
+    r = tmp_path / "repo"
+    r.mkdir()
+    _git(["init", "-b", "main"], r)
+    _git(["config", "user.email", "t@t.dev"], r)
+    _git(["config", "user.name", "t"], r)
+    _git(["remote", "add", "origin", str(origin)], r)
+    (r / "README.md").write_text("# app\n")
+    _git(["add", "-A"], r)
+    _git(["commit", "-m", "init"], r)
+    _git(["push", "-u", "origin", "main"], r)
+    return r
+
+
 # ═══ the machine hands the findings to the executor with the review rule ════════════════════════
 
-from tests.test_the_repair_brief_states_the_failure_it_was_given import (  # noqa: E402
-    _an_open_pull_request,
-    _machine,
-    repo,  # noqa: F401 — the fixture: a real repository with a bare origin to push to
-)
 
 
-def test_repair_ci_gives_the_executor_the_findings_and_the_review_rule(repo, tmp_path):  # noqa: F811
+def test_repair_ci_gives_the_executor_the_findings_and_the_review_rule(repo, tmp_path):
     _an_open_pull_request(repo)
     runner, agent, _ = _machine(repo, tmp_path, forge_name="GitHub")
     findings = f"{FINDINGS_HEADING} '{NAME}':\n\n{_review()}"
