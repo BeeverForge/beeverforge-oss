@@ -3826,7 +3826,7 @@ def _settled_by_the_named_check(inp: SettleByCheckInput) -> str:
     project = ProjectRegistry().get(inp.project)
     try:
         manifest = load_manifest(project)
-    except Exception as exc:  # noqa: BLE001 — an unreadable manifest names no check
+    except Exception as exc:  # an unreadable manifest names no check
         activity.logger.warning("the manifest of %s could not be read to settle %s (%s)",
                                 inp.project, inp.pr_url, str(exc)[:160])
         return "unreadable"
@@ -3836,7 +3836,7 @@ def _settled_by_the_named_check(inp: SettleByCheckInput) -> str:
     # THE HOLDS A CHECK CANNOT SETTLE ARE ASKED FIRST, and the forge not at all if one stands.
     try:
         profile = resolve_profile(manifest.profile)
-    except Exception as exc:  # noqa: BLE001 — a class that does not resolve is a hold, as in the policy
+    except Exception as exc:  # a class that does not resolve is a hold, as in the policy
         activity.logger.warning("profile %r of %s did not resolve (%s)", manifest.profile,
                                 inp.project, str(exc)[:160])
         return "held"
@@ -3853,7 +3853,7 @@ async def settle_by_the_named_check(inp: SettleByCheckInput) -> str:
     answers `unreadable`, which settles nothing."""
     try:
         return await asyncio.to_thread(_settled_by_the_named_check, inp)
-    except Exception as exc:  # noqa: BLE001 — the contract output is a word, never an exception
+    except Exception as exc:  # the contract output is a word, never an exception
         activity.logger.warning("could not ask the named check on %s (%s)", inp.pr_url,
                                 str(exc)[:160])
         return "unreadable"

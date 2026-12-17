@@ -2318,7 +2318,7 @@ class JobWorkflow:
                 settle_by_the_named_check,
                 SettleByCheckInput(project=params.project, pr_url=pr_url, result=result),
                 start_to_close_timeout=timedelta(minutes=2), retry_policy=_RETRY)
-        except Exception as exc:  # noqa: BLE001 — degrade, never crash: not asked is not settled
+        except Exception as exc:  # degrade, never crash: not asked is not settled
             workflow.logger.warning(
                 "#%s: could not ask whether a named check settles the merge (%s) — it stays "
                 "with the person", params.issue, exc)

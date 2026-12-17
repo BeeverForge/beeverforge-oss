@@ -805,7 +805,7 @@ def head_check_of(forge: object, pr: str, check: str) -> str:
         return "unreadable"
     try:
         said = ask(pr=pr, check=check)
-    except Exception as exc:  # noqa: BLE001 — a failed lookup is unknown, never absent
+    except Exception as exc:  # a failed lookup is unknown, never absent
         log.info("%s could not read %r on the head of %s (%s)", type(forge).__name__, check, pr,
                  str(exc)[:160])
         return "unreadable"
