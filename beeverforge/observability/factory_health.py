@@ -186,8 +186,12 @@ def _clock() -> float:
 class _Source:
     """One source's read in flight and its last answer, kept for a window — `health._Slot`'s rule:
     one read at a time, shared by every caller that arrives while it is in flight, and an answer
-    that lands after its callers gave up still fills the window for the next one. A read that
-    RAISED is not kept: the next caller reads again."""
+    that lands after its callers gave up still fills the window for the next one.
+
+    A READ THAT RAISED IS KEPT TOO, for the same window, as `/readyz`'s slot keeps a failure:
+    a monitor polling every few seconds while the engine or the forge is down must not turn each
+    poll into one more question to the thing that is already failing. A read that was only LATE
+    is not kept: its answer may still land and fill the window."""
 
     def __init__(self, read: Callable[[], Awaitable[Any]], window_s: Callable[[], float]) -> None:
         self.read = read
@@ -208,9 +212,10 @@ class _Source:
                         type(exc).__name__, str(exc)[:200])
             from beeverforge.runtime.host import CLIENT_MISSING
 
-            if isinstance(exc, RuntimeError) and str(exc) == CLIENT_MISSING:
-                return Unread("broken", said=CLIENT_MISSING)
-            return BROKEN
+            unread = (Unread("broken", said=CLIENT_MISSING)
+                      if isinstance(exc, RuntimeError) and str(exc) == CLIENT_MISSING else BROKEN)
+            self.kept = (_clock(), unread)
+            return unread
 
     async def _ask(self, flight) -> Any:
         answer = await self.read()
@@ -266,7 +271,13 @@ async def _read_engine() -> dict:
 async def _read_floor() -> dict:
     """The jobs, the job ceiling and the poller, as the floor reads them (shared with the panel)."""
     from beeverforge.floor import reading
+    from beeverforge.runtime.host import CLIENT_MISSING, the_client
 
+    # WITHOUT THE ENGINE'S CLIENT the floor's reader answers with empty jobs and no error the
+    # checks could show; raising the sentence every surface says makes the poller, lanes,
+    # waiting and deploy checks `unknown` WITH what to install, as the engine and worker checks.
+    if not the_client():
+        raise RuntimeError(CLIENT_MISSING)
     got = await reading.gather(want=("jobs", "intake"))
     return {"connected": got.connected, "jobs": got.jobs, "slots": got.slots,
             "intake": got.intake}

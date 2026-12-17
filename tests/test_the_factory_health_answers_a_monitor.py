@@ -501,6 +501,46 @@ def test_without_the_engines_client_the_worker_is_unknown_and_the_log_says_what_
     assert CLIENT_MISSING in worker["said"]
 
 
+def test_without_the_engines_client_every_check_of_the_job_list_says_what_to_install(monkeypatch):
+    """The floor's own reader runs for real here: without the client it would hand back empty
+    jobs and no error, and the poller, lanes, waiting and deploy checks said only that the list
+    could not be read. Each now says what to install."""
+    from beeverforge.runtime import host
+    from beeverforge.runtime.host import CLIENT_MISSING
+
+    _stub_sources(monkeypatch, projects=[_project(name="shop")], _read_floor=fh._read_floor)
+    monkeypatch.setattr(host, "the_client", lambda: False)
+    answer = asyncio.run(fh.report())
+    assert answer["projects"], "the deploy check must be read for a project"
+    checks = {c["name"]: c for c in answer["factory"]["checks"]}
+    for name in ("factory.poller", "factory.lanes", "factory.waiting"):
+        assert checks[name]["status"] == fh.UNKNOWN, name
+        assert CLIENT_MISSING in checks[name]["said"], name
+    for project in answer["projects"]:
+        deploy = next(c for c in project["checks"] if c["name"] == "project.deploy")
+        assert deploy["status"] == fh.UNKNOWN and CLIENT_MISSING in deploy["said"]
+
+
+def test_a_source_that_raised_is_kept_for_its_window_and_read_again_after(monkeypatch):
+    """A monitor polling fast while the engine is down asks it once per window, not once per
+    poll; after the window it is asked again."""
+    clock = [1000.0]
+    monkeypatch.setattr(fh, "_clock", lambda: clock[0])
+    calls = []
+
+    async def _fails():
+        calls.append(1)
+        raise RuntimeError("down")
+
+    source = fh._Source(_fails, lambda: 60.0)
+    assert asyncio.run(source.get(1.0)) is fh.BROKEN
+    assert asyncio.run(source.get(1.0)) is fh.BROKEN
+    assert len(calls) == 1
+    clock[0] += 61
+    asyncio.run(source.get(1.0))
+    assert len(calls) == 2
+
+
 def test_without_the_engines_client_the_engine_is_unknown_never_failed():
     """The readiness check says the engine cannot be read when its client is missing; nothing is
     known about the engine then, so the health answer says `unknown` with the sentence, and a
