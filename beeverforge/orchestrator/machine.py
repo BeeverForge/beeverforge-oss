@@ -1417,6 +1417,21 @@ def _read_pr_notes(ws: Workspace) -> tuple[str, int] | None:
     return (text[:_NOTES_READ_MAX], len(text)) if text else None
 
 
+def _clear_pr_notes(ws: Workspace) -> None:
+    """Remove the notes file before a pass starts, so the file read after it is this pass's own.
+
+    The file is never committed, so it survives on disk wherever a workspace outlives its pass: a
+    reused worktree, a resumed box. Read after a later pass that wrote none, it was published as
+    that pass's notes, "Written by" it, and the "Not updated by" mark never appeared. Never
+    raises: a pass is not failed by its notes; a file that will not go is logged."""
+    root = Path(getattr(ws, "host_path", None) or ws.path)
+    try:
+        (root / PR_NOTES_FILE).unlink(missing_ok=True)
+    except OSError as exc:
+        log.warning("BEEVERFORGE_PR_NOTES_NOT_CLEARED %s — an earlier pass's notes may be read as "
+                    "this pass's", exc)
+
+
 def _pass_words(res: AgentRunResult) -> str:
     """A later pass's own words on one line: its whole final message with credentials withheld,
     whitespace runs folded, cut at `AGENT_PASS_WORDS_MAX` like the `agent finished:` note, THEN
@@ -3045,6 +3060,10 @@ class JobRunner:
             # …AND WHAT AN EARLIER ATTEMPT WROTE IN ITS OUTBOX IS WRITTEN BACK (T7)
             self._ws = ws
             self._write_back_the_outbox(ticket, ws)
+            # A RESUME CONTINUES THE PASS THAT WROTE THE FILE, so its notes are kept; any other
+            # start clears what an earlier pass left in a reused workspace
+            if not resuming:
+                _clear_pr_notes(ws)
             try:
                 # `at_base` is `not resuming` and not `True`: a resume restores the paused
                 # attempt's partial work, so this tree is no longer the base commit.
@@ -4152,6 +4171,8 @@ class JobRunner:
             raise
         try:
             self._the_box_opens_the_product(ticket, ws)
+            # THE NOTES READ AFTER THIS PASS ARE ITS OWN, or none: never an earlier pass's file
+            _clear_pr_notes(ws)
             # WHAT THE REVIEWER READ, MEASURED BEFORE THIS PASS CAN TOUCH IT (#179). Every exit
             # below goes through `as_left`, including the ones that give up before the agent
             # writes a line: "the pass could not act" and "the pass rewrote the pull request" are
