@@ -577,11 +577,17 @@ def _probe_agent_credential() -> tuple[bool, str] | tuple[bool, str, str]:
     # The installer's preflight runs in a container whose environment holds nothing of
     # `.env.compose`, and read from the environment alone, an upgrade was told to replace a token
     # that was in the file and worked.
-    from beeverforge.adapters.agent.registry import executor_kind, harness_credential
+    from beeverforge.adapters.agent.registry import (
+        executor_kind,
+        harness_credential,
+        harness_provider_credential,
+    )
 
     settings = _settings()
     kind = executor_kind(settings)
     reading = harness_credential(kind, settings)
+    # …UNLESS A PROVIDER SWITCH SENDS IT ELSEWHERE (#1236): a Foundry worker holds no Claude token
+    reading = harness_provider_credential(kind, settings) or reading
     if reading is None:
         return True, (f"{kind} signs in through its own login, which no setting shows — "
                       f"`beeverforge box prove` exercises the real call")

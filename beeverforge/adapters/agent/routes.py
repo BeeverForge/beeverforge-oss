@@ -63,6 +63,10 @@ class AuthRoute:
     optional: tuple[str, ...] = ()
     #: For `declared` only: the name of the route the harness takes under the declared endpoint.
     via: str = ""
+    #: How the harness signs in on a route that has more than one way: `key`, `entra` or `ambient`
+    #: (`FOUNDRY_CREDENTIALS`). Empty on a route that has one. Read by the proofs, so the line they
+    #: print says which credential they proved (#1236).
+    credential: str = ""
 
     @property
     def taken(self) -> str:
@@ -92,6 +96,50 @@ def _truthy(value: str | None) -> bool:
 #: box is built from names, so a name left off this list is a credential the round cannot use.
 FOUNDRY_OPTIONAL = ("ANTHROPIC_FOUNDRY_API_KEY", "ANTHROPIC_DEFAULT_OPUS_MODEL",
                     "ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL")
+
+#: THE WAYS A CLAUDE CODE PROJECT SIGNS IN TO FOUNDRY (#1236), as `AuthRoute.credential` says them:
+#:
+#:   key      `ANTHROPIC_FOUNDRY_API_KEY`, the one a resource with local authentication on accepts
+#:   entra    an Entra ID token the worker mints for the project that names
+#:            `ANTHROPIC_FOUNDRY_AUTH_TOKEN` in its `box.env` (`credential/foundry.py`), or one the
+#:            deployment supplies under that name — the CLI sends it in preference to the key
+#:   ambient  neither is named: the harness walks the SDK's default credential chain INSIDE the box,
+#:            which only a box that holds an identity of its own can answer
+FOUNDRY_CREDENTIALS = ("key", "entra", "ambient")
+
+
+def _foundry_credential(project, e: dict[str, str]) -> str:
+    """Which of `FOUNDRY_CREDENTIALS` `project` takes. The box is handed what `box.env` names and
+    nothing else, so it is the project's naming of the token (or the key) that makes it the
+    project's credential — a key only the worker holds reaches no job box, and is not reported as
+    one; a route read with no project (the machine's own) reads the worker's environment instead."""
+    from beeverforge.adapters.credential import foundry
+
+    named = set(getattr(getattr(project, "box", None), "env", None) or ())
+    held = lambda name: bool((e.get(name) or "").strip())  # noqa: E731
+    if foundry.AUTH_TOKEN_ENV in named or (project is None and held(foundry.AUTH_TOKEN_ENV)):
+        return "entra"
+    if foundry.API_KEY_ENV in named or (project is None and held(foundry.API_KEY_ENV)):
+        return "key"
+    return "ambient"
+
+
+def _with_its_credential(route: AuthRoute, credential: str) -> AuthRoute:
+    """`route`, saying which of `FOUNDRY_CREDENTIALS` it takes (#1236).
+
+    THE TOKEN'S NAME IS CARRIED ONLY FOR A PROJECT THAT CHOSE IT: the CLI sends a token in
+    preference to the key, so a name carried for a key project would move it onto the machine's
+    identity without anybody having said so. And a project that has not chosen it is told how."""
+    from beeverforge.adapters.credential import foundry
+
+    if credential == "entra":
+        return replace(route, credential=credential,
+                       optional=(*route.optional, foundry.AUTH_TOKEN_ENV))
+    return replace(route, credential=credential,
+                   remedy=route.remedy + f". Or name {foundry.AUTH_TOKEN_ENV} to have the worker "
+                                         f"mint an Entra ID token for the box "
+                                         f"(docs/setup/foundry.md)")
+
 
 #: Where each harness talks when nothing redirects it. Empty string = we do not know, and an
 #: honest gap beats a guessed host that refuses pickup.
@@ -257,7 +305,7 @@ def _route_the_harness_takes(project, e: dict[str, str], *, role: str) -> AuthRo
             resource = (e.get("ANTHROPIC_FOUNDRY_RESOURCE") or "").strip()
             base_url = (e.get("ANTHROPIC_FOUNDRY_BASE_URL") or "").strip()
             endpoint = base_url or (f"https://{resource}.services.ai.azure.com" if resource else "")
-            return AuthRoute(
+            route = AuthRoute(
                 name="foundry", endpoint=endpoint,
                 requires=(("CLAUDE_CODE_USE_FOUNDRY",),
                           ("ANTHROPIC_FOUNDRY_RESOURCE", "ANTHROPIC_FOUNDRY_BASE_URL")),
@@ -268,6 +316,7 @@ def _route_the_harness_takes(project, e: dict[str, str], *, role: str) -> AuthRo
                        "ANTHROPIC_FOUNDRY_API_KEY too; without a key the box must hold Entra ID "
                        "credentials instead",
             )
+            return _with_its_credential(route, _foundry_credential(project, e))
         base = (e.get("ANTHROPIC_BASE_URL") or "").strip()
         if base:
             # An LLM gateway: the harness speaks its native protocol and the gateway does the

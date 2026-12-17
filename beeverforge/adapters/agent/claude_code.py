@@ -36,7 +36,7 @@ import os
 import re
 import shlex
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -57,6 +57,7 @@ from beeverforge.adapters.agent.base import (
 )
 from beeverforge.adapters.agent.roles import role_prompt
 from beeverforge.adapters.agent.stream import reading_of
+from beeverforge.adapters.credential import foundry
 from beeverforge.adapters.sandbox.base import SandboxAdapter, Workspace
 from beeverforge.adapters.sandbox.timeouts import AGENT_TIMEOUT, timed_out
 from beeverforge.contracts import AgentRunResult
@@ -148,6 +149,49 @@ def credential_in(settings: Mapping[str, str]) -> tuple[str, str, str]:
     if why:
         return "", f"{POOL} is set and {why}", _REPAIR["pool"]
     return "", f"none of {', '.join(CREDENTIALS)} is set", _REPAIR["none"]
+
+
+def foundry_credential_in(settings: Mapping[str, str],
+                          named: Collection[str] | None = None) -> tuple[str, str, str] | None:
+    """What this harness runs on when `settings` send it to Foundry (#1236): the token the
+    deployment supplies, else the key, in the order the CLI prefers them — and None when the
+    switch is off, so the reading above is the one that answers.
+
+    `named` IS WHAT A PROJECT'S `box.env` NAMES, and when it is given the answer is about THAT
+    PROJECT'S BOX, which receives only those names: a project that does not name the switch is not
+    on the route whatever the worker's environment says, and one that names neither the token nor a
+    key it holds has no Foundry credential to report (None, so its reading is the harness's own).
+    `None` asks about the worker as a whole, for the installer's preflight, which runs before there
+    is a project to ask about.
+
+    NOT PART OF `credential_in`, and that is the point: its names are the harness's credential
+    table (`CREDENTIALS`, walked by `registry.credential_names`, and refused by name when the store
+    refuses one), and the Foundry switch is no secret. THE SWITCH DECIDES, as it does for the route
+    (`routes.resolve_route`): a subscription token on the worker cannot turn it back into the
+    Anthropic API, so the credential is Foundry's and not the one a different route would read.
+
+    NAMING THE TOKEN WITH NONE HELD IS A WORKER WITH A CREDENTIAL, NOT A WORKER WITHOUT ONE. A
+    keyless deployment holds no variable at all: a project that names `ANTHROPIC_FOUNDRY_AUTH_TOKEN`
+    is handed an Entra ID token the worker mints. A setting cannot say whether the machine can mint
+    one — that takes a call, and this reading is made in places that cannot make it — so the doctor
+    asks, for the projects that chose it, and this names the setting that selects the route."""
+    from beeverforge.adapters.credential import foundry
+
+    switch = (settings.get("CLAUDE_CODE_USE_FOUNDRY") or "").strip().lower()
+    if switch in ("", "0", "false", "no"):
+        return None
+    mine = None if named is None else set(named)
+    if mine is not None and "CLAUDE_CODE_USE_FOUNDRY" not in mine:
+        return None
+    for name in (foundry.AUTH_TOKEN_ENV, foundry.API_KEY_ENV):
+        if (mine is None or name in mine) and settings.get(name):
+            return name, "", ""
+    if mine is not None and foundry.AUTH_TOKEN_ENV not in mine:
+        return None
+    return ("CLAUDE_CODE_USE_FOUNDRY",
+            f"no Foundry key or token is set on the worker: a project that names "
+            f"{foundry.AUTH_TOKEN_ENV} in its `box.env` is handed an Entra ID token the worker "
+            f"mints, and any other has to hold credentials of its own in its box", "")
 
 
 def _refused_credentials() -> dict[str, str]:
@@ -523,6 +567,29 @@ _READONLY_TOOLS = ["Read", "Grep", "Glob"]  # the planner investigates, never ed
 # once ignored --tools and let the planner edit. The deny list is the belt to --tools'
 # braces: whatever a version does with the available-set, an explicit deny holds.
 _MUTATING_TOOLS = ["Edit", "Write", "Bash", "NotebookEdit", "Task"]
+
+
+#: How many times one call goes on, on a fresh token, after the token's expiry cut a pass (#1236).
+#: A login's token lives about an hour and the pass wall is four, so a long pass meets it; the
+#: bound keeps a pass that cannot finish from going on for ever.
+_TOKEN_LAPS = 3
+
+
+def _the_tokens_wall(phase: str, model: str | None, rc: int, out: str,
+                     tools: list[str]) -> AgentRunResult:
+    """A pass `foundry.bound_pass` stopped at the expiry of its token, as what it was.
+
+    NOT `wall_result`: that sentence says the agent hit the four-hour wall and is stuck or looping,
+    and a pass cut at fifteen minutes by a clock it never saw is neither. The session id and the
+    actions are read from the stream, as for any stop, so the next pass continues the session."""
+    seen = _parse_stream(rc, out, allowed_tools=tools)
+    return seen.model_copy(update={
+        "ok": False, "pause_reason": None, "retry_at": None,
+        "summary": (f"{foundry.TOKEN_WALL} the {phase} pass was stopped where the Entra ID token "
+                    f"it carried expires: the harness reads its token once, at start. It is "
+                    f"continued on a fresh one; when it ends this way again and again, review the "
+                    f"partial work on the branch and decide: resume, split it, or drop it."),
+        "model": model or "default", "harness": "claude_code"})
 
 
 class ClaudeCodeAdapter(CodingAgentAdapter):
@@ -977,6 +1044,7 @@ class ClaudeCodeAdapter(CodingAgentAdapter):
             except PromptTooLarge as exc:
                 return prompt_too_large_result(exc, model=model, harness="claude_code")
         attempts = 0
+        token_laps = 0
         saw_rate, first_retry = False, None  # lap-wide: any rate-limited token → resumable
         while True:
             self._apply_token()
@@ -985,6 +1053,18 @@ class ClaudeCodeAdapter(CodingAgentAdapter):
                                     prompt_path=prompt_path,
                                     **({"system": system, "system_path": system_path}
                                        if system else {}))
+            if res.summary.startswith(foundry.TOKEN_WALL) and token_laps < _TOKEN_LAPS:
+                # THE PASS WAS CUT BY ITS TOKEN, NOT BY THE AGENT (#1236): its session goes on, on
+                # the token the box is handed next. Not an attempt of the credential pool — those
+                # are for a credential that failed, and this one did exactly what it should.
+                token_laps += 1
+                resume_session = res.resume_handle or resume_session
+                logs.announce(
+                    log,
+                    f"BEEVERFORGE_FOUNDRY_TOKEN: the {phase} pass ended where its Entra ID token "
+                    f"expires — continuing session {resume_session or '(none)'} on a fresh one "
+                    f"({token_laps}/{_TOKEN_LAPS})", logging.WARNING)
+                continue
             attempts += 1
             if res.pause_reason == "rate_limit":
                 saw_rate, first_retry = True, (first_retry or res.retry_at)
@@ -1103,6 +1183,8 @@ class ClaudeCodeAdapter(CodingAgentAdapter):
         if streamed:
             out = live_mod.without_partials(out)
         self._write_transcript(context, phase, out)
+        if timed_out(rc, out) and foundry.ended_at_the_token(out):
+            return _the_tokens_wall(phase, model, rc, out, tools)
         if timed_out(rc, out):
             # `tools` is what this invocation actually granted, and it is the ONLY structural way
             # to see a harness spending its pass on a tool it will never be allowed to use — the
@@ -1202,6 +1284,11 @@ _RATE_LIMIT = re.compile(
 )
 _AUTH = re.compile(
     r"(authentication|unauthorized|401|invalid.{0,12}(api key|token)|expired.{0,12}token|"
+    # FOUNDRY ANSWERS 403 WHEN THE IDENTITY HAS NO ROLE ON THE RESOURCE (#1236): the token was
+    # accepted and the credential is what a person has to fix, like every refusal above it. ONLY
+    # THE API'S OWN, as the CLI words it: "Permission denied" is what a tool says of a file, and a
+    # 403 is what a forge says to a tool, and neither is a credential of this harness
+    r"api error:? ?403\b|"
     r"please (run )?/?login|credit balance|"
     # An org that turns off subscription access for Claude Code fails EVERY call with this, and it
     # says nothing a rate-limit or a generic error pattern matches. Observed in production

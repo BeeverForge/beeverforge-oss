@@ -61,7 +61,7 @@ from __future__ import annotations
 
 import logging
 import os
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from pathlib import Path
 
 from beeverforge import plugins
@@ -190,6 +190,37 @@ def executor_kind(settings: Mapping[str, str]) -> str:
     gives it, else the default: what the preflight can know before any project is registered."""
     variable, _model, default = _role_envs("executor")
     return (settings.get(variable) or "").strip() or default
+
+
+def _claude_provider_credential(settings: Mapping[str, str],
+                                named: Collection[str] | None = None
+                                ) -> tuple[str, str, str] | None:
+    from beeverforge.adapters.agent.claude_code import foundry_credential_in
+
+    return foundry_credential_in(settings, named)
+
+
+#: kind → what the harness runs on when a PROVIDER SWITCH in the deployment's settings sends it
+#: down another route than the one its own credential table reads (#1236): `(name, what else to say,
+#: "")` like `HARNESS_CREDENTIALS`, or None when no switch applies. A separate table because the
+#: switch is no credential: `credential_names` walks the first table and asks the credential store
+#: about every name it reads.
+HARNESS_PROVIDER_CREDENTIALS: dict[
+        str, Callable[[Mapping[str, str], Collection[str] | None],
+                      tuple[str, str, str] | None]] = {
+    "claude_code": _claude_provider_credential,
+}
+
+
+def harness_provider_credential(kind: str, settings: Mapping[str, str],
+                                named: Collection[str] | None = None
+                                ) -> tuple[str, str, str] | None:
+    """What `kind` runs on because a provider switch in `settings` says so, or None. The doctor and
+    the preflight ask it after `harness_credential` and prefer it: a Foundry worker is not a worker
+    with no Claude token. `named` is what a project's `box.env` names, so the answer is about its
+    box and not about the worker's environment as a whole."""
+    read = HARNESS_PROVIDER_CREDENTIALS.get(kind)
+    return read(settings, named) if read else None
 
 
 def harness_credential(kind: str, settings: Mapping[str, str]) -> tuple[str, str, str] | None:

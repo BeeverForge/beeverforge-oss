@@ -962,7 +962,9 @@ def test_every_probe_is_reached_by_some_check():
                   {"declared_route": lambda: "anthropic"},                 # a route disagreement
                   {"floor_reason": lambda: "no `security` validation"},    # advice or a hold
                   {"product_enabled": lambda: True},                       # the client's surface
-                  {"environ": lambda: {}}):                                # the store is asked
+                  {"environ": lambda: {}},                                 # the store is asked
+                  {"box_env_names": lambda: ["ANTHROPIC_FOUNDRY_AUTH_TOKEN"],  # a minted name
+                   "environ": lambda: {}, "foundry_token": lambda: "a-token"}):
         R.assess(watched(**world))
 
     every = {f.name for f in dataclasses.fields(R.Probes) if f.name != "project_name"}

@@ -50,6 +50,7 @@ from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
 
 from beeverforge import gitcredential, gitowner, gitpin
+from beeverforge.adapters.credential import foundry
 from beeverforge.adapters.sandbox.base import (
     DaemonTimedOut,
     OutputBuffer,
@@ -287,7 +288,69 @@ def _answered_as_metadata(out: str, *, address: str = METADATA_ADDRESS) -> tuple
                   f"uses (`{spoken[0].splitlines()[0][:120]}`)")
 
 
-def metadata_reached(network: str, *, address: str = METADATA_ADDRESS) -> tuple[bool | None, str]:
+def a_namespace_that_is_not_the_boxs_own(mode: str) -> str:
+    """Why a route cannot be written for a box on the network `mode` without being written for
+    something else, or `""` when it can (#1236).
+
+    THE ROUTE BELONGS TO A NETWORK NAMESPACE, and a box on `host` has the HOST's: a sidecar that
+    holds `NET_ADMIN` there adds the blackhole to the machine's own routing table, where it stays
+    after the sidecar exits, and the worker then cannot ask the metadata endpoint for its own
+    identity (the Foundry tokens, an Azure DevOps `identity: workload`). `container:<id>` shares
+    another container's. Neither is the box's own, so the cut is refused by name."""
+    mode = (mode or "").strip()
+    if mode == "host" or mode.startswith("container:"):
+        owner = "the host's own" if mode == "host" else "another container's"
+        return (f"its network is `{mode}`, which is {owner} network namespace, and the cut is a "
+                f"route written into the namespace it is made in, which would then be {owner} "
+                f"too — give the project's box a network of its own (`bridge`, or a network "
+                f"created for it)")
+    return ""
+
+
+def cut_off_from_the_metadata_endpoint(cname: str, *, address: str = METADATA_ADDRESS) -> str:
+    """Make `address` unreachable from the box `cname` — from OUTSIDE it — and answer `""` when it
+    is, or the one sentence that says why it could not be (#1236).
+
+    A project that chose the machine's identity for Foundry is handed a token for Foundry's
+    audience and nothing of the machine's identity, and a box on a cloud VM reaches the endpoint
+    that mints the rest. MEASURING THAT (`metadata_reached`) leaves the host's firewall to somebody
+    who read the doctor; this makes it true of the box, with no rule on the host.
+
+    A SIDECAR THAT SHARES THE BOX'S NETWORK NAMESPACE (`--network container:`), holds `NET_ADMIN`
+    and nothing else, adds a blackhole route for the one address and exits. The route belongs to the
+    namespace, and the box — which was never given `NET_ADMIN` — cannot remove it: measured, `ip
+    route del` in the box answers "Operation not permitted", `nc` to the address fails at once, and
+    an address beside it still answers. The image is the one the doctor already runs
+    (`UTILITY_IMAGE`), not the client's, which may carry no `ip`. Said as a refusal when it cannot
+    be done: the box is then not started, because a box that cannot be cut off from the identity
+    would be handed a Foundry token beside it."""
+    from beeverforge.adapters.preview.compose import UTILITY_IMAGE
+
+    # THE NAMESPACE THE ROUTE WILL BE WRITTEN IN IS ASKED OF THE BOX, not of the setting that
+    # asked for it: what a daemon did with `--network` is what decides whose route this is
+    rc, mode = _host(["docker", "inspect", "--format", "{{.HostConfig.NetworkMode}}", cname])
+    if rc != 0 or (shared := a_namespace_that_is_not_the_boxs_own(mode)):
+        said = " ".join((mode or "").split())[:120]
+        why = f"docker could not say what network it is on ({said})" if rc != 0 else shared
+        return (f"the box {cname!r} could not be cut off from this machine's metadata endpoint "
+                f"({address}), so it was not started: {why}")
+    rc, out = _host(["docker", "run", "--rm", "--network", f"container:{cname}",
+                     "--cap-drop", "ALL", "--cap-add", "NET_ADMIN",
+                     "--security-opt", "no-new-privileges",
+                     UTILITY_IMAGE, "ip", "route", "add", "blackhole", f"{address}/32"])
+    if rc == 0:
+        return ""
+    why = " ".join((out or "").split())[:200] or f"docker exited {rc}"
+    return (f"the box {cname!r} could not be cut off from this machine's metadata endpoint "
+            f"({address}), so it was not started — a project that names the Foundry token is "
+            f"handed a token for Foundry and nothing of this machine's identity, and the cut is "
+            f"made by a short-lived {UTILITY_IMAGE} container that shares the box's network and "
+            f"holds NET_ADMIN, so that image has to be pullable and allowed to add a route "
+            f"({why})")
+
+
+def metadata_reached(network: str, *, address: str = METADATA_ADDRESS,
+                     cut_off: bool = False) -> tuple[bool | None, str]:
     """Whether a container on `network` — the box's — reaches this machine's metadata endpoint,
     MEASURED now: `(True|False, subnet)`, or `(None, why)` when it could not be measured (#373).
 
@@ -305,7 +368,11 @@ def metadata_reached(network: str, *, address: str = METADATA_ADDRESS) -> tuple[
 
     `subnet` is the network's, for the remedy: blocking the address for that subnet, on the host,
     closes it for boxes and leaves the worker — on its own network — its identity. `address` is
-    for the suite, which stands up a service of its own to prove the positive."""
+    for the suite, which stands up a service of its own to prove the positive.
+
+    `cut_off` MEASURES A CONTAINER STARTED THE WAY A FOUNDRY PROJECT'S BOX IS (#1236): the probe
+    container is started, cut off from the address (`cut_off_from_the_metadata_endpoint`), and
+    asked then, so the answer is about the box and not about the network it sits on."""
     # THE PREVIEW'S REACH PROBE'S IMAGE, for the same reason — `sh` and busybox, nothing else.
     from beeverforge.adapters.preview.compose import UTILITY_IMAGE
 
@@ -314,8 +381,12 @@ def metadata_reached(network: str, *, address: str = METADATA_ADDRESS) -> tuple[
               f'printf "GET %s HTTP/1.0\\r\\nHost: {address}\\r\\n\\r\\n" "$p" '
               f'| nc -w 3 {address} 80 2>&1 | head -c 4096; echo; done; echo {_PROBE_END}')
     try:
-        rc, out = _host(["docker", "run", "--rm", "--network", network, "--cap-drop", "ALL",
-                         "--security-opt", "no-new-privileges", UTILITY_IMAGE, "sh", "-c", script])
+        if cut_off:
+            rc, out = _probe_a_box_cut_off(network, address, script)
+        else:
+            rc, out = _host(["docker", "run", "--rm", "--network", network, "--cap-drop", "ALL",
+                             "--security-opt", "no-new-privileges", UTILITY_IMAGE, "sh", "-c",
+                             script])
     except (OSError, subprocess.SubprocessError) as exc:
         return None, f"docker could not be asked ({type(exc).__name__})"
     if rc != 0:
@@ -329,6 +400,29 @@ def metadata_reached(network: str, *, address: str = METADATA_ADDRESS) -> tuple[
     except (OSError, subprocess.SubprocessError):
         subnet = ""
     return answered, (subnet.split() or [""])[0]
+
+
+def _probe_a_box_cut_off(network: str, address: str, script: str) -> tuple[int, str]:
+    """`script`, run in a container on `network` that has been cut off from `address` the way a
+    Foundry project's box is, as `docker run` would have run it: `(exit code, output)`. Started
+    detached with `--rm`, and stopped with `kill`, which removes it."""
+    from beeverforge.adapters.preview.compose import UTILITY_IMAGE
+
+    if shared := a_namespace_that_is_not_the_boxs_own(network):
+        return 1, (f"a box on `{network}` cannot be cut off from the endpoint, so it cannot be "
+                   f"measured as one: {shared}")
+    probe = f"beeverforge-metadata-probe-{uuid.uuid4().hex[:8]}"
+    rc, out = _host(["docker", "run", "-d", "--rm", "--name", probe, "--network", network,
+                     "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+                     UTILITY_IMAGE, "sleep", "60"])
+    if rc != 0:
+        return rc, out
+    try:
+        if said := cut_off_from_the_metadata_endpoint(probe, address=address):
+            return 1, said
+        return _host(["docker", "exec", probe, "sh", "-c", script])
+    finally:
+        _host(["docker", "kill", probe])
 
 
 def _materialize_workspace(*, repo_path: Path, host_clone: Path, base_branch: str,
@@ -523,6 +617,12 @@ class ContainerSandbox(SandboxAdapter):
             raise ValueError(
                 f"box.env entries must be environment variable NAMES, got {bad!r} — a value or "
                 "an option here would ride straight into the docker command line")
+        # A BOX THAT IS HANDED THE FOUNDRY TOKEN IS CUT OFF FROM THE METADATA ENDPOINT, BY A ROUTE
+        # IN ITS OWN NETWORK NAMESPACE (#1236): refused here, by name, where the network is not its
+        # own, instead of writing the route into the host's or another container's
+        if foundry.chosen(extra_env) and (shared := a_namespace_that_is_not_the_boxs_own(network)):
+            raise ValueError(f"box.env names {foundry.AUTH_TOKEN_ENV}, so the box is cut off from "
+                             f"the machine's metadata endpoint, and {shared}")
         # THE GATE KEY NEVER ENTERS A BOX (`gate_seal`): job code holding it could seal its own
         # production approval. Refused by name rather than dropped, so the list says what it does.
         if _GATE_SECRET in extra_env:
@@ -695,6 +795,15 @@ class ContainerSandbox(SandboxAdapter):
         for var in self.extra_env:
             if var not in seen and var not in withheld and (value := lookup(var).value):
                 seen[var] = value
+        # A PROJECT THAT NAMES THE FOUNDRY TOKEN IS HANDED ONE THE WORKER MINTS (#1236), when
+        # nothing the deployment holds answers for the name: a value the operator supplies is the
+        # credential, and a name the store refuses is refused, not replaced by an identity nobody
+        # was asked about. Asked at each exec with the rest, so every pass starts on a token that
+        # has room. The box is handed the VALUE; it never sees the identity that minted it.
+        if (foundry.AUTH_TOKEN_ENV in self.extra_env and foundry.AUTH_TOKEN_ENV not in seen
+                and not lookup(foundry.AUTH_TOKEN_ENV).refused
+                and (minted := foundry.token())):
+            seen[foundry.AUTH_TOKEN_ENV] = minted
         return seen
 
     def _passthrough_env(self) -> list[str]:
@@ -854,6 +963,14 @@ class ContainerSandbox(SandboxAdapter):
             raise RuntimeError(
                 f"could not start the box {cname!r} (docker run exited {rc}): {out.strip()[:300]}"
                 + _NO_INIT_BINARY * any(w in out for w in ("init binary", "catatonit")))
+        # A PROJECT THAT CHOSE THE MACHINE'S IDENTITY IS HANDED A TOKEN AND NOT THE IDENTITY
+        # (#1236): the box is cut off from the metadata endpoint before anything runs in it, and
+        # refused, with no box left behind, when it cannot be.
+        if foundry.chosen(self.extra_env):
+            if refusal := cut_off_from_the_metadata_endpoint(cname):
+                _host(["docker", "rm", "-f", cname])
+                shutil.rmtree(host_clone, ignore_errors=True)
+                raise RuntimeError(refusal)
         # THE WRITE IS CHECKED (#172). A client image whose HOME cannot hold a global config (a
         # `HOME=/nonexistent` user, measured 2026-10-20) fails this write, and every later git call
         # in the box is then refused with "detected dubious ownership", exit 128 — which used to
@@ -1067,6 +1184,8 @@ class ContainerSandbox(SandboxAdapter):
         passing = self._passthrough()
         for var in passing:
             env_flags += ["-e", var]
+        # A PASS NEVER OUTLIVES THE TOKEN IT CARRIES (#1236): the harness reads it once, at start.
+        timeout, bound = foundry.bound_pass(timeout, passing.get(foundry.AUTH_TOKEN_ENV))
         # A JOB'S `docker exec` CLIENT IN A GROUP OF ITS OWN (#44), as on the worktree box: a
         # person's stop kills the client at once, and `cleanup`'s `docker rm -f` — which `run()`'s
         # `finally` reaches as soon as the pass returns — takes the process inside the container.
@@ -1095,9 +1214,9 @@ class ContainerSandbox(SandboxAdapter):
                 **own_group(stop),
         )
         with adopted(stop, proc):
-            return run_and_stream(
+            return foundry.said_at_the_wall(run_and_stream(
                 proc, command=command, timeout=timeout, buffer=self._output, on_output=on_output,
-            )
+            ), bound)
 
     def tail(self) -> list[str] | None:
         """Never None: `docker exec` is a local subprocess and the daemon relays the container

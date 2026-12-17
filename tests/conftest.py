@@ -348,6 +348,15 @@ def _the_suite_never_borrows_this_machines_az_login(monkeypatch) -> None:
     # live one, and a laptop would wait out a timeout on an endpoint that is not there.
     monkeypatch.setattr(_ado, "_workload_mint", lambda client_id="": None)
     monkeypatch.setattr(_ado, "_WORKLOAD", {})
+    # …AND FOR FOUNDRY (#1236): the same identity and the same login, asked for another audience.
+    # The held token and the source it came from are module globals, reset with the seams.
+    from beeverforge.adapters.credential import foundry as _foundry
+
+    monkeypatch.setattr(_foundry, "_identity_mint", lambda client_id="": None)
+    monkeypatch.setattr(_foundry, "_login_mint", lambda: None)
+    monkeypatch.setattr(_foundry, "_SOURCE", "")
+    monkeypatch.setattr(_foundry, "_FAILED_AT", 0.0)
+    _foundry._HELD.forget()
 
 
 @pytest.fixture(autouse=True, scope="session")

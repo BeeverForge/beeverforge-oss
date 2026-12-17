@@ -355,6 +355,11 @@ class Probes:
     #: (review of #822). A refused `box.env` name crosses into no box, and it is set: "not set"
     #: would send the operator to set it. Answers nothing by default, like `stored`.
     refused: Callable[[str], str] = lambda _name: ""
+    #: A token for Foundry the worker can mint (`credential/foundry.token`), or None when nothing
+    #: answers — `ANTHROPIC_FOUNDRY_AUTH_TOKEN` in `box.env` is minted, not stored, so a name of it
+    #: that the environment does not hold is not "not set" when this answers (#1236). None by
+    #: default: a probe set that supplies no such probe reads every name from the environment alone.
+    foundry_token: Callable[[], str | None] | None = None
 
 
 #: The checks `assess` does not ask of a project whose product started before its code (#992):
@@ -960,6 +965,8 @@ def _env_names(p: Probes, on: str) -> tuple[Finding, str]:
 
     AND THIS IS THE CHECK WHERE PROVENANCE IS EVERYTHING. It reads the environment of THIS process.
     Run from a laptop, a green line here says only that the laptop has those variables."""
+    from beeverforge.adapters.credential import foundry
+
     names = [n for n in (p.box_env_names() or []) if str(n).strip()]
     if not names:
         return _ok("env_names",
@@ -970,6 +977,18 @@ def _env_names(p: Probes, on: str) -> tuple[Finding, str]:
     absent = [n for n in names if n not in refused and env.get(n) is None and p.stored(n) is None]
     blank = [n for n in names if n not in absent and n not in refused and env.get(n) is not None
              and not str(env.get(n)).strip()]
+    # A NAME THE WORKER MINTS IS NEITHER STORED NOR UNSET (#1236): `ANTHROPIC_FOUNDRY_AUTH_TOKEN`
+    # is the project's choice of an Entra ID token the worker mints for the box, so the worker is
+    # asked whether it can, which is the question this check exists to answer for every name.
+    minted_from = ""
+    unmintable = False
+    if foundry.AUTH_TOKEN_ENV in absent and p.foundry_token is not None:
+        if p.foundry_token():
+            absent.remove(foundry.AUTH_TOKEN_ENV)
+            minted_from = foundry.source()
+        else:
+            absent.remove(foundry.AUTH_TOKEN_ENV)
+            unmintable = True
     if refused:
         return _fail("env_names",
                      f"`box.env` names {', '.join(sorted(refused))}, which the credential store "
@@ -977,15 +996,22 @@ def _env_names(p: Probes, on: str) -> tuple[Finding, str]:
                      + "; ".join(f"`{n}`: {why}" for n, why in sorted(refused.items())),
                      "fix what the refusal names, where the secret is kept — the variable of the "
                      "same name is not passed in its place", on=on), ""
-    if not absent and not blank:
+    if not absent and not blank and not unmintable:
+        minted = (f"; {foundry.AUTH_TOKEN_ENV} is not set and the worker mints it from "
+                  f"{minted_from} for the box" if minted_from else "")
         return _ok("env_names",
                    f"all {len(names)} name(s) in `box.env` are set and non-empty in the {on} "
-                   f"environment ({', '.join(names)})", on=on), ""
+                   f"environment ({', '.join(names)}){minted}", on=on), ""
     parts = []
     if absent:
         parts.append(f"not set at all: {', '.join(absent)}")
     if blank:
         parts.append(f"set but empty: {', '.join(blank)}")
+    if unmintable:
+        absent = [*absent, foundry.AUTH_TOKEN_ENV]
+        parts.append(f"{foundry.AUTH_TOKEN_ENV} is minted by the worker and no identity answers "
+                     f"for {foundry.AUDIENCE}: neither this machine's identity nor an `az` login "
+                     f"(docs/setup/foundry.md §1)")
     return _fail("env_names",
                  f"`box.env` names {len(names)} variable(s) and {len(absent) + len(blank)} of them "
                  f"will not reach the box from the {on} environment — " + "; ".join(parts)
@@ -1153,6 +1179,11 @@ def probes_for(project) -> Probes:
 
         return stored(name)
 
+    def _foundry_token() -> str | None:
+        from beeverforge.adapters.credential import foundry
+
+        return foundry.token()
+
     def _refused(name: str) -> str:
         from beeverforge.adapters.credential_store.registry import refusals
 
@@ -1181,6 +1212,7 @@ def probes_for(project) -> Probes:
         environ=_environ,
         stored=_stored,
         refused=_refused,
+        foundry_token=_foundry_token,
         enabled=lambda: bool(getattr(project, "enabled", True)),
         registry_entry=lambda: project.model_dump(mode="json"),
         worker_registry_entry=_worker_entry,

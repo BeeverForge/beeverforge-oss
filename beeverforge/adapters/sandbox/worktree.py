@@ -38,6 +38,7 @@ from pathlib import Path
 
 from beeverforge import gitcredential, gitpin
 from beeverforge.adapters import gitworktrees
+from beeverforge.adapters.credential import foundry
 from beeverforge.adapters.sandbox.base import (
     BranchHeldElsewhere,
     OutputBuffer,
@@ -818,6 +819,26 @@ _AWS_CRED_VARS = (
     "AWS_PROFILE",
 )
 
+# THE SAME FOR AN AZURE MACHINE (#1236). What lets code BE the machine on Azure is the managed
+# identity's endpoint and its secret header (App Service, Arc, the legacy `MSI_*` pair), a service
+# principal's secret, certificate or password, and the file a federated token is read from. The
+# worker holds them to mint for itself; a workload that held one would be the machine, and a Foundry
+# project is handed a token for Foundry's audience instead (`credential/foundry.py`). Not the
+# tenant or the client id: they name an identity and open nothing.
+_AZURE_IDENTITY_VARS = (
+    "IDENTITY_ENDPOINT",
+    "IDENTITY_HEADER",
+    "IDENTITY_SERVER_THUMBPRINT",
+    "MSI_ENDPOINT",
+    "MSI_SECRET",
+    "AZURE_CLIENT_SECRET",
+    "AZURE_CLIENT_CERTIFICATE_PATH",
+    "AZURE_CLIENT_CERTIFICATE_PASSWORD",
+    "AZURE_FEDERATED_TOKEN_FILE",
+    "AZURE_USERNAME",
+    "AZURE_PASSWORD",
+)
+
 # The forge (GitHub) push credentials live in the task env so the FRAMEWORK can push the
 # branch + open the PR — but the agent must never wield them. If the agent can read a bot
 # token it can `git push`/`gh pr create` and bypass the pipeline's control of version
@@ -896,6 +917,9 @@ _PROVIDER_ROUTE_VARS: dict[str, str] = {
     "ANTHROPIC_FOUNDRY_RESOURCE": "the Foundry resource the harness reaches",
     "ANTHROPIC_FOUNDRY_BASE_URL": "the Foundry endpoint, a gateway under another name",
     "ANTHROPIC_FOUNDRY_API_KEY": "Foundry's credential, which this scrub did not already remove",
+    "ANTHROPIC_FOUNDRY_AUTH_TOKEN": "an Entra ID token for Foundry: the worker holds or mints one "
+                                    "for the projects that name it (#1236), and no other project "
+                                    "runs as that identity",
     # regions
     "AWS_REGION": "Bedrock's region: the harness reads it to choose where to call",
     "AWS_DEFAULT_REGION": "Bedrock's region, under the SDK's other name",
@@ -964,6 +988,10 @@ def _scrubbed_env(keep: tuple[str, ...] = ()) -> dict[str, str]:
                 + tuple(_PROVIDER_ROUTE_VARS)):
         if var not in kept:
             env.pop(var, None)
+    # …and what lets code BE an Azure machine (#1236). A name `box.env` declares is given back
+    # below, with the rest of the declared names, so this strips every one and a project that names
+    # one still has it
+    env = {name: value for name, value in env.items() if name not in _AZURE_IDENTITY_VARS}
     # never kept, whatever `box.env` says: no harness authenticates with the preview key
     for var in _PANEL_SECRET_VARS:
         env.pop(var, None)
@@ -996,6 +1024,13 @@ def _scrubbed_env(keep: tuple[str, ...] = ()) -> dict[str, str]:
                 env.pop(var, None)
             elif var in kept and found.value:
                 env[var] = found.value
+        # A PROJECT THAT NAMES THE FOUNDRY TOKEN, AND THE DEPLOYMENT HOLDS NONE, IS HANDED ONE THE
+        # WORKER MINTS (#1236) — as the container box does, and for the same reasons: an operator's
+        # value is the credential, and a refused name is refused.
+        if (foundry.AUTH_TOKEN_ENV in kept and not env.get(foundry.AUTH_TOKEN_ENV)
+                and not lookup(foundry.AUTH_TOKEN_ENV).refused
+                and (minted := foundry.token())):
+            env[foundry.AUTH_TOKEN_ENV] = minted
     return env
 
 
@@ -1640,6 +1675,8 @@ class WorktreeSandbox(SandboxAdapter):
         """
         stop = self.stop
         env = _scrubbed_env(self.extra_env)
+        # A PASS NEVER OUTLIVES THE TOKEN IT CARRIES (#1236): the harness reads it once, at start.
+        timeout, bound = foundry.bound_pass(timeout, env.get(foundry.AUTH_TOKEN_ENV))
         if stop is not None:
             tmp = tmpdir_of(workspace, stop)
             tmp.mkdir(parents=True, exist_ok=True)
@@ -1651,9 +1688,9 @@ class WorktreeSandbox(SandboxAdapter):
                 env=env, **own_group(stop),
         )
         with adopted(stop, proc):
-            return run_and_stream(
+            return foundry.said_at_the_wall(run_and_stream(
                 proc, command=command, timeout=timeout, buffer=self._output, on_output=on_output,
-            )
+            ), bound)
 
     def tail(self) -> list[str] | None:
         """Never None: a local subprocess's pipe is the shortest read there is, and this box says
