@@ -3130,9 +3130,11 @@ def probes_for(project) -> Probes:
         # file is present, and the line says which reference answered.
         settings = Stored()
         reading = harness_credential(kind, settings)
-        # …UNLESS A PROVIDER SWITCH SENDS IT ELSEWHERE (#1236): a Foundry worker holds no Claude
-        # token and is not a worker with no credential
-        reading = harness_provider_credential(kind, settings) or reading
+        # …UNLESS THE PROJECT'S BOX IS SENT ELSEWHERE BY A PROVIDER SWITCH IT NAMES (#1236): a
+        # Foundry project's worker holds no Claude token and is not one with no credential. What
+        # its `box.env` names decides, because that is all its box receives
+        reading = harness_provider_credential(
+            kind, settings, getattr(getattr(project, "box", None), "env", None) or ()) or reading
         # …AND EVERY NAME THE HARNESS READS, not only the walk's (review of #822): a pool that
         # answers ends the walk, and a refused file named like the token it travels under still
         # starves every job. The names are the harness's own, asked by walking it over nothing.
@@ -3148,7 +3150,7 @@ def probes_for(project) -> Probes:
         name, said, repair = reading
         if not name:
             return False, said, repair
-        if name == "CLAUDE_CODE_USE_FOUNDRY" and _chose_foundry_identity(project):
+        if name == "CLAUDE_CODE_USE_FOUNDRY":
             return _foundry_identity_answers()
         answered = stored_answer(name)[0]
         return True, (f"{name} is present" + (f" ({answered})" if answered else "")
@@ -3512,7 +3514,12 @@ def probes_for(project) -> Probes:
                     f"run jobs in the container box (BEEVERFORGE_SANDBOX=container) with the "
                     f"metadata endpoint blocked for its network, or {otherwise} — {guide}")
         network = getattr(getattr(project, "box", None), "network", None) or "bridge"
-        reached, detail = metadata_reached(network)
+        # A FOUNDRY PROJECT'S BOX IS CUT OFF FROM THE ENDPOINT BY ITSELF (#1236), so what is
+        # measured is a container started the way that box is. A project that only declares an
+        # axis's identity is measured as before: its box is not cut off, and the host's rule is
+        # what bounds it.
+        reached, detail = (metadata_reached(network, cut_off=True)
+                           if _chose_foundry_identity(project) else metadata_reached(network))
         if reached is None and detail.startswith("something on"):
             # AN ANSWER NOBODY RECOGNISES IS NOT "SAFE" (review of #377): a metadata service this
             # build does not know, or Azure's refusal reworded, is a box that reaches a live

@@ -205,6 +205,18 @@ def chosen(names: Iterable[str]) -> bool:
     return AUTH_TOKEN_ENV in set(names or ())
 
 
+#: What the sentence of a pass bounded by its token begins with, so the harness adapter reads the
+#: stop back as what it was (`ended_at_the_token`) instead of as the four-hour wall.
+TOKEN_WALL = "BEEVERFORGE_FOUNDRY_TOKEN:"
+
+
+def ended_at_the_token(out: str | None) -> bool:
+    """Whether a wall's output opens with the sentence `bound_pass` adds: the pass was stopped by
+    its token's expiry, not by the wall that says an agent is stuck. At the START of the output and
+    nowhere else — the output is the stream of a repository's work, and a word in it is not ours."""
+    return (out or "").startswith(TOKEN_WALL)
+
+
 def bound_pass(timeout: int, minted: str | None) -> tuple[int, str]:
     """`(the wall this pass runs under, the sentence that says why it is shorter)`.
 
@@ -217,9 +229,9 @@ def bound_pass(timeout: int, minted: str | None) -> tuple[int, str]:
     room = int(exp - time.time()) - SAFETY_SECONDS if exp is not None else 0
     if room < SAFETY_SECONDS or room >= timeout:
         return timeout, ""
-    return room, (f"BEEVERFORGE_FOUNDRY_TOKEN: this pass was given {room}s, not {timeout}s: the "
-                  f"Entra ID token it carries expires then, and the harness reads its token once "
-                  f"at start. A resumed pass is handed a new one.")
+    return room, (f"{TOKEN_WALL} this pass was given {room}s, not {timeout}s: the Entra ID token "
+                  f"it carries expires then, and the harness reads its token once at start. A "
+                  f"resumed pass is handed a new one.")
 
 
 def said_at_the_wall(result: tuple[int, str], note: str) -> tuple[int, str]:
@@ -231,5 +243,5 @@ def said_at_the_wall(result: tuple[int, str], note: str) -> tuple[int, str]:
 
 
 __all__ = ["API_KEY_ENV", "AUDIENCE", "AUTH_TOKEN_ENV", "IDENTITY", "LOGIN", "MARGIN_SECONDS",
-           "SAFETY_SECONDS", "bound_pass", "chosen", "expires_at", "said_at_the_wall", "source",
-           "token"]
+           "SAFETY_SECONDS", "TOKEN_WALL", "bound_pass", "chosen", "ended_at_the_token",
+           "expires_at", "said_at_the_wall", "source", "token"]

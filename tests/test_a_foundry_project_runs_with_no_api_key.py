@@ -31,6 +31,7 @@ from beeverforge.adapters.sandbox.worktree import _PROVIDER_ROUTE_VARS, _scrubbe
 
 TOKEN = foundry.AUTH_TOKEN_ENV
 KEY = foundry.API_KEY_ENV
+SWITCH = "CLAUDE_CODE_USE_FOUNDRY"
 
 #: The real mints, kept before the suite's autouse fixture closes the seams.
 _REAL_IDENTITY_MINT = foundry._identity_mint
@@ -614,7 +615,8 @@ def test_a_container_box_that_reaches_the_metadata_endpoint_is_red_with_the_rule
     from beeverforge.runtime.temporal import io
 
     monkeypatch.setattr(io, "default_sandbox", lambda: "container")
-    monkeypatch.setattr(container, "metadata_reached", lambda network: (True, "172.18.0.0/16"))
+    monkeypatch.setattr(container, "metadata_reached",
+                        lambda network, cut_off=False: (True, "172.18.0.0/16"))
 
     ok, message, remedy = probes_for(
         Project(name="acme", repo_path="/tmp/acme", box=BoxConfig(env=[TOKEN]))).box_identity()
@@ -722,7 +724,7 @@ def test_the_doctor_proves_the_token_the_worker_mints_for_a_project_that_chose_i
     _identity(monkeypatch, expires_in=3000)
 
     ok, message, *_ = _doctor_credential(
-        monkeypatch, Project(name="acme", repo_path="/tmp/acme", box=BoxConfig(env=[TOKEN])))
+        monkeypatch, Project(name="acme", repo_path="/tmp/acme", box=BoxConfig(env=[SWITCH, TOKEN])))
 
     assert ok
     assert foundry.IDENTITY in message and "https://ai.azure.com" in message
@@ -735,7 +737,8 @@ def test_the_doctor_names_the_login_when_that_is_what_answered(monkeypatch):
     _identity(monkeypatch, source="login")
 
     ok, message, *_ = _doctor_credential(
-        monkeypatch, Project(name="acme", repo_path="/tmp/acme", box=BoxConfig(env=[TOKEN])))
+        monkeypatch,
+        Project(name="acme", repo_path="/tmp/acme", box=BoxConfig(env=[SWITCH, TOKEN])))
 
     assert ok and foundry.LOGIN in message
 
@@ -748,7 +751,8 @@ def test_the_doctor_refuses_a_project_that_chose_the_identity_when_none_answers(
     _identity(monkeypatch, answers=False)
 
     ok, message, remedy = _doctor_credential(
-        monkeypatch, Project(name="acme", repo_path="/tmp/acme", box=BoxConfig(env=[TOKEN])))
+        monkeypatch,
+        Project(name="acme", repo_path="/tmp/acme", box=BoxConfig(env=[SWITCH, TOKEN])))
 
     assert not ok
     assert "ai.azure.com" in message and "acme" in message
@@ -764,20 +768,393 @@ def test_the_doctor_asks_the_identity_nothing_of_a_project_that_kept_the_key(mon
     monkeypatch.setenv(KEY, "k")
 
     ok, message, *_ = _doctor_credential(
-        monkeypatch, Project(name="acme", repo_path="/tmp/acme", box=BoxConfig(env=[KEY])))
+        monkeypatch,
+        Project(name="acme", repo_path="/tmp/acme", box=BoxConfig(env=[SWITCH, KEY])))
 
     assert ok and KEY in message and minted == []
 
 
-def test_the_doctor_asks_the_identity_nothing_of_a_project_that_names_no_credential(monkeypatch):
-    """No key and no token named: nothing is minted for it, and the line says what that means
-    instead of calling the worker credential-less."""
+def test_a_project_that_names_no_credential_is_not_green_because_the_worker_is_on_foundry(
+        monkeypatch):
+    """The worker's switch is the whole deployment's, and the box receives only what `box.env`
+    names. A project that names neither the token nor a key it holds has no credential in its box,
+    exactly as before this change: red, and nothing is minted for it."""
     from beeverforge.contracts.project import BoxConfig, Project
 
     minted: list = []
     _identity(monkeypatch, minted=minted)
 
-    ok, message, *_ = _doctor_credential(
-        monkeypatch, Project(name="acme", repo_path="/tmp/acme", box=BoxConfig(env=[])))
+    for names in ([], [SWITCH], [SWITCH, KEY]):   # the key is named, and the worker holds none
+        ok, message, *_ = _doctor_credential(
+            monkeypatch, Project(name="acme", repo_path="/tmp/acme", box=BoxConfig(env=names)))
 
-    assert ok and "CLAUDE_CODE_USE_FOUNDRY" in message and minted == []
+        assert not ok, (names, message)
+
+    assert minted == []
+
+
+def test_a_project_that_does_not_name_the_switch_is_not_on_the_route_whatever_the_worker_says(
+        monkeypatch):
+    """Its container box receives only what `box.env` names, and the worktree box strips the
+    switch: the harness there does not take the Foundry route at all."""
+    from beeverforge.contracts.project import BoxConfig, Project
+
+    _identity(monkeypatch)
+
+    ok, message, *_ = _doctor_credential(
+        monkeypatch, Project(name="acme", repo_path="/tmp/acme", box=BoxConfig(env=[TOKEN])))
+
+    assert not ok, message
+
+
+def test_the_credential_a_project_has_is_the_one_its_box_is_handed():
+    from beeverforge.adapters.agent.claude_code import foundry_credential_in
+
+    held = {"CLAUDE_CODE_USE_FOUNDRY": "1", KEY: "k", TOKEN: "t"}
+
+    assert foundry_credential_in(held, [SWITCH, KEY])[0] == KEY
+    assert foundry_credential_in(held, [SWITCH, TOKEN, KEY])[0] == TOKEN
+    assert foundry_credential_in(held, [KEY]) is None
+    assert foundry_credential_in({"CLAUDE_CODE_USE_FOUNDRY": "1"}, [SWITCH, TOKEN])[0] == SWITCH
+    assert foundry_credential_in({"CLAUDE_CODE_USE_FOUNDRY": "1"}, [SWITCH]) is None
+    assert foundry_credential_in({"CLAUDE_CODE_USE_FOUNDRY": "1", KEY: "k"}, [SWITCH]) is None
+
+
+# ── 6. a judging role's box, and a pass the token ends ───────────────────────────────────────────
+
+def test_a_judging_roles_box_is_handed_the_token_only_when_its_project_names_it(
+        monkeypatch, tmp_path):
+    """The sizer, the tech lead and the product role run their harness in `judging_worktree`, built
+    from the project's `box.env`. Run through that box, as a role's harness is."""
+    from beeverforge.adapters.sandbox.registry import judging_worktree
+    from beeverforge.contracts.project import BoxConfig, Project
+
+    token = _identity(monkeypatch)
+    command = f'printf "%s" "${{{TOKEN}:-absent}}"'
+
+    def seen_by_the_role(*names: str) -> str:
+        box = judging_worktree(
+            Project(name="acme", repo_path="/tmp/acme", box=BoxConfig(env=list(names))),
+            root=tmp_path / "boxes")
+        rc, out = box.run(workspace=Workspace(path=tmp_path, branch="b", base_branch="main"),
+                          command=command, timeout=30)
+        assert rc == 0, out
+        return out.strip()
+
+    assert seen_by_the_role(SWITCH, TOKEN) == token
+    assert seen_by_the_role(SWITCH, KEY) == "absent"
+    assert seen_by_the_role() == "absent"
+
+
+class _ScriptedBox:
+    """A box that answers each command with the next scripted `(rc, output)`, and keeps the
+    commands it was given."""
+
+    def __init__(self, *answers) -> None:
+        self.answers = list(answers)
+        self.commands: list[str] = []
+
+    def harness_path(self, name: str) -> str:
+        return name
+
+    def run(self, *, workspace, command: str, timeout: int):  # noqa: ARG002
+        self.commands.append(command)
+        return self.answers.pop(0)
+
+
+def _walled_by_the_token(session: str = "s-1") -> tuple[int, str]:
+    """What a box returns for a pass `bound_pass` cut: the wall's marker, led by our sentence."""
+    _, note = foundry.bound_pass(4 * 3600, _jwt(900))
+    started = json.dumps({"type": "system", "subtype": "init", "session_id": session})
+    return TIMEOUT_EXIT, f"{note}\nBEEVERFORGE_TIMEOUT: killed after 840s\n{started}\n"
+
+
+def _answered(session: str = "s-1") -> tuple[int, str]:
+    return 0, json.dumps({"type": "result", "subtype": "success", "is_error": False,
+                          "result": "done", "session_id": session, "total_cost_usd": 0.01,
+                          "num_turns": 2}) + "\n"
+
+
+def _ask(box):
+    from beeverforge.adapters.agent.claude_code import ClaudeCodeAdapter
+
+    return ClaudeCodeAdapter().ask(sandbox=box, workspace=_workspace(), prompt="a question")
+
+
+def test_a_pass_the_token_cut_is_continued_on_a_fresh_one_and_not_parked():
+    """The wall's own sentence says the agent hit the four-hour wall and is stuck, and a hold on
+    that is read by a person and by the classifier: a pass cut at fifteen minutes by a clock it
+    never saw must not become one. It goes on, in the same session."""
+    box = _ScriptedBox(_walled_by_the_token("s-9"), _answered("s-9"))
+
+    result = _ask(box)
+
+    assert result.ok and len(box.commands) == 2
+    assert "--resume s-9" in box.commands[1] and "--resume" not in box.commands[0]
+
+
+def test_a_pass_the_token_keeps_cutting_stops_after_a_few_laps_and_says_why():
+    from beeverforge.adapters.agent.claude_code import _TOKEN_LAPS
+    from beeverforge.techlead.classify import TRANSIENT, classify
+
+    box = _ScriptedBox(*[_walled_by_the_token() for _ in range(_TOKEN_LAPS + 1)])
+
+    result = _ask(box)
+
+    assert not result.ok and len(box.commands) == _TOKEN_LAPS + 1
+    assert result.summary.startswith(foundry.TOKEN_WALL)
+    assert "four" not in result.summary and "stuck" not in result.summary
+    assert result.pause_reason is None and not result.walled
+    # …and the sentence is read by the machine that classifies a hold before any person does: it
+    # must not be read as a service that will answer again, which spends a whole pass per try
+    assert classify(f"agent stopped: {result.summary}").cause != TRANSIENT
+
+
+def test_a_pass_that_hit_the_real_wall_is_still_the_wall():
+    walled = (TIMEOUT_EXIT, "BEEVERFORGE_TIMEOUT: killed after 14400s\npartial")
+
+    result = _ask(_ScriptedBox(walled))
+
+    assert result.walled and "wall-clock wall" in result.summary
+    assert not result.summary.startswith(foundry.TOKEN_WALL)
+
+
+def test_a_wall_whose_output_merely_says_the_marker_somewhere_is_still_the_wall():
+    """The output is the stream of a repository's work: a word in it is not ours."""
+    walled = (TIMEOUT_EXIT, f"BEEVERFORGE_TIMEOUT: killed after 14400s\nread: {foundry.TOKEN_WALL}")
+
+    assert _ask(_ScriptedBox(walled)).walled
+
+
+def test_the_tokens_wall_is_recognised_only_where_it_leads_the_output():
+    assert foundry.ended_at_the_token(f"{foundry.TOKEN_WALL} this pass was given 10s")
+    assert not foundry.ended_at_the_token(f"x\n{foundry.TOKEN_WALL} …")
+    assert not foundry.ended_at_the_token("") and not foundry.ended_at_the_token(None)
+
+
+@pytest.mark.parametrize("said", [
+    "API Error: 403 Forbidden",
+    "PermissionDenied: the principal lacks the required data action",
+    "AuthorizationFailed: the client does not have authorization to perform the action",
+])
+def test_a_refusal_for_the_role_is_a_credential_stop_a_person_fixes(said):
+    """The remedy for a missing role is only reached when the stop is classified as an
+    authentication one, and a Foundry 403 was classified as nothing."""
+    from beeverforge.adapters.agent.claude_code import _parse_stream
+
+    out = json.dumps({"type": "result", "subtype": "error", "is_error": True, "result": said,
+                      "session_id": "s"})
+
+    assert _parse_stream(1, out).pause_reason == "auth"
+
+
+def test_a_result_that_merely_mentions_a_403_in_its_own_prose_is_no_stop():
+    """Pause detection is on an error envelope only: a ticket about a 403 handler is not one."""
+    from beeverforge.adapters.agent.claude_code import _parse_stream
+
+    out = json.dumps({"type": "result", "subtype": "success", "is_error": False,
+                      "result": "added a handler for a 403 response", "session_id": "s"})
+
+    assert _parse_stream(0, out).pause_reason is None
+
+
+# ── 7. a box of a project that chose the identity is cut off from the metadata endpoint ──────────
+
+def _the_sidecars_command(cname: str) -> list[str]:
+    from beeverforge.adapters.preview.compose import UTILITY_IMAGE
+
+    return ["docker", "run", "--rm", "--network", f"container:{cname}", "--cap-drop", "ALL",
+            "--cap-add", "NET_ADMIN", "--security-opt", "no-new-privileges", UTILITY_IMAGE,
+            "ip", "route", "add", "blackhole", "169.254.169.254/32"]
+
+
+def test_the_cut_is_a_sidecar_in_the_boxs_own_network_with_one_capability(monkeypatch):
+    """`NET_ADMIN` belongs to the sidecar, which shares the box's network namespace and exits: the
+    box itself is never given it, so it cannot remove the route."""
+    calls: list = []
+    monkeypatch.setattr(container, "_host", lambda argv, **kw: calls.append(argv) or (0, ""))
+
+    assert container.cut_off_from_the_metadata_endpoint("box-1") == ""
+
+    assert calls == [_the_sidecars_command("box-1")]
+
+
+def test_a_cut_that_cannot_be_made_is_said_in_one_sentence_with_what_docker_said(monkeypatch):
+    monkeypatch.setattr(container, "_host",
+                        lambda argv, **kw: (125, "pull access denied\nfor alpine"))
+
+    said = container.cut_off_from_the_metadata_endpoint("box-1")
+
+    assert "box-1" in said and "169.254.169.254" in said and "was not started" in said
+    assert "pull access denied for alpine" in said and "\n" not in said
+
+
+def _a_daemon(monkeypatch, tmp_path, *, cut: tuple[int, str] = (0, "")):
+    calls: list[list[str]] = []
+
+    def host(cmd, *_, **__):
+        calls.append(list(cmd))
+        if cmd[:2] == ["docker", "inspect"]:
+            return 1, ""
+        if "NET_ADMIN" in cmd:
+            return cut
+        return 0, ""
+
+    monkeypatch.setattr(container, "_host", host)
+    monkeypatch.setattr(container, "_materialize_workspace", lambda **_: "a" * 40)
+    monkeypatch.setenv("BEEVERFORGE_WORK_DIR", str(tmp_path / "work"))
+    return calls
+
+
+def _prepare(box, tmp_path):
+    return box.prepare(repo_path=tmp_path / "cache", base_branch="main", branch="beeverforge/7")
+
+
+def test_a_project_that_chose_the_identity_has_its_box_cut_off_before_anything_runs_in_it(
+        monkeypatch, tmp_path):
+    calls = _a_daemon(monkeypatch, tmp_path)
+
+    _prepare(container.ContainerSandbox(image="img", extra_env=(TOKEN,)), tmp_path)
+
+    started = next(i for i, c in enumerate(calls) if c[:3] == ["docker", "run", "-d"])
+    cname = calls[started][calls[started].index("--name") + 1]
+    cut = calls.index(_the_sidecars_command(cname))
+    first_exec = next(i for i, c in enumerate(calls) if c[:2] == ["docker", "exec"])
+    assert started < cut < first_exec, "the box ran something before it was cut off"
+
+
+def test_a_project_that_did_not_choose_it_has_no_sidecar(monkeypatch, tmp_path):
+    calls = _a_daemon(monkeypatch, tmp_path)
+
+    _prepare(container.ContainerSandbox(image="img", extra_env=(KEY,)), tmp_path)
+
+    assert not any("NET_ADMIN" in c for c in calls)
+
+
+def test_a_box_that_cannot_be_cut_off_is_refused_and_not_left_running(monkeypatch, tmp_path):
+    """Fail closed: a box on the machine, handed a token for Foundry, and able to ask the endpoint
+    for the identity beside it is the thing this exists to prevent."""
+    calls = _a_daemon(monkeypatch, tmp_path, cut=(125, "no such image"))
+    box = container.ContainerSandbox(image="img", extra_env=(TOKEN,))
+
+    with pytest.raises(RuntimeError, match="could not be cut off"):
+        _prepare(box, tmp_path)
+
+    started = next(c for c in calls if c[:3] == ["docker", "run", "-d"])
+    assert ["docker", "rm", "-f", started[started.index("--name") + 1]] in calls
+    assert box._container is None
+    assert not any(c[:2] == ["docker", "exec"] for c in calls), "something ran in the refused box"
+
+
+def test_the_doctor_measures_a_foundry_projects_box_the_way_it_is_started(monkeypatch):
+    """A container on the bridge reaches the endpoint, and a box cut off does not: asking the
+    first would send an operator to a host rule the box already makes unnecessary."""
+    from beeverforge.contracts.project import BoxConfig, Project
+    from beeverforge.doctor import probes_for
+    from beeverforge.runtime.temporal import io
+
+    monkeypatch.setattr(io, "default_sandbox", lambda: "container")
+    asked: list = []
+    monkeypatch.setattr(
+        container, "metadata_reached",
+        lambda network, cut_off=False: asked.append(cut_off) or (False, "10.0.0.0/16"))
+
+    ok, message, _ = probes_for(
+        Project(name="acme", repo_path="/tmp/acme", box=BoxConfig(env=[TOKEN]))).box_identity()
+
+    assert ok and asked == [True] and "measured now" in message
+
+
+def test_the_doctor_measures_an_axis_identitys_box_as_it_is_not_cut_off(monkeypatch):
+    """Only the box of a project that names the Foundry token cuts itself off. A project that
+    declares `identity: workload` on an axis is bounded by the host's rule, and the measurement
+    says whether that rule is there: measuring it as a box cut off would call it safe."""
+    from beeverforge.contracts.project import Project, ProviderRef
+    from beeverforge.doctor import probes_for
+    from beeverforge.runtime.temporal import io
+
+    monkeypatch.setattr(io, "default_sandbox", lambda: "container")
+    asked: list = []
+    monkeypatch.setattr(
+        container, "metadata_reached",
+        lambda network, cut_off=False: asked.append(cut_off) or (True, "10.0.0.0/16"))
+    ref = ProviderRef(kind="azure_devops", repo="api", options={
+        "organization": "acme", "project": "Deskline", "identity": "workload"})
+
+    ok, message, remedy = probes_for(Project(
+        name="dsk", repo_path="/tmp/dsk", tracker=ref, forge=ref)).box_identity()
+
+    assert not ok and asked == [False] and "DOCKER-USER" in remedy
+
+
+def test_the_probe_of_a_box_cut_off_cuts_it_before_it_asks_and_stops_it_after(monkeypatch):
+    calls: list = []
+
+    def host(cmd, **kw):
+        calls.append(list(cmd))
+        if cmd[:2] == ["docker", "exec"]:
+            return 0, "@@end"   # nothing answered: the probe ran to its end and was told nothing
+        return 0, ""
+
+    monkeypatch.setattr(container, "_host", host)
+
+    container.metadata_reached("bridge", cut_off=True)
+
+    # the probe container, the cut, the question, the stop, and then the network's subnet
+    assert [c[1] for c in calls] == ["run", "run", "exec", "kill", "network"]
+    assert "NET_ADMIN" in calls[1] and "NET_ADMIN" not in calls[0], "the probe was given the cap"
+
+
+def test_the_probe_that_cannot_cut_the_box_off_says_it_could_not_measure(monkeypatch):
+    monkeypatch.setattr(container, "_host", lambda cmd, **kw: (
+        (125, "no such image") if "NET_ADMIN" in cmd else (0, "")))
+
+    reached, why = container.metadata_reached("bridge", cut_off=True)
+
+    assert reached is None and "could not be cut off" in why
+
+
+def _a_daemon_answers_with_alpine() -> bool:
+    import shutil
+    import subprocess
+
+    if not shutil.which("docker"):
+        return False
+    try:
+        return subprocess.run(["docker", "image", "inspect", "alpine:3"], capture_output=True,
+                              timeout=20).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+@pytest.mark.slow
+@pytest.mark.xdist_group("docker")
+@pytest.mark.skipif(not _a_daemon_answers_with_alpine(), reason="no daemon with alpine:3 here")
+def test_a_real_box_cannot_reach_the_endpoint_or_take_the_cut_off(tmp_path):
+    """The thing itself, against a real daemon (the rows above test the words about it): the box
+    has the route, a connection to the address fails at once, the box cannot remove the route, and
+    an address beside it still answers."""
+    import subprocess
+    import uuid
+
+    cname = f"beeverforge-cutoff-{uuid.uuid4().hex[:8]}"
+
+    def docker(*argv, timeout=60):
+        return subprocess.run(["docker", *argv], capture_output=True, text=True, timeout=timeout)
+
+    assert docker("run", "-d", "--rm", "--name", cname, "alpine:3", "sleep", "60").returncode == 0
+    try:
+        assert container.cut_off_from_the_metadata_endpoint(cname) == ""
+
+        route = docker("exec", cname, "ip", "route", "show")
+        reaches = docker("exec", cname, "sh", "-c",
+                         "echo | nc -w 2 169.254.169.254 80 >/dev/null 2>&1; echo $?")
+        removes = docker("exec", cname, "ip", "route", "del", "blackhole", "169.254.169.254/32")
+        the_loopback = docker("exec", cname, "sh", "-c", "echo | nc -w 2 127.0.0.1 80; echo $?")
+    finally:
+        docker("kill", cname)
+
+    assert "blackhole 169.254.169.254" in route.stdout, route.stdout
+    assert reaches.stdout.strip() != "0", "the box reached the metadata endpoint"
+    assert removes.returncode != 0 and "not permitted" in (removes.stdout + removes.stderr).lower()
+    assert the_loopback.returncode == 0, "the control could not even run"

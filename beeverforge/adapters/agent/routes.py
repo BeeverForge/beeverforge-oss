@@ -110,15 +110,16 @@ FOUNDRY_CREDENTIALS = ("key", "entra", "ambient")
 
 def _foundry_credential(project, e: dict[str, str]) -> str:
     """Which of `FOUNDRY_CREDENTIALS` `project` takes. The box is handed what `box.env` names and
-    nothing else, so it is the project's naming of the token that makes it the project's credential;
-    a route read with no project (the machine's own) reads the worker's environment instead."""
+    nothing else, so it is the project's naming of the token (or the key) that makes it the
+    project's credential — a key only the worker holds reaches no job box, and is not reported as
+    one; a route read with no project (the machine's own) reads the worker's environment instead."""
     from beeverforge.adapters.credential import foundry
 
     named = set(getattr(getattr(project, "box", None), "env", None) or ())
     held = lambda name: bool((e.get(name) or "").strip())  # noqa: E731
     if foundry.AUTH_TOKEN_ENV in named or (project is None and held(foundry.AUTH_TOKEN_ENV)):
         return "entra"
-    if foundry.API_KEY_ENV in named or held(foundry.API_KEY_ENV):
+    if foundry.API_KEY_ENV in named or (project is None and held(foundry.API_KEY_ENV)):
         return "key"
     return "ambient"
 

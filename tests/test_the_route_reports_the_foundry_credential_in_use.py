@@ -64,8 +64,10 @@ def test_a_project_that_names_the_key_is_on_a_key_and_carries_no_token_name():
     assert KEY in _route_names(route)
 
 
-def test_a_key_on_the_worker_is_a_key_whatever_the_box_env_says():
-    assert resolve_route(_project(), env={**ON_FOUNDRY, KEY: "k"}).credential == "key"
+def test_a_key_only_the_worker_holds_is_no_key_of_a_project_that_does_not_name_it():
+    """A job box receives what `box.env` names: `box prove` said "complete, signs in with an API
+    key" over a box that holds none."""
+    assert resolve_route(_project(), env={**ON_FOUNDRY, KEY: "k"}).credential == "ambient"
 
 
 def test_a_project_that_names_both_is_on_the_token_as_the_harness_prefers_it():
@@ -179,7 +181,10 @@ def test_a_box_that_was_to_be_handed_a_token_and_holds_none_fails_naming_why():
     "Forbidden",
     "PermissionDenied: the principal lacks the required data action",
     "AuthorizationFailed for the client",
-], ids=["403", "forbidden", "permission", "authorization"])
+    "the identity was permission denied on the resource",
+    "authorization failed for the principal",
+], ids=["403", "forbidden", "permissiondenied", "authorizationfailed", "permission-denied",
+        "authorization-failed"])
 def test_a_refusal_for_the_role_names_the_role_and_the_identity(said):
     """Each of the four ways Foundry says it is a MISSING ROLE, on its own: a word dropped from the
     reading must send one of these to the wrong repair."""
@@ -192,6 +197,18 @@ def test_a_refusal_for_the_role_names_the_role_and_the_identity(said):
     assert "Foundry User" in answer.remedy and "Cognitive Services User" in answer.remedy
     assert "role" in answer.remedy and "docs/setup/foundry.md" in answer.remedy
     assert "expired" not in answer.remedy
+
+
+def test_a_refusal_that_names_the_authorization_header_is_not_a_missing_role():
+    """"Authorization" is the name of the header a bearer token travels in: a 401 that says it is
+    about the token."""
+    route = resolve_route(_project(TOKEN), env=ON_FOUNDRY)
+
+    proof = prove("acme", "", _probes(route, harness_answers=lambda: (
+        False, "API Error: 401 the Authorization header carries an expired token", "auth")))
+
+    answer = _the(proof, "harness answer")
+    assert "Foundry User" not in answer.remedy and "https://ai.azure.com" in answer.remedy
 
 
 def test_a_refusal_of_the_token_itself_names_the_audience_and_the_expiry():

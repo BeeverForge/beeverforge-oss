@@ -101,23 +101,28 @@ token, the proof names what to check, because the two refusals mean different th
 | the harness says | what it means | what to do |
 |---|---|---|
 | `401` | the token is missing, expired, or for another audience | the worker could not mint one: `beeverforge doctor` says whether the identity or the login answered |
-| `403` | the identity has no role on the resource | assign **Foundry User** or **Cognitive Services User** to the identity the doctor names, on the resource (§1), and wait up to five minutes |
+| `403` | the identity has no role on the resource (the harness stops as an authentication failure, and the proof reads `403`, `Forbidden`, `PermissionDenied` or `AuthorizationFailed` as this one) | assign **Foundry User** or **Cognitive Services User** to the identity the doctor names, on the resource (§1), and wait up to five minutes |
 
 ## What a box can and cannot do with it
 
-- It is handed **a token for Foundry's audience and nothing else**: no metadata endpoint address, no
-  `az` session, no variable of the Azure SDK's credential chain. Code the agent writes in the box
-  cannot get a token for anything else the machine's identity can reach, *as long as it cannot
-  reach the metadata endpoint itself*.
-- On the **container box** that depends on the network. `beeverforge doctor` adds a `box_identity`
-  line that *measures* whether a container on the box's network reaches `169.254.169.254`, and
-  prints the host rule that closes it for that network only
-  (`iptables -I DOCKER-USER -s <box subnet> -d 169.254.169.254/32 -j DROP`), so the worker, on its
-  own network, keeps its identity.
-- On the **worktree box** the agent's code runs as the machine and can ask the endpoint itself; the
-  doctor says so in red. Run jobs in the container box, or keep the key for that project. The
-  worktree box also withholds the variables an Azure machine's identity is read from
-  (`IDENTITY_ENDPOINT`, `MSI_SECRET`, `AZURE_CLIENT_SECRET`, `AZURE_FEDERATED_TOKEN_FILE`, …).
+- It is handed **a token for Foundry's audience and nothing else**: no `az` session, no variable of
+  the Azure SDK's credential chain. Code the agent writes in the box cannot get a token for anything
+  else the machine's identity can reach, *as long as it cannot reach the metadata endpoint itself*.
+- The **container box cuts itself off from the endpoint**. Before anything runs in the box of a
+  project that names the token, a short-lived `alpine:3` container that shares the box's network
+  (and holds `NET_ADMIN`, which the box never gets) adds a blackhole route for `169.254.169.254` and
+  exits. The route belongs to the network namespace: a connection to the address fails at once, the
+  box cannot remove the route, and everything else is reachable as before. There is no rule to
+  write on the host. If the cut cannot be made (the image cannot be pulled, the daemon refuses the
+  capability) the box is **not started** and the job says why. `beeverforge doctor`'s `box_identity`
+  line measures a container started the same way.
+- The **worktree box cannot be cut off**: the agent's code runs as the machine, so it can ask the
+  endpoint itself and can read the `az` login in `~/.azure` (the box strips the *variables* an Azure
+  identity is read from, `IDENTITY_ENDPOINT`, `MSI_SECRET`, `AZURE_CLIENT_SECRET`,
+  `AZURE_FEDERATED_TOKEN_FILE` and the rest, but not a file in the home directory). The doctor
+  says so in red. Run jobs in the container box, or keep the key for that project. The judging roles
+  (the sizer, the tech lead, the product module) run in a worktree box of their own and are handed
+  the token the same way.
 - A **remote box** is handed the token the worker minted when it launched it, and nothing renews
   it: it must not reach the identity that minted it. A managed identity's token lives long enough
   for most jobs; an `az` login's lives about an hour, so a remote job that runs longer is cut off
@@ -126,8 +131,11 @@ token, the proof names what to check, because the two refusals mean different th
 ## How long a pass can run
 
 Claude Code reads the token once, when it starts, and documents no way to renew one in flight. So
-the worker bounds a pass by its token: it renews a token fifteen minutes before it expires, and a pass
-that is handed one runs for at most the life the token has left, less a minute. The wall says so
-(`BEEVERFORGE_FOUNDRY_TOKEN: this pass was given …`), the session is kept as for any other stop, and
-the pass that resumes it is handed a fresh token. With a managed identity, whose tokens last hours,
-a pass is rarely cut; with an `az` login (about an hour) a long pass can be.
+the worker bounds a pass by its token: it renews a token fifteen minutes before it expires, and a
+pass that is handed one runs for at most the life the token has left, less a minute.
+
+A pass the token cuts is **not** the four-hour wall, and is not read as a stuck agent. The call
+continues the same session, on a token minted for it, up to three times; the log says so
+(`BEEVERFORGE_FOUNDRY_TOKEN: …`). A pass that ends that way again and again is held with a sentence
+that names the token, not the wall, and the partial work is on the branch. With a managed identity,
+whose tokens last hours, a pass is rarely cut; with an `az` login (about an hour) a long pass can be.

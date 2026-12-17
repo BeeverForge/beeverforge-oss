@@ -1529,7 +1529,8 @@ def _foundry_refusal(route, detail: str) -> str:
                 "with key access off runs on an Entra ID token instead")
     if route.credential != "entra":
         return ""
-    if any(word in said for word in ("403", "forbidden", "permission", "authorization")):
+    if any(word in said for word in ("403", "forbidden", "permission denied", "permissiondenied",
+                                     "authorization failed", "authorizationfailed")):
         return ("the token was accepted and the identity it was minted for has no role on the "
                 "Foundry resource: assign it Foundry User (formerly Azure AI User) or Cognitive "
                 "Services User on the resource, wait up to five minutes for the assignment to "
