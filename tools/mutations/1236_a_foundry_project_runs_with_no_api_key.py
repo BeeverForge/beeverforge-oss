@@ -227,6 +227,12 @@ _CUTS = [
      '        reading = harness_provider_credential(kind, settings) or reading\n'),
     # 4. the box is handed no identity
     # 4b. a box of a project that chose the identity is cut off from the metadata endpoint
+    ("the doctor's green line says nothing of the judging roles", DOCTOR,
+     '                 if _chose_foundry_identity(project) else "")\n',
+     '                 if False else "")\n'),
+    ("the doctor says it of every project", DOCTOR,
+     '                 if _chose_foundry_identity(project) else "")\n',
+     '                 if True else "")\n'),
     ("a box on the host's network is cut off, in the host's routing table", CONTAINER,
      '    if mode == "host" or mode.startswith("container:"):\n',
      '    if mode.startswith("container:"):\n'),

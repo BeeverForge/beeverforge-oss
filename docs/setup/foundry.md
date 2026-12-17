@@ -123,9 +123,14 @@ token, the proof names what to check, because the two refusals mean different th
   endpoint itself and can read the `az` login in `~/.azure` (the box strips the *variables* an Azure
   identity is read from, `IDENTITY_ENDPOINT`, `MSI_SECRET`, `AZURE_CLIENT_SECRET`,
   `AZURE_FEDERATED_TOKEN_FILE` and the rest, but not a file in the home directory). The doctor
-  says so in red. Run jobs in the container box, or keep the key for that project. The judging roles
-  (the sizer, the tech lead, the product module) run in a worktree box of their own and are handed
-  the token the same way.
+  says so in red. Run jobs in the container box, or keep the key for that project.
+- **The judging roles are in a worktree box whatever the job box is.** The sizer, the tech lead and
+  the product module run their harness in a worktree box of their own, on the worker, and are
+  handed the token the same way. So even on a deployment whose jobs run in the container box they
+  are not isolated: their tools are read-only (`Read`, `Grep`, `Glob`), they cannot run a command,
+  but a read can open `~/.azure` where the worker has an `az` login. Keep that in mind when the
+  machine holds a login with more reach than its managed identity; the doctor's green line about
+  the container box says it too.
 - A **remote box** is handed the token the worker minted when it launched it, and nothing renews
   it: it must not reach the identity that minted it. A managed identity's token lives long enough
   for most jobs; an `az` login's lives about an hour, so a remote job that runs longer is cut off

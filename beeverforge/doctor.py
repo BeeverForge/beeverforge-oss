@@ -3550,8 +3550,16 @@ def probes_for(project) -> Probes:
                     f"it: `sudo iptables -I DOCKER-USER -s {subnet} -d {METADATA_ADDRESS}/32 -j "
                     f"DROP`, made persistent the way this host keeps its firewall; then run this "
                     f"again — {guide}")
+        # THE JUDGING ROLES ARE NOT THIS BOX (#1236): the sizer, the tech lead and the product role
+        # run in a worktree box on this machine whatever the job box is, and a green line about
+        # the job box must not read as one about them. Their tools are read-only, and `Read` can
+        # still open a file in the home directory.
+        roles = ("; the judging roles (the sizer, the tech lead, the product role) run in a "
+                 "worktree box on this machine, which is not isolated: their tools are read-only, "
+                 "and a read can open `~/.azure` where this machine has an `az` login"
+                 if _chose_foundry_identity(project) else "")
         return (True, f"measured now: a container on the box's network `{network}` did not reach "
-                      f"this machine's metadata endpoint ({METADATA_ADDRESS})", "")
+                      f"this machine's metadata endpoint ({METADATA_ADDRESS}){roles}", "")
 
     def _box_gate() -> str | None:
         """THE POLLER'S OWN QUESTION, asked here so the answer cannot differ."""

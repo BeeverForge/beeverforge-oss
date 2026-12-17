@@ -1151,6 +1151,9 @@ def test_the_doctor_measures_a_foundry_projects_box_the_way_it_is_started(monkey
         Project(name="acme", repo_path="/tmp/acme", box=BoxConfig(env=[TOKEN]))).box_identity()
 
     assert ok and asked == [True] and "measured now" in message
+    # …and the green line is about the job box, which the line says, because the judging roles are
+    # not in it
+    assert "judging roles" in message and "~/.azure" in message
 
 
 def test_the_doctor_measures_an_axis_identitys_box_as_it_is_not_cut_off(monkeypatch):
@@ -1173,6 +1176,26 @@ def test_the_doctor_measures_an_axis_identitys_box_as_it_is_not_cut_off(monkeypa
         name="dsk", repo_path="/tmp/dsk", tracker=ref, forge=ref)).box_identity()
 
     assert not ok and asked == [False] and "DOCKER-USER" in remedy
+    assert "judging roles" not in message, "the caveat belongs to the Foundry token"
+
+
+def test_the_caveat_about_the_judging_roles_is_the_foundry_projects_and_no_other(monkeypatch):
+    """A green line about an axis's identity says what it measured, which is the box a host rule
+    closes; the sentence about the judging roles is about the Foundry token."""
+    from beeverforge.contracts.project import Project, ProviderRef
+    from beeverforge.doctor import probes_for
+    from beeverforge.runtime.temporal import io
+
+    monkeypatch.setattr(io, "default_sandbox", lambda: "container")
+    monkeypatch.setattr(container, "metadata_reached",
+                        lambda network, cut_off=False: (False, "10.0.0.0/16"))
+    ref = ProviderRef(kind="azure_devops", repo="api", options={
+        "organization": "acme", "project": "Deskline", "identity": "workload"})
+
+    ok, message, _ = probes_for(Project(
+        name="dsk", repo_path="/tmp/dsk", tracker=ref, forge=ref)).box_identity()
+
+    assert ok and "measured now" in message and "judging roles" not in message
 
 
 def test_the_probe_of_a_box_cut_off_cuts_it_before_it_asks_and_stops_it_after(monkeypatch):
