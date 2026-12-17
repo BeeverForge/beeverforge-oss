@@ -79,6 +79,11 @@ _RELEASED_BY_CALLER = {
         "(the caller writes the manifest into it, then commits and pushes), and every exit "
         "between the clone and the push is a refusal that would otherwise leak it. Same shape, "
         "same reason, as conversation.clone_repo and diagnosis._checkout above.",
+    ("beeverforge/runtime/product_material.py", "lend"):
+        "whoever asked for it, via product_material.give_back() — the product's documents are lent "
+        "to a job's box for the whole run, so the export outlives the call "
+        "that made it. `give_back` deletes only a directory named with "
+        "its PREFIX, after making it writable again.",
     ("beeverforge/product/workspace.py", "compose"):
         "module._workspace(), since 2026-08-01. Flagged 2026-07-29 as 'no production caller at "
         "all (only its own test)' — it was the right observation and the wrong conclusion: the "

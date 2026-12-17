@@ -170,6 +170,15 @@ class ProductConfig(BaseModel):
         return written
 
 
+#: WHERE A PRODUCT'S DESIGN RECORDS LIVE IN ITS CONTEXT REPOSITORY when its `product.yaml` names no
+#: other folder. Present or not is what says whether the product keeps them there.
+RECORDS_DIR = "design-records"
+#: The top folders of a context repository the platform writes for something else: the role's
+#: requirements, facts, dated decisions and filed attachments, and what people said (never lent).
+RESERVED_FOLDERS = ("requirements", "domain", "decisions", "from-chat", "conversations",
+                    "imported")
+
+
 def _inside(path: str, what: str) -> str:
     """`path` when it names a place INSIDE a repository — relative, no `..`, no `~`, no `$`."""
     p = (path or "").strip()
@@ -273,6 +282,12 @@ class ProductDocs(BaseModel):
     sources: list[str] = Field(default_factory=list)
     #: where the requirement files live, relative to the repo root
     requirements_dir: str = "requirements"
+    #: WHERE THE PRODUCT'S DESIGN RECORDS LIVE when it keeps them here: one folder of this
+    #: repository, its ids and file names kept (`0037-the-cache.md`). Until the folder is there they
+    #: are where each code repository's manifest declares them, as always.
+    #: READ THROUGH `records_folder`, never as it is: a value that cannot be used is said there and
+    #: costs the records only — like a bad `preview:`, it never turns the product module off.
+    records_dir: str = RECORDS_DIR
     #: how the product is previewed across its repositories (#265 slice 5), or None
     preview: ProductPreview | None = None
 
@@ -302,3 +317,23 @@ class ProductDocs(BaseModel):
                                    + f": {first.get('msg', 'unknown')}")
             return docs
         return handler(data)
+
+
+def records_folder(docs: ProductDocs | None) -> tuple[str, str]:
+    """`(folder, "")` — the folder of the context repository the product's design records live in
+    — or `("", why)` when `docs.records_dir` cannot be used: a path that leaves the
+    repository, a folder the platform keeps for something else (`RESERVED_FOLDERS`, a hidden one),
+    or the requirements' own. A `docs` of None is the default folder: a context repository whose
+    `product.yaml` could not be read still keeps its records where the platform puts them."""
+    raw = RECORDS_DIR if docs is None else str(docs.records_dir or "")
+    try:
+        folder = _inside(raw, "records_dir").strip("/")
+    except ValueError as exc:
+        return "", str(exc)
+    top = folder.split("/", 1)[0]
+    if top in RESERVED_FOLDERS or top.startswith("."):
+        return "", (f"records_dir {raw!r} names a folder the platform keeps for something else "
+                    f"({', '.join(RESERVED_FOLDERS)} and hidden folders)")
+    if docs is not None and folder == str(docs.requirements_dir or "").strip("/"):
+        return "", f"records_dir {raw!r} is the requirements' own folder"
+    return folder, ""

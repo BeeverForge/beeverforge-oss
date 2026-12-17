@@ -51,16 +51,23 @@ MUTATIONS = [
      "    target = _inside(root, rel) if rel else None\n",
      "    target = None\n"),
 
+    # RE-PINNED: a requirement is looked for by its number only where requirements live
     ("any requirement is taken for the one the card executes", MATERIAL,
-     'root.rglob(f"{number:04d}-*.md")',
-     'root.rglob("*.md")'),
+     'for p in (root / folder).rglob(f"{number:04d}-*.md")',
+     'for p in (root / folder).rglob("*.md")'),
 
     ("a requirement the path misses is never looked for by its number", MATERIAL,
      "            target = numbered[0]\n",
      "            target = None\n"),
 
+    # RE-PINNED: the requirement at the pin is bounded by the same line, so the anchor names the
+    # tree's read, by the lines before it
     ("a requirement too long to inline is inlined anyway", MATERIAL,
+     "    material.requirement_path = rel\n    material.requirement_found = True\n"
+     "    material.requirement_chars = len(text)\n"
      '    material.requirement_text = text if len(text) <= REQUIREMENT_INLINE_MAX else ""\n',
+     "    material.requirement_path = rel\n    material.requirement_found = True\n"
+     "    material.requirement_chars = len(text)\n"
      "    material.requirement_text = text\n"),
 
     # ── 4. never outside the tree ────────────────────────────────────────────────────────────────
@@ -68,7 +75,8 @@ MUTATIONS = [
      "    target = _inside(root, rel) if rel else None\n",
      "    target = (root / rel) if rel else None\n"),
 
+    # RE-PINNED: the numbered files are looked for in the requirements' folders
     ("a numbered file that links outside the tree is read", MATERIAL,
-     "                          if p.is_file() and _inside(root, p.relative_to(root).as_posix()))",
-     "                          if p.is_file())"),
+     "                           if p.is_file() and _inside(root, p.relative_to(root).as_posix())})",
+     "                           if p.is_file()})"),
 ]
