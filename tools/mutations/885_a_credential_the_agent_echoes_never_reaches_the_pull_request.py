@@ -245,11 +245,8 @@ MUTATIONS = [
      '    return re.sub(r"(https?://)[^@/\\s]+@", r"\\1***@", text)\n'),
     # ── the claim ───────────────────────────────────────────────────────────────────────────────
     ("the claim names no withholding", MACHINE,
-     '_CLAIM = ("This is the implementing agent\'s own account, as it wrote it, with any credential '
-     'in it "\n'
-     '          f"shown as {WITHHELD_CREDENTIAL}. No gate checked it, and the reviewer was not shown '
-     'it.")\n',
-     '_CLAIM = ("This is the implementing agent\'s own account, as it wrote it. No gate checked it, '
-     'and "\n'
-     '          "the reviewer was not shown it.")\n'),
+     '_CLAIM = ("This is the first pass\'s account, as the implementing agent wrote it, with any "\n'
+     '          f"credential in it shown as {WITHHELD_CREDENTIAL}. The change notes above supersede it. "\n',
+     '_CLAIM = ("This is the first pass\'s account, as the implementing agent wrote it. "\n'
+     '          f"The change notes above supersede it. "\n'),
 ]

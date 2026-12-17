@@ -24,7 +24,8 @@ MUTATIONS = [
     ("the body carries no account of what the agent did", MACHINE,
      # re-pinned after the fitting (decision 5) moved the section into `_fit_to_forge`
      '        return "\\n".join(_fit_to_forge([*lines, ""], _account_of(result), cost,\n'
-     '                                        description_ceiling(getattr(self, "forge", None))))\n',
+     '                                        description_ceiling(getattr(self, "forge", None)),\n'
+     '                                        notes))\n',
      '        return "\\n".join([*lines, *cost])\n'),
     ("the account is written before the review", MACHINE,
      '        if result.review is not None:\n            lines += ["", *_review_lines(result.review)]\n',

@@ -17,6 +17,8 @@ import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from beeverforge.contracts import (
     AcceptanceCriterion,
     AgentRunResult,
@@ -43,6 +45,13 @@ NOTES = run_contract.PR_NOTES_HEADING
 ACCOUNT = run_contract.AGENT_ACCOUNT_HEADING
 PR = "https://forge/pr/1"
 GATED = Manifest(validate={"test": "true"})
+
+
+@pytest.fixture(autouse=True)
+def _the_count_of_changes_starts_over():
+    """`_Notes.made` is shared across agents so a fresh runner's agent still changes the code; it
+    must not outlive the test, or the first change of a test is not `feature1.py`."""
+    _Notes.made = 0
 
 
 def run_contract_withheld() -> str:

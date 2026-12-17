@@ -50,8 +50,8 @@ MUTATIONS = [
      '\'if [ -f "$f" ] && [ "$(head', NOT_EXECUTABLE),
 
     ("a left-out name is a glob, so a wheel the card names is left out with it", MACHINE,
-     '        shlex.quote(f":(exclude,literal){name}") for name in left_out)',
-     '        shlex.quote(f":(exclude){name}") for name in left_out)', GLOB),
+     '        shlex.quote(f":(exclude,literal){name}") for name in [*left_out, PR_NOTES_FILE])',
+     '        shlex.quote(f":(exclude){name}") for name in [*left_out, PR_NOTES_FILE])', GLOB),
 
     ("a binary the card names is left out all the same", MACHINE,
      "    return sorted(n for n in {*archives, *binaries} if n not in named)",

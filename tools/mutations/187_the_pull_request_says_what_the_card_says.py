@@ -26,11 +26,15 @@ MUTATIONS = [
      "beeverforge/orchestrator/machine.py",
      "            if pushed or review is not None:\n"
      "                self._republish_review(pr_url, review=review,\n"
-     "                                       account_passes=passes if pushed else ())\n"
+     "                                       account_passes=passes if pushed else (),\n"
+     "                                       notes=self._notes_of(ws, passes[0]) if pushed else None,\n"
+     "                                       ticket=ticket)\n"
      "            self._emit(ticket, \"pr\", \"ci-repair pushed — CI re-running\", url=\"\")",
      "            if pushed or review is not None:\n"
      "                self._republish_review(pr_url, review=None,\n"
-     "                                       account_passes=passes if pushed else ())\n"
+     "                                       account_passes=passes if pushed else (),\n"
+     "                                       notes=self._notes_of(ws, passes[0]) if pushed else None,\n"
+     "                                       ticket=ticket)\n"
      "            self._emit(ticket, \"pr\", \"ci-repair pushed — CI re-running\", url=\"\")"),
 
     ("a re-review leaves the out-of-date marker standing on the pull request",
