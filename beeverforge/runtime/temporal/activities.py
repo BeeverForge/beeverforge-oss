@@ -4371,7 +4371,12 @@ async def pr_mergeable_state(inp: MergeCheckInput) -> str:
     # NOT VERIFIED alone holds it (`may_settle`). The first ask reads the manifest and the head,
     # neither of which needs the result, and answers `THE_NAMED_CHECK_PASSED` when the check
     # passed; only then does the watch ask again with the result, for the holds read off it.
-    if not inp.may_settle or state not in ("clean", "unstable"):
+    #
+    # ONLY ON THE FORGE'S `clean`, NEVER ON `unstable`: GitHub calls a pull request unstable when
+    # its required checks passed and one it does not require is pending or red. The named check
+    # stands for the factory's own review, not for every other check on the head, and on a
+    # repository that requires few checks (or none) `unstable` is a check nobody has seen land.
+    if not inp.may_settle or state != "clean":
         return state
     try:
         if inp.result is None:

@@ -3143,7 +3143,7 @@ class JobWorkflow:
             ))
         if said == HELD_WHATEVER_A_CHECK_SAYS:
             self._no_check_settles = True
-        # both words stand for the forge's own `clean`, which every arm of the watch reads
+        # both words are said only of the forge's own `clean`, which every arm of the watch reads
         return "clean" if said in (HELD_WHATEVER_A_CHECK_SAYS, THE_NAMED_CHECK_PASSED) else said
 
     async def _ci_merge_loop(self, params: JobParams, result: RunResult) -> RunResult:
