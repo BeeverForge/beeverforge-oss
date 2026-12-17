@@ -90,6 +90,8 @@ MUTATIONS = [
      "beeverforge/runtime/temporal/activities.py",
      '    docs_repo = (getattr(getattr(project, "product", None), "docs_repo", "") or "").strip()\n'
      "    if not docs_repo:\n"
+     # re-pinned 2026-12-17: the round records that the project keeps no map, for the health answer
+     '        freshness.note_not_kept(project, "no-context")\n'
      '        return "no-context"',
      '    docs_repo = "owner/does-not-matter"'),
 

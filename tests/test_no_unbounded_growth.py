@@ -238,6 +238,18 @@ _CACHES = {
         "bounded by the registry, never by traffic",
     ("beeverforge/runtime/slack/people.py", "_RESOLVED"): "one per GitHub login in the org",
     ("beeverforge/product/board.py", "_SNAPSHOT"): "one per project — bounded by the registry",
+    # the health answer (`/api/v1/health`), which takes nothing from its caller: the sources it
+    # reads and the status each check was last seen in, and the bad pairs of its one setting
+    ("beeverforge/observability/factory_health.py", "_SOURCES"):
+        "one per source of the factory (a closed set in the code) and six per registered project "
+        "— bounded by the registry, never by traffic; NOT a BoundedDict, because evicting a "
+        "source whose read is in flight would let a second read of it start",
+    ("beeverforge/observability/factory_health.py", "_SEEN"):
+        "one per check of the factory and per check of each registered project — bounded by the "
+        "code and the registry, never by traffic",
+    ("beeverforge/observability/factory_health.py", "_SAID_ABOUT"):
+        "one per unreadable pair of `BEEVERFORGE_HEALTH_THRESHOLDS` — bounded by the environment, "
+        "never by traffic",
     ("beeverforge/product/unfiled_waits.py", "_NOT_IN_CORPUS"): (
         "the requirement numbers already said in the log as not read yet; emptied at "
         "`_SAID_KEPT` (256) entries, so it never holds more"),

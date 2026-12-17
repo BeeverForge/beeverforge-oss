@@ -54,7 +54,7 @@ from beeverforge.floor import reading as _floor_reading
 from beeverforge.floor.reading import INTAKE_TTL_S as _INTAKE_TTL_S
 from beeverforge.identity import oidc as _sso
 from beeverforge.identity.base import REGISTER_PATH as _REGISTER_PATH
-from beeverforge.observability import health
+from beeverforge.observability import factory_health, health
 from beeverforge.observability.panel_models import PanelPublisher
 from beeverforge.paths import events_file, project_log_dir
 from beeverforge.registry import ProjectRegistry
@@ -5028,6 +5028,21 @@ def deployment_version() -> dict:
     """Which version this deployment runs: the package, the image, the kind of address the engine
     is reached at, and every add-on installed, with its distribution, version, axis and kind."""
     return health.version()
+
+
+@app.get(factory_health.PATH, **_reads(read_models.HealthRead))
+async def factory_health_read() -> JSONResponse:
+    """The factory's state in one answer a monitor can poll and alarm on: the overall status (the
+    worst check), the factory's checks and the same checks for every project — each a stable name,
+    `ok`/`warn`/`fail`/`unknown`, its value, its threshold, since when and one sentence. Bounded by
+    `BEEVERFORGE_HEALTH_DEADLINE`; each source read at most once per window; asking changes
+    nothing. Every check is documented in `docs/reference/health.md`.
+
+    ON THE LOOP, AND IT HOLDS NO THREAD OF THE EXECUTOR: every blocking read runs on a thread of its
+    own (`factory_health._on_a_thread`), as readiness's checks do. ALWAYS 200 while the answer
+    could be made: the status is in the body, which is what a monitor alarms on; a 503 would read
+    as "the panel is down" to a check that only looks at the code."""
+    return JSONResponse(await factory_health.report(), headers=_NO_CACHE)
 
 
 def server_words() -> dict:

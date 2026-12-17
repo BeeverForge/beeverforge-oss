@@ -186,6 +186,7 @@ means any credential the deployment issued.
 | GET | `/api/v1/decisions` | floor | every job parked on a person's decision, with its question and options |
 | GET | `/api/v1/floor` | floor | whether the factory is working, for every project |
 | GET | `/api/v1/floor/{project}` | floor | whether the factory is working, for one project |
+| GET | `/api/v1/health` | floor | the factory's state for a monitor: the overall status, the factory's checks and the same checks for every project, each `ok`, `warn`, `fail` or `unknown` with its value, threshold and since when — every check in [`health.md`](health.md) |
 | GET | `/api/v1/inbox` | floor | what needs a person right now, in one shape for every channel |
 | GET | `/api/v1/jobs` | floor | the local jobs |
 | GET | `/api/v1/jobs/{project}/{issue}/detail` | floor | one job's briefing: runtime, cost, pull request, why it is where it is |

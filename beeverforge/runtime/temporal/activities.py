@@ -8689,15 +8689,21 @@ def _do_refresh_knowledge(inp: KnowledgeRefreshInput) -> str:
     from beeverforge.runtime.repo_cache import RepoCache
 
     project = ProjectRegistry().get(inp.project)
+    # WHAT THE ROUND FOUND IS KEPT FOR THE HEALTH ANSWER (`knowledge/freshness.py`): the core that
+    # answers `/api/v1/health` cannot see this checkout, so the round says whether the map matches
+    # the code — and a project that keeps no map says that, so it is a fact and not "unknown".
+    from beeverforge.knowledge import freshness
 
     docs_repo = (getattr(getattr(project, "product", None), "docs_repo", "") or "").strip()
     if not docs_repo:
+        freshness.note_not_kept(project, "no-context")
         return "no-context"
     # A PRODUCT THAT STARTED BEFORE ITS CODE (#992) has no code to map — "no-repo", before a
     # clone: a local row names its own name as its `repo` whether or not a repository is behind it
     from beeverforge.contracts.project import before_its_code
 
     if before_its_code(project):
+        freshness.note_not_kept(project, "no-repo")
         return "no-repo"
 
     # SYNC BEFORE READING THE MANIFEST. `project.repo_path` is a REGISTRY value — on Fargate it is
@@ -8711,6 +8717,7 @@ def _do_refresh_knowledge(inp: KnowledgeRefreshInput) -> str:
     repo = (project.forge.repo if project.forge else None) or project.tracker.repo or ""
     token = forge_token_for(project) or deployment_forge_token(project) or ""
     if not repo:
+        freshness.note_not_kept(project, "no-repo")
         return "no-repo"
     url = clone_url_for(project, repo, token=token)
     # THE SAME RUNTIME CREDENTIAL AS THE SOURCE URL ABOVE, DELIBERATELY NOT
@@ -8737,6 +8744,7 @@ def _do_refresh_knowledge(inp: KnowledgeRefreshInput) -> str:
 
     manifest = load_manifest(project.model_copy(update={"repo_path": str(repo_path)}))
     if not manifest.knowledge_map:
+        freshness.note_not_kept(project, "off")
         return "off"
     declared = manifest.declared_base_branch     # the FILE's word, never the schema default
     if declared and declared != current_branch(repo_path):
@@ -8752,6 +8760,9 @@ def _do_refresh_knowledge(inp: KnowledgeRefreshInput) -> str:
         # like a change, and the convergence guarantee above evaporates.
         rounds.at("reading the published map")
         published = fetch_published_bundle(context_url, subpath=subpath)
+        # THE MAP THAT IS LIVE, AGAINST THE CODE AS IT IS NOW, before anything is rebuilt: a merge
+        # made outside the factory shows here, and stays shown if this round dies before its end
+        freshness.note(project, published, Path(repo_path), round_word=freshness.READING)
         dest = Path(repo_path) / BUNDLE_DIRNAME
         shutil.rmtree(dest, ignore_errors=True)
         if published is not None:
@@ -8816,6 +8827,8 @@ def _do_refresh_knowledge(inp: KnowledgeRefreshInput) -> str:
             asked.taken(inbox, repo, [g.key for g in wanted], at=now)
             rounds.at("judging what is live")
             why = why_not_served(published, Path(repo_path), over=over)
+            freshness.note(project, published, Path(repo_path),
+                           round_word="failed" if why else "unchanged", served_why=why)
             if why:
                 return f"failed; {_NOT_SERVED}: {why}"
             return _no_concepts_said("unchanged", project, repo, dest, renewal)
@@ -8837,6 +8850,10 @@ def _do_refresh_knowledge(inp: KnowledgeRefreshInput) -> str:
         _tell_what_is_behind(project, repo, renewal)
         rounds.at("judging what is live")
         why = _what_is_live_is_not_served(context_url, subpath, Path(repo_path), over)
+        # WHAT WAS PUBLISHED, JUDGED AS THE READERS JUDGE WHAT IS LIVE: `dest` is the map pushed,
+        # so its commit and time are the ones the live map now carries
+        freshness.note(project, dest, Path(repo_path),
+                       round_word="failed" if why else "published", served_why=why)
         if why:
             return f"failed; {_NOT_SERVED}: {why}"
         return _no_concepts_said(_published(renewal), project, repo, dest, renewal)

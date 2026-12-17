@@ -182,8 +182,11 @@ MUTATIONS = [
      "        if before_its_code(p):\n", "        if False:\n",
      T + "::test_pickup_leaves_it_off_the_poll_list"),
     ("the knowledge refresh clones a code repository that does not exist", ACTS,
-     '    if before_its_code(project):\n        return "no-repo"',
-     '    if False:\n        return "no-repo"',
+     # re-pinned 2026-12-17: the round records that the project keeps no map, for the health answer
+     '    if before_its_code(project):\n        freshness.note_not_kept(project, "no-repo")\n'
+     '        return "no-repo"',
+     '    if False:\n        freshness.note_not_kept(project, "no-repo")\n'
+     '        return "no-repo"',
      T + "::test_the_knowledge_refresh_maps_no_code_and_clones_nothing"),
     # RE-PINNED 2026-11-13 (#237): `box prove` maps onto the `box_prove` row, which waits for the
     # code by its declaration, as `project init` does since #741 — so the cut is the row saying it

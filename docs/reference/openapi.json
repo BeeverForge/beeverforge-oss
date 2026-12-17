@@ -4695,6 +4695,25 @@
         }
       }
     },
+    "/api/v1/health": {
+      "get": {
+        "summary": "Factory Health Read",
+        "description": "The factory's state in one answer a monitor can poll and alarm on: the overall status (the\nworst check), the factory's checks and the same checks for every project — each a stable name,\n`ok`/`warn`/`fail`/`unknown`, its value, its threshold, since when and one sentence. Bounded by\n`BEEVERFORGE_HEALTH_DEADLINE`; each source read at most once per window; asking changes\nnothing. Every check is documented in `docs/reference/health.md`.\n\nON THE LOOP, AND IT HOLDS NO THREAD OF THE EXECUTOR: every blocking read runs on a thread of its\nown (`factory_health._on_a_thread`), as readiness's checks do. ALWAYS 200 while the answer\ncould be made: the status is in the body, which is what a monitor alarms on; a 503 would read\nas \"the panel is down\" to a check that only looks at the code.",
+        "operationId": "factory_health_read_api_v1_health_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthRead"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/vocabulary": {
       "get": {
         "summary": "Vocabulary",
@@ -6807,6 +6826,234 @@
         },
         "type": "object",
         "title": "HTTPValidationError"
+      },
+      "HealthCheck": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "value": {
+            "title": "Value"
+          },
+          "threshold": {
+            "title": "Threshold"
+          },
+          "since": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Since"
+          },
+          "said": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Said"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "HealthCheck",
+        "description": "One check: its stable dotted `name`, its `status` (`ok`, `warn`, `fail` or `unknown`), the\n`value` it read, the `threshold` it was judged against, `since` when it is in that status, and\none plain sentence. `value` and `threshold` are each check's own object — `docs/reference/\nhealth.md` names every key."
+      },
+      "HealthCounts": {
+        "properties": {
+          "ok": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ok"
+          },
+          "warn": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Warn"
+          },
+          "fail": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fail"
+          },
+          "unknown": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unknown"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "HealthCounts"
+      },
+      "HealthRead": {
+        "properties": {
+          "shape": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shape"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At"
+          },
+          "counts": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HealthCounts"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "factory": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HealthScope"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "projects": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/HealthScope"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Projects"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "HealthRead",
+        "description": "`/api/v1/health` — the overall `status` (the worst of every check), the factory's checks and\nthe same checks for every registered project, in the shape `shape` names."
+      },
+      "HealthScope": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "checks": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/HealthCheck"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checks"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "HealthScope",
+        "description": "The factory, or one project: the worst status of its checks, and the checks."
       },
       "HowToAnswer": {
         "properties": {

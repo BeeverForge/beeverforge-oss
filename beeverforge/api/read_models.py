@@ -883,6 +883,49 @@ class VersionRead(ReadModel):
     addons: list[AddonRow] | None = None
 
 
+# ── the factory's health, for a monitor (`observability/factory_health.py`) ────────────────────
+
+class HealthCheck(ReadModel):
+    """One check: its stable dotted `name`, its `status` (`ok`, `warn`, `fail` or `unknown`), the
+    `value` it read, the `threshold` it was judged against, `since` when it is in that status, and
+    one plain sentence. `value` and `threshold` are each check's own object — `docs/reference/
+    health.md` names every key."""
+
+    name: str | None = None
+    status: str | None = None
+    value: Any = None
+    threshold: Any = None
+    since: str | None = None
+    said: str | None = None
+
+
+class HealthScope(ReadModel):
+    """The factory, or one project: the worst status of its checks, and the checks."""
+
+    name: str | None = None
+    status: str | None = None
+    checks: list[HealthCheck] | None = None
+
+
+class HealthCounts(ReadModel):
+    ok: int | None = None
+    warn: int | None = None
+    fail: int | None = None
+    unknown: int | None = None
+
+
+class HealthRead(ReadModel):
+    """`/api/v1/health` — the overall `status` (the worst of every check), the factory's checks and
+    the same checks for every registered project, in the shape `shape` names."""
+
+    shape: str | None = None
+    status: str | None = None
+    at: str | None = None
+    counts: HealthCounts | None = None
+    factory: HealthScope | None = None
+    projects: list[HealthScope] | None = None
+
+
 # ── the words the server owns ───────────────────────────────────────────────────────────────────
 
 class StationWord(ReadModel):
