@@ -126,3 +126,34 @@ def test_the_plans_hold_needs_both_a_named_check_and_its_pass(what):
 def test_what_the_plan_holds_for_a_person_no_check_settles(what, result):
     assert should_auto_merge(_manifest(merge_verified_by=NAMED), result,
                              check_settles=True) is False, what
+
+
+# ── what the merge watch asks before a poll carries the result (`a_check_may_settle`) ────────────
+
+def _verified() -> RunResult:
+    review = ReviewResult(decision="approved", score=95, summary="ran it", acceptance=[
+        AcceptanceCheck(criterion="it works", status="passed", executed_by="test")])
+    return _result(review=review)
+
+
+@pytest.mark.parametrize("what,result", [
+    ("a review that could not verify, on a result from before proofs", _result()),
+    *[pytest.param(what, r, id=what) for what, r in _UNVERIFIED_PLANS.items()],
+])
+def test_a_check_may_settle_what_the_factory_could_not_verify(what, result):
+    from beeverforge.orchestrator.merge_policy import a_check_may_settle
+
+    assert a_check_may_settle(result) is True, what
+
+
+@pytest.mark.parametrize("what,result", [
+    ("a change the review verified", _verified()),
+    ("no review at all", _result(review=None)),
+    ("a criterion the review found not met", _planned(["test", "reading"], ["passed", "failed"])),
+    ("a declared manual verification", _planned(["test", "manual-verify"], ["passed", "unknown"])),
+])
+def test_a_check_may_not_settle_what_is_verified_or_a_persons(what, result):
+    """Nothing here is held by NOT VERIFIED alone, so no poll carries the result for it."""
+    from beeverforge.orchestrator.merge_policy import a_check_may_settle
+
+    assert a_check_may_settle(result) is False, what

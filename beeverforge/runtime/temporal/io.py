@@ -307,13 +307,23 @@ class SplitInput(BaseModel):
 #: project's named check settles for the merge (#1200). The decision rides on an activity the loop
 #: already asks, so a history recorded before it replays the word it recorded.
 SETTLED_BY_THE_NAMED_CHECK = "settled"
+#: ...and for a poll handed no result, when the project names a check and it passed on the head:
+#: ask again with the result, which the holds a check cannot settle are read off (#1200).
+THE_NAMED_CHECK_PASSED = "passed"
+#: ...and when the result is held by something a check cannot settle: the watch stops asking.
+HELD_WHATEVER_A_CHECK_SAYS = "held"
 
 
 class MergeCheckInput(BaseModel):
     project: str
     pr_url: str
-    #: The job's own result, handed to `pr_mergeable_state` alone and only while the pull request
-    #: waits on a person (#1200): the holds a check cannot settle are read off it. None elsewhere.
+    #: The merge watch's word that this job's result is held by NOT VERIFIED alone, which the
+    #: project's named check may settle (`merge_policy.a_check_may_settle`, #1200). False
+    #: elsewhere, and on every poll of a history from before it.
+    may_settle: bool = False
+    #: The job's own result, handed to `pr_mergeable_state` alone, and only on the one ask made
+    #: after it answered `THE_NAMED_CHECK_PASSED` (#1200): a pull request waits on a person for up
+    #: to the merge deadline, read every few minutes, and the history keeps every poll's input.
     result: RunResult | None = None
 
 

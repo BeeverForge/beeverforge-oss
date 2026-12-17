@@ -355,6 +355,23 @@ def the_plan_holds_for_a_person(result: RunResult) -> bool:
     return bool(plan.not_met or plan.by_hand)
 
 
+def a_check_may_settle(result: RunResult) -> bool:
+    """Whether `result` is held by NOT VERIFIED alone of what the result itself says, the one hold
+    a named check may lift (#1200) — `should_auto_merge`'s own two branches, read without a
+    manifest: a plan that holds for nothing a person must answer, or, on a result from before
+    proofs, a review that could not verify and nothing verified in its kind.
+
+    THE MERGE WATCH ASKS IT BEFORE IT HANDS ANY RESULT TO A POLL: a pull request waits on a person
+    for up to the merge deadline, read every few minutes, and a poll that carried the result for a
+    change no check can settle would grow the engine's history for nothing. Pure, of the result
+    alone, so the watch asks it in the workflow. A True here settles nothing by itself: the poll
+    still asks the manifest, the head and every other hold."""
+    if result.proofs:
+        return the_plan_holds(result) and not the_plan_holds_for_a_person(result)
+    return (result.review is not None and _not_verified(result.review)
+            and not verified_in_its_kind(result))
+
+
 def _not_verified(review: ReviewResult) -> bool:
     """The computed stance's own answer (`review/verdict.not_verified`), on the verdict itself."""
     from beeverforge.review.verdict import not_verified

@@ -582,6 +582,8 @@ async def test_a_failed_ask_of_the_named_check_leaves_the_forges_own_word(on_the
         raise RuntimeError("the forge went away")
 
     monkeypatch.setattr(acts, "_settled_by_the_named_check", broken)
+    monkeypatch.setattr(acts, "_the_named_check_passed", broken)
     result = RunResult(ticket_id="#9", state=JobState.PR_OPEN, pr_url=PR, review=_not_verified())
-    got = await acts.pr_mergeable_state(MergeCheckInput(project="p", pr_url=PR, result=result))
-    assert got == "clean"
+    for ask in (MergeCheckInput(project="p", pr_url=PR, may_settle=True),
+                MergeCheckInput(project="p", pr_url=PR, may_settle=True, result=result)):
+        assert await acts.pr_mergeable_state(ask) == "clean", ask

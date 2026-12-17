@@ -64,8 +64,10 @@ from beeverforge.registry import ProjectRegistry
 from beeverforge.runtime.card_repo import _checkout_key, _ref_repo, _runner_view
 from beeverforge.runtime.repairable import changed_paths, log_names_the_change, what_to_repair
 from beeverforge.runtime.temporal.io import (
+    HELD_WHATEVER_A_CHECK_SAYS,
     REVIEW_THREAD,
     SETTLED_BY_THE_NAMED_CHECK,
+    THE_NAMED_CHECK_PASSED,
     AdjustedInput,
     AdjustInput,
     AskInput,
@@ -4364,16 +4366,26 @@ async def pr_mergeable_state(inp: MergeCheckInput) -> str:
     # add its events to the history of every project, those naming no check included. And the
     # answer replays as recorded (`clean` in a history from before), where a `patched()` gate
     # memoises its first answer and never fires for a job already parked.
-    if inp.result is None or state not in ("clean", "unstable"):
+    #
+    # IN TWO ASKS, SO THE RESULT RIDES ON ONE: the watch hands a poll no result, only its word that
+    # NOT VERIFIED alone holds it (`may_settle`). The first ask reads the manifest and the head,
+    # neither of which needs the result, and answers `THE_NAMED_CHECK_PASSED` when the check
+    # passed; only then does the watch ask again with the result, for the holds read off it.
+    if not inp.may_settle or state not in ("clean", "unstable"):
         return state
     try:
+        if inp.result is None:
+            passed = await asyncio.to_thread(_the_named_check_passed, inp.project, inp.pr_url)
+            return THE_NAMED_CHECK_PASSED if passed else state
         said = await asyncio.to_thread(_settled_by_the_named_check, inp.project, inp.pr_url,
                                        inp.result)
     except Exception as exc:  # a read that fails settles nothing: the forge's own word stands
         activity.logger.warning("could not ask the named check on %s (%s)", inp.pr_url,
                                 str(exc)[:160])
         return state
-    return SETTLED_BY_THE_NAMED_CHECK if said == "settled" else state
+    if said == "settled":
+        return SETTLED_BY_THE_NAMED_CHECK
+    return HELD_WHATEVER_A_CHECK_SAYS if said == "held" else state
 
 
 @activity.defn
@@ -4635,6 +4647,25 @@ def _run_review_pass(inp: ReviewPassInput, run_id: str | None = None) -> RunResu
                    **_the_change_env(inp.change), **_the_decided_env(inp.decided_from)},
         journal=journal, timeout=1800, run_id=run_id,
     )
+
+
+def _the_named_check_passed(project_name: str, pr_url: str) -> bool:
+    """Whether the project names a verifying check under `merge_policy: auto` and that check passed
+    on the pull request's head (#1200): the first of `pr_mergeable_state`'s two asks, made with
+    no result. Only True sends the watch back with the result; a failed read is False."""
+    from beeverforge.adapters.forge.base import head_check_of
+    from beeverforge.loader import load_manifest
+
+    project = ProjectRegistry().get(project_name)
+    try:
+        manifest = load_manifest(project)
+    except Exception as exc:  # an unreadable manifest names no check
+        activity.logger.warning("the manifest of %s could not be read to settle %s (%s)",
+                                project_name, pr_url, str(exc)[:160])
+        return False
+    if not manifest.merge_verified_by or manifest.merge_policy != "auto":
+        return False
+    return head_check_of(_forge_for(project), pr_url, manifest.merge_verified_by) == "success"
 
 
 def _settled_by_the_named_check(project_name: str, pr_url: str, result: RunResult) -> str:

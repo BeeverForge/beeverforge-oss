@@ -75,6 +75,10 @@ with workflow.unsafe.imports_passed_through():
     # #237 — an asked onboarding's bounds, beside the run they bound: plain `timedelta`s
     from beeverforge.onboarding.onboard import ONBOARD_CEILING, ONBOARD_HEARTBEAT
 
+    # #1200: whether NOT VERIFIED alone holds a result — pure, of the result, so a poll carries
+    # the result only when the project's named check may settle it
+    from beeverforge.orchestrator.merge_policy import a_check_may_settle
+
     # #1004 — an asked refresh's bounds, beside the pass they bound: plain `timedelta`s
     from beeverforge.product.refresh import PASS_CEILING as KNOWLEDGE_PASS_CEILING
     from beeverforge.product.refresh import PASS_HEARTBEAT as KNOWLEDGE_PASS_HEARTBEAT
@@ -166,8 +170,10 @@ with workflow.unsafe.imports_passed_through():
     )
     from beeverforge.runtime.temporal.io import (
         BREAKDOWN_ROUNDS,
+        HELD_WHATEVER_A_CHECK_SAYS,
         REVIEW_THREAD,
         SETTLED_BY_THE_NAMED_CHECK,
+        THE_NAMED_CHECK_PASSED,
         AdjustedInput,
         AdjustInput,
         AskInput,
@@ -1900,6 +1906,9 @@ class JobWorkflow:
         self._quick_from: datetime | None = None
         self._moves = 0
         self._landing_itself = False
+        # THE NAMED CHECK SAID THIS RESULT IS HELD BY WHAT NO CHECK SETTLES (#1200): the watch
+        # stops handing its polls the word that it may settle
+        self._no_check_settles = False
 
     @workflow.signal
     async def advise_decision(self, advice: dict) -> None:
@@ -3105,6 +3114,38 @@ class JobWorkflow:
             await workflow.wait_condition(
                 lambda: bool(self._pr_end) or (heard and self._gate is not None), timeout=nap)
 
+    async def _the_mergeable_state(self, params: JobParams, result: RunResult, pr_url: str) -> str:
+        """`pr_mergeable_state`, and the named check that rides on it (#1200).
+
+        THE RESULT RIDES ON ONE ASK, NOT ON EVERY POLL. A pull request that waits on a person is
+        read every few minutes for up to the merge deadline, and the history keeps every poll's
+        input; the job's result is ~2 KB of it (measured 2026-12-17, 2154 bytes against under 300
+        for a poll without it). So a poll carries only the word that NOT VERIFIED alone holds the
+        job (`a_check_may_settle`, of the result alone), and the result goes only on the ask made
+        after the poll answered that the project's check passed on the head. A result held by
+        something no check settles is said once (`held`) and not asked again in this watch.
+
+        Commands follow recorded answers alone, so a history replays as it ran; the input is not
+        compared on replay."""
+        may = (not result.auto_merge and not self._no_check_settles
+               and a_check_may_settle(result))
+        said = await self._or_it_ended(workflow.execute_activity(
+            pr_mergeable_state,
+            MergeCheckInput(project=params.project, pr_url=pr_url, may_settle=may),
+            start_to_close_timeout=timedelta(minutes=2), retry_policy=_RETRY,
+        ))
+        if said == THE_NAMED_CHECK_PASSED:
+            said = await self._or_it_ended(workflow.execute_activity(
+                pr_mergeable_state,
+                MergeCheckInput(project=params.project, pr_url=pr_url, may_settle=True,
+                                result=result),
+                start_to_close_timeout=timedelta(minutes=2), retry_policy=_RETRY,
+            ))
+        if said == HELD_WHATEVER_A_CHECK_SAYS:
+            self._no_check_settles = True
+        # both words stand for the forge's own `clean`, which every arm of the watch reads
+        return "clean" if said in (HELD_WHATEVER_A_CHECK_SAYS, THE_NAMED_CHECK_PASSED) else said
+
     async def _ci_merge_loop(self, params: JobParams, result: RunResult) -> RunResult:
         """Watch an open PR until it merges, reacting to CI (ADR-0004) — for BOTH paths:
         - auto-merge: `--auto` (armed by the machine) merges once CI is green; we confirm it.
@@ -3117,6 +3158,7 @@ class JobWorkflow:
         burns a worker or gets lost on a restart."""
         deadline = workflow.now() + timedelta(days=params.merge_deadline_days)
         self._quick_from, self._landing_itself = workflow.now(), False
+        self._no_check_settles = False  # a new watch asks the named check again (#1200)
         pr_url = result.pr_url or ""
         attempts = 0
         pause_resumes = 0
@@ -3365,18 +3407,13 @@ class JobWorkflow:
                         return answered
                 await self._rest(_CI_POLL, heard)  # let the re-pushed CI start before re-checking
             else:  # CI isn't failing — but the PR may still be unable to MERGE; keep it FRESH
-                # THE NAMED CHECK RIDES ON THIS READ (#1200): a pull request that waits on a person
-                # hands the activity the job's result, and it answers `settled` when the check the
-                # project names passed on the head and nothing else holds the merge. NOT a
-                # `patched()` gate and NOT an activity of its own: a gate memoises the answer a
-                # replay gave and never fires for a job already parked, and a second activity
-                # would grow the history of every project at every poll.
-                mstate = await self._or_it_ended(workflow.execute_activity(
-                    pr_mergeable_state,
-                    MergeCheckInput(project=params.project, pr_url=pr_url,
-                                    result=None if result.auto_merge else result),
-                    start_to_close_timeout=timedelta(minutes=2), retry_policy=_RETRY,
-                ))
+                # THE NAMED CHECK RIDES ON THIS READ (#1200): it answers `settled` when the check
+                # the project names passed on the head and nothing else holds the merge
+                # (`_the_mergeable_state`). NOT a `patched()` gate and NOT an activity of its own:
+                # a gate memoises the answer a replay gave and never fires for a job already
+                # parked, and a second activity would grow the history of every project at every
+                # poll.
+                mstate = await self._the_mergeable_state(params, result, pr_url)
                 settled = mstate == SETTLED_BY_THE_NAMED_CHECK
                 if settled:
                     mstate = "clean"  # it is the forge's `clean` first: every arm below reads that
