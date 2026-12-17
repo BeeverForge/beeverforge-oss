@@ -82,6 +82,13 @@ harness credentials — which is stated here rather than hidden because it is th
 this module reduces what it controls, and the round cannot run at all without a credential for the
 model.
 
+THE ROUTE'S NAMES ARE ITS REQUIRED ONES AND ITS OPTIONAL ONES (#1235). A route that needs a variable
+names it in `requires`; a credential or a model id that the route carries and demands of nobody is
+in `optional` (Foundry's key and its `ANTHROPIC_DEFAULT_*_MODEL` ids, which a key-based deployment
+cannot do without and an Entra ID one never sets). `BEEVERFORGE_HARNESS_ENDPOINT` changes the host
+and none of these. The workspace line reports as withheld the names of `box.env` that this list
+does not carry, and no other.
+
 WHAT IT RUNS, AND WHY THE CONTENT IS DELIBERATELY BORING
 ---------------------------------------------------------
 Taking work from the client's backlog recreates the accident exactly. Generating *"add a /heartbeat
@@ -919,8 +926,12 @@ class _Runner:
 
     def workspace_stage(self) -> bool:
         started = self.announce("workspace")
-        withheld = tuple(self.p.client_box_env())
         carried = tuple(self.p.route_env_names())
+        # WITHHELD IS WHAT `box.env` NAMES AND THE BOX DOES NOT CARRY (#1235). It was every name in
+        # `box.env`, which was true while the route carried none of them and false of the ones it
+        # carries now: a report that lists the Foundry key as withheld, in a box that holds it,
+        # sends a reader to put right what is not wrong.
+        withheld = tuple(n for n in self.p.client_box_env() if n not in carried)
         kind = self.p.sandbox_kind()
         try:
             self.box = self.p.build_box()

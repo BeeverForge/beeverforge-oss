@@ -46,9 +46,10 @@ MUTATIONS = [
 
     ("the API key becomes required, refusing a box that authenticates with Entra ID",
      _R, ('                          ("ANTHROPIC_FOUNDRY_RESOURCE", "ANTHROPIC_FOUNDRY_BASE_URL")),'
-          '\n                unresolved'),
+          '\n                optional=FOUNDRY_OPTIONAL,\n                unresolved'),
      ('                          ("ANTHROPIC_FOUNDRY_RESOURCE", "ANTHROPIC_FOUNDRY_BASE_URL"),\n'
-      '                          ("ANTHROPIC_FOUNDRY_API_KEY",)),\n                unresolved')),
+      '                          ("ANTHROPIC_FOUNDRY_API_KEY",)),\n'
+      '                optional=FOUNDRY_OPTIONAL,\n                unresolved')),
 
     ("an unresolvable endpoint is not reported as unresolved",
      _R, '                unresolved=() if endpoint else ("ANTHROPIC_FOUNDRY_RESOURCE",),',
