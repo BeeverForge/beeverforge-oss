@@ -740,6 +740,7 @@ def test_the_first_ask_says_passed_only_under_auto_for_a_named_check_on_the_head
         on_the_worker(_Forge(_frames((HEAD, {HEAD: {NAMED: state} if state else {}}))),
                       merge_verified_by=NAMED)
         assert acts._the_named_check_passed("p", PR) is False, state
+    on_the_worker(_Forge(_frames((HEAD, {HEAD: {NAMED: "success"}}))), merge_verified_by=NAMED)
     monkeypatch.setattr("beeverforge.loader.load_manifest",
                         lambda _p, **_k: Manifest(merge_policy="human", merge_verified_by=NAMED))
     assert acts._the_named_check_passed("p", PR) is False, "a person merges under `human`"
