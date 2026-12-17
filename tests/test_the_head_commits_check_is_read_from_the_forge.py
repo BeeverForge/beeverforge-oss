@@ -41,6 +41,8 @@ class _Gh(GitHubForge):
             return _done(code=1, err="HTTP 502")
         if args[:2] == ["pr", "view"]:
             return _done(self.head + "\n")
+        if args[:2] == ["pr", "merge"]:
+            return _done()
         sha = next(a for a in args if "/commits/" in a).split("/commits/")[1].split("/")[0]
         if joined.endswith("/statuses?per_page=100") or "/statuses" in joined:
             return _done(json.dumps(self.statuses.get(sha, [])))

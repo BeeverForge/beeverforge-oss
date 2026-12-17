@@ -7,6 +7,8 @@ Temporal's Pydantic data converter, so they pass through directly.
 
 from __future__ import annotations
 
+import re
+
 from pydantic import BaseModel, Field
 
 from beeverforge.adapters.sandbox.registry import DEFAULT_BOX_IMAGE, BoxTraits, box_traits
@@ -307,6 +309,18 @@ class SplitInput(BaseModel):
 #: project's named check settles for the merge (#1200). The decision rides on an activity the loop
 #: already asks, so a history recorded before it replays the word it recorded.
 SETTLED_BY_THE_NAMED_CHECK = "settled"
+
+
+def settled_at(word: str) -> str:
+    """The head SHA of a `settled@<sha>` answer of `pr_mergeable_state` — the commit the named
+    check passed on, which the merge is pinned to (#1200) — or "" for any other word. A `settled`
+    with no SHA is not settled: a merge it cannot pin is not made."""
+    said, sep, sha = word.partition("@")
+    if said != SETTLED_BY_THE_NAMED_CHECK or not sep:
+        return ""
+    return sha if re.fullmatch(r"[0-9a-fA-F]{7,64}", sha) else ""
+
+
 #: ...and for a poll handed no result, when the project names a check and it passed on the head:
 #: ask again with the result, which the holds a check cannot settle are read off (#1200).
 THE_NAMED_CHECK_PASSED = "passed"
@@ -325,6 +339,9 @@ class MergeCheckInput(BaseModel):
     #: after it answered `THE_NAMED_CHECK_PASSED` (#1200): a pull request waits on a person for up
     #: to the merge deadline, read every few minutes, and the history keeps every poll's input.
     result: RunResult | None = None
+    #: The head commit a merge is pinned to (`force_merge_pr`, #1200): the one the named check
+    #: passed on. A merge with a head is made at that head or not at all. "" elsewhere.
+    head: str = ""
 
 
 class PrEndingInput(BaseModel):

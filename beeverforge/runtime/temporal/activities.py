@@ -37,6 +37,7 @@ from temporalio.exceptions import ApplicationError, ApplicationErrorCategory
 from beeverforge import gitpin
 from beeverforge.adapters.board.columns import CANONICAL_COLUMNS
 from beeverforge.adapters.channel.registry import channel_destination
+from beeverforge.adapters.forge.base import force_merge_at
 from beeverforge.adapters.sandbox.registry import installed_box_traits, remote_box
 from beeverforge.adapters.sandbox.stopping import Stop
 from beeverforge.contracts import JobState, RunResult
@@ -130,6 +131,7 @@ from beeverforge.runtime.temporal.io import (
     TurnInput,
     TurnProgress,
     WhoActsInput,
+    settled_at,
 )
 from beeverforge.util import yaml_io
 from beeverforge.util.bounded import BoundedDict
@@ -4388,8 +4390,8 @@ async def pr_mergeable_state(inp: MergeCheckInput) -> str:
         activity.logger.warning("could not ask the named check on %s (%s)", inp.pr_url,
                                 str(exc)[:160])
         return state
-    if said == "settled":
-        return SETTLED_BY_THE_NAMED_CHECK
+    if settled_at(said):
+        return said  # `settled@<sha>`: the head the check passed on, which the merge is pinned to
     return HELD_WHATEVER_A_CHECK_SAYS if said == "held" else state
 
 
@@ -4411,7 +4413,12 @@ async def force_merge_pr(inp: MergeCheckInput) -> bool:
 
     def _do() -> bool:
         try:
-            forge.force_merge(pr=inp.pr_url)
+            if inp.head:
+                # THE MERGE A NAMED CHECK SETTLED, AT THE HEAD IT PASSED ON (#1200): refused, and
+                # read again at the next poll, if a push moved the head since
+                force_merge_at(forge, inp.pr_url, inp.head)
+            else:
+                forge.force_merge(pr=inp.pr_url)
             return True
         except Exception as exc:  # noqa: BLE001 — refusal is an answer; it parks
             activity.logger.warning("admin merge refused for %s (%s) — the PR stays parked",
@@ -4677,7 +4684,8 @@ def _settled_by_the_named_check(project_name: str, pr_url: str, result: RunResul
     """One word on whether the project's named verifying check (`merge_verified_by`, #1200)
     settles this pull request's NOT VERIFIED for the merge (asked by `pr_mergeable_state`):
 
-        settled      named, passed on the head commit, and every other hold of
+        settled@<sha>
+                     named, passed on the head commit <sha>, and every other hold of
                      `should_auto_merge` is clear — the merge may go
         none         the project names no check (the default): NOT VERIFIED is a person's
         held         the change is held by something a check cannot settle, or by nothing here
@@ -4686,7 +4694,7 @@ def _settled_by_the_named_check(project_name: str, pr_url: str, result: RunResul
 
     A FAILED READ IS NEVER A PASS: the manifest, the profile and the forge are each read under
     their own guard, and anything unreadable answers a word that is not `settled`."""
-    from beeverforge.adapters.forge.base import head_check_of
+    from beeverforge.adapters.forge.base import head_check_of, head_sha_of
     from beeverforge.loader import load_manifest
     from beeverforge.orchestrator.merge_policy import should_auto_merge
     from beeverforge.policy.profiles import resolve_profile
@@ -4710,8 +4718,13 @@ def _settled_by_the_named_check(project_name: str, pr_url: str, result: RunResul
         return "held"
     if not should_auto_merge(manifest, result, profile=profile, check_settles=True):
         return "held"
-    on_the_head = head_check_of(_forge_for(project), pr_url, named)
-    return "settled" if on_the_head == "success" else on_the_head
+    # THE HEAD IS READ ONCE, AND THE CHECK ASKED OF THAT COMMIT: the merge is pinned to it
+    forge = _forge_for(project)
+    head = head_sha_of(forge, pr_url)
+    if not head:
+        return "unreadable"
+    on_the_head = head_check_of(forge, pr_url, named, head=head)
+    return f"{SETTLED_BY_THE_NAMED_CHECK}@{head}" if on_the_head == "success" else on_the_head
 
 
 #: How much of what the first decision read a remote box is handed (K8). Past it nothing is

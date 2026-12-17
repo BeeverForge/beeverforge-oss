@@ -172,7 +172,6 @@ with workflow.unsafe.imports_passed_through():
         BREAKDOWN_ROUNDS,
         HELD_WHATEVER_A_CHECK_SAYS,
         REVIEW_THREAD,
-        SETTLED_BY_THE_NAMED_CHECK,
         THE_NAMED_CHECK_PASSED,
         AdjustedInput,
         AdjustInput,
@@ -227,6 +226,7 @@ with workflow.unsafe.imports_passed_through():
         SplitInput,
         TicketRef,
         WhoActsInput,
+        settled_at,
     )
 
     # WHAT THE STANDING PR WAIT IS ON, in one definition the page can read (#148, #178). It was
@@ -3414,7 +3414,9 @@ class JobWorkflow:
                 # parked, and a second activity would grow the history of every project at every
                 # poll.
                 mstate = await self._the_mergeable_state(params, result, pr_url)
-                settled = mstate == SETTLED_BY_THE_NAMED_CHECK
+                # THE HEAD THE NAMED CHECK PASSED ON, which the merge below is pinned to (#1200)
+                settled_head = settled_at(mstate)
+                settled = bool(settled_head)
                 if settled:
                     mstate = "clean"  # it is the forge's `clean` first: every arm below reads that
                 if mstate == "behind":
@@ -3473,9 +3475,11 @@ class JobWorkflow:
                                                 "merging it now"}
                     # before a merge the policy makes, the description says what is true now
                     await self._the_description_is_current(params, result, pr_url)
+                    # PINNED TO THE HEAD THE CHECK PASSED ON: a push since is refused, not merged
                     merged_ok = await workflow.execute_activity(
                         force_merge_pr,
-                        MergeCheckInput(project=params.project, pr_url=pr_url),
+                        MergeCheckInput(project=params.project, pr_url=pr_url,
+                                        head=settled_head),
                         start_to_close_timeout=timedelta(minutes=2), retry_policy=_RETRY)
                     if merged_ok and await self._pr_status(params, pr_url) == "merged":
                         result.state = JobState.MERGED

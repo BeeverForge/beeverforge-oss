@@ -670,7 +670,8 @@ def test_a_pinned_mergeability_is_what_github_says_of_a_clean_pull_request():
 # ── the activity says `settled` for a pass on the head, and for nothing else ─────────────────────
 
 @pytest.mark.parametrize("state,said", [
-    ("success", "settled"), ("pending", "pending"), ("failure", "failure"), ("", "absent")])
+    ("success", f"settled@{HEAD}"), ("pending", "pending"), ("failure", "failure"),
+    ("", "absent")])
 def test_only_a_pass_on_the_head_is_settled(on_the_worker, state, said):
     on_the_worker(_Forge(_frames((HEAD, {HEAD: {NAMED: state} if state else {}}))),
                   merge_verified_by=NAMED)
