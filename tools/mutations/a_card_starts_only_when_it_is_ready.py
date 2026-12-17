@@ -26,35 +26,44 @@ MUTATIONS = [
      "        return ()\n    docs = list(card.relevant_docs or [])",
      "        pass\n    docs = list(card.relevant_docs or [])"),
 
+    # RE-PINNED 2026-12-10: the line also asks the product's documents (builder-has-the-product)
     ("a path the builder cannot open counts as a citation", READY,
-     "        if reach is None or reach(path):", "        if True:"),
+     "        if reach is None or reach(path) or (product is not None and product(path)):",
+     "        if True:"),
 
+    # RE-PINNED 2026-12-12 (proof at the source): every `test` proof of a look needs a browser
     ("a layout criterion needs no browser gate", READY,
-     "        elif not named and _UI.search(criterion.text) and not has_browser:",
-     "        elif False:"),
+     "            elif not proof.what and _UI.search(criterion.text) and not has_browser:",
+     "            elif False:"),
 
+    # RE-PINNED 2026-12-12: the gate a proof names (`proof.what`), proof at the source
     ("a gate the card names but the project lacks proves it anyway", READY,
      "                token and token in g.lower() for g in gates)",
      "                True for g in gates)"),
 
+    # RE-PINNED 2026-12-12: a silent manifest's `test` proofs are unknown, never a project gap
     ("a silent manifest blocks every card", READY,
-     "        elif not gates:\n            unknown.append(label)",
-     "        elif not gates:\n            blocking.append(label)"),
+     "            elif not gates:\n                out[\"unknown\"].append((label, inferred))",
+     "            elif not gates:\n                out[\"gap\"].append((label, inferred))"),
 
+    # RE-PINNED 2026-12-12: a role's unnamed proof is the write floor's, never the start's
     ("the no-gate warning stops the start", READY,
-     "START_BLOCKS = frozenset(ORDER) - {NO_GATES_KNOWN}", "START_BLOCKS = frozenset(ORDER)"),
+     "START_BLOCKS = frozenset(ORDER) - {NO_GATES_KNOWN, NO_PROOF_NAMED}",
+     "START_BLOCKS = frozenset(ORDER) - {NO_PROOF_NAMED}"),
 
+    # RE-PINNED 2026-12-12: gates nobody read judge no `test` proof (proof at the source)
     ("gates nobody read are judged as if the project had none", READY,
-     "    if gates is None:\n        return (), ()",
-     "    if False:\n        return (), ()"),
+     "    if gates is None:\n        return out\n",
+     "    if False:\n        return out\n"),
 
     ("a person's acceptance of a manual verification is not needed", READY,
      "    if card.manual_verify_accepted_by:\n        return ()\n    marked",
      "    if False:\n        return ()\n    marked"),
 
+    # RE-PINNED 2026-12-12: a project gap is never the writer's either (proof at the source)
     ("a card marked for manual verification is refused at writing, not accepted later", READY,
-     "WRITE_REFUSES = frozenset(ORDER) - {MANUAL_UNACCEPTED, NO_GATES_KNOWN}",
-     "WRITE_REFUSES = frozenset(ORDER) - {NO_GATES_KNOWN}"),
+     "WRITE_REFUSES = frozenset(ORDER) - {MANUAL_UNACCEPTED, NO_GATES_KNOWN, PROJECT_GAP}",
+     "WRITE_REFUSES = frozenset(ORDER) - {NO_GATES_KNOWN, PROJECT_GAP}"),
 
     ("an advisory gate is taken as proof", READY,
      '            if getattr(gate, "advisory", False):\n                continue',
@@ -81,9 +90,12 @@ MUTATIONS = [
      "    if (_DOCUMENT_TITLE.match(title) and not _OF_THE_CODE.search(title)\n",
      "    if (False and _DOCUMENT_TITLE.match(title) and not _OF_THE_CODE.search(title)\n"),
 
+    # RE-PINNED 2026-12-12: the proofs' kinds sit in the order (proof at the source)
     ("the problems come back in the order they were found, not the card's", READY,
-     "ORDER = (NOT_CODE, UNCITED_MATERIAL, NO_CHECK, MANUAL_UNACCEPTED, NO_GATES_KNOWN)",
-     "ORDER = (NO_GATES_KNOWN, MANUAL_UNACCEPTED, NO_CHECK, UNCITED_MATERIAL, NOT_CODE)"),
+     "ORDER = (NOT_CODE, UNCITED_MATERIAL, NO_PROOF_NAMED, NO_PROOF, NO_CHECK, PROJECT_GAP,\n"
+     "         MANUAL_UNACCEPTED, NO_GATES_KNOWN)",
+     "ORDER = (NO_GATES_KNOWN, MANUAL_UNACCEPTED, PROJECT_GAP, NO_CHECK, NO_PROOF,\n"
+     "         NO_PROOF_NAMED, UNCITED_MATERIAL, NOT_CODE)"),
 
     ("the fence drops the deliverable", "beeverforge/product/authoring.py",
      '    if deliverable and deliverable != "code":', "    if False:"),
@@ -98,19 +110,29 @@ MUTATIONS = [
      "            if found.kind in readiness.WRITE_REFUSES:", "            if False:", DRAFTED),
 
     ("a requirement's card is not asked whether it is ready", "beeverforge/product/cards.py",
-     "                         ready=True, gates=gates, board=board)",
-     "                         ready=False, gates=gates, board=board)", DRAFTED),
-    ("the pre-flight sizes a card that cannot start", "beeverforge/runtime/temporal/activities.py",
-     "    if unready:\n        # S4: material", "    if False:\n        # S4: material"),
+     # RE-PINNED 2026-12-10: the floor is also handed the product's reach (builder-has-the-product)
+     # RE-PINNED 2026-12-11: …and the requirement's text (ready-before-the-lane)
+     "                         ready=True, gates=gates, board=board, product_reach=product_reach,",
+     "                         ready=False, gates=gates, board=board, product_reach=product_reach,",
+     DRAFTED),
 
+    # RE-PINNED 2026-12-11: the start check is the card's contract (ready-before-the-lane), and
+    # what it always stopped it stops whichever way the door stands
+    ("the pre-flight sizes a card that cannot start", "beeverforge/runtime/temporal/activities.py",
+     "    if stops:\n        # WHAT THE START CHECK ALWAYS STOPPED, IT STOPS IN SHADOW TOO",
+     "    if False:\n        # WHAT THE START CHECK ALWAYS STOPPED, IT STOPS IN SHADOW TOO"),
+
+    # RE-PINNED 2026-12-10: the return goes through `endings.route` (the card back in the backlog
+    # awaiting refinement with the product owner), which answers whether the door took it
     ("the card is left in the queue, to be returned again every poll",
      "beeverforge/runtime/temporal/activities.py",
-     "        if not moved.refused:\n            return", "        if True:\n            return"),
+     "    if done.awaiting:\n        return", "    if True:\n        return"),
 
+    # RE-PINNED 2026-12-11: the start check is the card's contract (ready-before-the-lane)
     ("a failure to ask is a verdict", "beeverforge/runtime/temporal/activities.py",
-     '                                       f"it is sized as before", logging.WARNING)\n        return []',
-     '                                       f"it is sized as before", logging.WARNING)\n'
-     '        return [readiness.Problem(readiness.NOT_CODE, "x")]'),
+     '            found["contract"] = contract.Contract()\n        return []',
+     '            found["contract"] = contract.Contract()\n'
+     '        return [contract.Missing(needed="x")]'),
 
     ("a card that is not ready holds the floor", "beeverforge/runtime/temporal/workflow.py",
      '        if v.verdict == "not_ready":', '        if False:', WORKFLOW_TEST),
@@ -138,8 +160,40 @@ MUTATIONS = [
      '            f"`manual_verify_accepted_by: <name>` in the card\'s front matter.", manual))',
      'does.", manual))'),
 
+    # RE-PINNED 2026-12-10: the note is worded where it is said, only when the door refused
     ("a card the door will not move is told why on every poll",
      "beeverforge/runtime/temporal/activities.py",
-     "    _say_on_the_card(project, tracker, ticket.id, note)\n",
-     "    _queued(project, tracker).comment(ticket.id, note)\n"),
+     "    _say_on_the_card(project, tracker, ticket.id,\n"
+     "                     tl_voice.say(tl_voice.NARRATION, \"preflight.not-ready\", lang, "
+     "why=reason))\n",
+     "    _queued(project, tracker).comment(\n        ticket.id,\n"
+     "        tl_voice.say(tl_voice.NARRATION, \"preflight.not-ready\", lang, why=reason))\n"),
+
+    # ── the start check's refusal is the card's: the backlog and the product owner ──────────────
+    ("a card that is not ready goes to the column of the parked jobs again",
+     "beeverforge/runtime/endings.py",
+     "        moved = transition(project, card, CardEvent.REFUSED, by=by, why=_norm(reason)[:280],",
+     "        moved = transition(project, card, CardEvent.PARKED, by=by, why=_norm(reason)[:280],"),
+
+    ("what the start check found is not recorded as the start check's",
+     "beeverforge/runtime/temporal/activities.py",
+     # RE-PINNED 2026-12-11: a not-ready card is routed by `_route_not_ready`
+     "            found_by=endings.START_CHECK, tracker=tracker,\n"
+     "            event_id=_this_activitys_event(\"refused\"), box_said=False,\n"
+     "            asking=_asking(project, tracker),\n",
+     "            tracker=tracker,\n"
+     "            event_id=_this_activitys_event(\"refused\"), box_said=False,\n"
+     "            asking=_asking(project, tracker),\n"),
+
+    # RE-PINNED 2026-12-11: the start check's refusal is routed by `_route_not_ready` since the
+    # door moved before the lane; `_return_unready`, where this row cut, is only reached by a
+    # caller that already asked (`ask=False`), so the cut there changed nothing and no test saw it
+    ("the product owner is not asked about a card the start check refused",
+     "beeverforge/runtime/temporal/activities.py",
+     "            asking=_asking(project, tracker),\n"
+     "            proposed=contract.proposed_wording(missing, ticket, lang), commits=commits,",
+     "            asking=None,\n"
+     "            proposed=contract.proposed_wording(missing, ticket, lang), commits=commits,",
+     "tests/test_a_card_is_rehearsed_before_the_lane.py::test_the_cards_content_goes_to_the_"
+     "product_owner_with_a_proposed_wording"),
 ]

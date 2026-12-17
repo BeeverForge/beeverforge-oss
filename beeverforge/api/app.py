@@ -54,7 +54,7 @@ from beeverforge.floor import reading as _floor_reading
 from beeverforge.floor.reading import INTAKE_TTL_S as _INTAKE_TTL_S
 from beeverforge.identity import oidc as _sso
 from beeverforge.identity.base import REGISTER_PATH as _REGISTER_PATH
-from beeverforge.observability import health
+from beeverforge.observability import factory_health, health
 from beeverforge.observability.panel_models import PanelPublisher
 from beeverforge.paths import events_file, project_log_dir
 from beeverforge.registry import ProjectRegistry
@@ -1790,12 +1790,13 @@ async def _converge_the_registered(body: NewProject, registered: actions.Outcome
     if not steps:
         return [actions.step("project init", actions.STEP_FAILED, reached.message)]
     try:
-        if not ProjectRegistry().get(body.name).enabled:
-            # SAID, NOT LEFT (the review of #815): a disabled project's rounds wait for it to be
-            # enabled, by design, and the enable schedules them
+        if ProjectRegistry().get(body.name).rounds == "off":
+            # SAID, NOT LEFT (the review of #815): a project whose rounds are off on this
+            # deployment has none by design. Its pickup is not read (2026-12-13): the rounds
+            # follow `rounds`, whatever `enabled` says
             steps.append(actions.step("schedules", actions.STEP_SKIPPED,
-                                      f"schedules: {body.name} is disabled, so its rounds are "
-                                      f"scheduled when it is enabled"))
+                                      f"schedules: {body.name}'s rounds are off on this "
+                                      f"deployment, so none is scheduled"))
             return steps
         from beeverforge.runtime.temporal import schedule
 
@@ -1812,7 +1813,7 @@ async def _converge_the_registered(body: NewProject, registered: actions.Outcome
 def _left(steps: list[dict]) -> list[dict]:
     """The steps left to the person: one that failed, or one skipped that `project init` run where
     the checkout is completes (`left`). A skip by design — a clone URL's manifest, a tracker that
-    brings its own board, a disabled project's rounds — is said and is not left (#815's review)."""
+    brings its own board, rounds that are off here — is said and is not left (#815's review)."""
     return [s for s in steps
             if s["state"] == actions.STEP_FAILED or (s["state"] == actions.STEP_SKIPPED
                                                      and s.get("left"))]
@@ -2375,93 +2376,20 @@ def _no_such_project(project: str) -> HTTPException:
     return HTTPException(status_code=404, detail=f"no project named {project!r} in this deployment")
 
 
-#: HOW MUCH DELIVERED WORK THE BOARD SHOWS IN DONE (#500): the cards closed as delivered in the last
-#: `DELIVERED_SHOWN_DAYS` days, and never more than `DELIVERED_SHOWN_AT_MOST` of them.
-#:
-#: BOUNDED, BECAUSE A BOARD'S CLOSED CARDS ARE ITS WHOLE HISTORY. Done is where a person sees what
-#: the factory finished, and every row closes a delivered card there — GitHub since #180, the local
-#: board since #500 — so the open cards alone leave Done empty but for the moment between a move and
-#: a close. Reading the closed ones back is what puts them there, and that read is re-made on every
-#: tick of a watched board and paid for, card by card, on a hosted one. Two weeks is a sprint and
-#: the review after it; thirty is more than one column shows without scrolling.
-DELIVERED_SHOWN_DAYS = 14
-DELIVERED_SHOWN_AT_MOST = 30
-
-
-def _delivered_cards(project, board, tracker, *, placed: dict, names: list[str] | None,
-                     shown: set[str]) -> list[dict]:
-    """The board's recent cards CLOSED AS DELIVERED, for its Done column (#500, #195).
-
-    DELIVERED IS `triage.Ticket.delivered`, ASKED, NOT RESTATED: closed, and not as `not_planned`.
-    A card withdrawn, removed or closed as a duplicate stays off the board, as it always has — an
-    operator closing a card means "this should not be on my board".
-
-    WHERE: the column the board places the card in, when it places it — a GitHub project keeps its
-    closed items, and a delivered issue whose close landed while its move did not is drawn where
-    its board says, as everywhere else on this page — and otherwise the column THIS board calls
-    `done` (`board.base.stage_column`, asked for a column that EXISTS): the local board places open
-    cards only, and a renamed Done column is the board's own name, never the platform's literal. A
-    board with no such column has nowhere to show delivered work, and shows none — and a name its
-    map declares for `done` that is not one of its columns is no such column either.
-
-    A READ THAT FAILED IS NOT AN UNREADABLE BOARD. The open cards were read, and they are the
-    board's answer; this is what is added to it. So `None` here — or a row breaking the port's
-    promise not to raise — is logged by name and answered with `[]`, and the page still shows
-    every open card where it is."""
-    from datetime import UTC, datetime, timedelta
-
-    from beeverforge.adapters.board.base import stage_column
-    from beeverforge.adapters.tracker.parse import requester_fields
-    from beeverforge.areas import area_fields
-    from beeverforge.product.triage import Ticket
-
-    name = getattr(project, "name", "") or ""
-    try:
-        closed = tracker.list_tickets(state="closed", limit=DELIVERED_SHOWN_AT_MOST)
-    except Exception:  # noqa: BLE001 — the port promises not to raise; the open cards still stand
-        log.warning("the tracker of %s raised listing its closed cards", name, exc_info=True)
-        closed = None
-    if closed is None:
-        log.warning("BEEVERFORGE_BOARD_DELIVERED_UNREAD project=%s — the closed cards could not be "
-                    "read, so Done shows only the open cards in it", name)
-        return []
-
-    since = datetime.now(UTC) - timedelta(days=DELIVERED_SHOWN_DAYS)
-    done: str | None = None
-    out: list[dict] = []
-    for s in closed:
-        if s.ref in shown or _updated_before(s.updated_at, since):
-            continue
-        if not Ticket(number=s.ref, title=s.title, state=s.state,
-                      state_reason=s.state_reason).delivered:
-            continue
-        column = placed.get(s.ref, "")
-        if not column:
-            if done is None:
-                done = stage_column(board, "done", existing=True, names=names)
-            column = done
-        if column:
-            out.append({"ref": s.ref, "column": column, "title": s.title,
-                        "labels": list(s.labels or []), "updated_at": s.updated_at or "",
-                        **requester_fields(s.body)})
-            out[-1].update(area_fields(s.body, getattr(project, "language", None)))
-    return out
-
-
-def _updated_before(stamp: str, since) -> bool:
-    """Whether a provider's `updated_at` is older than `since`. A stamp nobody can read is NOT old:
-    the card is kept, and `DELIVERED_SHOWN_AT_MOST` still bounds what is shown."""
-    from datetime import UTC, datetime
-
-    try:
-        then = datetime.fromisoformat(str(stamp or "").replace("Z", "+00:00"))
-    except ValueError:
-        return False
-    return (then if then.tzinfo else then.replace(tzinfo=UTC)) < since
+#: THE DONE COLUMN IS ONE READ FOR BOTH BOARDS (T5, `floor/delivered.py`): its bounds and its
+#: window are named here as they always were, for the readers that import them from this module.
+from beeverforge.floor.delivered import (  # noqa: E402, F401 — re-exported where they always were
+    DELIVERED_SHOWN_AT_MOST,
+    DELIVERED_SHOWN_DAYS,
+    delivered_in_all,
+    done_of,
+    done_window,
+)
 
 
 @_read("/api/board/{project}", read_models.BoardRead)
-def board_view(project: str, card: str = "", pr: str = "") -> dict:
+def board_view(project: str, card: str = "", pr: str = "", done: str = "",
+               done_offset: int = 0) -> dict:
     """This project's board, through the ports — one read, for every kind (ADR-0049 D6).
 
     ONE ROUTE, AND THE REASON IS THE THREE-SECOND TICK. The panel already polls the floor; a board
@@ -2480,7 +2408,7 @@ def board_view(project: str, card: str = "", pr: str = "") -> dict:
 
     DONE HOLDS WHAT WAS DELIVERED, NOT ONLY WHAT IS STILL OPEN (#500). Every row closes a card the
     factory delivers, so the open cards alone left Done empty; the recent cards closed as delivered
-    are read back into it (`_delivered_cards`), and the same card, drawn the same way, opens on the
+    are read back into it (`floor/delivered.py`), and the same card, drawn the same way, opens on the
     closed card's controls and moves through the same `card_move` as any other.
 
     EACH COLUMN ARRIVES WITH ITS STAGE (#229), and the board with the names of its queue and its
@@ -2514,6 +2442,7 @@ def board_view(project: str, card: str = "", pr: str = "") -> dict:
     # read does — `columns`/`cards` `None` — with the sentence that says what makes the columns.
     columnless = names == []
     cards = None
+    windows = None
     if placed is not None and summaries is not None and not columnless:
         # THE BOARD SAYS WHERE, THE TRACKER SAYS WHAT. Two ports, one row on the page, and the seam
         # stays visible: a card the board does not place is still listed, with no column, because
@@ -2536,8 +2465,17 @@ def board_view(project: str, card: str = "", pr: str = "") -> dict:
         # after the ones it does.
         order = {ref: at for at, ref in enumerate(placed)}
         cards.sort(key=lambda c: order.get(c["ref"], len(order)))
-        cards += _delivered_cards(proj, board, tracker, placed=placed, names=names,
-                                  shown={c["ref"] for c in cards})
+        # DONE SAYS ITS WINDOW AND THE TOTAL (T5): "19 delivered in the last 14 days, 53 in
+        # all", and `done=all` pages through every delivered card, newest first
+        everything = (done or "").strip().lower() == "all"
+        offset = max(0, int(done_offset or 0))
+        # ONE READ FOR BOTH BOARDS (`floor/delivered.done_of`), the product area's too; a list that
+        # could not be read gives no window for Done, never a zero
+        delivered, window = done_of(proj, board, tracker, placed=placed, names=names,
+                                    shown={c["ref"] for c in cards}, everything=everything,
+                                    offset=offset)
+        cards += delivered
+        windows = {} if window is None else {"done": window}
 
     detail = None
     if (wanted := (card or "").strip()):
@@ -2552,6 +2490,7 @@ def board_view(project: str, card: str = "", pr: str = "") -> dict:
         "columns": None if columnless else names,
         **column_view(proj, board, None if columnless else names),
         "cards": cards,
+        "windows": windows,
         # The row's own answer, or nothing. `getattr` is not used here: the protocol is the
         # question, and `isinstance` is how a row answers it.
         "poll_seconds": board.poll_seconds() if isinstance(board, Watchable) else None,
@@ -2935,7 +2874,25 @@ def answer_channel_message(project: str, body: dict, request: Request) -> dict:
         raise HTTPException(
             status_code=503,
             detail="the answer could not be recorded, so nothing was decided — try again")
+    _tell_who_raised_the_notice(project, token=token, answer=answer, by=by)
     return {"project": project, "token": token, "answer": answer, "by": by}
+
+
+def _tell_who_raised_the_notice(project: str, *, token: str, answer: str, by: str) -> None:
+    """AN OPERATOR ANSWERED A ROLE'S NOTICE (the call of 2026-12-12, `ops/notice.py`): the person
+    who met the defect is told in the conversation it came from. The answer is recorded already;
+    a telling that cannot be made is said in the log, never a failed answer."""
+    from beeverforge.ops import notice
+
+    if not token.startswith(notice.TOKEN):
+        return
+    try:
+        proj = _project_or_404(project)
+    except HTTPException:
+        log.warning("BEEVERFORGE_OPERATOR_NOTICE_UNTOLD project=%s token=%s — the project is not "
+                    "registered here; the answer is recorded", project, token)
+        return
+    notice.answered(proj, token=token, answer=answer, by=by)
 
 
 class SuggestionResult(BaseModel):
@@ -3640,7 +3597,7 @@ async def temporal_stream(request: Request) -> StreamingResponse:
     reported — a screen stating a fact it had, at that instant, no way to know.
 
     THE SCHEDULE READS ARE CACHED, deliberately. `tv.intake` describes `1 + N + P` Temporal
-    schedules — the poller, one per enabled project, one more per project declaring a `product`:
+    schedules — the poller, one per project whose rounds are on, one more per one declaring a `product`:
     2 for one project, 4 for three, 7 for three with products, 11 for five with products (measured
     2026-09-16, counting `get_schedule_handle(...).describe()`). Doing that every 2 seconds for
     every connected browser turns a status line into load. Ten seconds is far inside the poller's
@@ -4469,6 +4426,22 @@ class CatalogAdmissionRefusal(BaseModel):
 _ADMISSION_REFUSAL_STATUSES = frozenset({403, 503})
 
 
+#: How long a click may hold its HTTP request open before it is worth a line in the log. Past about
+#: a minute and a half something between a browser and the factory cuts a silent connection, and the
+#: page then says "not done" about an act that went on and finished; an act that takes longer than
+#: this wants to answer first and finish after, and this line is how the next one is found.
+SLOW_ACT_SECONDS = 20.0
+
+
+def _said_when_slow(name: str, seconds: float, via: str) -> None:
+    """One WARNING line for an action that kept its request open longer than `SLOW_ACT_SECONDS`,
+    greppable as `BEEVERFORGE_ACT_SLOW`. It is written when the action ENDS — a request cut off
+    before that is found by its action's own log lines — and it names the action and the front
+    that carried it, never its parameters, which can hold a person's words."""
+    if seconds > SLOW_ACT_SECONDS:
+        log.warning("BEEVERFORGE_ACT_SLOW name=%s seconds=%d via=%s", name, round(seconds), via)
+
+
 @app.post(
     "/api/act/{name}",
     dependencies=_AUTH,
@@ -4489,7 +4462,14 @@ async def act(name: str, body: ActRequest, request: Request) -> JSONResponse:
     Returns the Outcome verbatim — `ok`, `message`, `code`, `data` — with the HTTP status mapped
     from `code`, and `detail` mirroring `message` so the panel's existing error handling (which
     reads `d.detail`, the FastAPI convention) works unchanged."""
-    outcome = await actions.perform(name, by=_actor(request), **(body.params or {}))
+    by = _actor(request)
+    began = time.monotonic()
+    try:
+        outcome = await actions.perform(name, by=by, **(body.params or {}))
+    finally:
+        # `getattr`: the route must never fail on HOW it was called — a caller with no `via` (a
+        # test double, a door that names none) is still timed, as an unnamed front
+        _said_when_slow(name, time.monotonic() - began, getattr(by, "via", "") or "-")
     _forget_after((name or "").strip().lower(), body.params)
     payload: dict[str, object] = {"ok": outcome.ok, "message": outcome.message,
                                   "code": outcome.code, "data": dict(outcome.data)}
@@ -5048,6 +5028,21 @@ def deployment_version() -> dict:
     """Which version this deployment runs: the package, the image, the kind of address the engine
     is reached at, and every add-on installed, with its distribution, version, axis and kind."""
     return health.version()
+
+
+@app.get(factory_health.PATH, **_reads(read_models.HealthRead))
+async def factory_health_read() -> JSONResponse:
+    """The factory's state in one answer a monitor can poll and alarm on: the overall status (the
+    worst check), the factory's checks and the same checks for every project — each a stable name,
+    `ok`/`warn`/`fail`/`unknown`, its value, its threshold, since when and one sentence. Bounded by
+    `BEEVERFORGE_HEALTH_DEADLINE`; each source read at most once per window; asking changes
+    nothing. Every check is documented in `docs/reference/health.md`.
+
+    ON THE LOOP, AND IT HOLDS NO THREAD OF THE EXECUTOR: every blocking read runs on a thread of its
+    own (`factory_health._on_a_thread`), as readiness's checks do. ALWAYS 200 while the answer
+    could be made: the status is in the body, which is what a monitor alarms on; a 503 would read
+    as "the panel is down" to a check that only looks at the code."""
+    return JSONResponse(await factory_health.report(), headers=_NO_CACHE)
 
 
 def server_words() -> dict:

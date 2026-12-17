@@ -183,23 +183,24 @@ def test_a_fact_is_staged_in_the_words_the_marker_carries():
 
 def test_the_branch_still_judges_what_the_role_proposed():
     """The checks before the question are the branch's, unchanged: a requirement already agreed is
-    said so after the role's reply, with no name in front of it, and nothing is staged."""
+    said so, with no name in front of it, and nothing is staged. CHANGED ON PURPOSE (2026-12-13):
+    in place of the reply that announced the agreement, not under it."""
     said = "Entendi: o requisito 66 fica acordado.\n[[ACORDO: REQ-0066]]"
 
     asked, staged = _turn("pode aceitar o 66", said, _Req(status="accepted"))
 
     assert staged is None, staged
-    assert asked.startswith("Entendi: o requisito 66 fica acordado.\n\n"), asked
+    assert asked.startswith("O requisito 66") and "fica acordado" not in asked, asked
     assert "Nina:" not in asked, asked
 
 
-def test_a_requirement_that_does_not_exist_is_said_after_the_reply():
+def test_a_requirement_that_does_not_exist_is_said_instead_of_the_reply():
     said = "Vou registrar no 70.\n[[REGISTRO: REQ-0070; o corte é dia 25]]"
 
     asked, staged = _turn("anota no 70 que o corte é dia 25", said)
 
     assert staged is None, staged
-    assert asked.startswith("Vou registrar no 70.\n\n") and "70" in asked[20:], asked
+    assert "Vou registrar" not in asked and "70" in asked, asked
 
 
 def test_the_sentence_alone_acts_no_more():
@@ -248,7 +249,9 @@ def test_prose_in_the_marker_is_not_an_act(said, caplog):
 
     assert answer.gesture == "" and answer.gesture_args == {}, (said, answer)
     assert answer.text == "Certo.", answer.text
-    assert "BEEVERFORGE_PRODUCT_LOST_MARKER an act-shaped marker" in caplog.text, caplog.text
+    # THE NET NAMES THE ACT (the sandbox check of 2026-12-12), and the engine says it in the reply
+    assert "BEEVERFORGE_PRODUCT_LOST_MARKER act=" in caplog.text, caplog.text
+    assert answer.lost_acts, answer
 
 
 def test_an_act_left_open_is_lost_loudly(caplog):
@@ -256,7 +259,7 @@ def test_an_act_left_open_is_lost_loudly(caplog):
         answer = read_answer("Certo.\n[[ACORDO: REQ-66")
 
     assert answer.gesture == "" and answer.text == "Certo.", answer
-    assert "BEEVERFORGE_PRODUCT_LOST_MARKER an act-shaped marker" in caplog.text, caplog.text
+    assert "BEEVERFORGE_PRODUCT_LOST_MARKER act=agree how=unclosed" in caplog.text, caplog.text
 
 
 def test_a_marker_that_is_not_an_act_is_not_called_a_lost_one(caplog):
@@ -304,21 +307,23 @@ def test_the_person_who_asked_for_two_is_told_the_second_waits():
     asked, staged = _turn("aceita o 66 e anota que usamos Primavera", _TWO)
 
     assert staged and staged["kind"] == "accept", (staged, asked)
-    note = asked.index("Um de cada vez")
+    # NAMED BY WHAT IT WOULD HAVE DONE, AND WHY (2026-12-14), never "one at a time"
+    note = asked.index("Fora desta proposta: preparar o fato a guardar")
     assert asked.startswith("Certo.\n\n") and note < asked.index("Confirma"), asked
+    assert "uma proposta leva um tipo de decisão" in asked, asked
 
 
 def test_where_nothing_was_staged_there_is_no_first_act_to_wait_for():
     asked, staged = _turn("aceita o 66 e anota que usamos Primavera", _TWO,
                           _Req(status="accepted"))
 
-    assert staged is None and "Um de cada vez" not in asked, (staged, asked)
+    assert staged is None and "Fora desta proposta" not in asked, (staged, asked)
 
 
 def test_one_reply_with_one_act_says_nothing_about_a_second():
     asked, _staged = _turn("pode aceitar o 66", "Certo.\n[[ACORDO: REQ-66]]")
 
-    assert "Um de cada vez" not in asked, asked
+    assert "Fora desta proposta" not in asked, asked
 
 
 def test_a_change_waiting_on_the_person_outranks_an_act_on_a_requirement():
@@ -334,14 +339,15 @@ def test_every_act_is_taught_with_the_sentence_that_says_what_comes_next():
         assert marker in STAGING_MARKERS, marker
 
 
-def test_the_prompt_asks_for_one_act_per_reply():
-
+def test_the_prompt_asks_for_a_marker_for_every_act():
+    """Was "one act per reply": the role then dropped the second act a person asked for, and said
+    it could only propose one thing at a time (2026-12-14)."""
     from tests.the_po_turn_bed import role_source
 
     src = role_source()
 
-    assert "never from a fixed sentence. ONE ACT PER REPLY: when they ask" in src
-    assert "end with the first and say in your reply that the other comes after" in src
+    assert "never from a fixed sentence. EVERY ACT THEY ASKED FOR has its" in src
+    assert "never say you can do one thing at a time" in src
 
 
 # ── the guard ───────────────────────────────────────────────────────────────────────────────────
@@ -362,8 +368,15 @@ STILL_BY_A_SENTENCE: dict[str, str] = {}
 #: question after the Tech Lead's cards, chained behind a first yes (`confirm._what_waits_after_the_cards`) —
 #: the requester's plain yes to it is what `confirm._confirm_manual_verify` writes into the card.
 #: And the person's answer in a needs-action conversation (flow v2 lot 5), staged by the engine for
-#: the confirmation "your answer for the Tech Lead" (`engine._offer_the_answer`).
-STAGED_BY_THE_FACTORY = {"manual_verify", "tl_answer"}
+#: the confirmation "your answer for the Tech Lead" (`engine._offer_the_answer`). And the run of the
+#: project's pipeline that would hold a card's results (`engine._offer_the_test_run`): the marker
+#: only asks for the evidence, and the platform offers the run when there is none.
+STAGED_BY_THE_FACTORY = {"manual_verify", "tl_answer", "tests"}
+
+#: THE KIND SEVERAL MARKERS OF ONE ACT ARE STAGED AS (the call of 2026-12-12): every
+#: `[[ESPERA: …]]` or `[[FECHAR: …]]` of one reply, one proposal for one yes (`role.BATCHED_ACTS`)
+#: — and what cards wait for beside the cards that go in the queue (`engine._stage_together`)
+STAGED_AS_A_BATCH = {"batch", "together"}
 
 
 def test_every_staging_marker_says_what_it_stages():
@@ -373,7 +386,7 @@ def test_every_staging_marker_says_what_it_stages():
 def test_every_act_the_role_has_is_one_it_can_propose_or_is_still_listed():
     """THE NEXT ACT CANNOT BE ADDED THE OLD WAY. A kind the confirmation executes is staged by a
     marker the model can write, or is on the shrinking list of kinds a sentence still reaches."""
-    proposed = set(STAGED_BY.values()) | STAGED_BY_THE_FACTORY
+    proposed = set(STAGED_BY.values()) | STAGED_BY_THE_FACTORY | STAGED_AS_A_BATCH
 
     assert set(_EXECUTORS) - proposed == set(STILL_BY_A_SENTENCE), (
         set(_EXECUTORS) - proposed, set(STILL_BY_A_SENTENCE))

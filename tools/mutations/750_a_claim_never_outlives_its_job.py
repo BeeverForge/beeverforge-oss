@@ -134,7 +134,9 @@ MUTATIONS = [
     # ── 3. every ending releases its own claim ─────────────────────────────────────────────────
     ("a job that returns releases nothing",
      WF,
-     "        if result.state not in _PARKS_KEEP_THE_CLAIM:\n            await self._release_claim(params)\n",
+     # re-pinned 2026-12-10: an ending for refinement releases its claim too
+     "        if refined or result.state not in _PARKS_KEEP_THE_CLAIM:\n"
+     "            await self._release_claim(params)\n",
      ""),
 
     ("a park a person answers releases its card",
@@ -191,9 +193,10 @@ MUTATIONS = [
 
     ("a stop that could not release says nothing of the claim",
      CATALOG,
-     "        f\"the beginning, so whatever that run had in flight is gone.\"\n"
+     # re-pinned 2026-12-10: the stop's answer says what lets the card start again
+     "        f\"or a product admin starts it as it is — whatever that run had in flight is gone.\"\n"
      "        + (f\" {claim['said']}\" if claim[\"said\"] else \"\"),\n",
-     "        f\"the beginning, so whatever that run had in flight is gone.\",\n"),
+     "        f\"or a product admin starts it as it is — whatever that run had in flight is gone.\",\n"),
 
     ("a stop asks the worker on a board nobody shares",
      CATALOG,

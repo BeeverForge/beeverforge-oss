@@ -135,9 +135,10 @@ MUTATIONS = [
      "            carried = [arg]",
      LANGUAGE),
 
+    # re-pinned 2026-12-11 (ready-before-the-lane): the comment said once joined the surfaces
     ("a close's reason is not counted as words a person reads", LANGUAGE,
      "SURFACES = {\"notify\", \"_notify\", \"_say_on_ticket\", \"_coord_say\", \"comment\", "
-     "\"close_ticket\"}",
-     "SURFACES = {\"notify\", \"_notify\", \"_say_on_ticket\", \"_coord_say\", \"comment\"}",
+     "\"close_ticket\",\n",
+     "SURFACES = {\"notify\", \"_notify\", \"_say_on_ticket\", \"_coord_say\", \"comment\",\n",
      LANGUAGE),
 ]

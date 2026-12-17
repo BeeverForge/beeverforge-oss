@@ -31,6 +31,7 @@ A missing one fails when the adapter is built, not on the first call inside a jo
 from __future__ import annotations
 
 import base64
+import http.client
 import json
 import logging
 import re
@@ -67,9 +68,11 @@ class AzureDevOpsError(RuntimeError):
     not known (no answer, a 5xx: it may have been done), which is the difference between a call
     that may be repeated and one that must be looked up first (#515)."""
 
-    def __init__(self, *args: object, status: int | None = None) -> None:
+    def __init__(self, *args: object, status: int | None = None, unreached: bool = False) -> None:
         super().__init__(*args)
         self.status = status
+        #: the request never got an answer (a reset, a timeout): asking again may succeed
+        self.unreached = unreached
 
 
 def coordinates(project, *, ref) -> tuple[str, str]:
@@ -445,7 +448,8 @@ class AzureDevOpsClient:
 
     def call(self, method: str, path: str, *, body: dict | list | None = None,
              params: dict | None = None, project_scoped: bool = True,
-             content_type: str = "application/json", api_version: str | None = None) -> dict:
+             content_type: str = "application/json", api_version: str | None = None,
+             timeout: float = 60) -> dict:
         """One ADO request. Returns the parsed body ({} when the server sends none).
 
         RAISES on failure rather than returning a sentinel: every caller here is deciding
@@ -487,8 +491,25 @@ class AzureDevOpsClient:
         if data is not None:
             req.add_header("Content-Type", content_type)
 
+        # A READ IS ASKED AGAIN WHEN THE NETWORK OR THE SERVER FAILED IT, NOT WHEN IT WAS REFUSED
+        # (a connection reset ended a deploy watch, and its card sat merged for a day). Only a GET:
+        # a write that was sent may have been done.
+        tries = _READ_TRIES if method.upper() == "GET" else 1
+        for attempt in range(1, tries + 1):
+            try:
+                return self._answer(method, path, req, timeout)
+            except AzureDevOpsError as exc:
+                if attempt == tries or not _transient(exc):
+                    raise
+                log.info("%s %s failed (%s), asking again (%d of %d)", method.upper(), path,
+                         str(exc)[:120], attempt + 1, tries)
+                time.sleep(_READ_BACKOFF * 2 ** (attempt - 1))
+        raise AssertionError("unreachable")  # pragma: no cover
+
+    def _answer(self, method: str, path: str, req, timeout: float) -> dict:
+        """One request sent, its answer parsed (`call`)."""
         try:
-            with urllib.request.urlopen(req, timeout=60) as resp:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
                 raw = resp.read().decode() or ""
         except urllib.error.HTTPError as exc:
             detail = ""
@@ -508,8 +529,10 @@ class AzureDevOpsClient:
                 + (f": {_readable(detail)}" if detail else ""),
                 status=exc.code,
             ) from exc
-        except urllib.error.URLError as exc:
-            raise AzureDevOpsError(f"{method.upper()} {path} could not be reached: {exc}") from exc
+        except (urllib.error.URLError, OSError, http.client.HTTPException) as exc:
+            # (a reset while the body is read arrives as a bare `ConnectionResetError`)
+            raise AzureDevOpsError(f"{method.upper()} {path} could not be reached: {exc}",
+                                   unreached=True) from exc
 
         if not raw.strip():
             return {}
@@ -556,6 +579,19 @@ class AzureDevOpsClient:
                 f"an unread gate looks like when it is read as an absent gate. Nothing was "
                 f"changed; this is safe to repeat.")
         return out
+
+
+#: How often a read is sent before it is given up, and the wait before the second (it doubles).
+_READ_TRIES = 4
+_READ_BACKOFF = 1.0
+
+
+def _transient(exc: AzureDevOpsError) -> bool:
+    """Whether a failed request may succeed when asked again: it got no answer (a reset, a
+    timeout), or the server said it was busy or broken (429, 5xx). A refusal (401, 403, 404) is
+    the answer."""
+    status = exc.status
+    return exc.unreached or (status is not None and (status == 429 or 500 <= status < 600))
 
 
 def _readable(detail: str) -> str:

@@ -59,8 +59,9 @@ MUTATIONS = [
      "a\n"
      "                            # context of its own), and a missing class is the ordinary "
      "case.\n"
-     "                            profile=getattr(self, \"_profile\", None))",
-     "                            )"),
+     # RE-PINNED 2026-12-10: the product's documents are handed after it (builder-has-the-product)
+     "                            profile=getattr(self, \"_profile\", None),",
+     "                            "),
 
     ("the merge gate is not told the class, which does not merely disable the strengthening: "
      "`manifest.profile and profile is None` then holds EVERY project that declares any class, "

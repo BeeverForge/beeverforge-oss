@@ -391,7 +391,7 @@ def test_the_delivery_she_announces_is_recorded(store, monkeypatch):
     rows = [open_loop(DELIVERY, "7", owner="product", ts="2026-07-28T10:00:00+00:00",
                       context={"issues": "500"})]
     monkeypatch.setattr(channel_pkg, "build_channel", lambda p=None: _Channel())
-    monkeypatch.setattr(loop_store, "read", lambda project: list(rows))
+    monkeypatch.setattr(loop_store, "read", lambda project, **_k: list(rows))
     monkeypatch.setattr(loop_store, "write", lambda project, loops: len(loops))
 
     done = [Ticket(number=500, title="a", state="closed", column="Done", body="")]

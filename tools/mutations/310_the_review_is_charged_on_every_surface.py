@@ -66,6 +66,11 @@ MUTATIONS = [
      # re-pinned for #1143: the tests red on the base too ride on the result
      "                auto_merge=not red_on_base, review=review, validations=validations,\n"
      "                base_red=list(red_on_base),\n"
+     # re-pinned: the tests this pass names travel with its result
+     "                named_tests=[NamedTest(criterion=n, test=t) for n, names in "
+     "self._handed.items()\n"
+     "                             for t in names] or None,\n"
+     "                agent_passes=list(passes) if pushed else [],\n"
      "            )))\n",
      "            return as_left(RunResult(\n"
      "                ticket_id=ticket.id, state=JobState.PR_OPEN, branch=branch,\n"
@@ -74,14 +79,14 @@ MUTATIONS = [
      "            ))\n"),
 
     ("THE RE-REVIEW AS IT WAS: the total, and not the row it is made of", MACHINE,
+     # re-pinned 2026-12-12: the re-review hands back what it read of the head and the merge
      "            return self._charged(RunResult(\n"
      "                ticket_id=ticket.id, state=JobState.PR_OPEN, branch=branch, review=review,\n"
-     "                code_changed=False,\n"
-     "            ))\n",
-     "            return RunResult(\n"
+     "                code_changed=False, auto_merge=merges, **head,\n",
+     "            return (RunResult(\n"
      "                ticket_id=ticket.id, state=JobState.PR_OPEN, branch=branch, review=review,\n"
-     "                code_changed=False, total_cost_usd=self._reported_cost(),\n"
-     "            )\n"),
+     "                total_cost_usd=self._reported_cost(),\n"
+     "                code_changed=False, auto_merge=merges, **head,\n"),
 
     ("a CI repair keeps the rows a previous call on the same runner counted", MACHINE,
      "        self._agent_runs = []\n"

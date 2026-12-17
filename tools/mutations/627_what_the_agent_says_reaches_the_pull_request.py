@@ -31,7 +31,8 @@ MUTATIONS = [
      '        lines += ["", *_account_lines(_account_of(result))]\n'
      '        if result.review is not None:\n            lines += ["", *_review_lines(result.review)]\n'),
     ("the account is the capped summary, not the whole final message", MACHINE,
-     "            account = final_text(agent_result)\n",
+     # re-pinned 2026-12-13: without the block that names each criterion's test
+     "            account = without_proven_by(final_text(agent_result))\n",
      "            account = agent_result.summary\n"),
     # ── nothing the agent writes poses as the platform ─────────────────────────────────────────
     ("agent rows are written unquoted", MACHINE,
@@ -245,13 +246,15 @@ MUTATIONS = [
     # the anchor ends at the count, which the re-review's deeper indentation still keeps unique
     ("the first review is handed the agent's account", MACHINE,
      "                    review_input=ReviewInput(\n"
-     "                        ticket=ticket, diff=diff, validations=result.validations,\n"
+     "                        ticket=ticket, diff=self._for_review(diff, ws),\n"
+     "                        validations=result.validations,\n"
      "                        **self._review_constraints(ticket, diff, result.validations),\n"
      "                    ),\n"
      "                )\n"
      "                self._count_review(result.review)\n",
      "                    review_input=ReviewInput(\n"
-     "                        ticket=ticket.model_copy(update={\"context\": account}), diff=diff,\n"
+     "                        ticket=ticket.model_copy(update={\"context\": account}),\n"
+     "                        diff=self._for_review(diff, ws),\n"
      "                        validations=result.validations,\n"
      "                        **self._review_constraints(ticket, diff, result.validations),\n"
      "                    ),\n"

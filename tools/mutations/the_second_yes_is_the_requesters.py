@@ -5,10 +5,10 @@ TEST = "tests/test_the_second_yes_is_the_requesters.py"
 MUTATIONS = [
     ("the act does not ask whose yes it is",
      "beeverforge/product/module.py",
-     "        refused = _not_the_requester(cfg, actor=actor, "
-     "requester=getattr(req, \"asked_by\", \"\"),\n",
-     "        refused = \"\" and _not_the_requester(cfg, actor=actor, "
-     "requester=getattr(req, \"asked_by\", \"\"),\n"),
+     "        refused = _not_the_requester(\n"
+     "            getattr(self.project, \"product\", None), actor=actor,\n",
+     "        refused = \"\" and _not_the_requester(\n"
+     "            getattr(self.project, \"product\", None), actor=actor,\n"),
 
     ("the configuration is ignored — an admin is always let through",
      "beeverforge/product/module.py",

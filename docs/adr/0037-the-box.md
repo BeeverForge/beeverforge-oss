@@ -399,3 +399,27 @@ and reads a computed answer back, once after an install or an upgrade.
 
 Not decided here: a setting that pins or upgrades the harness version separately from the worker
 image, which #740 also asked for.
+
+## Amended 2026-12-13 — a preparation the repository's own files break is the builder's, once
+
+A failing `setup:` stopped the job for a person whatever failed. D3's reason stands — an agent must not
+write a change against an environment that does not work — but for one kind of failure the repair IS a
+change to the repository: a lockfile out of step with its manifest stopped every card of a project for
+a one-line commit.
+
+- **Whose it is comes from the command, its exit code and its output**
+  (`orchestrator/setup_failure.py::whose`), never from a model: a refused credential, the network and
+  the box say so in words of their own. What cannot be placed is the repository's, because the pass
+  that follows is bounded and checked.
+- **One pass, then the setup again from its first command.** The pass may change nothing and say the
+  cause is elsewhere. Its commit is part of the change, so the gates, the protected paths, the review
+  and the pull request see it like any other, and a card whose builder then does nothing has still
+  delivered nothing.
+- **What stops, stops at the operators** (`RunResult.operators_only`): the park's notice goes out as
+  before and names no creator. Its declared cause is the project's when the files are, so nothing
+  retries it by itself.
+- **The test inventory's baseline** is still the base's after a pass that touched no test, and is not
+  taken after one that did.
+
+Not chosen: letting the builder change `setup:` itself. The manifest is what checks the builder, and
+the protected paths keep it so.

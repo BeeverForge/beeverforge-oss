@@ -117,6 +117,19 @@ def _sink(ports):
         return None
 
 
+#: Where a delivery that carries its proof is taken from, besides where the factory holds a card.
+_WHERE_A_PROOF_DELIVERS = frozenset({State.BACKLOG, State.TODO})
+
+
+def _proven(facts: Mapping[str, object] | None) -> bool:
+    """Whether `facts` carry a later green run's proof that it contains the card's merge:
+    `deploy = {status: "success", run_sha, merge_sha}` as `later_deploy.Proof.facts` writes it."""
+    deploy = (facts or {}).get("deploy")
+    return (isinstance(deploy, Mapping) and str(deploy.get("status") or "") == "success"
+            and bool(str(deploy.get("run_sha") or "").strip())
+            and bool(str(deploy.get("merge_sha") or "").strip()))
+
+
 def transition(project, card: str, event: CardEvent, *, by: str, why: str = "",
                facts: Mapping[str, object] | None = None, event_id: str = "",
                act: Callable[[], object] | None = None, tracker=None, board=None,
@@ -190,6 +203,14 @@ def transition(project, card: str, event: CardEvent, *, by: str, why: str = "",
             # already wrote to the card is not written again. The box's and the settle's `merged`
             # are not this and stay refused
             refusal = None
+        if (refusal is not None and event is CardEvent.DELIVERED
+                and seen.state in _WHERE_A_PROOF_DELIVERS and _proven(facts)):
+            # A DELIVERY THAT CARRIES ITS PROOF (seen on a deployment): a card merged before the
+            # record existed, moved off its park as "not started", sits in the Backlog — and a
+            # later green run of its pipeline contains its merge. The proof (`later_deploy.Proof`:
+            # the run, its commit, the merge it contains) is the fact the table's HELD stands in
+            # for; nothing without it is delivered from there — a person's move never carries one
+            refusal = None
         if refusal is not None and acted and seen.state is after(event, {**(facts or {}),
                                                                         "before": ""}):
             # THE ENGINE ACTED, AND THE JOB'S OWN ENDING GOT THERE FIRST: a person's skip signals
@@ -262,10 +283,28 @@ def transition(project, card: str, event: CardEvent, *, by: str, why: str = "",
             stop.wrote()
         if publish:     # one action made of several moves publishes once, at its last
             _publish_the_board(ports)
+        # WHAT THE CARD WAS BLOCKED ON IS SETTLED WHEN IT MOVES ON (K4): its open needs-action
+        # conversations, at the door, the moment the move is applied — never on a poll
+        _settle_what_it_blocked(project, card, event, by=by, facts=known, language=language)
         return Transition(card=card, event=event, event_id=this_id, seq=row.seq,
                           before=seen.state, after=lands, effects=tuple(done),
                           recorded=recorded, facts=known)
     return Transition(card=card, event=event, refused=card_raced(ref=card, language=language))
+
+
+def _settle_what_it_blocked(project, card: str, event: CardEvent, *, by: str, facts,
+                            language) -> None:
+    """The card's open needs-action conversations, settled when `event` moved it on
+    (`action_sessions.after_the_card_moved`). Never raises: the move stands."""
+    try:
+        from beeverforge.product import action_sessions
+
+        if action_sessions.moved_on(event, facts, by=by):
+            action_sessions.after_the_card_moved(project, card, event, by=by, facts=facts,
+                                                 language=language)
+    except Exception as exc:  # noqa: BLE001 — the transition is applied; the log says the rest
+        log.warning("BEEVERFORGE_NEEDS_ACTION_NOT_SETTLED card=%s event=%s (%s)", card,
+                    event.value, str(exc)[:160])
 
 
 def _publish_the_board(ports) -> None:

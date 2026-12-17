@@ -37,15 +37,18 @@ MUTATIONS = [
      # re-pinned 2026-09-07: the call carries the answered gaps now (ADR-0048 §7, #82)
      "        survey, ask=ask_fn, budget=budget, modules=wanted, commit=commit,\n"
      "        generated_at=generated_at, language=getattr(project, \"language\", None),\n"
-     "        fingerprints=fingerprints, answered=answered)\n    return Authored(concepts, gaps, mode)",
+     # re-pinned 2026-12-14: the authoring keeps why each module asked for was not described
+     # re-pinned 2026-12-15: every cited file is fingerprinted by the anchorer, no table is passed
+     "        answered=answered)\n    # WHY A MODULE ASKED FOR",
      "        survey, ask=ask_fn, budget=budget, commit=commit,\n"
      "        generated_at=generated_at, language=getattr(project, \"language\", None),\n"
-     "        fingerprints=fingerprints, answered=answered)\n    return Authored(concepts, gaps, mode)"),
+     "        answered=answered)\n    # WHY A MODULE ASKED FOR"),
 
     ("the covering writes nothing",
      "beeverforge/onboarding/cover.py",
-     "    write_okf(bundle, manifest=manifest, concepts=authored.concepts)",
-     "    write_okf(bundle, manifest=manifest, concepts=[])"),
+     # re-pinned 2026-12-14: the write names the descriptions it replaces (#1460)
+     "    write_okf(bundle, manifest=manifest, concepts=authored.concepts, replaced=replaced)",
+     "    write_okf(bundle, manifest=manifest, concepts=[], replaced=replaced)"),
 
     ("every path is claimed covered",
      "beeverforge/onboarding/cover.py",

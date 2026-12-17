@@ -11,7 +11,14 @@ from pydantic import BaseModel, Field
 
 from beeverforge.adapters.sandbox.registry import DEFAULT_BOX_IMAGE, BoxTraits, box_traits
 from beeverforge.contracts.project import ADJUST_PASSES
-from beeverforge.contracts.run import RunResult
+from beeverforge.contracts.review import ReviewResult
+from beeverforge.contracts.run import (
+    DeliveredDocument,
+    ExpectedArtefact,
+    PassAccount,
+    RunResult,
+    SetupRepair,
+)
 from beeverforge.preview.plan import Layout, PreviewPlan
 
 #: The box a deployment gets when it says nothing: the local container, the reference path.
@@ -184,6 +191,20 @@ class RunJobInput(BaseModel):
     #: first run.
     another_pass: str = ""
     change: int = 0
+    #: WHAT AN EARLIER ATTEMPT OF THIS JOB WROTE IN ITS OUTBOX (T7): the documents the card
+    #: delivers into the context repository, carried by a pause or a hold and written back into
+    #: the next attempt's outbox before its builder runs — a pause loses none of them. Empty on a
+    #: first attempt, and for a card that delivers code.
+    outbox: list[DeliveredDocument] = Field(default_factory=list)
+    #: THE BUILDER NAMES THE TEST THAT PROVES EACH CRITERION, and the end looks for each (proof at
+    #: the source). Set by the workflow of a job that began after the rule (`_NAMES_ITS_TESTS`);
+    #: False is every job recorded before it, whose builder was never asked: read per card.
+    names_tests: bool = False
+    #: HOW MANY TIMES THIS JOB ALREADY TRIED A SERVICE THAT DID NOT ANSWER AGAIN, and that it does
+    #: so by itself: the box then calls no person about such a stop and says a usage limit once
+    #: (`JobRunner._the_job_tries_again`). None is a run nothing tries again for: one of a job
+    #: begun before this, or by hand.
+    tried_again: int | None = None
 
 
 class PreflightInput(BaseModel):
@@ -212,14 +233,39 @@ class PreflightVerdict(BaseModel):
     #: about that area before anything is spent (issue #33, decision 2).
     touches: list[str] = []
     #: WHAT THE TECH LEAD DECIDED THE CARD WAITS FOR (#1025), when it was asked: one entry per
-    #: open card the card's text names, `{"card", "waits": bool, "because": the sentence}`. [] when
-    #: nothing was asked, which is every card already decided.
+    #: open card the card's text names, `{"card", "waits": bool, "because": the sentence}`, and one
+    #: per wait written in words that name no card, `{"wait": N, "cards": [...], "because"}`
+    #: (`waits.meant`). [] when nothing was asked, which is every card whose waits are cards.
     waits: list[dict] = []
     #: a `split` of a project that declares a size rule must give every child its own criteria
     #: (upgrade, failure paths, real conditions, release note — `orchestrator/child_criteria.py`).
     #: False for a verdict from before this field, and for every project that declares no rule.
     child_criteria_required: bool = False
     degraded: str | None = None  # why the gate fell back to fit (None = clean judgment)
+    #: THE REHEARSAL'S PLAN (ready-before-the-lane §3): its steps as the answer gave them (one per
+    #: criterion: `reads`, `changes`, `creates`, `check`), the items it said are missing, and
+    #: whether the answer carried either — parsed by `runtime/rehearsal.py`, verified by the
+    #: platform before anything is taken from them. Empty for an answer before the plan.
+    steps: list[dict] = []
+    missing: list[dict] = []
+    planned: bool = False
+    #: the verified plan, rendered as the builder's `## Plan` ("" when there is none)
+    plan: str = ""
+    #: what took the verdict (`ready.KINDS`), and the cause a card that is not ready was routed by
+    kind: str = ""
+    cause: str = ""
+    #: IN SHADOW (`ready.mode_of`): the sentence the door WOULD have refused the card with — the
+    #: verdict is `fit`, the card starts, and this is why it would not have. "" on every other.
+    would_have_held: str = ""
+
+
+class ReadyInput(BaseModel):
+    """The cards the pickup would start, asked BEFORE THE LANE whether each is verified
+    (ready-before-the-lane): the door runs on the worker, between the scan and the start, and
+    answers the ones that may start, in order."""
+
+    project: str
+    issues: list[str] = []
 
 
 class GatherInput(BaseModel):
@@ -272,6 +318,25 @@ class SettleByCheckInput(BaseModel):
     result: RunResult
 
 
+class PrEndingInput(BaseModel):
+    """The question a job asks of its open pull request, on its own, until the answer changes:
+    has it ended? `known` is the last answer (`open` | `unreadable`); `only_the_end` stops telling
+    the two apart, for a forge that answers one minute and not the next for days."""
+
+    project: str
+    pr_url: str
+    known: str = "open"
+    only_the_end: bool = False
+
+
+class PrSeen(BaseModel):
+    """What the forge says of a pull request now: `merged` | `closed` | `open` — or `unreadable`,
+    with why, which is none of the three."""
+
+    status: str
+    why: str = ""
+
+
 class CiRepairInput(BaseModel):
     """One CI-repair pass on an open PR (ADR-0004): the durable loop calls it when CI is red."""
 
@@ -298,6 +363,12 @@ class AdjustedInput(BaseModel):
     pass_number: int = 1
     by: str = ""
     instruction: str = ""
+    #: what the pass changed, and the files among them it put back as the base has them
+    #: (`RunResult.pass_changed`, `pass_restored`) — said on the card's record
+    changed: list[str] = Field(default_factory=list)
+    restored: list[str] = Field(default_factory=list)
+    #: whether the pass's changes were measured at all: an empty `changed` is then "changed no file"
+    measured: bool = False
 
 
 class AdjustInput(BaseModel):
@@ -353,6 +424,53 @@ class ReviewPassInput(BaseModel):
     attempt: int = 1
     #: which change of the card the pull request is (#448 slice 4) — it names the branch
     change: int = 0
+    #: WHAT THE FIRST MERGE DECISION READ (`RunResult.decision_inputs`, K8 of the call of
+    #: 2026-12-11): handed to the re-review so it asks the same `should_auto_merge` on its new
+    #: verdict. `None` — a history from before it — decides nothing again.
+    decided_from: dict | None = None
+
+
+class ReReviewSaidInput(BaseModel):
+    """What a re-review came to, to be said on the card (K8): the new verdict and whether the
+    policy now merges it, or — `review` None — the reason nothing was read again."""
+
+    project: str
+    issue: str
+    pr_url: str
+    review: ReviewResult | None = None
+    merges: bool = False
+    reason: str = ""
+
+
+class PrDescriptionInput(BaseModel):
+    """What a pull request's description must say now (`activities.refresh_pr_description`): the
+    latest verdict, the setup repair the change carries, and the passes it has had. The loosening
+    paragraph is not carried here: it is read from the pull request's diff as it stands."""
+
+    project: str
+    issue: str
+    pr_url: str
+    review: ReviewResult | None = None
+    setup_repair: SetupRepair | None = None
+    passes: list[PassAccount] = Field(default_factory=list)
+    #: The card's result as the job holds it, WITHOUT its long texts: what "how each criterion is
+    #: proven" is composed from, with the latest review in place of the first.
+    proof_of: RunResult | None = None
+
+
+class WhoActsInput(BaseModel):
+    """Who acts on a stopped card now, to be said on it (`voice.NARRATION`, key `said`): the
+    factory trying a service again, the operators once it stopped trying, a person after the Tech
+    Lead's pass settled nothing."""
+
+    project: str
+    issue: str
+    said: str
+    #: what did not answer, in the classifier's word (`voice.DETAIL`)
+    detail: str = ""
+    minutes: int = 0
+    hours: int = 0
+    tries: int = 0
 
 
 class PromoteInput(BaseModel):
@@ -523,6 +641,20 @@ class ProductBreakdownInput(BaseModel):
     #: the language that conversation speaks, which the sentence it is told is written in — the
     #: project's when empty (#432: a conversation is answered in its own language)
     language: str = ""
+    #: HOW MANY ROUNDS OF THE BREAKDOWN FOLLOW THIS ONE — set by `ProductBreakdownWorkflow` on each
+    #: round it runs, never by a door. A card only its writer can mend is asked for again on the
+    #: next round while one is left, and told to the operators when none is. 0 by default, so a
+    #: workflow started before rounds existed, which runs no other, never promises one.
+    rounds_left: int = 0
+
+
+#: THE MOST ROUNDS ONE BREAKDOWN RUNS: the first, and one more for the cards only their writer can
+#: mend (`ProductBreakdownWorkflow`). Each round decomposes the requirement again, handed the cards
+#: the first filed as the ones the requirement already has (`carrying`): a front one of them carries
+#: is reused (`_reused_card`), and one of the same title is found (`title_exists`), rather than
+#: filed twice. So the bound is the cost of a second decomposition, once. Past it, the operators
+#: are told.
+BREAKDOWN_ROUNDS = 2
 
 
 def breakdown_workflow_id(project: str, number: int) -> str:
@@ -541,7 +673,7 @@ class ProductQueueInput(BaseModel):
     the same route rather than a third one."""
 
     project: str
-    limit: int = 5
+    limit: int = 20  # `product.queue.PROPOSED_AT_ONCE`
 
 
 class ProductCardInput(BaseModel):
@@ -687,6 +819,11 @@ class Arrival(BaseModel):
     direct: bool = False
     mentions_role: bool = True
     took_part: bool = False
+    #: The conversation is one THE PLATFORM OPENED TO ASK this speaker something — a needs-action
+    #: conversation — so the message is for the role whatever it mentions (ADR-0051 D14 as
+    #: amended). The door reads it from the conversation's registry (`action_sessions.asks`).
+    #: Defaults to no, so an arrival admitted before it existed is read as it always was.
+    asked: bool = False
     #: WHAT KIND OF ITEM THIS IS in the conversation's line (#267 slice 3). "" is a message — or,
     #: with `replies`, the answer to one, published the moment it arrives. `EVENT_KIND` is
     #: something that HAPPENED, which the role announces (`door.announce`): it carries its replies
@@ -868,6 +1005,8 @@ class HoldSyncInput(BaseModel):
     issue: str
     state: str = "on_hold"
     note: str = ""
+    #: Who merged the pull request by hand, for the `merged` row's `by` ("" when the job did).
+    merged_by: str = ""
     #: The job's pull request, for the ending row `record_outcome` writes (#609). `""` for an input
     #: recorded before this field, or a job that opened none.
     pr_url: str = ""
@@ -879,6 +1018,22 @@ class HoldSyncInput(BaseModel):
     #: The card's own branch, for the diagnosis to read the code the pull request holds and not the
     #: main line (#1022). `""` for an input recorded before this field: the base, as before.
     branch: str = ""
+    #: WHAT THE BUILDER SAID IT LACKED, part by part (`RunResult.refinement_finding`, as a mapping),
+    #: and WHY THE RUN DELIVERED NOTHING (`refinement.cause_of`) — for the end of a run that found
+    #: its card needs refinement (`end_for_refinement`), which routes it by that cause and builds
+    #: the product owner's question from those parts, never from `note`'s prose. None and `""` for
+    #: an input recorded before these fields, or an end with no finding: the note is what is said.
+    finding: dict | None = None
+    cause: str = ""
+    #: WHAT THE RUN COST, for the ESCAPED counter (ready-before-the-lane §4): a run that ended
+    #: without delivery for a cause the door should have caught is counted with its cost. None for
+    #: an input recorded before this field, or a run that reported none.
+    cost_usd: float | None = None
+    #: THE WATCHED DEPLOY'S OWN FACTS, for a park its failure made (T3): `{status, run, run_url,
+    #: stage}` — the run that failed, where to read it and the stage that failed — kept on the
+    #: card's record (`facts["deploy"]`), where the roles read why a deploy failed. None for any
+    #: other park, and for an input recorded before this field.
+    deploy: dict | None = None
 
 
 class ReadyForYouInput(BaseModel):
@@ -902,6 +1057,38 @@ class MergedInput(BaseModel):
     issue: str
     pr_url: str
     stages_follow: bool = False
+    #: Who merged it when a person did, by hand, while the job waited ("" when the job's own merge
+    #: or an account nobody can place): the row's `by`, never "the workflow" for such a merge.
+    merged_by: str = ""
+
+
+class FileDocumentsInput(BaseModel):
+    """THE DOCUMENTS A CARD DELIVERS INTO THE PRODUCT'S CONTEXT REPOSITORY, handed to the worker to
+    file (T7): as the run wrote and the review read them (`RunResult.documents`), what the card
+    delivers (`documents` or `both`), its pull request for `both`, and the title the commit names
+    beside the card. Filing them twice files nothing twice
+    (`authoring.file_delivered_documents`)."""
+
+    project: str
+    issue: str
+    documents: list[DeliveredDocument]
+    delivers: str = "documents"
+    pr_url: str = ""
+    title: str = ""
+
+
+class FiledDocuments(BaseModel):
+    """What filing a card's documents came to: `ok`, the commit they are on, their paths, the link
+    to each where a person reads it (`delivery.document_link`), whether they were all there
+    already, and — when not `ok` — why, in one sentence."""
+
+    ok: bool
+    commit: str = ""
+    paths: list[str] = Field(default_factory=list)
+    links: list[str] = Field(default_factory=list)
+    existed: bool = False
+    repo: str = ""
+    detail: str = ""
 
 
 class DeployWatchInput(BaseModel):
@@ -923,6 +1110,20 @@ class DeployWatchInput(BaseModel):
     #: what settles it — Done and announced when green, held for a person when not. False for a
     #: watch that only informs, and for every watch started before this field.
     delivers: bool = False
+    #: WHAT THE GREEN RUN MUST HAVE PUBLISHED for the card's criteria that name it
+    #: (`RunResult.expected_artefacts`): the watch looks inside the run before it says anything.
+    #: Empty for a card that names none, and for every watch started before this field.
+    expects: list[ExpectedArtefact] = Field(default_factory=list)
+
+
+class RunContentsInput(BaseModel):
+    """What the green run the watch saw published, against what the card's criteria name."""
+
+    project: str
+    issue: str
+    run_url: str | None = None
+    env: str = "dev"
+    expected: list[ExpectedArtefact] = Field(default_factory=list)
 
 
 class DeployStatusInput(BaseModel):
@@ -931,6 +1132,20 @@ class DeployStatusInput(BaseModel):
     project: str
     pr_url: str
     workflow: str
+
+
+class DeployFailureInput(BaseModel):
+    """Why the watched deploy on a card's merge commit failed (T3): read once, by the watch that saw
+    it fail, for the card's record and for the one telling of the operators."""
+
+    project: str
+    issue: str
+    pr_url: str
+    workflow: str
+    env: str = "dev"
+    #: What the watch saw: "failure", "timeout" (never seen to finish), or "" from a watch older
+    #: than this field — so a deploy never seen to finish is never recorded or told as failed.
+    watched: str = ""
 
 
 class DeployNotifyInput(BaseModel):
@@ -945,6 +1160,16 @@ class DeployNotifyInput(BaseModel):
     #: input rather than read inside the activity so the WORKFLOW's history records the address
     #: that was actually announced — a manifest edited mid-watch cannot rewrite what was said.
     url: str = ""
+    #: THE WATCH DELIVERS THE CARD (its deploy is the card's last stage): a failure is then the
+    #: park of a merged card, and the one telling of the operators carries the failing stage, its
+    #: link and the end of its log (`later_deploy.for_operators`) — said by this activity, once, and
+    #: by no other
+    delivers: bool = False
+    #: A GREEN RUN THAT DOES NOT CONFIRM THE CARD (`run_contents`): what the operators are told in
+    #: place of "green", and — for a watch that does not settle the card — what the card is told.
+    #: `""` for any other outcome.
+    told: str = ""
+    note: str = ""
 
 
 class PollInput(BaseModel):
@@ -1024,6 +1249,21 @@ class KnowledgeRefreshInput(BaseModel):
 
     project: str
     issue: str = ""
+
+
+class KnowledgeBehindInput(BaseModel):
+    """A refresh of the code map that failed every try: the project, the merge it was for (`""` for
+    the schedule's), why — the last real cause the tries ended with, `""` when every try was
+    interrupted — how many times it was tried, and whether the last try was INTERRUPTED (its worker
+    stopped answering, as when it is restarted) with the step it was on. The defaults keep a
+    payload written before the last two existed valid."""
+
+    project: str
+    issue: str = ""
+    why: str = ""
+    tries: int = 1
+    interrupted: bool = False
+    step: str = ""
 
 
 class BoxProveInput(BaseModel):
@@ -1142,3 +1382,54 @@ class PreviewStepResult(BaseModel):
     layout: Layout | None = None
     plan: PreviewPlan | None = None
     expires_at: int = 0
+
+
+class CardTestsRun(BaseModel):
+    """The project's pipeline a person asked to run for a card's tests, and where its result is
+    told (`runtime/temporal/card_tests.py`)."""
+
+    project: str
+    card: str
+    pipeline: str
+    branch: str
+    by: str = ""
+    display: str = ""
+    #: the conversation it was asked in; "" for the Tech Lead's, whose thread is the project's
+    conversation: str = ""
+    language: str = ""
+
+
+class CardTestsTold(CardTestsRun):
+    """That run as it goes: whether it was asked for, the run there was before, and its own id
+    once it ended."""
+
+    asked: bool = False
+    before: str = ""
+    run: str = ""
+
+
+class CardComment(BaseModel):
+    """One person's comment, by where it is: its words stay on the card."""
+
+    project: str
+    card: str
+    comment: str
+    #: the minutes until its turn (`comment_watch.Turns`)
+    wait: int = 0
+    #: for the note that its answer is delayed: how many answers come first
+    ahead: int = 0
+
+
+class CardCommentReply(CardComment):
+    """What the Tech Lead answers that comment, worked out and not posted yet."""
+
+    text: str = ""
+    outcome: str = ""
+
+
+class CardCommentMerge(CardComment):
+    """The merge that comment authorised for what the pass it asked for leaves: the passes the job
+    has `left` then, and whether this look is the last (`comments.the_authorised_merge`)."""
+
+    left: int = -1
+    last: bool = False

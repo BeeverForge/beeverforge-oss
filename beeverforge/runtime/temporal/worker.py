@@ -52,9 +52,12 @@ from beeverforge.runtime.temporal.activities import (
     conversation_report,
     conversation_turn,
     coordinator_advise,
+    deploy_failure_detail,
     diagnose_impediment,
     distil_conversations,
+    end_for_refinement,
     fetch_ticket_title,
+    file_documents,
     force_merge_pr,
     gather_context,
     ingest_documents,
@@ -90,16 +93,21 @@ from beeverforge.runtime.temporal.activities import (
     publish_work_history,
     purge_expired_records,
     read_ci_checks,
+    ready_to_start,
     reap_previews,
     record_job_metrics,
     record_outcome,
     refresh_knowledge,
+    refresh_pr_description,
     refresh_product_knowledge,
     release_claim,
     release_prod,
     repair_ci,
     review_pr,
+    run_contents,
     run_job,
+    say_the_re_review,
+    say_who_acts,
     scan_projects,
     scan_todo,
     settle_by_the_named_check,
@@ -109,14 +117,22 @@ from beeverforge.runtime.temporal.activities import (
     stop_job,
     techlead_ask,
     techlead_watch,
+    tell_the_operators_the_map_is_behind,
     tell_the_requester,
     tell_the_requester_it_merged,
     the_claim_id,
+    the_pr_ending,
     tracker_budgets,
     update_pr_branch,
     verify_gate_seal,
     work_history_projects,
 )
+from beeverforge.runtime.temporal.card_comments import (
+    CARD_COMMENT_ACTIVITIES,
+    CardCommentsWorkflow,
+    CardCommentWorkflow,
+)
+from beeverforge.runtime.temporal.card_tests import CARD_TEST_ACTIVITIES, CardTestsWorkflow
 from beeverforge.runtime.temporal.connection import (
     EngineNotDeclared,
     EngineNotListening,
@@ -172,13 +188,18 @@ log = logging.getLogger("beeverforge.worker")
 WORKER_ACTIVITIES = [
     run_job, stop_job, check_pr_merged, check_pr_status, check_ci_status, read_ci_checks,
     pr_ended_by,  # #766: who merged a pull request outside the job, for its note
-    repair_ci, check_deploy_status, notify_deploy, fetch_ticket_title,
+    the_pr_ending,  # …and whether it ended, asked on its own for as long as the job waits
+    repair_ci, check_deploy_status, deploy_failure_detail, notify_deploy, fetch_ticket_title,
+    run_contents,  # what a green run published, for the criteria that name it
     promote_staging, release_prod, scan_projects, scan_todo, start_jobs,
     # The check a human gate's answer must pass before a release or a merge acts on it. A gate
     # that cannot run it drops every answer, so an unregistered one is a factory nobody can
     # approve anything on.
     verify_gate_seal,
     available_slots, preflight_check, split_ticket, tracker_budgets,
+    # ready-before-the-lane: the pickup's door, between the scan and the start — a card the
+    # pre-flight does not verify never takes a lane. Registered, or every tick fails at it.
+    ready_to_start,
     # ADR-0048 — the gather after the sizing and the sweep that reads the answers. REGISTERED,
     # not just defined: a workflow calling an unregistered activity raises NotFoundError at run
     gather_context, card_question_sweep,
@@ -193,6 +214,10 @@ WORKER_ACTIVITIES = [
     # …and #181's fourth: re-review. Same rule — a person presses it hours later, and an
     # unregistered activity fails at exactly that moment.
     merge_pr_now, merge_pr_saying_why, close_pr, adjust_pr, review_pr,
+    # K8: what a re-review came to, said on the card — the same rule as the line above
+    say_the_re_review,
+    refresh_pr_description,
+    say_who_acts,
     coordinator_advise, notify_coordinator, notify_coordinator_say,
     # #749 — a job's claim on its card, the first thing a job of a shared board does, and the id
     # it claims as, for a doctor run in the panel
@@ -200,6 +225,9 @@ WORKER_ACTIVITIES = [
     # #750 — a job's claim released at its exit, and by the worker for a job that is gone
     release_claim,
     mark_needs_action, settle_ticket, record_outcome, diagnose_impediment, record_job_metrics,
+    # a run that found its card needs refinement ends the job: the card back in the backlog,
+    # awaiting refinement with the product owner, and the lane free
+    end_for_refinement,
     # #401 — the requester told the change is theirs to try, from the merge watch
     tell_the_requester,
     # #413 — an adjust pass ends the way the first did: the door's `adjusted`. REGISTERED with the
@@ -208,7 +236,11 @@ WORKER_ACTIVITIES = [
     card_adjusted,
     # #448 — and told it went in, the moment it merged, whoever merged it
     tell_the_requester_it_merged,
+    # T7 — the documents a card delivers, filed into the product's context repository
+    file_documents,
     refresh_knowledge, product_sweep, techlead_watch, open_review_loop,
+    # …and a map that could not be refreshed, every try spent, said to the operators
+    tell_the_operators_the_map_is_behind,
     # #269 — the product's documents, read on the knowledge refresh's own tick, and its quiet
     # conversations distilled just before them (slice 3)
     ingest_documents, distil_conversations,
@@ -258,6 +290,10 @@ WORKER_ACTIVITIES = [
     # …and a preview on demand: a person presses start on a card hours after the job moved on,
     # and an unregistered step fails at exactly that moment.
     preview_materialise, preview_plan, preview_up, preview_watch, preview_logs, preview_down,
+    # …and a person's comment on a card: read every minute, acknowledged, worked out and posted.
+    *CARD_COMMENT_ACTIVITIES,
+    # …and the project's pipeline run for a card's tests, after a person's yes.
+    *CARD_TEST_ACTIVITIES,
 ]
 
 
@@ -509,6 +545,10 @@ async def main() -> None:
                    MetricsBackupWorkflow,
                    # each project's work-item history, through the sink (#934)
                    WorkHistoryWorkflow,
+                   # what people wrote on the cards, and the answer to each comment
+                   CardCommentsWorkflow, CardCommentWorkflow,
+                   # the project's pipeline, run for the evidence of a card's tests
+                   CardTestsWorkflow,
                    KnowledgeRefreshWorkflow,
                    # an asked refresh of a product's knowledge, one flight per product (#1004)
                    ProductKnowledgeRefreshWorkflow,

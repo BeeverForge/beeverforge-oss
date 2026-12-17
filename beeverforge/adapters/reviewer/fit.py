@@ -33,13 +33,15 @@ def review_prompt_size(ri: ReviewInput) -> int:
     return max(_size(build_review_prompt(ri)), _size(ClaudeCodeReviewer()._prompt(ri)))
 
 
-def records_for(manifest: Manifest, repo_path, ri: ReviewInput) -> list[str]:
-    """The records `ri`'s review is handed: `review_constraints`, measured as the whole prompt."""
+def records_for(manifest: Manifest, repo_path, ri: ReviewInput, *, records=None) -> list[str]:
+    """The records `ri`'s review is handed: `review_constraints`, measured as the whole prompt.
+    `records` is the product's design records as the job was lent them from its context repository
+    (T7): the ones the card cites whole and first, the others named."""
     from beeverforge.orchestrator.context import PromptBudgetError, review_constraints
 
     try:
         return review_constraints(
-            manifest, Path(repo_path),
+            manifest, Path(repo_path), records=records,
             measure=lambda texts: review_prompt_size(ri.model_copy(update={"constraints": texts})))
     except (PromptBudgetError, OSError, UnicodeDecodeError) as exc:
         raise ReviewRecordsUnreadable(

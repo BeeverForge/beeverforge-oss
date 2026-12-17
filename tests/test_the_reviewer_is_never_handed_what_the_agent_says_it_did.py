@@ -132,8 +132,12 @@ def test_neither_an_adjust_a_ci_repair_nor_a_re_review_hands_the_reviewer_the_ac
 
 def test_review_input_declares_only_the_ticket_the_diff_the_gates_and_the_projects_documents():
     # the project's own documents (decision records, guidelines, #1149) are not the agent's account
+    # …AND EACH CRITERION'S KIND: the platform decides it from the card, before the run
+    # (`readiness.kinds_of`) — nothing of it is the agent's account
+    # …AND THE PRODUCT DOCUMENTS THE CARD CITES: their text, read by the platform from the
+    # product's own repository at the commit the run was lent — never what the agent says of them
     assert set(ReviewInput.model_fields) == {"ticket", "diff", "validations", "constraints",
-                                             "guidelines"}
+                                             "guidelines", "kinds", "documents", "documents_at"}
 
 
 def test_the_agents_account_decides_no_merge():

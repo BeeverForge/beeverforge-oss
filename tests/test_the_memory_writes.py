@@ -1154,6 +1154,10 @@ class _Writes:
     def __init__(self) -> None:
         self.called: list[str] = []
 
+    def waits_held(self, _number):
+        """What the card says it waits for, read back after the write: what the walk decided."""
+        return []
+
     def __getattr__(self, name):
         if name.startswith("_"):
             raise AttributeError(name)
@@ -1186,7 +1190,16 @@ WRITES = {"queue": "promote", "defect": "file_defect", "ticket": "file_ticket",
           # needs-action conversation it was asked in
           "tl_answer": "answer_the_tech_lead",
           # #1025: what a card waits for, decided by the person, through the split's one door
-          "waits": "correct_split"}
+          "waits": "correct_split",
+          # K3: what a person shared, filed on their yes; a card's instruction, written as theirs
+          "file": "shared_files.file_them", "instruct": "shared_files.instruct_card",
+          # the call of 2026-12-12: several decisions of one kind on one yes, each through its own
+          # act's write — what a card waits for here
+          "batch": "correct_split",
+          # several proposals under one yes: what a card waits for and the queue, in the order shown
+          "together": "correct_split",
+          # a run of the project's checks, for the evidence of a card's tests
+          "tests": "test_evidence.start"}
 
 
 def _entry(kind: str) -> dict:
@@ -1194,8 +1207,13 @@ def _entry(kind: str) -> dict:
 
     return {"kind": kind, "numbers": ["1"], "restated": "it breaks", "title": "a card",
             "number": 1, "requirement": 2, "decision": "we decided", "term": "t", "body": "b",
-            "text": "t", "card": "REQ-1/1", "answer": ProductAnswer(ok=True, draft=RequirementDraft(
+            "text": "t", "card": "REQ-1/1", "instruction": "use the source package",
+            "answer": ProductAnswer(ok=True, draft=RequirementDraft(
                 title="x", must_be_true=["y"])),
+            **({"of": "waits", "items": [{"kind": "waits", "number": "1", "depends_on": [],
+                                          "reason": ""}]} if kind == "batch" else {}),
+            **({"parts": [{"kind": "waits", "number": "1", "depends_on": [], "reason": ""},
+                          {"kind": "queue", "numbers": ["1"]}]} if kind == "together" else {}),
             # the manual-verify question is its requester's alone (#1085): the walk's yes is theirs
             **({"requester": "helena"} if kind == "manual_verify" else {})}
 
@@ -1213,6 +1231,18 @@ def test_every_confirmation_writes_when_it_is_confirmed(kind, monkeypatch):
     module = _Writes()
     monkeypatch.setattr(breaking, "start_now", lambda *a, **k: module.called.append(
         "breaking.start_now") or breaking.STARTED)
+    from beeverforge.product import shared_files
+
+    monkeypatch.setattr(shared_files, "file_them", lambda *a, **k: module.called.append(
+        "shared_files.file_them") or ([], []))
+    monkeypatch.setattr(shared_files, "instruct_card", lambda *a, **k: module.called.append(
+        "shared_files.instruct_card") or shared_files.Written(ok=True))
+    monkeypatch.setattr(shared_files, "ask_to_queue",
+                        lambda *a, **k: shared_files.Written(ok=True, said="queued"))
+    from beeverforge.runtime import test_evidence
+
+    monkeypatch.setattr(test_evidence, "start", lambda *a, **k: module.called.append(
+        "test_evidence.start") or (True, "started"))
     project = _project()
     staging.forget("walk")
     staging.remember("walk", _entry(kind))
@@ -1225,7 +1255,9 @@ def test_every_confirmation_writes_when_it_is_confirmed(kind, monkeypatch):
 
     confirm_module.confirm(project, key="walk", entry=entry, module=module, user="helena")
 
-    assert module.called and module.called[0] == WRITES[kind], module.called
+    # a read is no write waiting: a decision first reads which open questions it answers (2026-12-13)
+    wrote = [verb for verb in module.called if verb != "context"]
+    assert wrote and wrote[0] == WRITES[kind], module.called
 
 
 @pytest.mark.parametrize(("outcomes", "again"), [

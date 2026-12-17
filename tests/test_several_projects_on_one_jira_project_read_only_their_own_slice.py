@@ -801,6 +801,7 @@ def test_an_unscoped_order_asks_the_slice_nothing(tmp_path, monkeypatch):
     order asks no question of any card — the only search is the column's first card. Green before
     the guard by design; the cut that makes `holds` search without a scope turns it red."""
     site = _RankSite()
+    site.where["DAR-2"] = ("bf-web", "Backlog")     # a card being built has no order to take
     module = _api_product_module(tmp_path, monkeypatch, site.urlopen, scope="")
 
     results = module.reorder(["DAR-1", "DAR-2"], actor="ana")

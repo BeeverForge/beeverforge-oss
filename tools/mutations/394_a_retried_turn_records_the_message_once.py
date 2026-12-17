@@ -33,7 +33,8 @@ MUTATIONS = [
      '    at: str = ""\n'),
 
     ("the door does not carry the stamp onto the conversation", DOOR,
-     "kind=kind, at=message.at)", "kind=kind)"),
+     # re-pinned 2026-12-11: the line now also carries `asked`
+     "kind=kind, at=message.at, asked=bool(asked))", "kind=kind, asked=bool(asked))"),
 
     ("the workflow's turn input drops the stamp", FLOW,
      "            at=last.at)", '            at="")'),

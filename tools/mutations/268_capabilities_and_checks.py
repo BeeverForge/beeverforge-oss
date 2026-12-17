@@ -84,8 +84,9 @@ MUTATIONS = [
 
     # ── 2. a stale cited concept is named stale ─────────────────────────────────────────────────
     ("the flows' own check is dropped, so a flow whose billing part moved reads as current", SIGHT,
-     "        for c in check_across(flows_dir, sight.mounts).broken:",
-     "        for c in ():"),
+     # re-pinned 2026-12-14: the check is kept for the flows' pruning too (#1460)
+     "        across = check_across(flows_dir, sight.mounts)\n",
+     "        across = check_across(flows_dir, {})\n"),
 
     ("the bound ignores what the turn's check found stale", "beeverforge/product/reading.py",
      "            elif found.title.strip().lower() in folded:",
@@ -166,11 +167,12 @@ MUTATIONS = [
 
     # RE-PINNED 2026-12-01 (#493): the published word is `_published(renewal)`, said through
     # `_no_concepts_said`
+    # re-pinned 2026-12-14: what is behind is said, and what is live judged, after it (#1460)
     ("the requests the refresh published are never marked taken",
      "beeverforge/runtime/temporal/activities.py",
      "        asked.taken(inbox, repo, [g.key for g in wanted], at=now)\n"
-     "        return _no_concepts_said(_published(renewal)",
-     "        return _no_concepts_said(_published(renewal)"),
+     "        # SAID ONCE PUBLISHED",
+     "        # SAID ONCE PUBLISHED"),
 
     ("a taken request is pending again", "beeverforge/knowledge/requests.py",
      "           if not row.get(\"taken\") and isinstance(row.get(\"gap\"), dict)",

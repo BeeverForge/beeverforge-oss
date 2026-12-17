@@ -108,6 +108,14 @@ class _World:
                                ticket_title="", is_defect=False, is_request=False, decisions=[],
                                gesture="", text=self.says, violates=None)
 
+    # the board it keeps: every card in the backlog, in the order last written — what the reply is
+    # read back from (2026-12-13)
+    def where_cards_are(self, numbers):
+        return {n: (n, "backlog", "Backlog") for n in numbers}
+
+    def backlog_order(self):
+        return [n for n in self.reordered[-1][0] if n not in self.fail] if self.reordered else []
+
     def reorder(self, numbers, *, actor, board=None):
         self.reordered.append((list(numbers), actor))
         return [SimpleNamespace(ok=n not in self.fail, ref=f"#{n}" if n not in self.fail else "",

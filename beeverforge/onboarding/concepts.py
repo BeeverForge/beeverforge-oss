@@ -44,6 +44,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import NamedTuple
 
+from beeverforge.knowledge import rounds
 from beeverforge.knowledge.contracts import BusinessRule, Concept, ConceptSource, Gap
 from beeverforge.knowledge.gaps import about as _gaps_about
 from beeverforge.onboarding.context import RepoSurvey, SurveyedModule, _Anchorer
@@ -73,22 +74,15 @@ def modules_for_sources(survey: RepoSurvey, paths: list[str]) -> list[SurveyedMo
     the module(s) it was read from, and those are what get a fresh pass. The longest prefix is the
     owner: `billing/refunds/late.py` belongs to `billing/refunds` when that is a module of its own,
     and to `billing` only when it is not. A root module (`"."` or `""`) owns what nothing else does.
-    """
-    def parts(rel: str) -> tuple[str, ...]:
-        return tuple(x for x in rel.replace("\\", "/").split("/") if x and x != ".")
 
-    owners: list[SurveyedModule] = []
-    for path in paths:
-        file_parts = parts(path)
-        best: SurveyedModule | None = None
-        best_len = -1
-        for module in survey.modules:
-            mod_parts = parts(module.path)
-            if file_parts[:len(mod_parts)] == mod_parts and len(mod_parts) > best_len:
-                best, best_len = module, len(mod_parts)
-        if best is not None and best not in owners:
-            owners.append(best)
-    return sorted(owners, key=lambda m: [x.path for x in survey.modules].index(m.path))
+    THE RULE IS `identity.owners`, the one a description's module is derived by when none was
+    recorded: what a broken file has authored and what a description is taken to describe cannot
+    disagree.
+    """
+    from beeverforge.knowledge.identity import owners
+
+    by_path = {m.path: m for m in reversed(survey.modules)}
+    return [by_path[p] for p in owners([m.path for m in survey.modules], paths)]
 
 
 def rank_modules(survey: RepoSurvey, *, budget: int) -> list[SurveyedModule]:
@@ -246,6 +240,13 @@ def _parse(raw: str) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
+#: The first words of a module's `not-described` gap, by why: the renewal tells them apart to say
+#: why a module is behind (`knowledge/behind.py`).
+PASS_FAILED = "the agent pass failed for this module"
+UNREADABLE_ANSWER = "the agent's answer could not be read as the requested json"
+NO_AGENT_CONFIGURED = "ranked for a concept and no agent was configured to write one"
+NO_MODULE_OWNS = "no module of the map owns these paths"
+
 class Authored(NamedTuple):
     """What one authoring produced: the concepts, the gaps their unresolved citations became,
     and the harness mode that ran (or why none did)."""
@@ -256,6 +257,9 @@ class Authored(NamedTuple):
     #: whether a harness was consulted at all — False when none exists on this machine, or when
     #: no module of the map owns the paths; the caller's "why not" reads `mode` in that case
     ran: bool = True
+    #: the modules whose pass was refused or answered nothing readable, each with why
+    #: (`module → why`); one the round's time did not reach is not among them
+    failed: dict[str, str] = {}
 
 
 def author_for_paths(project, source: Path, paths: list[str], *, commit: str,
@@ -264,13 +268,13 @@ def author_for_paths(project, source: Path, paths: list[str], *, commit: str,
 
     ONE AUTHORING FOR EVERY TRIGGER — the renewal's rule, kept: the harness the backfill would
     use (`semantic_pass_for`), the survey, the modules owning the paths by longest prefix
-    (`modules_for_sources`), the budget the project declares, the checker's fingerprints, and
-    `propose_concepts(modules=…)` so the budget goes to THESE modules and not to the ranking.
+    (`modules_for_sources`), the budget the project declares, a fingerprint for every file a
+    citation resolves to (`_Anchorer.fingerprint`), and `propose_concepts(modules=…)` so the
+    budget goes to THESE modules and not to the ranking.
     Two callers so far — the merge-time renewal (broken concepts) and the knowledge gate (files
     nothing describes, ADR-0046) — and the reason they share this is the reason the renewal and
     the backfill share `propose_concepts`: two authoring paths would answer the same question
     differently. No harness on this machine is an answer, not an error: `mode` says so."""
-    from beeverforge.knowledge.bundle import compute_checksums
     from beeverforge.onboarding import context as ctx
     from beeverforge.onboarding.history import read_history
     from beeverforge.onboarding.onboard import _concept_budget, semantic_pass_for
@@ -280,17 +284,22 @@ def author_for_paths(project, source: Path, paths: list[str], *, commit: str,
         return Authored([], [], mode, ran=False)
     from beeverforge.adapters.forge.registry import repo_of
 
-    survey = ctx.survey(str(source), history=read_history(source), label=repo_of(project))
+    # A MODULE ASKED FOR BY ITS PATH IS IN THE SURVEY even past its first two hundred: the renewal
+    # asks for modules, and one left out would be authored as its parent, for ever
+    survey = ctx.survey(str(source), history=read_history(source), label=repo_of(project),
+                        including=[p for p in paths if p])
     wanted = modules_for_sources(survey, [p for p in paths if p])
     if not wanted:
-        return Authored([], [], "no module of the map owns these paths", ran=False)
+        return Authored([], [], NO_MODULE_OWNS, ran=False)
     budget = _concept_budget(project, source)
-    fingerprints = {c.file: c.sha256 for c in compute_checksums(source)}
     concepts, gaps = propose_concepts(
         survey, ask=ask_fn, budget=budget, modules=wanted, commit=commit,
         generated_at=generated_at, language=getattr(project, "language", None),
-        fingerprints=fingerprints, answered=answered)
-    return Authored(concepts, gaps, mode)
+        answered=answered)
+    # WHY A MODULE ASKED FOR WAS NOT DESCRIBED, in the pass's own words: refused, or an answer
+    # that could not be read. One the round's time did not reach has no gap, and is not here
+    failed = {g.path: g.detail for g in gaps if g.kind == "not-described"}
+    return Authored(concepts, gaps, mode, failed=failed)
 
 
 def propose_concepts(
@@ -301,7 +310,6 @@ def propose_concepts(
     language: str | None = None,
     commit: str = "",
     generated_at: str = "",
-    fingerprints: dict[str, str] | None = None,
     modules: list[SurveyedModule] | None = None,
     answered: list[Gap] | None = None,
 ) -> tuple[list[Concept], list[Gap]]:
@@ -334,32 +342,40 @@ def propose_concepts(
         return [], []
     if ask is None:
         return [], [
-            Gap(kind="not-described", path=m.path,
-                detail="ranked for a concept and no agent was configured to write one")
+            Gap(kind="not-described", path=m.path, detail=NO_AGENT_CONFIGURED)
             for m in chosen
         ]
 
     anchorer = _Anchorer(repo)
-    fps = fingerprints or {}
     concepts: list[Concept] = []
     gaps: list[Gap] = []
 
     closed = {g.key for g in (answered or [])}
-    for module in chosen:
+    round_ = rounds.current()
+    for done, module in enumerate(chosen, start=1):
+        # THE BUDGET BOUNDS HOW MANY PASSES, THE ROUND HOW LONG (`knowledge/rounds.py`): a refresh
+        # under a limit begins no pass it has no time for, and keeps what the others wrote. Not
+        # `not-described`: the caller knows which concepts it left, and records each
+        if round_ is not None:
+            if not round_.room_for_a_pass():
+                log.warning("BEEVERFORGE_KNOWLEDGE_ROUND the round's time ran out with %d of %d "
+                            "module(s) not authored — the next round goes on",
+                            len(chosen) - done + 1, len(chosen))
+                break
+            round_.at(f"describing module {done} of {len(chosen)} ({module.path})")
         known = _gaps_about(answered or [], module.path)
         try:
             answer = _parse(ask(concept_prompt(module, language=language, answered=known)))
         except Exception as exc:  # noqa: BLE001 — one module's failure is a gap, not the run's end
             log.warning("concept pass failed for %s (%s)", module.path, str(exc)[:200])
             gaps.append(Gap(kind="not-described", path=module.path,
-                            detail=f"the agent pass failed for this module ({str(exc)[:120]})"))
+                            detail=f"{PASS_FAILED} ({str(exc)[:120]})"))
             continue
         if answer is None:
-            gaps.append(Gap(kind="not-described", path=module.path,
-                            detail="the agent's answer could not be read as the requested json"))
+            gaps.append(Gap(kind="not-described", path=module.path, detail=UNREADABLE_ANSWER))
             continue
 
-        rules, sources = _verified_rules(answer.get("business_rules"), anchorer, fps, commit)
+        rules, sources = _verified_rules(answer.get("business_rules"), anchorer, commit)
         for rejected in _rejected_only(answer.get("business_rules"), anchorer):
             gaps.append(Gap(kind="unresolved", path=module.path, detail=rejected))
         for caveat in _strings(answer.get("caveats"))[:10]:
@@ -374,8 +390,11 @@ def propose_concepts(
             description=str(answer.get("description") or "").strip(),
             generated_by="machine:backfill",
             generated_at=generated_at,
+            # THE IDENTITY, THE PLATFORM'S WORD: the module this pass was asked to describe. The
+            # model chooses the type and the title, and a new title must not make a new concept
+            module=module.path or ".",
             sources=sources or [ConceptSource(
-                path=module.path, commit=commit, fingerprint=fps.get(module.path, ""))],
+                path=module.path, commit=commit, fingerprint=anchorer.fingerprint(module.path))],
             what_it_does=str(answer.get("what_it_does") or "").strip(),
             behaviour=_strings(answer.get("behaviour"))[:12],
             business_rules=rules,
@@ -396,14 +415,15 @@ def _strings(value: object, *, limit: int = 40) -> list[str]:
 
 
 def _verified_rules(
-    raw: object, anchorer: _Anchorer, fingerprints: dict[str, str], commit: str,
+    raw: object, anchorer: _Anchorer, commit: str,
 ) -> tuple[list[BusinessRule], list[ConceptSource]]:
     """Keep only the rules whose citations survived, and derive the concept's sources from them.
 
     THE SOURCES ARE NOT DECLARED, THEY ARE EARNED. A concept's `sources` list is built from the
     citations that actually resolved, so the fingerprints that will later invalidate this concept
     describe exactly the files its claims were read from — not a list the model was asked to
-    provide, which would be one more unverified field.
+    provide, which would be one more unverified field. EACH ONE FINGERPRINTED, whatever kind of
+    file it is (`_Anchorer.fingerprint`): a source with none can never be checked.
     """
     rules: list[BusinessRule] = []
     seen: dict[str, ConceptSource] = {}
@@ -423,7 +443,7 @@ def _verified_rules(
             if evidence.path not in seen:
                 seen[evidence.path] = ConceptSource(
                     path=evidence.path, commit=commit,
-                    fingerprint=fingerprints.get(evidence.path, ""),
+                    fingerprint=anchorer.fingerprint(evidence.path),
                     lines=str(evidence.line) if evidence.line else "")
         rules.append(BusinessRule(text=text, cites=cites))
     return rules, [seen[k] for k in sorted(seen)]

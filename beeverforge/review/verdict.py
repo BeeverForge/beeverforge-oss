@@ -44,25 +44,38 @@ def criteria(verdict: dict) -> dict:
     tally = {"passed": 0, "failed": 0, "unknown": 0}
     unmet: list[dict] = []
     verified = 0
+    # IN ITS OWN PROOF (proof at the source): a reading read met, an after-merge observation the
+    # watch confirms later, a person's verification — none is "unverified" for want of a gate
+    kinds = {"read": 0, "after_merge": 0, "by_hand": 0, "unread": 0}
     would_verify: list[str] = []
-    for check in checks:
+    by_hand_at: list[int] = []
+    for at, check in enumerate(checks, start=1):
         status = str(check.get("status") or "unknown").lower()
         if status not in tally:
             status = "unknown"
         tally[status] += 1
+        proof = str(check.get("proof") or "")
+        executed = bool(str(check.get("executed_by") or "").strip())
         if status == "failed":
             unmet.append(check)
-        # EXECUTED, NOT CLAIMED (#447): `executed_by` is the platform's, set only when the gate
-        # the reviewer cited ran and passed (`review/evidence.py`)
-        if status == "passed" and str(check.get("executed_by") or "").strip():
+        # EXECUTED, NOT CLAIMED (#447): `executed_by` is the platform's — the gate the reviewer
+        # cited ran and passed, or, with a proof, the plan's gates ran it (`review/evidence.py`)
+        elif executed and (status == "passed" or proof in ("test", "gate")):
             verified += 1
+        elif proof == "reading":
+            kinds["read" if status == "passed" else "unread"] += 1
+        elif proof == "after-merge":
+            kinds["after_merge"] += 1
+        elif proof == "manual-verify":
+            kinds["by_hand"] += 1
+            by_hand_at.append(at)
         pointer = str(check.get("would_verify") or "").strip()
         if pointer and pointer not in would_verify:
             would_verify.append(pointer)
     return {**tally, "unmet": unmet, "total": len(checks),
-            "checked": bool(verdict.get("evidence_checked")), "verified": verified,
-            "unverified": len(checks) - verified - tally["failed"],
-            "would_verify": would_verify}
+            "checked": bool(verdict.get("evidence_checked")), "verified": verified, **kinds,
+            "unverified": len(checks) - verified - tally["failed"] - sum(kinds.values()),
+            "would_verify": would_verify, "by_hand_at": by_hand_at}
 
 
 def _criteria_points(verdict: dict) -> list[str]:
@@ -327,8 +340,15 @@ def of_result(result) -> dict | None:
         # evidence, `would_verify` the check no gate runs, `evidence_checked` whether the
         # platform looked at all — the three the stance is computed from. Fields, not a
         # command: replay-safe, as the docstring says.
+        #
+        # AND ITS PROOF (proof at the source): a criterion proved by reading, seen after the merge
+        # or verified by a person is not one nothing verified — `criteria` counts it by its proof.
+        # Left out, every reader of this projection counted it as unverified: the pull request
+        # said "1 passed, 1 unknown" of a card the list of what holds the product said "none of
+        # its 2 criteria could be executed" of (the live check of 2026-12-15).
         "acceptance": [{"criterion": (c.criterion or "")[:200], "status": c.status,
                         "executed_by": getattr(c, "executed_by", None) or "",
+                        "proof": getattr(c, "proof", None) or "",
                         "would_verify": (getattr(c, "would_verify", None) or "")[:160]}
                        for c in (getattr(review, "acceptance", None) or [])[:12]],
         "evidence_checked": bool(getattr(review, "evidence_checked", False)),

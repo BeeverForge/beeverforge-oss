@@ -60,11 +60,12 @@ MUTATIONS = [
      '                                       **_files_of(message)) or ""'),
     # RE-PINNED 2026-09-28 (#394): the role's answer is recorded by `engine._answered`, the one
     # place both the turn and the read-only path record it
+    # re-pinned 2026-12-11 (K2: what was last asked)
     ("the role's turn forgets which message it answers", ENGINE,
      "                      text=_text_of(reply), channel=message.room, in_reply_to=message.id,\n"
-     "                      kind=_reply_kind(reply), at=moment.isoformat(), received=received)",
+     "                      kind=_reply_kind(reply), at=moment.isoformat(), received=received,\n",
      "                      text=_text_of(reply), channel=message.room,\n"
-     "                      kind=_reply_kind(reply), at=moment.isoformat(), received=received)"),
+     "                      kind=_reply_kind(reply), at=moment.isoformat(), received=received,\n"),
     ("the transcript writes neither id onto the row it was handed them for", TRANSCRIPT,
      '        if message_id:\n            extra["id"] = str(message_id)\n'
      '        if in_reply_to:\n            extra["in_reply_to"] = str(in_reply_to)\n',
@@ -156,8 +157,8 @@ MUTATIONS = [
      "                )"),
     ("the engine opens decisions as asked of nobody — the room's next message answers them",
      ENGINE,
-     "                                    **_scoped(module.record_decisions, thread, user))",
-     "                                    )"),
+     "            **_scoped(ex.module.record_decisions, ex.thread, ex.user))",
+     "            )"),
     ("one answer closes the same decision asked of two people", MODULE,
      '            live, {(DECISION, x.subject, x.about): REPLIED for x in live})',
      '            ledger, {(DECISION, x.subject, x.about): REPLIED for x in live})'),

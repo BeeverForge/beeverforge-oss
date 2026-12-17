@@ -126,9 +126,10 @@ def test_the_merge_still_refreshes_the_map():
         "SECOND trigger, not a replacement for the one that runs when the tree is already there")
 
 
-def test_the_refresh_skips_a_disabled_project():
-    """A disabled project's floor is deliberately off. Refreshing a map nobody will read is work
-    nobody asked for — the same reasoning `ensure_techlead_watch` records for its own rounds.
+def test_the_refresh_skips_a_project_whose_rounds_are_off():
+    """A project whose rounds are off here is refreshed by another deployment, or by nobody. CHANGED
+    ON PURPOSE (2026-12-13): it skipped a project whose pickup was off, and a project's rounds
+    follow `rounds` alone (`test_a_project_s_rounds_run_whatever_its_pickup_says.py`).
 
     AST rather than a substring, because the docstring explains the gate it is asserted to have."""
     from beeverforge.runtime.temporal import schedule as sched
@@ -136,7 +137,7 @@ def test_the_refresh_skips_a_disabled_project():
     tree = ast.parse(textwrap.dedent(inspect.getsource(sched.ensure_okf_refresh)))
     reads = {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)}
 
-    assert "enabled" in reads, "a disabled project now gets a refresh schedule it will never use"
+    assert "rounds" in reads and "enabled" not in reads, "the refresh reads the pickup switch"
 
 
 def test_a_tick_that_overlaps_the_previous_one_is_dropped():

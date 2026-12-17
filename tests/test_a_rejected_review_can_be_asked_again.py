@@ -334,13 +334,17 @@ def test_the_handler_asks_for_the_read_and_then_publishes_it():
     AFTER it. Published before, the gate would re-open with the reading it already had."""
     branch = ast.Module(body=_review_branch().body, type_ignores=[])
     reads = [n.lineno for n in ast.walk(branch) if isinstance(n, ast.Name) and n.id == "review_pr"]
+    # PUBLISHED BY THE ONE PLACE A READING COMES IN (the stop of 2026-12-12): a person's re-review
+    # and the platform's own read of a new head both hand theirs to `_the_reading_is_in`
     publishes = [n.lineno for n in ast.walk(branch)
-                 if isinstance(n, ast.Attribute) and n.attr == "_reviewed_again"]
+                 if isinstance(n, ast.Attribute) and n.attr == "_the_reading_is_in"]
 
     assert reads, "the gate cannot ask for a re-review — the verb reaches no activity"
     assert publishes, "the reading is taken and dropped on the floor"
     assert min(publishes) > min(reads), (
         "the verdict is published before the pass that produces it has run")
+    assert "self._reviewed_again(read)" in inspect.getsource(JobWorkflow._the_reading_is_in), (
+        "the reading that comes in is not published")
 
 
 def test_the_re_review_branch_never_reaches_a_repair():
@@ -369,15 +373,20 @@ def test_the_ask_is_bounded_and_the_bound_is_not_the_repair_cap():
 
 
 def test_nothing_asks_for_a_re_review_on_its_own():
-    """The card is explicit: a repair that changes a comment does not need a new verdict, and
-    paying for one after every pass is how a useful capability becomes a tax. The only thing that
-    starts one is an answer at the gate."""
+    """A re-review is never a tax on every pass. Two things start one, and only two: a person's
+    answer at the gate, and — since the stop of 2026-12-12 — a pass that PUSHED a new head while a
+    person holds the merge (`_a_new_head_is_read`), whose decision would otherwise belong to a head
+    that no longer exists. A pass that pushed nothing, and a job the machine merges by itself, read
+    nothing (`tests/test_a_new_head_at_the_gate_is_read_and_decided.py`)."""
     src = inspect.getsource(JobWorkflow)
     tree = ast.parse(inspect.cleandoc("\n" + src))
     launches = [n for n in ast.walk(tree) if isinstance(n, ast.Name) and n.id == "review_pr"]
+    head = ast.parse(inspect.cleandoc("\n" + inspect.getsource(JobWorkflow._a_new_head_is_read)))
 
-    assert len(launches) == 1, (
-        f"{len(launches)} places start a re-review — it must be exactly the human answer")
+    assert len(launches) == 2, (
+        f"{len(launches)} places start a re-review — it must be the human answer and a new head")
+    assert any(isinstance(n, ast.Name) and n.id == "review_pr" for n in ast.walk(head)), (
+        "the second place is not the read of a new head")
 
 
 # ── the panel offers it only where the server said it exists ─────────────────────────────────────

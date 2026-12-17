@@ -2229,6 +2229,7 @@ def box_probes(project, image: str, *, repo_path: Path | None = None, manifest=N
         )
         from beeverforge.orchestrator.operator_guidelines import gather, guidelines_root
         from beeverforge.policy.profiles import resolve_profile
+        from beeverforge.runtime.product_material import records_at_rest
 
         try:
             # THE PROFILE THE JOB WILL RUN UNDER, resolved the way the executor resolves it
@@ -2236,13 +2237,15 @@ def box_probes(project, image: str, *, repo_path: Path | None = None, manifest=N
             # operator tier, so sizing without it measures a corpus no pass will ever inline.
             # `ProfileError` is caught by the same `except` below: unmeasurable, not a number.
             profile = resolve_profile(manifest.profile, project_dir=repo)
-            per_role = inlined_document_bytes(manifest, repo, profile=profile)
+            # the design records where they live, as a run is handed them
+            records = records_at_rest(project)
+            per_role = inlined_document_bytes(manifest, repo, profile=profile, records=records)
             # THE PROMPT A PASS CARRIES, NOT THE DOCUMENTS ALONE (#418) — what `stage_prompt` will
             # measure, so the note cannot call fitting a project the pass refuses at pickup.
-            floor = prompt_floor_bytes(manifest, repo, profile=profile)
+            floor = prompt_floor_bytes(manifest, repo, profile=profile, records=records)
             # where THIS box opens the operator's guidelines, as the job asks it (#364)
             fit = blank_card_fit(manifest, repo, profile=profile,
-                                 operator_root=guidelines_root(box, gather()))
+                                 operator_root=guidelines_root(box, gather()), records=records)
         except Exception as exc:  # a diagnostic never breaks on a doc it can't read
             log.info("could not measure %s's inlined documents (%s)",
                      getattr(project, "name", "?"), str(exc)[:120])

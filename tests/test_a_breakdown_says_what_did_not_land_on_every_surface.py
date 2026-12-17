@@ -83,7 +83,8 @@ def test_the_break_down_row_names_the_front_that_was_not_filed(origin, monkeypat
         project="books", number=str(AUTHORED), by=_panel_actor(), yes=True))
 
     assert out.ok, out.message
-    assert "books#41" in out.message and "did not pass the automatic review" in out.message
+    assert "books#41" in out.message, out.message
+    assert "I did not open the card “keep each delivered version”" in out.message, out.message
     assert "**" not in out.message, "the conversation's emphasis reached the action layer"
 
 

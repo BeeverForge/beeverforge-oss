@@ -52,14 +52,16 @@ MUTATIONS = [
      "|in\\s+favou?r\\s+of)", ")", TAUGHT),
 
     # ── 2. staged through the branch the pattern reached ───────────────────────────────────────
+    # RE-PINNED 2026-12-12: a close's entry is read in `engine._close_entry`, for one card and
+    # for each card of a batch
     ("a close stages no survivor", ENGINE,
-     '        in_favour_of = canonical_ref(captures.get("in_favour_of")) or None',
-     "        in_favour_of = None"),
+     '    in_favour_of = canonical_ref(captures.get("in_favour_of")) or None',
+     "    in_favour_of = None"),
     ("a close stages no reason", ENGINE,
-     '        in_favour_of = canonical_ref(captures.get("in_favour_of")) or None\n'
-     '        reason = (captures.get("reason") or "").strip()\n        if not number:',
-     '        in_favour_of = canonical_ref(captures.get("in_favour_of")) or None\n'
-     '        reason = ""\n        if not number:'),
+     '    in_favour_of = canonical_ref(captures.get("in_favour_of")) or None\n'
+     '    reason = (captures.get("reason") or "").strip()\n    if not number:',
+     '    in_favour_of = canonical_ref(captures.get("in_favour_of")) or None\n'
+     '    reason = ""\n    if not number:'),
     ("a new title alone stages nothing", ENGINE,
      '        new_title = (captures.get("title") or "").strip()[:200]', '        new_title = ""'),
     ("a breakdown of a requirement not agreed is staged anyway", ENGINE,
@@ -68,17 +70,17 @@ MUTATIONS = [
      "        if False:\n"
      "            from beeverforge.product.module import _not_a_promise"),
     ("a breakdown of a requirement the base does not have breaks the turn", ENGINE,
-     "        if instead:\n            return preamble + instead\n"
+     "        if instead:\n"
+     "            return undone(preamble, instead)\n"
      "        if not req.is_promise:\n"
-     "            from beeverforge.product.module import _not_a_promise",
+     "            from beeverforge.product.module import _not_a_promise\n",
      "        if not req.is_promise:\n"
-     "            from beeverforge.product.module import _not_a_promise"),
+     "            from beeverforge.product.module import _not_a_promise\n"),
     ("a breakdown starts on the proposal, before the yes", ENGINE,
-     "        ask = breakdown_confirmation(number=number, title=req.title or req.slug, "
-     "language=lang)\n",
-     "        from beeverforge.product.confirm import _confirm_breakdown\n"
-     "        return _confirm_breakdown(project, {\"number\": number, \"channel\": channel},\n"
-     "                                  module=module, user=user, lang=lang)\n"),
+     "            ask = breakdown_confirmation(number=number, title=title, language=lang)\n",
+     "            from beeverforge.product.confirm import _confirm_breakdown\n"
+     "            return _confirm_breakdown(project, {\"number\": number, \"channel\": channel},\n"
+     "                                      module=module, user=user, lang=lang)\n"),
     ("a refine writes on the proposal, before the yes", ENGINE,
      "        ask = refine_confirmation(number=number, language=lang)\n",
      "        from beeverforge.product.confirm import _confirm_refine\n"
@@ -91,8 +93,8 @@ MUTATIONS = [
     ("the refine's yes executes nothing it was asked for", CONFIRM,
      '    "refine": _confirm_refine,\n', ""),
     ("the requester's own yes starts their breakdown", CONFIRM,
-     '_THE_REQUESTERS_OWN = frozenset({"adjust", "accept_change"})\n',
-     '_THE_REQUESTERS_OWN = frozenset({"adjust", "accept_change", "breakdown"})\n', PINNED),
+     '_THE_REQUESTERS_OWN = frozenset({"adjust", "accept_change", "instruct"})\n',  # re-pinned 2026-12-11 (K3)
+     '_THE_REQUESTERS_OWN = frozenset({"adjust", "accept_change", "instruct", "breakdown"})\n', PINNED),
     ("the breakdown starts without where it was asked", CONFIRM,
      '                                 conversation=str(entry.get("conversation") or ""),\n',
      '                                 conversation="",\n', DOORS),
@@ -124,6 +126,9 @@ MUTATIONS = [
      "    return frozenset(GESTURE_INTENT.values())\n",
      "    return frozenset(GESTURE_INTENT.values()) - {\"refine\"}\n"),
     ("a breakdown the admins could confirm is refused at once", ENGINE,
-     "            and not _admin_mentions(project)):\n        return said(unauthorized_message(",
-     "            ):\n        return said(unauthorized_message("),
+     # re-pinned 2026-12-11 (K3): the line also leaves out the person's own acts
+     "            and not may_act(project, user) and not _admin_mentions(project)):\n"
+     "        return said(unauthorized_message(project))\n\n    if intent == \"announce\":",
+     "            and not may_act(project, user)):\n"
+     "        return said(unauthorized_message(project))\n\n    if intent == \"announce\":"),
 ]

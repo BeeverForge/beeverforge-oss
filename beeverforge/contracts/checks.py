@@ -195,7 +195,7 @@ MOST_EVIDENCE_CHARS = 4096
 #: What survives of a log, in lines: the heading of the step the first error is in, the lines
 #: before that error (the note shows them when the errors are few), the first errors, or the log's
 #: last lines when it has no error line. Each line is cut: a minified bundle is one line.
-_LINES_BEFORE, _ERRORS_KEPT, _TAIL_KEPT, _LINE_CHARS = 8, 4, 8, 300
+_LINES_BEFORE, _ERRORS_KEPT, _TAIL_KEPT, _LINE_CHARS = 8, 12, 8, 300
 _ERROR_TOKEN = "##[error]"
 _STEP_HEADING = "### "
 

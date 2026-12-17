@@ -75,7 +75,8 @@ MUTATIONS = [
     ("the CI-repair disarm fires on suppressions alone again, which is how it shipped: a `# noqa` "
      "is caught and a deleted gate — which emits no suppression token at all — is not",
      "beeverforge/orchestrator/machine.py",
-     "            if supp or hits or unread or unreadable or lost_tests:",
+     # re-pinned 2026-12-15: the disarm reads a loosening of the checks too
+     "            if supp or loose or hits or unread or unreadable or lost_tests:",
      "            if supp or lost_tests:"),
 
     # ── the floor evaporates, per-install and in silence ─────────────────────────────────────────

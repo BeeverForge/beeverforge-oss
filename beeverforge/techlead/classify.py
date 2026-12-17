@@ -247,6 +247,25 @@ _RULES: tuple[tuple[str, re.Pattern[str], str], ...] = (
 )
 
 
+#: WHAT A SERVICE THAT DID NOT ANSWER LEAVES BEHIND, in the words of what asked it: our own forge
+#: adapters ("could not be reached", "did not answer in"), the forge's command line, git over the
+#: network, the resolver, and a model service that is full. A status counts only where a status is
+#: written (`HTTP 502`, `→ 503`, `API Error: 529`), for the reason the 429 above does: a card
+#: called `SHOP-503` is not an outage.
+#:
+#: READ AFTER EVERY RULE ABOVE, so a sentence one of them knows keeps its class, and only by whoever
+#: asks for it (`classify(services=…)`): a workflow's verdict drives its commands.
+_NO_ANSWER_RE = re.compile(
+    r"could not be reached|could not reach|did not (?:answer|respond) in|"
+    r"could not resolve host|no such host|name or service not known|getaddrinfo|"
+    r"failed to connect to|error connecting to|could not connect to server|"
+    r"(?:connection|operation|read operation|request) timed out|i/o timeout|"
+    r"context deadline exceeded|unexpected eof(?! while)|early eof|connection aborted|"
+    r"remote end (?:hung up|closed connection)|"
+    r"(?:^|failed:|→|->|\bhttp|\berror:|\bstatus(?: code)?|\bcode)[\s:=]*(?:500|502|503|504|529)\b|"
+    r"\boverloaded(?:_error)?\b", re.I)
+
+
 def _bare_429(rules: tuple[tuple[str, re.Pattern[str], str], ...]
               ) -> tuple[tuple[str, re.Pattern[str], str], ...]:
     """`rules` as they read before the 429 was anchored, for `classify(anchored_429=False)`: a
@@ -368,7 +387,7 @@ _ENGINE_RE = re.compile(r"activity task timed out|heartbeat timed? ?out", re.I)
 
 
 def classify(note: str, *, state: str = "", engine: bool = True, cause: str = "",
-             anchored_429: bool = True) -> Verdict:
+             anchored_429: bool = True, services: bool = True) -> Verdict:
     """What this failure is. Pure, and never raises: it reads a string.
 
     `cause` IS THE PARK'S OWN DECLARATION, AND IT WINS. A hold a machine made knows what it is —
@@ -390,7 +409,8 @@ def classify(note: str, *, state: str = "", engine: bool = True, cause: str = ""
     The workflow passes `workflow.patched(...)`; every other caller takes the default.
     `anchored_429` gates the status-anchored 429 for the same reason: a job parked on `DAR-429`'s
     404 was read `transient` (nap and re-run), and now reads `unknown` (escalate). False keeps the
-    bare `429` and the rule order before it."""
+    bare `429` and the rule order before it. `services` gates `_NO_ANSWER_RE`, the same way: a job
+    parked on "could not be reached" was read `unknown`, and asked a person."""
     text = note or ""
     stage = _stage_of(text)
     after = _RETRY_AFTER.search(text)
@@ -410,12 +430,60 @@ def classify(note: str, *, state: str = "", engine: bool = True, cause: str = ""
             return Verdict(cause=cause, stage=stage, detail=detail, retry_after=retry_after,
                            detail_source=text)
 
+    if services and _NO_ANSWER_RE.search(text):
+        return Verdict(cause=TRANSIENT, stage=stage, detail="network", retry_after=retry_after,
+                       detail_source=text)
+
     # A state the pipeline itself chose tells us more than an unmatched string.
     if (state or "").lower() in ("needs_refinement", "blocked"):
         return Verdict(cause=REQUIREMENT, stage=stage, detail="the-ticket",
                        detail_source=text)
     return Verdict(cause=UNKNOWN, stage=stage, detail="", retry_after=retry_after,
                    detail_source=text)
+
+
+# ── a service that did not answer: the factory tries again before anybody is asked ───────────────
+
+#: The details of `TRANSIENT` that are a SERVICE NOT ANSWERING: the model's limit, the network or
+#: the forge, a cloud with no room. NOT `engine-interrupted` (this platform's own machine, whose
+#: retry runs a whole pass again) nor `race` (the forge answered, and said what it was).
+_A_SERVICE = frozenset({"throttled", "network", "cloud-capacity"})
+
+#: When it is tried again: soon at first, because most outages are minutes, then every half hour.
+TRY_AGAIN_SECONDS: tuple[int, ...] = (2 * 60, 5 * 60, 10 * 60, 20 * 60)
+THEN_EVERY_SECONDS = 30 * 60
+#: For how long, before it is the operators': past this it is no longer something passing.
+TRY_FOR_SECONDS = 6 * 3600
+
+
+def unanswered(note: str, *, cause: str = "", spent: int = 0) -> Verdict | None:
+    """The verdict on a stop made because A SERVICE DID NOT ANSWER, or None for any other stop.
+
+    None also for one whose tries are already spent, by number or in its own words: passing the
+    six hours twice is a loop, not patience. Pure, like `classify`."""
+    if spent > 0 or _EXHAUSTED_LEGACY.search(note or ""):
+        return None
+    verdict = classify(note, cause=cause)
+    return verdict if verdict.cause == TRANSIENT and verdict.detail in _A_SERVICE else None
+
+
+def next_try(made: int, waited: float) -> int | None:
+    """Seconds until the next try, after `made` of them and `waited` seconds between them: None
+    when the time is over. The last one falls on the end of it, never past it."""
+    left = int(TRY_FOR_SECONDS - waited)
+    if left <= 0:
+        return None
+    return min(TRY_AGAIN_SECONDS[made] if made < len(TRY_AGAIN_SECONDS) else THEN_EVERY_SECONDS,
+               left)
+
+
+def given_up(verdict: Verdict, *, tries: int, language: str | None = None) -> Remedy:
+    """The tries of a service that did not answer are over: the operators', with what was tried."""
+    said = voice.say(voice.REMEDY, "service.over", language, tries=tries,
+                     detail=voice.say(voice.DETAIL, verdict.detail or "network", language),
+                     hours=TRY_FOR_SECONDS // 3600)
+    return Remedy(action="escalate", reason=said, teaches_the_verbs=True,
+                  say=f"{said} {voice.pick(voice.WAYS_OUT, language)}")
 
 
 def remedy_for(verdict: Verdict, *, already_tried: int = 0, already_spent: int = 0,

@@ -177,7 +177,7 @@ AGENT_PASSES_SHOWN = 10
 #: Every kind of later pass a line can name. A label is followed by its ordinal where a run can
 #: hold several (`gate repair 2`); any other kind is refused — an unknown kind raises.
 PASS_KINDS = ("recovery", "gate repair", "suppression repair", "review repair", "adjust",
-              "CI repair", "adjust gate repair")
+              "CI repair", "adjust gate repair", "proof repair", "setup repair")
 
 
 class PassAccount(BaseModel):
@@ -198,12 +198,114 @@ class PassAccount(BaseModel):
         return kind
 
 
+class SetupRepair(BaseModel):
+    """THE BUILDER'S ONE TURN ON A WORKSPACE THE REPOSITORY'S OWN FILES KEPT FROM BEING PREPARED,
+    as the change's record carries it: the command that failed and its exit code, the files the
+    turn changed and its commit. Its commit is part of the change, so it is said wherever the
+    change is: the pull request's body and the card's record, which the product owner reads.
+
+    SEEN ON A DEPLOYMENT: a repair like this put a lint rule on the ignore list and moved the
+    linter back, and asked what had happened, the product owner could not say — the repair was a
+    line in a job's journal, and it cannot read the change."""
+
+    command: str
+    exit_code: int = 0
+    #: the paths the turn's commit changed, as git names them, at most `SETUP_REPAIR_FILES`
+    changed: list[str] = Field(default_factory=list)
+    head: str = ""
+
+    def said(self, *, pr_url: str = "") -> str:
+        """The repair in one paragraph: what failed, what was changed, which pull request."""
+        files = ", ".join(f"`{p}`" for p in self.changed) or "no file git could name"
+        commit = f" (commit `{self.head[:12]}`)" if self.head else ""
+        where = f"part of {pr_url}" if pr_url else "part of this pull request"
+        return (f"The card's workspace could not be prepared: `{self.command}` failed (exit "
+                f"{self.exit_code}) before any work began. The builder's one repair pass changed "
+                f"{files}{commit}, and those changes are {where}.")
+
+    def said_undone(self, *, pr_url: str = "") -> str:
+        """The same paragraph once a later pass put those files back as the base has them."""
+        files = ", ".join(f"`{p}`" for p in self.changed) or "no file git could name"
+        commit = f" (commit `{self.head[:12]}`)" if self.head else ""
+        where = pr_url or "this pull request"
+        return (f"The card's workspace could not be prepared: `{self.command}` failed (exit "
+                f"{self.exit_code}) before any work began. The builder's one repair pass changed "
+                f"{files}{commit}; a later pass undid that, and none of those files differs "
+                f"from the base in {where} now.")
+
+
+#: How many of a repair's files its record names.
+SETUP_REPAIR_FILES = 20
+
+
+class DeliveredDocument(BaseModel):
+    """One document a card delivers INTO THE PRODUCT'S CONTEXT REPOSITORY (T7): where it goes there
+    and its text, as the builder wrote it in its workspace's outbox (`product/delivery.OUTBOX`).
+    Carried by the run's result to the worker, which files it through the Documents door once the
+    card's review passed; the builder never writes the context repository itself. Bounded where it
+    is collected (`delivery.collect`)."""
+
+    path: str
+    text: str
+
+
 #: The handle a hold carries when Resume must start from the forge's copy of the branch and not
 #: continue the agent's session (#11): the work on the branch is not the work that session did.
 #: Truthy, so `prepare` restores the branch; it decodes to nothing in any adapter (cold session).
 #: HERE, so the runner's holds and the workflow's own park of a timed-out attempt (#259) carry the
 #: one spelling.
 FROM_THE_FORGE = "worktree-only"
+
+
+#: How much of a criterion's text a result keeps beside its proof — enough to match the review's
+#: check to it (`review/plan.py::checks_by_criterion` reads the first 120 characters).
+CRITERION_KEPT = 300
+#: The most criteria a result keeps the plan of: a card is one cohesive change.
+CRITERIA_KEPT = 60
+#: How many of a change's paths a result carries (`RunResult.changed_paths`), and how long one may
+#: be: a result travels in the engine's payload, and a change may touch thousands of files.
+CHANGED_PATHS_MAX = 300
+CHANGED_PATH_MAX = 300
+
+
+def changed_of(paths) -> tuple[list[str], int | None]:
+    """`(the paths a result carries, the true number)` for a change's `paths` as its diff read
+    them — `([], None)` for a diff nobody could read (None)."""
+    if paths is None:
+        return [], None
+    every = [str(p) for p in paths if str(p).strip()]
+    return [p for p in every if len(p) <= CHANGED_PATH_MAX][:CHANGED_PATHS_MAX], len(every)
+
+
+def tests_changed_of(paths) -> bool | None:
+    """Whether a change touching `paths` adds or changes a test (`criteria.is_a_test_path`) — what a
+    `test` proof needs (proof at the source). Read off THE SAME paths `changed_of` carries, before
+    they are cut, so one read of the diff answers both; None for a diff nobody could read."""
+    from beeverforge.contracts.criteria import is_a_test_path
+
+    if paths is None:
+        return None
+    return any(is_a_test_path(p) for p in paths)
+
+
+class NamedTest(BaseModel):
+    """One test the builder's hand-over names for one criterion (`contracts/handover.py`), and what
+    the platform found of it at the head of the change — a claim until it was looked for."""
+
+    criterion: int  # from 1, as the card lists them
+    test: str  # `file` or `file::test`
+    #: it is a test of the repository at this head; None: nobody could look
+    found: bool | None = None
+    #: the project's own inventory of its tests lists it; None: it declares none that could say
+    collected: bool | None = None
+
+
+class ExpectedArtefact(BaseModel):
+    """What one criterion seen after the merge expects of the watched run
+    (`criteria.expected_artefacts`): the artefacts it names, or `[]` for "something"."""
+
+    criterion: int  # from 1, as the card lists them
+    names: list[str] = Field(default_factory=list)
 
 
 class RunResult(BaseModel):
@@ -213,6 +315,15 @@ class RunResult(BaseModel):
     state: JobState  # the terminal state this attempt reached
     branch: str = ""
     note: str | None = None  # e.g. the NEEDS_REFINEMENT reason
+    #: A MERGE A PERSON MADE BY HAND while the job waited for one: who the forge named ("" when it
+    #: could not), and that it was by hand. The panel says it from these, not from the sentence it
+    #: has for a merge the job made itself.
+    merged_by: str = ""
+    merged_by_hand: bool = False
+    #: THIS PARK IS THE OPERATORS' ALONE: a workspace that could not be prepared, which nobody who
+    #: asked for the card can settle. The notice of a park goes out as it always does, and it names
+    #: no creator; the card says nothing is asked of whoever asked for it.
+    operators_only: bool = False
     #: How many automatic attempts were ALREADY spent before this park — 0 when none were.
     #:
     #: A NUMBER, BECAUSE IT WAS ONE (#124). The pause ladder knew `rate_resumes` exactly and threw
@@ -279,6 +390,17 @@ class RunResult(BaseModel):
     #: An attempt from before this field existed carries `False`, by the rule the fields above
     #: state: an old result cannot answer a question nobody asked it.
     diff_unreadable: bool = False
+    #: THE FILES THIS CHANGE TOUCHED, as the run read them off its diff — for what is compared
+    #: with the change once the run is over (the plan a door verified before the lane:
+    #: `runtime/ready.py::compared`), which holds a result and not a diff. CUT for the payload
+    #: (`CHANGED_PATHS_MAX` paths, none longer than `CHANGED_PATH_MAX`); `changed_count` is the
+    #: true number, and a count from a cut list is not a count.
+    #:
+    #: `changed_count` None is NOT zero: nothing says what this change touched — the diff could
+    #: not be read (`diff_unreadable`), or the result is from before this field or from a box
+    #: older than the worker. A reader says "could not tell", never "touched nothing".
+    changed_paths: list[str] = Field(default_factory=list)
+    changed_count: int | None = None
     # THE TEST CENSUS (`policy/census.py`), taken on the clean workspace after `setup:` and again
     # after the agent's edits. `None` is NOT zero and the distinction is the whole gate: None means
     # no census was taken — the project declares no inventory command, or it could not be read —
@@ -335,6 +457,51 @@ class RunResult(BaseModel):
     #: it again (ADR-0046, decided 2026-09-06) — 0 when it did not, or did not need to
     knowledge_authored: int = 0
     review: ReviewResult | None = None  # independent reviewer's verdict (D-5)
+    #: WHY THE CARD'S DELIVERABLE IS A DOCUMENT IN THE REPOSITORY
+    #: (`readiness.document_in_the_repository`), "" for a card that delivers code; whether the
+    #: change touched ONLY prose documents (`merge_policy.prose_only`; None when the diff could not
+    #: be read); and THE CRITERIA WHOSE PROOF IS A READING (`readiness.reading_criteria`): declared
+    #: so (manual verification, a document read), or a prose document's content. A reading is
+    #: verified by the review reading it and finding it met; a check only by being executed (K8).
+    document: str = ""
+    prose_only: bool | None = None
+    reading_criteria: list[str] = Field(default_factory=list)
+    #: THE PLAN THE MERGE VERIFIES (proof at the source): each criterion's PROOF as the card
+    #: carries it (`contracts.criteria.PROOFS`, spelled; `""` for one nothing decided), its text
+    #: clipped to `CRITERION_KEPT` (what the review's checks are matched against, bounded: this
+    #: rides in the job's history), and whether the change adds or changes a test (None: the diff
+    #: could not be read). Empty on a result written before proofs, which the merge reads the old
+    #: way. `after_merge` is what is still to be seen after the merge, `N. text`, said on the card
+    #: until the watch confirms it.
+    proofs: list[str] = Field(default_factory=list)
+    criteria: list[str] = Field(default_factory=list)
+    tests_changed: bool | None = None
+    #: THE TEST THAT PROVES EACH CRITERION, as the builder named it and the platform found it at
+    #: this head: a `test` proof with none, or with one that is not there, did not happen. None is
+    #: a result from before the rule (or of a job begun before it, whose builder was never asked),
+    #: which the merge reads per card, by `tests_changed`; `[]` is a builder that named none.
+    named_tests: list[NamedTest] | None = None
+    #: THE CARD LIMITS WHICH FILES ITS CHANGE TOUCHES and lists no test among them
+    #: (`criteria.leaves_no_room_for_a_test`): a `test` proof nobody named a test for is then the
+    #: gates' alone, and no pass is sent to add a file the card does not allow.
+    files_limited: bool = False
+    after_merge: list[str] = Field(default_factory=list)
+    #: WHAT THE WATCHED RUN MUST HAVE PUBLISHED for those of them that name an artefact: the watch
+    #: looks inside the green run for it, and a green run alone confirms none of these. Empty on a
+    #: result from before the rule, whose watch confirms them as it did.
+    expected_artefacts: list[ExpectedArtefact] = Field(default_factory=list)
+    #: WHAT THE CARD DELIVERS (T7): `code`, `documents` (into the product's context repository, no
+    #: pull request) or `both` — decided from the card before it started (`delivery.delivery_of`);
+    #: "" on a result that decided nothing, which is code, as every result before it was.
+    delivers: str = ""
+    #: THE DOCUMENTS IT DELIVERS INTO THE CONTEXT REPOSITORY, as the builder wrote them in its
+    #: outbox — filed by the worker through the Documents door once the review passed (a
+    #: `documents` card) or once its pull request merged (`both`). Empty for a code card. Kept on a
+    #: hold too, so a filing that failed loses nothing and a resume files them again.
+    documents: list[DeliveredDocument] = Field(default_factory=list)
+    #: THIS HOLD IS A FILING THAT FAILED (T7): the documents are written and reviewed, and the
+    #: context repository did not take them. A resume files them again, never runs the builder.
+    documents_unfiled: bool = False
     #: WHAT THE IMPLEMENTING AGENT SAYS IT DID (#627) — A CLAIM, and only a claim. The executor's
     #: whole final message (`final_text`), raw, kept to 4 × `AGENT_ACCOUNT_MAX` so the activity
     #: payload stays bounded (the rendered bound is applied when the body is written); its true
@@ -353,6 +520,10 @@ class RunResult(BaseModel):
     agent_account: str = ""
     agent_account_chars: int = 0
     agent_passes: list[PassAccount] = Field(default_factory=list)
+    #: THE WORKSPACE'S REPAIR BEFORE ANY WORK BEGAN, when there was one (`SetupRepair`): what
+    #: failed, what it changed, its commit — said in the pull request's body and on the card's
+    #: record. None for a run that needed none, and for a result written before it.
+    setup_repair: SetupRepair | None = None
     #: The failing tests that are red on the base commit too (#1143): the gate failed on them and
     #: so does `main`, so they spent no repair and the pull request names them. `[]` on a result
     #: from before this field — which reads as "none were compared", and is what that job did.
@@ -374,6 +545,13 @@ class RunResult(BaseModel):
     #: the world. Somebody else pushing to the branch between the review and this pass is not
     #: detected here — it never was anywhere, since only our own passes ever raised the marker.
     code_changed: bool | None = None
+    #: THE FILES THIS PASS CHANGED, and the ones among them it put back as the base has them (a
+    #: file an earlier commit of the pull request had changed — a workspace repair's — and this
+    #: pass undid): measured on the pass's own checkout, at most `SETUP_REPAIR_FILES` each, and
+    #: said on the card's record (`adjusted`), where the product owner reads what a pass did.
+    #: Empty for a pass that pushed nothing, and for a result from before them.
+    pass_changed: list[str] = Field(default_factory=list)
+    pass_restored: list[str] = Field(default_factory=list)
     pr_url: str | None = None
     # True when the PR was opened under merge_policy=auto and auto-merge was ARMED but the
     # PR is not yet merged (waiting on required CI). The durable workflow then owns the
@@ -436,6 +614,12 @@ class RunResult(BaseModel):
     # "why is this waiting for me" briefing. added_suppressions stays the type-list the
     # merge guard keys off; this is the display detail. Empty for pre-existing jobs.
     suppression_details: list[Suppression] = Field(default_factory=list)
+    #: WHAT THE CHANGE LOOSENS OF THE PROJECT'S OWN CHECKS, one sentence each, naming the file and
+    #: what moved (`policy/loosened.py`): an entry added to an ignore list, a threshold lowered, a
+    #: check tool moved back or removed, a CI gate step removed or made non-blocking. Read from the
+    #: diff, like the suppressions, and it holds the merge for a person whatever the merge policy.
+    #: Empty for a change that loosens nothing, and for a result written before it.
+    checks_loosened: list[str] = Field(default_factory=list)
     # When a stage parks needing a HUMAN CHOICE (a planner blocker, an unclear ticket), the
     # question + concrete options travel here so the workflow can surface them (panel/API) and
     # inject the picked option back on resume. None on a normal outcome. "No park without
@@ -449,13 +633,23 @@ class RunResult(BaseModel):
     #: THE CARD'S REFINEMENT FINDING: set when the run ended
     #: because the builder said, in its missing-material block, what it lacked — what it needed,
     #: where it looked and what would unblock it, in its own words, and `text`, the sentence
-    #: `note` and the card's comment carry. Whatever reads the end reads it HERE, never out of
-    #: `note`'s prose (the `attempts_spent` lesson, #124). None on every other
+    #: `note` and the card's comment carry. Whatever routes the end reads it HERE, never out of
+    #: `note`'s prose (the `attempts_spent` lesson, #124): the card's record keeps its parts and
+    #: the product owner's question is built from them (`runtime/endings.py::route`); a park about
+    #: the run that carries one shows it in its payload (`refinement_finding`). None on every other
     #: end — a run that changed nothing and gave no block included: its note says the builder gave
     #: no reason. WITHHELD, NOT RAW: a credential in the builder's words is shown as
     #: `[credential withheld]` before the hold, as `decision` is (#197). None on a result written
     #: before it, which reads as "no finding".
     refinement_finding: RefinementFinding | None = None
+    #: WHY THE RUN DELIVERED NOTHING, CLASSIFIED (`contracts/refinement.py::classify`, the one
+    #: place it is decided): the card's content, a capability this deployment lacks, something
+    #: broken around the run, or a builder that gave no reason. Declared by whatever ends the run
+    #: that way; read through `refinement.cause_of`, which takes an end that declares none — a
+    #: result written before this field, an older box — as the card's content. It decides WHOSE
+    #: the end is (`refinement.owner_of`): the product owner's ends the job and frees the lane,
+    #: the operators' stays a park about the run.
+    refinement_cause: str = ""
     #: THE OUTCOMES THE BOX REACHED ON THE CARD, IN ORDER, AND DID NOT WRITE (ADR-0055 D7, #414):
     #: a pull request opened, a merge, a delivery, a refusal, a park. The worker that receives this
     #: result applies each through the card's door, so the board, the record, the promise and the
@@ -467,6 +661,24 @@ class RunResult(BaseModel):
     #: history, or from a box image older than the worker, parses and is answered as it always
     #: was. `[]` is a box that reached no outcome (a re-review with no reviewer to run).
     handed_back: list[HandedBack] | None = None
+
+    def decision_inputs(self) -> dict:
+        """WHAT THE MERGE DECISION READ of this attempt, besides its verdict and what the change is
+        (K8 of the call of 2026-12-11): the gates and whether each passed, the suppressions, the
+        risk, the protected paths and the floor, an unread diff, the census, the knowledge stance,
+        the look, and the tests named for its criteria, which are looked for again at the head the
+        re-review reads. A re-review is handed these, so the decision it asks again on its new
+        verdict is `should_auto_merge` with every input the first one had. The gates' logs are left
+        out."""
+        return self.model_dump(mode="json", include={
+            "ticket_id": True, "added_suppressions": True, "checks_loosened": True,
+            "touched_components": True,
+            "undeclared_paths": True, "undeclared_count": True, "protected_hits": True,
+            "floor_unreadable": True, "diff_unreadable": True, "test_census_before": True,
+            "test_census_after": True, "knowledge_stance": True, "preview_required": True,
+            "named_tests": True,
+            "validations": {"__all__": {"name", "command", "exit_code", "passed", "advisory",
+                                        "unrunnable"}}})
 
     @property
     def all_passed(self) -> bool:

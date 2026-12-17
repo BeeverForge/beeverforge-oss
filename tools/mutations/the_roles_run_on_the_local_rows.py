@@ -78,9 +78,9 @@ MUTATIONS = [
     # RE-PINNED 2026-10-23 (#741): `project init` maps onto the `project_init` row, so this
     # code is the row's now, in `actions/catalog.py`; the claim is unchanged.
     ("the manifest names a branch this repository does not have", CATALOG,
-     '        scaffold = scaffold_manifest(Path(where).expanduser()).replace(\n'
+     '                                     records_in_context=has_context).replace(\n'
      '            "base_branch: main", f"base_branch: {base_branch}")',
-     '        scaffold = scaffold_manifest(Path(where).expanduser())', TEST),
+     '                                     records_in_context=has_context)', TEST),
 
     # RE-PINNED 2026-10-23 (#741): the command reads whether the project is local off the row's
     # answer.

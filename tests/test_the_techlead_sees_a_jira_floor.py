@@ -86,7 +86,7 @@ def floor(monkeypatch):
     monkeypatch.setattr(acts, "_watch_history", lambda n: {})
     monkeypatch.setattr(acts, "_remember_watch", lambda n, said: None)
     monkeypatch.setattr(acts, "_finding_reminders", lambda n, ledger, lang="": [])
-    monkeypatch.setattr(loop_store, "read", lambda name: [])
+    monkeypatch.setattr(loop_store, "read", lambda name, **_k: [])
     monkeypatch.setattr(loop_store, "write", lambda name, loops, **kw: len(loops))
 
     async def _no_release(_project, _client):

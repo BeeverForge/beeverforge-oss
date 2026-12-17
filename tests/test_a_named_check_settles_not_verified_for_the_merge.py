@@ -72,3 +72,57 @@ def test_a_high_risk_component_still_goes_to_a_person():
                          components={"pay": Component(path="pay/", stack="python", risk="high")})
     assert should_auto_merge(manifest, _result(touched_components=["pay"]),
                              check_settles=True) is False
+
+
+# ── a result with a plan (proof at the source): the check settles what the plan could not verify ──
+
+BEHAVIOUR = "The refund endpoint returns 404 for an unknown order"
+CONTENT = "The record states how a refund is reversed"
+
+
+def _planned(proofs, statuses, **kw) -> RunResult:
+    criteria = [BEHAVIOUR, CONTENT][:len(proofs)]
+    review = ReviewResult(decision="approved", score=90, summary="read", acceptance=[
+        AcceptanceCheck(criterion=criteria[i], status=s) for i, s in enumerate(statuses)])
+    base = dict(ticket_id="#1", state="pr_open", validations=_PASS, review=review,
+                proofs=list(proofs), criteria=criteria, tests_changed=True)
+    base.update(kw)
+    return RunResult(**base)
+
+
+#: what the plan could not verify: a `test` proof with no test in the change, a reading the
+#: review did not answer
+_UNVERIFIED_PLANS = {
+    "a test proof with no test": _planned(["test"], ["unknown"], tests_changed=False),
+    "a reading nobody answered": _planned(["test", "reading"], ["passed", "unknown"]),
+}
+
+
+@pytest.mark.parametrize("what", sorted(_UNVERIFIED_PLANS))
+def test_the_premise_the_plan_holds_what_it_could_not_verify(what):
+    from beeverforge.orchestrator.merge_policy import the_plan_holds
+
+    assert the_plan_holds(_UNVERIFIED_PLANS[what]), what
+    assert should_auto_merge(_manifest(), _UNVERIFIED_PLANS[what]) is False, what
+
+
+@pytest.mark.parametrize("what", sorted(_UNVERIFIED_PLANS))
+def test_a_named_check_that_passed_settles_what_the_plan_could_not_verify(what):
+    assert should_auto_merge(_manifest(merge_verified_by=NAMED), _UNVERIFIED_PLANS[what],
+                             check_settles=True) is True, what
+
+
+@pytest.mark.parametrize("what", sorted(_UNVERIFIED_PLANS))
+def test_the_plans_hold_needs_both_a_named_check_and_its_pass(what):
+    result = _UNVERIFIED_PLANS[what]
+    assert should_auto_merge(_manifest(), result, check_settles=True) is False, what
+    assert should_auto_merge(_manifest(merge_verified_by=NAMED), result) is False, what
+
+
+@pytest.mark.parametrize("what,result", [
+    ("a criterion the review found not met", _planned(["test", "reading"], ["passed", "failed"])),
+    ("a declared manual verification", _planned(["test", "manual-verify"], ["passed", "unknown"])),
+])
+def test_what_the_plan_holds_for_a_person_no_check_settles(what, result):
+    assert should_auto_merge(_manifest(merge_verified_by=NAMED), result,
+                             check_settles=True) is False, what

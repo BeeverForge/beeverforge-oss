@@ -167,14 +167,15 @@ MUTATIONS = [
      "    return _offer_card(ex, composed, request=held.request, kind=\"ticket\","),
 
     ("THE THIRD PEN (#392): a requirement's cards are filed unchecked", MODULE,
-     "        if vet is not None:\n            vetted, why = vet(draft)",
+     # re-pinned 2026-12-13: a front put off by its second draft is not reviewed twice
+     "        if vet is not None and not filing.vetted:\n            vetted, why = vet(draft)",
      "        if False:\n            vetted, why = vet(draft)"),
 
     # RE-PINNED 2026-10-10 (#576): each front's result is kept by its position, so a front can
     # wait on the one it builds on
     ("the breakdown never hands its cards to the check", MODULE,
-     "                filed[index] = self._file_one(draft, requirement, tracker, board, vet=vet,",
-     "                filed[index] = self._file_one(draft, requirement, tracker, board, vet=None,"),
+     "                result = self._file_one(draft, requirement, tracker, board, vet=vet,",
+     "                result = self._file_one(draft, requirement, tracker, board, vet=None,"),
 
     # RE-PINNED 2026-10-12 (#677): what a person is told is the review's words for them
     # re-pinned (#476): the refusal's sentence is built in `_refused_why` now
@@ -183,8 +184,8 @@ MUTATIONS = [
      '    return fields, ""'),
 
     ("the judge is not told its source is a requirement", CARDS,
-     "                                             source_note=REQUIREMENT_NOTE, language=language)),",
-     "                                             source_note=\"\", language=language)),"),
+     '                    source_note=REQUIREMENT_NOTE, language=language,\n',
+     '                    source_note="", language=language,\n'),
 
     ("a module handed a harness judges with a live one it was not handed", MODULE,
      "            return self._handed_card_judge\n",
@@ -200,8 +201,14 @@ MUTATIONS = [
      '                return fields, ""'),
 
     ("a redraft that answered nothing spends a second judge on the same input", CARDS,
-     "        if not isinstance(again, dict):\n            # the same input would reach the same verdict: a judge call spent for nothing\n            break",
-     "        if not isinstance(again, dict):\n            # the same input would reach the same verdict: a judge call spent for nothing\n            continue"),
+     "            # the same input would reach the same verdict: a judge call spent for nothing\n"
+     "            if over_the_limit and not cut:\n"
+     "                cut, fields = True, _title_shortened(fields, project_name)\n"
+     "                continue\n            break",
+     "            # the same input would reach the same verdict: a judge call spent for nothing\n"
+     "            if over_the_limit and not cut:\n"
+     "                cut, fields = True, _title_shortened(fields, project_name)\n"
+     "                continue\n            continue"),
 
     # RE-PINNED 2026-10-10 (#576): the budget is the second question, after a held front
     ("the breakdown starts new cards past its budget", MODULE,
@@ -217,8 +224,8 @@ MUTATIONS = [
      ""),
 
     ("a conversation's card is judged on naming a check it has no field for", CARDS,
-     "            language=language, names_a_check=False)), rubric)",
-     "            language=language)), rubric)"),
+     '            language=language, names_a_check=False, known=known)), rubric)\n',
+     '            language=language, known=known)), rubric)\n'),
 
     ("the judge is never told a conversation's card has no field to name a check", CARDS,
      '        + ("" if names_a_check else', '        + ("" if True else'),

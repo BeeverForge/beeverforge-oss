@@ -21,7 +21,10 @@ ONE_SECTION = "tests/test_the_card_carries_ONE_acceptance_section.py"
 MUTATIONS = [
     # ── the detector itself, both ways ───────────────────────────────────────────────────────────
     ("a welded sentence at an outward surface goes unseen", ACT,
-     'tl_voice.say(tl_voice.NARRATION, "preflight.unsized", _lang, why=reason))',
+     # re-pinned 2026-12-11 (ready-before-the-lane): said once through `_say_on_the_card` — and
+     # only where the door may hold a card (it stands in shadow by default, and says nothing)
+     'tl_voice.say(tl_voice.NARRATION, "preflight.unsized", _lang,\n'
+     '                                              why=reason))',
      'f"pre-flight sizing did not run ({reason}) — this ticket proceeds unsized")'),
 
     ("…and the channel half of the same gate", "beeverforge/box_prove.py",

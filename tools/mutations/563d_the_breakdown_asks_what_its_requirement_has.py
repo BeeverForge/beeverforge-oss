@@ -20,7 +20,7 @@ The claims, each a row:
 TEST = "tests/test_the_breakdown_asks_what_its_requirement_has.py"
 MODULE = "beeverforge/product/module.py"
 ROLE = "beeverforge/product/role.py"
-QUEUE = "beeverforge/product/queue.py"
+PARSE = "beeverforge/adapters/tracker/parse.py"
 
 MUTATIONS = [
     # 1. what the decomposition is handed
@@ -37,39 +37,43 @@ MUTATIONS = [
      '    return [t for t in tickets or [] if getattr(t, "state", "") != "closed"\n'
      '            and _cited_requirement(getattr(t, "body", "") or "") == number]'),
     ("a front a closed carrier carries is filed again", MODULE,
-     "            known_open = known_open | {t.number for t in carrying or []}",
-     "            known_open = known_open"),
+     "                          | {t.number for t in carrying_work or []})\n",
+     "                          )\n"),
     # RE-PINNED (#490): the check reads the requirement's file too
     ("a card that already executes the requirement is told so again", MODULE,
      "                path=getattr(requirement, \"path\", \"\"))}:\n"
      "            return claimed\n",
      "                path=getattr(requirement, \"path\", \"\"))}:\n"
      "            pass\n"),
+    # re-pinned 2026-12-14: the parts with no card follow the cards
     ("the prompt carries no card", ROLE,
-     "            + carried\n            + _documents_section(documents)\n",
-     "            + _documents_section(documents)\n"),
+     '            + carried\n'
+     '            + _missing_section(missing, only=only_missing)\n',
+     '            + _missing_section(missing, only=only_missing)\n'),
     ("the prompt does not say what the cards mean", ROLE,
      # re-pinned by #486: the sizing rules now follow this clause
      "               \"delivered work twice.\" if carried else \"\")\n",
      "               \"delivered work twice.\" if False else \"\")\n"),
-    ("a criterion is shown with its markdown checkbox", QUEUE,
-     '    criteria = [_CHECKBOX.sub("", c.text).strip() for c in parsed.acceptance_criteria]',
-     "    criteria = [c.text.strip() for c in parsed.acceptance_criteria]"),
+    # RE-PINNED: the box is taken off once, where the card is parsed, for every reader
+    ("a criterion is shown with its markdown checkbox", PARSE,
+     '    bare = _BOX.sub("", text, count=1)\n',
+     "    bare = text\n"),
 
     # 2. a card that appeared meanwhile
     ("TODAY'S RUN: a card filed by hand meanwhile stops nothing", MODULE,
      "        if not arrived:\n            return None\n",
      "        if True:\n            return None\n"),
+    # re-pinned 2026-12-14: a circle of waits is asked about first
     ("a stopped breakdown files the fronts it has not reached", MODULE,
-     "            if fence.stopped is not None:\n",
-     "            if False:\n"),
+     '            elif fence.stopped is not None:\n',
+     '            elif False:\n'),
 
     # 3. its own cards
     ("its own cards are strangers to its re-read", MODULE,
      "                   if canonical_ref(t.number) not in self.known | self.own]",
      "                   if canonical_ref(t.number) not in self.known]"),
     ("the fence is never told what the breakdown filed", MODULE,
-     "                fence.filed(filed[index])\n", ""),
+     "                fence.filed(result)\n", ""),
 
     # 4. the lock
     ("the re-read and the write run outside the semaphore", MODULE,

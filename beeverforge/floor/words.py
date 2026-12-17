@@ -55,6 +55,8 @@ STATES: dict[str, tuple[str, str]] = {
     "repairing": ("validating", "Repairing — fixing what a gate found"),
     "reviewing": ("reviewing", "An independent agent is reviewing the diff"),
     "pr_open": ("pr_open", "Pull request opened"),
+    "documents_ready": ("merge", "The document is written and read — filing it into the "
+                                 "product's documents"),
     "ci_waiting": ("merge", "Waiting for CI on the pull request"),
     "merged": ("merge", "Merged"),
     "staging_deploying": ("merge", "Deploying to staging"),

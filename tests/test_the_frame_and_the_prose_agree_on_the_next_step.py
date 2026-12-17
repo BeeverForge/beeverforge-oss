@@ -63,6 +63,8 @@ def test_the_markers_that_stage_are_the_ones_the_engine_stages():
         role_module.RETITLE_MARKER, role_module.ALIGN_MARKER, role_module.REFINE_MARKER,
         # #1025: a person decides what a card waits for, through the split's one door
         role_module.WAITS_MARKER,
+        # K3: what a person shared, filed on their word; a card's instruction, as theirs
+        role_module.FILE_MARKER, role_module.INSTRUCT_MARKER,
     }
 
 

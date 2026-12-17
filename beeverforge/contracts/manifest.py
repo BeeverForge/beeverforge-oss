@@ -43,6 +43,12 @@ class DocRoles(BaseModel):
     # ADRs — the constitution: each one inlined newest first under the operator's prompt budget,
     # and every one not inlined named by path in the prompt (ADR-0056)
     constraints: str | None = None
+    #: WHERE THE DESIGN RECORDS ARE WHEN NOT IN THIS REPOSITORY (T7): `context` — the product's
+    #: context repository keeps them, in the folder its `product.yaml` declares, and every pass
+    #: reads them from the product's material it is lent (the ones the card cites whole, the others
+    #: named). Written by `beeverforge records move`, which drops `constraints` in the same change.
+    #: Unset: `constraints` says where they are, as always.
+    records: Literal["context"] | None = None
     architecture: str | None = None  # large; pulled on demand via the derived index
     guidelines: list[str] = Field(default_factory=list)  # small; the executor's manual
     #: THE PROJECT'S SIZE RULE (#1146): a document in the repository that says how large one

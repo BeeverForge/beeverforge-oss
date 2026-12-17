@@ -63,12 +63,14 @@ MUTATIONS = [
      "        ready = [ref for ref in left if all(d in taken for d in waits[ref])]",
      "        ready = list(left)"),
 
-    ("a card's depends_on is not read at pickup", ACTIVITIES,
-     '        waits[ref] = [here[key(d)] for d in (getattr(ticket, "depends_on", None) or [])\n'
-     "                      if key(d) in here]",
+    # THE WAITS OF THE COLUMN MOVED TO `pickup_order.waits_in_column` (T6, one queue order): the
+    # pickup and every reader of the queue ask the same function
+    ("a card's depends_on is not read at pickup", ORDER,
+     '        waits[ref] = [here[_key(d)] for d in (getattr(ticket, "depends_on", None) or [])\n'
+     "                      if _key(d) in here]",
      "        waits[ref] = []"),
 
-    ("the parts of one split are not held in their order", ACTIVITIES,
+    ("the parts of one split are not held in their order", ORDER,
      "            waits[ref] = [*waits[ref], *earlier]",
      "            waits[ref] = list(waits[ref])"),
 

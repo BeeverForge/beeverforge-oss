@@ -80,6 +80,10 @@ SAYS = {
         ref="7", column="TO-DO", language=lang, approvers=who),
     "_ADJUST_SAID": lambda lang, who: voice.adjust_said("not_yours", ref="7", language=lang,
                                                         approvers=who),
+    "_HOLD_NOT_LIFTED": lambda lang, who: voice.hold_not_lifted(ref="7", language=lang,
+                                                                approvers=who),
+    "_WAITS_NOT_YOURS": lambda lang, who: voice.waits_not_yours(ref="7", language=lang,
+                                                                approvers=who),
     "_ACCEPT_CHANGE_SAID": lambda lang, who: voice.accept_change_said(
         "not_yours", ref="7", language=lang, approvers=who),
     "_SAID_RIGHT_ROOM": lambda lang, who: voice.requester_said_right(

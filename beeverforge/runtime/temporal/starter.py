@@ -40,8 +40,9 @@ async def main() -> None:
     ap.add_argument("--sandbox", default="container", choices=["worktree", "container", "fargate"])
     ap.add_argument("--promote", action="store_true")
     ap.add_argument("--force", action="store_true",
-                    help="start beyond the project's lane (recorded in the log); the floor "
-                         "still holds")
+                    help="start beyond the project's lane, a card unchanged since it last ended "
+                         "without delivering, or a card the factory did not verify before the "
+                         "lane (each recorded in the log); the floor still holds")
     args = ap.parse_args()
 
     # #863: only the working directory's own `.env`, never one found by searching upwards from
@@ -83,6 +84,41 @@ async def main() -> None:
                 language=getattr(project, "language", None)) + " Pass --force to start it now.")
         log.warning("%s %s #%s started beyond its lane of %d (%d running) — forced from the "
                     "command line", lanes.LANE_FORCED, args.project, args.issue, lane, len(mine))
+
+    # A CARD UNCHANGED SINCE ITS LAST RUN ENDED WITHOUT DELIVERING is not started from here either
+    # (`runtime/endings.py`): the shell is told why, and `--force` starts it as it is, recorded
+    from beeverforge.runtime import endings
+    from beeverforge.runtime.temporal.activities import _tracker_for
+
+    history = endings.history_of(project, args.issue)
+    if history is not None and endings.streak(history):
+        tracker = _tracker_for(project)
+        try:
+            held = endings.held_for(project, tracker.get_ticket(args.issue), tracker=tracker,
+                                    history=history)
+        except Exception as exc:  # noqa: BLE001 — a card that cannot be read starts as it would
+            log.info("#%s could not be read to ask how it last ended (%s)", args.issue, exc)
+            held = None
+        if held is not None and not args.force:
+            raise logs.exiting(log, "starter: " + endings.said(
+                held, language=getattr(project, "language", None)) + " Pass --force to start it "
+                "as it is.")
+        if held is not None:
+            endings.forced(project, args.issue, held, "the command line")
+
+    # …AND IT IS VERIFIED BEFORE IT TAKES THE LANE (ready-before-the-lane), as at every door:
+    # `--force` starts a card the door did not verify as it is, recorded
+    from beeverforge.runtime import ready
+
+    answer = ready.before_the_lane(project, args.issue, by="the command line")
+    if not answer.ok:
+        said = answer.said or answer.could_not_run or "it was not verified"
+        never = answer.split or bool(answer.circle)
+        if never or not args.force:
+            raise logs.exiting(log, f"starter: #{args.issue} is not started: {said}" + (
+                "" if never else " Pass --force to start it as it is."))
+        ready.force(project, args.issue, by="the command line", digest=endings.digest(
+            _tracker_for(project).get_ticket(args.issue)))
 
     wf_id = f"beeverforge-{args.project}-{args.issue}"
     handle = await client.start_workflow(

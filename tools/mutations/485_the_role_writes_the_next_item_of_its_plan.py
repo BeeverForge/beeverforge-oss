@@ -56,7 +56,7 @@ MUTATIONS = [
      T + "test_restating_the_plan_keeps_its_states_and_states_only_advance"),
 
     ("the plan the role laid out is never recorded", ENGINE,
-     "    _record_the_plan(project, thread, user, answer)\n",
+     "    _record_the_plan(ex.project, ex.thread, ex.user, answer)\n",
      "",
      T + "test_the_plan_the_role_lays_out_is_recorded_from_its_marker"),
 
@@ -115,8 +115,8 @@ MUTATIONS = [
 
     ("a breakdown asked for does not move the item", CONFIRM,
      "    _requirement_moved(project, number, BROKEN_DOWN)\n"
-     "    return breakdown_begun(",
-     "    return breakdown_begun(",
+     "    running = how == breaking.RUNNING\n",
+     "    running = how == breaking.RUNNING\n",
      T + "test_agreeing_and_breaking_down_advance_the_item"),
 
     ("the acceptance's own breakdown does not move the item", CONFIRM,

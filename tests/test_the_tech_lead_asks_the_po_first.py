@@ -15,6 +15,7 @@ questions; the counts live in the ledger, so a restart cannot reset them.
 from __future__ import annotations
 
 import contextlib
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -113,7 +114,7 @@ class _World:
             tracker=SimpleNamespace(kind="github", repo="acme/app", options={}),
             forge=SimpleNamespace(kind="github", repo="acme/app", options={}))
         self.loops_opened: list = []
-        monkeypatch.setattr(loop_store, "read", lambda name: list(self.ledger))
+        monkeypatch.setattr(loop_store, "read", lambda name, **_k: list(self.ledger))
         monkeypatch.setattr(loop_store, "write",
                             lambda name, rows: self.ledger.extend(rows) or len(rows))
         self.tick = iter(f"2026-12-09T10:{n // 60:02d}:{n % 60:02d}+00:00" for n in range(10_000))
@@ -540,46 +541,63 @@ def _preflight_world(tmp_path, monkeypatch, ticket, *, sizer, role):
     return world
 
 
-def test_76558_a_card_citing_material_nobody_gave_the_builder_asks_the_role_quotes_it_and_is_requeued(
+#: What the rehearsal answers for the card that points at table B8: it looked, and no tree holds it.
+_NOT_IN_ANY_TREE = json.dumps({
+    "verdict": "fit", "reasons": "one outcome", "plan": [],
+    "missing": [{"criterion": 1, "needed": "table B8 of the decision package, which no tree holds",
+                 "looked": ["the code checkout", "the product's documents"], "who": "requester",
+                 "kind": "content"}]})
+
+
+def test_a_card_citing_material_nobody_gave_the_builder_asks_the_role_and_quotes_it_unparked(
         tmp_path, monkeypatch):
+    """NO NEEDS ACTION BEFORE A JOB EXISTS (ready-before-the-lane): the rehearsal, with the trees
+    open, finds the material the card points at in none of them; the product role is asked first
+    and its answer is quoted on the card — and the card waits in the backlog for its next door,
+    never parked. (A pattern that reads "table B8 of the decision package" off the card's prose is
+    a suspicion at a start door: it sends the card to the rehearsal, it does not refuse it.)"""
     from beeverforge.product import readiness
     from beeverforge.runtime.temporal.io import PreflightInput
 
     w = _preflight_world(tmp_path, monkeypatch, _ticket(), role=_Role(_answer_from_the_record()),
-                         sizer='{"verdict": "fit", "reasons": "ok"}')
+                         sizer=_NOT_IN_ANY_TREE)
 
     verdict = acts._do_preflight(PreflightInput(project="books", issue="#41"))
 
-    assert verdict.verdict == "asked", "the floor is free: the workflow ends the run SKIPPED"
-    assert w.sized == [], "the sizer was not paid for a card that cannot start"
+    assert verdict.verdict == "not_ready", "the floor is free: no job of the card exists"
+    assert w.sized == [1], "the rehearsal judged it, with the trees open"
     assert len(w.role.asked) == 1 and "table B8" in w.role.asked[0]
-    [body] = w.tracker.bodies
+    # the last write of the card carries the answer (its proofs, written where the kinds are —
+    # proof at the source — went before it)
+    body = w.tracker.bodies[-1]
     assert B8 in body
     assert readiness.readiness(w.tracker.ticket, gates=["test: pytest -q"]) == [], (
-        "the card now cites what it needs: it can start")
-    assert [m[1] for m in w.tracker.moves] == [JobState.NEEDS_REFINEMENT, JobState.TODO]
+        "the card now cites what it needs: its next door can start it")
+    assert JobState.NEEDS_REFINEMENT not in [m[1] for m in w.tracker.moves]
     assert w.waiting() == []
 
 
-def test_76558_what_the_record_cannot_say_is_asked_of_the_requester_and_the_card_waits(
+def test_what_the_record_cannot_say_is_asked_of_the_requester_and_the_card_is_never_parked(
         tmp_path, monkeypatch):
     from beeverforge.runtime.temporal.io import PreflightInput
 
     w = _preflight_world(tmp_path, monkeypatch, _ticket(), role=_Role("The record does not say."),
-                         sizer='{"verdict": "fit", "reasons": "ok"}')
+                         sizer=_NOT_IN_ANY_TREE)
 
     verdict = acts._do_preflight(PreflightInput(project="books", issue="#41"))
 
-    assert verdict.verdict == "asked" and w.sized == []
-    [(_, body)] = w.tracker.said
-    assert body.startswith("[beeverforge:question] ") and "table B8" in body
-    assert [m[1] for m in w.tracker.moves] == [JobState.NEEDS_REFINEMENT]
-    assert len(w.waiting()) == 1
+    assert verdict.verdict == "not_ready" and w.sized == [1]
+    assert any("table B8" in body for _, body in w.tracker.said)
+    assert JobState.NEEDS_REFINEMENT not in [m[1] for m in w.tracker.moves], (
+        "no Needs Action before a job exists")
+    assert w.waiting() == [], "nothing waits on a parked card: the conversation holds it"
 
 
-def test_a_card_with_other_problems_too_is_returned_as_before(tmp_path, monkeypatch):
-    """Answering the material would not make the card ready: the one plain sentence stays the
-    card's, and the product role is not asked."""
+def test_a_card_with_other_problems_too_goes_back_to_the_product_owner_with_the_one_sentence(
+        tmp_path, monkeypatch):
+    """Answering the material would not make the card ready, so the material is not asked about by
+    itself: the card goes back to the BACKLOG awaiting refinement, and the product owner is put
+    ONE question — the start check's one plain sentence, whole."""
     from beeverforge.runtime.temporal.io import PreflightInput
 
     # a second problem the record cannot settle: the deliverable is a decision, not code (a card
@@ -590,8 +608,13 @@ def test_a_card_with_other_problems_too_is_returned_as_before(tmp_path, monkeypa
     w = _preflight_world(tmp_path, monkeypatch, ticket, role=role,
                          sizer='{"verdict": "fit", "reasons": "ok"}')
     verdict = acts._do_preflight(PreflightInput(project="books", issue="#41"))
-    assert verdict.verdict == "not_ready" and role.asked == []
-    assert w.tracker.moves[0][1] == JobState.NEEDS_REFINEMENT
+    assert verdict.verdict == "not_ready"
+    [question] = role.asked
+    assert "#41 needs refining before the factory can build it. The start check found:" in question
+    assert verdict.reasons in question, "the one sentence, whole, is what the product owner reads"
+    assert [m[1] for m in w.tracker.moves] == [JobState.SKIPPED], (
+        "back in the backlog (the tracker's state for it), never in Needs Action: no run waits "
+        "on anybody")
 
 
 def test_a_sizer_that_cannot_size_asks_the_role_first_and_then_the_person(tmp_path, monkeypatch):
@@ -606,9 +629,10 @@ def test_a_sizer_that_cannot_size_asks_the_role_first_and_then_the_person(tmp_pa
 
     verdict = acts._do_preflight(PreflightInput(project="books", issue="#41"))
 
-    assert verdict.verdict == "asked" and w.sized == [1]
+    assert verdict.verdict == "unclear" and w.sized == [1]
     assert B8 in w.tracker.bodies[0]
-    assert [m[1] for m in w.tracker.moves] == [JobState.NEEDS_REFINEMENT, JobState.TODO]
+    assert JobState.NEEDS_REFINEMENT not in [m[1] for m in w.tracker.moves], (
+        "no Needs Action before a job exists: the card waits in the backlog")
 
 
 def test_a_sizer_question_the_record_cannot_settle_goes_to_the_requester(tmp_path, monkeypatch):
@@ -620,7 +644,40 @@ def test_a_sizer_question_the_record_cannot_settle_goes_to_the_requester(tmp_pat
     w = _preflight_world(tmp_path, monkeypatch, ticket, role=_Role("The record does not say."),
                          sizer=sizer)
     verdict = acts._do_preflight(PreflightInput(project="books", issue="#41"))
-    assert verdict.verdict == "asked" and "Which currency?" in w.tracker.said[0][1]
+    assert verdict.verdict == "unclear"
+    assert any("Which currency?" in body for _, body in w.tracker.said)
+    assert JobState.NEEDS_REFINEMENT not in [m[1] for m in w.tracker.moves]
+
+
+def test_a_material_question_that_reached_nobody_is_not_put_to_the_product_owner_again(
+        tmp_path, monkeypatch):
+    """The only thing stopping the card is material nobody gave the builder. The record cannot say
+    and nobody this tracker can notify was asked: the question is on the card, once, and the
+    refusal that returns the card to the backlog puts no second one to the product owner.
+
+    BEFORE THE LANE (ready-before-the-lane) the rehearsal is what finds the material in no tree,
+    and the refusal's own routing is what asks — one routing, so one question: the card is told
+    why it went back, the product's record is asked once, and nobody is recorded as waited on."""
+    from beeverforge.runtime.temporal.io import PreflightInput
+
+    ticket = _ticket(author="beeverforge-bot[bot]", requester="U04ABC")
+    w = _preflight_world(tmp_path, monkeypatch, ticket, role=_Role("The record does not say."),
+                         sizer=_NOT_IN_ANY_TREE)
+
+    verdict = acts._do_preflight(PreflightInput(project="books", issue="#41"))
+
+    assert verdict.verdict == "not_ready" and w.sized == [1], "the rehearsal judged it"
+    assert len(w.role.asked) == 1, "the question was put to the role twice"
+    # the platform's own line on the proofs (proof at the source) is no question and no refusal
+    said = [text for _ref, text in w.tracker.said
+            if not text.startswith(("How each acceptance criterion is proven",
+                                    "Before this card starts:"))]
+    [question] = [t for t in said if t.startswith("Before starting, the product's record did "
+                                                  "not settle")]
+    [refusal] = [t for t in said if t != question]
+    assert "table B8" in question
+    assert "Back in the backlog" in refusal and "?" not in refusal.split("Reason:")[0], refusal
+    assert w.waiting() == [], "a question was recorded for a person nobody could notify"
 
 
 def test_a_sizer_with_nobody_to_ask_still_parks_the_card_unclear(tmp_path, monkeypatch):

@@ -171,10 +171,11 @@ def requester_of(entry: dict | None) -> str:
     return ""
 
 
-def conversation_of(key: str, entry: dict | None) -> str:
+def conversation_of(key: str, entry: dict | None, *, person: str = "") -> str:
     """The conversation a proposal staged at `key` belongs to — the key itself for one staged
-    under its conversation alone."""
-    return str((entry or {}).get("conversation") or key or "")
+    under its conversation alone. With `person`, a key of theirs whose proposal is gone still says
+    its conversation (`_stem`)."""
+    return str((entry or {}).get("conversation") or "") or _stem(key, person)
 
 
 def _product_of(project) -> str:
@@ -1103,7 +1104,10 @@ _SUMMARY_LABELS = {
         "items": "itens", "content": "conteúdo", "criteria": "critérios",
         "instruction": "instrução", "head": "versão experimentada", "linked": "ligado a",
         "waiting": "proposta aguardando confirmação",
-        "why": "por quê", "out_of_scope": "fora do escopo",
+        "why": "por quê", "out_of_scope": "fora do escopo", "files": "arquivos",
+        "for_card": "para o cartão",
+        "waits_for": "espera por", "batch": "lote de", "more": "depois desta",
+        "place": "lugar na fila", "to_queue": "entram na fila",
     },
     "en": {
         "kind": "kind", "requirement_kind": "requirement", "title": "title", "number": "number",
@@ -1112,7 +1116,10 @@ _SUMMARY_LABELS = {
         "items": "items", "content": "content", "criteria": "criteria",
         "instruction": "instruction", "head": "version tried", "linked": "linked to",
         "waiting": "proposal waiting for confirmation",
-        "why": "why", "out_of_scope": "out of scope",
+        "why": "why", "out_of_scope": "out of scope", "files": "files",
+        "for_card": "for the card",
+        "waits_for": "waits for", "batch": "a batch of", "more": "after this one",
+        "place": "place in the queue", "to_queue": "go in the queue",
     },
 }
 
@@ -1194,7 +1201,19 @@ def _proposal_summary(entry: dict, *, language: str = "pt-BR") -> str:
                          # a correction of one card to two different titles is two decisions
                          (said["new_title"], entry.get("new_title", "") or ""),
                          (said["items"], ", ".join(str(n) for n in entry.get("numbers", [])
-                                                   or []))):
+                                                   or [])),
+                         # WHERE IN THE QUEUE, AND WHICH CARDS OF AN ORDER GO IN IT: the same cards
+                         # first, or after another, or queued and only ordered, are different acts
+                         (said["place"], "; ".join(
+                             " ".join(str(m.get(k) or "") for k in ("place", "anchor")).strip()
+                             + (f": {', '.join(str(n) for n in m['numbers'])}"
+                                if entry.get("moves") else "")
+                             for m in entry.get("moves") or [entry])),
+                         # …and the cards past the bound of one yes, which this one does not queue
+                         (said["more"], ", ".join(str(n) for n in entry.get("more") or [])
+                          if entry.get("kind") == "queue" else ""),
+                         (said["to_queue"], ", ".join(str(n) for n in entry.get("to_queue", [])
+                                                      or []))):
         if value:
             parts.append(f"{label}: {value}")
     body = getattr(draft, "body", "") or getattr(draft, "statement", "")
@@ -1224,6 +1243,32 @@ def _proposal_summary(entry: dict, *, language: str = "pt-BR") -> str:
     # not file the other
     if entry.get("linked"):
         parts.append(f"{said['linked']}: {entry['linked']}")
+    # WHAT IS FILED, UNDER WHICH TITLE AND FOR WHOM, AND FOR WHICH CARD (K3): two filings of one
+    # file with another title or audience, or for another card, are different acts
+    if entry.get("files"):
+        parts.append(f"{said['files']}: " + "; ".join(
+            f"{f.get('name', '')}|{f.get('title', '')}|{f.get('audience', '')}"
+            for f in entry["files"]))
+    if entry.get("for_card"):
+        parts.append(f"{said['for_card']}: {entry['for_card']}")
+    # WHAT A CARD WAITS FOR IS THE DECISION ITSELF (#1025): two decisions about one card's waits
+    # with one reason are different acts — the button posted for one must not write the other
+    if "depends_on" in entry:
+        parts.append(f"{said['waits_for']}: "
+                     + (", ".join(str(w) for w in entry.get("depends_on") or []) or "-"))
+    # SEVERAL DECISIONS OF ONE KIND (the call of 2026-12-12): every one is part of what the yes
+    # performs, so every one is part of what the person reads and of the token
+    if str(entry.get("kind") or "") == "batch":
+        parts.append(f"{said['batch']}: {entry.get('of', '')}")
+        parts.extend(f"{n}. " + _proposal_summary(item, language=language).replace("\n", "; ")
+                     for n, item in enumerate(entry.get("items") or [], start=1)
+                     if isinstance(item, dict))
+        if entry.get("more"):
+            parts.append(f"{said['more']}: " + ", ".join(str(m) for m in entry["more"]))
+    # SEVERAL PROPOSALS UNDER ONE YES: each whole, so a pair that differs in one card is another act
+    if str(entry.get("kind") or "") == "together":
+        parts.extend(_proposal_summary(part, language=language)
+                     for part in entry.get("parts") or [] if isinstance(part, dict))
     return "\n".join(parts)
 
 

@@ -202,7 +202,9 @@ def test_a_proposal_staged_DURING_THE_JUDGEMENT_is_not_what_the_judge_approved()
     module = _Judging()
     pc.remember("C1", {"kind": "queue", "numbers": [7, 9], "channel": "C1"})
 
-    reply = chat_turn(project, text="isso mesmo, pode mandar", user="UADM", thread="C1",
+    # NOT A RESTATEMENT (the call of 2026-12-12, `product/restated.py`): a message the judge must
+    # read, so the race is driven through its seconds
+    reply = chat_turn(project, text="pode mandar esses dois agora", user="UADM", thread="C1",
                       channel="C1", module=module)
 
     assert module.promoted is None, f"money was spent on a list nobody approved: {module.promoted}"

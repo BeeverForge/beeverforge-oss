@@ -71,8 +71,9 @@ MUTATIONS = [
      "test_a_summary_that_is_behind_still_names_what_the_tail_left_out"),
 
     ("with no summary the fallback does not name what it left out", THREAD,
-     "                                 somebody=somebody, stamp=stamp, left_out=got.left_out)",
-     "                                 somebody=somebody, stamp=stamp, left_out=(0, 0))",
+     # RE-PINNED 2026-12-12: the platform's labels follow it (what a yes performed)
+     "                                 somebody=somebody, stamp=stamp, left_out=got.left_out,\n",
+     "                                 somebody=somebody, stamp=stamp, left_out=(0, 0),\n",
      "tests/test_the_po_keeps_the_whole_conversation.py::"
      "test_with_no_summary_a_tail_that_does_not_fit_names_what_it_left_out"),
 

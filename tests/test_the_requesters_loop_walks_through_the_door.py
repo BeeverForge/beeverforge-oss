@@ -152,7 +152,7 @@ def told(monkeypatch) -> list[dict]:
 
     said: list[dict] = []
 
-    def _tell(project, *, id: str, conversation: str, text: str) -> bool:
+    def _tell(project, *, id: str, conversation: str, text: str, asks: str = "") -> bool:
         said.append({"id": id, "conversation": conversation, "text": text})
         return True
 
@@ -607,13 +607,15 @@ async def test_a_card_walks_the_requesters_whole_loop_through_its_door(
                                            (THEIRS, run1): "did-not-work"}
         assert any("Not yet" in c for c in _said_on_the_card(project, ref))
         assert reading.step(_history(project, ref)).now == reading.ADJUSTING
+        rows_before = len(_rows(project, ref))
         sent = await asyncio.to_thread(
             _module(project).send_back, ref, actor=ASKER,
             instruction="Add the date column to the export.",
             criteria=["The export button is on the toolbar", "The file is named after the list",
                       "The export has a date column"])
         assert sent.ok and sent.merged, sent.detail
-        assert _rows(project, ref)[-1] == ("resumed", "staged", "running")
+        # the row the send-back writes: the run it resumes may already have written its next one
+        assert _rows(project, ref)[rows_before] == ("resumed", "staged", "running")
 
         # ── adjust: a new change of the card, PR 10, ready for them again ──
         await _until(lambda: _a(any(r.event == "pr_opened" and r.facts.get("pr_url") == PR10

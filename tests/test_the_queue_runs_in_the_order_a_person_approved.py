@@ -1,5 +1,10 @@
 """A queue a person confirmed is the queue the factory runs, first card first (#512).
 
+AFTER THE CARDS ALREADY THERE, SINCE 2026-12-14. A confirmed queue went to the TOP, above what
+somebody had authorised before; a proposal is an order of new work, so it now joins the queue after
+its last card, and the cards already there keep their order. What follows tells how the order came to
+be written at all.
+
 THE ROLE SAID "A FÁBRICA COMEÇA PELO PRIMEIRO" AND NOTHING MADE IT TRUE. `promote` moved the
 approved cards into the queue in the sequence approved, and #497 made the reply name them in it —
 but the poller pulls the queue in BOARD order, and no board was told the order:
@@ -13,7 +18,7 @@ So a queue confirmed as #3, #1 started on #1, under a reply saying the factory s
 
 NOW THE QUEUE IS RANKED IN THE ORDER APPROVED, through `Rankable.place_after` on the module's own
 watched board — a board write, not a card's transition, as #511's reorder writes the backlog's —
-the first card at the top of the queue and each next one after it. The local board ranks by a
+the first card after the last one the queue held and each next one after it. The local board ranks by a
 position in the column (`board_db`), and serves its queue in it. A board that keeps no order this
 platform can write is said to, in the reply, for that board only; a rank the board refused is said
 to have not landed, and the team is told.
@@ -128,15 +133,15 @@ def test_a_queue_confirmed_out_of_number_order_is_the_queue_the_board_serves(loc
 
     said = _yes(project, _pen(project, tmp_path), ["3", "1"])
 
-    assert said == ("Nina: Coloquei na fila, nesta ordem: #3, #1. "
-                    "A fábrica começa pelo primeiro."), said
-    # THE FIRST APPROVED AT THE TOP, ahead of the card queued before this yes
-    assert board.items_in_status(QUEUE) == ["3", "1", "4"]
+    assert said == ("Nina: Coloquei na fila, depois dos que já estavam lá, nesta ordem: #3, #1.\n"
+                    "A fila agora, na ordem em que os cartões começam: #4, #3, #1."), said
+    # THE FIRST APPROVED AFTER the card authorised before this yes, which keeps its place
+    assert board.items_in_status(QUEUE) == ["4", "3", "1"]
     # and the rank went through the module's watched board, like every write it makes
     assert told.count(("place_after", True)) == 2, told
 
 
-def test_the_poller_picks_up_the_first_card_approved(local, tmp_path, monkeypatch):
+def test_the_poller_picks_up_the_cards_in_the_order_approved_after_the_one_already_there(local, tmp_path, monkeypatch):
     """`scan_todo` is the poller's read of the queue, and the workflow starts `issues[:slots]` of
     what it answers — a floor of one starts the first."""
     import beeverforge.runtime.temporal.activities as acts
@@ -151,11 +156,11 @@ def test_the_poller_picks_up_the_first_card_approved(local, tmp_path, monkeypatc
     issues = asyncio.run(acts.scan_todo(ScanInput(project=ROOM, board_owner="", board_number="",
                                                   pickup_status=QUEUE)))
 
-    assert issues == ["3", "1", "4"], issues
-    assert issues[:1] == ["3"]
+    assert issues == ["4", "3", "1"], issues
+    assert issues[:1] == ["4"]
 
 
-def test_beeverforge_poll_drives_the_first_card_approved_first(local, tmp_path, monkeypatch):
+def test_beeverforge_poll_drives_the_card_authorised_before_this_yes_first(local, tmp_path, monkeypatch):
     """`poll` is the one-machine deployment's scheduler: it drives the queue one card at a time, in
     the order the board serves it, and stops when one pauses."""
     from beeverforge import cli
@@ -175,7 +180,7 @@ def test_beeverforge_poll_drives_the_first_card_approved_first(local, tmp_path, 
     code, out = run("poll", ROOM, "--sandbox", "worktree")
 
     assert code == 0, out
-    assert driven == ["3"], (driven, out)
+    assert driven == ["4"], (driven, out)
 
 
 # ── what a person sees: the panel's board ───────────────────────────────────────────────────────
@@ -199,8 +204,8 @@ def test_the_panel_draws_the_queue_in_the_order_the_poller_picks_it_up(local, tm
     picked = asyncio.run(acts.scan_todo(ScanInput(project=ROOM, board_owner="", board_number="",
                                                   pickup_status=QUEUE)))
 
-    assert drawn == ["3", "1", "4"], drawn
-    assert drawn == picked and picked[:1] == ["3"], (drawn, picked)
+    assert drawn == ["4", "3", "1"], drawn
+    assert drawn == picked and picked[:1] == ["4"], (drawn, picked)
     # and the Backlog left behind, in its own order
     assert [c["ref"] for c in board_view(ROOM)["cards"] if c["column"] == BACKLOG] == ["2"]
 
@@ -276,18 +281,19 @@ def test_a_queue_confirmed_on_jira_is_ranked_in_the_order_approved(jira, told):
 
     said = _yes(project, module, ["DAR-11", "DAR-9"])
 
-    assert said == ("Nina: Coloquei na fila, nesta ordem: DAR-11, DAR-9. "
-                    "A fábrica começa pelo primeiro."), said
+    assert said.startswith("Nina: Coloquei na fila, depois dos que já estavam lá, nesta ordem: "
+                           "DAR-11, DAR-9.\n"), said
     # WHAT THE POLLER READS: the queue, in the site's own rank
-    assert board.items_in_status(QUEUE) == ["DAR-11", "DAR-9", "DAR-12"]
+    assert board.items_in_status(QUEUE) == ["DAR-12", "DAR-11", "DAR-9"]
     assert site.status["DAR-10"] == BACKLOG, "a card nobody approved was moved"
     assert told.count(("place_after", True)) == 2, told
 
 
 def test_a_rank_the_site_would_not_take_is_said_and_the_rest_follow_the_last_placed(jira, told):
-    """The cards went in; one card's place did not. The reply does not promise the order, the
-    watched board reported the refused write to the factory's board — and the card after the
-    refused one still follows the last card that WAS placed, not one whose place is unknown."""
+    """The cards went in; one card's place did not. The reply does not promise the order — and the
+    card after the refused one still follows the last card that WAS placed, not one whose place is
+    unknown. A REFUSED PLACE IS NO BROKEN CAPABILITY (2026-12-13): nobody is told that a write by
+    the product agent failed, and the reply no longer says the team was."""
     project, site, board, module = jira
     ranked = site._ranked
 
@@ -300,11 +306,12 @@ def test_a_rank_the_site_would_not_take_is_said_and_the_rest_follow_the_last_pla
 
     said = _yes(project, module, ["DAR-11", "DAR-9", "DAR-10"])
 
-    assert said == ("Nina: Coloquei na fila: DAR-11, DAR-9, DAR-10, mas não consegui gravar essa "
-                    "ordem no quadro — a fábrica os pega na ordem do próprio quadro. O time foi "
-                    "avisado e resolve."), said
-    assert board.items_in_status(QUEUE) == ["DAR-11", "DAR-10", "DAR-9", "DAR-12"]
-    assert ("place_after recusou a escrita", False) in told, told
+    assert said.startswith("Nina: Coloquei na fila") and "não aceitou" in said, said
+    assert "O time foi avisado" not in said and "nesta ordem" not in said, said
+    queued = board.items_in_status(QUEUE)
+    assert queued.index("DAR-10") == queued.index("DAR-11") + 1, queued
+    assert queued.index("DAR-11") > queued.index("DAR-12"), queued
+    assert all(ok for _what, ok in told), told
 
 
 # ── a board that keeps no order this platform can write ──────────────────────────────────────────

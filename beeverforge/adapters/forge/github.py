@@ -15,8 +15,13 @@ import urllib.parse
 from collections.abc import Callable
 
 from beeverforge.adapters.forge.base import (
+    ADDED,
+    CHANGED,
     CLAIM_REFS,
+    LOG_LINES_READ,
+    REMOVED,
     BranchProtection,
+    ChangedFile,
     ChangeRequest,
     ChangeRequestPage,
     Claimed,
@@ -37,6 +42,7 @@ from beeverforge.adapters.forge.base import (
     closed_work_item,
     error_anchored_excerpt,
     settled,
+    stage_path,
 )
 from beeverforge.adapters.forge.base import truncated as _truncated
 from beeverforge.adapters.github_cli import (
@@ -130,6 +136,10 @@ _RELEASE_A_CLAIM = (
 #: has read since #184. One bound for both, because a run re-run whose log the decision never
 #: read is retried blind (measured 2026-10-20 with three red runs: logs of 1 and 2, re-run 1-3).
 _RUNS_READ = 2
+
+#: THE LARGEST ARTEFACT WHOSE NAMES ARE READ, in bytes: GitHub serves an artefact only as one zip,
+#: so listing what is in it is downloading it, into memory. A larger one is "could not tell".
+ARTEFACT_BYTES = 20 * 1024 * 1024
 
 
 _redact = redact
@@ -738,12 +748,15 @@ class GitHubForge(ForgeAdapter):
         return "open"
 
     def pr_ended_by(self, *, pr: str) -> str:
-        """The login of whoever merged `pr`, or `""` — not merged, or not readable (#766).
+        """The login of whoever merged `pr` — or, closed without merging, whoever closed it — or
+        `""`: still open, or not readable (#766).
 
         NOT ON THE PORT, ASKED THROUGH `getattr` like `pr_events`: it only NAMES the person in the
-        note a job leaves when its pull request was merged outside it, and a forge that cannot say
-        leaves the note without a name rather than failing the ending. GitHub has no field for who
-        closed one without merging, so a close is answered `""` here."""
+        note a job leaves when its pull request was merged or closed outside it, and a forge that
+        cannot say leaves the note without a name rather than failing the ending. A pull request
+        has no field for who closed it without merging (`mergedBy` is the merge's): the actor of
+        its last `closed` event is that person, read from the issue's events
+        (`repos/<repo>/issues/<n>/events`), the same record the forge's own page shows."""
         import json as _json
 
         p = self._gh(["pr", "view", pr, "--repo", self.repo, "--json", "mergedBy"])
@@ -753,7 +766,19 @@ class GitHubForge(ForgeAdapter):
             data = _json.loads(p.stdout or "{}")
         except ValueError:
             return ""
-        return str(((data or {}).get("mergedBy") or {}).get("login") or "")
+        merged = str(((data or {}).get("mergedBy") or {}).get("login") or "")
+        return merged or self._closed_by(pr)
+
+    def _closed_by(self, pr: str) -> str:
+        """The actor of `pr`'s last `closed` event, or "" — none, or not readable (said in the log
+        by `_api_read`)."""
+        number = pr.rstrip("/").rsplit("/", 1)[-1].lstrip("#")
+        if not number.isdigit():
+            return ""
+        events, _why = self._api_read(f"repos/{self._repo_of_pr(pr)}/issues/{number}/events"
+                                      "?per_page=100", f"read who closed {pr}", list)
+        closed = [e for e in events or [] if isinstance(e, dict) and e.get("event") == "closed"]
+        return str(((closed[-1].get("actor") or {}) if closed else {}).get("login") or "")
 
     def mergeable_state(self, *, pr: str) -> str:
         """The PR's mergeability, so the merge-watch can KEEP IT FRESH instead of waiting on a
@@ -1530,6 +1555,210 @@ class GitHubForge(ForgeAdapter):
         p = self._gh(["workflow", "run", workflow, "--repo", self.repo, "--ref", ref])
         if p.returncode != 0:
             raise self._failure(p, f"gh workflow run {workflow} failed: {_redact(p.stderr)}")
+
+    def deploy_runs(self, *, workflow: str, branch: str, limit: int = 20) -> list[dict] | None:
+        """`DeployHistoryForge.deploy_runs`: the runs of `workflow` on `branch`, newest first."""
+        import json as _json
+
+        p = self._gh([
+            "run", "list", "--repo", self.repo, "--workflow", workflow, "--branch", branch,
+            "--limit", str(max(1, min(int(limit), 100))),
+            "--json", "databaseId,headSha,status,conclusion,url,createdAt",
+        ])
+        if p.returncode != 0:
+            raise self._failure(p, f"gh run list failed: {_redact(p.stderr)}")
+        try:
+            rows = _json.loads(p.stdout or "[]")
+        except ValueError as exc:
+            raise RuntimeError("gh run list returned malformed JSON") from exc
+        out = []
+        for r in rows:
+            done = (r.get("status") or "").lower() == "completed"
+            status = ("pending" if not done else
+                      "success" if (r.get("conclusion") or "").lower() == "success" else "failure")
+            out.append({"id": str(r.get("databaseId") or ""), "sha": r.get("headSha") or "",
+                        "status": status, "url": r.get("url") or "",
+                        "at": r.get("createdAt") or ""})
+        return out
+
+    def contains(self, *, sha: str, commit: str) -> bool | None:
+        """`DeployHistoryForge.contains`, by the compare API: `sha...commit` reads `ahead` or
+        `identical` when `sha` is `commit` or one of its ancestors, `behind` or `diverged` when it
+        is not."""
+        p = self._gh(["api", f"repos/{self.repo}/compare/{sha}...{commit}", "--jq", ".status"])
+        if p.returncode != 0:
+            raise self._failure(p, f"gh api compare failed: {_redact(p.stderr)}")
+        said = (p.stdout or "").strip().strip('"').lower()
+        if said in ("ahead", "identical"):
+            return True
+        if said in ("behind", "diverged"):
+            return False
+        return None
+
+    def deploy_failure(self, *, run: str) -> dict | None:
+        """`DeployHistoryForge.deploy_failure`: the run's first failed job, its failed step, and
+        the end of the failed steps' log (`gh run view --log-failed`)."""
+        import json as _json
+
+        p = self._gh(["run", "view", str(run), "--repo", self.repo, "--json", "jobs,url"])
+        if p.returncode != 0:
+            raise self._failure(p, f"gh run view failed: {_redact(p.stderr)}")
+        try:
+            seen = _json.loads(p.stdout or "{}")
+        except ValueError as exc:
+            raise RuntimeError("gh run view returned malformed JSON") from exc
+        job = next((j for j in seen.get("jobs") or []
+                    if (j.get("conclusion") or "").lower() == "failure"), None)
+        if job is None:
+            return None
+        step = next((s.get("name") for s in job.get("steps") or []
+                     if (s.get("conclusion") or "").lower() == "failure"), "")
+        logged = self._gh(["run", "view", str(run), "--repo", self.repo, "--log-failed"])
+        excerpt = ("\n".join((logged.stdout or "").splitlines()[-LOG_LINES_READ:])
+                   if logged.returncode == 0 else "")
+        return {"stage": stage_path(" / ".join(x for x in (job.get("name"), step) if x)),
+                "url": job.get("url") or seen.get("url") or "", "excerpt": excerpt}
+
+    def changed_files(self, *, pr: str) -> list[ChangedFile] | None:
+        """`ChangedFilesForge.changed_files`, from the pull request's own list of files, every page
+        of it. A rename is the file under its new name; its old name is not listed apart."""
+        import json as _json
+
+        number = re.search(r"(\d+)/?$", str(pr or "").split("?", 1)[0].strip())
+        if number is None:
+            return None
+        got = self._gh(["api", f"repos/{self._repo_of_pr(pr)}/pulls/{number.group(1)}/files",
+                        "--paginate", "--jq", ".[] | [.status, .filename] | @json"])
+        if got.returncode != 0:
+            log.warning("could not read the files of %s (%s)", pr,
+                        _redact((got.stderr or "").strip())[:160])
+            return None
+        out: list[ChangedFile] = []
+        for line in (got.stdout or "").splitlines():
+            if not line.strip():
+                continue
+            status, path = _json.loads(line)
+            out.append(ChangedFile(path=str(path), how={
+                "added": ADDED, "copied": ADDED, "renamed": ADDED, "removed": REMOVED,
+            }.get(str(status), CHANGED)))
+        return out
+
+    def file_link(self, *, path: str, commit: str, pr: str) -> str:
+        """`ChangedFilesForge.file_link`: the file's page at the commit, in the repository the pull
+        request's own URL names."""
+        from urllib.parse import quote
+
+        return (f"https://github.com/{self._repo_of_pr(pr)}/blob/{quote(commit)}/"
+                f"{quote(path.lstrip('/'))}")
+
+    def run_artefacts(self, *, run: str) -> list[dict]:
+        """`RunContentsForge.run_artefacts`: the run's artefacts, the first hundred — a run that
+        holds more says so, with one that has no name."""
+        import json as _json
+
+        p = self._gh(["api", f"repos/{self.repo}/actions/runs/{run}/artifacts?per_page=100"])
+        if p.returncode != 0:
+            raise self._failure(p, f"gh api artifacts failed: {_redact(p.stderr)}")
+        try:
+            seen = _json.loads(p.stdout or "")
+            rows = [a for a in seen["artifacts"] if isinstance(a, dict)]
+        except (ValueError, KeyError, TypeError) as exc:
+            raise RuntimeError("gh api artifacts answered something that is no listing") from exc
+        out = [{"name": str(a.get("name") or ""), "id": str(a.get("id") or ""),
+                "size": int(a.get("size_in_bytes") or 0), "expired": bool(a.get("expired"))}
+               for a in rows if a.get("name")]
+        return out if int(seen.get("total_count") or 0) <= len(rows) else [*out, {"name": ""}]
+
+    def artefact_files(self, *, run: str, artefact: dict, timeout: float) -> list[str] | None:
+        """`RunContentsForge.artefact_files`: the names in the artefact's zip, which is the only
+        form GitHub serves it in — read in memory and never extracted. One larger than
+        `ARTEFACT_BYTES`, or expired, is not opened."""
+        import io
+        import zipfile
+
+        size = int(artefact.get("size") or 0)
+        if not artefact.get("id") or artefact.get("expired") or size > ARTEFACT_BYTES:
+            return None
+        held = self._gh_bytes(
+            ["api", f"repos/{self.repo}/actions/artifacts/{artefact['id']}/zip"], timeout)
+        if held is None:
+            return None
+        try:
+            with zipfile.ZipFile(io.BytesIO(held)) as z:
+                return [i.filename for i in z.infolist() if not i.is_dir()]
+        except zipfile.BadZipFile:
+            log.info("the artefact %s of run %s is no zip that can be read", artefact.get("name"),
+                     run)
+            return None
+
+    def test_run(self, *, run: str, timeout: float) -> dict | None:
+        """`TestResultsForge.test_run`: the run, and the tests of the JUnit reports among its
+        artefacts — GitHub keeps no results of its own, and a report is what every runner can
+        leave. `name` is the workflow's file, the one `dispatch_workflow` takes."""
+        import json as _json
+
+        p = self._gh(["api", f"repos/{self.repo}/actions/runs/{run}"], timeout=timeout)
+        if p.returncode != 0:
+            raise self._failure(p, f"gh api run failed: {_redact(p.stderr)}")
+        got = _json.loads(p.stdout or "")
+        done = str(got.get("status") or "").lower() == "completed"
+        return {"id": str(got.get("id") or run),
+                "name": str(got.get("path") or "").split("@")[0].rsplit("/", 1)[-1]
+                or str(got.get("name") or ""),
+                "url": str(got.get("html_url") or ""), "sha": str(got.get("head_sha") or ""),
+                "branch": str(got.get("head_branch") or ""), "at": str(got.get("updated_at") or ""),
+                "status": ("pending" if not done else "success" if str(
+                    got.get("conclusion") or "").lower() == "success" else "failure"),
+                "tests": self._tests_of(str(run), timeout)}
+
+    def _tests_of(self, run: str, timeout: float) -> list[dict] | None:
+        """The tests of every JUnit report a run published — None when one could not be opened, or
+        the listing is not whole: what it held is then not known, and it is not "none"."""
+        import io
+        import zipfile
+
+        from beeverforge.util.junit import NotAReport, results
+
+        try:
+            rows = self.run_artefacts(run=run)
+        except Exception as exc:  # noqa: BLE001 — unread, and never "it published none"
+            log.warning("the artefacts of run %s could not be listed (%s)", run, str(exc)[:160])
+            return None
+        out: list[dict] = []
+        until = time.monotonic() + timeout
+        for row in rows:
+            left = until - time.monotonic()
+            held = (self._gh_bytes(["api", f"repos/{self.repo}/actions/artifacts/{row['id']}/zip"],
+                                   left)
+                    if left > 0 and row.get("id") and not row.get("expired")
+                    and int(row.get("size") or 0) <= ARTEFACT_BYTES else None)
+            if held is None:
+                log.warning("the artefact %r of run %s could not be opened for its test results",
+                            row.get("name"), run)
+                return None
+            try:
+                with zipfile.ZipFile(io.BytesIO(held)) as z:
+                    for item in z.infolist():
+                        if item.filename.lower().endswith(".xml"):
+                            out += results(z.read(item) if item.file_size <= ARTEFACT_BYTES
+                                           else b"")
+            except (zipfile.BadZipFile, NotAReport) as exc:
+                log.warning("a report of run %s could not be read (%s)", run, str(exc)[:160])
+                return None
+        return out
+
+    def _gh_bytes(self, args: list[str], timeout: float) -> bytes | None:
+        """What `gh` answers as BYTES (`_gh` reads text) — None when it failed, said in the log."""
+        env = self._env_or_refusal(args)
+        if isinstance(env, subprocess.CompletedProcess):
+            log.info("gh %s was not asked: %s", args[1], _redact(env.stderr or "")[:160])
+            return None
+        p = subprocess.run(["gh", *args], capture_output=True, timeout=timeout, env=env)
+        if p.returncode != 0:
+            log.info("gh %s failed: %s", args[1],
+                     _redact(p.stderr.decode(errors="replace"))[:160])
+            return None
+        return p.stdout
 
     def latest_run(self, *, workflow: str) -> dict | None:
         """The most recent run of `workflow` as {id, status, conclusion, url, created_at} —

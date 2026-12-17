@@ -77,6 +77,13 @@ def merge_wait_note(auto: bool) -> str:
     return "waiting for CI / the merge" if auto else "waiting for your review and merge"
 
 
+def pr_unverified_note(why: str) -> str:
+    """What a standing wait on a pull request says while its forge cannot be read: the state is NOT
+    KNOWN, which is neither open nor merged, and it is asked again by itself."""
+    return (f"the state of the pull request could not be verified on the forge ({why}) — it is "
+            f"asked again every minute, and nothing is decided until it answers")
+
+
 def release_passes_spent_note(passes: int) -> str:
     """`adjusts_spent_note`, at the LAST gate (#448 slice 4): the change there is merged, so what a
     person decides between is releasing it as it is or leaving it — never a merge or a discard."""

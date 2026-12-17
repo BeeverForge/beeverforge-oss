@@ -10,6 +10,8 @@ THE CLAIMS:
      half alone (`check_settles and manifest.merge_verified_by`).
   5. **Only `success` is `settled`** (`_settled_by_the_named_check`).
   6. **The merge loop's named-check arm** exists, and asks the activity before it merges.
+  7. **On a result with a plan (proof at the source), the check settles what the plan could not
+     verify, and nothing it holds for a person**: a criterion found not met, a `manual-verify`.
 
 Run: `python tools/mutate.py tools/mutations/1200_a_named_check_on_the_head_settles_not_verified.py`
 """
@@ -60,6 +62,21 @@ MUTATIONS = [
     ("a named check settles NOT VERIFIED though the caller never said it passed", POLICY,
      "            and not (check_settles and manifest.merge_verified_by)):\n",
      "            and not manifest.merge_verified_by):\n"),
+    ("a passing check settles the plan's hold though the project names none", POLICY,
+     "        if the_plan_holds(result) and not (check_settles and manifest.merge_verified_by\n",
+     "        if the_plan_holds(result) and not (check_settles\n"),
+    ("a named check settles the plan's hold though the caller never said it passed", POLICY,
+     "        if the_plan_holds(result) and not (check_settles and manifest.merge_verified_by\n",
+     "        if the_plan_holds(result) and not (manifest.merge_verified_by\n"),
+    ("a named check settles whatever the plan holds, a person's hold included", POLICY,
+     "                                           and not the_plan_holds_for_a_person(result)):\n",
+     "                                           and True):\n"),
+    ("a criterion found not met is settled by a check", POLICY,
+     "    return bool(plan.not_met or plan.by_hand)\n",
+     "    return bool(plan.by_hand)\n"),
+    ("a declared manual verification is settled by a check", POLICY,
+     "    return bool(plan.not_met or plan.by_hand)\n",
+     "    return bool(plan.not_met)\n"),
     ("a check that is still pending, failed or absent is said to have settled it", ACTS,
      '    return "settled" if on_the_head == "success" else on_the_head\n',
      '    return "settled"\n', LOOP),

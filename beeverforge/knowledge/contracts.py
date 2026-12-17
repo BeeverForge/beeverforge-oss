@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import hashlib
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 
 # The bundle is generated, never hand-edited — but unlike the project manifest we do NOT
 # forbid extra keys: a NEWER generator may add fields (Phase 2 adds api/schema/adr bundles),
@@ -219,6 +219,14 @@ class Concept(BaseModel):
     status: str = "draft"
     generated_by: str = ""  # "machine:<pass>" or "human:<id>" — a machine event is not a signature
     generated_at: str = ""  # ISO-8601, passed in; never read the clock in here
+    #: THE MODULE OF THE MAP THIS DESCRIBES (`Module.path`, `.` for the root) — its identity, and
+    #: the platform's word, never the model's: written by the pass that authored it for that
+    #: module (`onboarding/concepts.py::propose_concepts`). Its type and title are chosen by the
+    #: model each time, so a rewrite under a new title was a NEW concept beside the old one, and
+    #: one module ended up described nine times (`knowledge/identity.py`). Empty for a person's
+    #: concept and for one written before it was recorded; the identity module derives that one
+    #: from its sources.
+    module: str = ""
     sources: list[ConceptSource] = Field(default_factory=list)
 
     what_it_does: str = ""
@@ -227,6 +235,12 @@ class Concept(BaseModel):
     depends_on: list[str] = Field(default_factory=list)
     consumed_by: list[str] = Field(default_factory=list)
     caveats: list[str] = Field(default_factory=list)
+
+    #: The file this concept was READ from, relative to its bundle (`concepts/<type>/<name>.md`) —
+    #: set by `okf.read_concepts`, never written into the file. A concept's file is not always the
+    #: one its type and title give (a twin's `-2`, a person's own name for it), and a link derived
+    #: from the title pointed where nothing was. Private, so it is no field of the format.
+    _file: str = PrivateAttr(default="")
 
 
 #: A gap's one closed state beyond "open": somebody answered it. The gap STAYS in the manifest as
@@ -390,6 +404,30 @@ class Inventory(BaseModel):
         return ""
 
 
+class BehindArea(BaseModel):
+    """An area of the code — a module of the map, or a file no module owns — that a refresh left
+    with no description matching the code: why, and for how many refreshes in a row."""
+
+    model_config = _MODEL
+
+    why: str
+    rounds: int = 1
+    #: the `generated_at` of the first refresh that left it behind
+    since: str = ""
+
+
+class Behind(BaseModel):
+    """What the refreshes left behind, remembered from one to the next (`knowledge/behind.py`):
+    the areas, how many refreshes in a row their number has not gone down, and whether the
+    operators were told in this episode. None on a bundle with nothing behind."""
+
+    model_config = _MODEL
+
+    modules: dict[str, BehindArea] = Field(default_factory=dict)
+    not_shrinking: int = 0
+    told: bool = False
+
+
 class OkfManifest(BaseModel):
     """The bundle's own account of itself: what it covers, what it does not, and what it refuses
     to authorise.
@@ -409,3 +447,6 @@ class OkfManifest(BaseModel):
     coverage: list[CoverageRow] = Field(default_factory=list)
     gaps: list[Gap] = Field(default_factory=list)
     scope_limit: str = ""
+    #: what the refreshes left behind and remember (`knowledge/behind.py`); None when nothing is
+    #: behind
+    behind: Behind | None = None

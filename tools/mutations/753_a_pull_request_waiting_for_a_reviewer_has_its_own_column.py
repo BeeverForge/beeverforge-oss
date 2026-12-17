@@ -250,8 +250,8 @@ MUTATIONS = [
      f"{AC456}::test_queueing_a_card_from_the_review_column_asks_whether_its_job_still_waits"),
 
     ("`card_move` asks the engine only for a card in Needs Action", CATALOG,
-     "    parked = event is CardEvent.PROMOTED and stage.key in WAITING_ON_A_PERSON_KEYS",
-     '    parked = event is CardEvent.PROMOTED and stage.key == "needs_action"',
+     "    parked = stage.key in WAITING_ON_A_PERSON_KEYS",
+     '    parked = stage.key == "needs_action"',
      f"{AC456}::test_queueing_a_card_from_the_review_column_asks_whether_its_job_still_waits"),
 
     ("`WAITING_ON_A_PERSON_KEYS` loses `needs_review`", COLUMNS,

@@ -14,8 +14,9 @@ The claims, each held by a test this plan cuts under:
   - (second review of #1059) a request whose ref the ledger cuts is still closed; the world's
     blocking reads run off the event loop; an answer of the record never moves a backlog card; the
     board read never raises;
-  - (fourth review of #1059) a card the start check cleared without the project's checks is not
-    queued and not drawn as ready, and a card it cleared with them still is.
+  - a card the start check cleared without the project's checks is not queued, not drawn as
+    ready and not said "ready to start" in the Tech Lead's pack, and a card it cleared with them
+    still is.
 """
 
 TEST = "tests/test_the_product_owner_asks_the_tech_lead_what_to_queue.py"
@@ -23,6 +24,8 @@ ASKS = "beeverforge/product/techlead_asks.py"
 ASK_FIRST = "beeverforge/runtime/temporal/asks.py"
 VIEW = "beeverforge/product/board_view.py"
 CATALOG = "beeverforge/actions/catalog.py"
+SIGHT = "beeverforge/techlead/sight.py"
+CONVERSATION = "beeverforge/techlead/conversation.py"
 
 MUTATIONS = [
     ("the start check is skipped, and a card that cannot start is queued", ASKS,
@@ -75,25 +78,30 @@ MUTATIONS = [
      "        card[\"waits_for\"] = []\n"),
 
     ("a queued card has no place", VIEW,
-     "        card[\"position\"] = place\n",
+     "        card[\"position\"] = None if place is None else place.position\n",
      "        card[\"position\"] = 0\n"),
 
     ("the finished cards are not bounded", VIEW,
-     "reverse=True)[:MAX_DONE]",
-     "reverse=True)"),
+     "    columns[\"done\"] = placed_done[:MAX_DONE]\n",
+     "    columns[\"done\"] = placed_done\n"),
 
     ("the queue is chained from the wrong card, and the order is not the one asked", CATALOG,
      "            previous = str(ref)\n        forget_board(self.proj.name)\n",
      "            previous = None\n        forget_board(self.proj.name)\n"),
 
     ("a board that will not place a card is read as having placed it", CATALOG,
-     "                return False, f\"the board did not place #{ref}\"\n",
-     "                continue\n"),
+     "                return False, techlead_asks.why_not_moved(\"n"
+     "ot-placed\", self.language, card=ref)\n"
+     "            previous",
+     "                continue\n"
+     "            previous"),
 
     # ── a check that did not run is not a yes (review of #1059) ─────────────────────────────
     ("a card whose start check did not run is queued as if it were ready", CATALOG,
-     "            return techlead_asks.unchecked(card, self.language)\n",
-     "            return found.get(ref)\n"),
+     "            return techlead_asks.unchecked(card, self.language)\n"
+     "        if found[ref] is not None:\n",
+     "            return found.get(ref)\n"
+     "        if found[ref] is not None:\n"),
 
     ("an unchecked card is asked about, as if only a person could settle it", ASKS,
      "    if UNCHECKED in verdict.kinds:\n        return _answer(False, \"not-ready\", reason)\n",
@@ -126,7 +134,7 @@ MUTATIONS = [
      "degrades\n",
      "    except ZeroDivisionError as exc:  # noqa: BLE001\n"),
 
-    # -- fourth review of #1059 (F1): a card cleared without the project's checks is not "ready"
+    # -- a card cleared without the project's checks is not "ready" (upstream #1059, fourth round)
     ("a card the check cleared without the project's checks is queued as ready", CATALOG,
      "        if not asked or ref not in found or ref not in judged:",
      "        if not asked or ref not in found:"),
@@ -134,12 +142,25 @@ MUTATIONS = [
      "queued", CATALOG,
      "                                   siblings=[*self.todo(), card], judged=judged)",
      "                                   siblings=[*self.todo(), card])"),
-    ("the board draws as ready a card the check cleared without the project's checks", VIEW,
-     "    verdicts = {ref: verdict for ref, verdict in verdicts.items() if ref in judged}\n", ""),
+    # RE-PINNED 2026-12-14: the board takes the conclusive verdicts alone from `sight.checked`
+    ("the board draws as ready a card the check cleared without the project's checks", SIGHT,
+     "    return Checked({ref: v for ref, v in verdicts.items() if ref in judged}, cards,\n",
+     "    return Checked(dict(verdicts), cards,\n"),
     ("the board read does not say that cards went unchecked", VIEW,
-     "    if unjudged:\n        gaps.append(", "    if False:\n        gaps.append("),
+     "    if found.unjudged:\n        gaps.append(", "    if False:\n        gaps.append("),
     ("the board read does not ask the check which verdicts are conclusive, so no card is ever "
-     "ready", VIEW,
-     "                                  siblings=[*todo, *cards], judged=judged)",
-     "                                  siblings=[*todo, *cards])"),
+     "ready", SIGHT,
+     "                            siblings=[*todo, *cards], judged=judged)",
+     "                            siblings=[*todo, *cards])"),
+    ("the pack says ready to start of a card the check could not judge", SIGHT,
+     '                   else "ready to start" if judged is None or ref in judged\n',
+     '                   else "ready to start" if True\n'),
+    ("the pack is rendered without what the check judged", CONVERSATION,
+     "                                               places=queue.places, unread=unread,\n"
+     "                                               judged=judged),",
+     "                                               places=queue.places, unread=unread),"),
+    ("the pack does not ask the check which cards it judged, so no card is ever ready to start",
+     CONVERSATION,
+     "                                          language=language, judged=judged) if cards else []",
+     "                                          language=language) if cards else []"),
 ]

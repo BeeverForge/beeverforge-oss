@@ -79,7 +79,7 @@ def wired(monkeypatch):
     # what the role says unprompted goes through the door since #267 slice 3; the double hears it
     through(monkeypatch, channel)
     monkeypatch.setattr(SINK_DOOR, lambda *a, **k: _Sink())
-    monkeypatch.setattr(loop_store, "read", lambda project: list(rows))
+    monkeypatch.setattr(loop_store, "read", lambda project, **_k: list(rows))
     monkeypatch.setattr(loop_store, "write", lambda project, loops: rows.extend(loops))
     # THE SAME SEAM PRODUCTION ROUTES THROUGH. This faked `authoring._gh`, one layer down, back
     # when the sweep shelled out to `gh`; the sweep speaks to the ForgeAdapter port now (#95) and
@@ -166,10 +166,9 @@ def test_a_reply_that_ASKS_records_it_through_handle(wired):
             return SimpleNamespace(available=True, reason="")
 
         def answer(self, question, *, context="", conversation="", **_):
-            from types import SimpleNamespace
-            return SimpleNamespace(ok=True, text="preciso que você decida isso.",
-                                   is_defect=False, asked_for_something=False,
-                                   decisions=["fechar ou não os 11 cards em Review"])
+            from beeverforge.product.role import ProductAnswer
+            return ProductAnswer(ok=True, text="preciso que você decida isso.",
+                                 decisions=["fechar ou não os 11 cards em Review"])
 
         record_decisions = ProductModule.record_decisions
         project = _project()
@@ -225,26 +224,39 @@ def test_the_persons_next_message_closes_what_she_asked(wired):
 
 def test_closing_happens_BEFORE_her_new_reply_can_open_more(wired):
     """Ordering contract. Closing afterwards would either wipe the ones she just opened, or leave
-    the previous round's open for ever."""
-    import ast
-    from pathlib import Path
+    the previous round's open for ever.
 
-    # THE CONVERSATION STAGE OF THE TURN ENGINE (#266 slice 2), which was `channel._handle`. The
-    # close is the turn's own once-per-message step (`Exchange.close_decisions_if_she_reads_this`,
-    # which calls `close_decisions_answered`), so either name counts as the close here.
-    src = Path("beeverforge/product/engine.py").read_text()
-    tree = ast.parse(src)
-    fn = next(n for n in ast.walk(tree)
-              if isinstance(n, ast.FunctionDef) and n.name == "converse")
-    lines = {}
-    for node in ast.walk(fn):
-        if isinstance(node, ast.Call):
-            name = getattr(node.func, "attr", None)
-            if name in ("close_decisions_answered", "close_decisions_if_she_reads_this"):
-                lines["close_decisions_answered"] = node.lineno
-            elif name == "record_decisions":
-                lines[name] = node.lineno
-    assert lines.get("close_decisions_answered", 1e9) < lines.get("record_decisions", 0), lines
+    HELD ON THE TURN ITSELF since 2026-12-13, when the decisions began to be recorded with the
+    reply that is said (`engine._the_reply`) and not in `converse`: this read the two calls' line
+    numbers in one function."""
+    from beeverforge.product.role import ProductAnswer
+
+    order: list[str] = []
+
+    class _M:
+        def settle_acceptance(self, text):
+            return None
+
+        def close_decisions_answered(self, *, channel=""):
+            order.append("closed")
+            return 1
+
+        def context(self):
+            from types import SimpleNamespace
+            return SimpleNamespace(available=True, reason="")
+
+        def answer(self, question, *, context="", conversation="", **_):
+            order.append("answered")
+            return ProductAnswer(ok=True, text="preciso que você decida isso.",
+                                 decisions=["fechar ou não os 11 cards em Review"])
+
+        def record_decisions(self, decisions, *, channel=""):
+            order.append("recorded")
+
+    chat_turn(_project(), text="organiza o backlog", user="U1", thread=CHANNEL, channel=CHANNEL,
+              module=_M())
+
+    assert order == ["closed", "answered", "recorded"]
 
 
 # ── chasing ────────────────────────────────────────────────────────────────────────────────────
@@ -350,15 +362,21 @@ def test_an_OVERLONG_marker_is_RECORDED_now_and_still_never_leaks():
         assert "[[" not in clean and "]]" not in clean, f"{size} chars reached the client"
 
 
-def test_a_LOST_decision_is_shouted_not_merely_warned():
+def test_a_LOST_decision_is_shouted_not_merely_warned(caplog):
     """A decision the agent asked for that the parser could not read will never be recorded and
     never chased. That is the exact silent loss the decision ledger exists to prevent, so it gets a
-    marker an alarm can page on rather than a line in a list of warnings."""
-    from pathlib import Path
+    marker an alarm can page on rather than a line in a list of warnings — read off the reader's
+    own log (the sandbox check of 2026-12-12 made the net one place, `role._sweep`), never off
+    the source text."""
+    import logging
 
-    src = Path("beeverforge/product/role.py").read_text()
-    assert "BEEVERFORGE_PRODUCT_LOST_MARKER" in src
-    assert "_DECISION_SHAPED_RE" in src, "nothing distinguishes a lost decision from other plumbing"
+    from beeverforge.product.role import read_answer
+
+    with caplog.at_level(logging.ERROR, logger="beeverforge.product.role"):
+        answer = read_answer("Preciso que você decida.\n[[DECISAO: ]]")
+
+    assert "BEEVERFORGE_PRODUCT_LOST_MARKER act=decision" in caplog.text, caplog.text
+    assert answer.lost_acts == ["decision"] and "[[" not in answer.text
 
 
 # ── the gate: only a message she READS answers a decision ──────────────────────────────────────

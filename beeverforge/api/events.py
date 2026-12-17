@@ -172,6 +172,31 @@ class LogData(EventData):
 
 # ── the product chat ────────────────────────────────────────────────────────────────────────────
 
+class Filed(EventData):
+    """One document a turn filed into the product's documents (K3): `id` is the document's id as
+    the Documents rows give it, `name` the title the person agreed to, `cards` the cards the filing
+    was cited on (empty when none)."""
+
+    id: str
+    name: str
+    cards: list[str]
+
+
+class Performed(EventData):
+    """One act a person's yes performed, as the platform records it: the act, what it was on (the
+    card as the board spells it, a requirement as `REQ-NNNN`, or ""), whether it was written now,
+    whether it was found UNCHANGED — already so, or waiting for the code, with nothing new written
+    — and the sentence the platform said for it. Neither `written` nor `unchanged` is a refusal."""
+
+    act: str
+    card: str
+    written: bool
+    unchanged: bool = False
+    said: str
+    #: the person whose yes it was; "" on a row recorded without it
+    by: str = ""
+
+
 class Turn(EventData):
     """One turn of a conversation, as the transcript keeps it. `id` and `in_reply_to` are `""` for
     a turn recorded without them; `attachments` is there only when the turn carried files."""
@@ -189,6 +214,11 @@ class Turn(EventData):
     #: (#1017). `null` for a line that is not an answer and for one written before it was
     #: measured - unknown, never zero.
     took_s: float | None
+    #: What the turn filed into the product's documents (K3); there only when it filed any.
+    filed: list[Filed] | None = None
+    #: What a person's yes performed, card by card, when this turn is the platform's record of it;
+    #: there only when it performed any.
+    performed: list[Performed] | None = None
 
 
 class Relations(EventData):
@@ -220,6 +250,27 @@ class Proposal(EventData):
     related: list[Related]
 
 
+class BatchItem(EventData):
+    """One decision of a batch: the card as the board spells it, the line the person reads, the
+    cards it waits for, the card a close favours and the person's reason."""
+
+    card: str
+    decision: str
+    waits: list[str]
+    in_favour_of: str
+    reason: str
+
+
+class Batch(EventData):
+    """SEVERAL DECISIONS OF ONE KIND behind one question, confirmed by one yes: the act (`waits`,
+    `close`), every card and its decision, and the cards past `limit` that come after it."""
+
+    kind: str
+    items: list[BatchItem]
+    more: list[str]
+    limit: int
+
+
 class Buttons(EventData):
     """The proposal's token, and the words of its two buttons."""
 
@@ -234,6 +285,8 @@ class Staged(Buttons):
     proposal that is not one (a defect, a fact, a card), so a page reloaded draws the card again."""
 
     proposal: Proposal | None = None
+    #: every decision a batch stages for one yes — `null` for any other proposal
+    batch: Batch | None = None
 
 
 class ConfirmationOptions(Buttons):
@@ -307,10 +360,17 @@ class ReplyData(EventData):
     in_reply_to: str
     options: ConfirmationOptions | None
     proposal: Proposal | None
+    #: Every decision of a batch behind its one question; `null` for any other answer.
+    batch: Batch | None
     final: bool
     #: How long this answer took, in seconds, from the person's message to the written reply
     #: (#1017); `null` when it was not measured. The page shows it on hover.
     took_s: float | None
+    #: What this answer filed into the product's documents (K3); `[]` when it filed nothing.
+    filed: list[Filed]
+    #: What the person's yes this answer settled performed, card by card; `[]` when it performed
+    #: nothing.
+    performed: list[Performed]
 
 
 class ReplyPartialData(EventData):

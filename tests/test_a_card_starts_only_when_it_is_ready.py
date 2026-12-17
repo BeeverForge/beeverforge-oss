@@ -197,10 +197,12 @@ def test_accepting_writes_one_line_in_the_fence_and_reads_back():
 
 # ── (d) a deliverable that is a document or a decision ────────────────────────────────────────
 
-def test_a_business_mapping_is_not_for_the_builder():
-    c = card("The rule-to-input mapping is approved", deliverable="document", id="#67")
-    [problem] = r.readiness(c, gates=[TEST_GATE])
-    assert problem.kind == r.NOT_CODE and "requirements" in problem.text
+def test_a_business_mapping_declared_a_document_is_the_builders_proven_by_reading():
+    """DECIDED (proof at the source): `deliverable: document` has one meaning — the builder writes
+    it, and what it holds is proven by reading it. Only a decision is not the builder's."""
+    c = card("The rule-to-input mapping lists every rule", deliverable="document", id="#67")
+    assert r.NOT_CODE not in kinds(r.readiness(c, gates=[TEST_GATE]))
+    assert [d.proof.kind for d in r.proofs_of(c)] == ["reading"]
 
 
 def test_a_decision_is_not_for_the_builder_and_an_adr_in_the_code_repository_is():
@@ -213,8 +215,11 @@ def test_a_decision_is_not_for_the_builder_and_an_adr_in_the_code_repository_is(
 
 def test_a_card_with_no_deliverable_written_is_code_unless_its_title_says_otherwise():
     assert r.readiness(card("It works", title="Fix the totals"), gates=[TEST_GATE]) == []
-    assert kinds(r.readiness(card("It works", title="Escrever o termo de aceite do cliente"),
-                             gates=[TEST_GATE])) == [r.NOT_CODE]
+    # a title that asks to write a business document makes a DOCUMENT card — the builder's
+    assert r.NOT_CODE not in kinds(r.readiness(
+        card("It works", title="Escrever o termo de aceite do cliente"), gates=[TEST_GATE]))
+    assert r.deliverable_of(card("It works", title="Escrever o termo de aceite do cliente")) == (
+        "document")
 
 
 @pytest.mark.parametrize("title", [
@@ -252,7 +257,7 @@ def test_a_title_that_asks_for_a_business_document_is_one(title):
 
 def test_a_mixed_card_reports_each_kind_once_in_a_fixed_order():
     c = card("The 12 scenarios of table B8 of the package pass, as #29 stores them",
-             (LAYOUT, "manual-verify"), "The list shows what #29 produced", deliverable="document",
+             (LAYOUT, "manual-verify"), "The list shows what #29 produced", deliverable="decision",
              manual_verify=True)
     found = r.readiness(c, gates=[TEST_GATE])
     assert kinds(found) == [r.NOT_CODE, r.UNCITED_MATERIAL, r.MANUAL_UNACCEPTED]
@@ -369,25 +374,113 @@ def _preflight(tmp_path, monkeypatch, ticket, *, gates="  test: pytest -q", size
 
     monkeypatch.setattr(door, "transition", lambda project, ref, event, **kw: (
         parked.append((ref, event, kw["facts"])) or _Moved()))
-    sizer = '{"verdict": "fit", "reasons": "ok"}'
+    # THE REFINEMENT IS THE PRODUCT OWNER'S: what the start check found is put to the product
+    # owner (`endings.ask_the_product_owner`), recorded here on the tracker for the test to read
+    from beeverforge.runtime import endings
+
+    tracker.put_to_the_product_owner = []
+    monkeypatch.setattr(endings, "ask_the_product_owner", lambda project, tracker_, ticket_, reason,
+                        **kw: tracker.put_to_the_product_owner.append((reason, kw)) or "asked")
+    # THE ONE PRE-FLIGHT CALL PLANS THE CARD TOO (ready-before-the-lane): its answer carries a plan
+    # of every criterion, or the platform refuses to start the card
+    from tests.a_rehearsed_plan import planned
+
+    sizer = planned('{"verdict": "fit", "reasons": "ok"}', len(ticket.acceptance_criteria))
     monkeypatch.setitem(harnesses.HARNESSES, "claude_code",
                         lambda **kw: sized.append(1) or _FakeSizerAdapter(sizer))
     return acts._do_preflight(PreflightInput(project="books", issue=ticket.id)), tracker, parked
 
 
-def test_a_layout_card_without_a_browser_gate_is_returned_before_the_sizer(tmp_path, monkeypatch):
+def _moved(parked):
+    """The door's moves of the card, without the platform's own annotation of a card that starts:
+    its proofs, written before it runs (proof at the source)."""
+    return [p for p in parked if not (p[2] or {}).get("annotated")]
+
+
+def test_a_layout_card_that_names_no_check_is_a_suspicion_and_goes_on_to_the_rehearsal(
+        tmp_path, monkeypatch):
+    """MEASURED: a screen word in a criterion, in a project whose gates' commands do not say
+    "browser", refused 13 cards of one real project that were all delivered with unit tests — four
+    of them server criteria. At a start door the pattern is a suspicion: the card is rehearsed, and
+    the rehearsal names the check; nothing returns it."""
+    from beeverforge.product import contract, readiness
+
     ticket = card(LAYOUT, id="#61", title="Align the panels")
+    [found] = readiness.readiness(ticket, gates=["test: pytest -q"])
+    assert found.kind == readiness.NO_CHECK and found.inferred
+    assert not readiness.stops_the_start(found)
+    at_the_door = contract.validate(ticket, contract.Reach(gates=("test: pytest -q",)))
+    assert at_the_door.missing == () and not at_the_door.complete
+    assert [p.kind for p in at_the_door.suspected] == [readiness.NO_CHECK]
+    # A WRITER IS STILL TOLD: a role's card names each criterion's proof (proof at the source),
+    # and a `test` of a look in a project with no browser gate is the suspicion it is told of
+    a_writer = contract.validate(ticket, contract.Reach(gates=("test: pytest -q",)), writing=True)
+    assert [m.kind for m in a_writer.missing] == [readiness.NO_PROOF_NAMED]
+    named = card((LAYOUT, "test"), id="#61", title="Align the panels")
+    a_writer = contract.validate(named, contract.Reach(gates=("test: pytest -q",)), writing=True)
+    assert [m.kind for m in a_writer.missing] == [readiness.NO_CHECK], "a writer is still told"
+
+    sized: list = []
+    verdict, _tracker, parked = _preflight(tmp_path, monkeypatch, ticket, sized=sized)
+    assert verdict.verdict == "fit" and sized == [1] and _moved(parked) == []
+
+
+def test_the_tech_leads_view_of_the_queue_calls_stopped_only_what_stops_the_start(monkeypatch):
+    """ONE READING OF A CARD. The Tech Lead's view of the queue says which cards will not start;
+    a suspicion — a screen word, no check named, no browser gate — stops nothing at the door, so
+    the view does not announce it as a card that will stop. What the card DECLARES does stop it,
+    and the view says so."""
+    from types import SimpleNamespace
+
+    from beeverforge.contracts.manifest import Manifest
+    from beeverforge.techlead import sight
+
+    monkeypatch.setattr(sight, "_manifest_of",
+                        lambda project: Manifest(validate={"test": "pytest -q"}))
+    monkeypatch.setattr(sight, "_product_reach", lambda project: None)
+    suspected = card(LAYOUT, id="#61", title="Align the panels")
+    declared = card((LAYOUT, "gate:e2e"), id="#62", title="Align the panels, proven end to end")
+
+    verdicts, asked = sight.judge(SimpleNamespace(name="books", language="en"),
+                                  [suspected, declared])
+
+    assert asked and verdicts["61"] is None, "a suspicion: the card is rehearsed, not stopped"
+    assert verdicts["62"] is not None and verdicts["62"].kinds == (r.NO_CHECK,)
+
+
+def test_a_card_that_names_a_gate_the_project_lacks_is_returned_before_the_sizer(tmp_path,
+                                                                                monkeypatch):
+    """What the card DECLARES and the manifest contradicts is data, not a suspicion: it names
+    `gate:e2e`, the project has no such gate, and it is returned before any model is paid."""
+    from beeverforge.product import readiness
+
+    ticket = card((LAYOUT, "gate:e2e"), id="#61", title="Align the panels")
+    [found] = readiness.readiness(ticket, gates=["test: pytest -q"])
+    assert not found.inferred and readiness.stops_the_start(found)
     sized: list = []
 
     verdict, tracker, parked = _preflight(tmp_path, monkeypatch, ticket, sized=sized)
+
+    from beeverforge.runtime import endings
 
     assert verdict.verdict == "not_ready"
     assert verdict.reasons.startswith("It cannot start yet") and "\n" not in verdict.reasons
     assert sized == [], "the sizer was never paid for a card nobody can prove"
     [(ref, event, facts)] = parked
-    assert ref == "#61" and event.name == "PARKED"
-    assert facts["note"].startswith("Not started:") and verdict.reasons in facts["note"]
-    assert tracker.comments == [], "one door, one comment: the park carries the note"
+    # A CARD THAT IS NOT READY IS THE PRODUCT OWNER'S, NEVER A PARK: back in the backlog awaiting
+    # refinement (`refused`), what the start check found on its record — it went to Needs Action,
+    # the column of the parked jobs, with nobody asked and nothing that would ever answer it
+    assert ref == "#61" and event.name == "REFUSED", event.name
+    ended = facts[endings.ENDED]
+    assert ended["outcome"] == endings.REFINEMENT and ended["cause"] == "card-content"
+    assert ended["found_by"] == endings.START_CHECK
+    assert ended["reason"] == " ".join(verdict.reasons.split())[:endings.REASON_LIMIT]
+    assert facts["note"].startswith("_Back in the backlog, awaiting refinement with the product "
+                                    "owner") and verdict.reasons in facts["note"]
+    assert tracker.comments == [], "one door, one comment: the door's own carries the reason"
+    [(reason, how)] = tracker.put_to_the_product_owner
+    assert reason == verdict.reasons and how["found_by"] == endings.START_CHECK
+    assert how["cause"] == "card-content" and how["twice"] is False
 
 
 def test_the_same_card_in_a_project_with_a_browser_gate_is_sized_and_goes_on(tmp_path, monkeypatch):
@@ -395,7 +488,9 @@ def test_the_same_card_in_a_project_with_a_browser_gate_is_sized_and_goes_on(tmp
     verdict, _tracker, parked = _preflight(
         tmp_path, monkeypatch, card(LAYOUT, id="#61"), sized=sized,
         gates="  test: pytest -q\n  e2e: npx playwright test")
-    assert verdict.verdict == "fit" and sized == [1] and parked == []
+    assert verdict.verdict == "fit" and sized == [1] and _moved(parked) == []
+    [(_ref, event, facts)] = parked
+    assert event.name == "EDITED" and facts["annotated"], "its proofs, written before it runs"
 
 
 def test_a_card_naming_two_open_cards_is_not_returned_for_it(tmp_path, monkeypatch):
@@ -405,13 +500,14 @@ def test_a_card_naming_two_open_cards_is_not_returned_for_it(tmp_path, monkeypat
     sized: list = []
     verdict, tracker, parked = _preflight(tmp_path, monkeypatch, ticket, sized=sized)
     assert verdict.verdict != "not_ready" and sized == [1]
+    assert not [p for p in parked if p[1].name in ("PARKED", "REFUSED")]
 
 
 def test_a_silent_manifest_starts_the_card_with_a_warning(tmp_path, monkeypatch, capsys):
     sized: list = []
     verdict, _t, parked = _preflight(tmp_path, monkeypatch, card(LAYOUT, id="#61"), sized=sized,
                                      gates="  {}")
-    assert verdict.verdict == "fit" and sized == [1] and parked == []
+    assert verdict.verdict == "fit" and sized == [1] and _moved(parked) == []
     assert "BEEVERFORGE_READINESS_WARNING" in capsys.readouterr().out
 
 
@@ -419,7 +515,8 @@ def test_a_door_that_refuses_the_move_still_says_why_on_the_card(tmp_path, monke
     sized: list = []
     with caplog.at_level("WARNING"):
         verdict, tracker, parked = _preflight(
-            tmp_path, monkeypatch, card(LAYOUT, id="#61"), sized=sized, door_refuses="not here")
+            tmp_path, monkeypatch, card((LAYOUT, "gate:e2e"), id="#61"), sized=sized,
+            door_refuses="not here")
     assert verdict.verdict == "not_ready" and len(parked) == 1
     [(_, body)] = tracker.comments
     assert body.startswith("Not started:")
@@ -435,7 +532,7 @@ def test_a_failure_to_ask_is_said_and_the_card_goes_on_to_the_sizer(tmp_path, mo
     monkeypatch.setattr(ready, "readiness", broken)
     sized: list = []
     verdict, _t, parked = _preflight(tmp_path, monkeypatch, card(LAYOUT, id="#61"), sized=sized)
-    assert verdict.verdict == "fit" and sized == [1] and parked == []
+    assert verdict.verdict == "fit" and sized == [1] and _moved(parked) == []
     assert "BEEVERFORGE_READINESS_DEGRADED" in capsys.readouterr().out
 
 

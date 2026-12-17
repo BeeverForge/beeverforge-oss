@@ -25,13 +25,23 @@ _WORDS = re.compile(r"[^\W\d_]+(?:-[^\W\d_]+)?", re.UNICODE)
 
 #: Words of one language that the others in this list do not share. Common words every language
 #: spells alike (`a`, `no`, `me`, `de`) are left out on purpose: a count of them decides nothing.
+#:
+#: THE WORDS OF A SHORT COMMAND. Seen on a test product: "Mete o #41 no fim da fila e faz o #92
+#: esperar pelo #93." counted no word for Portuguese, and was answered in English. What a product
+#: owner writes to order the queue is claimed in both languages where the word is its language's
+#: alone ("faz", "fim", "aprova", "primeiro"; "put", "first", "after", "wait"). The verbs
+#: and nouns Portuguese shares with Spanish or Italian ("mete", "fila", "esperar", "pelo") stay no
+#: evidence, as every shared word is: claimed, they read "Mete el #12 en la fila" as Portuguese.
+#: What tells a Portuguese command is its article before the card (`_THE_CARD`): "mete O #12",
+#: where Spanish writes "el #12", Italian "il #12" and English nothing
+#: (`test_a_short_portuguese_command_is_answered_in_portuguese.py`).
 _LEXICON: dict[str, frozenset[str]] = {
     "en": frozenset("""
         the and is are were this that these those with for from have had would should could
         can cannot not what which who how why when where please thanks thank you your yours
         we our they their it its of to at by be been being does did done just about there
         then than but if yes need want like make add show tell give let can't don't it's i'm
-        i've""".split()),
+        i've put first after before approve wait drop end last next""".split()),
     "pt": frozenset("""
         um uma uns umas é são foi foram isto isso esse essa com qual quais quem onde não nao
         sim obrigado obrigada olá ola você voce vocês eu meu minha seu sua nós nosso também
@@ -39,7 +49,9 @@ _LEXICON: dict[str, frozenset[str]] = {
         gostaria pode podem fazer feito precisa ainda depois aqui ali isso tudo bom boa dia
         noite em na nas ao aos num numa pelos pelas dele dela deles delas disso nele nela
         aquele aquela mesmo sem há devem precisamos precisam querem
-        ficar fica ficam seja sejam dias""".split()),
+        ficar fica ficam seja sejam dias
+        faz fim põe pôr começa comece começar aprova aprove aprovar primeiro
+        primeira porquê cadê""".split()),
     "es": frozenset("""
         el los las unos unas fue fueron esto eso ese esa cual quien cuando donde sí gracias
         hola usted ustedes yo nosotros pero también entonces ya muy más estoy están tiene
@@ -230,10 +242,38 @@ def _evidence() -> tuple[dict[str, frozenset[str]], dict[str, str]]:
 _COUNTED, _MARKS = _evidence()
 
 
+#: Portuguese's article before a card ("mete o #12", "O #41 vai para o fim"): one word of
+#: evidence each. Never after a card ("#3 o #4" is Spanish's and Italian's "or").
+_THE_CARD = re.compile(r"(?<![\w#])o\s+(?=#\d)", re.IGNORECASE)
+
+
+def _articles(text: str) -> int:
+    """How many times `text` writes Portuguese's article before a card (`_THE_CARD`)."""
+    return sum(1 for m in _THE_CARD.finditer(text)
+               if not text[:m.start()].rstrip()[-1:].isdigit())
+
+
+#: THE PAST OF A PORTUGUESE VERB IS NOT IN ANY LIST OF WORDS: "falhou", "passou", "terminou",
+#: "quebrou", "fizeram". A short question about a deploy ("Porque falhou o deploy do #165?") is
+#: made of one verb, loanwords and words every Latin language writes, and counted no evidence, so it
+#: was read as English. What tells it is how the verb ends: `-ou` (the third person, five letters
+#: or more) and `-aram`, `-eram`, `-iram` (the third person plural), which no other language of the
+#: list ends a verb with. The few French nouns that end `-ou`, and English `bayou`, are not verbs.
+_PAST = re.compile(r"^(?:[^\W\d_]{3,}ou|[^\W\d_]{3,}(?:aram|eram|iram))$", re.UNICODE)
+_NOT_A_PAST = frozenset("bijou genou hibou caillou coucou joujou bayou tatou".split())
+
+#: Portuguese's article at the head of a sentence, before a word ("O pipeline passou?", "O card
+#: está parado"). Spanish and Italian write `o` there only as "or", and Spanish's "o sea" is a
+#: phrase of its own; a `o` before a card is `_THE_CARD`'s.
+_THE_HEAD = re.compile(r"(?:^|[.!?]\s+)o\s+(?!sea\b)(?=[^\W\d_])", re.IGNORECASE | re.UNICODE)
+
+
 def _score(text: str) -> dict[str, int]:
     lowered = text.lower()
     words = _WORDS.findall(lowered)
     score = {code: sum(1 for w in words if w in counted) for code, counted in _COUNTED.items()}
+    score["pt"] += _articles(text) + len(_THE_HEAD.findall(text.strip()))
+    score["pt"] += sum(1 for w in words if w not in _NOT_A_PAST and _PAST.match(w))
     for code, letters in _MARKS.items():
         # a letter only this language has counts as two words, once
         if any(ch in letters for ch in lowered):

@@ -44,10 +44,11 @@ class Rows:
         self.reads += 1
         return list(self.rows)
 
-    def write(self, event: str, extra: dict, *, expires_at: int | None = None) -> bool:
+    def write(self, event: str, extra: dict, *, expires_at: int | None = None,
+              kind: str = people.KIND) -> bool:
         if not self.durable:
             return False
-        self.rows.append({"kind": people.KIND, "role": event, "expires_at": expires_at,
+        self.rows.append({"kind": kind, "role": event, "expires_at": expires_at,
                           "extra": {"event": event, **extra}})
         return True
 
@@ -240,11 +241,15 @@ def test_only_a_REGISTRATION_is_written_without_an_expiry():
     token = s.login("ana@acme.example", GOOD)         # session
     assert s.revoke(token)                            # revoked
     assert s.withdraw("ana@acme.example", by="roberto") == ""   # withdrawn: the account's end
+    assert s.name("ana@acme.example", "Ana Lima", by="roberto") == ""   # named: a kind of its own
 
     assert {r["role"] for r in rows.rows} == _events_the_store_writes(), \
         "a kind the store writes is not exercised here, so nothing says whether it expires"
-    assert {r["role"] for r in rows.rows if not r["expires_at"]} == people.ACCOUNT_EVENTS, \
+    assert {r["role"] for r in rows.rows
+            if not r["expires_at"] and r["kind"] == people.KIND} == people.ACCOUNT_EVENTS, \
         "every kind but the account's must expire, or it evicts the accounts from the window"
+    assert [r["role"] for r in rows.rows if r["kind"] == people.NAME_KIND] == ["named"], \
+        "a name is a kind of its own: permanent, and never in the window the accounts are read in"
 
 
 def test_a_withdrawal_of_invitations_alone_expires_with_them():

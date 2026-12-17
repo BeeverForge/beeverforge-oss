@@ -165,6 +165,23 @@ ADJUST_PASSES = 2
 ADJUST_PASSES_CEILING = 10
 
 
+#: The two ways the door before the lane stands (`Project.door`).
+DOOR_SHADOW, DOOR_GATE = "shadow", "gate"
+
+
+def refuse_a_door(value):
+    """`value` as a door (`Project.door`): `shadow`, `gate`, or `None` for a project that says
+    nothing. REFUSED with the reason otherwise, when the project loads."""
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return None
+    said = str(value).strip().lower()
+    if said not in (DOOR_SHADOW, DOOR_GATE):
+        raise ValueError(f"door must be `{DOOR_SHADOW}` (the door before the lane judges and "
+                         f"records, and holds nothing) or `{DOOR_GATE}` (it may hold a card) — "
+                         f"got {value!r}")
+    return said
+
+
 def refuse_a_lane(value):
     """`value` as a lane (`Project.lane`): a whole number of cards, one or more, or `None` for a
     project that says nothing. ANYTHING ELSE RAISES, with the reason: `0` is not "unlimited" and a
@@ -411,6 +428,13 @@ class Project(BaseModel):
     #: Pickup never reads this. A bare `on`/`off` in YAML 1.1 is a boolean; both spellings read.
     rounds: Literal["on", "off"] = "on"
 
+    #: HOW MANY OF THIS PROJECT'S COMMENTS ARE BEING ANSWERED OR WAIT AT ONCE
+    #: (`CardCommentWorkflow`). A burst past it (a tool that mirrors hundreds of comments onto the
+    #: cards) is not dropped and does not take the whole room: the comments past it stay on their
+    #: cards and are started, oldest first, as the ones before them end. The operators are told
+    #: once. 0 is no cap.
+    comments_waiting_cap: int = Field(default=40, ge=0)
+
     #: WHETHER ANOTHER DEPLOYMENT WORKS THIS PROJECT'S BOARD TOO (#749). On, every job claims its
     #: card first, before it moves or writes anything, with a create in the card's repository only
     #: one deployment can win (`runtime/claims.py`): the winner works the card, a job that finds it
@@ -636,10 +660,28 @@ class Project(BaseModel):
     #: slots on, and the agent edits the manifest. Read through `runtime.lanes.lane_of`.
     lane: int | None = None
 
+    #: THE DOOR BEFORE THE LANE: `shadow` OR `gate` (ready-before-the-lane, measured and corrected).
+    #: `None` is "this project says nothing", which is SHADOW: the door judges every card at every
+    #: start and records its verdict, and holds nothing for it — what it WOULD have held is counted
+    #: against what then happened, so the factory measures the door on live work before the door
+    #: is allowed to hold a card. `gate` lets it hold. A NEW GATE STARTS AS A WITNESS: its first
+    #: replay on a real project refused three quarters of the cards that had been delivered, and
+    #: a default of `gate` would have put that in front of every lane the day it was deployed.
+    #: Any other word is REFUSED when the project loads: a typing mistake must become neither a
+    #: gate nobody asked for nor a shadow somebody believes is a gate. THE OPERATOR'S, in the
+    #: registry and never the manifest: the agent edits the manifest, and a change must not be
+    #: able to open its own door. Read through `runtime.ready.mode_of`.
+    door: str | None = None
+
     @field_validator("lane", mode="before")
     @classmethod
     def _lane_is_a_whole_number_above_zero(cls, v):
         return refuse_a_lane(v)
+
+    @field_validator("door", mode="before")
+    @classmethod
+    def _door_is_shadow_or_gate(cls, v):
+        return refuse_a_door(v)
 
     @field_validator("rounds", mode="before")
     @classmethod

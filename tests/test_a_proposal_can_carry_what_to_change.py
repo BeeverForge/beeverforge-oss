@@ -36,7 +36,10 @@ def test_relaxing_the_filter_admits_EXACTLY_adjust():
     typeable = set(ACTION_OF.values()) | set(FLOOR_ROWS.values())
     offered = set(actions.proposable(Actor(id="a", display="a", admin=True)))
 
-    assert offered == {"resume", "skip", "merge", "adjust", "discard", "stop", "review", "recheck"}, offered
+    # `run_card_tests` joined on purpose: the Tech Lead offers the run that would hold a card's test
+    # results, and nothing runs before the person's yes (`runtime/test_evidence.py`)
+    assert offered == {"resume", "skip", "merge", "adjust", "discard", "stop", "review", "recheck",
+                       "run_card_tests"}, offered
     assert offered <= typeable, "a row outside the typed grammar became proposable"
 
 

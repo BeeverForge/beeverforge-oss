@@ -31,6 +31,10 @@ FILE = "provenance.json"
 MAX_LINES = 5000
 MAX_FIELD = 200
 UPLOADED, CONVERSATION = "uploaded", "conversation"
+#: …and the two ways a design record or a document reaches the context repository from a card
+#: (T7): DELIVERED by a card the factory built (`card` names it), MOVED there from a code
+#: repository by `beeverforge records move` (`moved_from` names where it was).
+DELIVERED, MOVED = "delivered", "moved"
 
 
 def _where(key: str):
@@ -53,9 +57,10 @@ def read(key: str) -> dict[str, dict]:
 
 
 def record(key: str, path: str, *, by: str, source: str, thread: str = "", name: str = "",
-           at: str = "") -> bool:
+           at: str = "", title: str = "", card: str = "", moved_from: str = "") -> bool:
     """Write the line for `path`. False — and logged — when it could not be written: the document
-    is filed all the same, and only its provenance is missing."""
+    is filed all the same, and only its provenance is missing. `card` is the card that delivered
+    it, `moved_from` where it was moved from (T7) — each written only when set."""
     from beeverforge.product.conversation import is_private
     from beeverforge.util.filelock import lock_beside, replace_atomically
 
@@ -73,7 +78,13 @@ def record(key: str, path: str, *, by: str, source: str, thread: str = "", name:
                            "at": at or datetime.now(UTC).isoformat(timespec="seconds"),
                            "thread": "" if is_private(thread) else str(thread or "")[:MAX_FIELD],
                            "from_conversation": bool(thread),
-                           "name": str(name or "")[:MAX_FIELD]}
+                           "name": str(name or "")[:MAX_FIELD],
+                           # THE TITLE THE PERSON AGREED TO (K3), when the document was filed on
+                           # their word; "" when nobody gave one
+                           **({"title": str(title)[:MAX_FIELD]} if title else {}),
+                           # THE CARD THAT DELIVERED IT, or WHERE IT WAS MOVED FROM (T7)
+                           **({"card": str(card)[:MAX_FIELD]} if card else {}),
+                           **({"moved_from": str(moved_from)[:MAX_FIELD]} if moved_from else {})}
             for old in list(lines)[:-MAX_LINES]:
                 lines.pop(old)
             replace_atomically(where, json.dumps({"paths": lines}, ensure_ascii=False,
@@ -83,6 +94,21 @@ def record(key: str, path: str, *, by: str, source: str, thread: str = "", name:
         log.warning("BEEVERFORGE_DOCUMENT_PROVENANCE_NOT_RECORDED product=%s path=%s (%s)", key,
                     path, str(exc)[:120])
         return False
+
+
+def delivered_by(key: str, card: str) -> list[str]:
+    """The paths a card delivered into the context repository (T7), in the order they were recorded
+    — `[]` when none were, or the lines cannot be read (said in the log)."""
+    from beeverforge.contracts.refs import canonical_ref
+
+    try:
+        lines = read(key)
+    except (OSError, ValueError) as exc:
+        log.warning("BEEVERFORGE_DOCUMENT_PROVENANCE_UNREAD product=%s (%s)", key, exc)
+        return []
+    ref = canonical_ref(card)
+    return [path for path, line in lines.items() if line.get("source") == DELIVERED
+            and canonical_ref(str(line.get("card") or "")) == ref]
 
 
 def move(key: str, old: str, new: str) -> None:

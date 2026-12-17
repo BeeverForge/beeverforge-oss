@@ -77,7 +77,7 @@ def _map_into(shared: Path, repo: Path) -> None:
 
 def _concept(path: str = "billing/rules.py", fingerprint: str = "abc",
              title: str = "Billing rules") -> Concept:
-    return Concept(type="policy", title=title, status="draft",
+    return Concept(type="policy", title=title, status="draft", generated_by="machine:backfill",
                    sources=[ConceptSource(path=path, fingerprint=fingerprint, commit="c1")])
 
 
@@ -279,7 +279,9 @@ def test_over_budget_the_rest_is_left_as_gaps_and_the_gap_does_not_accumulate(tm
     [gap] = [g for g in read_manifest(bundle).gaps if g.kind == STALE_GAP]
     assert "'Other'" in gap.detail and "over budget" in gap.detail
 
-    # the next round recomputes the stale gaps rather than appending to last round's
+    # the next round recomputes the stale gaps rather than appending to last round's — its pass
+    # for 'Other' answers nothing readable, so 'Other' is still the one gap
+    _harness(monkeypatch, "not json", budget=1)
     second = renew_concepts(_PROJECT, bundle, repo, commit="c3", generated_at="t2")
     assert second.broken == 1  # 'Billing rules' was rewritten against c2's bytes and holds
     assert len([g for g in read_manifest(bundle).gaps if g.kind == STALE_GAP]) == 1
@@ -353,6 +355,7 @@ def _seed_concepts(context: Path, work: Path, tmp_path: Path) -> None:
     subprocess.run(["git", "clone", "-q", str(context), str(clone)], check=True)
     fps = {c.file: c.sha256 for c in compute_checksums(work)}
     concept = Concept(type="policy", title="Decision rules", status="draft",
+                      generated_by="machine:backfill",
                       sources=[ConceptSource(path="core/rules.py", fingerprint=fps["core/rules.py"],
                                              commit="seed")])
     write_okf(clone / _SUBPATH, manifest=OkfManifest(source_commit="seed"), concepts=[concept])
@@ -415,6 +418,7 @@ def test_a_broken_concept_alone_is_reason_to_publish(tmp_path, monkeypatch):
     clone = tmp_path / "ctx-clone"
     subprocess.run(["git", "clone", "-q", str(context), str(clone)], check=True)
     wrong = Concept(type="policy", title="Decision rules", status="draft",
+                    generated_by="machine:backfill",
                     sources=[ConceptSource(path="core/rules.py", fingerprint="0" * 64)])
     write_okf(clone / _SUBPATH, manifest=OkfManifest(source_commit="seed"), concepts=[wrong])
     _git(clone, "add", "-A")

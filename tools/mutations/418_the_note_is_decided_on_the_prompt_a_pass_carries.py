@@ -82,13 +82,13 @@ MUTATIONS = [
     ("doctor measures the floor with NO profile, so a profiled project's prompt is sized on a "
      "corpus no pass inlines",
      DOCTOR,
-     "        floor = prompt_floor_bytes(manifest, pathlib.Path(root), profile=profile)",
-     "        floor = prompt_floor_bytes(manifest, pathlib.Path(root))"),
+     "        floor = prompt_floor_bytes(manifest, pathlib.Path(root), profile=profile, records=records)",
+     "        floor = prompt_floor_bytes(manifest, pathlib.Path(root), records=records)"),
 
     ("box prove measures the floor with NO profile — the same, on the other caller",
      BOX_PROVE,
-     "            floor = prompt_floor_bytes(manifest, repo, profile=profile)",
-     "            floor = prompt_floor_bytes(manifest, repo)"),
+     "            floor = prompt_floor_bytes(manifest, repo, profile=profile, records=records)",
+     "            floor = prompt_floor_bytes(manifest, repo, records=records)"),
 
     # ── the headroom ──────────────────────────────────────────────────────────────────────────────
     ("the note goes silent when the floor fits, so a deployment whose prompt rides the command "

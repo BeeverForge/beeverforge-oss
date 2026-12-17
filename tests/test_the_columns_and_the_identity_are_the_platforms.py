@@ -32,7 +32,7 @@ from beeverforge.adapters.board.columns import (
 #: What `main` held, spelled out rather than derived. A test that computed this from the module it
 #: is checking would bless whatever the module says — which is the whole failure mode of moving a
 #: constant. These six strings are the platform's vocabulary as it stood before the move.
-BEFORE = ("Backlog", "TO-DO", "In progress", "In review", "Needs Action", "Done")
+BEFORE = ("Backlog", "TO-DO", "In progress", "In review", "Needs Tech Intervention", "Done")
 
 #: The one name added since, between the review and the parks (#753): a pull request waiting on a
 #: person's review. Spelled out for the same reason as `BEFORE`.
@@ -131,7 +131,7 @@ def test_the_github_rows_still_answer_what_they_answered() -> None:
     assert _the_six_of_before(CREATED) == BEFORE and ADDED in CREATED
     assert {k: v for k, v in RUNTIME.items() if k != "needs_review"} == {
         "todo": "TO-DO", "in_progress": "In progress", "in_review": "In review",
-        "needs_action": "Needs Action", "done": "Done", "backlog": "Backlog"}
+        "needs_action": "Needs Tech Intervention", "done": "Done", "backlog": "Backlog"}
     assert RUNTIME["needs_review"] == ADDED
 
 

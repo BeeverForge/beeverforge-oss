@@ -32,11 +32,25 @@ merge_policy: human
 # review_mode: advisory
 
 """
-_AFTER = """docs:
+#: THE DOCS BLOCK OF A PROJECT WITH NO CONTEXT REPOSITORY: its design records stay in this one.
+_DOCS_IN_CODE = """docs:
   constraints: docs/adr/**        # ADRs — the constitution, newest first under the budget
   # architecture: docs/architecture/**
   # guidelines: [.beeverforge/guidelines/execution.md]
-
+"""
+#: THE DOCS BLOCK OF A PROJECT WITH ONE: design records are product documents, so they live in the
+#: product's context repository (its `design-records/` folder) and this repository declares none.
+_DOCS_IN_CONTEXT = """docs:
+  records: context                # design records live in the product's context repository
+  # architecture: docs/architecture/**
+  # guidelines: [.beeverforge/guidelines/execution.md]
+"""
+#: The one line an onboarding says of where the new project's design records go.
+RECORDS_IN_CONTEXT_SAID = ("design records: they live in the product's context repository "
+                           "(`docs.records: context`), none is declared in this repository")
+RECORDS_IN_CODE_SAID = ("design records: no context repository, so they stay in this repository "
+                        "(`docs.constraints: docs/adr/**`)")
+_AFTER = """
 # Declare components only if the repo is polyglot / has risk zones; each maps a diff area to a
 # stack (preset) + risk. A risk: high component always stays human-gated, even on auto.
 components: {}
@@ -166,8 +180,12 @@ def _commands(root: Path | None) -> tuple[list[str], str, str]:
     return setup, "python -m unittest", _PLACEHOLDER
 
 
-def scaffold_manifest(root: Path | None = None) -> str:
-    """The manifest `project init` writes into the checkout at `root` (#690)."""
+def scaffold_manifest(root: Path | None = None, *, records_in_context: bool = False) -> str:
+    """The manifest `project init` writes into the checkout at `root` (#690).
+
+    `records_in_context`: the project has a context repository, so its design records live there
+    (`docs: records: context`) and no records folder is declared in this repository. Without one
+    the manifest declares them in this repository, as it always did."""
     setup, test, note = _commands(root)
     setup_block = ("setup:" + ("" if setup else " []")
                    + "   # how to install deps in the ephemeral workspace\n")
@@ -191,7 +209,7 @@ validate:
   # lint: "ruff check ."
   # type: "mypy ."
 
-""" + _AFTER
+""" + (_DOCS_IN_CONTEXT if records_in_context else _DOCS_IN_CODE) + _AFTER
 
 
 #: What a repository the scaffold knows nothing about gets.

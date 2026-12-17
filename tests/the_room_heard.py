@@ -21,8 +21,8 @@ def through(monkeypatch, channel) -> list[dict]:
     `{"id", "conversation", "text"}` — so a test can read WHERE each went."""
     told: list[dict] = []
 
-    def _tell(project, *, id: str, conversation: str, text: str) -> bool:
-        told.append({"id": id, "conversation": conversation, "text": text})
+    def _tell(project, *, id: str, conversation: str, text: str, asks: str = "") -> bool:
+        told.append({"id": id, "conversation": conversation, "text": text, "asks": asks})
         return bool(channel.say(project=project, channel=conversation, text=text))
 
     monkeypatch.setattr("beeverforge.product.events._tell", _tell)

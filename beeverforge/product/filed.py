@@ -28,12 +28,16 @@ def nothing_filed(cards: list | None) -> dict:
 
 
 def filed_for(tickets, stages: dict[str, str],
-              left_out: dict[int, list[dict[str, str]]]) -> dict[int, dict]:
+              left_out: dict[int, list[dict[str, str]]],
+              outcomes: dict[int, list[dict[str, str]]] | None = None) -> dict[int, dict]:
     """`{requirement number: {"cards": [{"ref", "title", "stage", "closed"}], "not_filed": int,
     "left_out": [{"front", "why"}]}}` for every requirement a card cites or a breakdown left fronts
     out of. `stages` maps a column as the board spells it to the platform's neutral key
     (`board.stages_for`); an unknown column is `""`. `left_out` is `unfiled.left_out`'s: one entry
-    per front not filed, so `not_filed` is its length and the two cannot disagree.
+    per front not filed, so `not_filed` is its length and the two cannot disagree. `outcomes` is
+    `unfiled.outcomes`: what became of each part recorded as missing (filed, covered by which card
+    and its criterion, not filed and why, not answered for), listed under `"outcomes"` for a
+    requirement that has some.
 
     `tickets` IS `None` FOR A BOARD THAT COULD NOT BE READ, and then no entry says `[]`: a
     requirement whose breakdown left fronts out keeps them, beside cards nobody read."""
@@ -52,4 +56,7 @@ def filed_for(tickets, stages: dict[str, str],
         entry = out.setdefault(number, nothing_filed(None if tickets is None else []))
         entry["left_out"] = [dict(front) for front in fronts]
         entry["not_filed"] = len(entry["left_out"])
+    for number, found in (outcomes or {}).items():
+        entry = out.setdefault(number, nothing_filed([] if tickets is not None else None))
+        entry["outcomes"] = [dict(o) for o in found]
     return out

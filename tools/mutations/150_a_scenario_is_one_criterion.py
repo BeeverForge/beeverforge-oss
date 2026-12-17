@@ -117,13 +117,15 @@ MUTATIONS = [
      "            nonce, *(c.bullet() for c in t.acceptance_criteria))",
      '            nonce, *(f"- {c}" for c in criteria))'),
 
-    ("the harness-neutral reviewer renders criteria its own way again", HARNESS_REVIEW,
-     '    crits = "\\n".join(c.bullet() for c in t.acceptance_criteria) or "(none stated)"',
-     '    crits = "\\n".join(f"- {c.text}" for c in t.acceptance_criteria) or "(none stated)"'),
-
-    ("the Claude Code reviewer renders criteria its own way again", CLAUDE_REVIEW,
-     '        crits = "\\n".join(c.bullet() for c in t.acceptance_criteria) or "(none stated)"',
-     '        crits = "\\n".join(f"- {c.text}" for c in t.acceptance_criteria) or "(none stated)"'),
+    # re-pinned 2026-12-12: both reviewers render the criteria through one function, which shows
+    # each criterion's kind (`reviewer/base.py::criteria_for_the_reviewer`)
+    ("the reviewers render criteria their own way again",
+     "beeverforge/adapters/reviewer/base.py",
+     # re-pinned 2026-12-12: numbered, so each is answered by its number (proof at the source)
+     '    return "\\n".join(c.bullet().replace("- ", f"- {n}. [{kind}] ", 1)\n',
+     '    return "\\n".join(f"- {n}. [{kind}] {c.text}"\n'),
+    # RETIRED 2026-12-12: "the Claude Code reviewer renders criteria its own way again" — the two
+    # reviewers share the row above
 
     ("the sizer renders criteria its own way again", SIZER,
      '        parts += ["", "## Acceptance criteria"] + [c.bullet() for c in '

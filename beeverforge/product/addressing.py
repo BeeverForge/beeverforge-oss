@@ -5,11 +5,18 @@ ten people talk to each other is ten people's conversation, not ten requests: a 
 turn on every line would answer what nobody asked it, and would pay for every line of chatter on
 every turn after — the cost D3 avoids by keeping conversations apart.
 
-THREE WAYS A MESSAGE IS ADDRESSED TO THE ROLE, and nothing else:
+FOUR WAYS A MESSAGE IS ADDRESSED TO THE ROLE, and nothing else:
 
     direct    the conversation is the role and one person alone — a private conversation on the
               panel (`person:` / `visitor:`, `product/conversation.py`), a direct message on a
               chat add-on (the add-on says so: `Message.direct`)
+    asked     the conversation is one THE PLATFORM OPENED TO ASK somebody something — a
+              needs-action conversation (`product/action_sessions.py`) — and the message is from a
+              person who may answer in it: the person asked, or a product admin. A conversation
+              the platform opened to ask is a conversation with the role, whatever the message
+              mentions; the door reads it from what the conversation IS (its registry,
+              `product/shared.py`), never from a flag a page sends (ADR-0051 D14 as amended: a
+              person's answer there was kept as overheard, and nothing came back, twice)
     mention   the message names the role — each transport detects that ITS OWN WAY (a chat vendor
               has its mention syntax; the panel's room reads the role's name, `api/product_chat.py`;
               the CLI's `product say` names the role by being the command), and hands the core one
@@ -29,7 +36,8 @@ WHERE THE RULE IS ASKED. At the door's side of the queue, by the conversation it
 message arrives, whether the role has been addressed in it yet — a reply written while the role is
 still answering the mention that brought it in is a reply inside a conversation it takes part in.
 The door hands the conversation what it can know without it: whether the conversation is direct,
-whether the role was mentioned, and whether the product's memory holds the role speaking there.
+whether it is one the platform opened to ask this person, whether the role was mentioned, and
+whether the product's memory holds the role speaking there.
 This module is a pure function of those, so a replay of the conversation reads every message the
 way it was read the first time.
 """
@@ -76,21 +84,24 @@ def without_the_roles_address(text: str, project=None) -> str:
     names = role_names(project)
     return _MENTION.sub(
         lambda m: " " if _flat(m.group(1).rstrip(".-")) in names else m.group(0), text or "")
-DIRECT, MENTION, REPLY = "direct", "mention", "reply"
-REASONS = (DIRECT, MENTION, REPLY)
+DIRECT, ASKED, MENTION, REPLY = "direct", "asked", "mention", "reply"
+REASONS = (DIRECT, ASKED, MENTION, REPLY)
 
 
 def why_addressed(*, direct: bool, mentioned: bool, in_reply_to: str,
-                  takes_part: bool) -> str:
-    """Why this message is addressed to the role — `direct`, `mention` or `reply` — or "" when it
-    is not, and must start no turn and reach no prompt.
+                  takes_part: bool, asked: bool = False) -> str:
+    """Why this message is addressed to the role — `direct`, `asked`, `mention` or `reply` — or ""
+    when it is not, and must start no turn and reach no prompt.
 
-    `direct`: the conversation is the role and this person alone. `mentioned`: the transport
-    detected the role named in the message. `in_reply_to`: the message this one replies to, as the
-    transport said it. `takes_part`: the role has been addressed or has spoken in this conversation
-    before."""
+    `direct`: the conversation is the role and this person alone. `asked`: the conversation is one
+    the platform opened to ask this person something (a needs-action conversation), which every
+    message of theirs in it is for the role. `mentioned`: the transport detected the role named in
+    the message. `in_reply_to`: the message this one replies to, as the transport said it.
+    `takes_part`: the role has been addressed or has spoken in this conversation before."""
     if direct:
         return DIRECT
+    if asked:
+        return ASKED
     if mentioned:
         return MENTION
     if str(in_reply_to or "").strip() and takes_part:
@@ -98,5 +109,25 @@ def why_addressed(*, direct: bool, mentioned: bool, in_reply_to: str,
     return ""
 
 
-__all__ = ["DIRECT", "HANDLES", "MENTION", "REASONS", "REPLY", "role_names", "why_addressed",
-           "without_the_roles_address"]
+def why_it_is_addressed(arrival, *, takes_part: bool) -> str:
+    """`why_addressed` for one ARRIVAL as the door enqueued it (`runtime/temporal/io.Arrival`) —
+    the call the conversation makes (`ConversationWorkflow.hear`), so what the door knew of the
+    message is read in one place. An arrival admitted before `asked` existed carries none, and is
+    read as it always was."""
+    return why_addressed(direct=bool(getattr(arrival, "direct", False)),
+                         mentioned=bool(getattr(arrival, "mentions_role", True)),
+                         in_reply_to=str(getattr(arrival, "in_reply_to", "") or ""),
+                         takes_part=takes_part, asked=bool(getattr(arrival, "asked", False)))
+
+
+def can_only_be_kept(*, direct: bool, mentioned: bool, in_reply_to: str, asked: bool) -> bool:
+    """Whether a message is KEPT whatever the conversation knows: it is in no direct conversation,
+    in none the platform opened to ask its speaker, names nobody and replies to nothing — so only
+    the role taking part in it could have made it addressed, and that needs a reply. The door says
+    "kept for the room" for it even when the conversation is slow to say where it stands."""
+    return not why_addressed(direct=direct, mentioned=mentioned, in_reply_to=in_reply_to,
+                             takes_part=True, asked=asked)
+
+
+__all__ = ["ASKED", "DIRECT", "HANDLES", "MENTION", "REASONS", "REPLY", "can_only_be_kept",
+           "role_names", "why_addressed", "why_it_is_addressed", "without_the_roles_address"]

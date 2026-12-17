@@ -42,14 +42,21 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 import urllib.parse
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 
 from beeverforge.adapters.azure_devops import AzureDevOpsClient, AzureDevOpsError
 from beeverforge.adapters.forge.base import (
+    ADDED,
+    CHANGED,
     CLAIM_REFS,
+    DESCRIPTION_CUT_NOTE,
+    LOG_LINES_READ,
+    REMOVED,
     BranchProtection,
+    ChangedFile,
     ChangeRequest,
     ChangeRequestPage,
     Claimed,
@@ -66,10 +73,15 @@ from beeverforge.adapters.forge.base import (
     closed_work_item,
     error_anchored_excerpt,
     settled,
+    stage_path,
 )
 from beeverforge.adapters.forge.base import truncated as _truncated
 
 log = logging.getLogger("beeverforge.forge.azure_devops")
+
+#: How many changes one read of a commit diff asks for (`changed_files`); a change past it is said
+#: as unread, never as the files of the first page.
+_FILES_READ = 2000
 
 #: The `policy/evaluations` route is preview-only at 7.1 and says so out loud — a plain
 #: `api-version=7.1` answers `400: The requested version "7.1" … is under preview`. Pinned here
@@ -341,6 +353,21 @@ def _raise_if_unanswered(exc: Exception, card: str, target: str) -> None:
     if status is None or (isinstance(status, int) and status >= 500):
         raise ClaimUnanswered(f"Azure DevOps did not answer the claim of {card} in {target} "
                               f"({str(exc)[:200]}) — it is asked again") from exc
+
+
+#: How many test results one page asks for: the most this route gives.
+_RESULTS_PAGE = 1000
+#: A test's outcome here, in the port's words. Any other — not executed, inconclusive, blocked — is
+#: a test that did not say it passed, and did not fail.
+_OUTCOMES = {"passed": "passed", "failed": "failed", "aborted": "failed", "error": "failed",
+             "timeout": "failed"}
+
+
+def _identity_named(identity) -> str:
+    """An Azure DevOps identity reference's name, as a person reads it — "" for none."""
+    if not isinstance(identity, dict):
+        return ""
+    return str(identity.get("displayName") or identity.get("uniqueName") or "").strip()
 
 
 class AzureReposForge(ForgeAdapter):
@@ -1243,7 +1270,7 @@ class AzureReposForge(ForgeAdapter):
 
     #: The note a cut description ends with. A body that stops mid-sentence with no marker reads
     #: as one that ends there.
-    _CUT_NOTE = "\n\n[cut to fit this forge's description limit]"
+    _CUT_NOTE = f"\n\n{DESCRIPTION_CUT_NOTE}"
 
     @classmethod
     def _fit_description(cls, body: str) -> str:
@@ -1364,16 +1391,53 @@ class AzureReposForge(ForgeAdapter):
 
     def pr_ended_by(self, *, pr: str) -> str:
         """Who completed or abandoned `pr`, by display name, or `""` while it is active or when
-        it cannot be read (#766). Not on the port: it only names the person in a job's note."""
+        it cannot be read (#766). Not on the port: it only names the person in a job's note.
+
+        SEEN ON A DEPLOYMENT: a pull request completed by hand named its account in `closedBy`,
+        and the job's note said "an account the forge does not name": the project-wide read this
+        adapter makes (`_pr`) answered no name. So, in order: `closedBy` from that read; else from
+        the pull request read in ITS OWN REPOSITORY (`git/repositories/<id>/pullrequests/<n>`),
+        the route that documents the field; else, for a completion, the account that set its
+        auto-complete, which is who had it completed. Nothing naming anybody is said in the log by
+        name, with what the reads held, so the next one is not a guess."""
         try:
             data = self._pr(pr)
         except Exception as exc:  # noqa: BLE001 — a name is a courtesy; the ending waits on none
             log.info("who ended PR %s is not known: %s", pr, str(exc)[:160])
             return ""
-        if str(data.get("status") or "").lower() not in ("completed", "abandoned"):
+        status = str(data.get("status") or "").lower()
+        if status not in ("completed", "abandoned"):
             return ""
-        who = data.get("closedBy") or {}
-        return str(who.get("displayName") or who.get("uniqueName") or "")
+        who = _identity_named(data.get("closedBy"))
+        full: dict = {}
+        if not who:
+            full = self._pr_in_its_repository(pr, data)
+            who = _identity_named(full.get("closedBy"))
+        if not who and status == "completed":
+            who = (_identity_named(data.get("autoCompleteSetBy"))
+                   or _identity_named(full.get("autoCompleteSetBy")))
+        if not who:
+            log.warning("BEEVERFORGE_PR_ENDED_BY_UNNAMED pr=%s status=%s — no read of it named an "
+                        "account (fields: %s)", pr, status,
+                        ", ".join(sorted({*data, *full})) or "none")
+        return who
+
+    def _pr_in_its_repository(self, pr: str, data: dict) -> dict:
+        """`pr` read through its own repository's route, the repository and project the
+        project-wide read named — `{}` when it cannot be. NEVER RAISES: it only names a person."""
+        repository = data.get("repository") if isinstance(data.get("repository"), dict) else {}
+        repo = str(repository.get("id") or repository.get("name") or "").strip()
+        project = str((repository.get("project") or {}).get("name") or "").strip()
+        if not repo:
+            return {}
+        own = not project or project.casefold() == str(self.project or "").casefold()
+        try:
+            client = self._client() if own else self._client_for(f"{project}/{repo}")
+            got = client.call("GET", f"git/repositories/{repo}/pullrequests/{self._pr_id(pr)}")
+        except Exception as exc:  # noqa: BLE001 — a name is a courtesy; the ending waits on none
+            log.info("PR %s could not be read in its repository: %s", pr, str(exc)[:160])
+            return {}
+        return got if isinstance(got, dict) else {}
 
     def mergeable_state(self, *, pr: str) -> str:
         """The PR's mergeability in the sibling's vocabulary, so the merge-watch's self-heal reads
@@ -1746,6 +1810,170 @@ class AzureReposForge(ForgeAdapter):
             if str(build.get("sourceVersion") or "") == sha:
                 return self._build_state(build), self._build_url(build)
         return "none", None
+
+    def deploy_runs(self, *, workflow: str, branch: str, limit: int = 20) -> list[dict] | None:
+        """`DeployHistoryForge.deploy_runs`: the builds of the pipeline on `branch`, newest first
+        — `[]` for a pipeline name that matches no definition, with a log line, as
+        `deploy_run_status` reads it."""
+        definition = self._definition_id(workflow)
+        if definition is None:
+            log.warning("no Azure Pipelines definition named %r in %s/%s — no later run can "
+                        "deliver a card", workflow, self.organization, self.project)
+            return []
+        builds = self._builds(definitions=str(definition), branchName=_branch_ref(branch),
+                              **{"$top": str(max(1, min(int(limit), 100)))})
+        return [{"id": str(b.get("id") or ""), "sha": str(b.get("sourceVersion") or ""),
+                 "status": self._build_state(b), "url": self._build_url(b) or "",
+                 "at": str(b.get("queueTime") or "")} for b in builds]
+
+    def contains(self, *, sha: str, commit: str) -> bool | None:
+        """`DeployHistoryForge.contains`, by the commit diff: `sha` is `commit` or one of its
+        ancestors exactly when nothing of `sha`'s history is missing from `commit` (`behindCount`
+        0, and the common commit is `sha` itself)."""
+        found = self._client().call(
+            "GET", f"git/repositories/{urllib.parse.quote(self.repo)}/diffs/commits",
+            params={"baseVersion": sha, "baseVersionType": "commit", "targetVersion": commit,
+                    "targetVersionType": "commit", "$top": "1"})
+        if "behindCount" not in found and "commonCommit" not in found:
+            return None
+        common = str(found.get("commonCommit") or "")
+        return int(found.get("behindCount") or 0) == 0 and (not common or common == sha)
+
+    def deploy_failure(self, *, run: str) -> dict | None:
+        """`DeployHistoryForge.deploy_failure`: the build's first failed task in its timeline, the
+        stage it belongs to, and the end of that task's log."""
+        timeline = self._client().call("GET", f"build/builds/{urllib.parse.quote(str(run))}"
+                                              f"/timeline")
+        records = [r for r in timeline.get("records") or [] if isinstance(r, dict)]
+        by_id = {str(r.get("id") or ""): r for r in records}
+        failed = [r for r in records if str(r.get("result") or "").lower() == "failed"]
+        task = next((r for r in failed if str(r.get("type") or "") == "Task"),
+                    failed[0] if failed else None)
+        if task is None:
+            return None
+        names, at = [], task
+        while at is not None and len(names) < 4:
+            names.append(str(at.get("name") or ""))
+            at = by_id.get(str(at.get("parentId") or ""))
+        stage = stage_path(" / ".join(n for n in reversed(names) if n))
+        excerpt = ""
+        logged = (task.get("log") or {}).get("id")
+        if logged:
+            lines = self._client().values(
+                f"build/builds/{urllib.parse.quote(str(run))}/logs/{logged}")
+            excerpt = "\n".join(str(x) for x in lines[-LOG_LINES_READ:])
+        return {"stage": stage, "url": str((task.get("log") or {}).get("url") or ""),
+                "excerpt": excerpt}
+
+    def changed_files(self, *, pr: str) -> list[ChangedFile] | None:
+        """`ChangedFilesForge.changed_files`, by the commit diff between what the pull request
+        merged into and what it merged. A rename is the file under its new name (`edit, rename`)
+        and its old name taken away (`delete, sourceRename`). None past `_FILES_READ`: the answer
+        says when it left changes out, and a partial list is not an answer."""
+        pr_data = self._pr(pr)
+        base = (pr_data.get("lastMergeTargetCommit") or {}).get("commitId") or ""
+        head = (pr_data.get("lastMergeSourceCommit") or {}).get("commitId") or ""
+        if not base or not head:
+            return None
+        answer = self._client_for("").call(
+            "GET", f"git/repositories/{urllib.parse.quote(self._repo_of(pr_data))}/diffs/commits",
+            params={"baseVersion": base, "targetVersion": head, "baseVersionType": "commit",
+                    "targetVersionType": "commit", "$top": str(_FILES_READ)}) or {}
+        if answer.get("allChangesIncluded") is False:
+            log.info("%s touches more files than one read lists; which is not said", pr)
+            return None
+        out: list[ChangedFile] = []
+        for entry in answer.get("changes") or []:
+            item = (entry or {}).get("item") or {}
+            path = str(item.get("path") or "").lstrip("/")
+            if not path or item.get("isFolder"):
+                continue
+            kinds = {k.strip().lower() for k in str(entry.get("changeType") or "").split(",")}
+            out.append(ChangedFile(path=path, how=REMOVED if "delete" in kinds else
+                                   ADDED if "add" in kinds else CHANGED))
+        return out
+
+    def file_link(self, *, path: str, commit: str, pr: str) -> str:
+        """`ChangedFilesForge.file_link`: the file's page at the commit, rendered as a person reads
+        it (`_a=preview`), in the repository the pull request's own URL names — this adapter's for
+        a bare number."""
+        where, at_its_page, _ = str(pr or "").partition("/pullrequest/")
+        if not at_its_page or "/_git/" not in where:
+            where = (f"https://dev.azure.com/{urllib.parse.quote(self.organization, safe='')}/"
+                     f"{urllib.parse.quote(self.project, safe='')}/_git/"
+                     f"{urllib.parse.quote((self.repo or '').strip('/').rpartition('/')[2])}")
+        return (f"{where}?path=/{urllib.parse.quote(path.lstrip('/'))}&version=GC{commit}"
+                f"&_a=preview")
+
+    def run_artefacts(self, *, run: str) -> list[dict]:
+        """`RunContentsForge.run_artefacts`: the build's artefacts, whole — this route has no
+        pages."""
+        rows = self._client().values(f"build/builds/{urllib.parse.quote(str(run))}/artifacts")
+        return [{"name": str(r.get("name") or ""), "resource": dict(r.get("resource") or {})}
+                for r in rows if isinstance(r, dict) and r.get("name")]
+
+    def artefact_files(self, *, run: str, artefact: dict, timeout: float) -> list[str] | None:
+        """`RunContentsForge.artefact_files`, by the artefact's kind, and never its content: a
+        PIPELINE artefact's manifest (the file its `resource.data` names, read through the build's
+        own route) lists its items; a BUILD artefact's container lists its own. Any other kind — a
+        file share only the agent's network reaches — cannot be looked inside."""
+        resource, name = artefact.get("resource") or {}, str(artefact.get("name") or "")
+        kind, data = str(resource.get("type") or ""), str(resource.get("data") or "")
+        if kind == "PipelineArtifact" and data:
+            manifest = self._client().call(
+                "GET", f"build/builds/{urllib.parse.quote(str(run))}/artifacts", timeout=timeout,
+                params={"artifactName": name, "fileId": data, "fileName": name})
+            items = manifest.get("items")
+            return None if not isinstance(items, list) else [
+                str(i.get("path") or "").lstrip("/") for i in items if isinstance(i, dict)]
+        if kind == "Container" and data.startswith("#/"):
+            container, _, root = data[2:].partition("/")
+            rows = self._client().values(
+                f"resources/Containers/{urllib.parse.quote(container)}", project_scoped=False,
+                params={"itemPath": root}, api_version="7.1-preview.4", timeout=timeout)
+            return [str(i.get("path") or "") for i in rows if isinstance(i, dict)
+                    and str(i.get("itemType") or "").lower() == "file"]
+        return None
+
+    def test_run(self, *, run: str, timeout: float) -> dict | None:
+        """`TestResultsForge.test_run`: the build, and the results of the test runs it published
+        (`test/runs` by the build's URI, then each one's results, a page at a time)."""
+        build = self._client().call("GET", f"build/builds/{urllib.parse.quote(str(run))}",
+                                    timeout=timeout)
+        return {"id": str(build.get("id") or run),
+                "name": str((build.get("definition") or {}).get("name") or ""),
+                "url": self._build_url(build) or "", "sha": str(build.get("sourceVersion") or ""),
+                "branch": str(build.get("sourceBranch") or "").removeprefix("refs/heads/"),
+                "at": str(build.get("finishTime") or build.get("queueTime") or ""),
+                "status": self._build_state(build), "tests": self._tests_of(str(run), timeout)}
+
+    def _tests_of(self, run: str, timeout: float) -> list[dict] | None:
+        """Every test result a build published — None when they could not be read whole."""
+        out: list[dict] = []
+        until = time.monotonic() + timeout
+        try:
+            held = self._client().values("test/runs", timeout=timeout, params={
+                "buildUri": f"vstfs:///Build/Build/{run}"})
+            for one in held:
+                skip = 0
+                while True:
+                    if time.monotonic() > until:
+                        raise TimeoutError("the results did not come whole in time")
+                    page = self._client().values(
+                        f"test/Runs/{one['id']}/results", timeout=timeout,
+                        params={"$top": str(_RESULTS_PAGE), "$skip": str(skip)})
+                    out += [{"name": str(r.get("automatedTestName") or r.get("testCaseTitle")
+                                         or ""),
+                             "result": _OUTCOMES.get(str(r.get("outcome") or "").lower(),
+                                                     "skipped")} for r in page]
+                    skip += len(page)
+                    if len(page) < _RESULTS_PAGE:
+                        break
+        except Exception as exc:  # noqa: BLE001 — unread, and never "it published none"
+            log.warning("the test results of build %s could not be read (%s)", run,
+                        str(exc)[:160])
+            return None
+        return out
 
     def dispatch_workflow(self, *, workflow: str, ref: str) -> None:
         """Queue a pipeline run on `ref` — the on-demand e2e an `e2e`-labelled ticket kicks off

@@ -227,12 +227,13 @@ def test_rounds_off_leaves_another_project_s_schedules_alone(tmp_path, monkeypat
     assert _three("other") | _product("other") <= engine.existing
 
 
-def test_a_disabled_project_with_rounds_on_keeps_its_product_sweep_as_before(
+def test_a_disabled_project_with_rounds_on_keeps_all_four_rounds(
         tmp_path, monkeypatch, engine):
+    # its three rounds were left out until 2026-12-13, against this file's own rule that neither
+    # switch reads the other: a held card of a project whose pickup is off was never answered
     _register(tmp_path, monkeypatch, product=True, enabled=False)
     _boot()
-    assert engine.existing.isdisjoint(_three())
-    assert _product() <= engine.existing
+    assert _three() | _product() <= engine.existing
 
 
 def test_an_engine_that_is_down_does_not_undo_the_switch_and_says_so(tmp_path, monkeypatch):
@@ -301,11 +302,12 @@ def test_the_doctor_says_what_the_rounds_are():
         assert f"rounds are {value}" in finding.message
 
 
-def test_rounds_on_for_a_disabled_project_creates_only_its_product_sweep(
+def test_rounds_on_for_a_disabled_project_creates_all_four(
         tmp_path, monkeypatch, engine):
+    # only the product sweep until 2026-12-13: the rounds follow `rounds`, whatever the pickup
     _register(tmp_path, monkeypatch, product=True, enabled=False, rounds="off")
     assert _set_rounds("on").ok
-    assert engine.existing == _product()
+    assert engine.existing == _three() | _product()
 
 
 def test_the_rest_route_reports_the_value_that_was_stored_not_the_spelling_sent(

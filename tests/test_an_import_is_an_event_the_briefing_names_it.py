@@ -109,7 +109,7 @@ def test_the_fixture_is_exactly_what_the_import_lands(tmp_path):
 
 def test_the_import_tells_its_room_once_what_arrived_from_where(deployment, monkeypatch):  # noqa: F811
     told: list[tuple[str, str, str]] = []
-    monkeypatch.setattr(events, "_tell", lambda project, *, id, conversation, text: (
+    monkeypatch.setattr(events, "_tell", lambda project, *, id, conversation, text, asks="": (
         told.append((id, conversation, text)) or True))
     _seeded(deployment)
     folder = _a_round(deployment.tmp)
@@ -126,7 +126,7 @@ def test_the_import_tells_its_room_once_what_arrived_from_where(deployment, monk
 
 def test_one_import_is_one_event_however_often_it_is_told(deployment, monkeypatch):  # noqa: F811
     told: list[str] = []
-    monkeypatch.setattr(events, "_tell", lambda project, *, id, conversation, text: (
+    monkeypatch.setattr(events, "_tell", lambda project, *, id, conversation, text, asks="": (
         told.append(id) or True))
     counts = {"new": 2, "revision": 0, "beside": 0}
 
@@ -152,7 +152,7 @@ def _telling(monkeypatch, *, reached=lambda: True) -> list[tuple[str, str]]:
     """What the door is told, as `(id, text)` — `reached()` answers whether the room was reached."""
     told: list[tuple[str, str]] = []
 
-    def _tell(project, *, id, conversation, text):
+    def _tell(project, *, id, conversation, text, asks=""):
         if not reached():
             return False
         told.append((id, text))

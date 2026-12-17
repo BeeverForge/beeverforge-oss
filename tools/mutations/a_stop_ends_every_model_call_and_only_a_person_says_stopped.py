@@ -4,6 +4,10 @@ person's Stop says "Stopped" (#1016, the third review of #1066).
 
 Run:  .venv/bin/python tools/mutate.py tools/mutations/a_stop_ends_every_model_call_and_only_a_person_says_stopped.py
 
+The doors a write goes through that only this line has (the batch of decisions, the operators'
+notice, the design records, the door before the lane, the proofs on a card) are cut in their own
+plan, `every_door_a_write_goes_through_counts_it.py`.
+
 The rows, in the order of the file:
 
   1. THE STOP REACHES EVERY CALL: lent for a draft as for the answer, by the turn and by the
@@ -210,21 +214,28 @@ MUTATIONS = [
     # RETIRED 2026-12-13: "a verdict the turn recorded is not counted": the verdict is counted by the
     # ledger's door where it lands, not by a second mark; "a write of the ledger is not known to the
     # turn" cuts that door.
+    # RE-PINNED on this line: the door reads the message's language and hands it on the ack's data
+    # (`data["language"]`); the status line said in the project's language instead is the cut
     ("the line of a message that waits is in the project's language, not the message's",
      "beeverforge/api/product_chat.py",
-     "                         \"text\": voice.queued_status(language=spoken.speaking(\n",
-     "                         \"text\": voice.queued_status(language=recorded(project) or spoken.speaking(\n",
+     "                             language=data.get(\"language\")\n"
+     "                             or getattr(state.get(\"project\"), \"language\", None))})\n",
+     "                             language=getattr(state.get(\"project\"), \"language\", None))})\n",
      "tests/test_the_stream_frames_and_the_stop_row.py"),
 
     ("a file of the code is told as the product's own", STREAMING,
      "    if not where.endswith(\".md\"):\n        return \"looking\"\n", ""),
 
     # ── every write a turn makes is known to the stopped line; a temporary directory per turn ──
+    # RE-PINNED on this line: a yes is counted when what it performed says it wrote (`performed`
+    # rows, the sandbox check of 2026-12-12), not when it was merely not refused
     ("a confirmed act is not counted, and a Stop after a close says nothing was recorded", CONFIRM,
-     "    if not isinstance(said, Refused | NotDone):\n        wrote(module)\n", "", WRITES),
+     "    if any(row.get(\"written\") for row in getattr(said, \"performed\", None) or ()):\n"
+     "        wrote(module)\n", "", WRITES),
 
-    ("an act the module refused is counted as a write", CONFIRM,
-     "    if not isinstance(said, Refused | NotDone):\n", "    if True:\n", WRITES),
+    ("an act that wrote nothing (refused, broken, found already so) is counted as a write", CONFIRM,
+     "    if any(row.get(\"written\") for row in getattr(said, \"performed\", None) or ()):\n",
+     "    if True:\n", WRITES),
 
     # RETIRED 2026-12-13: "the decisions the role asks / a reply answers are not counted". The
     # decisions are counted by the ledger's door now, not by a second mark in the module: the two

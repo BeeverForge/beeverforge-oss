@@ -56,6 +56,11 @@ PRODUCT_ROWS = ("product_status", "product_requirements", "product_propose",
                 "product_shared_create", "product_session_share", "product_conversation",
                 "product_file_attachment", "product_discard_attachment",
                 "product_cases", "product_recall", "product_pending", "product_triage",
+                # everything that holds the product's work: read whole with product access alone
+                "product_blockers",
+                # …and what somebody outside has to do: written, done (who may send stopped work
+                # back, the row's own decision), asked again
+                "product_outside", "product_outside_done", "product_outside_ask_again",
                 # what the role remembers of a person, and their correction of it (lot 6)
                 "product_memory_of_me", "product_memory_correct",
                 "product_announce", "product_needs_action", "product_baseline",
@@ -75,6 +80,8 @@ PRODUCT_ROWS = ("product_status", "product_requirements", "product_propose",
                 # flow v2 lot 5 — the board the product owner sees and the asks to the Tech Lead
                 "product_board_columns", "product_ask_queue", "product_ask_reorder",
                 "product_requests",
+                # what happened to one card, from its record (T5)
+                "product_card_story",
                 # flow v2 lot 5 — the Documents area
                 "product_documents", "product_document", "product_document_upload",
                 "product_document_audience", "product_document_delete",
@@ -87,6 +94,8 @@ PRODUCT_ROWS = ("product_status", "product_requirements", "product_propose",
                 "product_adjust", "product_accept_change",
                 # #482 — a parked card sent back to work, or narrowed, from the card itself
                 "product_resume_parked",
+                # an acceptance closed by a stray yes, opened again by a product admin
+                "reopen_acceptance",
                 # a card's preview (ADR-0050 D6): the person who asked for the change looks at it
                 "preview_start", "preview_stop", "preview_rebuild",
                 # #348: letting a preview run its change's own shape, once a person has read it

@@ -200,6 +200,10 @@ class FloorState:
     recent_causes: dict[str, int] = field(default_factory=dict)
     #: queued cards that fail the start check — said before they start and stop
     will_stop: list[WillStop] = field(default_factory=list)
+    #: WHETHER THE PROJECT'S PICKUP IS ON (`Project.enabled`). The rounds run whatever it says
+    #: (`Project.rounds`, 2026-12-13), so a floor whose pickup is off by choice is idle with a
+    #: queue by design: never reported as a pickup that should be working and is not
+    pickup_on: bool = True
 
 
 def what_the_oldest_stop_holds(parked: list[Parked], queued: list[str]) -> None:
@@ -348,7 +352,8 @@ def watch(state: FloorState, *, language: str | None = None,
             detail=voice.say(voice.FINDING, "wedged.detail", language, hours=hours),
             action=voice.say(voice.FINDING, "wedged.action", language, ticket=ticket)))
 
-    if state.running == 0 and state.queued and state.idle_minutes >= IDLE_MINUTES:
+    if (state.pickup_on and state.running == 0 and state.queued
+            and state.idle_minutes >= IDLE_MINUTES):
         out.append(Finding(
             kind=IDLE, resumable=False, progress=state.idle_minutes,
             detail=voice.say(voice.FINDING, "idle.detail", language,

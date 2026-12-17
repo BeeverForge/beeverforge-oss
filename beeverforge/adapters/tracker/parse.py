@@ -32,10 +32,15 @@ from __future__ import annotations
 import logging
 import re
 import unicodedata
+from dataclasses import dataclass
 
 import yaml
 
 from beeverforge.contracts import AcceptanceCriterion, Ticket
+from beeverforge.contracts.criteria import is_a_heading
+from beeverforge.contracts.refs import card_named, project_keys
+from beeverforge.contracts.ticket import WAITS_UNREAD
+from beeverforge.contracts.waiting import title_in
 from beeverforge.util import yaml_io
 
 log = logging.getLogger("beeverforge.tracker.parse")
@@ -294,18 +299,26 @@ def _keyword(line: str) -> tuple[str, str, bool]:
     text = stripped[2:].strip() if bulleted else stripped
     if not text:
         return "blank", "", bulleted
-    bare = text[4:] if text[:4] in ("[ ] ", "[x] ", "[X] ") else text
+    # THE CHECKBOX IS THE CARD'S MARKDOWN, NOT WHAT THE CRITERION SAYS: every card the platform
+    # files writes `- [ ] …`, and the text kept it, so every reader that quoted a criterion quoted
+    # `[ ] c` — the refusal a person read among them. Taken off once, here, for every reader.
+    bare = _BOX.sub("", text, count=1)
     label = _normalise(bare.split(":", 1)[0]) if ":" in bare else ""
     first = bare.split(None, 1)[0]
     if label in _SCENARIO:
-        return "scenario", text, bulleted
+        return "scenario", bare, bulleted
     if first in _GIVEN:
-        return "given", text, bulleted
+        return "given", bare, bulleted
     if first in _STEP:
-        return "step", text, bulleted
+        return "step", bare, bulleted
     if label in _EXAMPLES or bare.startswith("|"):
-        return "table", text, bulleted
-    return ("bullet" if bulleted else "prose"), text, bulleted
+        return "table", bare, bulleted
+    return ("bullet" if bulleted else "prose"), bare, bulleted
+
+
+#: A criterion's checkbox, ticked or not, with the criterion after it: `[ ] `, `[x] `, `[X] `. A
+#: box with nothing after it is left as it was written: there is no criterion to quote instead.
+_BOX = re.compile(r"^\[[ xX]\]\s+(?=\S)")
 
 
 def _criteria_items(text: str) -> list[str]:
@@ -315,7 +328,39 @@ def _criteria_items(text: str) -> list[str]:
 
 
 def _read_criteria(text: str) -> tuple[list[str], list[str]]:
-    """`(criteria, unread)` for one criteria section — and ONE SCENARIO IS ONE CRITERION (#150).
+    """`(criteria, unread)` for one criteria section — see `_read_criteria_at`."""
+    read, _at, unread = _read_criteria_at(text)
+    return read, unread
+
+
+@dataclass(frozen=True)
+class WrittenCriterion:
+    """One criterion as its card writes it: `text` as every reader reads it, `box` its checkbox
+    (`[ ]`, `[x]`, `""` for none) and `lines` the card's own lines, wrapped and indented as they
+    are."""
+
+    text: str
+    box: str
+    lines: str
+
+
+def written_criteria(section: str) -> list[WrittenCriterion]:
+    """The criteria of one criteria section, each with what the card wrote for it — for whoever
+    writes the section again and must leave what nobody changed exactly as it was."""
+    lines = (section or "").splitlines()
+    read, at, _unread = _read_criteria_at(section or "")
+    out = []
+    for text, ns in zip(read, at, strict=True):
+        bare = lines[ns[0]].strip().removeprefix("- ").strip()
+        box = _BOX.match(bare)
+        out.append(WrittenCriterion(text=text, box=box.group().strip() if box else "",
+                                    lines="\n".join(lines[ns[0]:ns[-1] + 1])))
+    return out
+
+
+def _read_criteria_at(text: str) -> tuple[list[str], list[list[int]], list[str]]:
+    """`(criteria, the line numbers each was read from, unread)` for one criteria section — and ONE
+    SCENARIO IS ONE CRITERION (#150).
 
     Two readings of Gherkin were both wrong. A `Scenario:` with its steps on plain lines parsed as
     NO criteria, so the gate refused a card the queue called ready. The same scenario written one
@@ -392,6 +437,12 @@ def _read_criteria(text: str) -> tuple[list[str], list[str]]:
             # `When` as with anything else, and it fell out of the bullet for that alone.
             items[-1][-1] = f"{items[-1][-1]} {said}"
             at[-1].append(n)
+        elif bulleted and is_a_heading(said, colon=False):
+            # A HEADING THAT GROUPS THE CRITERIA UNDER IT IS NOT ONE OF THEM: it is layout, and
+            # read as a criterion it is counted, filed and asked of the reviewer
+            state = ""
+            item_open = False
+            fell += [n]
         elif bulleted:
             items.append([said])
             counted.append(True)
@@ -405,6 +456,7 @@ def _read_criteria(text: str) -> tuple[list[str], list[str]]:
     unread = sorted(fell + [n for ns, keep in zip(at, counted, strict=True) if not keep
                             for n in ns])
     return (["\n".join(read) for read, keep in zip(items, counted, strict=True) if keep],
+            [ns for ns, keep in zip(at, counted, strict=True) if keep],
             [lines[n].strip() for n in unread if not _IS_LAYOUT.match(lines[n].strip())])
 
 
@@ -443,6 +495,14 @@ def criteria_heading(body: str) -> str | None:
     _fm, md = _split_front_matter(body or "")
     return next((written for written, norm, _text in _sections(md)
                  if _CANONICAL.get(norm) == "acceptance criteria"), None)
+
+
+OUT_OF_SCOPE = "out of scope"
+
+
+def named_as(heading: str) -> str:
+    """The section a heading as written names ("Fora de escopo" is `OUT_OF_SCOPE`), or `""`."""
+    return _CANONICAL.get(_normalise(heading or "")) or ""
 
 
 def unnamed_text(body: str) -> list[tuple[str, str]]:
@@ -489,13 +549,16 @@ def form_fields(body: str) -> dict[str, object]:
     card's WHOLE body is the page's question and it answers it by writing these back and comparing:
     a card with front matter, a preamble, a heading the form has no field for or a checklist in its
     scope comes back different, and the page then offers the text as written instead of a form that
-    would drop part of it on save."""
+    would drop part of it on save. SO EACH CRITERION COMES WITH ITS BOX, unlike every reader's
+    (`_keyword`): the form is a writer, and without it every card the platform files came back
+    different."""
     _fm, md = _split_front_matter(body or "")
     sections = _split_sections(md)
     return {
         "objective": sections.get("objective", ""),
         "context": sections.get("context", ""),
-        "criteria": _criteria_items(sections.get("acceptance criteria", "")),
+        "criteria": [f"{c.box} {c.text}" if c.box else c.text
+                     for c in written_criteria(sections.get("acceptance criteria", ""))],
         "in_scope": _list_items(sections.get("in scope", "")),
         "out_of_scope": _list_items(sections.get("out of scope", "")),
     }
@@ -579,6 +642,36 @@ def _depends_on(fm: dict, card_id: str) -> list[str]:
     return []
 
 
+def _waits_for(fm: dict, card_id: str) -> list[str]:
+    """`_depends_on`, each entry that names a card and explains it (`#52 — the list`) as that card:
+    the explanation is the writer's, and every reader of the list matches it against references. An
+    entry that names no card stays as written (`runtime/waits.py::unread_of`)."""
+    keys = project_keys([card_id])
+    return [card_named(d, keys) or str(d) for d in _depends_on(fm, card_id)]
+
+
+def _waits_unread(fm: dict) -> list[str]:
+    """What the card waits for in words that name no card, as the fence keeps it apart."""
+    said = fm.get(WAITS_UNREAD)
+    return [" ".join(str(x).split()) for x in (said if isinstance(said, list) else [said])
+            if str(x or "").strip()]
+
+
+def _waits_for_no_card(fm: dict, md: str) -> list[str]:
+    """`_waits_unread`, and the title of the part the card says it waits on that had no card when it
+    was filed (`contracts/waiting.py`): A WAIT WRITTEN IN THE BODY IS A WAIT. Only the queue's
+    proposal read it, so a card waiting on a title was called ready by every other reader. Left out
+    once a person decided what the card waits for, which is the last word on it."""
+    from beeverforge.contracts.ticket import PRODUCT_OWNER, TECH_LEAD
+
+    words, title = _waits_unread(fm), title_in(md)
+    decided = _waits_decided(fm)
+    if title and title not in words and (
+            decided is None or decided.by in (TECH_LEAD, PRODUCT_OWNER)):
+        words.append(title)
+    return words
+
+
 #: The word a person writes for "this card waits for no other card" (`depends_on: none`).
 _NOTHING = "none"
 
@@ -598,6 +691,8 @@ def _waits_decided(fm: dict):
         WaitsDecision,
     )
 
+    if _waits_unread(fm) and not str(fm.get(DECIDED_BY) or "").strip():
+        return None  # the cards beside those words hold, and nobody decided the whole of it
     deps = fm.get("depends_on")
     if deps is not None and not isinstance(deps, (list, str)):
         return None  # a shape that is no ref and no list is NO ANSWER, whoever is named beside it
@@ -611,11 +706,43 @@ def _waits_decided(fm: dict):
 
 def _with_their_checks(items: list[str], fm: dict) -> list[AcceptanceCriterion]:
     """The criteria, each with the check its writer named (`proves_with:` in the fence, one entry
-    per criterion in order; an entry that is empty or missing names none)."""
+    per criterion in order; an entry that is empty or missing names none) and what it relies on
+    (`needs:`, one list per criterion in order — ready-before-the-lane §2)."""
     named = fm.get("proves_with")
     named = [str(n).strip() for n in named] if isinstance(named, list) else []
-    return [AcceptanceCriterion(text=t, verified_by=(named[i] if i < len(named) else "") or None)
+    needs = _needs_of(fm, len(items))
+    return [AcceptanceCriterion(text=t, verified_by=(named[i] if i < len(named) else "") or None,
+                                needs=needs[i])
             for i, t in enumerate(items)]
+
+
+def _needs_of(fm: dict, count: int) -> list[list[str] | None]:
+    """What each criterion relies on, as its writer declared it: `needs:` in the fence is one list
+    per criterion, in order. A criterion the fence has no entry for, or one whose entry is not a
+    list, declared nothing (None) — the contract then does not hold it complete; an empty list is
+    the writer's word that it relies on nothing outside the card. A fence with no `needs:` key is
+    a card written without the contract: every criterion None, as it always read."""
+    said = fm.get("needs")
+    if not isinstance(said, list):
+        return [None] * count
+    out: list[list[str] | None] = []
+    for i in range(count):
+        entry = said[i] if i < len(said) else None
+        if isinstance(entry, str) and entry.strip():
+            entry = [entry]
+        out.append([str(x).strip() for x in entry if str(x).strip()]
+                   if isinstance(entry, list) else None)
+    return out
+
+
+def _delivers(fm: dict) -> str | None:
+    """`delivers:` in the front matter (T7) — `code`, `documents` or `both` — or None for a card
+    that does not say, or says something else (which the run then decides, as for one that says
+    nothing)."""
+    from beeverforge.contracts.ticket import DELIVERIES
+
+    said = str(fm.get("delivers") or "").strip().lower()
+    return said if said in DELIVERIES else None
 
 
 def parse_ticket_body(*, id: str, title: str, body: str, repo: str) -> Ticket:
@@ -636,17 +763,21 @@ def parse_ticket_body(*, id: str, title: str, body: str, repo: str) -> Ticket:
         out_of_scope=_list_items(s.get("out of scope", "")),
         acceptance_criteria=_with_their_checks(
             _criteria_items(s.get("acceptance criteria", "")), fm),
-        depends_on=_depends_on(fm, id),
+        depends_on=_waits_for(fm, id),
+        waits_unread=_waits_for_no_card(fm, md),
         waits_decided=_waits_decided(fm),
         relevant_docs=list(fm.get("relevant_docs", []) or []),
         deliverable=str(fm.get("deliverable") or "").strip().lower() or None,
+        delivers=_delivers(fm),
         manual_verify=fm.get("manual_verify") is True,
         manual_verify_accepted_by=str(fm.get("manual_verify_accepted_by") or "").strip() or None,
+        manual_verify_accepted_at=str(fm.get("manual_verify_accepted_at") or "").strip() or None,
         areas=areas,
         areas_source=areas_source,
         repo=repo,
         base_branch=fm.get("base_branch"),
         belongs_to=str(fm.get("belongs_to") or "").strip() or None,
+        deliverable_path=str(fm.get("deliverable_path") or "").strip() or None,
         requester=_requester(fm, md),
         requester_forge=_requester_forge(fm, md),
         raw=body,

@@ -260,7 +260,7 @@ def test_the_panel_draws_a_column_by_its_key():
 
     park, queue = _meta("Needs Review", view), _meta("Pronto", view)
 
-    assert (park["tone"], park["name"]) == ("err", "Needs Action"), park
+    assert (park["tone"], park["name"]) == ("err", "Needs Tech Intervention"), park
     assert queue["pickup"] is True, queue
 
 

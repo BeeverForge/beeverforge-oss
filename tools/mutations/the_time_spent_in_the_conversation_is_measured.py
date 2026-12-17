@@ -35,8 +35,9 @@ MUTATIONS = [
 
     ("the reply is written without the moment of the message it answers, so it has no duration",
      ENGINE,
-     "                      kind=_reply_kind(reply), at=moment.isoformat(), received=received)\n",
-     "                      kind=_reply_kind(reply), at=moment.isoformat(), received=\"\")\n"),
+     # re-pinned 2026-12-11: the line also says what it asks (K2)
+     "                      kind=_reply_kind(reply), at=moment.isoformat(), received=received,\n",
+     "                      kind=_reply_kind(reply), at=moment.isoformat(), received=\"\",\n"),
 
     ("a stopped turn's lines are written without the moment of the message they answer",
      ENGINE,
@@ -112,8 +113,9 @@ MUTATIONS = [
 
     ("the reply frame drops how long the answer took",
      CHAT,
-     "                    \"took_s\": _seconds(reply.get(\"took_s\"))})",
-     "                    \"took_s\": None})"),
+     # re-pinned 2026-12-11: the frame carries what the answer filed after it (K3)
+     "                    \"took_s\": _seconds(reply.get(\"took_s\")),\n",
+     "                    \"took_s\": None,\n"),
 
     ("the history's turns drop how long the answer took",
      CHAT,

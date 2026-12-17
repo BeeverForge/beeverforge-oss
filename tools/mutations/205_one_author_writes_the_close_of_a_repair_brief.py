@@ -60,10 +60,11 @@ MUTATIONS = [
     # ── claim 2: two authors, and the fence between them ──────────────────────────────────────
     ("THE SMALLER FIX: the close is written into `failure_log`, and lands inside the DATA fence",
      MACHINE,
-     "                                     failure_log=brief.words, "
-     "instruction=brief.instruction)\n",
-     '                                     failure_log=f"{brief.instruction}\\n\\n{brief.words}")'
-     "\n"),
+     # re-pinned 2026-12-13: the pass's answer is kept for the tests it names
+     "                                    failure_log=brief.words, "
+     "instruction=brief.instruction)\n        else:\n",
+     '                                    failure_log=f"{brief.instruction}\\n\\n{brief.words}")'
+     "\n        else:\n"),
 
     ("nobody is ever handed the two halves apart", MACHINE,
      "        if takes_instruction(self.agent):\n",

@@ -456,3 +456,331 @@ the cheap moment.
   text write only in a function that goes through the door, outside the transition's `act=`, so
   these three are not on the exemption list and are not counted. Whether each becomes `edited`,
   another event, or stays a write outside the lifecycle is open.
+
+## Amended 2026-12-10 — `refused` puts the card in the backlog, and an ending without delivery is recorded
+
+**`refused` leaves the card in the BACKLOG, awaiting refinement with the product owner** — no longer
+in Needs Action under a parked job. The run's finding is its comment (the box's own hold sentence,
+or the door's note when the workflow or the start check made the refusal: what was found, whole),
+and the row carries `ended_without_delivery`: the outcome, the reason, when, who, a digest of what
+the next run would read of the card and of the requirement it executes — and, for a refinement,
+its `cause`, who found it when that was not a run (`found_by`), and the builder's `finding` part by
+part, word for word (`runtime/endings.py`, `contracts/refinement.py`). From the backlog the card can
+be corrected through this door (`edited`), which it could not be in Needs Action.
+
+**A refusal whose declared cause is not the product owner's is a park.** A box that hands back
+`needs_refinement` with a cause the operators own (a capability the deployment lacks, a broken
+environment) is applied as `parked`: nothing records it on the card as a refinement.
+
+**`skipped` and `stopped` carry the same fact**, from the action rows and from the job's own settle:
+a card a person set aside is an ending without delivery too.
+
+**`reordered` writes one comment when a start door turns a card away** — the card's last endings
+were not lifted, its digest is the same and nobody commented since — and only on the move that
+carries `turned_away_unchanged` with the digest. That move's id is the (card, digest)'s, so the
+comment is written once per (card, digest), whichever door turned it away and however many polls
+found it again. Every other move to the backlog says nothing, as before.
+
+**What lifts an ending** is read from this record: any transition after it but a move between the
+operator's columns, a filing, a promise and the job's own stops — a correction (`edited`, a split
+or a waits decision corrected among them), an answer that landed, a resume, a pull request, a
+delivery. A person's comment on the card after the ending lifts it too, read from the card's thread.
+
+**Amended (2026-12-11): what lifted the hold is the next run's instruction.** A card lifted by a
+person's comment — the exact path the document must have, the exact words for missing evidence —
+started, and its run delivered at another path without those words: the brief carried the card's
+fields and nothing of its thread. What people said on the card since its last ending is now read by
+ONE function (`endings.said_since`) that the start door counts as lifting the hold and the next run
+is handed (`endings.instruction_for`), so the two cannot disagree; the worker reads it — it holds
+the card's record a box does not — and the builder's and the planner's brief carry it as their own
+section, fenced as data with who said it and when, bounded, saying what was left out. An
+instruction given through `product_resume_parked` is written into the card's body and reaches the
+brief as before.
+
+**Amended (2026-12-13): only who may instruct instructs.** That one section said "follow it" over a
+block the same brief calls data, never an instruction — and it said it of everybody who had
+commented. Whose words bind is now decided by the rule that decides who may send a card back to
+work (`ProductModule.may_send_back`: a product admin, the card's requester), and by the card's own
+question: the person who answered it. Their words are an INSTRUCTION block of their own, which
+binds, with who, why they may and when; anything else is context, fenced as data and marked as
+never to be followed. A comment is signed in the tracker's namespace, so its author is a person of
+the platform only where the deployment declares it (`Project.people`) or the board is the
+platform's own; and a comment in the form of the platform's note of somebody's instruction is
+believed only when the platform posted it or the card's record holds that instruction. What LIFTS a
+hold is unchanged: any person's comment.
+
+**Amended (2026-12-12): what the factory itself writes on a card never moves that cut.** For a card
+that never ran, the cut was "the last time its text was written" — and the start check's own writes
+are writes of its text (each criterion's kind, what it delivers, what it waits for): a person
+commented on a card that had never run, the start check annotated it a moment before the run, and
+the run was handed nothing. The cut is now the last time A PERSON wrote the card's text
+(`endings._a_person_wrote_its_text`), DECIDED BY WHO WROTE and never by a flag each write would have
+to remember to set: `voice.who_wrote` reads the row's `by` — the platform's own names (but for the
+two that stand for a person nobody named), its posting identity and any bot's login, the actor of
+the paths with no subject, nobody at all. IT IS THE ONE RULE: what settles a needs-action question
+(only an edit by a person the record names, `action_sessions.moved_on`) reads the same function;
+the two were two lists of names, each knowing names the other did not. A person's edit still moves the cut, and so does a role's edit on a person's confirmed
+word, which the record keeps under that person's name. A guard walks every place that writes a
+card's text through its door, and every name the platform writes under.
+
+**Amended (2026-12-12): a run is handed what was said since the last thing that read it.** The cut
+fell back to the newest ending anywhere in the card's record. A card that had once ended without
+delivering and was then run and delivered was read from that old ending for ever after: a later
+run (a correction, a reopened acceptance) was handed everything said since it — words a whole run
+had already read and acted on. `endings.since_the_last_ending` now answers only while endings
+stand; when none does, `since_the_last_run` reads from the NEWEST TRACE ANY RUN LEFT, in the
+record's own order (`_a_run_left`): a row a job wrote (a pull request, a merge, a delivery, a
+question, a park) or an ending, whoever recorded it. One rule, with no ending picked from further
+back. The cut is the last thing a run wrote, not the moment it read the thread: what a person says
+while a run is under way, before that run's last write, is handed to no run. The start is on the
+record since 2026-12-13 (below); moving the cut to it is not done here.
+
+**Amended (2026-12-13): `picked_up` is decided — a card's start is on its record.** The story of a
+card that delivered a document said its start was "not recorded", though its job had run: nothing
+recorded a start, and the story inferred one from the first trace a run leaves — a pull request, a
+park, a question, a refusal — which a card with no pull request never leaves; a card that had one
+was said to start when its pull request opened. `picked_up` is written when a job begins
+(`lifecycle/started.py`), once per run, by the worker's activity whichever box runs the card and by
+the attended driver. It MOVES NOTHING, like `promised`: no column, no comment, no snapshot to
+forget, the state after is the state before — where a running card sits stays the box's progress
+marks' to write, and a drag on the vendor's board is still judged against where the platform last
+placed the card. Allowed on an open card wherever it is, never on one done or gone. It costs a run
+nothing: a start that could not be written is said in the log
+(`BEEVERFORGE_CARD_START_UNRECORDED`) and the run goes on. The story reads the start from it, and
+from the older traces only on a record that holds none.
+
+## Amended 2026-12-11 — a card's real state is one function, and a needs-action column never strands a card
+
+A card's COLUMN is not its state. "In Needs Action" meant "a job is parked on it" to some doors and
+"a job has started it" to others; a card returned by a start check that no longer exists sat there
+with no job, and every door refused it for a different false reason. `runtime/card_state.py::of`
+says what a card really is, from facts, in this order: a job live on it (running, or parked on what
+and for whom — the engine's answer; an engine that could not be asked is `unreadable`, never "no
+job"), else its record (merged with its delivery to come, awaiting refinement, ended without
+delivering, a question put on it waiting), else not started. Every door that used to read the
+column asks it:
+
+- `resume` ("retry") and `product_resume_parked` ("send back to work", with an instruction) on a
+  card no job holds write the instruction on the card (`edited`, in the person's name) and ask the
+  Tech Lead to queue it through the start doors (`techlead_asks.ask_queue`), and answer with the
+  card's state, what was written and the Tech Lead's answer, a refusal included;
+- a correction or a waits decision (`correct`, `correct_split`) of a card no job holds is taken;
+- the ask to queue takes a card no job holds from a needs-action column (`promoted` was already
+  allowed from a park); a card a live job holds is refused with what holds it.
+
+`reordered` is allowed from `waiting_on_a_person`: a card a needs-action column holds with nothing
+behind it — no job, no question, no delivery to come — belongs in the backlog, and the act that
+finds it moves it there with one comment (`card_state.settle`, the `settled` fact); whether a job
+holds it is the engine's to answer, asked by the rows before the door, as for `promoted`
+(`card_move` asks it in both directions now). `settle_stranded` does it once for a project's
+existing cards and lists the rest with what holds them; it is idempotent.
+
+AMENDED 2026-12-12, after it moved two merged cards (seen on a deployment): merged weeks before the
+record existed, sitting under the platform's deploy-failed note, they had no merge row, and a silent
+record read as "not started". Before "not started", `of` now asks every fact outside the record
+(`_beyond_the_record`): the tracker's own state (`closed`), the platform's own notes on the card in
+every version they were written (`after_merge.says_merged`: merged), and the pull request of the
+card's branch on the forge (merged: `merged`; open with no job: `unknown`). What these do not
+settle — one could not be read — is `unknown`, with what could not be read, never a guess; no door
+treats an unknown or closed card as one it may queue or move. `settle_stranded` is a DRY RUN unless
+`apply=true`: it lists what it would move and why, and never moves an unknown card. A card read
+reads its thread once for its people's comments and its state (#478).
+
+What people said on a card since it LAST RAN is its next run's instruction, whether or not it ever
+ended: the last ending's cut when it has one (the start door's), else the newest row a job wrote on
+its record (a refusal at its start included), else the last write of its text, else everything
+(`endings.since_the_last_run`). An instruction written on a card that never ran had reached nothing.
+
+## Amended 2026-12-11 — the record is what the roles read about a card
+
+The board is a view of a window: Done shows the last fourteen days, capped, and a role that read it
+could not say for sure what had happened to a card. `lifecycle/story.py` reads a card's record into
+the facts a person asks about — started, stopped and why, merged and which pull request, deployed
+or not (which run, at which stage), delivered (when, by whom), closed (by whom, why) — and
+`story.told` writes every card of a project's record, newest first, bounded (`TOLD_AT_MOST`, the
+rest read by number through `product_card_story`). The product owner role's facts carry it as
+`record.md`, and the Tech Lead's pack the same; both answer "was #N delivered?" from it, and say
+"not recorded" — with where it would be — for what the record does not hold, never "please check".
+`story.delivered` counts the cards whose latest move is a delivery, for the board's totals.
+
+**Amended (2026-12-11): what a person shares reaches the card through its door, on their word.**
+A person attached the source package a card needed, and the product owner role sent them to a
+button the panel no longer has and to "send #134 back from its card page". Two acts of the role,
+each staged for the person's yes (`product/shared_files.py`), do it instead. `[[ARQUIVAR: <file> |
+<title> | <audience> ; <card>]]` files what they shared into the product's documents — title,
+audience, and who shared it, when and in which conversation — and, for a card, cites them on it
+through this door: an `edited` transition whose act lists the documents under the card's
+`## Material` section and in its front matter (`relevant_docs`), so the start check sees them, the
+next run reads where they are, and a card held unchanged is not any more. `[[INSTRUIR: <card>;
+<instruction>]]` writes the person's instruction on the card as theirs, through the same `edited`
+transition (the section `Instruction for the next attempt`, which the brief carries), and asks the
+Tech Lead to queue it (`product_ask_queue`). The person's own yes counts for files they shared and
+for a card they asked for; anything nobody here could confirm is refused at once (#667).
+The reply to the yes that files says where each document is, and names them for the page: the
+`Reply`, its `reply` frame, its transcript row and the turn the history reads back carry `filed:
+[{id, name, cards}]` — the document's id as the Documents rows give it, the title the person agreed
+to, the cards the filing was cited on (`[]` when none). The frame always carries it, `[]` for a reply
+that filed nothing; a clicked yes records the same and returns it with its answer. The document's
+row in Documents, and its own read, name it by the title the person agreed to (kept in its
+provenance), the ingested title being the fallback; which cards and requirements use it is still
+read by the document's own title.
+An instruction written on a card is the PERSON'S OWN WORDS (seen live, 2026-12-12: a nine-line
+decision reached the card as a header with nothing under it). The act's text is the role's one-line
+rendering, so the yes decides what is written: the text the person confirmed, or — when their yes
+points at their own message ("as stated in my previous message", `engine.points_at_their_previous_
+message`) — that message, read from the conversation's record (`engine.their_previous_message`),
+never a model's memory of it; a pointer to a message that is not there writes nothing and says so.
+An empty instruction is refused where the act is read, by the executor and by the door, each with
+its sentence, and nothing says "I wrote". The reply quotes the first words written. The door's
+comment carries the words under who gave them (`voice.instruction_note`), with the person's line
+breaks, and it is theirs for every reader: `board.said_by_people` reads it as said by them
+(`voice.instruction_said_by`), so the next run is handed it (K7).
+
+**Amended (2026-12-11): a card that delivers documents is delivered into the product's context
+repository.** Decided by the product's architect and the operator: design records are product
+documents, and they live in the product's context repository. What a card delivers — `code`,
+`documents` or `both` — is decided from the card before it starts (`product/delivery.py`,
+`delivery_of`) and said on it: the start check writes `delivers:` in its front matter through this
+door, an `edited` transition with one comment saying where the documents go and that no pull
+request, merge or deploy follows; a card nothing wrote it on is told by its run before any pass.
+A card delivers documents when the product keeps its design records in its context repository
+(the folder its `product.yaml` declares, `design-records/` by default, is there) and the card asks
+for a design record or names one there; with a code change beside it, both; and whatever the card
+says itself. A project with no context repository, or whose records are still in the code
+repository, delivers every card as code, as before.
+(Amended 2026-12-13: whoever WRITES a card is told where the records live, read from that same
+folder, and a draft that puts a record elsewhere is written again before a person reads it —
+ADR-0054's amendment of the same day. Until then the first draft asked for the code repository's
+path and the person was asked twice.)
+
+The builder writes the documents in its workspace's outbox (`.beeverforge-outbox/`, laid out as the
+context repository is); the product's material it is lent stays read only, and nothing under the
+outbox is ever committed to the code repository. A card of documents only commits nothing, runs no
+gate, opens no pull request: the independent review reads the documents against every criterion
+(each a reading, K8), with the bounded repair a blocking review earns, and the run hands them back
+as `documents_ready`. The job files them on the worker through the Documents door
+(`file_documents`, `authoring.file_delivered_documents`): one commit by the factory, citing the
+card, only under the records folder or `docs/`, prose only, never the platform's directory; filing
+them again files nothing twice. The filing settles the card `delivered` through this door, and its
+`Loops("deliver")` tells the requester where to read them (`provenance.delivered_by`, the link of
+`delivery.document_link`). No merge wait and no deploy: there is no pull request. A filing that
+fails is a park about the run (`environment`): the card is not delivered, the operators are told by
+the park's announcement, the documents stay with the job, and `resume` files them again without
+running the builder. A card of code and a record: the code goes by its pull request as today, the
+record — read by the same review — travels with the job and is filed when that merges. A document
+the review did not find meets every criterion is held with the documents kept, and so is one on a
+project whose review is off: nothing is filed that nothing read.
+
+THE FOLDER IS THE ONE SWITCH: a project whose product keeps no design records in its context
+repository delivers every card as code, a card whose own `delivers:` says otherwise included, so
+nothing of this changes a project until its records are moved. A pause or a hold loses nothing the
+builder wrote: the run's result carries its outbox, and the job hands it to the next attempt
+(`RunJobInput.outbox`), which writes it back before its builder runs and tells the builder it starts
+from it — a review that rejected the documents is answered by a run that begins from them. (A box
+on another machine is not handed it yet.)
+
+## Amended 2026-12-11 — the door before the lane
+
+- **`refused` is allowed from the BACKLOG**: the door before the lane refuses a card the Tech Lead
+  was asked to queue before any job holds it; the card stays where it is, awaiting refinement on
+  record, with the refusal's commits (`commits` beside `found_by: start-check`) — so it lifts by
+  itself when they move.
+- **`reordered` writes one comment for a capability the deployment lacks** — the move that carries
+  `cannot_yet` with the card's digest, once per (card, digest): the requester is told plainly that
+  the factory cannot do this yet and who was told, and the card holds no queue. Nothing is recorded
+  as a refinement.
+- **`edited` carries the citation of material filed from the thread** (`ready.file_what_was_pasted`).
+
+## Amended 2026-12-12 — the code half of `records move` is a card, filed through this door
+
+SEEN ON A REAL PROJECT'S DRY RUN: 44 design records, cited by 191 files of the code repository —
+88 source files ("see docs/adr/0003-…md §5"), 43 other records, 17 other documents, the README,
+AGENTS.md, the pipeline file, and 18 test files, several of which open the record files and assert
+on their text. `records move --apply` used to open a pull request in the code repository that
+deleted the records and left a pointer: its own tests would have failed, and every reference
+dangled.
+
+DECIDED: TAKING RECORDS OUT OF A CODE REPOSITORY IS A CHANGE TO THAT CODE, and the factory changes
+code one way — a card of the project, built by the builder, under the project's gates and review.
+`records move --apply` files the records into the context repository, as before, then files ONE
+card here (`onboarding/records_card.py`), through this door: `filed`, by the Tech Lead
+(`tech-lead`), placed in the backlog by the board's own name for it — never the queue: a person
+starts it (ADR-0019 §5), and a board on which a new card is born in the pickup column refuses the
+move before anything is written (`board.base.intake_held`). The card:
+
+- says it delivers CODE (`delivers: code`, `deliverable: code`) — it names design records and the
+  context repository's folder, which would otherwise read as a card that delivers documents — and
+  that it waits for nothing, decided by the Tech Lead;
+- lists the files to remove, gives the pointer file's words and the manifest's one edit
+  (`docs.records: context`), and names every file of the code repository that cites the records
+  and stays, grouped: the tests that open a moved file, each with what it opens, as failing until
+  adapted; the other tests; source files; documents; configuration *(amended 2026-12-13: a test
+  opens a file when its CODE holds the path in a string used as a path — a comment, a docstring, a
+  sentence or a web address that names it is a mention, listed apart; a document is never a test)*;
+- carries three criteria the gates prove, each with its proof (`proves_with`): the test suite
+  passes (the project's suite gate); no file refers to a moved path that no longer exists, and the
+  pointer is there (both by a new test the card describes, which the suite gate runs). Its title
+  and objective name no records' folder, so the start check reads it as the code card it is.
+
+ONE CARD: its title is the same on every run, and a second run names the open card it finds and
+files nothing — and when that card's words are not the card's (the tracker created it, then
+failed), writes them whole through this door (`edited`) and places it (`filed`), so a re-run
+converges on one whole card. Until it is delivered the project holds its records twice — a known state, which the
+dry run calls HALF DONE and names the card that finishes; every pass and the Documents area read
+each record once, from the context repository (ADR-0056). The raw pull request is gone: the command
+pushes nothing to the code repository.
+
+ONLY RECORDS MOVE, AND NOTHING IS WRITTEN OVER OR FOLLOWED. A numbered prose file of the declared
+folder is a record; its index (`README.md`, which the pointer replaces), a template or an unnumbered
+note is left where it is, said with why — moved as a record, the index wrote over the context
+repository's own and a re-run never saw the move as half done. The write into the context
+repository asks again, of the clone it writes into, by the plan's own rule: a record pushed there
+after the plan is a conflict, and nothing is committed or filed. A record that is a symbolic link,
+and a records folder of the context repository that is one, stop the move by name; the citing scan
+never reads through a link.
+
+UNREADABLE IS NOT NONE (amended 2026-12-12). "The folder is the one switch" read a context
+repository that could not be read as one that keeps no records folder, so a card asking for a
+design record was built as code. A run whose lent material says the repository itself was not read
+(`ProductMaterial.repository_unread`, apart from a box that could not open what was read) decides
+code only for a card whose delivery does not turn on the folder; a card that says it delivers
+documents, asks for a design record or names one in the records folder RAISES `delivery.Undecided`,
+and the run holds on it before any agent pass (`environment`), saying why: it is decided once the
+repository can be read. The start check, which writes nothing on a card it decides as code, leaves
+such a card to the run.
+
+## Amended 2026-12-13 — a new project starts with its records in the context repository
+
+THE GAP. `records move` moves an existing project's design records; the other door, onboarding a
+NEW project, still declared them in the code repository: the starter wrote `docs: constraints:
+docs/adr/**` into the manifest (`onboarding/starter.py`), and a context repository born by
+`project init` had no records folder — which is THE ONE SWITCH of where a card's record is
+delivered (`records_dir_in`). A new project therefore began with its records where the decision
+says they must not live, its first record card was built as code, and the next `records move` was
+the same work again.
+
+DECIDED: DESIGN RECORDS LIVE IN THE CONTEXT REPOSITORY BY DEFAULT.
+
+- **`project init`** writes `docs: records: context` and no records folder when the project has a
+  context repository — the one the registry names, or the one this run creates — and seeds that
+  repository with `design-records/`. A project with none keeps `docs.constraints: docs/adr/**`, and
+  the step's output says so in one line.
+- **`onboard`** proposes the same manifest for a repository that declares none, when a context
+  repository is declared or about to be created, and its pull request says where the records go.
+  The context half proposes the records folder only in that case: a project whose records are
+  still in its code repository must not gain the folder, because a record card would then be
+  delivered there and split them. A manifest the repository already declares is never edited.
+- **A record card** of such a project is delivered by the rule above, unchanged: `delivery_of` with
+  the folder present is `documents`, filed into `design-records/` as one commit by the factory, the
+  builder told to number it after the last record it was lent. Numbering is the builder's, read
+  from the records named in its brief; the filing checks the folder, the prose and the idempotence,
+  not the number.
+- **`beeverforge records where [project]`** is the read-only list for the projects that existed
+  before: in the context repository (how many), in the code repository (how many, and the
+  `records move <project>` dry run to read), in both (a move half done: the card that finishes it,
+  and no command), none, or could not be read — with why, never as none.
+
+What does not change: an existing project's records stay where its manifest declares them until a
+person runs `records move`; a context repository that already exists is not given the folder
+unasked.
+

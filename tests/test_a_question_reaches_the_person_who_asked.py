@@ -249,7 +249,7 @@ class _Sweep:
         monkeypatch.setattr(acts, "_answer_into_bundle",
                             lambda project, **kw: self.into_bundle.append(kw) or True)
         monkeypatch.setattr(product, "ProductModule", self.module)
-        monkeypatch.setattr(loop_store, "read", lambda name: list(loops))
+        monkeypatch.setattr(loop_store, "read", lambda name, **_k: list(loops))
         monkeypatch.setattr(loop_store, "write",
                             lambda name, rows: self.written.extend(rows) or len(rows))
 

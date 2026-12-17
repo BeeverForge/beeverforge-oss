@@ -146,7 +146,12 @@ def derived_key(bundle: KnowledgeBundle) -> str:
 class BundleOverCeiling(ValueError):
     """A bundle document is larger than `yaml_io.MAX_BYTES`, the ceiling its own reader refuses
     at. Raised BEFORE anything is written: on disk it would be read back as unreadable and
-    ignored, a map that exists and is never used (#541)."""
+    ignored, a map that exists and is never used (#541). `over`: by how many bytes, for whoever
+    says why the map is not served (`knowledge/judged.py`)."""
+
+    def __init__(self, message: str, *, over: int = 0) -> None:
+        super().__init__(message)
+        self.over = over
 
 
 def _largest_module(bundle: KnowledgeBundle) -> str:
@@ -167,7 +172,7 @@ def _within_ceiling(path: Path, text: str, bundle: KnowledgeBundle) -> str:
             f"the knowledge bundle {path} would be {size:,} bytes, over the "
             f"{yaml_io.MAX_BYTES:,}-byte ceiling a YAML file is read to, so it was not written: "
             f"read back, it would be refused and the map ignored; largest module: "
-            f"{_largest_module(bundle)}")
+            f"{_largest_module(bundle)}", over=size - yaml_io.MAX_BYTES)
     return text
 
 

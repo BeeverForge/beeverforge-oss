@@ -21,11 +21,12 @@ VOICE = "beeverforge/product/voice.py"
 MUTATIONS = [
     # 1. never filed
     ("TODAY'S RUN: the requested card is filed beside the breakdown's", MODULE,
-     "        held = self._held_for_its_requirement(f\"{name}\\n{described}\", ctx)\n"
-     "        if held is not None:\n            return held\n", ""),
+     # RE-PINNED 2026-12-13: asked in `_ticket_refused`, before the question and before the write
+     "        return self._held_for_its_requirement(f\"{name}\\n{described}\", ctx)\n",
+     "        return None\n"),
     ("only the title is read for the requirement", MODULE,
-     "        held = self._held_for_its_requirement(f\"{name}\\n{described}\", ctx)",
-     "        held = self._held_for_its_requirement(name, ctx)"),
+     "        return self._held_for_its_requirement(f\"{name}\\n{described}\", ctx)",
+     "        return self._held_for_its_requirement(name, ctx)"),
     ("a requirement is named only as REQ-NNNN, four digits", MODULE,
      '_REQUIREMENT_NAMED_RE = re.compile(r"\\bREQ[- ]?#?(\\d{1,6})\\b", re.IGNORECASE)',
      '_REQUIREMENT_NAMED_RE = re.compile(r"\\bREQ-(\\d{4})\\b")'),

@@ -63,10 +63,10 @@ MUTATIONS = [
      "            for line in text.splitlines()]\n"),
     # ── a later pass's line ─────────────────────────────────────────────────────────────────────
     ("a pass line withholds nothing", MACHINE,
-     '    words = " ".join(_without_credentials(final_text(res)).split())\n',
+     '    words = " ".join(_without_credentials(without_proven_by(final_text(res))).split())\n',
      '    words = " ".join(final_text(res).split())\n'),
     ("a pass line withholds after the 200-character cut", MACHINE,
-     '    words = " ".join(_without_credentials(final_text(res)).split())\n'
+     '    words = " ".join(_without_credentials(without_proven_by(final_text(res))).split())\n'
      "    if not words:\n"
      '        return "the pass ended without a final message"\n'
      "    cut = words[:AGENT_PASS_WORDS_MAX]\n",
@@ -75,7 +75,7 @@ MUTATIONS = [
      '        return "the pass ended without a final message"\n'
      "    cut = _without_credentials(words[:AGENT_PASS_WORDS_MAX])\n"),
     ("a pass line withholds after the whitespace fold", MACHINE,
-     '    words = " ".join(_without_credentials(final_text(res)).split())\n',
+     '    words = " ".join(_without_credentials(without_proven_by(final_text(res))).split())\n',
      '    words = _without_credentials(" ".join(final_text(res).split()))\n'),
     # ── what is withheld, and how it is said ────────────────────────────────────────────────────
     ("a URL's userinfo is dropped with no marker", MACHINE,

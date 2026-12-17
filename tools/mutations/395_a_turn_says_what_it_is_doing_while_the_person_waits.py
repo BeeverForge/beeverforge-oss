@@ -41,8 +41,9 @@ MUTATIONS = [
      '    ex.progress("reading")\n',
      "\n"),
     ("the model answers for minutes with no word of it", ENGINE,
-     '    ex.progress("answering")\n',
-     "\n"),
+     "    _hand_the_plan(project, thread, module)\n"
+     "    ex.progress(\"answering\")\n",
+     "    _hand_the_plan(project, thread, module)\n"),
     ("the draft is written with no word of it", ENGINE,
      '    _progress.stage("drafting")    # a model call of its own',
      "    # a model call of its own"),

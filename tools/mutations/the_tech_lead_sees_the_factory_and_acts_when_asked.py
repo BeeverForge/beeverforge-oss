@@ -60,7 +60,11 @@ MUTATIONS = [
      "                                  confirm_first: bool = True) -> Outcome | None:",
      "                                  confirm_first: bool = False) -> Outcome | None:"),
     ("the project's gates are not handed to the start check", SIGHT,
-     "gates=gates, builder_reach=None)", "gates=None, builder_reach=None)", SEES),
+     # RE-PINNED 2026-12-10: the call also hands the product's reach (builder-has-the-product),
+     # asked for each card at the commit its run would be lent
+     "            found = module.readiness(card, around, gates=gates, builder_reach=None,",
+     "            found = module.readiness(card, around, gates=None, builder_reach=None,",
+     SEES),
     # -- speaking first
     ("a stop holding two cards is announced as news", WATCH,
      "HELD_QUEUE_CARDS = 3\n", "HELD_QUEUE_CARDS = 1\n", SEES),
@@ -120,9 +124,11 @@ MUTATIONS = [
     ("a card the check could not judge is rendered as ready to start", SIGHT,
      '                   else "ready to start" if judged is None or ref in judged\n',
      '                   else "ready to start" if True\n', SEES),
+    # RE-PINNED on the integration tree: the pack's queue is also handed the order's places and
+    # the cards it could not read
     ("the pack's queue is rendered without what the check judged", "beeverforge/techlead/conversation.py",
-     "verdict_asked=asked,\n                                               judged=judged),",
-     "verdict_asked=asked),", SEES),
+     "places=queue.places, unread=unread,\n                                               judged=judged),",
+     "places=queue.places, unread=unread),", SEES),
     ("two orders past the doubt's length perform one of them", FI,
      '    if len(_orders_in(body)) >= 2:\n        return "ambiguous"\n', ""),
     ("a bare verb's clause is not counted as an order", FI,
@@ -134,9 +140,11 @@ MUTATIONS = [
     ("a yes the door refused on the staged path does not say who may", CAT,
      '        outcome = Outcome(ok=False, message=f"{outcome.message} {_who_may(project, action, by.id)}",',
      '        outcome = Outcome(ok=False, message=outcome.message,'),
+    # RE-PINNED on the integration tree: the tracker is reached inside the queue's own read
     ("a tracker that cannot be reached fails the read of the queue", SIGHT,
-     "            tracker = tracker_for(project)\n        except Exception as exc:",
-     "            tracker = tracker_for(project)\n        except ZeroDivisionError as exc:", SEES),
+     "                tracker = tracker_for(project)\n            except Exception as exc:",
+     "                tracker = tracker_for(project)\n            except ZeroDivisionError as exc:",
+     SEES),
     ("a queue the watch cannot judge fails the whole round", "beeverforge/runtime/temporal/activities.py",
      "    except Exception as exc:  # noqa: BLE001 — one unreadable queue must not fail the whole round\n",
      "    except ZeroDivisionError as exc:  # noqa: BLE001\n"),

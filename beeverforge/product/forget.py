@@ -79,7 +79,18 @@ RECORD_KINDS = {"card_verdict": "card verdicts", "preview": "preview records",
                 # WHO LET A CHANGE PREVIEW WITH ITS OWN SHAPE (#348, `preview/own.py`): a person's
                 # name against a card of this project. It goes with the preview records it
                 # belongs beside — kept, it would outlive the project it was given in.
-                "preview_shape": "preview allowances"}
+                "preview_shape": "preview allowances",
+                # WHAT A DOOR BEFORE THE LANE FOUND ABOUT A CARD (ready-before-the-lane): the
+                # verdict, its plan and what was missing — the card's text in other words. Its
+                # cards go, and so does what was checked of them.
+                "card_readiness": "readiness verdicts",
+                # …and what escaped the door or was held for nothing: a card, its finding and the
+                # admin who forced it — about cards that go with the project.
+                "readiness_count": "readiness counts",
+                # …and the holds at a merge the start check could have known (proof at the
+                # source, `runtime/escapes.py`): a card, a criterion's words and the reason —
+                # about cards that go with the project.
+                "readiness_escape": "start-check escapes"}
 
 #: What is kept, said before anything is deleted.
 KEPT = (

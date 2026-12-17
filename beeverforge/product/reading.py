@@ -56,10 +56,10 @@ def _bundles(bundle_dir) -> list[Path]:
 
 def _find(cited: str, concepts: list) -> object | None:
     """A cited concept by file (any suffix of the path the writer gives it) or by title."""
-    from beeverforge.knowledge.okf import concept_path
+    from beeverforge.knowledge.okf import file_of
     wanted = cited.strip().strip("`").lower()
     for concept in concepts:
-        path = concept_path(concept).as_posix().lower()
+        path = file_of(concept).as_posix().lower()
         if wanted == path or path.endswith("/" + wanted) or wanted.endswith(path):
             return concept
     for concept in concepts:
@@ -115,7 +115,14 @@ def bound(reading: Reading, *, bundle_dir: Path | list[Path] | None, corpus,
             level = BAIXA
         for cited in reading.concepts:
             found = _find(cited, concepts)
-            if found is None:
+            if found is None and cited.strip().strip("`").lower() in folded:
+                # LEFT OUT OF THE TURN'S VIEW because it no longer matches the code (#1460): the
+                # role cited it from somewhere else, and it is as stale as the check found it
+                verified["concepts"][cited] = "stale"
+                if level == ALTA:
+                    level = MEDIA
+                reasons.append(f"`{cited}` no longer matches the code mounted for this turn")
+            elif found is None:
                 verified["concepts"][cited] = "missing"
                 level = BAIXA
                 reasons.append(f"`{cited}` is not in the bundle")

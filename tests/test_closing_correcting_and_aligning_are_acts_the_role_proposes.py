@@ -196,7 +196,9 @@ def test_a_breakdown_of_a_requirement_not_agreed_is_refused_before_it_is_asked(s
     req = _Req(status="proposed")
     asked = _say(_Role("Vou preparar.\n[[QUEBRAR: REQ-0066]]", req), "quebra o 66")
 
-    assert asked == "Vou preparar.\n\n" + _not_a_promise(66, req, language="pt-BR"), asked
+    # "Vou preparar" goes with the act it announced (2026-12-13), here and below
+    refused = _not_a_promise(66, req, language="pt-BR")
+    assert asked == refused[:1].upper() + refused[1:], asked
     assert _staged() is None and started.calls == []
 
 
@@ -205,8 +207,8 @@ def test_a_breakdown_of_a_requirement_the_base_does_not_have_is_said(started):
 
     asked = _say(_Role("Vou preparar.\n[[QUEBRAR: REQ-0099]]"), "quebra o 99")
 
-    assert asked == "Vou preparar.\n\n" + requirement_not_found(number=99, language="pt-BR"), (
-        asked)
+    refused = requirement_not_found(number=99, language="pt-BR")
+    assert asked == refused[:1].upper() + refused[1:], asked
     assert _staged() is None and started.calls == []
 
 
@@ -291,7 +293,8 @@ def test_REVIEW_OF_634_a_yes_nobody_can_give_is_never_asked_for(marker, text, st
 
     asked = _say(role, text, user=CLIENT, project=project)
 
-    assert asked == "Certo.\n\n" + unauthorized_message(project), asked
+    # the refusal ALONE, since 2026-12-13: it stood under the reply that announced the act
+    assert asked == unauthorized_message(project), asked
     assert _staged() is None and started.calls == [] and role.wrote == []
 
 

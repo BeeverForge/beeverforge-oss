@@ -22,8 +22,9 @@ MUTATIONS = [
 
     ("the gate can ask for a re-review and never publishes what came back",
      "beeverforge/runtime/temporal/workflow.py",
-     "            if not self._reviewed_again(read):",
-     "            if not (read.review is None):"),
+     # re-pinned 2026-12-12: the reading's outcome moved into `_the_reading_is_in`
+     "        if not self._reviewed_again(read):",
+     "        if not (read.review is None):"),
 
     ("the catalogue row stops saying the ask is paid for",
      "beeverforge/actions/catalog.py",
@@ -47,20 +48,23 @@ MUTATIONS = [
 
     ("the read pass runs an agent — the one thing it promises it will not do",
      "beeverforge/orchestrator/machine.py",
-     "            self._set_state(ticket, JobState.REVIEWING)\n"
+     # re-pinned 2026-12-12: the head is read before the review (proof at the source)
+     "            head = self._what_the_head_is(ticket, ws, base, diff)\n"
      "            review = self._review(\n"
      "                sandbox=self.sandbox, workspace=ws,\n"
      "                review_input=ReviewInput(ticket=ticket, diff=diff, validations=[],\n"
      "                                         **self._review_constraints(ticket, diff, [])),\n"
+     "                ran=_gates_decided(decided_from),\n"
      "            )\n"
      "            self._count_review(review)",
-     "            self._set_state(ticket, JobState.REVIEWING)\n"
+     "            head = self._what_the_head_is(ticket, ws, base, diff)\n"
      "            self.agent.repair(sandbox=self.sandbox, workspace=ws,\n"
      "                              context=self._build_context(ticket, ws), failure_log='')\n"
      "            review = self._review(\n"
      "                sandbox=self.sandbox, workspace=ws,\n"
      "                review_input=ReviewInput(ticket=ticket, diff=diff, validations=[],\n"
      "                                         **self._review_constraints(ticket, diff, [])),\n"
+     "                ran=_gates_decided(decided_from),\n"
      "            )\n"
      "            self._count_review(review)"),
 

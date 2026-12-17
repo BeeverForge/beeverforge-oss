@@ -30,7 +30,7 @@ from tests.the_tree_read_once import parsed
 MODULE = "beeverforge.runtime.temporal.schedule"
 ROOT = Path(__file__).resolve().parents[1]
 
-ENABLED, DISABLED = "acme-on", "acme-off"
+ENABLED, DISABLED, ROUNDS_OFF = "acme-on", "acme-held", "acme-off"
 
 
 class _Engine:
@@ -46,9 +46,9 @@ class _Engine:
 
 @pytest.fixture
 def engine(tmp_path, monkeypatch) -> _Engine:
-    """One enabled project with the product module, one disabled project without it, a fake engine
-    behind `connection.connect` and `connect_at_birth`, and no `.env` read from wherever the
-    checkout sits."""
+    """One enabled project with the product module, one disabled project without it, one whose
+    rounds are off, a fake engine behind `connection.connect` and `connect_at_birth`, and no
+    `.env` read from wherever the checkout sits."""
     monkeypatch.setenv("BEEVERFORGE_REGISTRY", str(tmp_path / "registry.yaml"))
     from beeverforge.contracts.product import ProductConfig
     from beeverforge.contracts.project import Project, ProviderRef
@@ -61,6 +61,9 @@ def engine(tmp_path, monkeypatch) -> _Engine:
     registry.add(Project(name=DISABLED, repo_path=str(tmp_path), language="en",
                          tracker=ProviderRef(kind="local", repo=DISABLED, options={}),
                          enabled=False))
+    registry.add(Project(name=ROUNDS_OFF, repo_path=str(tmp_path), language="en",
+                         tracker=ProviderRef(kind="local", repo=ROUNDS_OFF, options={}),
+                         rounds="off"))
 
     fake = _Engine()
 
@@ -85,8 +88,10 @@ def engine(tmp_path, monkeypatch) -> _Engine:
 def test_running_the_module_as_documented_creates_the_poller_and_every_per_project_schedule(
         engine):
     """C1: `python -m beeverforge.runtime.temporal.schedule` creates the poller and, for each
-    enabled project, the tech-lead watch, the product sweep, the knowledge refresh and the
-    card-question sweep. On c0a50f3 it raised `NameError` after the poller, the only id created."""
+    project whose rounds are on, the tech-lead watch, the product sweep, the knowledge refresh and
+    the card-question sweep. On c0a50f3 it raised `NameError` after the poller, the only id
+    created. CHANGED ON PURPOSE (2026-12-13): a disabled project got none of them; its rounds
+    follow `rounds`, so it gets the three that need no product module."""
     try:
         ran = runpy.run_module(MODULE, run_name="__main__")
     except NameError as exc:
@@ -101,12 +106,15 @@ def test_running_the_module_as_documented_creates_the_poller_and_every_per_proje
         f"{ran['PRODUCT_SCHEDULE_PREFIX']}-{ENABLED}",
         f"{ran['OKF_SCHEDULE_PREFIX']}-{ENABLED}",
         f"{ran['CARD_QUESTION_SCHEDULE_PREFIX']}-{ENABLED}",
+        f"{ran['WATCH_SCHEDULE_PREFIX']}-{DISABLED}",
+        f"{ran['OKF_SCHEDULE_PREFIX']}-{DISABLED}",
+        f"{ran['CARD_QUESTION_SCHEDULE_PREFIX']}-{DISABLED}",
     }
     assert set(engine.created) == expected, (
         f"missing {sorted(expected - set(engine.created))}, "
         f"unexpected {sorted(set(engine.created) - expected)}")
-    assert not [sid for sid in engine.created if DISABLED in sid], (
-        f"a disabled project without the product module got a schedule: {engine.created}")
+    assert not [sid for sid in engine.created if ROUNDS_OFF in sid], (
+        f"a project whose rounds are off got a schedule: {engine.created}")
 
 
 def test_running_the_module_again_updates_every_schedule_it_created_at_the_interval_asked(
@@ -145,6 +153,9 @@ def test_running_the_module_again_updates_every_schedule_it_created_at_the_inter
         f"{ran['PRODUCT_SCHEDULE_PREFIX']}-{ENABLED}",
         f"{ran['OKF_SCHEDULE_PREFIX']}-{ENABLED}",
         f"{ran['CARD_QUESTION_SCHEDULE_PREFIX']}-{ENABLED}",
+        f"{ran['WATCH_SCHEDULE_PREFIX']}-{DISABLED}",
+        f"{ran['OKF_SCHEDULE_PREFIX']}-{DISABLED}",
+        f"{ran['CARD_QUESTION_SCHEDULE_PREFIX']}-{DISABLED}",
     }
     assert set(seen) == expected, sorted(set(seen) ^ expected)
     assert seen[ran["SCHEDULE_ID"]].spec.intervals[0].every == timedelta(minutes=7)

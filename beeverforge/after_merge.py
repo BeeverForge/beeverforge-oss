@@ -20,6 +20,8 @@ a run that promised a watch nobody is performing would be a worse lie than the s
 
 from __future__ import annotations
 
+import re
+
 
 def nothing_follows(*, deploy: object = None, environments: object = (), promote: bool = False,
                     ) -> bool:
@@ -114,15 +116,48 @@ def watching_a_deploy(cfg) -> str:
 # card says at each end of that wait. Team-facing, like the two sentences above.
 
 
-def delivered_when_deployed(cfg) -> str:
+#: The most criteria still to be seen a merge note names, each clipped: a note, not the card.
+_STILL_SHOWN, _STILL_CLIP = 6, 160
+
+
+def _inside(expected) -> str:
+    """` — criterion 1 only if that run published refunds.json` — the criteria the watch looks
+    inside the green run for (`contracts.run.ExpectedArtefact`), or `""` when there is none."""
+    said = [f"criterion {e.criterion} only if that run published "
+            + (" and ".join(e.names) if e.names else "an artefact")
+            for e in list(expected or ())[:_STILL_SHOWN]]
+    return (" — " + "; ".join(said) + ", which the factory looks for inside it") if said else ""
+
+
+def run_unread(env: str, url: str = "") -> str:
+    """What the card says when the green run could not be looked inside at all, by a watch whose
+    question never came back: not confirmed, and not said to be missing."""
+    where = f" ({url})" if url else ""
+    return (f"The change is merged and the {env} deploy run went green{where}, but what that run "
+            f"published could not be read, so the criteria that name an artefact are not "
+            f"confirmed. The people who run the factory have been told, and the factory looks "
+            f"again by itself: nobody needs to verify anything.")
+
+
+def delivered_when_deployed(cfg, still: list[str] | tuple[str, ...] = (), inside=()) -> str:
     """What the card says at the merge when the watched deploy is its last stage: why it is still
-    In review, what the factory is watching, and what makes it Done."""
+    In review, what the factory is watching, and what makes it Done — and, for a card whose
+    criteria are seen after the merge (proof at the source), what is still to be seen (`still`,
+    `N. text` each): the watched run going green confirms them — and the ones that name an
+    artefact (`inside`) only when that run published it."""
+    seen = ""
+    if still:
+        shown = [s if len(s) <= _STILL_CLIP else s[:_STILL_CLIP].rsplit(" ", 1)[0] + "…"
+                 for s in list(still)[:_STILL_SHOWN]]
+        more = f" (and {len(still) - _STILL_SHOWN} more)" if len(still) > _STILL_SHOWN else ""
+        seen = (" Still to be seen after the merge, confirmed by that run going green: "
+                + "; ".join(shown) + more + _inside(inside) + ".")
     return (
         f"Merged, but not {_where(cfg.env)} yet: the project's pipeline is putting the change "
         f"{_where(cfg.env)}, and the factory is watching it for up to {cfg.timeout_minutes} "
         f"minutes. "
         f"When it finishes green this card moves to Done and whoever asked for it is told; "
-        f"nobody needs to do anything until then.{_pipeline_watched(cfg)}")
+        f"nobody needs to do anything until then.{seen}{_pipeline_watched(cfg)}")
 
 
 def deployed(env: str, url: str = "") -> str:
@@ -157,13 +192,34 @@ def not_deployed(env: str, status: str, minutes: int, *, project: str = "",
     move into Done was refused as the factory's column, while a close recorded the merged card as
     withdrawn. The move now delivers exactly this card, and the sentence names it — on the board,
     and as the command, with the card's own project and number when the watch knows them."""
+    # NOBODY IS ASKED TO VERIFY A DEPLOYMENT (T3). The card said "once the change is live, moving
+    # this card to Done tells whoever asked for it", and a business requester was told to check an
+    # environment by hand. The factory checks it itself: a later green run of the same pipeline
+    # that contains this merge delivers the card (`runtime/later_deploy.py`), and while the deploy
+    # keeps failing it is the operators' problem, told to them with the failing stage.
     what = ("failed" if status == "failure"
             else f"was not seen to finish within {minutes} minutes")
-    return (f"The {env} deploy {what}: the change is merged but not {_where(env)}, and nobody "
-            f"has been told it is ready. "
-            f"Someone who runs the project's pipeline needs to check it; once the change is "
-            f"{_where(env)}, moving this card to Done tells whoever asked for it."
-            f"{OPERATOR}move the card to Done on the board, or with {deliver_it(project, issue)}.")
+    # FOR WHOEVER RUNS THE FACTORY, the act that delivers exactly this card (#979): a change can go
+    # live by a route no run of the pipeline shows — a deploy by hand, a trigger that never fired —
+    # and then no later green run will ever contain it
+    return (f"The change is merged. The {env} deploy {what}, so it is not {_where(env)} yet, and "
+            f"the people who run the factory are looking at it. As soon as a later {env} deploy "
+            f"contains this change, the factory marks this card done and tells whoever asked: it "
+            f"checks that itself, and nobody needs to verify anything."
+            f"{OPERATOR}if the change went live by another route, deliver this card with "
+            f"{deliver_it(project, issue)}.")
+
+
+def not_confirmed(env: str, why: str, *, project: str = "", issue: str = "") -> str:
+    """What the card says when the watch ended WITHOUT A VERDICT — it could not read the pipeline,
+    or failed — and why. Nothing is delivered; the factory reads the pipeline again by itself, in
+    its hourly round, and delivers the card when a later deploy contains the change."""
+    return (f"The change is merged. The {env} deploy could not be confirmed ({why}), so it is not "
+            f"{_where(env)} yet. The factory checks again by itself: as soon as a later {env} "
+            f"deploy contains this change, it marks this card done and tells whoever asked, and "
+            f"nobody needs to verify anything."
+            f"{OPERATOR}should the change have gone live by another route, deliver this card with "
+            f"{deliver_it(project, issue)}.")
 
 
 def deployed_by_hand(who: str) -> str:
@@ -171,3 +227,23 @@ def deployed_by_hand(who: str) -> str:
     (#979) — who said so, and what it means: the card is Done, as a green deploy makes it."""
     return (f"{who} says the change is live, although the factory did not see the deploy go "
             f"green. This card is Done.")
+
+
+# ── the platform's own notes, read back ────────────────────────────────────────────────────────
+
+#: THE OPENINGS OF THE NOTES THIS MODULE HAS EVER WRITTEN ON A CARD WHOSE CHANGE IS MERGED and whose
+#: delivery is still to come — every version, since a card merged before the lifecycle record
+#: existed carries only its note (seen on a deployment: two such cards were taken for "not
+#: started"): `not_deployed` now ("The change is merged. …"), and as it was ("The live deploy
+#: failed: the change has not reached…", "… was not seen to finish within N minutes: …"); and the
+#: merge's own notes (`delivered_when_deployed`, "Merged, but not …"; `watching_a_deploy`,
+#: "Merged — …").
+_MERGED_NOTE = re.compile(
+    r"^\s*(?:The change is merged\b|Merged\b|The \S+ deploy (?:failed|was not seen to finish)\b)")
+
+
+def says_merged(body: str) -> bool:
+    """Whether `body` is one of this module's notes on a card whose change is merged and whose
+    delivery is still to come — see `_MERGED_NOTE`. The caller asks only of the platform's own
+    comments (`product.board.by_the_platform`)."""
+    return bool(_MERGED_NOTE.match(str(body or "")))

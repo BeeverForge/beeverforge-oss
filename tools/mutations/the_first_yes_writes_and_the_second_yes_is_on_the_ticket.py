@@ -21,8 +21,10 @@ MUTATIONS = [
 
     ("the second yes is never staged",
      "beeverforge/product/confirm.py",
-     "        remember(key, follow, lang=lang, project=project)\n",
-     "        pass\n"),
+     # RE-PINNED: a batch's cards put back are staged under `stop.holding(None)`; the cut is the
+     # second yes of every other act, staged in the `else`
+     "        else:\n            remember(key, follow, lang=lang, project=project)\n",
+     "        else:\n            pass\n"),
 
     ("the second yes breaks the requirement down again instead of stamping the cards",
      "beeverforge/product/confirm.py",

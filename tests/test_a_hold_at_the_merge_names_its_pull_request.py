@@ -41,6 +41,29 @@ def test_a_hold_after_the_rebase_names_the_pull_request(rebase):
     assert held.pr_url == PR, f"the {rebase} hold does not say which pull request: {held.note}"
 
 
+@pytest.mark.parametrize("pr", [PR, None])
+def test_a_hold_that_names_its_pull_request_carries_what_follows_its_merge(pr):
+    """Through the real `_hold`. A person may merge it while the job is held, and the card is then
+    delivered by its watched deploy and its stages — never by the merge, because the hold forgot
+    that the project declares any."""
+    from beeverforge.contracts.manifest import PostMergeDeploy
+
+    deploy = PostMergeDeploy(workflow="deploy.yml", env="dev")
+    runner = SimpleNamespace(
+        bot=SimpleNamespace(login=""), _say=lambda *a, **k: "said", _notify=lambda *a, **k: None,
+        _say_on_ticket=lambda *a, **k: None, _set_state=lambda *a, **k: None,
+        _the_outbox_carried=lambda ws: {}, _charged=lambda result: result,
+        _the_job_tries_again=lambda *a, **k: False, _call_a_person=lambda *a, **k: None,
+        manifest=SimpleNamespace(environments={"staging": object()}, post_merge_deploy=deploy))
+    more = {"pr_url": pr} if pr else {}
+    held = JobRunner._hold(runner, SimpleNamespace(id="10"), None, "a conflict",
+                           JobState.ON_HOLD, **more)
+    if pr:
+        assert held.environments == ["staging"] and held.post_merge_deploy == deploy
+    else:
+        assert held.environments == [] and held.post_merge_deploy is None
+
+
 @pytest.mark.parametrize(("said", "who"), [
     ('{"mergedBy": {"login": "hermes"}}', "hermes"),
     ('{"mergedBy": null}', ""),

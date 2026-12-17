@@ -146,6 +146,7 @@ def _situation(project, *, issue: str, state: str, note: str, tracker=None,
     # mints an installation token; doing it twice in one diagnosis pays that twice for the same
     # answer. It moved up here out of `_ticket_text` when the second read arrived — a helper that
     # builds its own client is fine until there are two of them.
+    parts.append(_why_its_deploy_failed(project, issue))
     if tracker is None:
         tracker = _tracker(project)
     ticket = _ticket_text(issue, ref, tracker=tracker)
@@ -153,6 +154,22 @@ def _situation(project, *, issue: str, state: str, note: str, tracker=None,
         parts.append(f"{ticket}\n\n")
     parts.append(_comment_history(issue, ref, tracker=tracker))
     return "".join(parts)
+
+
+def _why_its_deploy_failed(project, issue: str) -> str:
+    """What the factory read of the card's failed deploy (the stage, the line, whose it is), when
+    its record holds it: the diagnosis starts from it rather than from the label. "" otherwise."""
+    from beeverforge.lifecycle import record, story
+
+    try:
+        history = record.read(record.keyed_sink(), str(getattr(project, "name", "") or ""),
+                              str(issue or "").lstrip("#"))
+        said = story.deploy_why(history, language="en")
+    except Exception as exc:  # noqa: BLE001 — the diagnosis goes on without it
+        log.info("the record of #%s could not be read for its deploy (%s)", issue, str(exc)[:120])
+        return ""
+    return ("What the factory read of this card's failed deploy (do not say the cause is not "
+            f"visible):\n{said}\n\n") if said else ""
 
 
 def _tracker(project):

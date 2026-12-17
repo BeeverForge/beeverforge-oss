@@ -30,6 +30,8 @@ from beeverforge.adapters.reviewer.base import (
     ReviewInput,
     card_sections,
     constraint_sections,
+    criteria_for_the_reviewer,
+    document_sections,
     guideline_sections,
 )
 from beeverforge.adapters.sandbox.base import SandboxAdapter, Workspace
@@ -193,7 +195,7 @@ class ClaudeCodeReviewer(ReviewerAdapter):
 
     def _prompt(self, ri: ReviewInput) -> str:
         t = ri.ticket
-        crits = "\n".join(c.bullet() for c in t.acceptance_criteria) or "(none stated)"
+        crits = criteria_for_the_reviewer(t, ri.kinds)
         # See `harness.build_review_prompt`: an unrunnable gate reported as FAIL tells the one
         # reader whose whole job is independence that the code broke something nobody checked.
         vals = "\n".join(
@@ -220,6 +222,7 @@ class ClaudeCodeReviewer(ReviewerAdapter):
             parts.append(f"\n## From the parent card\n{t.from_parent}")
         parts.append(f"\n## Platform validation results\n{vals}")
         parts.extend(constraint_sections(ri.constraints))
+        parts.extend(document_sections(ri.documents, ri.documents_at))
         parts.extend(guideline_sections(ri.guidelines))
         parts.append("\n## Diff\n```diff\n" + ri.diff + "\n```")
         parts.append("\n" + _SCHEMA)

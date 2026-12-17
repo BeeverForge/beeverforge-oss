@@ -237,3 +237,46 @@ and the card returns to TO-DO without anybody being asked.
   test), once per card and situation, and settles it when the card starts or the block clears. A
   requirement proposed with open questions opens a `gate` session about the requirement (no card),
   seeded with the questions; its answer is recorded as a decision on the requirement.
+
+## Amended 2026-12-11 — no Needs Action before a job exists
+
+A question asked before a card starts — the gather's, the Tech Lead's (material the builder cannot
+open, a sizing that cannot be settled, a wait the judgement could not decide) — is NO LONGER A PARK.
+It is a question about a card in the backlog (`asks.ask_first(park=False)`, `asks.ask_in_the_backlog`):
+the comment on the card and the needs-action conversation in group `gate`, nothing parked and no
+loop the hourly sweep reads; and the card goes back to the backlog awaiting refinement with the
+product owner (`endings.route`, `found_by: start-check`). The answer, written on the card, changes it,
+and its next door checks it again. The gather's open questions of the bundle ride the same question;
+their retirement in the bundle no longer follows an answer on the card.
+
+## Amended 2026-12-11 — a needs-action conversation settles when what it blocked moved on
+
+An operator gave a card an instruction and queued it, and it started; the person's needs-action
+item ("#134 cannot go into To do until this is settled") stayed in their list with its red dot. A
+needs-action conversation was settled only by an answer — in the conversation, or on the card.
+
+Now the card's door settles it: once a transition is applied (`lifecycle/card.py::transition`), an
+event that moves the card on — `promoted` (queued), `picked_up` (started), `merged` or `delivered`
+or a close of finished work (delivered), `closed`, `withdrawn` or `removed` (closed), `edited`
+(corrected), `resumed` — settles every OPEN needs-action conversation about that card, with the Tech
+Lead's one line that says why (`action.ack.moved.<how>`), and `settled_where` says how
+(`queued`, `started`, `delivered`, `closed`, `corrected`, `resumed`). An event that does not move it
+on — the question being asked, a refusal, a park, a move back to the backlog, a filing, a promise —
+settles nothing; an answer settles its own as before. A requirement accepted or dropped settles the
+open conversations about it and no card (`requirement-accepted`, `requirement-dropped`). Never a
+poll; a registry that cannot be read or written never fails the transition
+(`BEEVERFORGE_NEEDS_ACTION_NOT_SETTLED`).
+
+WHAT MOVED BEFORE THIS EXISTED IS SETTLED ONCE, BY AN OPERATOR. Because nothing polls, a card that
+moved on before the build that settles at the door has no transition left to make, and its
+conversation would stay open for ever — seen on the first installation, a conversation about a card
+delivered and closed hours earlier. `beeverforge act settle_needs_action_moved_on [project=<name>]`
+reads each OPEN needs-action conversation once (`action_sessions.settle_what_already_moved`): a
+transition the card's record holds since the conversation was asked, that moves a card on, settles
+it with the same line and `settled_where` — `settled_by` is whoever moved the card, as recorded; a
+card the record holds no such row for is read where it is now, and closed or delivered settles it
+as that; a conversation about a requirement and no card settles when the requirement is accepted or
+dropped now. The rest is left and listed with why — a card that has not moved on since it was
+asked, a requirement still proposed, a record or a card that could not be read
+(`BEEVERFORGE_NEEDS_ACTION_UNREAD`). A settled conversation is not read again: a second run says
+"nothing to do".

@@ -56,7 +56,19 @@ EXAMPLES = {
     # #1025: a person decides what a card waits for
     "waits": ("[[ESPERA: #412; nenhum; o #146 é a outra metade]]", "accepted"),
 }
-GESTURES = sorted(gesture for _marker, _pattern, gesture, _intent in ACTS)
+#: THE ACTS A PERSON SAYS YES TO FOR THEMSELVES (K3): filing what they shared, and their own
+#: instruction to a card they asked for — their own yes counts, so the rule this sweep holds is
+#: theirs to hold (`tests/test_what_a_person_shares_is_filed_on_their_word.py`): an act nobody
+#: here can say yes to is refused at once there too.
+PERSONS_OWN = frozenset({"file", "instruct"})
+GESTURES = sorted(gesture for _marker, _pattern, gesture, _intent in ACTS
+                  if gesture not in PERSONS_OWN)
+
+
+def test_the_persons_own_acts_are_the_engines():
+    from beeverforge.product.engine import _THE_PERSONS_OWN_ACTS
+
+    assert frozenset(_THE_PERSONS_OWN_ACTS) == PERSONS_OWN
 
 
 def _asked(gesture: str, *, user: str, project: _Project):
@@ -76,7 +88,8 @@ def test_TODAYS_RUN_off_the_list_where_no_yes_can_count_it_is_refused_at_once(ge
 
     role, asked = _asked(gesture, user=CLIENT, project=project)
 
-    assert asked == "Certo.\n\n" + unauthorized_message(project), asked
+    # the refusal ALONE, since 2026-12-13: it stood under the reply that announced the act
+    assert asked == unauthorized_message(project), asked
     assert _staged() is None, _staged()
     assert role.wrote == [] and started.calls == []
 

@@ -50,6 +50,10 @@ MetricKind = Literal["agent_run", "job", "product_sweep", "techlead_watch", "age
                      # local identity row's durable half (`identity/people.py`, #33). Under one
                      # deployment-wide key, not a project's.
                      "person",
+                     # What an operator said a LOGIN is called (`identity/people.py`, the
+                     # `people_name` act): permanent, a few rows an operator wrote, and a kind of
+                     # its own so they never crowd the accounts out of `person`'s read window.
+                     "person_name",
                      # What happened to a card, one row per transition and one per effect's
                      # outcome (ADR-0055 D4) — written only through `KeyedSink`, under keys the
                      # card's lifecycle chooses (`lifecycle/record.py`), never under a time.
@@ -58,12 +62,23 @@ MetricKind = Literal["agent_run", "job", "product_sweep", "techlead_watch", "age
                      # 6): one row per conversation, beside its transcript rows, replaced as the
                      # cut moves forward. Read only by the role's own read of that conversation.
                      "thread_summary",
+                     # A hold at the merge the start check could have known (proof at the
+                     # source, `runtime/escapes.py`): one row per card, criterion and reason,
+                     # under a key it chooses, read on the floor as the number to drive to zero.
+                     "readiness_escape",
                      # What the product role REMEMBERS of its people and its product, one append-
                      # only event per row (`memory/people.py`, lot 6, ADR-0060): a card entry, a
                      # correction, a tombstone, the span a distiller has read. They are produced by
                      # a model or a person and cannot be recomputed from the lines, so they are a
                      # source of truth beside the conversation rows - and they carry NO expiry.
-                     "memory"]
+                     "memory",
+                     # What a door before the lane found about a card (ready-before-the-lane): the
+                     # verdict, its digest, the commits it was validated against and the verified
+                     # plan — under keys `runtime/ready.py` chooses, newest wins.
+                     "card_readiness",
+                     # One ESCAPED or FALSE HOLD, counted once (ready-before-the-lane §4): read by
+                     # the costs read and the operators' view, and what feeds the labelled set.
+                     "readiness_count"]
 
 
 class MetricRecord(BaseModel):

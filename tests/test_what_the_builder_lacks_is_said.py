@@ -19,7 +19,10 @@ What is pinned:
      last words as that, and offers no generic remedy;
   6. a credential in the builder's words never reaches the card.
 
-Where the finding goes from there is not held here.
+Where the finding goes from there — the card's record, the product owner's question, and the park
+of a run that was not lent the product's documents — is held by
+`test_an_end_without_delivery_is_routed_by_its_cause.py` and, on the real workflow,
+`test_the_finding_reaches_the_product_owner_from_the_workflow.py`, which starts its own engine.
 """
 
 from __future__ import annotations
@@ -144,6 +147,7 @@ def test_a_builder_that_says_what_it_lacks_ends_needing_refinement_with_its_find
     assert NEEDED in result.note and UNBLOCKS in result.note
     assert "name the file or behaviour that should change" not in result.note
     assert result.hold_cause == "requirement", "the builder's words would be read as prose"
+    assert result.refinement_cause == "card-content", "the card's own content, declared"
     assert result.validations == [], "the gates ran on a tree the builder left as it found it"
     told = "\n".join(runner.tracker.comments)
     assert NEEDED in told, "the card was not told what the builder lacked"
@@ -159,6 +163,7 @@ def test_without_a_block_the_end_says_the_builder_gave_no_reason(git_bed, tmp_pa
     assert result.state is JobState.NEEDS_REFINEMENT
     assert result.refinement_finding is None
     assert result.hold_cause == "requirement", "the agent's last words would be read as prose"
+    assert result.refinement_cause == "no-reason", "no block is the case of no reason given"
     assert "the builder gave no reason" in result.note
     assert "Its last words: “The mapping already holds; nothing to do.”" in result.note
     assert "name the file or behaviour that should change" not in result.note, (

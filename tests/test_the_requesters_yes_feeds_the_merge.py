@@ -660,7 +660,7 @@ def test_somebody_who_did_not_ask_for_the_card_cannot_accept_it(
 
     said = _say(deployment, ref, THATS_IT, who=STRANGER)
 
-    assert f"only the person who asked for #{ref}, or someone with permission to approve, can " \
+    assert f"Only the person who asked for #{ref}, or someone with permission to approve, can " \
            f"accept its change" in said, said
     assert job.signals == [] and accept.standing("acme", ref) is None
     # and a yes on the requester's own proposal from somebody else is refused in the act's words

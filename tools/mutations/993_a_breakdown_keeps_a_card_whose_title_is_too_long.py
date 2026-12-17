@@ -31,13 +31,14 @@ MUTATIONS = [
      "counting \"\n            \"everything in it: \"\n"),
 
     ("the loop gives a title only one rewrite again", CARDS,
-     "    for attempt in range(1, TITLE_REDRAFTS + 2):",
+     "    for attempt in range(1, TITLE_REDRAFTS + 3):",
      "    for attempt in range(1, ATTEMPTS + 1):"),
 
     ("the bound on the title's rewrites is gone, the floor's other bound stays", CARDS,
-     "        if attempt >= (TITLE_REDRAFTS + 1 if only_length else ATTEMPTS) or redraft is None:",
-     "        if attempt >= (TITLE_REDRAFTS + 1 if only_length else ATTEMPTS) + 5 "
-     "or redraft is None:"),
+     "        exhausted = attempt >= (TITLE_REDRAFTS + 1 if only_length else ATTEMPTS) "
+     "or redraft is None\n",
+     "        exhausted = attempt >= (TITLE_REDRAFTS + 1 if only_length else ATTEMPTS) + 5 "
+     "or redraft is None\n"),
 
     ("the number of rewrites a title gets drops to one", CARDS,
      "TITLE_REDRAFTS = 3\n", "TITLE_REDRAFTS = 1\n"),

@@ -40,6 +40,7 @@ LOCAL = "beeverforge/adapters/tracker/local.py"
 BOARD = "beeverforge/adapters/board/local.py"
 BASE = "beeverforge/adapters/board/base.py"
 APP = "beeverforge/api/app.py"
+DONE_READ = "beeverforge/floor/delivered.py"
 
 MUTATIONS = [
     # ── 1. Done closes as delivered ────────────────────────────────────────────────────────────
@@ -96,26 +97,27 @@ MUTATIONS = [
     # ── 5. the panel's board shows what was delivered ──────────────────────────────────────────
     ("THE PANEL'S HALF: the board lists the open cards only, so Done is empty on every row that "
      "closes what it delivers", APP,
-     "        cards += _delivered_cards(proj, board, tracker, placed=placed, names=names,\n"
-     '                                  shown={c["ref"] for c in cards})',
-     "        cards += []", PANEL_TEST),
+     "        cards += delivered\n",
+     "        cards += []\n", PANEL_TEST),
 
-    ("a card closed as NOT delivered is drawn in Done as shipped work", APP,
+    ("a card closed as NOT delivered is drawn in Done as shipped work", DONE_READ,
      "        if not Ticket(number=s.ref, title=s.title, state=s.state,\n"
      "                      state_reason=s.state_reason).delivered:\n"
      "            continue",
      "        if False:\n            continue", PANEL_TEST),
 
-    ("the whole history of closed cards is read on every tick of a watched board", APP,
-     '        closed = tracker.list_tickets(state="closed", limit=DELIVERED_SHOWN_AT_MOST)',
-     '        closed = tracker.list_tickets(state="closed", limit=0)', PANEL_TEST),
+    ("the whole history of closed cards is read on every tick of a watched board", DONE_READ,
+     "              else DELIVERED_SHOWN_AT_MOST)\n",
+     "              else 0)\n",
+     "tests/test_the_record_is_the_truth_and_the_board_says_what_it_shows.py::"
+     "test_the_board_reads_no_more_closed_cards_than_it_shows"),
 
-    ("a card delivered months ago is still drawn in Done", APP,
-     "        if s.ref in shown or _updated_before(s.updated_at, since):",
+    ("a card delivered months ago is still drawn in Done", DONE_READ,
+     "        if s.ref in shown or (not everything and updated_before(s.updated_at, since)):",
      "        if s.ref in shown:", PANEL_TEST),
 
     ("Done is the platform's literal, so a renamed board's delivered cards land in a column it "
-     "does not draw", APP,
+     "does not draw", DONE_READ,
      # re-pinned 2026-10-04: one inverse of stage_key (review of #505/#506)
      '                done = stage_column(board, "done", existing=True, names=names)',
      '                done = "Done"', PANEL_TEST),
@@ -126,25 +128,21 @@ MUTATIONS = [
      '    walked = next((name for name in real if stage_key(board, name) == wanted), "")\n',
      '    walked = {"done": "Done"}.get(wanted, "")\n', PANEL_TEST),
 
-    ("a delivered card is drawn in Done whatever column its board places it in", APP,
+    ("a delivered card is drawn in Done whatever column its board places it in", DONE_READ,
      '        column = placed.get(s.ref, "")\n',
      '        column = ""\n', PANEL_TEST),
 
-    ("a closed read that failed reaches the page as an unreadable board — or as a 500", APP,
-     '                    "read, so Done shows only the open cards in it", name)\n'
-     "        return []",
-     '                    "read, so Done shows only the open cards in it", name)\n'
-     "        return None", PANEL_TEST),
+    ("a closed read that failed reaches the page as an unreadable board — or as a 500", DONE_READ,
+     "    if delivered is None:\n        return [], None\n",
+     "", PANEL_TEST),
 
-    ("a row that breaks the port's promise and raises takes the whole board down with it", APP,
-     "    try:\n"
-     '        closed = tracker.list_tickets(state="closed", limit=DELIVERED_SHOWN_AT_MOST)\n'
-     "    except Exception:  # noqa: BLE001 — the port promises not to raise; the open cards still "
+    ("a row that breaks the port's promise and raises takes the whole board down with it", DONE_READ,
+     "        except Exception:  # noqa: BLE001 — the port promises not to raise; the open cards "
      "stand\n"
-     '        log.warning("the tracker of %s raised listing its closed cards", name, '
+     '            log.warning("the tracker of %s raised listing its closed cards", name, '
      "exc_info=True)\n"
-     "        closed = None",
-     '    closed = tracker.list_tickets(state="closed", limit=DELIVERED_SHOWN_AT_MOST)',
+     "            closed = None",
+     "        except ZeroDivisionError:\n            closed = None",
      PANEL_TEST),
 
     # ── 6. a column the board has (review of #505/#506) ────────────────────────────────────────
@@ -153,7 +151,7 @@ MUTATIONS = [
      "    if mapped:\n        return mapped\n", PANEL_TEST),
 
     ("the panel asks for Done as a move does, and draws the platform's `Done` on a board without "
-     "one", APP,
+     "one", DONE_READ,
      'stage_column(board, "done", existing=True, names=names)',
      'stage_column(board, "done", existing=False, names=names)', PANEL_TEST),
 

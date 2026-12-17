@@ -28,6 +28,7 @@ from __future__ import annotations
 import logging
 import re
 import unicodedata
+from collections.abc import Iterable
 from pathlib import Path
 
 import yaml
@@ -115,7 +116,8 @@ def concept_path(concept: Concept) -> Path:
     return Path(CONCEPTS_DIRNAME) / slug(concept.type) / f"{slug(concept.title)}.md"
 
 
-def assign_paths(concepts: list[Concept]) -> list[tuple[Concept, Path]]:
+def assign_paths(concepts: list[Concept], *,
+                 taken: Iterable[str] = ()) -> list[tuple[Concept, Path]]:
     """Every concept with the path it will actually occupy — unique, deterministic, and never
     silently merged.
 
@@ -123,18 +125,37 @@ def assign_paths(concepts: list[Concept]) -> list[tuple[Concept, Path]]:
     both files: the second becomes `<slug>-2.md`. Ordered by (type, title) first so the same
     bundle always assigns the same names — a suffix that moved between runs would make every diff
     unreadable and would silently relabel a human's earlier file.
+
+    `taken` are the files already there that this write keeps (`concepts/<type>/<name>.md`): a new
+    concept never lands on one of them. It did — a rewrite that came back with the title of
+    another module's description, or of a person's, overwrote it in silence.
     """
     out: list[tuple[Concept, Path]] = []
-    taken: set[str] = set()
+    held = {Path(t).as_posix() for t in taken}
     for concept in sorted(concepts, key=lambda c: (c.type, c.title)):
         base = concept_path(concept)
         candidate, n = base, 1
-        while candidate.as_posix() in taken:
+        while candidate.as_posix() in held:
             n += 1
             candidate = base.with_name(f"{base.stem}-{n}{base.suffix}")
-        taken.add(candidate.as_posix())
+        held.add(candidate.as_posix())
         out.append((concept, candidate))
     return out
+
+
+def placed(concepts: list[Concept]) -> list[tuple[Concept, Path]]:
+    """Every concept with the file it is in: the one it was read from (`Concept._file`), or, for
+    one not written yet, the path the writer will give it. THE ONE ANSWER for a link to a concept —
+    the index's, the flows', a reader's — so none of them can point where nothing is."""
+    read = [(c, Path(c._file)) for c in concepts if c._file]
+    fresh = assign_paths([c for c in concepts if not c._file],
+                         taken=[p.as_posix() for _, p in read])
+    return sorted(read + fresh, key=lambda pair: (pair[0].type, pair[0].title, pair[1].as_posix()))
+
+
+def file_of(concept: Concept) -> Path:
+    """The file one concept is in — its own when it was read from one, `concept_path` otherwise."""
+    return Path(concept._file) if concept._file else concept_path(concept)
 
 
 def render_concept(concept: Concept) -> str:
@@ -151,6 +172,8 @@ def render_concept(concept: Concept) -> str:
     }
     if concept.description:
         head["description"] = concept.description
+    if concept.module:
+        head["module"] = concept.module
     generated = {k: v for k, v in (("by", concept.generated_by), ("at", concept.generated_at)) if v}
     if generated:
         head["generated"] = generated
@@ -204,9 +227,28 @@ def parse_concept(text: str) -> Concept | None:
         status=str(head.get("status") or "draft"),
         generated_by=str(generated.get("by") or "") if isinstance(generated, dict) else "",
         generated_at=str(generated.get("at") or "") if isinstance(generated, dict) else "",
+        module=str(head.get("module") or ""),
         sources=[ConceptSource(**s) for s in (head.get("sources") or [])
                  if isinstance(s, dict) and s.get("path")],
     )
+
+
+def with_sources(text: str, sources: Iterable[ConceptSource]) -> str | None:
+    """`text`, a concept file, with the `sources` of its front matter written as `sources` — every
+    other key, and the prose after the front matter, as they were. None when it carries none a
+    reader could parse. What lets a check's fingerprint be written into a concept a person may have
+    edited without the platform rewriting their words (`knowledge/check.py`)."""
+    match = _FRONTMATTER.match(text or "")
+    if match is None:
+        return None
+    try:
+        head = yaml_io.load(match.group(1)) or {}
+    except yaml.YAMLError:
+        return None
+    if not isinstance(head, dict):
+        return None
+    head["sources"] = [{k: v for k, v in s.model_dump().items() if v} for s in sources]
+    return "---\n" + _dump(head).rstrip() + "\n---\n" + match.group(2)
 
 
 def render_manifest(manifest: OkfManifest) -> str:
@@ -228,6 +270,8 @@ def render_manifest(manifest: OkfManifest) -> str:
                        ("scope_limit", manifest.scope_limit)):
         if value:
             data[key] = value
+    if manifest.behind is not None:
+        data["behind"] = manifest.behind.model_dump()
     return _dump(data)
 
 
@@ -317,8 +361,10 @@ def _manifest_text(path: Path) -> str:
     return text
 
 
-def write_okf(bundle_dir: Path, *, manifest: OkfManifest, concepts: list[Concept]) -> list[Path]:
-    """Write the bundle INTO `bundle_dir`. Returns every path written, sorted.
+def write_okf(bundle_dir: Path, *, manifest: OkfManifest, concepts: list[Concept],
+              replaced: Iterable[str] = ()) -> list[Path]:
+    """Write the bundle INTO `bundle_dir`, and remove the concept files `replaced` names. Returns
+    every path written, sorted.
 
     THE CALLER DECIDES THE LAYOUT, not this function. One source repository's concepts belong at
     `.okf/repos/<owner>--<name>/` (D-2: one folder per source, so a front end and a back end
@@ -326,21 +372,74 @@ def write_okf(bundle_dir: Path, *, manifest: OkfManifest, concepts: list[Concept
     repositories. A writer that appended `.okf/` itself could only ever produce one of those two,
     and picked the wrong one until this was caught.
 
-    NEVER DELETES. A concept this pass did not produce is left exactly where it is — it may be a
-    human's, or an earlier pass's about code this run could not reach, and a refresh that prunes
-    what it cannot currently see would turn one bad run into data loss. Removing a concept is a
-    decision, and a decision belongs in a diff somebody reads.
+    NEVER DELETES WHAT IT WAS NOT TOLD TO. A concept this pass did not produce is left exactly
+    where it is — it may be a human's, or an earlier pass's about code this run could not reach,
+    and a refresh that prunes what it cannot currently see would turn one bad run into data loss.
+    Removing a concept is a decision, and it is the caller's, by name: `replaced` lists the files
+    (`concepts/<type>/<name>.md`, relative to `bundle_dir`) a rewrite of their module replaces
+    (`knowledge/identity.py`). Only a regular `.md` file under `concepts/` is removed; anything
+    else named is refused and logged, and nothing written by this same call is ever removed. The
+    diff somebody reads is the publish's commit, and git keeps what it removed.
+
+    A NEW CONCEPT NEVER OVERWRITES A FILE THIS WRITE KEEPS: it takes the next free name
+    (`assign_paths`), and lands on a replaced one's file when its type and title give that name.
     """
     okf = Path(bundle_dir)
     okf.mkdir(parents=True, exist_ok=True)
+    removing = _removable(okf, replaced)
+    kept = [rel for rel in _concept_files(okf) if rel not in removing]
     written = [okf / OKF_MANIFEST_FILE]
     (okf / OKF_MANIFEST_FILE).write_text(render_manifest(manifest), encoding="utf-8")
-    for concept, relative in assign_paths(concepts):
+    landed: set[str] = set()
+    for concept, relative in assign_paths(concepts, taken=kept):
         path = okf / relative
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(render_concept(concept), encoding="utf-8")
         written.append(path)
+        landed.add(relative.as_posix())
+    for rel in sorted(removing - landed):
+        (okf / rel).unlink(missing_ok=True)
+        log.info("BEEVERFORGE_OKF_REPLACED %s — a newer description of its module replaces it", rel)
+        _prune_empty((okf / rel).parent, okf / CONCEPTS_DIRNAME)
     return sorted(written)
+
+
+def _concept_files(okf: Path) -> list[str]:
+    """Every concept file under `okf/concepts/`, relative to `okf`."""
+    root = okf / CONCEPTS_DIRNAME
+    if not root.is_dir():
+        return []
+    return sorted(p.relative_to(okf).as_posix() for p in root.rglob("*.md"))
+
+
+def _removable(okf: Path, replaced: Iterable[str]) -> set[str]:
+    """Of `replaced`, the files that may be removed: relative, a regular `.md` file (not a link)
+    under `okf/concepts/`. Anything else is refused by name."""
+    out: set[str] = set()
+    root = (okf / CONCEPTS_DIRNAME).resolve()
+    for item in replaced:
+        rel = Path(str(item))
+        path = okf / rel
+        ok = (not rel.is_absolute() and ".." not in rel.parts and rel.suffix == ".md"
+              and rel.parts[:1] == (CONCEPTS_DIRNAME,) and not path.is_symlink()
+              and path.is_file() and root in path.resolve().parents)
+        if ok:
+            out.add(rel.as_posix())
+        else:
+            log.warning("BEEVERFORGE_OKF_NOT_REMOVED %s — only a concept file of this bundle is "
+                        "removed, and this is not one (or is not there)", item)
+    return out
+
+
+def _prune_empty(folder: Path, stop: Path) -> None:
+    """Remove `folder` and its parents up to `stop` while they are empty: a type's folder left with
+    no concept says nothing, and git does not keep it either."""
+    while folder != stop and stop in folder.parents:
+        try:
+            folder.rmdir()
+        except OSError:
+            return
+        folder = folder.parent
 
 
 def read_concepts(bundle_dir: Path) -> list[Concept]:
@@ -357,8 +456,9 @@ def read_concepts(bundle_dir: Path) -> list[Concept]:
         except OSError:
             continue
         if parsed is not None:
+            parsed._file = path.relative_to(Path(bundle_dir)).as_posix()
             out.append(parsed)
-    return sorted(out, key=lambda c: (c.type, c.title))
+    return sorted(out, key=lambda c: (c.type, c.title, c._file))
 
 
 def render_index(manifest: OkfManifest, concepts: list[Concept]) -> str:
@@ -391,13 +491,14 @@ def render_index(manifest: OkfManifest, concepts: list[Concept]) -> str:
     if not concepts:
         lines += ["- None yet.", ""]
     else:
-        # THE SAME ASSIGNMENT THE WRITER USES, not a second derivation of it. Rendering the index
-        # from `concept_path` alone produced two entries pointing at one file the moment two
-        # concepts shared a title — a link that lies about which fact it opens.
-        placed = assign_paths(concepts)
+        # THE FILE EACH CONCEPT IS IN (`placed`), not a second derivation of it. Rendering the
+        # index from `concept_path` alone produced two entries pointing at one file the moment two
+        # concepts shared a title — a link that lies about which fact it opens; and a link derived
+        # from the title pointed at a removed twin's file while the concept was in `-2`.
+        where_each = placed(concepts)
         for kind in sorted({c.type for c in concepts}):
             lines += [f"### {kind}", ""]
-            for concept, where in [(c, p) for c, p in placed if c.type == kind]:
+            for concept, where in [(c, p) for c, p in where_each if c.type == kind]:
                 summary = f" — {concept.description}" if concept.description else ""
                 lines.append(f"- [{concept.title}]({where.as_posix()}){summary}")
             lines.append("")
@@ -425,7 +526,9 @@ __all__ = [
     "Gap",
     "assign_paths",
     "concept_path",
+    "file_of",
     "parse_concept",
+    "placed",
     "read_concepts",
     "render_concept",
     "render_index",

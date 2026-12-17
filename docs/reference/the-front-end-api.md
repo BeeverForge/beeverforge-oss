@@ -98,7 +98,8 @@ one of these rows that writes, or from `product_refine_card`, `product_align_car
 `product_break_down`, `product_baseline` and `product_answer` (which the worker runs), carries
 `data.reference`, and the panel's log line for that failure carries the same `reference=…` — for a
 write the role reported, the `BEEVERFORGE_PRODUCT_FAILURE_ANSWERED` line. The rows that only read
-or converse — `product_pending`, `product_needs_action`, `product_say` and `product_queue` — do
+or converse — `product_pending`, `product_blockers`, `product_needs_action`, `product_say` and
+`product_queue` — do
 not carry one yet. A row whose implementation raised answers `code: "failed"` with
 `data.reason: "raised"`, and its `data.reference` names the `action … raised` log line.
 
@@ -185,6 +186,7 @@ means any credential the deployment issued.
 | GET | `/api/v1/decisions` | floor | every job parked on a person's decision, with its question and options |
 | GET | `/api/v1/floor` | floor | whether the factory is working, for every project |
 | GET | `/api/v1/floor/{project}` | floor | whether the factory is working, for one project |
+| GET | `/api/v1/health` | floor | the factory's state for a monitor: the overall status, the factory's checks and the same checks for every project, each `ok`, `warn`, `fail` or `unknown` with its value, threshold and since when — every check in [`health.md`](health.md) |
 | GET | `/api/v1/inbox` | floor | what needs a person right now, in one shape for every channel |
 | GET | `/api/v1/jobs` | floor | the local jobs |
 | GET | `/api/v1/jobs/{project}/{issue}/detail` | floor | one job's briefing: runtime, cost, pull request, why it is where it is |
@@ -325,6 +327,7 @@ saying so.
 |---|---|---|
 | `people_invite` | `person`, [`display`], [`product`], [`board`] | a one-time link that registers a person, vouched for by the caller (`beeverforge people invite`) |
 | `people_revoke` | `person` | takes a person off the deployment: their registration, their sessions and any open invitation; the last person registered is refused while no credential is configured, since the panel would open to whoever arrives (`beeverforge people revoke`) |
+| `people_name` | `person`, `display` | says what a login is called, so a sentence that names the approvers or the operators says each person once by that name: two logins given the same name are one person, a login nobody named is said as it is (`beeverforge people name`) |
 | `poller_pause` | [`note`] | holds pickup everywhere; `data.in_flight` is the jobs still running, `null` when they could not be read (`beeverforge poller pause`) |
 | `poller_resume` | [`note`] | takes work again; `data.intake` is the schedule as read after it (`beeverforge poller resume`) |
 | `product_start` | `project`, `docs_repo`, [`provider`], [`token_env`], [`language`] | registers a product before its code: a project with its context repository and no code repository, the context read back (`beeverforge product start`) |

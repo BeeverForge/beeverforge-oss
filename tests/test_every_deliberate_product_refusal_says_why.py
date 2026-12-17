@@ -172,11 +172,21 @@ SENTENCES = {
     "ticket_held_for_its_requirement()": "NOT_WAITING",
     "refine_would_be_ignored()": "NOT_WAITING",
     "correction_refused('started')": "NOT_WAITING",
+    # a card no job holds, but held by what its record says: a delivery to come, a question (T1)
+    "correction_refused('held')": "NOT_WAITING",
     "correction_refused('unmapped')": "NOT_WAITING",
     "board_move_said('outside_the_slice')": "NOT_WAITING",
+    # an order among cards (2026-12-13): a card in no waiting column, and one asked ahead of the
+    # queue from the backlog — where the card is decides both
+    "board_move_said('not_waiting')": "NOT_WAITING",
+    "board_move_said('ahead_of_the_queue')": "NOT_WAITING",
+    # what the card's own door says of an edit, asked before the yes (`refused_before`)
+    "card_refused()": "NOT_WAITING",
     "filing_held('queue')": "NOT_WAITING",
     "breakdown_said('carried_meanwhile')": "NOT_WAITING",
     "breakdown_said('out_of_time')": "NOT_WAITING",
+    # a card that is not one of the parts the person confirmed is held, not failed
+    "breakdown_said('not_a_part')": "NOT_WAITING",
     # a product that started before its code: the breakdown waits for its first source (#992)
     "breakdown_waits_for_code()": "NOT_WAITING",
     # an import's yes to a plan the product moved past: planned again, nothing written (#993)
@@ -196,7 +206,10 @@ SENTENCES = {
     "said['title_too_long_ticket']": "NOT_VALID",
     "said['title_too_long_defect']": "NOT_VALID",
     "breakdown_said('not_vetted')": "NOT_VALID",
-    "breakdown_said('title_too_long')": "NOT_VALID",
+    # A CARD ONLY ITS WRITER CAN MEND: still the review's decision on the card's content, asked
+    # for again on the next round or told to the operators — `title_too_long` is one of these now
+    "breakdown_said('rewriting')": "NOT_VALID",
+    "breakdown_said('operators_told')": "NOT_VALID",
     "adjust_said('empty')": "NOT_VALID",
     "adjust_said('too_long')": "NOT_VALID",
     "board_move_said('unrankable')": "NOT_VALID",
@@ -221,6 +234,10 @@ SENTENCES = {
     "nothing_to_build()": "NOT_VALID",
     "_w('staged_outside')": "NOT_VALID",
     "_w('fact_outside')": "NOT_VALID",
+    # the documents a card delivers, filed into the context repository (T7)
+    "_w('records_undeclared')": "NOT_VALID",
+    "_w('delivered_outside')": "NOT_VALID",
+    "_w('delivered_not_a_file')": "NOT_VALID",
     "_w('no_decision')": "NOT_VALID",
     # a folder whose own requirements contradict themselves is not planned (#993)
     "import_said('contradicts_itself')": "NOT_VALID",
@@ -229,6 +246,8 @@ SENTENCES = {
     "semaphore_busy()": "NOT_REFUSED",
     "too_much_at_once()": "NOT_REFUSED",
     "filing_held('unread')": "NOT_REFUSED",
+    # whether a job holds the card could not be read, or the door would not move it (T1)
+    "correction_refused('held_unread')": "NOT_REFUSED",
     "filing_held('undeclared')": "NOT_REFUSED",
     "board_move_said('unreachable')": "NOT_REFUSED",
     "board_move_said('order_failed')": "NOT_REFUSED",
@@ -238,6 +257,8 @@ SENTENCES = {
     "said['ticket_failed']": "NOT_REFUSED",
     "said['defect_failed']": "NOT_REFUSED",
     "breakdown_said('unbroken')": "NOT_REFUSED",
+    # which parts were confirmed could not be read: nobody decided it
+    "breakdown_said('parts_unread')": "NOT_REFUSED",
     "breakdown_said('unstamped')": "NOT_REFUSED",
     "breakdown_said('file_failed')": "NOT_REFUSED",
     "breakdown_said('not_accepted')": "NOT_REFUSED",

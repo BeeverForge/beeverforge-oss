@@ -68,11 +68,13 @@ def test_the_prompt_teaches_the_third_reading_after_the_gestures_and_asks_for_ev
     from tests.the_po_turn_bed import role_source
 
     src = role_source()
-    queue_at = src.index("NOT this gesture — those are the other markers or no marker at all")
+    queue_at = src.index("is NOT this gesture — those ")
     teach_at = src.index("[[USO: <concept file>; REQ-<n>]]", queue_at)
     evidence_at = src.index("[[EVIDENCIA: <the concept files you relied on>", teach_at)
     finally_at = src.index("FINALLY: if your reply ASKS A PERSON TO DECIDE", evidence_at)
-    assert 0 < teach_at - queue_at < 800 and 0 < finally_at - evidence_at < 600
+    # 3,100 since 2026-12-14: the acts that queue a NAMED card, and the cards said in words, stand
+    # right after the queue's own
+    assert 0 < teach_at - queue_at < 3_100 and 0 < finally_at - evidence_at < 600
     assert "never by how sure you sound" in src
 
 

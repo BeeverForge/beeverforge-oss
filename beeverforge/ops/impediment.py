@@ -186,12 +186,56 @@ def _spellings(name: str, cause: str) -> list[str]:
 
 
 def _open(trk, name: str, cause: str):
-    """The open impediment for `cause`, under whichever spelling it was filed — or None."""
+    """The open impediment for `cause`, under whichever spelling it was filed — or None.
+
+    READ BY ITS REF BEFORE IT IS BELIEVED: a tracker's search can still answer a card that was
+    closed a moment ago, and a card that is closed is nothing to close again nor a trouble already
+    on the board. One read, and only when the search found something."""
     for title in _spellings(name, cause):
         found = trk.find_ticket(title=title)
-        if found:
+        if found and not _reads_closed(trk, str(found)):
             return found
     return None
+
+
+def still_open(project, *, own_board=None, tracker=None) -> list[tuple[str, str]]:
+    """`(cause, ref)` of every problem card of this project's still open — found on the product's
+    own board when that is where they are filed (`own_board` reads it: its open cards, with
+    `number`, `title` and `state`), else on the factory's, in one read. `[]` on a deployment that
+    files none. RAISES when the board could not be read: unread is never "nothing is wrong"."""
+    name = getattr(project, "name", "?")
+    cause_of = {title: cause for cause in _TITLES for title in _spellings(name, cause)}
+    if tracker is None and own_board is not None and _the_persons_own_board(project):
+        cards = [(str(t.number), t.title, t.state) for t in own_board()]
+    else:
+        trk = _tracker_for(project, tracker)
+        if trk is None:
+            return []
+        listed = trk.list_tickets(state="open")
+        if listed is None:
+            raise RuntimeError("the factory's own board could not be read")
+        cards = [(str(t.ref), t.title, t.state) for t in listed]
+    return [(cause_of[title], ref) for ref, title, state in cards
+            if title in cause_of and state != "closed"]
+
+
+def said_of(cause: str, *, language: str | None = None) -> str:
+    """What a cause is, in a person's language: the problem card's title without its prefix."""
+    from beeverforge.product.voice import _pick
+
+    by_language = _TITLES_SAID.get(cause, {})
+    return _pick(by_language, language) if by_language else cause
+
+
+def _reads_closed(trk, ref: str) -> bool:
+    """Whether the card `ref` READS as closed. A card that cannot be read is not said to be: what
+    the search answered stands, and the card's door refuses a card it cannot read."""
+    try:
+        return str(getattr(trk.get_ticket(ref), "state", "") or "open") == "closed"
+    except Exception as exc:  # noqa: BLE001 — unreadable is not closed: see the docstring
+        log.info("BEEVERFORGE_OPS_UNREADABLE ref=%s (%s) — the search's word for it stands", ref,
+                 str(exc)[:160])
+        return False
 
 
 def _the_persons_own_board(project) -> bool:
@@ -347,6 +391,11 @@ def _report(project, name: str, key: str, cause: str, detail: str, tracker, *,
             body=_body(name, cause, detail, board, getattr(project, "language", None)))
         _LAST[key] = False                        # after the create, so a refused one is retried
         _FILED[key] = str(ref)
+        # A WRITE OF THE RUNNING TURN'S, when a turn opened it (#1016): a step of the turn broke,
+        # and the card that says so is on the board. One open already was found, not written
+        from beeverforge.product import stop
+
+        stop.wrote()
         _label_and_assign(trk, ref, board, project)
         log.error("BEEVERFORGE_OPS_IMPEDIMENT_FILED project=%s cause=%s ref=%s — %s",
                   name, cause, ref, detail[:200])

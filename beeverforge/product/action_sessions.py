@@ -37,6 +37,8 @@ from __future__ import annotations
 import logging
 import re
 import threading
+from dataclasses import dataclass
+from datetime import UTC, datetime
 
 from beeverforge.product import shared
 
@@ -63,6 +65,12 @@ _RECOGNISE = {
         "en": r"document|table|section|attachment|spreadsheet|the file|which part|cannot open",
         "pt-BR": r"documento|tabela|se[cç][aã]o|anexo|planilha|arquivo|qual parte",
     },
+    # A YES, AND NOTHING ELSE: what accepts a proposed wording of the card's correction
+    # (ready-before-the-lane, `give_answer`)
+    "yes": {
+        "en": r"yes|yep|ok(?:ay)?|sure|agreed|go ahead",
+        "pt-BR": r"sim|pode|isso|concordo|est[aá] bem|t[aá] bom|claro",
+    },
 }
 _YES_NO = re.compile(r"^\s*(?:" + "|".join(_RECOGNISE["yes-no"].values()) + r")\b",
                      re.IGNORECASE)
@@ -88,6 +96,16 @@ def _say(key: str, language, **params) -> str:
     from beeverforge.techlead import voice
 
     return voice.say(voice.NARRATION, key, language, **params)
+
+
+def _spoken_in(project, item: shared.Shared, language=None):
+    """The language the Tech Lead's line is recorded in, in the conversation `item`: what the person
+    writes there, else `language` (the caller's), else the project's. A conversation held in
+    Portuguese was closed with an English line (2026-12-13)."""
+    from beeverforge.product.language import of_the_conversation, recorded
+
+    spoken = of_the_conversation(project, item.key)
+    return language if language and spoken == recorded(project) else (spoken or language)
 
 
 def _shown(ref) -> str:
@@ -200,7 +218,7 @@ def _record(project, thread: str, role: str, text: str, *, actor: str, offset: i
 def open_session(project, *, ticket=None, to_person: list[str], found: str = "",
                  trigger: str = "", group: str = NOW, requester: str = "", marker: str = "",
                  language=None, asked_at: str = "", requirement: str | int = "",
-                 title: str = "") -> str:
+                 title: str = "", proposed: str = "") -> str:
     """Open — or reopen — the conversation bound to the question `to_person` about `ticket` (or,
     with no ticket, about the `requirement` that cannot be accepted), and seed it. Returns its
     thread; RAISES when the registry cannot be written (the caller logs it: the card's comment is
@@ -208,7 +226,9 @@ def open_session(project, *, ticket=None, to_person: list[str], found: str = "",
 
     `found` is what the PO looked for in the record and found, as a sentence; `marker` is the
     question's own mark on the card. A repeat of the same marker is the same question and appends
-    nothing."""
+    nothing. `proposed` is A PROPOSED WORDING OF THE CARD'S CORRECTION (ready-before-the-lane): it
+    is the PO's last seeded line, and kept on the conversation, so a plain yes gives it as the
+    answer that is written on the card (`give_answer`)."""
     card = _bare(getattr(ticket, "id", ""))
     from beeverforge.product.readiness import requirement_of
 
@@ -235,7 +255,8 @@ def open_session(project, *, ticket=None, to_person: list[str], found: str = "",
              "requester": requester, "marker": marker,
              "trigger": trigger, "asked_at": asked_at, "blocks": _say(
                  f"action.blocks.{'requirement' if not card else group}", language, card=subject),
-             "settled_at": "", "settled_by": "", "settled_where": "", "answer": ""}
+             "settled_at": "", "settled_by": "", "settled_where": "", "answer": "",
+             "proposed": " ".join(str(proposed or "").split())[:MAX_ANSWER * 2]}
     item, reopened = shared.ensure_action(product, key, name=title or subject,
                                           by=requester or "techlead", about=about, at=asked_at)
     bullets = "\n".join(f"- {q}" for q in questions)
@@ -246,6 +267,10 @@ def open_session(project, *, ticket=None, to_person: list[str], found: str = "",
         "action.seed.found-nothing", language)), actor="po", offset=1)
     _record(project, item.key, "agent", _say("action.seed.po", language,
                                              who=requester or "you"), actor="po", offset=2)
+    if about["proposed"]:
+        _record(project, item.key, "agent", _say("action.seed.proposed", language,
+                                                 proposed=about["proposed"]),
+                actor="po", offset=3)
     return item.key
 
 
@@ -260,6 +285,14 @@ def _situation(blocked) -> str:
 
     raw = "|".join(blocked.kinds) + "||" + "|".join(";".join(a) for a in blocked.about)
     return hashlib.sha1(raw.encode()).hexdigest()[:12]
+
+
+def _settled_by_a_move(item: shared.Shared) -> bool:
+    """Whether the card MOVED ON while this conversation was open ("started", "queued", "cleared",
+    …) and nobody answered it: the block, if it returns, is asked again. One a person answered, on
+    the card or in the conversation, or an admin forced, is not."""
+    where = str(item.about.get("settled_where") or "")
+    return bool(item.about.get("settled_at")) and where in {*MOVED_ON.values(), "cleared"}
 
 
 def sync_expected(project, blocked: list, cards: list, *, judged: set[str] | None = None,
@@ -290,7 +323,7 @@ def sync_expected(project, blocked: list, cards: list, *, judged: set[str] | Non
             mark = _situation(found)
             item = find(product, card=ref)
             if item is not None and ((item.about.get("marker") == mark
-                                      and item.about.get("settled_where") != "cleared")
+                                      and not _settled_by_a_move(item))
                                      or (item.about.get("group") != SOON
                                          and not item.about.get("settled_at"))):
                 continue
@@ -309,7 +342,8 @@ def sync_expected(project, blocked: list, cards: list, *, judged: set[str] | Non
                     and (item.about.get("card") in judged
                          or (complete and item.about.get("card") not in by_ref))):
                 _record(project, item.key, "techlead",
-                        _say("action.ack.cleared", language, card=_shown(item.about.get("card"))),
+                        _say("action.ack.cleared", _spoken_in(project, item, language),
+                             card=_shown(item.about.get("card"))),
                         actor="techlead", offset=10)
                 _settle(project, item, where="cleared", by="techlead", answer="")
     except Exception as exc:  # noqa: BLE001 — the finding is said as before; the log says this
@@ -531,13 +565,266 @@ def settle_card(project, card: str, *, by: str, answer: str, language=None) -> l
         if item is None or item.about.get("settled_at"):
             return []
         _record(project, item.key, "techlead", _say(
-            "action.ack.card", language, who=by or "the requester", card=_shown(card)),
+            "action.ack.card", _spoken_in(project, item, language), who=by or "the requester",
+            card=_shown(card)),
             actor="techlead", offset=10)
         return [item.key] if _settle(project, item, where="card", by=by, answer=answer) else []
     except Exception as exc:  # noqa: BLE001 — the card is answered; the log says what was left
         log.warning("BEEVERFORGE_NEEDS_ACTION_NOT_SETTLED card=%s (%s) — the answer stands on "
                     "the card and the conversation still shows as open", card, str(exc)[:120])
         return []
+
+
+# ── settled because what it blocked moved on (K4 of the call of 2026-12-11) ───────────────────
+
+#: WHAT MOVED A CARD ON, by the door's event: the word its open needs-action conversations are
+#: settled by. An event not here — the question being asked, a refusal, a park, a move back to
+#: the backlog, a filing, a promise, an answer (which settles its own, `settle_card`) — leaves them
+#: open: the card did not move on.
+MOVED_ON = {"promoted": "queued", "picked_up": "started", "merged": "delivered",
+            "delivered": "delivered", "closed": "closed", "withdrawn": "closed",
+            "removed": "closed", "edited": "corrected", "resumed": "resumed"}
+
+
+def _a_person(by: str) -> bool:
+    """Whether `by` — who a door event says made it — is a person the record names, and not the
+    platform writing on the card (the Tech Lead's own waits decision, an annotation, a bot) or an
+    observed change. THE ONE RULE FOR WHO WROTE (`voice.who_wrote`), which the cut of what people
+    said on a card reads too: the two were two lists of names, and drifted."""
+    from beeverforge.product import voice
+
+    return voice.who_wrote(by) == voice.PERSON
+
+
+def moved_on(event: str, facts=None, *, by: str = "") -> str:
+    """How `event`, made by `by`, moved a card on — one of `MOVED_ON`'s words — or "" when it did
+    not. A close of finished work is a delivery.
+
+    WHO MADE IT DECIDES TWO OF THEM. Only a PERSON's edit corrects a card: the Tech Lead writing
+    its waits decision on it is an `edited` too, and settled the questions it was about to ask
+    (the card then stopped on a question nobody asked again). And a card DRAGGED to To do on the
+    vendor's board (`by` observed) was not queued by somebody who may — nobody checked who — so
+    the gate's question stays open and the start check judges the card again."""
+    how = MOVED_ON.get(str(getattr(event, "value", event) or ""), "")
+    if how == "closed" and (facts or {}).get("delivered"):
+        return "delivered"
+    if how == "corrected" and ((facts or {}).get("annotated") or not _a_person(by)):
+        return ""  # the platform's own write on the card moves nothing
+    if how == "queued" and str(by or "").strip().lower() == "observed":
+        return ""
+    return how
+
+
+def after_the_card_moved(project, card: str, event, *, by: str, facts=None,
+                         language=None) -> list[str]:
+    """THE CARD MOVED ON BY ANOTHER WAY, SO WHAT IT WAS BLOCKED ON IS SETTLED (K4): every OPEN
+    needs-action conversation about `card` is settled, with the Tech Lead's one line that says why
+    — it was queued, started, delivered, closed, corrected, resumed — and leaves the list. Called
+    by the card's door once a transition is applied (`lifecycle/card.py::transition`), never on a
+    poll. Returns the threads settled. NEVER RAISES: the card moved whatever this could do, and a
+    registry that cannot be read or written is said in the log by name."""
+    how = moved_on(event, facts, by=by)
+    if not how:
+        return []
+    ref = _bare(card)
+    done: list[str] = []
+    try:
+        for item in shared.listed(_product(project)):
+            about = item.about
+            if (item.kind != shared.KIND_ACTION or about.get("settled_at")
+                    or ref not in {str(about.get("card") or ""), *(about.get("cards") or [])}):
+                continue
+            _record(project, item.key, "techlead",
+                    _say(f"action.ack.moved.{how}", _spoken_in(project, item, language),
+                         card=_shown(ref)),
+                    actor="techlead", offset=10)
+            if _settle(project, item, where=how, by=by or "the platform", answer=""):
+                done.append(item.key)
+    except Exception as exc:  # noqa: BLE001 — the card moved; the conversation is said open
+        log.warning("BEEVERFORGE_NEEDS_ACTION_NOT_SETTLED card=%s event=%s (%s) — the card moved "
+                    "on and its needs-action conversation still shows as open", ref,
+                    getattr(event, "value", event), str(exc)[:160])
+    if done:
+        log.info("BEEVERFORGE_NEEDS_ACTION_SETTLED card=%s by=%s how=%s threads=%s", ref, by, how,
+                 ",".join(done))
+    return done
+
+
+def settle_requirement(project, number, *, how: str, by: str, language=None) -> list[str]:
+    """THE REQUIREMENT WAS ACCEPTED OR DROPPED (K4): every OPEN needs-action conversation about
+    requirement `number` and no card is settled, with one line that says so. `how` is `accepted`
+    or `dropped`. NEVER RAISES, as `after_the_card_moved`."""
+    if how not in ("accepted", "dropped"):
+        raise ValueError(f"a requirement is settled as accepted or dropped, not {how!r}")
+    done: list[str] = []
+    try:
+        for item in shared.listed(_product(project)):
+            about = item.about
+            if (item.kind != shared.KIND_ACTION or about.get("settled_at") or about.get("card")
+                    or about.get("cards") or str(about.get("requirement") or "") != str(number)):
+                continue
+            _record(project, item.key, "techlead",
+                    _say(f"action.ack.requirement.{how}", _spoken_in(project, item, language),
+                         requirement=f"REQ-{int(number):04d}"), actor="techlead", offset=10)
+            if _settle(project, item, where=f"requirement-{how}", by=by or "the platform",
+                       answer=""):
+                done.append(item.key)
+    except Exception as exc:  # noqa: BLE001 — the requirement moved; the conversation is said open
+        log.warning("BEEVERFORGE_NEEDS_ACTION_NOT_SETTLED requirement=%s how=%s (%s) — its "
+                    "needs-action conversation still shows as open", number, how, str(exc)[:160])
+    return done
+
+
+# ── what moved on before the settle existed (K4, the upgrade's one-time sweep) ─────────────────
+
+@dataclass(frozen=True)
+class Swept:
+    """One open needs-action conversation the sweep read: settled (`how` is its `settled_where`)
+    or left (`how` is "" and `why` says why)."""
+
+    thread: str
+    card: str = ""
+    requirement: str = ""
+    how: str = ""
+    why: str = ""
+
+
+def _at(value) -> datetime | None:
+    try:
+        moment = datetime.fromisoformat(str(value or "").strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return moment if moment.tzinfo else moment.replace(tzinfo=UTC)
+
+
+def _moved_since(project, card: str, opened: datetime | None) -> tuple[str, str, str]:
+    """`(how, by, why)`: how `card` moved on AFTER `opened` — the first transition its record holds
+    since then that `moved_on` names, and who made it — or, when the record holds none, where the
+    card is now when that is closed or delivered (`by` is then "the platform"). `how` is "" when it
+    did not move on, and `why` says so. Raises when the record or the card cannot be read."""
+    from beeverforge.lifecycle import record
+    from beeverforge.lifecycle.ports import Ports
+    from beeverforge.lifecycle.table import State
+
+    ports = Ports(project)
+    history = record.read(ports.sink(), ports.name, card)
+    for row in history.rows:
+        when = _at(row.ts)
+        if opened is None or when is None or when <= opened:
+            continue
+        how = moved_on(row.event, row.facts, by=row.by)
+        if how:
+            return how, row.by or "the platform", ""
+    seen = ports.seen(card)
+    if seen.cannot_tell:
+        raise RuntimeError(seen.cannot_tell)
+    if not seen.open and seen.state in (State.DELIVERED, State.CLOSED, State.REMOVED):
+        return ("delivered" if seen.state is State.DELIVERED else "closed"), "the platform", ""
+    where = getattr(seen.state, "value", "") or "on no column"
+    return "", "", f"has not moved on since it was asked (it is {where})"
+
+
+def _requirement_now(project, number: str, *, module=None) -> tuple[str, str]:
+    """`(how, why)`: `accepted` or `dropped` when requirement `number` is so NOW, as the product
+    module reads it — or "" and why not. Raises when the product cannot be read."""
+    from beeverforge.product.corpus import ACCEPTED, DROPPED
+
+    if module is None:
+        from beeverforge.product.module import ProductModule
+
+        module = ProductModule(project, via="cli")
+    ctx = module.context()
+    if not getattr(ctx, "available", True):
+        # THE PRODUCT'S RECORD COULD NOT BE READ: not "the requirement is not in it" — the caller
+        # leaves the conversation open and says it could not be read
+        raise RuntimeError("the product's record could not be read")
+    req = ctx.corpus.by_number(int(number)) if str(number).isdigit() else None
+    status = str(getattr(req, "status", "") or "")
+    label = f"REQ-{int(number):04d}" if str(number).isdigit() else f"requirement {number}"
+    if status == ACCEPTED:
+        return "accepted", ""
+    if status == DROPPED:
+        return "dropped", ""
+    return "", f"{label} is {status or 'not in the corpus'}"
+
+
+def settle_what_already_moved(project, *, by: str, language=None) -> tuple[list[Swept],
+                                                                           list[Swept]]:
+    """THE CONVERSATIONS WHAT THEY BLOCKED LEFT BEHIND BEFORE THE DOOR SETTLED THEM (K4): every OPEN
+    needs-action conversation of `project` is read once. About a card: a transition its record
+    holds since the conversation was asked that moves a card on (`MOVED_ON`), or — the record
+    holding none — the card closed or delivered where it is now, settles it with the line and the
+    `settled_where` the door would have written (`after_the_card_moved`). About a requirement and no
+    card: the requirement accepted or dropped now settles it as `settle_requirement` does.
+    Everything else is LEFT and said with why; a card or a requirement that cannot be read is left,
+    said in the log by name. Returns `(settled, left)`. IDEMPOTENT: a settled conversation is not
+    read again. `by` is who ran it, in the log; `settled_by` is who moved the card, as recorded.
+    Raises only when the product's registry cannot be read."""
+    settled: list[Swept] = []
+    left: list[Swept] = []
+    module = None
+    for item in shared.listed(_product(project)):
+        about = item.about
+        if item.kind != shared.KIND_ACTION or about.get("settled_at"):
+            continue
+        opened = _at(about.get("asked_at") or item.created_at)
+        cards = [c for c in dict.fromkeys(
+            _bare(c) for c in [about.get("card"), *(about.get("cards") or [])]) if c]
+        requirement = str(about.get("requirement") or "")
+        if cards:
+            found, whys = None, []
+            for card in cards:
+                try:
+                    how, mover, why = _moved_since(project, card, opened)
+                except Exception as exc:  # noqa: BLE001 — left, and said by name
+                    log.warning("BEEVERFORGE_NEEDS_ACTION_UNREAD card=%s thread=%s (%s) — left "
+                                "open", card, item.key, str(exc)[:160])
+                    how, mover, why = "", "", f"could not be read ({str(exc)[:120]})"
+                if how:
+                    found = (card, how, mover)
+                    break
+                whys.append(why)
+            if found is None:
+                left.append(Swept(item.key, card=cards[0], requirement=requirement,
+                                  why="; ".join(whys)))
+                continue
+            card, how, mover = found
+            _record(project, item.key, "techlead",
+                    _say(f"action.ack.moved.{how}", _spoken_in(project, item, language),
+                         card=_shown(card)), actor="techlead", offset=10)
+            if _settle(project, item, where=how, by=mover, answer=""):
+                settled.append(Swept(item.key, card=card, requirement=requirement, how=how))
+            else:
+                left.append(Swept(item.key, card=card, why="the registry did not take the settle"))
+            continue
+        if not requirement:
+            left.append(Swept(item.key, why="it is about no card and no requirement"))
+            continue
+        try:
+            if module is None:
+                from beeverforge.product.module import ProductModule
+
+                module = ProductModule(project, via="cli")
+            how, why = _requirement_now(project, requirement, module=module)
+        except Exception as exc:  # noqa: BLE001 — left, and said by name
+            log.warning("BEEVERFORGE_NEEDS_ACTION_UNREAD requirement=%s thread=%s (%s) — left "
+                        "open", requirement, item.key, str(exc)[:160])
+            how, why = "", f"could not be read ({str(exc)[:120]})"
+        if not how:
+            left.append(Swept(item.key, requirement=requirement, why=why))
+            continue
+        _record(project, item.key, "techlead",
+                _say(f"action.ack.requirement.{how}", _spoken_in(project, item, language),
+                     requirement=f"REQ-{int(requirement):04d}"), actor="techlead", offset=10)
+        if _settle(project, item, where=f"requirement-{how}", by="the platform", answer=""):
+            settled.append(Swept(item.key, requirement=requirement, how=f"requirement-{how}"))
+        else:
+            left.append(Swept(item.key, requirement=requirement,
+                              why="the registry did not take the settle"))
+    for one in settled:
+        log.warning("BEEVERFORGE_NEEDS_ACTION_SWEPT thread=%s card=%s requirement=%s how=%s by=%s",
+                    one.thread, one.card, one.requirement, one.how, by)
+    return settled, left
 
 
 def session_of(project, thread: str) -> shared.Shared | None:
@@ -568,6 +855,39 @@ def is_the_person_asked(project, item: shared.Shared, user: str) -> bool:
 def is_open(project, thread: str) -> bool:
     item = session_of(project, thread)
     return item is not None and not item.about.get("settled_at")
+
+
+def may_answer(project, item: shared.Shared, person: str, *, via: str = "api") -> bool:
+    """Whether `person` may read — and so answer in — the needs-action conversation `item`: the
+    person asked (by the id the platform knows them by, or as the tracker names them) and the
+    product's admins. THE ONE RULE, for the page that opens it, the rows that write in it and the
+    door that reads who a message in it is for (`asks`)."""
+    from beeverforge.product.module import may_act
+    from beeverforge.product.requester import forge_identity_for
+
+    person = str(person or "").strip()
+    if not person:
+        return False
+    try:
+        identity = forge_identity_for(project, person)
+    except Exception as exc:  # noqa: BLE001 — "" is the narrower reading: only admins and the id
+        log.info("BEEVERFORGE_NEEDS_ACTION_IDENTITY_UNREAD person=%s (%s)", person,
+                 str(exc)[:80])
+        identity = ""
+    return shared.may_read(item, person, admin=may_act(project, person, via=via or "api"),
+                           identity=identity)
+
+
+def asks(project, conversation: str, speaker: str, *, via: str = "api") -> bool:
+    """Whether `conversation` is one THE PLATFORM OPENED TO ASK `speaker` something — a
+    needs-action conversation, settled or not, in which they may answer — so every message of
+    theirs in it is addressed to the role, whatever it mentions (ADR-0051 D14 as amended). What
+    the conversation IS decides it, never a flag a page sends. A registry that cannot be read is
+    said by name and is no such conversation: the message is then read by the room's rule."""
+    if not shared.is_shared_key(conversation):
+        return False
+    item = session_of(project, conversation)
+    return item is not None and may_answer(project, item, speaker, via=via)
 
 
 # ── the gate of a requirement ──────────────────────────────────────────────────────────────────
@@ -607,25 +927,6 @@ def gate_of(project, number: int, body: str) -> Gate | None:
     return Gate(item.key, questions) if item is not None else None
 
 
-def the_gate_of_a_conversation(project, thread: str, number) -> shared.Shared | None:
-    """The gate session `thread` IS, when it is the open gate of requirement `number` — the
-    conversation a decision was taken in. None for any other conversation."""
-    item = session_of(project, thread) if thread else None
-    if (item is None or item.about.get("settled_at") or item.about.get("card")
-            or str(item.about.get("requirement") or "") != str(number)):
-        return None
-    return item
-
-
-def session_questions(item: shared.Shared) -> list[str]:
-    """The open questions of a gate session, as it keeps them — those of a session opened before it
-    kept a list are read from its `question`."""
-    kept = [str(q) for q in item.about.get("questions") or [] if str(q).strip()]
-    if kept:
-        return kept
-    return [q for q in str(item.about.get("question") or "").split(" / ") if q.strip()]
-
-
 _WHICH = """You are the product role. A person settled something about requirement {number} and \
 you are recording it as a decision.
 
@@ -653,20 +954,77 @@ def which_it_settles(project, module, *, number: int, questions: list[str], deci
     return settled_questions(got, questions), spoken_questions(got, questions)
 
 
+def settles_of(project, module, number, decision: str, *,
+               language=None) -> tuple[list[str], dict]:
+    """`(the open questions of requirement `number` a decision answers, all of them in the person's
+    language)` — WHEREVER THE DECISION WAS TAKEN: what is open is the requirement's DOCUMENT, read
+    here, never the conversation the answer was given in (2026-12-13). This was asked only for a
+    decision taken in the requirement's needs-action conversation, so the three answers a person
+    gave in their own left the three questions open, and they had to be typed again there.
+
+    One model call names them by index, and none is made for a requirement with nothing open. A
+    call that fails is `BEEVERFORGE_GATE_QUESTIONS_NOT_MATCHED` in the log: the decision is
+    recorded and the questions stay open, never guessed at."""
+    from beeverforge.product.corpus import open_questions
+    from beeverforge.product.language import recorded
+
+    try:
+        req = module.context().corpus.by_number(int(number))
+        questions = open_questions(str(getattr(req, "body", "") or ""))
+        if not questions:
+            return [], {}
+        settled, spoken = which_it_settles(
+            project, module, number=int(number), questions=questions, decision=str(decision or ""),
+            person_language=str(language or ""), record_language=recorded(project))
+    except Exception as exc:  # noqa: BLE001 — said; the decision is still recorded
+        log.warning("BEEVERFORGE_GATE_QUESTIONS_NOT_MATCHED requirement=%s (%s) — the decision is "
+                    "recorded and its questions stay open", number, str(exc)[:120])
+        return [], {}
+    if not settled:
+        log.info("BEEVERFORGE_GATE_QUESTIONS_NOT_MATCHED requirement=%s - the decision settles "
+                 "none of its %d open questions; it is recorded and they stay open", number,
+                 len(questions))
+    return settled, spoken
+
+
+def why_not_agreed_yet(module, number: int, *, actor: str, language=None) -> str:
+    """What a person is told INSTEAD OF BEING ASKED for an agreement the platform would refuse: the
+    questions still open, each of them, to be answered right here — or the refusal's own words.
+    "" when nothing refuses it. A module that cannot say (a double, an add-on's, a corpus that
+    stopped answering — in the log) holds nothing back: the yes is checked as ever."""
+    from beeverforge.product.authoring import QUESTIONS_OPEN
+    from beeverforge.product.corpus import open_questions
+    from beeverforge.product.voice import questions_before_agreeing
+
+    ask = getattr(module, "acceptance_refused", None)
+    try:
+        held = ask(int(number), actor=actor) if callable(ask) else None
+        if held is None:
+            return ""
+        if held.refusal != QUESTIONS_OPEN:
+            return str(held.detail or "")
+        return questions_before_agreeing(
+            number=int(number), language=language,
+            questions=open_questions(module.context().corpus.by_number(int(number)).body))
+    except Exception as exc:  # noqa: BLE001 — the yes refuses it, in its own words
+        log.warning("BEEVERFORGE_AGREEMENT_NOT_CHECKED requirement=%s (%s) — asked for without "
+                    "knowing whether it would be refused", number, str(exc)[:120])
+        return ""
+
+
 def after_an_answer(project, module, number: int, *, language=None, spoken=None,
                     by: str = "") -> str:
-    """What the gate conversation of requirement `number` says after an answer was recorded: the
-    document is read again, and when no question is open the session is SETTLED with the closing
-    line (the line is returned); while some remain the session lists only those, and the next one
-    is said alone, in the person's language, with a count of the rest. "" when the requirement has
-    no open gate conversation. A document that cannot be read leaves the session as it is, in the
-    log (`BEEVERFORGE_GATE_NOT_ADVANCED`)."""
+    """What is said after an answer to a question of requirement `number` was recorded: the
+    document is read again, and when no question is open it says so; while some remain, the next
+    one is said alone, in the person's language, with a count of the rest.
+
+    THE NEEDS-ACTION CONVERSATION FOLLOWS, wherever the answer was given: its open `gate` session
+    lists only what is left and says the next one there, or is SETTLED with the closing line. A
+    requirement with no such conversation is only answered. A document that cannot be read leaves
+    the session as it is, in the log (`BEEVERFORGE_GATE_NOT_ADVANCED`)."""
     from beeverforge.product.corpus import ACCEPTED, open_questions
     from beeverforge.product.voice import next_question, questions_settled
 
-    item = _gate_session(project, number)
-    if item is None:
-        return ""
     try:
         req = module.context().corpus.by_number(int(number))
         left = open_questions(str(getattr(req, "body", "") or "")) if req is not None else None
@@ -677,30 +1035,37 @@ def after_an_answer(project, module, number: int, *, language=None, spoken=None,
         log.warning("BEEVERFORGE_GATE_NOT_ADVANCED requirement=%s (the requirement was not "
                     "found)", number)
         return ""
+
+    def line(language) -> str:
+        if not left:
+            # A REQUIREMENT ACCEPTED MEANWHILE IS NOT TOLD IT CAN BE ACCEPTED: its status is read
+            # here, from the document just read for its questions, when the answer is given
+            return questions_settled(number=int(number), language=language,
+                                     accepted=getattr(req, "status", "") == ACCEPTED)
+        return next_question(number=int(number), question=(spoken or {}).get(left[0]) or left[0],
+                             more=len(left) - 1, language=language)
+
+    said = line(language)
+    item = _gate_session(project, number)
+    if item is None:
+        return said
     # THE ANSWER IS ALREADY WRITTEN when this runs, from a confirmation that has been consumed: a
     # registry or a lock that fails here must not report the decision as failed - it is said in
     # the log, and the conversation is advanced by the next answer
     try:
+        there = line(_spoken_in(project, item, language))
         if not left:
-            # A REQUIREMENT ACCEPTED MEANWHILE IS NOT TOLD IT CAN BE ACCEPTED: its status is read
-            # here, from the document just read for its questions, when the answer is given
-            said = questions_settled(number=int(number), language=language,
-                                     accepted=getattr(req, "status", "") == ACCEPTED)
-            _record(project, item.key, "techlead", said, actor="techlead", offset=10)
+            _record(project, item.key, "techlead", there, actor="techlead", offset=10)
             shared.update_action(_product(project), item.key, question="", questions=[])
             _settle(project, item, where="conversation", by=by, answer="")
             return said
         shared.update_action(_product(project), item.key, question=" / ".join(left),
                              questions=left)
-        first = (spoken or {}).get(left[0]) or left[0]
-        said = next_question(number=int(number), question=first, more=len(left) - 1,
-                             language=language)
-        _record(project, item.key, "agent", said, actor="po", offset=10)
-        return said
+        _record(project, item.key, "agent", there, actor="po", offset=10)
     except Exception as exc:  # noqa: BLE001 - see above
         log.warning("BEEVERFORGE_GATE_NOT_ADVANCED requirement=%s (the session could not be "
                     "updated: %s)", number, str(exc)[:120])
-        return ""
+    return said
 
 
 def settle_forced(project, number: int, *, by: str, language=None) -> None:
@@ -713,8 +1078,8 @@ def settle_forced(project, number: int, *, by: str, language=None) -> None:
     if item is None:
         return
     try:
-        _record(project, item.key, "techlead", forced_closing(number=int(number),
-                                                              language=language),
+        _record(project, item.key, "techlead", forced_closing(
+            number=int(number), language=_spoken_in(project, item, language)),
                 actor="techlead", offset=10)
         _settle(project, item, where="forced", by=by, answer="")
     except Exception as exc:  # noqa: BLE001 — the requirement is accepted; the log says the rest
@@ -747,16 +1112,22 @@ def give_answer(project, module, entry: dict, *, by: str) -> Given:
     open."""
     from beeverforge.memory import store as loop_store
     from beeverforge.memory.ledger import CARD_QUESTION, waiting
+    from beeverforge.product.voice import tl_answer_said
     from beeverforge.runtime.temporal import asks
 
     language = getattr(project, "language", None)
     item = session_of(project, str(entry.get("thread") or ""))
     if item is None:
-        return Given(False, detail="there is no needs-action conversation for this answer.")
+        return Given(False, detail=tl_answer_said("no_session", language=language))
     if item.about.get("settled_at"):
-        return Given(True, already=_where_settled(item))
+        return Given(True, already=_where_settled(item, language))
     card = str(item.about.get("card") or entry.get("card") or "")
     text = " ".join(str(entry.get("text") or "").split())
+    # A PLAIN YES TO THE PROPOSED CORRECTION GIVES THE PROPOSAL ITSELF (ready-before-the-lane): the
+    # person agreed to the wording the conversation showed them, and that is what the card carries
+    proposal = " ".join(str(item.about.get("proposed") or "").split())
+    if proposal and (not text or _a_plain_yes(text)):
+        text = proposal
     filed = _file_the_documents(module, project, entry, by=by)
     if filed:
         text = f"{text} ({'; '.join(filed)})".strip()
@@ -767,16 +1138,20 @@ def give_answer(project, module, entry: dict, *, by: str) -> Given:
             loop = next((x for x in waiting(loop_store.read(project.name), kind=CARD_QUESTION)
                          if _bare(x.subject) == _bare(card)), None)
         except Exception as exc:  # noqa: BLE001 — a ledger that cannot be read settles nothing
-            return Given(False, detail=f"the question's record could not be read ({str(exc)[:80]})")
+            log.warning("BEEVERFORGE_NEEDS_ACTION_LOOPS_UNREAD card=%s (%s) — the answer was not "
+                        "given", card, str(exc)[:160])
+            return Given(False, detail=tl_answer_said("unread", language=language))
         if loop is None:
             # answered on the card meanwhile, or never parked: the session follows the card
             _settle(project, item, where="card", by=by, answer=text)
             return Given(True, already=_where_settled(shared.get(_product(project), item.key)
-                                                      or item))
+                                                      or item, language))
     applied = (asks.apply_the_answer_on_the_card(
         project, module._tracker(), card, question=str(item.about.get("question") or ""),
         requirement=str(item.about.get("requirement") or ""), answer=text, who=by,
-        lang=language, settles=[str(q) for q in entry.get("settles") or []]) if gate
+        lang=language,
+        # the call that composed the answer named them; an entry staged before it did names none
+        settles=[str(q) for q in entry["settles"] or []] if "settles" in entry else None) if gate
         else asks.apply_answer(
         project, module._tracker(), loop, answer=text, who=by, lang=language,
         now=asks.stamp()))
@@ -801,6 +1176,15 @@ def give_answer(project, module, entry: dict, *, by: str) -> Given:
     return Given(True, ack=ack)
 
 
+#: A YES, AND NOTHING ELSE, in the languages the product speaks: what accepts a proposed wording.
+_YES = re.compile(r"^\s*(?:" + "|".join(_RECOGNISE["yes"].values()) + r")\s*[.!]*\s*$",
+                  re.IGNORECASE)
+
+
+def _a_plain_yes(text: str) -> bool:
+    return bool(_YES.match(text or ""))
+
+
 def _is_accepted(module, number: str) -> bool:
     """Whether requirement `number` is accepted NOW, as the module reads it. A requirement that
     cannot be read is not said to be accepted: the usual line stands."""
@@ -819,11 +1203,10 @@ def _is_accepted(module, number: str) -> bool:
     return getattr(req, "status", "") == ACCEPTED
 
 
-def _where_settled(item) -> str:
-    where = item.about.get("settled_where") or "conversation"
-    if where == "forced":
-        return "accepted with questions open"
-    return f"answered on the {'card' if where == 'card' else 'conversation'}"
+def _where_settled(item, language=None) -> str:
+    from beeverforge.product.voice import settled_where
+
+    return settled_where(str(item.about.get("settled_where") or "conversation"), language=language)
 
 
 def _file_the_documents(module, project, entry: dict, *, by: str) -> list[str]:

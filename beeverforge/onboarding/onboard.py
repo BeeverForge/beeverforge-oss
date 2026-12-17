@@ -61,6 +61,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from beeverforge import gitpin, namespace
+from beeverforge.onboarding.starter import RECORDS_IN_CODE_SAID, RECORDS_IN_CONTEXT_SAID
 from beeverforge.util import yaml_io
 
 if TYPE_CHECKING:
@@ -101,6 +102,9 @@ class RepoOutcome:
     modules: int = -1
     #: the questions only a human can answer (unknown manifest fields)
     questions: list[str] = field(default_factory=list)
+    #: whether the manifest this run proposed says the design records live in the product's context
+    #: repository (`docs.records: context`) — the context half then proposes their folder
+    records_in_context: bool = False
     #: one sentence when not ok
     detail: str = ""
 
@@ -115,8 +119,15 @@ def _say(stream: StageFn | None, kind: str, text: str) -> None:
 
 
 def onboard_source_repo(project, repo: str, *, sandbox: str = "container",
-                        stream: StageFn | None = None) -> RepoOutcome:
-    """One repository: clone → infer → prove → map → pull request."""
+                        stream: StageFn | None = None,
+                        context_expected: bool | None = None) -> RepoOutcome:
+    """One repository: clone → infer → prove → map → pull request.
+
+    DESIGN RECORDS ARE PRODUCT DOCUMENTS: a manifest this proposes for a project that has a context
+    repository — `context_expected`, which `onboard_the_product` says (one is declared, or is about
+    to be created) and which is read off the project's registry entry when not said — declares
+    `docs: records: context` and no records folder of this repository. Without one it declares
+    none, and says so in one line. A manifest the repository already declares is never edited."""
     from beeverforge.adapters.forge.registry import build_forge, clone_url_for
     from beeverforge.contracts.manifest import Manifest
     from beeverforge.credentials import deployment_forge_token, forge_token_for
@@ -209,6 +220,15 @@ def onboard_source_repo(project, repo: str, *, sandbox: str = "container",
                      f"anything read only from them becomes a question")
             demote_disabled(proposal, dead)
             document = to_manifest_dict(proposal)
+            if context_expected is None:
+                context_expected = bool((getattr(getattr(project, "product", None), "docs_repo",
+                                                 "") or "").strip())
+            if context_expected:
+                document["docs"] = {"records": "context"}
+                out.records_in_context = True
+                _say(stream, "line", f"{repo}: {RECORDS_IN_CONTEXT_SAID}")
+            else:
+                _say(stream, "line", f"{repo}: {RECORDS_IN_CODE_SAID}")
             manifest = Manifest.model_validate(document)
             out.questions = list(proposal.questions)
             for unknown in proposal.unknowns():
@@ -389,6 +409,11 @@ def _pr_body(repo: str, out: RepoOutcome, *, manifest_proposed: bool) -> str:
             lines.append("**Advisory warnings:**")
             lines += [f"- {a}" for a in out.proof_advisories]
     lines.append("")
+    if out.records_in_context:
+        lines.append("**Design records:** this manifest declares `docs.records: context` — the "
+                     "product's design records live in its context repository, and no records "
+                     "folder is declared in this repository.")
+        lines.append("")
     if out.modules >= 0:
         lines.append(f"The module map ({out.modules} modules) is not in this pull request and "
                      f"never will be: the context box publishes it in the product's context "
@@ -434,8 +459,8 @@ class ContextOutcome:
     changed: bool = False
 
 
-def onboard_product_context(project, *, sources: list[str],
-                            stream: StageFn | None = None) -> ContextOutcome:
+def onboard_product_context(project, *, sources: list[str], stream: StageFn | None = None,
+                            records_folder: bool = False) -> ContextOutcome:
     """The context box: use the repository, backfill it, propose it — one PR.
 
     BOTH SHAPES, because a deployment has both at once — an enterprise organisation keeps a
@@ -453,6 +478,11 @@ def onboard_product_context(project, *, sources: list[str],
     (citation-checked — a sentence whose `file:line` does not resolve is demoted into a
     question) runs only when the harness CLI *and* its credential are both present on this
     machine, and says which mode it took. No laptop anywhere.
+
+    `records_folder`: a manifest proposed with this run says the design records live in this
+    repository (`docs.records: context`), so the proposal carries their folder — its presence is
+    the one switch of where a record card is delivered. Never added otherwise: a project whose
+    records are still in its code repository would have its next record card split them.
     """
     import shutil as _shutil
     import subprocess
@@ -514,12 +544,13 @@ def onboard_product_context(project, *, sources: list[str],
             out.detail = result.refusal
             return out
         out.todo = list(result.todo)
+        added_folder = _the_records_folder(docs_clone, stream) if records_folder else False
 
         _say(stream, "start", "context: the backfill — reading the source repository")
         out.backfill, written = _backfill(project, docs_clone, stream=stream, sources=sources)
         out.documents = written
 
-        if result.already_correct and not written:
+        if result.already_correct and not written and not added_folder:
             out.ok = True
             out.detail = f"{docs_repo} already declares this product and the backfill found " \
                          f"nothing new to write"
@@ -625,6 +656,27 @@ def onboard_product_context(project, *, sources: list[str],
         return out
     finally:
         _shutil.rmtree(root, ignore_errors=True)
+
+
+def _the_records_folder(docs_clone: Path, stream: StageFn | None) -> bool:
+    """Make the product's design-records folder in the clone of its context repository when it is
+    not there — in the folder its `product.yaml` declares, `design-records/` by default. True when
+    it was made. A declaration that cannot be used is said and nothing is made."""
+    from beeverforge.contracts.product import records_folder
+    from beeverforge.product.loader import _read_docs_manifest
+
+    docs, _unread = _read_docs_manifest(docs_clone)
+    folder, unusable = records_folder(docs)
+    if unusable:
+        _say(stream, "line", f"context: no records folder proposed — {unusable}")
+        return False
+    target = docs_clone / folder
+    if target.exists():
+        return False
+    target.mkdir(parents=True)
+    (target / ".gitkeep").write_text("", encoding="utf-8")
+    _say(stream, "line", f"context: proposing the design records' folder, {folder}/")
+    return True
 
 
 #: An instant as the backfill stamps one on what it generates: `2026-09-06T10:15:00Z`, and the
@@ -789,11 +841,15 @@ def semantic_pass_for(project, source: Path, *,
 
         meter = spend if spend is not None else Spend(getattr(project, "name", ""),
                                                       repo_of(project))
-        ask_fn = ctx.agent_ask(
-            build_asker(project),
-            sandbox=judging_worktree(project, root=source),
-            workspace=Workspace(path=str(source), branch="main", base_branch="main"),
-            on_run=meter.note)
+        from beeverforge.knowledge import rounds
+
+        box = judging_worktree(project, root=source)
+        room = Workspace(path=Path(source), branch="main", base_branch="main")
+        # A REFRESH OF THE CODE MAP HAS A LIMIT AND THE AGENT'S OWN WALL IS HOURS: inside a round
+        # each pass is ended in time (`knowledge/rounds.py`); an onboarding's run as before
+        ask_fn = rounds.bounded(
+            ctx.agent_ask(build_asker(project), sandbox=box, workspace=room, on_run=meter.note),
+            box, room)
         return ask_fn, "semantic (one agent pass, every claim citation-checked)"
     except Exception:  # noqa: BLE001 — the deterministic half must survive a broken harness
         log.warning("could not build the backfill's agent pass — deterministic only",
@@ -954,7 +1010,7 @@ def _write_concepts(project, survey, source: Path, docs_clone: Path, *,
     concepts are the richer half and must never cost a client the part that already worked. A
     failure here is logged with its reason and returns nothing written — the caller still reports
     the documents it did write."""
-    from beeverforge.knowledge.bundle import compute_checksums
+    from beeverforge.knowledge import identity
     from beeverforge.knowledge.contracts import OkfManifest
     from beeverforge.knowledge.inventory import (
         inventory_gaps,
@@ -964,6 +1020,7 @@ def _write_concepts(project, survey, source: Path, docs_clone: Path, *,
     from beeverforge.knowledge.okf import (
         OKF_INDEX_FILE,
         SCOPE_LIMIT,
+        read_concepts,
         render_index,
         write_okf,
     )
@@ -979,12 +1036,10 @@ def _write_concepts(project, survey, source: Path, docs_clone: Path, *,
         # against — taken before the agent pass, so a pass that fails still leaves the repository
         # counted.
         inventory = take_inventory(source, commit=commit, generated_at=_now_iso())
-        fingerprints = {c.file: c.sha256 for c in compute_checksums(source)}
         concepts, gaps = propose_concepts(
             survey, ask=ask_fn, budget=budget, commit=commit,
             generated_at=_now_iso(),
-            language=getattr(project, "language", None),
-            fingerprints=fingerprints)
+            language=getattr(project, "language", None))
         manifest = OkfManifest(
             bundle_kind="source-repo", generated_at=_now_iso(), source_commit=commit,
             coverage=_coverage(survey, concepts, budget=budget, inventory=inventory),
@@ -997,7 +1052,10 @@ def _write_concepts(project, survey, source: Path, docs_clone: Path, *,
         # CROSS repositories, which nothing authors yet. `okf_subpath` already flattens
         # `owner/name` the same way the runtime's own checkout key does.
         here = _bundle_home(project, docs_clone, repo=repo)
-        written = write_okf(here, manifest=manifest, concepts=concepts)
+        # A BACKFILL RUN AGAIN replaces what it described before, module by module, whatever the
+        # titles (`knowledge/identity.py`) — never a person's, never another module's
+        replaced = identity.replaced_by(here, source, concepts, identity.modules_of(source))
+        written = write_okf(here, manifest=manifest, concepts=concepts, replaced=replaced)
         written += write_inventory(here, inventory)
         # BESIDE THE FILES IT LINKS, NOT ONE DIRECTORY DEEPER. `here` already ends in `.okf/repos/
         # <source>`; appending `.okf/` again — which is what this line did while the bundle still
@@ -1008,7 +1066,8 @@ def _write_concepts(project, survey, source: Path, docs_clone: Path, *,
         # them names a folder that does not exist, and `_front_door` stops finding the index it
         # advertises.
         index = here / OKF_INDEX_FILE
-        index.write_text(render_index(manifest, concepts), encoding="utf-8")
+        # WHAT IS THERE NOW — what stayed beside what was written — read back from the directory
+        index.write_text(render_index(manifest, read_concepts(here)), encoding="utf-8")
         written.append(index)
         written.append(_front_door(Path(docs_clone)))
         return [str(p.relative_to(docs_clone)) for p in sorted(written)]
@@ -1534,6 +1593,11 @@ def onboard_the_product(project, *, repos: list[str], with_preview: bool = False
 
     journal = _Journal(project, workflow_id(project.name))
     journal.emit("state", f"onboarding {', '.join(repos)}", repos=list(repos))
+    # A CONTEXT REPOSITORY IS DECLARED, OR IS ABOUT TO BE CREATED BELOW: the manifests proposed here
+    # say where the design records go, and the context half proposes the folder they go into
+    context_expected = (not skip_context) or bool(
+        (getattr(getattr(project, "product", None), "docs_repo", "") or "").strip())
+    records_in_context = False
 
     def heard(kind: str, text: str) -> None:
         _tell(kind, text)
@@ -1544,7 +1608,10 @@ def onboard_the_product(project, *, repos: list[str], with_preview: bool = False
     for repo in repos:
         _tell("said", f"\n── {repo}")
         try:
-            outcome = onboard_source_repo(project, repo, sandbox=sandbox, stream=heard)
+            outcome = onboard_source_repo(project, repo, sandbox=sandbox, stream=heard,
+                                          context_expected=context_expected)
+            records_in_context = records_in_context or bool(
+                getattr(outcome, "records_in_context", False))
         except Exception as exc:
             # A PROVIDER THAT ANSWERED NO IS THIS REPOSITORY'S FAILED STEP, and the others still
             # run; anything else stops the run, with its last word in the journal
@@ -1580,7 +1647,8 @@ def onboard_the_product(project, *, repos: list[str], with_preview: bool = False
         try:
             project, created, not_made = _a_context_repository_for(project, create_context, heard)
             made = (ContextOutcome(detail=not_made) if not_made
-                    else onboard_product_context(project, sources=repos, stream=heard))
+                    else onboard_product_context(project, sources=repos, stream=heard,
+                                                 records_folder=records_in_context))
         except Exception as exc:
             # THE CONTEXT ASKS THE FORGE TOO — for its token, its clone, the review it opens: a
             # provider that answered no is the context's failed step, as it is a repository's

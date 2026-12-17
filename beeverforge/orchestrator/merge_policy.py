@@ -71,6 +71,7 @@ HOLDS_THE_MERGE: dict[str, str] = {
     "all_passed":           "validations",
     "review":               "review",
     "added_suppressions":   "added_suppressions",
+    "checks_loosened":      "checks_loosened",
     "needs_a_human":        "risk_of_attempt",
     "protected_hits":       "protected_hits",
     "floor_unreadable":     "floor_unreadable",
@@ -79,6 +80,7 @@ HOLDS_THE_MERGE: dict[str, str] = {
     "profile":              "profile",
     "knowledge_stance":     "knowledge_stance",
     "preview_required":     "preview_required",
+    "proofs":               "proofs",
 }
 
 #: The one condition here that holds a merge and owes the reader NOTHING, with the reason, because
@@ -145,15 +147,29 @@ def should_auto_merge(manifest: Manifest, result: RunResult, *,
     if (manifest.review_mode == "blocking"
             and result.review is not None and result.review.decision == "rejected"):
         return False
-    # NOTHING EXECUTED WHAT THE CARD ASKED FOR (#447), and that holds WHATEVER the review mode.
-    # Advisory review leaves the deterministic gates as the merge floor (ADR-0014) — and this is
-    # the case where the floor has a hole: no gate ran the evidence for the acceptance criteria.
-    # A change nobody verified goes to a person, who is told so (`review/verdict.headline`).
+    # THE PLAN IS VERIFIED, NOT JUDGED (proof at the source). Each criterion's proof was fixed
+    # before the card started, and the plan holds the merge only for what it says: a criterion
+    # found not met, a proof that did not happen (no test for a `test`, a gate that did not run),
+    # a declared `manual-verify`, a criterion nothing decided a proof for. `unknown` holds nothing,
+    # and what is seen after the merge is the watch's (`review/plan.py`).
     #
     # THE ONE THING THAT MAY SETTLE IT (#1200): the check the project's manifest names as the one
     # that verifies a change, passing on the pull request's head — which the CALLER read, and says
-    # with `check_settles`. It settles this hold and no other: everything below is still asked.
-    if (result.review is not None and _not_verified(result.review)
+    # with `check_settles`. It settles what the factory could not VERIFY, and nothing the plan
+    # holds for a person whatever a check says (`the_plan_holds_for_a_person`): a criterion found
+    # not met, a declared `manual-verify`. Everything below is still asked.
+    if result.proofs:
+        if the_plan_holds(result) and not (check_settles and manifest.merge_verified_by
+                                           and not the_plan_holds_for_a_person(result)):
+            return False
+    # NOTHING EXECUTED WHAT THE CARD ASKED FOR (#447), and that holds WHATEVER the review mode —
+    # for a result written before proofs, read as it always was. Advisory review leaves the
+    # deterministic gates as the merge floor (ADR-0014) — and this is the case where the floor has
+    # a hole: no gate ran the evidence for the acceptance criteria. A change nobody verified goes
+    # to a person, who is told so (`review/verdict.headline`) — unless the named check settles it,
+    # as above (#1200).
+    elif (result.review is not None and _not_verified(result.review)
+            and not verified_in_its_kind(result)
             and not (check_settles and manifest.merge_verified_by)):
         return False
     # A REVIEW THAT JUDGED NOTHING (#131) is no review, and a review was asked for: the job holds
@@ -172,6 +188,13 @@ def should_auto_merge(manifest: Manifest, result: RunResult, *,
             return False
         if reviewed is None:  # an unread review vetted nothing (#131)
             return False
+    # A CHANGE THAT LOOSENS THE PROJECT'S OWN CHECKS (`policy/loosened.py`) — an ignore added, a
+    # threshold lowered, a check tool moved back, a gate step removed or made soft — is the
+    # suppression's configuration-sized sibling, and no review vets it: seen on a deployment, a
+    # repair that put a lint rule on the ignore list merged because the review that flagged it is
+    # advisory. A person decides, told exactly what moved.
+    if result.checks_loosened:
+        return False
     # RISK IS ASKED IN ONE PLACE NOW, and that place answers a wider question than this loop did.
     # The loop walked the components the diff MATCHED and looked for `high` — so a change matching
     # NO component walked an empty list, found nothing, and merged. A path the manifest never
@@ -252,6 +275,84 @@ def auto_but_for_the_look(manifest: Manifest, result: RunResult, *,
     the fix*: "the requester's recorded acceptance is what replaces it, nothing less")."""
     return bool(result.preview_required and should_auto_merge(
         manifest, result.model_copy(update={"preview_required": False}), profile=profile))
+
+
+#: The extensions of a PROSE document: what is read, never run or loaded by anything.
+PROSE_EXTENSIONS = (".md", ".markdown", ".rst", ".txt", ".adoc")
+
+
+def prose_only(paths, folders) -> bool | None:
+    """Whether a change touching `paths` touched ONLY prose documents under the project's
+    documentation `folders` (`readiness.docs_folders`) — None when the diff could not be read, and
+    False for a change that touched nothing (there is no document to have read). A file of
+    configuration in a documentation folder (`docs/conf.py`, `mkdocs.yml`) is not prose (K8)."""
+    if paths is None:
+        return None
+    touched = [str(p).lstrip("./") for p in paths if str(p).strip()]
+    if not touched:
+        return False
+    roots = tuple(str(f).strip("/") + "/" for f in folders if str(f).strip("/"))
+    return all(p.lower().endswith(PROSE_EXTENSIONS) and p.startswith(roots) for p in touched)
+
+
+def _flat(text: str) -> str:
+    return " ".join(str(text or "").split()).strip(" .;:").lower()
+
+
+def verified_in_its_kind(result: RunResult) -> bool:
+    """EVERY CRITERION VERIFIED IN ITS OWN KIND (K8 of the call of 2026-12-11): a CHECK by being
+    executed (`executed_by`, settled by the platform, #447); a READING — declared so, or a prose
+    document's content (`result.reading_criteria`) — by the independent review reading it and
+    finding it met. Nothing executes a reading, and reading it against the criterion is its proof.
+    No criterion unmet, unjudged or unmapped; a review that rejected, could not be read or judged
+    nothing is no verification."""
+    review = result.review
+    if review is None or not_a_verdict(review) or review.decision == "rejected":
+        return False
+    if not review.acceptance:
+        return False
+    reading = {_flat(t) for t in result.reading_criteria}
+    from beeverforge.review.plan import checks_by_criterion
+
+    answered = checks_by_criterion(review, list(result.reading_criteria))
+    readings = {id(c) for c in answered.values()}
+    for check in review.acceptance:
+        if check.status != "passed":
+            return False
+        if str(check.executed_by or "").strip():
+            continue
+        if _flat(check.criterion) not in reading and id(check) not in readings:
+            return False
+    # EVERY READING ANSWERED: a reading criterion the review left out was not read, and a
+    # criterion nobody judged is no verification (proof at the source)
+    return all(i in answered for i in range(len(result.reading_criteria)))
+
+
+def plan_of(result: RunResult):
+    """The plan of `result`, verified (`review/plan.py::verify`): its proofs against its review,
+    its gates and the tests named for its criteria — or, on a result from before names, whether its
+    change adds or changes a test."""
+    from beeverforge.review.plan import verify
+
+    return verify(result.proofs, criteria=result.criteria, review=result.review,
+                  validations=result.validations, tests_changed=result.tests_changed,
+                  named=result.named_tests, files_limited=result.files_limited)
+
+
+def the_plan_holds(result: RunResult) -> bool:
+    """Whether the plan holds `result`'s merge for a person (`plan_of(...).holds`)."""
+    return plan_of(result).holds
+
+
+def the_plan_holds_for_a_person(result: RunResult) -> bool:
+    """What in the plan no check settles (#1200): a criterion the review found NOT MET — a finding
+    about the change, not a verification that could not be made — or one the requester declared
+    to verify by hand (`manual-verify`). What is left — a proof that did not happen, a reading the
+    review did not answer, a criterion nothing decided a proof for — is the plan's NOT VERIFIED,
+    which the check the project names as its verifier may settle. A gate that failed never gets
+    this far: `all_passed` holds it first."""
+    plan = plan_of(result)
+    return bool(plan.not_met or plan.by_hand)
 
 
 def _not_verified(review: ReviewResult) -> bool:

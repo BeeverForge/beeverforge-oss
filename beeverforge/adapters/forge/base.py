@@ -20,6 +20,10 @@ log = logging.getLogger("beeverforge.forge")
 
 ReviewEvent = Literal["approve", "comment", "request-changes"]
 
+#: The note a description cut to its forge's limit ends with. Exported so the writer of the
+#: description (`orchestrator/description.py`) strips what an earlier cut left before it fits again.
+DESCRIPTION_CUT_NOTE = "[cut to fit this forge's description limit]"
+
 
 #: The words `truncated` opens its marker with. Exported so a reader of a diff asks for the VALUE
 #: this module writes rather than matching its prose: `repairable.changed_paths` reads a diff that
@@ -1484,3 +1488,257 @@ def claims_held(forge: object, *, repo: str = "") -> list[tuple[str, Holder]]:
         raise ClaimFailed(f"{display_name(forge)} reports claims: unsupported")
     said = forge.claims_held(repo=repo)  # type: ignore[attr-defined]
     return [(card_of_key(key), holder) for key, holder in said]
+
+
+# ── a merged change and the later deploys that may carry it (T3) ───────────────────────────────
+
+@runtime_checkable
+class DeployHistoryForge(Protocol):
+    """A forge that can say which runs of a deploy pipeline happened on a branch, whether a run's
+    commit contains a change merged before it, and why a failed run failed.
+
+    WHY IT EXISTS: a merged card whose own deploy failed stayed undelivered for days although a
+    later run of the same pipeline went green with the change in it. Whether that run carries the
+    change is ANCESTRY — the merge commit is the run's commit or one of its ancestors — which the
+    forge answers and a person should never be asked to check."""
+
+    def deploy_runs(self, *, workflow: str, branch: str, limit: int = 20) -> list[dict] | None:
+        """The latest runs of the deploy `workflow` on `branch`, newest first, each
+        `{"id", "sha", "status", "url", "at"}` with `status` one of `success`, `failure`,
+        `pending` — or None when the forge could not be asked."""
+        ...
+
+    def contains(self, *, sha: str, commit: str) -> bool | None:
+        """Whether `sha` is `commit` or one of its ancestors — whether a run on `commit` built the
+        change merged as `sha`. None when the forge could not tell."""
+        ...
+
+    def deploy_failure(self, *, run: str) -> dict | None:
+        """Why the run `run` (its id) failed: `{"stage", "url", "excerpt"}` — the failing stage or
+        job by its name, where a person reads it, and the end of its log — or None when the forge
+        could not say."""
+        ...
+
+
+@runtime_checkable
+class RunContentsForge(Protocol):
+    """A forge that can say WHAT A RUN OF ITS PIPELINE PUBLISHED — its artefacts, and the names of
+    the files in one.
+
+    WHY IT EXISTS: a green run was read as having published what a card's criterion claims it
+    publishes, and a run can be green and have left nothing. ARTEFACTS, and not package versions:
+    neither hosted forge says which run published a version of a package, so one cannot be asked
+    of a run. An optional capability: a row without it cannot be asked (`lists_a_run`)."""
+
+    def run_artefacts(self, *, run: str) -> list[dict]:
+        """Every artefact the run `run` (its id) published, each `{"name", …}` with whatever the
+        row needs to open it. `[]` is a run that published none. RAISES when the forge could not be
+        asked; a listing it did not read whole ends with one whose `name` is `""`."""
+        ...
+
+    def artefact_files(self, *, run: str, artefact: dict, timeout: float) -> list[str] | None:
+        """The paths of the files in `artefact` (one of `run_artefacts`), read within `timeout`
+        seconds, nothing written anywhere — None when they cannot be listed (an artefact too large
+        to open, a kind this row cannot look inside)."""
+        ...
+
+
+def lists_a_run(forge: object) -> bool:
+    """Whether `forge` can be asked what a run published (`RunContentsForge`)."""
+    return callable(getattr(forge, "run_artefacts", None)) and callable(
+        getattr(forge, "artefact_files", None))
+
+
+#: How a test came out, in every row's words.
+TEST_RESULTS = ("passed", "failed", "skipped")
+
+
+@runtime_checkable
+class TestResultsForge(Protocol):
+    """A forge that can say WHAT ONE RUN OF ITS PIPELINE WAS and how each test it published came
+    out (`runtime/test_evidence.py`).
+
+    WHY IT EXISTS: a person asked for the record of a passing run of a card's tests — the run, its
+    commit, its date, the tests by name — and the platform could say only that a check was green.
+    An optional capability: a row without it is one whose runs nobody can read here."""
+
+    __test__ = False       # a port, not a test class
+
+    def test_run(self, *, run: str, timeout: float) -> dict | None:
+        """The run `run` (its id): `{"id", "name", "url", "sha", "branch", "at", "status", "tests"}`
+        — `name` what `dispatch_workflow` takes, `status` one of `success`, `failure` and
+        `pending`, `tests` one `{"name", "result"}` per test it published (`TEST_RESULTS`).
+        `tests` `[]` is a run that published none; None, results that could not be read — never the
+        one for the other. RAISES when the run itself could not be read."""
+        ...
+
+
+def test_run_of(forge: object, *, run: str, timeout: float) -> dict | None:
+    """`forge.test_run`, asked the way every optional capability is — None for a row that has no
+    such read, one that did not answer, or an answer that is no run."""
+    ask = getattr(forge, "test_run", None)
+    if not callable(ask) or not run:
+        return None
+    try:
+        found = ask(run=run, timeout=timeout)
+    except Exception as exc:  # noqa: BLE001 — an unread run is said as unread by the caller
+        log.info("%s could not read the run %s (%s)", type(forge).__name__, run, str(exc)[:160])
+        return None
+    return dict(found) if isinstance(found, dict) else None
+
+
+test_run_of.__test__ = False
+
+
+def deploy_runs_of(forge: object, *, workflow: str, branch: str,
+                   limit: int = 20) -> list[dict] | None:
+    """`forge.deploy_runs`, asked the way every optional capability is — None for a row that has
+    no such listing, a read that failed, or an answer that is not a list: none of them is "no run
+    happened"."""
+    ask = getattr(forge, "deploy_runs", None)
+    if not callable(ask) or not workflow or not branch:
+        return None
+    try:
+        found = ask(workflow=workflow, branch=branch, limit=limit)
+    except Exception as exc:  # noqa: BLE001 — an unread list is not an empty one
+        log.info("%s could not list the runs of %s on %s (%s)", type(forge).__name__, workflow,
+                 branch, str(exc)[:160])
+        return None
+    return [dict(r) for r in found if isinstance(r, dict)] if isinstance(found, list) else None
+
+
+def contains_of(forge: object, *, sha: str, commit: str) -> bool | None:
+    """`forge.contains` — None for a row that cannot tell, a read that failed or an answer that is
+    not a yes or a no. Only `True` delivers a card."""
+    if sha and sha == commit:
+        return True
+    ask = getattr(forge, "contains", None)
+    if not callable(ask) or not sha or not commit:
+        return None
+    try:
+        said = ask(sha=sha, commit=commit)
+    except Exception as exc:  # noqa: BLE001 — "could not tell" is not "no"
+        log.info("%s could not tell whether %s contains %s (%s)", type(forge).__name__,
+                 commit[:12], sha[:12], str(exc)[:160])
+        return None
+    return said if isinstance(said, bool) else None
+
+
+def stage_path(path: object) -> str:
+    """A failed run's place as `A / B / C`, each segment ONCE: a pipeline names its stage, its
+    phase and its job alike, so the path built from a record's parents repeated the same name
+    ("Build / Build / Roll"). The first of a repeated segment stays, the order is kept."""
+    seen: list[str] = []
+    for part in str(path or "").split(" / "):
+        part = part.strip()
+        if part and part not in seen:
+            seen.append(part)
+    return " / ".join(seen)
+
+
+def deploy_failure_of(forge: object, *, run: str) -> dict | None:
+    """`forge.deploy_failure` — None when the row cannot say or the read failed."""
+    ask = getattr(forge, "deploy_failure", None)
+    if not callable(ask) or not str(run or "").strip():
+        return None
+    try:
+        said = ask(run=str(run))
+    except Exception as exc:  # noqa: BLE001 — the failure stands without its excerpt
+        log.info("%s could not say why run %s failed (%s)", type(forge).__name__, run,
+                 str(exc)[:160])
+        return None
+    if not isinstance(said, dict):
+        return None
+    # THE RAW LOG TAIL: the telling lines are chosen from it by the runtime
+    # (`runtime/failure_evidence.read_deploy_failure`), which the Core may not import
+    return {"stage": stage_path(said.get("stage")), "url": str(said.get("url") or ""),
+            "excerpt": str(said.get("excerpt") or "")[-RAW_LOG_CHARS:]}
+
+
+#: How much of a failed run's log an adapter's answer carries, for the telling lines to be chosen
+#: among.
+RAW_LOG_CHARS = 60000
+#: How much of a failed run's log travels to the operators and onto the card's record.
+EXCERPT_CHARS = 1500
+#: How many of the last lines of a failed run's log an adapter hands over, for the telling lines
+#: to be chosen among (`failure_evidence.telling_lines`).
+LOG_LINES_READ = 600
+
+
+def run_id_of(url: str) -> str:
+    """A pipeline run's id from where a person reads it — GitHub's `…/actions/runs/<id>`, Azure
+    Pipelines' `…?buildId=<id>` — or `""` when the address names none."""
+    import re
+
+    found = (re.search(r"/actions/runs/(\d+)", url or "")
+             or re.search(r"[?&]buildId=(\d+)", url or ""))
+    return found.group(1) if found else ""
+
+
+# ── what a change delivered, and where a person reads it (2026-12-13) ──────────────────────────
+
+#: What a change did to a file: put it there (a rename's new name included), edited it, or took it
+#: away (a rename's old name included).
+ADDED, CHANGED, REMOVED = "added", "changed", "removed"
+
+
+class ChangedFile(BaseModel):
+    """One file a change touched, by its path in the repository, and how (`ADDED`, `CHANGED`,
+    `REMOVED`)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    path: str
+    how: str
+
+
+@runtime_checkable
+class ChangedFilesForge(Protocol):
+    """A forge that can say which files a change touched, and where a person reads one of them as it
+    was at a commit.
+
+    WHY IT EXISTS: the announcement of a delivered document listed every path its CARD names, a
+    model to follow included, each linked to the pull request. What was delivered is the change's
+    to say, and it is read at its file."""
+
+    def changed_files(self, *, pr: str) -> list[ChangedFile] | None:
+        """Every file the pull request touched — or None when the forge could not say all of
+        them: a list known to be partial is not an answer."""
+        ...
+
+    def file_link(self, *, path: str, commit: str, pr: str) -> str:
+        """The page where a person reads `path` as it is at `commit`, in the repository `pr` was
+        merged in — a project may have several — or "" when this forge has none."""
+        ...
+
+
+def changed_files_of(forge: object, *, pr: str) -> list[ChangedFile] | None:
+    """`forge.changed_files`, asked the way every optional capability is — None for a row that
+    cannot say, a read that failed or an answer that is no list of files: none of them is "it
+    changed nothing"."""
+    ask = getattr(forge, "changed_files", None)
+    if not callable(ask) or not str(pr or "").strip():
+        return None
+    try:
+        found = ask(pr=pr)
+    except Exception as exc:  # noqa: BLE001 — an unread change is not an empty one
+        log.info("%s could not say which files %s touched (%s)", type(forge).__name__, pr,
+                 str(exc)[:160])
+        return None
+    if not isinstance(found, list) or not all(isinstance(f, ChangedFile) for f in found):
+        return None
+    return found
+
+
+def file_link_of(forge: object, *, path: str, commit: str, pr: str) -> str:
+    """`forge.file_link` — "" for a row that has no such page, a read that failed, or no commit to
+    read it at: a link to another version of the file is not its link."""
+    ask = getattr(forge, "file_link", None)
+    if not callable(ask) or not path or not commit:
+        return ""
+    try:
+        return str(ask(path=path, commit=commit, pr=pr) or "")
+    except Exception as exc:  # noqa: BLE001 — the file is named without its link
+        log.info("%s has no page for %s at %s (%s)", type(forge).__name__, path, commit[:12],
+                 str(exc)[:160])
+        return ""

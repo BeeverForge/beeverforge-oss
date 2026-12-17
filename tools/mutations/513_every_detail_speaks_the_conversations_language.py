@@ -34,13 +34,11 @@ MUTATIONS = [
     # ── a Portuguese-only literal back ──────────────────────────────────────────────────────────
     ("refine answers a card it cannot find in Portuguese, whatever the conversation speaks", MOD,
      # re-pinned 2026-10-20 (#908): the refusal names why it is not ok — `refusal=NOT_FOUND`
-     '            return WriteResult(ok=False, detail=card_said("not_found", number=number,\n'
-     '                                                          language=lang),\n'
-     '                               refusal=NOT_FOUND)\n'
-     '        if has_criteria(ticket):',
-     '            return WriteResult(ok=False, detail=f"não encontrei o {ref_label(number)}",\n'
-     '                               refusal=NOT_FOUND)\n'
-     '        if has_criteria(ticket):'),
+     # RE-PINNED 2026-12-13: one read of the card, for every act on one (`_the_card_on_the_board`)
+     '            return (WriteResult(ok=False, refusal=NOT_FOUND, detail=card_said(\n'
+     '                "not_found", number=number, language=language)), None, tickets)',
+     '            return (WriteResult(ok=False, refusal=NOT_FOUND,\n'
+     '                detail=f"não encontrei o {ref_label(number)}"), None, tickets)'),
 
     # re-pinned 2026-10-05: the refine note is the voice's `refine_note` now (#538)
     ("refine counts what it wrote as \"3 critérios\" in every language", MOD,

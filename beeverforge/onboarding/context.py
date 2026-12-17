@@ -75,11 +75,12 @@ occurrences, and a docstring that stays quiet about it is how the twenty-second 
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
 
@@ -951,11 +952,15 @@ def _unread_code(files: _Files) -> list[str]:
 
 
 def survey(repo_path: str | Path, *, max_files: int = 20_000,
-           history: RepoHistory | None = None, label: str = "") -> RepoSurvey:
+           history: RepoHistory | None = None, label: str = "",
+           including: Iterable[str] = ()) -> RepoSurvey:
     """Read `repo_path` deterministically and return everything a proposal must be anchored to.
 
     `label` is what a reader is shown as the repository's name (`RepoSurvey.label`) — the caller
     that cloned it knows the declared name; this function only knows a directory.
+
+    `including` names modules (`Module.path`) kept in `modules` even past its first two hundred:
+    a caller that authors named modules needs each one's row, not its parent's.
 
     `history` is RECEIVED, never gathered — reading a log means running `git`, and the promise
     below is that this function runs nothing. The caller reads it (`onboarding/history.py`) and
@@ -1009,7 +1014,8 @@ def survey(repo_path: str | Path, *, max_files: int = 20_000,
     return RepoSurvey(
         repo=str(resolved),
         label=label or resolved.name,
-        modules=rows[:_MAX_MODULES],
+        modules=rows[:_MAX_MODULES] + [r for r in rows[_MAX_MODULES:]
+                                        if r.path in set(including)],
         module_count=len(rows),
         modules_truncated=len(rows) > _MAX_MODULES,
         degraded_purposes=degraded,
@@ -1298,6 +1304,8 @@ class _Anchorer:
         #: reached, or the file could not be opened. Named rather than counted, because the
         #: reader's next move is to open the one that matters.
         self.unverified_lines: list[str] = []
+        #: the fingerprint of each file a citation resolved to (`fingerprint`)
+        self._hashes: dict[str, str] = {}
 
     def _line_count(self, rel: str) -> int | None:
         """Lines in the file, or None when the count is UNKNOWN — the file could not be read, or
@@ -1313,6 +1321,27 @@ class _Anchorer:
         count = None if text is None else len(text.splitlines())
         self._lines[rel] = count
         return count
+
+    def fingerprint(self, rel: str) -> str:
+        """The sha256 of the bytes of `rel` in this repository — the fingerprint a description
+        records for a file it cites, WHATEVER ITS KIND (the live refresh of 2026-12-15: a
+        description citing a shell script, a template and the build file was written with no
+        fingerprint, because only the module map's own source files had one, and could never be
+        checked). `""` for what has no bytes to hash here: a directory, a path outside the
+        repository, a file that could not be read. The same digest the check compares
+        (`knowledge/check.py`), read once a file."""
+        if rel in self._hashes:
+            return self._hashes[rel]
+        found = ""
+        inside = _repo_relative(self._repo, rel)
+        path = self._repo / inside if inside is not None else None
+        if path is not None and path.is_file():
+            try:
+                found = hashlib.sha256(path.read_bytes()).hexdigest()
+            except OSError as exc:
+                log.info("the cited file %s could not be read to fingerprint (%s)", rel, exc)
+        self._hashes[rel] = found
+        return found
 
     def anchor(self, cites: Any) -> tuple[list[Evidence], list[str]]:
         """`(evidence that survived, citation strings that did not)`."""

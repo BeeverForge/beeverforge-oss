@@ -46,8 +46,8 @@ MUTATIONS = [
      '                said.append("none filed" if running is not None else "no open cards")',
      '                said.append("none filed")'),
     ("the column is computed and never shown", ROLE,
-     "                 requirement_index(self.corpus, breakdowns=column)]",
-     "                 requirement_index(self.corpus)]"),
+     '                 requirement_index(self.corpus, breakdowns=column), *self._open_questions_said()]\n',
+     '                 requirement_index(self.corpus), *self._open_questions_said()]\n'),
     ("the column is shown without what it means", ROLE,
      # RE-PINNED 2026-12-09 (lot 6): the index is gathered, then placed in the answer's order
      "        if column is not None:\n            index += [\"\", _BREAKDOWN_COLUMN]\n", ""),
@@ -63,8 +63,10 @@ MUTATIONS = [
     # 2. the module
     ("the module never asks the engine", MODULE,
      "                           breakdowns=_breakdowns_of(self.project),\n", ""),
+    # re-pinned 2026-12-14: what has no card is said beside it
     ("an engine that cannot be asked is read as nothing running", MODULE,
-     "        return Breakdowns(running=None)", "        return Breakdowns(running=frozenset())"),
+     '        return Breakdowns(running=None, missing=missing, outcomes=outcomes)',
+     '        return Breakdowns(running=frozenset(), missing=missing, outcomes=outcomes)'),
 
     # 3. one listing, this project
     # RE-PINNED 2026-11-09 (#500): matched against BeeverForge's prefix and 0.7's

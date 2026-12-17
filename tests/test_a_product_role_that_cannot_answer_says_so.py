@@ -269,13 +269,15 @@ def test_the_next_answered_turn_closes_it(closed):
 ASKED = ProductAnswer(ok=True, text="Entendi: você quer exportar o extrato.", is_request=True)
 
 
-def test_a_draft_whose_harness_failed_says_so_after_the_answer(board):
+def test_a_draft_whose_harness_failed_says_so_instead_of_the_answer_that_promised_it(board):
+    """CHANGED ON PURPOSE (2026-12-13): the answer that promised the draft stood above it."""
     module = _Module(_project(), replies={"exportar": ASKED}, drafted=FAILED)
     talk = _Conversation(_project(), module)
 
     reply = talk.say("quero exportar o extrato", user=CLIENT)
 
-    assert reply == f"{ASKED.text}\n\n" + voice.cannot_draft(alerted=True, language=LANG)
+    assert reply == voice.cannot_draft(alerted=True, language=LANG)
+    assert len(module.asked("draft")) == 1, "the draft that failed was asked for again"
     assert board.created == [TITLE]
 
 
@@ -286,7 +288,7 @@ def test_a_draft_that_came_back_refused_is_still_nothing_to_confirm(board):
 
     reply = talk.say("quero exportar o extrato", user=CLIENT)
 
-    assert reply == ASKED.text
+    assert reply == voice.acts_not_done(["request"], language=LANG, shape="unprepared")
     assert board.created == []
 
 

@@ -261,6 +261,11 @@ class TicketComment(BaseModel):
     #: three ways and the only consumer renders it, so parsing would be a lossy step taken for
     #: nobody.
     created_at: str = ""
+    #: THE PLATFORM'S OWN DOOR ADMITTED WHO WROTE IT AS AN OPERATOR, when it wrote the comment
+    #: (`card_comment`, `LocalTracker.say`): what a person's order on a card may do is decided by
+    #: the credential they wrote it with. A hosted tracker cannot say it, and False is never
+    #: "they are not one": it is nobody's word that they are.
+    operator: bool = False
 
 
 class TicketSummary(BaseModel):
@@ -752,6 +757,24 @@ def whole_read_is_cheap(tracker) -> bool:
     `is True`, NOT TRUTHY: a `MagicMock` answers every attribute with something truthy, and a
     double that happened to be read as cheap would re-read a rate-limited API on every call."""
     return getattr(tracker, "whole_read_is_cheap", False) is True
+
+
+# ── which cards were commented on: the row says, and nobody reads the board for it ──────────────
+
+@runtime_checkable
+class SaysWhatWasCommented(Protocol):
+    """A tracker that can name the cards commented on since a moment, at a cost that follows what
+    was said and never the size of the board.
+
+    A SEPARATE PROTOCOL, like `HistoryReadable`: a row without it is asked for the cards UPDATED
+    since its own last stamp (`list_tickets(updated_since=…)`), which is also a read of what
+    changed, and costs one thread read more for each card changed for another reason
+    (`techlead/comment_watch.py`)."""
+
+    def commented_since(self, since: str) -> list[str] | None:
+        """The canonical refs of the cards with a comment written at or after `since` (ISO 8601,
+        UTC), each once. `None` = COULD NOT READ; `[]` = read, and nobody wrote."""
+        ...
 
 
 # ── closing with a word: the one call generic code makes (#203) ─────────────────────────────────

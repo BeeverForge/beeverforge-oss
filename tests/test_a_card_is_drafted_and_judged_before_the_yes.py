@@ -707,7 +707,9 @@ def test_declining_the_question_drops_it_and_the_message_is_a_conversation(_earl
 
     chat_turn(_project(), text="não", user=ADMIN, thread=KEY, module=world)
 
-    assert world.answered == 2 and len(world.composed) == 2, "declined: a turn like any other"
+    # answered once more since 2026-12-13: the card it announced again was not drafted, and the
+    # role is told so
+    assert world.answered == 3, "declined: a turn like any other"
     assert len(cards._OPEN) == 0
 
 
@@ -844,6 +846,7 @@ def test_an_over_long_defect_title_is_refused_by_the_pen(tmp_path):
 ISSUE = {"title": "Exportar o relatório mensal em CSV", "objective": "O relatório mensal pode "
          "ser baixado em CSV com os totais do mês.", "acceptance_criteria": [
              "Baixar o relatório de setembro entrega um CSV com uma linha por lançamento"],
+         "proves_with": ["test"],
          "out_of_scope": [], "target_repo": "", "cites": 7, "already_on_board": None}
 SOURCE = "REQ-0007 — Relatório em CSV\n\nO cliente precisa baixar o relatório mensal em CSV."
 
@@ -948,7 +951,8 @@ def test_a_manual_verify_card_is_written_and_waits_for_its_acceptance():
 def test_the_breakdown_files_nothing_the_review_refuses_and_says_which_front(tmp_path):
     """Through `ProductModule.breakdown` with a harness that breaks the requirement into one card
     and then, asked to review it, blocks it: nothing reaches the tracker, and the result names
-    the front and what it lacks."""
+    the front. What it lacks is its writer's to mend, so it is the operators' to read, and the
+    person reads that they were told."""
     from beeverforge.product.role import IssueDraft
     from tests.test_the_product_owner_opens_a_card_as_described import _module, _Tracker
 
@@ -965,7 +969,7 @@ def test_the_breakdown_files_nothing_the_review_refuses_and_says_which_front(tmp
     assert callable(vet)
     assert not result.ok and tracker.created == []
     assert "Exportar o relatório mensal em CSV" in result.detail
-    assert "name the file format" in result.detail
+    assert "name the file format" not in result.detail and result.notice, result
 
 
 def test_every_card_the_product_role_creates_goes_through_the_loop():
@@ -1105,8 +1109,8 @@ def test_the_card_loop_says_each_draft_and_each_review_while_the_person_waits():
 
 
 def test_a_card_drafted_from_a_conversation_is_not_marked_down_for_naming_no_check():
-    """A conversation's ticket or defect has no field to name a check (`proves_with` is the
-    requirement's breakdown's), so `names_its_check` would hold every defect at 3 or below; the
+    """A conversation's ticket or defect names a check only where the person asked for one (the
+    start check decides the others), so `names_its_check` would hold every defect at 3 or below; the
     card of a requirement is judged on it as before."""
     rubric = load_rubric()
     conversation_card = cards.judge_prompt(rubric, conversation=CONVERSATION, request=GESTURE,
@@ -1115,8 +1119,8 @@ def test_a_card_drafted_from_a_conversation_is_not_marked_down_for_naming_no_che
                                           card="# t\n\nb")
 
     assert "names_its_check" in conversation_card, "the criterion is still scored"
-    assert "has no field to name a check" in conversation_card
-    assert "has no field to name a check" not in requirement_card
+    assert "only where the person asked for one" in conversation_card
+    assert "only where the person asked for one" not in requirement_card
 
 
 def test_the_card_a_conversation_opens_is_judged_without_the_check_it_cannot_name():
@@ -1125,7 +1129,7 @@ def test_the_card_a_conversation_opens_is_judged_without_the_check_it_cannot_nam
     _compose(_Script(GOOD), lambda p: judged.append(p) or _judge_says(5))
 
     [prompt] = judged
-    assert "has no field to name a check" in prompt
+    assert "only where the person asked for one" in prompt
 
 
 def test_the_card_of_a_requirements_breakdown_is_judged_on_naming_its_check():
@@ -1134,4 +1138,4 @@ def test_the_card_of_a_requirements_breakdown_is_judged_on_naming_its_check():
     _vet(dict(ISSUE), lambda p: prompts.append(p) or _judge_says(5))
 
     [prompt] = prompts
-    assert "names_its_check" in prompt and "has no field to name a check" not in prompt
+    assert "names_its_check" in prompt and "only where the person asked for one" not in prompt

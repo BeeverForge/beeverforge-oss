@@ -391,7 +391,8 @@ def test_a_manifest_that_cannot_be_read_leaves_the_gates_unjudged_and_says_so(mo
 def _factory_with(monkeypatch, cards, module):
     from beeverforge.techlead import conversation
 
-    monkeypatch.setattr(sight, "todo_cards", lambda project: (cards, ""))
+    # THE QUEUE AS THE PACK READS IT (`sight.queue`, the one order), handed these cards
+    monkeypatch.setattr(sight, "queue", lambda project, **_k: sight.Queue(list(cards), {}, ""))
     monkeypatch.setattr(sight, "_readiness_module", lambda: module)
     monkeypatch.setattr(conversation, "tracker_for", lambda project: None)
     monkeypatch.setattr(sight, "product_record_for", lambda project: (None, []))
@@ -452,18 +453,23 @@ def test_a_card_cleared_without_the_projects_gates_is_not_called_ready(monkeypat
 
 
 def test_the_real_start_check_runs_through_the_seam_on_a_real_card(monkeypatch):
-    """No stand-in: `product.readiness` itself, on the contract `Ticket` the tracker returns."""
+    """No stand-in: `product.readiness` itself, on the contract `Ticket` the tracker returns.
+
+    THE CARD IT STOPS DECLARES A PROOF THE PROJECT CANNOT RUN (a browser gate, where the project
+    has only its tests): the start check refuses a card for what it declares, and rehearses one it
+    only suspects (ADR-0054, "the contract refuses a card only for what it declares")."""
     from types import SimpleNamespace
 
     from beeverforge.contracts.ticket import AcceptanceCriterion, Ticket
     from beeverforge.product import readiness
+    from beeverforge.runtime import repo_cache
 
     assert sight._readiness_module() is readiness
-    cited = Ticket(id="#91", title="Import the limits", repo="acme/app",
-                   objective="Load the limits the finance team uses.",
-                   acceptance_criteria=[AcceptanceCriterion(
-                       text="The limits are as written in table B8 of the decision package.",
-                       verified_by="test: tests/test_limits.py")])
+    layout = "The two panels are aligned in the layout of the dashboard."
+    cited = Ticket(id="#91", title="Align the panels", repo="acme/app",
+                   objective="Line the two panels up.",
+                   acceptance_criteria=[AcceptanceCriterion(text=layout,
+                                                            verified_by="gate:browser")])
     plain = Ticket(id="#92", title="Report the totals", repo="acme/app",
                    objective="Show the monthly totals.",
                    acceptance_criteria=[AcceptanceCriterion(
@@ -471,15 +477,19 @@ def test_the_real_start_check_runs_through_the_seam_on_a_real_card(monkeypatch):
                        verified_by="test: tests/test_report.py")])
     manifest = SimpleNamespace(validation={"test": "pytest -q"}, components={})
     monkeypatch.setattr(sight, "_manifest_of", lambda project: manifest)
+    # these cards name no document of the product, and the suite reaches no network
+    monkeypatch.setattr(sight, "_product_reach", lambda project: None)
+    monkeypatch.setattr(repo_cache.RepoCache, "sync", lambda self, *a, **k: None)
 
     judged: set[str] = set()
     got = sight.queue_not_ready(None, [cited, plain], language="en", judged=judged)
 
-    assert [n.ref for n in got] == ["91"], "the real check did not stop the card citing B8"
-    assert got[0].reason.startswith("It cannot start yet") and "B8" in got[0].reason
+    assert [n.ref for n in got] == ["91"], "the real check did not stop the card no gate proves"
+    assert got[0].reason.startswith("It cannot start yet") and "layout" in got[0].reason, got
     assert judged == {"91", "92"}, "the real check raised on a real card"
     text = sight.render_queue([cited, plain], {n.ref: n.reason for n in got}, judged=judged)
-    assert "#92 Report the totals: ready to start" in text
+    # the line carries the card's number in the order before its verdict (the one queue order)
+    assert "#92 Report the totals: No. 2; ready to start" in text
 
 
 def test_a_tracker_that_cannot_be_reached_is_a_named_gap_in_the_queue(monkeypatch, caplog):
@@ -488,9 +498,12 @@ def test_a_tracker_that_cannot_be_reached_is_a_named_gap_in_the_queue(monkeypatc
     from beeverforge.product import board, queue
     from beeverforge.techlead import conversation
 
-    monkeypatch.setattr(board, "read_board", lambda project, token=None: ([], None))
-    monkeypatch.setattr(board, "stages_for", lambda project, tickets, token=None: None)
-    monkeypatch.setattr(queue, "readiness", lambda tickets, stages=None: SimpleNamespace(todo=[91]))
+    monkeypatch.setattr(board, "read_board", lambda project, token=None, **_k: ([], None))
+    monkeypatch.setattr(board, "stages_for", lambda project, tickets, token=None, **_k: None)
+    monkeypatch.setattr(queue, "readiness",
+                        lambda tickets, stages=None, **_k: SimpleNamespace(todo=[91]))
+    # no board to ask for its pickup column: the queue reads the board's order, as it does there
+    monkeypatch.setattr(sight, "_pickup_column", lambda project, token: (None, "no board"))
 
     def boom(project):
         raise RuntimeError("no tracker credential")

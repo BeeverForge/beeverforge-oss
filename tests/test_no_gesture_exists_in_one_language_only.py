@@ -69,6 +69,10 @@ FLOOR: dict[str, dict[str, str]] = {
     "recheck/again": {"pt-BR": "confere o deploy do #56 de novo",
                       "en": "check the deploy of #56 again"},
     "reorder": {"pt-BR": "reordena #3, #1, #2", "en": "reorder #3, #1, #2"},
+    # the project's pipeline, run for the evidence of a card's tests: the order and the permission
+    "tests": {"pt-BR": "roda os testes do #56", "en": "run the tests of #56"},
+    "tests/permission": {"pt-BR": "pode executar os testes do #56",
+                         "en": "you can run the tests of #56"},
 }
 
 #: The product role's, including the SHAPES that are separate rows: an imperative, a first-person
@@ -86,7 +90,7 @@ PRODUCT: dict[str, dict[str, str]] = {
     # `refine`, with their shapes, are acts the role proposes the same way (`role.ACTS`).
     "baseline":     {"pt-BR": "faz o levantamento do produto",
                      "en": "start a survey of the code"},
-    "queue":        {"pt-BR": "o que entra agora", "en": "what's next in the queue"},
+    "queue":        {"pt-BR": "monta a fila agora", "en": "propose the next queue"},
     "queue/go":     {"pt-BR": "podemos comecar entao", "en": "can we start then"},
     "status":       {"pt-BR": "situacao", "en": "status"},
 }

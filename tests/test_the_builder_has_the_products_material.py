@@ -37,6 +37,9 @@ import subprocess
 import pytest
 
 from beeverforge import namespace
+from beeverforge.adapters.agent.base import AgentContext, ticket_brief
+from beeverforge.contracts import AcceptanceCriterion, AgentRunResult, JobState, Manifest, Ticket
+from beeverforge.observability import InMemoryEventSink
 from beeverforge.runtime import product_material as pm
 from beeverforge.runtime.repo_cache import RepoCache
 from tests import the_git_bed
@@ -46,8 +49,11 @@ from tests.a_product_with_its_context import (
     REQUIREMENT_PATH,
     REWRITTEN,
     a_card,
+    a_code_repository,
     a_context_repository,
     a_project,
+    a_runner,
+    pushed_paths,
     the_forge_serves,
 )
 
@@ -329,6 +335,20 @@ def test_a_context_repository_that_cannot_be_lent_is_said_and_leaves_nothing_beh
         assert "could not be exported" in material.unread, material.unread
 
 
+def test_what_people_said_is_not_material_a_card_can_be_said_to_reach(context, cache, tmp_path):
+    """The start check asks the same tree the builder is lent: a card that cites a conversation's
+    file cites nothing the builder will have."""
+    _with_peoples_words(context)
+    reach = pm.reach_for(a_project(tmp_path), a_card(), cache=cache)
+    assert reach is not None
+    assert reach(REQUIREMENT_PATH)
+    assert not reach("conversations/direct/ab12cd34/2026-01.md")
+    assert not reach("conversations/room/90ae/2026-01.md")
+    assert not reach(".distilled/room/90ae/gist.md")
+    listed = pm.reach_in(context.path)
+    assert listed(REQUIREMENT_PATH) and not listed("conversations/room/90ae/2026-01.md")
+
+
 def test_a_card_that_pins_nothing_is_lent_the_head(context, cache, tmp_path):
     material = pm.lend(a_project(tmp_path), a_card(pin=""), cache=cache)
     try:
@@ -367,6 +387,41 @@ def test_what_is_lent_has_no_git_and_a_write_to_it_fails_and_it_is_given_back(co
         pm.give_back(material)
     assert not lent.exists() and material.host_dir is None
     pm.give_back(material)  # idempotent
+
+
+def test_a_requirement_too_long_to_inline_is_named_by_its_path(context, cache, tmp_path,
+                                                               monkeypatch):
+    monkeypatch.setattr(pm, "REQUIREMENT_INLINE_MAX", 50)
+    material = pm.lend(a_project(tmp_path), a_card(pin=context.pin), cache=cache)
+    try:
+        assert material.requirement_found and material.requirement_text == ""
+        assert material.requirement_chars == len(REQUIREMENT_AT_THE_PIN)
+        material.in_box = "/opt/beeverforge-product"
+        brief = ticket_brief(AgentContext(ticket=a_card(pin=context.pin),
+                                          product=material.for_the_brief()))
+        # the tree's file moved on since the pin: the pinned text is lent beside the tree (K5)
+        assert f"/opt/beeverforge-product/{material.requirement_at_the_pin}" in brief
+        assert "too long to inline" in brief and "Every rule of the rule catalogue" not in brief
+    finally:
+        pm.give_back(material)
+
+
+def test_a_requirement_too_long_to_inline_that_did_not_move_is_named_by_its_path_in_the_tree(
+        context, cache, tmp_path, monkeypatch):
+    """A card that pins the head: the requirement in the tree IS the pinned one, and when it is too
+    long to inline the brief names its path in the tree (K5 keeps the bound for both)."""
+    monkeypatch.setattr(pm, "REQUIREMENT_INLINE_MAX", 50)
+    material = pm.lend(a_project(tmp_path), a_card(pin=context.head), cache=cache)
+    try:
+        assert material.requirement_found and material.requirement_text == ""
+        assert not material.requirement_moved and material.requirement_at_the_pin == ""
+        material.in_box = "/opt/beeverforge-product"
+        brief = ticket_brief(AgentContext(ticket=a_card(pin=context.head),
+                                          product=material.for_the_brief()))
+        assert f"/opt/beeverforge-product/{REQUIREMENT_PATH}" in brief
+        assert "too long to inline" in brief
+    finally:
+        pm.give_back(material)
 
 
 def test_a_file_past_the_bound_is_left_out_and_named(context, cache, tmp_path, monkeypatch,
@@ -461,6 +516,54 @@ def test_the_count_and_the_total_bound_what_is_lent(context, cache, tmp_path, mo
         pm.give_back(material)
 
 
+def test_a_project_without_a_context_repository_lends_nothing_and_asks_nothing(tmp_path):
+    class _Explode:
+        def sync(self, *a, **k):
+            raise AssertionError("a project with no context repository must not clone anything")
+
+    assert pm.lend(a_project(tmp_path, docs_repo=""), a_card(), cache=_Explode()) is None
+    assert pm.reach_for(a_project(tmp_path, docs_repo=""), cache=_Explode()) is None
+
+
+# ── 4. the brief ─────────────────────────────────────────────────────────────────────────────────
+
+def test_the_brief_names_the_path_and_carries_the_requirement_inside_a_data_fence(context, cache,
+                                                                                tmp_path):
+    card = a_card(pin=context.pin)
+    material = pm.lend(a_project(tmp_path), card, cache=cache)
+    try:
+        material.in_box = "/opt/beeverforge-product"
+        brief = ticket_brief(AgentContext(ticket=card, product=material.for_the_brief()))
+    finally:
+        pm.give_back(material)
+    assert "checked out READ ONLY at `/opt/beeverforge-product`" in brief
+    # AMENDED 2026-12-11 (K5): the tree is the head; the requirement is the one the card pins
+    assert "the head of its branch as this run started" in brief
+    assert f"(`{context.pin[:12]}`)" in brief and "has moved on" in brief
+    section = brief[brief.index("### The requirement this card executes — REQ-0011"):]
+    opened = section.index("<<<data ")
+    closed = section.index("<<<end data ")
+    assert "Every rule of the rule catalogue" in section[opened:closed], (
+        "the requirement's text is not inside the brief's data fence")
+    assert REWRITTEN not in brief
+
+
+# ── 5. what cannot be read is said ───────────────────────────────────────────────────────────────
+
+def test_a_context_repository_that_cannot_be_read_is_said_in_the_log_and_in_the_brief(
+        tmp_path, cache, monkeypatch, caplog):
+    caplog.set_level(logging.WARNING, logger="beeverforge.product_material")
+    the_forge_serves(monkeypatch, tmp_path / "no-such-repository")
+    card = a_card(pin="0123456789ab")
+    material = pm.lend(a_project(tmp_path), card, cache=cache)
+    assert material is not None and material.host_dir is None
+    assert "could not be checked out" in material.unread
+    assert "BEEVERFORGE_PRODUCT_MATERIAL_UNREAD" in caplog.text
+    brief = ticket_brief(AgentContext(ticket=card, product=material.for_the_brief()))
+    assert "The product's documents could not be read this run" in brief
+    assert "could not be checked out" in brief and "missing-material block" in brief
+
+
 # ── 6. the boxes ─────────────────────────────────────────────────────────────────────────────────
 
 class _Daemon:
@@ -523,6 +626,137 @@ def test_the_worktree_box_opens_it_where_it_is(tmp_path):
         tmp_path.resolve())
 
 
+# ── 2–5, on a real run ───────────────────────────────────────────────────────────────────────────
+
+class _ReadsTheProduct:
+    """A builder that reads the requirement where the brief says it is, tries to write there, and
+    writes its deliverable in the code repository."""
+
+    def __init__(self) -> None:
+        self.saw: dict = {}
+
+    def execute(self, *, sandbox, workspace, context) -> AgentRunResult:
+        product = context.product
+        self.saw = {"product": product, "brief": ticket_brief(context),
+                    "workspace": workspace.path}
+        if product is not None and product.root:
+            root = pathlib.Path(product.root)
+            self.saw["requirement"] = (root / REQUIREMENT_PATH).read_text()
+            try:
+                (root / REQUIREMENT_PATH).write_text("rewritten by the builder")
+                self.saw["wrote"] = True
+            except PermissionError:
+                self.saw["wrote"] = False
+        (workspace.path / "mapping.py").write_text("RULES = {'R1': 'age'}\n")
+        return AgentRunResult(ok=True, summary="mapped the rules", cost_usd=0.01)
+
+    def repair(self, *, sandbox, workspace, context, failure_log) -> AgentRunResult:
+        return AgentRunResult(ok=True)
+
+
+def test_a_run_lends_the_product_and_commits_none_of_it(git_bed, context, tmp_path, monkeypatch):
+    monkeypatch.setenv("BEEVERFORGE_REPO_CACHE", str(tmp_path / "cache"))
+    monkeypatch.setenv("BEEVERFORGE_WORK_DIR", str(tmp_path / "work"))
+    repo = a_code_repository(git_bed, tmp_path / "repo")
+    agent = _ReadsTheProduct()
+    events = InMemoryEventSink()
+    runner = a_runner(repo, a_card(pin=context.pin), agent, tmp_path,
+                      project=a_project(tmp_path), events=events)
+
+    result = runner.run("#21")
+
+    assert result.state is JobState.PR_OPEN, result.note
+    product = agent.saw["product"]
+    assert product is not None and product.root, "the builder was lent nothing"
+    root = pathlib.Path(product.root)
+    # AMENDED 2026-12-11 (K5): the tree is the head's; the brief carries the pinned requirement
+    assert REWRITTEN in agent.saw["requirement"], "not lent the documents as they are now"
+    assert REQUIREMENT_AT_THE_PIN.strip().splitlines()[-1] in agent.saw["brief"]
+    assert not root.is_relative_to(agent.saw["workspace"]), "lent inside the code repository"
+    assert agent.saw["wrote"] is False or AS_ROOT, "a write to the product's documents succeeded"
+    assert "checked out READ ONLY at" in agent.saw["brief"]
+    assert "Every rule of the rule catalogue" in agent.saw["brief"]
+    assert pushed_paths(repo, result.branch) == ["mapping.py"], "the product's files were pushed"
+    assert root.parent == tmp_path / "work", "not lent where a box's daemon can mount it from"
+    assert not root.exists(), "the lent directory outlived the run"
+    assert any("lent read only" in e.message for e in events.events), "the journal says nothing"
+
+
+def test_a_run_whose_box_cannot_lend_says_so_in_the_brief(git_bed, context, tmp_path,
+                                                          monkeypatch, caplog):
+    """A box from outside this tree that never heard of the capability lends nothing, and the
+    brief, the journal and the log say the product's documents could not be read this run."""
+    from beeverforge.adapters.sandbox import WorktreeSandbox
+
+    class _Plain(WorktreeSandbox):
+        lend_read_only = None
+
+    caplog.set_level(logging.WARNING)
+    monkeypatch.setenv("BEEVERFORGE_REPO_CACHE", str(tmp_path / "cache"))
+    monkeypatch.setenv("BEEVERFORGE_WORK_DIR", str(tmp_path / "work"))
+    repo = a_code_repository(git_bed, tmp_path / "repo")
+    agent = _ReadsTheProduct()
+    events = InMemoryEventSink()
+    runner = a_runner(repo, a_card(pin=context.pin), agent, tmp_path,
+                      project=a_project(tmp_path), sandbox=_Plain(root=tmp_path / "wt"),
+                      events=events)
+
+    runner.run("#21")
+
+    assert agent.saw["product"] is not None and agent.saw["product"].root == ""
+    assert "The product's documents could not be read this run" in agent.saw["brief"]
+    # THE REASON IS THE BOX'S OWN, said as that: the run also reads what it was lent from inside
+    # the box before it says it is there, and that second net must not be what says this one
+    assert "cannot open a directory read only beside the code" in agent.saw["brief"]
+    # …AND THE REQUIREMENT THE PLATFORM ALREADY READ STILL REACHES THE BUILDER: it is the source of
+    # truth for the card, it travels in the brief and not in the folder, and a box that cannot open
+    # the folder loses nothing of it
+    assert "Every rule of the rule catalogue" in agent.saw["brief"], (
+        "the requirement's text was dropped with the folder the box could not open")
+    assert "### The requirement this card executes — REQ-0011" in agent.saw["brief"]
+    assert "BEEVERFORGE_PRODUCT_MATERIAL_UNREAD" in caplog.text
+    assert any(e.kind == "warning" and "could not be read this run" in e.message
+               for e in events.events), "the journal does not say it"
+    assert list((tmp_path / "work").glob(f"{pm.PREFIX}*")) == [], "the export was not given back"
+
+
+class _RepairsAndReads(_ReadsTheProduct):
+    """The CI repair's builder: records what its brief was handed."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.repaired: dict = {}
+
+    def repair(self, *, sandbox, workspace, context, failure_log) -> AgentRunResult:
+        product = context.product
+        self.repaired = {"product": product}
+        if product is not None and product.root:
+            self.repaired["requirement"] = (pathlib.Path(product.root) / REQUIREMENT_PATH
+                                            ).read_text()
+        (workspace.path / "mapping.py").write_text("RULES = {'R1': 'age', 'R2': 'residence'}\n")
+        return AgentRunResult(ok=True, summary="fixed the check", cost_usd=0.01)
+
+
+def test_a_ci_repair_is_lent_the_product_too(git_bed, context, tmp_path, monkeypatch):
+    """A repair of the open pull request is a builder's pass: its box is lent the product's
+    documents as they are now (K5), and they are given back when it ends."""
+    monkeypatch.setenv("BEEVERFORGE_REPO_CACHE", str(tmp_path / "cache"))
+    monkeypatch.setenv("BEEVERFORGE_WORK_DIR", str(tmp_path / "work"))
+    repo = a_code_repository(git_bed, tmp_path / "repo")
+    card = a_card(pin=context.pin)
+    first = a_runner(repo, card, _ReadsTheProduct(), tmp_path, project=a_project(tmp_path))
+    assert first.run("#21").state is JobState.PR_OPEN
+
+    agent = _RepairsAndReads()
+    again = a_runner(repo, card, agent, tmp_path, project=a_project(tmp_path))
+    again.repair_ci("#21", "FAILED test_mapping.py::test_r2 - KeyError: 'R2'", "https://forge/pr/1")
+
+    product = agent.repaired.get("product")
+    assert product is not None and product.root, "the repair was lent nothing"
+    assert REWRITTEN in agent.repaired["requirement"]
+    assert list((tmp_path / "work").glob(f"{pm.PREFIX}*")) == [], "the export outlived the repair"
+
+
 # ── 8. the harness's own permissions let the pass open what it was lent ──────────────────────────
 
 @pytest.mark.parametrize("role, tools", [
@@ -554,3 +788,173 @@ def test_the_claude_harness_may_read_a_folder_outside_its_working_directory(role
     assert "--add-dir" not in argv
     assert "--permission-mode acceptEdits" in argv, (
         "another mode reads the allow rules differently: measure the read again before changing it")
+
+
+# ── 7. readiness: what lives in the context repository is within reach ───────────────────────────
+
+def _citing(text: str) -> Ticket:
+    return Ticket(id="#5", title="Map the rules", objective="Map each rule to its inputs.",
+                  repo="acme/shop", acceptance_criteria=[AcceptanceCriterion(text=text)])
+
+
+@pytest.mark.parametrize("cites", [
+    "Each rule reads the input given in table B8 of the decision package.",
+    "The mapping is as written in the questionnaire.",
+    "The mapping is as described in documents/rule-catalogue.md.",
+    "The mapping follows REQ-0011 as written in REQ-0011.",
+])
+def test_material_that_lives_in_the_context_repository_is_within_reach(context, cites):
+    from beeverforge.product.readiness import UNCITED_MATERIAL, readiness
+
+    reach = pm.reach_in(context.path)
+    refused = [p.kind for p in readiness(_citing(cites), builder_reach=lambda _p: False)]
+    allowed = [p.kind for p in readiness(_citing(cites), builder_reach=lambda _p: False,
+                                         product_reach=reach)]
+    assert UNCITED_MATERIAL in refused, "this citation was never refused; it proves nothing"
+    assert UNCITED_MATERIAL not in allowed, cites
+
+
+def test_material_the_context_repository_does_not_hold_is_still_refused(context):
+    from beeverforge.product.readiness import UNCITED_MATERIAL, readiness
+
+    card = _citing("Each rule reads the input given in table C4 of the pricing workbook.")
+    found = readiness(card, builder_reach=lambda _p: False,
+                      product_reach=pm.reach_in(context.path))
+    assert [p.kind for p in found] == [UNCITED_MATERIAL]
+    assert "product's documents" in found[0].text
+
+
+def test_the_start_check_asks_the_context_repository(context, tmp_path, monkeypatch):
+    from beeverforge.runtime.temporal.activities import _what_stops_it
+
+    monkeypatch.setenv("BEEVERFORGE_REPO_CACHE", str(tmp_path / "cache"))
+    card = _citing("Each rule reads the input given in table B8 of the decision package.")
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    manifest = Manifest(validate={"test": "pytest"})
+    with_documents: dict = {}
+    assert _what_stops_it(a_project(tmp_path), card, manifest, checkout,
+                          found=with_documents) == []
+    assert with_documents["contract"].suspected == (), "the context repository holds the table"
+    # WITHOUT THE DOCUMENTS the pattern still reads a pointer to material off the card — and at a
+    # start door that is a SUSPICION: nothing is refused for it, the card is not born ready, and
+    # the rehearsal, with the trees open, says whether anything is missing
+    without: dict = {}
+    assert _what_stops_it(a_project(tmp_path, docs_repo=""), card, manifest, checkout,
+                          found=without) == []
+    assert [p.kind for p in without["contract"].suspected] == ["uncited_material"]
+    assert not without["contract"].complete
+
+
+def test_the_tech_leads_view_of_the_queue_asks_the_same(context, tmp_path, monkeypatch):
+    from beeverforge.techlead import sight
+
+    monkeypatch.setenv("BEEVERFORGE_REPO_CACHE", str(tmp_path / "cache"))
+    monkeypatch.setattr(sight, "_manifest_of",
+                        lambda project: Manifest(validate={"test": "pytest"}))
+    card = _citing("Each rule reads the input given in table B8 of the decision package.")
+    verdicts, asked = sight.judge(a_project(tmp_path), [card])
+    assert asked and verdicts == {"5": None}, verdicts
+
+
+def test_a_context_repository_that_cannot_be_read_refuses_nothing_at_the_start_check(
+        tmp_path, monkeypatch, caplog):
+    """THE START CHECK'S OWN RULE: a failure to ASK is not a verdict. The forge answering 5xx, or
+    an expired token, is not the card citing material nobody can open: the card goes on, the run
+    says the documents could not be read, and the log names it."""
+    from beeverforge.runtime.temporal.activities import _what_stops_it
+
+    caplog.set_level(logging.WARNING, logger="beeverforge.product_material")
+    the_forge_serves(monkeypatch, tmp_path / "no-such-repository")
+    monkeypatch.setenv("BEEVERFORGE_REPO_CACHE", str(tmp_path / "cache"))
+    card = _citing("Each rule reads the input given in table B8 of the decision package.")
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+
+    stops = _what_stops_it(a_project(tmp_path), card, Manifest(validate={"test": "pytest"}),
+                           checkout)
+
+    assert [p.kind for p in stops] == [], stops
+    assert "BEEVERFORGE_PRODUCT_MATERIAL_UNREAD" in caplog.text
+
+
+def test_a_context_repository_that_cannot_be_read_does_not_turn_the_tech_leads_view_red(
+        tmp_path, monkeypatch):
+    from beeverforge.techlead import sight
+
+    the_forge_serves(monkeypatch, tmp_path / "no-such-repository")
+    monkeypatch.setenv("BEEVERFORGE_REPO_CACHE", str(tmp_path / "cache"))
+    monkeypatch.setattr(sight, "_manifest_of",
+                        lambda project: Manifest(validate={"test": "pytest"}))
+    card = _citing("Each rule reads the input given in table B8 of the decision package.")
+
+    verdicts, asked = sight.judge(a_project(tmp_path), [card])
+
+    assert asked and verdicts == {"5": None}, (verdicts, asked)
+
+
+def test_a_view_that_could_not_ask_the_context_repository_judges_nothing_it_cites(
+        context, tmp_path, monkeypatch, caplog):
+    """`reaches` raising is a failure to ASK, never a verdict: the view says so in the log and
+    reads everything the repository names as within reach."""
+    from beeverforge.techlead import sight
+
+    def _raises(project):
+        raise OSError("the checkout vanished")
+
+    monkeypatch.setattr(pm, "reaches", _raises)
+    monkeypatch.setattr(sight, "_manifest_of",
+                        lambda project: Manifest(validate={"test": "pytest"}))
+    card = _citing("Each rule reads the input given in table B8 of the decision package.")
+
+    with caplog.at_level(logging.WARNING):
+        verdicts, asked = sight.judge(a_project(tmp_path), [card])
+
+    assert asked and verdicts == {"5": None}, (verdicts, asked)
+    assert "BEEVERFORGE_PRODUCT_REACH_UNREAD" in caplog.text
+
+
+def test_a_card_written_citing_the_context_repository_passes_the_floor(context):
+    from beeverforge.product import cards
+
+    draft = cards.CardDraft(title="Map the rules", objective="Map each rule to its inputs.",
+                            done_when=["Each rule reads the input given in table B8 of the "
+                                       "decision package."])
+    body = ("## Objective\n\nMap each rule to its inputs.\n\n## Acceptance criteria\n\n"
+            "- [ ] Each rule reads the input given in table B8 of the decision package.\n")
+    refused = cards.floor(draft, body, request="r", conversation="c", described=False,
+                          ready=True)
+    allowed = cards.floor(draft, body, request="r", conversation="c", described=False,
+                          ready=True, product_reach=pm.reach_in(context.path))
+    assert any("uncited_material" in p or "cannot open" in p for p in refused), refused
+    assert not any("cannot open" in p for p in allowed), allowed
+
+
+@pytest.mark.parametrize("held, filed", [(True, True), (False, False)],
+                         ids=["the-document-is-there", "the-document-is-not"])
+def test_the_writer_of_a_requirements_cards_is_handed_the_product_reach(tmp_path, held, filed):
+    """Through the module's real vetter: a card of a requirement that cites what the context
+    repository holds is filed, and one citing what it does not hold is still refused."""
+    from types import SimpleNamespace
+
+    from beeverforge.product import cards
+    from tests.test_the_product_owner_opens_a_card_as_described import _module, _Tracker
+
+    if held:
+        (tmp_path / "documents").mkdir()
+        (tmp_path / "documents" / "decision-package.md").write_text("table B8\n")
+    tracker = _Tracker()
+    module = _module(tmp_path, tracker)
+    requirement = SimpleNamespace(number=66, title="Rules", body="b")
+    draft = cards.CardDraft(title="Map the rules", objective="Map each rule to its inputs.",
+                            done_when=["Each rule reads the input given in table B8 of the "
+                                       "decision package."])
+    from beeverforge.product.role import IssueDraft
+
+    issue = IssueDraft(title=draft.title, objective=draft.objective, cites=66,
+                       acceptance_criteria=list(draft.done_when), proves_with=["test"],
+                       depends_on=[])
+
+    kept, why = module._vetter(requirement, tracker)(issue)
+
+    assert (kept is not None) is filed, (kept, why)

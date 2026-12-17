@@ -158,7 +158,7 @@ def test_TODAYS_RUN_a_card_filed_by_hand_while_it_drafts_holds_every_front_namin
     assert got.tracker.created == [], "a front was filed beside the card that appeared meanwhile"
     assert [r.ok for r in got.results] == [False, False, False]
     for result, title in zip(got.results, (STORAGE, HISTORY, EXPORT), strict=True):
-        assert f"segurei a frente “{title}”" in result.detail and "#1000077" in result.detail, (
+        assert f"segurei o cartão “{title}”" in result.detail and "#1000077" in result.detail, (
             result.detail)
 
 
@@ -275,7 +275,7 @@ def _prompt_of(carrying) -> str:
         raise _Asked(prompt)
 
     role = SimpleNamespace(_prompt=lambda instruction, body, schema="": f"{instruction}\n{body}",
-                           _ask=_ask)
+                           _ask=_ask, records_rule="")
     requirement = SimpleNamespace(number=66, title="Versões entregues", path="0066.md", body="b")
     with pytest.raises(_Asked) as asked:
         ProductRole.issues_for(role, sandbox=None, workspace=None, requirement=requirement,

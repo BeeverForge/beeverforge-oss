@@ -55,6 +55,11 @@ LINE_CHARS = 300
 #: Why a resume was not sent: the job is not parked, it is parked on a question with its own
 #: options, or the engine could not be asked.
 NOT_PARKED, DECISION, UNREACHABLE = "not_parked", "decision", "unreachable"
+#: What holds a job that a resume answers (`briefing.held_at`'s words): a park on a person, a
+#: question with its options (answered by one of them), a provider's limit (tried again now). A
+#: merge and a production approval are gates with verbs of their own, and a job nothing can advance
+#: is stopped, not resumed.
+ANSWERED_BY_A_RESUME = ("impediment", "decision", "rate_limit")
 
 _RECOMMENDATION = re.compile(r"\*\*Recommendation\.\*\*\s*(.+?)(?:\n\s*\n|\Z)", re.DOTALL)
 _HEADLINE = re.compile(r"^#+\s*Tech-lead triage\s*[—–-]\s*(.+?)\s*$", re.MULTILINE | re.IGNORECASE)
@@ -116,21 +121,23 @@ def _asks(action) -> tuple[str, ...]:
 
 def parked_of(rows: Iterable[dict], project: str,
               thread_of: Callable[[str], object] | None = None) -> dict[str, Parked]:
-    """The cards of `project` whose job is parked on a person (a state of `briefing.PARKED`), by
-    canonical ref — from the engine's job list (newest first), each with what the tech-lead
-    recommends on its thread (`thread_of(ref)`, asked of the parked ones alone) when there is a
-    `thread_of`, else none. PURE but for `thread_of`.
+    """The cards of `project` whose job is parked on a person — held, by the one definition
+    (`briefing.held_at`), on something a resume answers (`ANSWERED_BY_A_RESUME`) — by canonical
+    ref, from the engine's job list (newest first), each with what the tech-lead recommends on its
+    thread (`thread_of(ref)`, asked of the parked ones alone) when there is a `thread_of`, else
+    none. PURE but for `thread_of`.
 
     LIVE, NOT REMEMBERED: a closed run keeps the state it ended in, and a card whose job was
     stopped while parked is not waiting on anybody (`view._enriched` stamps it `closed`)."""
-    # THE BRIEFING'S PARKED STATES, not a set of this module's own (#482): a card the role is told
-    # is parked (`on_hold`, `needs_refinement`) is in Pending and parked on its card view too
+    # THE ONE DEFINITION OF A HELD JOB, not a set of this module's own (#482): a card whose state
+    # says it is held on a person is in Pending and parked on its card view too, unless what holds
+    # it is a gate with a verb of its own
     from beeverforge.contracts.refs import canonical_ref
-    from beeverforge.product.briefing import PARKED
+    from beeverforge.product.briefing import held_at
 
     out: dict[str, Parked] = {}
     for row in rows:
-        if row.get("project") != project or row.get("state") not in PARKED:
+        if row.get("project") != project or held_at(row) not in ANSWERED_BY_A_RESUME:
             continue
         if row.get("status") != LIVE:
             continue
@@ -277,5 +284,5 @@ def register_of(person, *, private: bool) -> str:
     return ADMIN if getattr(person, "approver", False) else CLIENT
 
 
-__all__ = ["DECISION", "NOT_PARKED", "UNREACHABLE", "Parked", "of_card", "parked_of", "read",
-           "recommendation_of", "register_of", "resume"]
+__all__ = ["ANSWERED_BY_A_RESUME", "DECISION", "NOT_PARKED", "UNREACHABLE", "Parked", "of_card",
+           "parked_of", "read", "recommendation_of", "register_of", "resume"]

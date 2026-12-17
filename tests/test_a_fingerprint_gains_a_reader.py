@@ -68,16 +68,18 @@ def _answer(cites: list[str], title: str = "Billing rules") -> str:
 def _published(tmp_path: Path, *, cites: list[str] | None = None,
                concepts: list[Concept] | None = None) -> tuple[Path, Path]:
     """`(bundle_dir, repo)` — concepts authored against `repo` and written the way the backfill
-    writes them, with the fingerprints `compute_checksums` produces."""
+    writes them, with the fingerprints of the bytes its citations were read from."""
     repo = _repo(tmp_path)
     if concepts is None:
         survey = RepoSurvey(repo=str(repo), modules=[
             SurveyedModule(name="billing", path="billing", purpose="billing",
                            purpose_is_folder_name=True, files=2, file_changes=9)])
-        fingerprints = {c.file: c.sha256 for c in compute_checksums(repo)}
         concepts, _gaps = propose_concepts(
             survey, ask=lambda _p: _answer(cites or ["billing/rules.py:2"]), budget=1,
-            commit="deadbee", fingerprints=fingerprints)
+            commit="deadbee")
+        mapped = {c.file: c.sha256 for c in compute_checksums(repo)}
+        assert all(s.fingerprint == mapped[s.path] for c in concepts for s in c.sources
+                   if s.path in mapped), "the fingerprint is not the checksum of the same bytes"
         assert concepts and concepts[0].sources[0].fingerprint, "the fixture authored nothing"
     bundle = tmp_path / "context" / ".okf" / "repos" / "acme--src"
     write_okf(bundle, manifest=OkfManifest(source_commit="deadbee"), concepts=concepts)
@@ -278,7 +280,11 @@ def _wire(monkeypatch, bundle: Path):
 def test_the_techlead_keeps_a_stale_bundle_AND_names_what_moved(monkeypatch, tmp_path):
     """THE FIRST READER OF THE FINGERPRINT. It has the bundle and the checkout at once, so it is
     where 'the bytes moved' becomes a fact. And it keeps the bundle: one moved file must not cost
-    the tech-lead the other thirty-nine concepts — the gap names which to distrust."""
+    the tech-lead the other thirty-nine concepts.
+
+    AMENDED 2026-12-14 (#1460): the stale description itself is no longer in what it is handed —
+    it was named in the gaps and still opened and believed — and the gap says how many were left
+    out and which folders' code to read instead (`knowledge/reader_view.py`)."""
     from beeverforge.techlead import conversation
 
     bundle, repo = _published(tmp_path)
@@ -288,8 +294,9 @@ def test_the_techlead_keeps_a_stale_bundle_AND_names_what_moved(monkeypatch, tmp
     got, gaps = conversation._bundle_for(_Project(), source=repo)
 
     assert got == bundle, "a stale bundle is still carried into the pack"
-    [gap] = gaps
-    assert "1 of 1 concepts" in gap and "'Billing rules'" in gap
+    assert not list((bundle / "concepts").rglob("*.md")), "its stale description is not"
+    assert gaps == ["1 of 1 descriptions of acme/src do not match its code and were left out: "
+                    "read the code for these areas: `billing/`"]
 
 
 def test_the_techlead_reports_no_gap_for_a_bundle_that_still_holds(monkeypatch, tmp_path):

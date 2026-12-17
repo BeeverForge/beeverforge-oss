@@ -273,12 +273,19 @@ def check(manifest: Manifest, repo_root: Path) -> ConformanceReport:
                 )
             )
 
-    # 3. Declared doc paths should exist (else the ticket points at fantasms).
+    # 3. Declared doc paths should exist (else the ticket points at fantasms). THE RECORDS' GLOB
+    #    IS READ BY THE ONE RESOLVER every reader of it shares (`records.declared`): asked of
+    #    `Path.glob`, a `docs/adr/**` matched the bare folder on 3.12, and an empty folder passed
+    #    here while the builder and Documents found no record in it.
+    from beeverforge.product.records import declared
+
     for role, glob in (
         ("constraints", manifest.docs.constraints),
         ("architecture", manifest.docs.architecture),
     ):
-        if glob and not any(repo_root.glob(glob)):
+        found = declared(repo_root, glob) if role == "constraints" else (
+            any(repo_root.glob(glob)) if glob else True)
+        if glob and not found:
             issues.append(
                 ConformanceIssue(
                     level="warning",
@@ -286,8 +293,9 @@ def check(manifest: Manifest, repo_root: Path) -> ConformanceReport:
                 )
             )
 
-    # 4. Thin docs are allowed but cost autonomy (D-9) — surface it, don't block.
-    if not manifest.docs.constraints:
+    # 4. Thin docs are allowed but cost autonomy (D-9) — surface it, don't block. Records the
+    # product's context repository keeps (T7, `docs.records: context`) are records all the same.
+    if not manifest.docs.constraints and manifest.docs.records != "context":
         issues.append(
             ConformanceIssue(
                 level="warning",

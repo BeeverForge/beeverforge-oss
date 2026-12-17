@@ -312,7 +312,7 @@ def announce(name: str, outcome: Outcome) -> None:
             log.warning("a listener of action %s raised (%s)", name, str(exc)[:160])
 
 
-async def perform(name: str, *, by: Actor, **params: object) -> Outcome:
+async def perform(name: str, /, *, by: Actor, **params: object) -> Outcome:
     """Run one action. Always returns an `Outcome`; only what is not an `Exception` passes through.
 
     That is a cancellation, an interrupt or an exit (`CancelledError`, `KeyboardInterrupt`,

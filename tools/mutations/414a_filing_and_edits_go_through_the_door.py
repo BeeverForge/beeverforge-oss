@@ -60,8 +60,9 @@ MUTATIONS = [
      TABLE_TEST),
 
     ("a drag back to the backlog takes a card a job holds out from under it", TABLE,
-     "    CardEvent.REORDERED: frozenset({State.BACKLOG, State.TODO}),",
-     "    CardEvent.REORDERED: frozenset({State.BACKLOG, State.TODO, State.RUNNING}),"),
+     "    CardEvent.REORDERED: frozenset({State.BACKLOG, State.TODO, State.WAITING_ON_A_PERSON}),",
+     "    CardEvent.REORDERED: frozenset({State.BACKLOG, State.TODO, State.WAITING_ON_A_PERSON,\n"
+     "                                    State.RUNNING}),"),
 
     ("an edit is allowed at the door after the factory read the card", TABLE,
      "    CardEvent.EDITED: frozenset({State.BACKLOG, State.TODO}),",
@@ -86,7 +87,7 @@ MUTATIONS = [
     # re-pinned 2026-10-21: the check reads `WAITING_ON_A_PERSON_KEYS`, the parks and Needs
     # Review (#753)
     ("a parked card is queued by hand under a job still waiting on it", CATALOG,
-     "    parked = event is CardEvent.PROMOTED and stage.key in WAITING_ON_A_PERSON_KEYS",
+     "    parked = stage.key in WAITING_ON_A_PERSON_KEYS",
      "    parked = False"),
 
     # re-pinned 2026-10-04: filing goes through the door (#458) with the board's name (#505)

@@ -717,7 +717,9 @@ def test_it_surveys_this_repository_and_finds_its_own_vocabulary() -> None:
     result = survey(Path(__file__).resolve().parent.parent)
     assert result.module_count > 20
     terms = {t.term for t in result.terms}
-    assert {"ticket", "board", "project"} <= terms, sorted(terms)[:20]
+    # the words this codebase speaks most: it says "card" where it once said "ticket" (the
+    # contracts keep `Ticket`, the prose and the roles moved to "card"), so ranking finds "card"
+    assert {"card", "board", "project"} <= terms, sorted(terms)[:20]
     scripts = [e for e in result.entry_points if e.kind == "console script"]
     assert any("beeverforge.cli" in e.target for e in scripts)
     # `endswith`, not equality: the add-on packages under addons/ carry a pyproject of their own

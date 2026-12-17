@@ -7,7 +7,7 @@ card ids — reading the board is a query, and moving a card is a state change.
 
     "To Do"        stateMappings {"Issue": "To Do"}
     "Doing"        stateMappings {"Issue": "Doing"}
-    "Needs Action" stateMappings {"Issue": "Needs Action"}
+    "Needs Tech Intervention" stateMappings {"Issue": "Needs Action"}
 
 WHAT ONLY A LIVE CALL WOULD HAVE TOLD US — every one of these was found against a live Azure
 DevOps project (`{org}/{project}` below), and every one of them would have been a plausible-looking
@@ -49,6 +49,7 @@ import logging
 import urllib.parse
 
 from beeverforge.adapters.azure_devops import AzureDevOpsClient, epic_subtree, within_epic
+from beeverforge.adapters.board.columns import legacy_spellings
 from beeverforge.contracts import JobState
 from beeverforge.contracts.refs import canonical_ref, qualify_ref, ref_number, split_repo_ref
 
@@ -95,7 +96,7 @@ DEFAULT_COLUMNS: dict[str, str] = {
     "todo": "To Do",
     "in_progress": "Doing",
     "in_review": "In review",
-    "needs_action": "Needs Action",
+    "needs_action": "Needs Tech Intervention",
     "done": "Done",
 }
 
@@ -392,6 +393,44 @@ class AzureBoardsBoard:
             return None
         self._columns_cache = got
         return got
+
+    def rename_column(self, *, key: str, name: str) -> str | None:
+        """Rename the board COLUMN of stage `key` to `name` through the board's columns route.
+
+        ONLY THE COLUMN'S NAME CHANGES. The route takes the whole list back, so every column is
+        sent as it was read — its `stateMappings` included — and the work item STATE a column maps
+        is untouched: a card stays in the same state and therefore in the same column. Returns the
+        old name, or `None` when the column already carried `name`. Raises `ColumnRenameRefused`
+        when the board has no such stage, another column has the name, or the board or the write
+        could not be done."""
+        from beeverforge.adapters.board.columns import (
+            ColumnRenameRefused,
+            key_for,
+            renamed_in_place,
+        )
+
+        cols = self._board_columns()
+        if cols is None:
+            raise ColumnRenameRefused("the board's columns could not be read, so nothing was "
+                                      "renamed.")
+        rows = [(key_for(str(c.get("name") or ""), renamed=self._names) or f"?{i}",
+                 str(c.get("name") or "")) for i, c in enumerate(cols)]
+        old = renamed_in_place(key, name, rows)
+        if old is None:
+            return None
+        wanted = str(name).strip()
+        body = [{**c, "name": wanted} if str(c.get("name") or "") == old else dict(c)
+                for c in cols]
+        try:
+            self._client(team=True).call(
+                "PUT", f"work/boards/{urllib.parse.quote(self._resolve_board() or '')}/columns",
+                body=body)
+        except Exception as exc:  # noqa: BLE001 — said to the person, with the cause
+            raise ColumnRenameRefused(
+                f"Azure Boards did not accept the rename ({str(exc)[:300]}); nothing was "
+                f"renamed.") from exc
+        self._columns_cache = None
+        return old
 
     def _board_types(self) -> list[str] | None:
         """The work item types this board carries, taken from the columns' own `stateMappings`.
@@ -712,6 +751,9 @@ class AzureBoardsBoard:
             # is case-insensitive and Azure DevOps's need not be.
             match = next((n for n in known if n.lower() == wanted.lower()), None)
             if match is None:
+                match = next((n for old in legacy_spellings(wanted) for n in known
+                              if n.lower() == old.lower()), None)
+            if match is None:
                 log.error("BEEVERFORGE_BOARD_UNKNOWN_COLUMN %s/%s: the board has no column "
                           "named %r "
                           ""
@@ -889,6 +931,10 @@ class AzureBoardsBoard:
             return False
         column = next((c for c in cols
                        if str(c.get("name") or "").lower() == target.lower()), None)
+        if column is None:
+            # A board not yet renamed still says the old name (`board_rename_column` renames it).
+            column = next((c for old in legacy_spellings(target) for c in cols
+                           if str(c.get("name") or "").lower() == old.lower()), None)
         if column is None:
             log.error("BEEVERFORGE_BOARD_MOVE_FAILED %s/%s issue=%s -> %r: the board has no such "
                       "column "

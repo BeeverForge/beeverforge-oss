@@ -44,6 +44,8 @@ FLOOR_ROWS: dict[str, str] = {
     "requeue": "card_move",
     "reorder": "product_reorder",
     "recheck": "recheck",
+    # the project's pipeline, run for the evidence of a card's tests (`runtime/test_evidence.py`)
+    "tests": "run_card_tests",
 }
 
 #: An optional ticket ref riding on the instruction — `merge #87`, `faz o merge do 90`,
@@ -212,6 +214,12 @@ _PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
         r"(?<![\w-])(?:check|verifica(?:r)?|confere|conferir)\s+(?:the\s+|o\s+|a\s+)?"
         r"(?:deploy|ci|build|pipeline)\s+(?:of|for|from|da)?\s*(?:job\s+|ticket\s+|card\s+)?"
         + _REF_REQUIRED + r"\s+(?:again|de\s+novo|novamente)", re.I)),
+    # THE TESTS OF A CARD, run on the project's pipeline for their evidence: a verb, "the tests" and
+    # the card, so a sentence about tests stays one.
+    ("tests", re.compile(
+        r"(?<![\w-])(?:" + _MAY + r"(?:rodar|executar|run)|run|roda(?:r)?|executa(?:r)?)\s+"
+        r"(?:the\s+|os\s+)?(?:tests?|testes?)\s+(?:of|for|from|d[eoa]|para\s+o)\s*"
+        r"(?:job\s+|ticket\s+|card\s+|cart[ãa]o\s+)?" + _REF_REQUIRED, re.I)),
     # THE BACKLOG'S ORDER (#1027): at least two cards, in the order said.
     ("reorder", re.compile(
         r"(?<![\w-])(?:re-?order|reordena(?:r)?)\s+(?:the\s+)?(?:queue\s+|backlog\s+|fila\s+)?"

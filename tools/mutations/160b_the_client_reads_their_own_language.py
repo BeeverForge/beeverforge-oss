@@ -9,10 +9,11 @@ MUTATIONS = [
     # RE-PINNED (#490): the requirement's sentence is picked by `_named_as_filed`, which names a
     # requirement since removed as it was filed
     ("the delivery announcement welds Portuguese again", FOLLOWUP,
+     # re-pinned 2026-12-11 (K8): the sentence also names a delivered document
      "    if (loop.context or {}).get(\"defect\"):\n"
      "        return _say(_DELIVERED_DEFECT, language).format(sig=sig)\n"
-     "    return _named_as_filed(loop, corpus, language, _DELIVERED_FILED, _DELIVERED_REQ, "
-     "sig=sig)",
+     "    return (_named_as_filed(loop, corpus, language, _DELIVERED_FILED, _DELIVERED_REQ, "
+     "sig=sig)\n            + documents_line(loop, language=language))",
      '    if (loop.context or {}).get("defect"):\n'
      '        return f"{sig}o problema que foi reportado aqui está corrigido."\n'
      '    return f"{sig}o que foi pedido no requisito {loop.subject} está pronto."'),
@@ -53,14 +54,15 @@ MUTATIONS = [
     # #414), which a card's `Loops("deliver")` reaches
     # RE-PINNED (#490): the announcement is handed the corpus on the next line
     ("…and to the delivery announcement", "beeverforge/lifecycle/loops.py",
-     "                text = (followup.delivered_text(loop, agent_name=agent, language=language,",
-     "                text = (followup.delivered_text(loop, agent_name=agent,",
+     # re-pinned 2026-12-11 (K8): the delivery is said of the loop with its documents
+     "                text = (followup.delivered_text(said_of, agent_name=agent, language=language,",
+     "                text = (followup.delivered_text(said_of, agent_name=agent,",
      E2E),
 
     ("…and to the release question", ACT,
      "            where=where, agent_name=name,\n"
-     '            language=getattr(project, "language", None))',
-     "            where=where, agent_name=name)"),
+     "            language=await asyncio.to_thread(events.language_of, project))\n",
+     "            where=where, agent_name=name)\n"),
 
     # ── the guard's own reach ───────────────────────────────────────────────────────────────────
     # RE-PINNED 2026-09-24 (#267 slice 3): the walk reads two files of the round now, one level in

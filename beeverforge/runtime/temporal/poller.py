@@ -21,6 +21,7 @@ with workflow.unsafe.imports_passed_through():
     from beeverforge.runtime.temporal.activities import (
         announce_rate_pause,
         available_slots,
+        ready_to_start,
         scan_projects,
         scan_todo,
         start_jobs,
@@ -29,11 +30,21 @@ with workflow.unsafe.imports_passed_through():
     from beeverforge.runtime.temporal.io import (
         PollInput,
         RatePauseInput,
+        ReadyInput,
         ScanInput,
         StartJobsInput,
     )
 
 _RETRY = RetryPolicy(maximum_attempts=3, initial_interval=timedelta(seconds=5))
+
+#: READY BEFORE THE LANE (ready-before-the-lane): the patch under which a tick asks the pre-flight
+#: of every card it would start, before the job exists. A tick replayed from a history written
+#: before it never scheduled that activity, and replays without it (TMPRL1100).
+READY_BEFORE_THE_LANE = "ready-before-the-lane"
+#: How long the door may take for the cards of one tick: one rehearsal per card at most (a card
+#: with a verdict for its text and its commits costs none), each bounded by the harness's own
+#: budget; the poller asks for at most a lane's worth of cards.
+_READY_PER_CARD = timedelta(minutes=20)
 
 #: THE HISTORY'S NAMES, NOT THE PLATFORM'S. A tick that was in flight when the worker was
 #: replaced replays its history against this code, and its first command scheduled an activity
@@ -85,6 +96,26 @@ class PollWorkflow:
             if not issues:
                 continue
             take = issues[:slots]  # only as many as the floor can take, in board order
+            if workflow.patched(READY_BEFORE_THE_LANE):
+                # NO CARD TAKES THE LANE BEFORE IT IS VERIFIED: the door runs here, before any job
+                # of it exists. A card it does not verify was routed by its cause — out of the
+                # queue — and is not started, so the next tick finds the next card first. A card
+                # whose door COULD NOT RUN at a gate stays in the queue and is tried again: it
+                # is at the head of its lane until the door runs, and the operators are told
+                # after `ready.TRIES` doors.
+                try:
+                    take = await workflow.execute_activity(
+                        ready_to_start, ReadyInput(project=p["project"], issues=take),
+                        start_to_close_timeout=_READY_PER_CARD * max(1, len(take)),
+                        heartbeat_timeout=timedelta(seconds=120),
+                        retry_policy=RetryPolicy(maximum_attempts=1))
+                except Exception as exc:  # noqa: BLE001 — nothing starts; the next tick asks again
+                    workflow.logger.warning(
+                        "%s: the door before the lane did not answer (%s) — nothing of it is "
+                        "started this tick", p["project"], exc)
+                    continue
+                if not take:
+                    continue
             started[p["project"]] = await workflow.execute_activity(
                 start_jobs,
                 StartJobsInput(project=p["project"], issues=take, sandbox=inp.sandbox),

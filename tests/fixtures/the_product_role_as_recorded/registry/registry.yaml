@@ -12,6 +12,8 @@ projects:
       kind: github
       options: {}
       repo: tidewater/tidewater
+    comments_waiting_cap: 40
+    door: null
     enabled: true
     factory_board: null
     forge:

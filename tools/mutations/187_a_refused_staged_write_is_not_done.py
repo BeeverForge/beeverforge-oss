@@ -60,8 +60,8 @@ MUTATIONS = [
      "        return _client_detail(result.detail, lang, project=project)\n",
      REFUSED),
     ("a `Refused` carries no word", CONFIRM,
-     "    return Refused(head + _client_detail(detail, lang, project=project), refusal=word)\n",
-     "    return Refused(head + _client_detail(detail, lang, project=project), refusal=\"\")\n",
+     '    return Refused(head + why, refusal=word)\n',
+     '    return Refused(head + why, refusal="")\n',
      REFUSED),
 
     ("REVIEW OF #440: the breakdown that did not start is a plain sentence again", CONFIRM,
@@ -71,9 +71,10 @@ MUTATIONS = [
 
     # 3. the word crosses the worker
     ("the answer activity's dict drops the refusal", ACTIVITIES,
+     # re-pinned 2026-12-11: the dict carries what the yes filed beside it (K3)
      '    return {"outcome": str(code or ""), "message": str(sentence or ""),\n'
-     '            "refusal": str(getattr(sentence, "refusal", "") or "")}\n',
-     '    return {"outcome": str(code or ""), "message": str(sentence or "")}\n',
+     '            "refusal": str(getattr(sentence, "refusal", "") or ""),\n',
+     '    return {"outcome": str(code or ""), "message": str(sentence or ""),\n',
      REFUSED),
 
     # 4. the row maps each outcome

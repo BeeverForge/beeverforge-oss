@@ -191,6 +191,11 @@ def read_board(project, *, token: str | None = None, limit: int = _LIMIT,
     return _window(tickets, limit), error
 
 
+def newest(tickets: list[Ticket]) -> list[Ticket]:
+    """What `read_board` answers by default, from a whole read the caller already holds."""
+    return _window(tickets, _LIMIT)
+
+
 def _window(tickets: list[Ticket], limit: int) -> list[Ticket]:
     """The `limit` most recently updated of `tickets`, in the order they came — or all of them.
 
@@ -642,14 +647,28 @@ def _platform_authors() -> set[str]:
     return {a.strip().lower() for a in (BOT_AUTHOR, bot_identity().login or "") if a.strip()}
 
 
+def is_the_platforms_login(author: str) -> bool:
+    """Whether `author` is EXACTLY one of the platform's own posting identities, as the deployment
+    names them — never a login that merely reads like one (`by_the_platform` also takes any app's
+    and any name carrying a diagnosis marker, which is right for leaving a comment out and wrong
+    for believing what one says)."""
+    return bool((author or "").strip()) and author.strip().lower() in _platform_authors()
+
+
 def by_the_platform(author: str, body: str) -> bool:
     """Whether the platform itself wrote a comment (#482): by its own posting identity — one it
     names, an app's `…[bot]` login, or one carrying a diagnosis marker (the tech-lead signing as
     itself) — or, where that is not known, by its own marks: the tech-lead's diagnosis, the job's
     hold comment, the door's note, the product role's signature, the gather's question. PURE but
     for the deployment's environment."""
+    from beeverforge.techlead.comments import is_a_reply
+
     who = (author or "").strip().lower()
     if who.endswith("[bot]") or who in _platform_authors():
+        return True
+    # THE TECH LEAD'S REPLY TO A COMMENT, WHATEVER IDENTITY POSTED IT: a hosted tracker written
+    # through a person's token has no bot login to know it by, and its own mark is the platform's
+    if is_a_reply(body):
         return True
     if any(m in who for m in _DIAGNOSIS_MARKERS):
         return True
@@ -674,16 +693,28 @@ def said_by_people(thread, *, limit: int = PEOPLE_SAID) -> list[dict] | None:
     known to be a person's, and is left out too. What people said is shown, credentials withheld.
     PURE but for the deployment's environment."""
     from beeverforge.product.model import scrub_credentials
+    from beeverforge.product.voice import instruction_said_by
 
     if thread is None:
         return None
-    kept = [c for c in thread if str(getattr(c, "author", "") or "").strip()
-            and not by_the_platform(str(getattr(c, "author", "") or ""),
-                                    str(getattr(c, "body", "") or ""))]
-    return [{"author": str(getattr(c, "author", "") or ""),
-             "body": scrub_credentials(str(getattr(c, "body", "") or "")),
-             "created_at": str(getattr(c, "created_at", "") or "")}
-            for c in kept[-limit:]] if limit > 0 else []
+    kept: list[dict] = []
+    for c in thread:
+        author = str(getattr(c, "author", "") or "")
+        body = str(getattr(c, "body", "") or "")
+        # A PERSON'S INSTRUCTION THE PLATFORM WROTE ON THEIR BEHALF (K3) IS THEIRS: said by them,
+        # in their words — the next run is handed it as theirs (K7). WHO POSTED IT is kept beside
+        # them (`posted_by`): the note's wording is on every card, so whether the platform really
+        # wrote it is asked before the words bind anybody (`endings.instruction_for`)
+        carried = {}
+        theirs = instruction_said_by(body)
+        if theirs is not None:
+            carried = {"posted_by": author}
+            author, body = theirs
+        elif not author.strip() or by_the_platform(author, body):
+            continue
+        kept.append({"author": author, "body": scrub_credentials(body),
+                     "created_at": str(getattr(c, "created_at", "") or ""), **carried})
+    return kept[-limit:] if limit > 0 else []
 
 
 #: What the classifier is told when the ticket's history could NOT be read.

@@ -112,8 +112,13 @@ _SCHEMA = (
            author     TEXT NOT NULL DEFAULT '',
            body       TEXT NOT NULL DEFAULT '',
            created_at TEXT NOT NULL,
+           by_operator INTEGER NOT NULL DEFAULT 0,
            PRIMARY KEY (project, ref, seq)
        )""",
+    # What was said since a moment, across the board (`LocalTracker.commented_since`): asked every
+    # minute, so it costs what was written and not what the board holds.
+    """CREATE INDEX IF NOT EXISTS comments_as_they_were_written
+           ON comments (project, created_at)""",
     """CREATE TABLE IF NOT EXISTS labels (
            project TEXT NOT NULL,
            ref     INTEGER NOT NULL,
@@ -214,6 +219,9 @@ _ADDED_COLUMNS = (
     # the column existed. Every card that ENTERS a column afterwards joins it below them
     # (`_TRIGGERS`), and a person's order rewrites the whole column (`LocalBoard.place_after`).
     ("cards", "position", "INTEGER NOT NULL DEFAULT 0"),
+    # Whether the door that wrote a comment admitted its writer as an operator (`card_comment`).
+    # `0` for every comment written before the column existed: nobody's word is never a yes.
+    ("comments", "by_operator", "INTEGER NOT NULL DEFAULT 0"),
 )
 
 #: A CARD THAT ENTERS A COLUMN JOINS IT AT THE BOTTOM, whoever moved it there (#512).

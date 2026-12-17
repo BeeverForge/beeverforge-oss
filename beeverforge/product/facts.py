@@ -167,6 +167,36 @@ def render_decisions(rows: list[Loop]) -> str:
     return "\n".join(lines) + "\n"
 
 
+#: How many of a conversation's writes `decisions.md` lists, the newest; the rest are counted.
+WRITTEN_MAX = 400
+
+
+def render_written(rows: list[dict]) -> str:
+    """WHAT EVERY YES OF THIS CONVERSATION WROTE, card by card — `rows` are the transcript's
+    (`transcript.rows_of`), and each carries what the platform recorded of it: the act, the card,
+    who said yes, whether it was written, and the sentence that says the decision. Asked the next
+    morning which cards twelve confirmed waits were about, the role had only its own sentences."""
+    lines = ["## What the yeses of this conversation wrote, card by card", "",
+             "The platform's record, newest first. Answer \"did you record it?\" and \"which "
+             "cards?\" "
+             "from here, and never from what you remember saying. A card not listed was not "
+             "written in this conversation.", ""]
+    found = []
+    for row in sorted(rows, key=lambda r: str(r.get("ts") or ""), reverse=True):
+        extra = row.get("extra") if isinstance(row.get("extra"), dict) else {}
+        for one in extra.get("performed") or ():
+            outcome = ("written" if one.get("written") else "already so, nothing new written"
+                       if one.get("unchanged") else "NOT written")
+            by = f" — the yes of {one['by']}" if one.get("by") else ""
+            found.append(f"- {str(row.get('ts') or '?')[:16]} {one.get('act') or '?'} "
+                         f"{one.get('card') or ''} — {outcome}{by}: {one.get('said') or ''}")
+    if not found:
+        return "\n".join([*lines, "No yes has written anything in this conversation."]) + "\n"
+    more = len(found) - WRITTEN_MAX
+    return "\n".join([*lines, *found[:WRITTEN_MAX],
+                      *([f"- and {more} older ones, not listed"] if more > 0 else [])]) + "\n"
+
+
 def _loop_line(loop: Loop) -> str:
     asked = str((loop.context or {}).get("asked", "") or "").strip()
     chased = f", chased {loop.chased_ts[:10]}" if loop.chased_ts else ""
@@ -186,7 +216,7 @@ def _number(card) -> int:
 
 def gather(project_name: str, cards, *, read=None, model=None, speaker: str = "",
            chain: str = "", audience: str = "internal",
-           found: dict[str, str] | None = None) -> tuple[dict[str, str], list[str]]:
+           found: dict[str, str] | None = None, written=None) -> tuple[dict[str, str], list[str]]:
     """`(files, gaps)` — the pack's files, and every fact that could NOT be gathered.
 
     Without a `model` these are the three renderings below. With the product's read model
@@ -204,6 +234,15 @@ def gather(project_name: str, cards, *, read=None, model=None, speaker: str = ""
     from beeverforge.product.model import Names, finish, render
 
     files, gaps = _pack(project_name, cards, read=read)
+    if written is not None:
+        # WHAT EACH YES OF THIS CONVERSATION WROTE, beside the decisions it asked for: `written`
+        # reads the conversation's own lines, and a read that failed is a gap, never "no yes"
+        try:
+            files["decisions.md"] = "\n".join(
+                x for x in (files.get("decisions.md"), render_written(written())) if x)
+        except Exception as exc:  # noqa: BLE001 — a gap, with its reason
+            gaps.append(f"what a yes wrote in this conversation could not be read ({exc}) — it is "
+                        f"not known, never that nothing was written")
     files.update({name: text for name, text in (found or {}).items()
                   if name.startswith(f"{FOUND_DIR}/")})
     names = Names(getattr(model, "people", ()) or (), speaker=speaker)
