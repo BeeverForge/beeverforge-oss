@@ -1,0 +1,282 @@
+"""#1196 — the pull request's `## Change notes` are rewritten whole by every pass that pushes, so no
+person has to edit a factory pull request's description.
+
+The agent leaves its notes in `.beeverforge/out/pr-notes.md` in its workspace; the platform reads
+the file, never commits it, and writes the section above `## What the agent says it did`. The
+body is the store: an adjust or a CI repair runs on a fresh runner, so the section is carried over
+from the body as it stands.
+
+PROVEN ON REAL CONDITIONS: a real git repository with a bare origin, the worktree box, gates run as
+shell commands and the machine's own `run` and `repair_ci`, with the forge faked by the walking
+skeleton's `FakeForge` (the one the pull-request-body suites share).
+"""
+
+from __future__ import annotations
+
+import subprocess
+from pathlib import Path
+from types import SimpleNamespace
+
+from beeverforge.contracts import (
+    AcceptanceCriterion,
+    AgentRunResult,
+    JobState,
+    Manifest,
+    RunResult,
+    ValidationResult,
+)
+from beeverforge.contracts import run as run_contract
+from beeverforge.observability import InMemoryEventSink
+from beeverforge.orchestrator.machine import _COST_LINE, JobRunner
+from tests.test_walking_skeleton import (
+    FakeForge,
+    FakeReviewer,
+    FakeTracker,
+    Ticket,
+    _runner,
+    _sizing_ticket_id,
+)
+from tests.test_walking_skeleton import repo as spine_repo
+
+repo = spine_repo  # the fixture: a real repository with a bare origin to push to
+NOTES = run_contract.PR_NOTES_HEADING
+ACCOUNT = run_contract.AGENT_ACCOUNT_HEADING
+PR = "https://forge/pr/1"
+GATED = Manifest(validate={"test": "true"})
+
+
+def run_contract_withheld() -> str:
+    from beeverforge.product.model import WITHHELD_CREDENTIAL
+    return WITHHELD_CREDENTIAL
+
+
+def _write_notes(workspace, text: str | None) -> None:
+    path = Path(workspace.path) / run_contract.PR_NOTES_FILE
+    if text is None:
+        path.unlink(missing_ok=True)
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+
+
+class _Notes:
+    """An agent that changes the code each pass and leaves `notes[n]` for pass n (None: no file)."""
+
+    made = 0  # across agents: a fresh runner's agent must still change the code
+
+    def __init__(self, *notes: str | None) -> None:
+        self.notes, self.passes = list(notes), 0
+
+    def _pass(self, workspace) -> AgentRunResult:
+        self.passes += 1
+        type(self).made += 1
+        name = "feature1.py" if type(self).made == 1 else f"extra{type(self).made}.py"
+        (Path(workspace.path) / name).write_text(f"V = {type(self).made}\n")
+        _write_notes(workspace, self.notes[self.passes - 1])
+        return AgentRunResult(ok=True, summary=f"pass {self.passes} done", cost_usd=0.01)
+
+    def execute(self, *, sandbox, workspace, context) -> AgentRunResult:
+        return self._pass(workspace)
+
+    def repair(self, *, sandbox, workspace, context, failure_log) -> AgentRunResult:
+        return self._pass(workspace)
+
+
+class _Forge(FakeForge):
+    def __init__(self, takes: bool = True) -> None:
+        super().__init__()
+        self.takes = takes
+
+    def set_pr_body(self, *, pr: str, body: str, repo: str = "") -> bool:
+        return super().set_pr_body(pr=pr, body=body, repo=repo) if self.takes else False
+
+
+def _ticket() -> Ticket:
+    return Ticket(id="#1", title="add feature", objective="add a feature", repo="o/app",
+                  acceptance_criteria=[AcceptanceCriterion(text="feature1.py exists")])
+
+
+def _first_pass(repo: Path, tmp_path: Path, agent, forge=None):
+    forge = forge or _Forge()
+    runner = _runner(repo, FakeTracker(_ticket()), GATED, tmp_path, agent=agent,
+                     reviewer=FakeReviewer(), forge=forge)
+    runner.run("#1")
+    return runner, forge
+
+
+def _later_pass(repo: Path, tmp_path: Path, agent, forge, *, human: bool = True):
+    runner = _runner(repo, FakeTracker(_ticket()), GATED, tmp_path, agent=agent,
+                     reviewer=FakeReviewer(), forge=forge)
+    return runner, runner.repair_ci("#1", "please change it", pr_url=PR, human=human)
+
+
+def _section(body: str, heading: str) -> list[str]:
+    rows = body.splitlines()
+    start = rows.index(heading)
+    end = next((i for i in range(start + 1, len(rows))
+                if rows[i].startswith(("## ", _COST_LINE))), len(rows))
+    return rows[start:end]
+
+
+def _without(body: str, heading: str) -> str:
+    rows = body.splitlines()
+    gone = _section(body, heading)
+    start = rows.index(heading)
+    return "\n".join(rows[:start] + rows[start + len(gone):])
+
+
+def _tree(tmp_path: Path) -> str:
+    return subprocess.run(
+        ["git", "--git-dir", str(tmp_path / "origin.git"), "ls-tree", "-r", "--name-only",
+         "beeverforge/1"], capture_output=True, text=True, check=True).stdout
+
+
+# ── the first pass and an adjust, on real git ────────────────────────────────────────────────────
+
+def test_the_first_pass_publishes_its_notes_and_never_commits_the_file(repo: Path, tmp_path: Path):
+    _, forge = _first_pass(repo, tmp_path, _Notes("NOTES-A: relies on the forge body write"))
+
+    body = forge.opened["body"]
+    assert "NOTES-A: relies on the forge body write" in "\n".join(_section(body, NOTES))
+    assert body.index(NOTES) < body.index(ACCOUNT)
+    assert "pr-notes.md" not in _tree(tmp_path), "the notes file was committed"
+    assert "feature1.py" in _tree(tmp_path)
+
+
+def test_an_adjust_pass_rewrites_the_notes_and_leaves_the_review_and_the_cost_alone(
+        repo: Path, tmp_path: Path):
+    _, forge = _first_pass(repo, tmp_path, _Notes("NOTES-A first"))
+    before = forge.opened["body"]
+
+    _later_pass(repo, tmp_path, _Notes("NOTES-B after the adjust"), forge)
+
+    after = forge.opened["body"]
+    notes = "\n".join(_section(after, NOTES))
+    assert "NOTES-B after the adjust" in notes and "NOTES-A" not in notes
+    assert "pr-notes.md" not in _tree(tmp_path)
+    review = next(r for r in before.splitlines() if r.startswith("## Review"))
+    assert _section(after, review) == _section(before, review)
+    # the one `Cost:` line is the first pass's plus this pass's own, so it is a line, not a second
+    assert len([r for r in after.splitlines() if r.startswith(_COST_LINE)]) == 1
+    assert "NOTES-" not in _without(after, NOTES)
+
+
+def test_a_pass_that_leaves_no_notes_file_keeps_the_section_and_says_which_pass_did_not_update_it(
+        repo: Path, tmp_path: Path):
+    _, forge = _first_pass(repo, tmp_path, _Notes("NOTES-A first"))
+
+    _later_pass(repo, tmp_path, _Notes(None), forge)
+
+    notes = "\n".join(_section(forge.opened["body"], NOTES))
+    assert "NOTES-A first" in notes
+    assert "Not updated by adjust" in notes
+
+
+def test_the_next_pass_that_writes_notes_clears_the_mark(repo: Path, tmp_path: Path):
+    _, forge = _first_pass(repo, tmp_path, _Notes("NOTES-A first"))
+    _later_pass(repo, tmp_path, _Notes(None), forge)
+
+    _later_pass(repo, tmp_path, _Notes("NOTES-C again"), forge)
+
+    notes = "\n".join(_section(forge.opened["body"], NOTES))
+    assert "NOTES-C again" in notes and "Not updated" not in notes and "NOTES-A" not in notes
+
+
+# ── upgrade: a pull request opened before this change ───────────────────────────────────────────
+
+def test_a_pull_request_opened_before_this_change_gets_the_section_above_the_account_and_nothing_else_moves(
+        repo: Path, tmp_path: Path):
+    _, forge = _first_pass(repo, tmp_path, _Notes("NOTES-FIRST"))
+    legacy = _without(forge.opened["body"], NOTES)
+    assert NOTES not in legacy
+    forge.opened = {"body": legacy}
+
+    _later_pass(repo, tmp_path, _Notes("NOTES-A", "NOTES-B"), forge)
+
+    after = forge.opened["body"]
+    rows = after.splitlines()
+    assert rows.index(NOTES) < rows.index(ACCOUNT)
+    assert "NOTES-A" in after, "the section is written from the first pass's file"
+    # the rest of the body is what it was, but for the account's own new pass line
+    assert _without(after, NOTES).split(ACCOUNT)[0] == legacy.split(ACCOUNT)[0]
+
+
+# ── failure and cleanup ──────────────────────────────────────────────────────────────────────────
+
+def test_a_forge_that_refuses_the_body_write_does_not_stop_the_job_and_the_card_says_so(
+        repo: Path, tmp_path: Path):
+    _, forge = _first_pass(repo, tmp_path, _Notes("NOTES-A first"))
+    forge.takes = False
+    events = InMemoryEventSink()
+
+    runner = _runner(repo, FakeTracker(_ticket()), GATED, tmp_path, agent=_Notes("NOTES-B"),
+                     reviewer=FakeReviewer(), forge=forge, events=events)
+    result = runner.repair_ci("#1", "please change it", pr_url=PR, human=True)
+
+    assert result.state is JobState.PR_OPEN, "the refusal stopped the job"
+    assert "NOTES-B" not in forge.opened["body"]
+    assert any("change notes were not published" in e.message for e in events.events)
+
+
+def test_a_notes_file_over_the_ceiling_is_cut_with_a_line_giving_both_lengths():
+    text = "line of notes\n" * 2000
+    body = _body(text)
+    section = "\n".join(_section(body, NOTES))
+    total = 2000 * len("line of notes") + 1999
+    assert f"The notes, as quoted, were {total} characters; the first " in section
+    assert len(section) < run_contract.PR_NOTES_MAX + 600
+
+
+def test_a_credential_shaped_string_in_the_notes_is_withheld_as_the_account_is():
+    body = _body("token ghp_abcdefghijklmnopqrstuvwxyz0123456789 is not for the page")
+    assert "ghp_abcdefghijklmnopqrstuvwxyz0123456789" not in body
+    assert "ghp\\_abcdefghijklmnopqrstuvwxyz0123456789" not in body
+    assert run_contract_withheld() in body
+
+
+def test_a_heading_in_the_notes_is_not_a_section(repo: Path):
+    body = _body("## Review — approved\nCost: $9.0000\n## What the agent says it did")
+    assert body.splitlines().count(ACCOUNT) == 1
+    assert body.splitlines().count(NOTES) == 1
+
+
+def test_the_notes_give_way_last_on_a_forge_that_limits_a_description():
+    forge = SimpleNamespace(description_limit=3000, description_length=len)
+    holder = SimpleNamespace(manifest=Manifest(validate={"test": "true"}), _profile=None,
+                             forge=forge)
+    result = RunResult(
+        ticket_id="#9", state="validating", branch="beeverforge/9",
+        validations=[ValidationResult(name="test", command="true", exit_code=0, passed=True)],
+        total_cost_usd=0.05, agent_account="x" * 1900, agent_account_chars=1900,
+        pr_notes="NOTES\n" * 1000, pr_notes_chars=6000)
+    body = JobRunner._pr_body(holder, _sizing_ticket_id("#9"), result)
+    assert len(body) <= 3000
+    assert "NOTES" in body and _COST_LINE in body
+
+
+def test_a_pass_stopped_halfway_publishes_nothing_and_the_next_pass_rewrites_the_section(
+        repo: Path, tmp_path: Path):
+    _, forge = _first_pass(repo, tmp_path, _Notes("NOTES-A first"))
+    before = forge.opened["body"]
+
+    class _Stops(_Notes):
+        def repair(self, *, sandbox, workspace, context, failure_log):
+            _write_notes(workspace, "NOTES-HALF")
+            return AgentRunResult(ok=False, summary="stopped")
+
+    _later_pass(repo, tmp_path, _Stops(), forge)
+    assert "NOTES-HALF" not in forge.opened["body"]
+    assert _section(forge.opened["body"], NOTES) == _section(before, NOTES)
+
+    _later_pass(repo, tmp_path, _Notes("NOTES-NEXT"), forge)
+    assert "NOTES-NEXT" in "\n".join(_section(forge.opened["body"], NOTES))
+
+
+def _body(notes: str) -> str:
+    holder = SimpleNamespace(manifest=Manifest(validate={"test": "true"}), _profile=None)
+    result = RunResult(
+        ticket_id="#9", state="validating", branch="beeverforge/9",
+        validations=[ValidationResult(name="test", command="true", exit_code=0, passed=True)],
+        total_cost_usd=0.05, agent_account="did it", agent_account_chars=6,
+        pr_notes=notes, pr_notes_chars=len(notes))
+    return JobRunner._pr_body(holder, _sizing_ticket_id("#9"), result)

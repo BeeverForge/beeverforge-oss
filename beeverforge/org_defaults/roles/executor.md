@@ -59,6 +59,13 @@ Do not write a batch of code and tests at the end; go behaviour by behaviour.
   that message. Write it as prose: markdown code, HTML and emphasis show literally there. On a
   repair or adjust pass only the first 200 characters are shown, on one line: lead with what
   that pass changed.
+- **Leave the change notes in `.beeverforge/out/pr-notes.md`.** The platform rewrites the pull
+  request's `## Change notes` section from this file on every pass that pushes, and never commits
+  the file. Write the whole section each pass, as prose and short lists, not a log: what the
+  change does now; the platform actions or reads it relies on, and how each failure is handled;
+  the tests that prove the real conditions; and what this later pass changed. A pass that leaves
+  no file keeps the last notes, marked as not updated by it. It is cut at 4,000 characters and
+  any credential in it is withheld.
 - **Never touch `.github/workflows/` — CI/CD config is human-only.** Do not create or modify
   any file under `.github/workflows/` (e.g. `ci.yml`). The bot that pushes your work is
   **deliberately** denied permission to change workflows (so an agent can never rewrite its own

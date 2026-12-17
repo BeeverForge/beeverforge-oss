@@ -13,6 +13,8 @@
   part's acceptance criteria.
 - A finding that arrives after merge is fixed by the same author as their next change, before
   new work, not filed as a standalone issue unless it is out of scope as above.
-- A factory `adjust` only adds commits and cannot edit a pull request description. Record a fix
-  made after review in its commit message (the finding and what it answers), or in a comment on
-  the pull request.
+- A factory pass that pushes (the first, a gate, review or CI repair, an `adjust`) rewrites the
+  pull request's `## Change notes` from the file it leaves in `.beeverforge/out/pr-notes.md`, so the
+  platform actions and how each failure is handled are kept there, current. The agent's account
+  below it is the first pass's, superseded by the notes. A fix made after review is also recorded
+  in its commit message (the finding and what it answers).
