@@ -23,7 +23,6 @@ whose thread could not be read is owed, and read again at the next look: it is n
 from __future__ import annotations
 
 import logging
-import threading
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
@@ -144,35 +143,9 @@ def taken(project, look: Look, *, left: tuple[str, ...] | list[str] = ()) -> Non
         look.then, owed=look.then.owed | frozenset(left))
 
 
-class Turns:
-    """Whose minute it is: at most `per_minute` answers start in one minute, across every project
-    of the deployment, and a comment past that gets the next minute with room — never "no"."""
-
-    def __init__(self, per_minute: int = comments.PER_MINUTE) -> None:
-        self._per_minute = per_minute
-        self._minute, self._used = 0, 0
-        self._lock = threading.Lock()
-
-    def take(self, now: datetime) -> int:
-        """The minutes to wait for a turn taken now: 0 while this minute has room."""
-        minute = int(now.timestamp() // 60)
-        with self._lock:
-            if self._minute < minute:
-                self._minute, self._used = minute, 0
-            if self._used >= self._per_minute:
-                self._minute, self._used = self._minute + 1, 0
-            self._used += 1
-            return self._minute - minute
-
-    def give_back(self) -> None:
-        """The turn taken last was not needed: somebody is answering that comment already."""
-        with self._lock:
-            self._used = max(0, self._used - 1)
-
-
 def forget() -> None:
     """Start from `comments.LOOKBACK` again, as a worker that has just started does (a test)."""
     _PLACES.clear()
 
 
-__all__ = ["Look", "Place", "Turns", "forget", "new", "taken"]
+__all__ = ["Look", "Place", "forget", "new", "taken"]

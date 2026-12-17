@@ -314,6 +314,9 @@ _CACHES = {
     # read of the card's thread, never a repeated comment
     ("beeverforge/runtime/temporal/activities.py", "_WAITS_SAID"): "BoundedDict(4096)",
     ("beeverforge/runtime/temporal/card_comments.py", "_RUNNING"): "BoundedDict(512)",
+    # the comments a project's cap holds on their cards that were told so there; an evicted one
+    # costs one read of its card's thread, and the mark on the card keeps it told once
+    ("beeverforge/runtime/temporal/card_comments.py", "_HELD_TOLD"): "BoundedDict(5000)",
     # #1025 — how many times the Tech Lead's judgement failed to decide a card's wait, per process;
     # an evicted entry counts the tries again from one, and the person is asked a few polls later
     ("beeverforge/runtime/temporal/activities.py", "_JUDGE_TRIES"): "BoundedDict(4096)",

@@ -6,8 +6,10 @@
                         │
                         ▼
                     CardCommentWorkflow, `card-comment-{project}-{comment}`:
-                        says on the card that it was read and when the answer comes
-                        waits for its minute, when more was written than one minute answers
+                        says on the card that it was read, how many answers are ahead of it
+                        when it is delayed, and about when its own comes
+                        waits for its turn in the worker's line (`techlead/comment_room.py`):
+                        projects in turn, arrival order inside one, at the deployment's pace
                         works the answer out (one model call at most), and posts it once
                         and, for a person who authorised the merge of what the pass they asked for
                         leaves, waits for that pass and says what came of it (no model)
@@ -17,6 +19,14 @@ restart or a comment seen at three looks start one; a try that failed is tried a
 holding a worker; and a comment whose turn is three minutes away is in the engine, not in a list
 somebody may lose. Nothing here reads a board, and no comment waits for a round to have room.
 
+THE TURN IS TAKEN WHEN IT COMES. The look used to hand each comment the minutes to wait as it
+started it, first come first served, and the workflow slept them: a burst on one project was
+given the next minutes the moment it was read, and another project's question written seconds
+later waited behind all of it. Now the look only stands the comment in the worker's line, in the
+order the comments were written (`_answers_of`), and each workflow asks the line for its turn
+until it has it (`work_out_card_comment`, `BUSY`): the next turn goes to the project that has
+waited longest.
+
 THE ANSWER IS WORKED OUT IN ONE STEP AND POSTED IN ANOTHER: a post the tracker refused is tried
 again with the same words, and the model is not asked twice for one answer.
 """
@@ -24,6 +34,7 @@ again with the same words, and the model is not asked twice for one answer.
 from __future__ import annotations
 
 import asyncio
+import math
 from datetime import timedelta
 
 from temporalio import activity, workflow
@@ -45,7 +56,7 @@ ANSWER_HEARTBEAT = timedelta(seconds=45)
 #: asks (twenty minutes of them) before that is a failure like another.
 ROOM_PAUSE = timedelta(seconds=10)
 ROOM_TRIES = 120
-#: THE FAIR ROOM (`comment_room`): a comment that finds it full asks again at a pause that grows to
+#: THE LINE (`comment_room`): a comment whose turn has not come asks again at a pause that grows to
 #: `ROOM_PAUSE_LONGEST`, and is told once, on its card, that its answer is delayed and by how many.
 #: Past `ROOM_LIMIT` of waiting for a busy room it is given up like any other, said to the
 #: operators; the bound is hours, because the room being busy is not the comment's failure.
@@ -73,23 +84,25 @@ def _of(inp: CardComment):
     return project, tracker
 
 
-#: The turns of this worker's minutes, and the comments it started the answer of.
-_TURNS = None
+#: The comments this worker started the answer of.
 _STARTED = None
 
 
 def _this_workers():
-    global _TURNS, _STARTED
-    if _TURNS is None or _STARTED is None:
-        from beeverforge.techlead.comment_watch import Turns
+    global _STARTED
+    if _STARTED is None:
         from beeverforge.util.bounded import BoundedDict
 
-        _TURNS, _STARTED = Turns(), BoundedDict(5000)
-    return _TURNS, _STARTED
+        _STARTED = BoundedDict(5000)
+    return _STARTED
 
 
 #: The comment workflows this worker started and has not seen end, by project (the cap's count).
 _RUNNING: BoundedDict[str, set[str]] = BoundedDict(512)
+#: The comments held on their cards by a project's cap that were told so there (`_tell_the_held`),
+#: so that a comment held for ten looks is not read ten times: an evicted one costs one read of
+#: its card's thread, and the mark on the card keeps it from being told twice.
+_HELD_TOLD: BoundedDict[str, bool] = BoundedDict(5000)
 
 
 def _running_of(name: str) -> set[str]:
@@ -124,11 +137,35 @@ async def _room_for_more(client, project) -> int | None:
     return cap - len(mine)
 
 
+async def _tell_the_held(project, tracker, held: list) -> None:
+    """Each comment the project's cap holds on its card is told there that it was read, how many
+    answers are ahead of it and about when its own comes (`comments.acknowledge`) — WHEN IT IS
+    HELD, not when its turn to start comes: above the cap a person heard nothing at first (seen
+    on a deployment: 24 and 84 seconds of silence). Once per comment. Never raises: one that could
+    not be told is told at the next look, or by its own workflow when it starts."""
+    name = project.name
+    for one in held:
+        if _HELD_TOLD.get(f"{name}/{one.id}"):
+            continue
+        try:
+            await asyncio.to_thread(comments.acknowledge, project, tracker, one.card, one.id)
+        except Exception as exc:  # noqa: BLE001 — said by name; told at the next look
+            activity.logger.warning("%s project=%s card=%s (%s) — a comment held by the project's "
+                                    "cap could not be told it was read; told at the next look",
+                                    comments.UNANSWERED, name, one.card, str(exc)[:160])
+            continue
+        _HELD_TOLD[f"{name}/{one.id}"] = True
+
+
 async def _answers_of(client, project) -> str:
     """One project's new comments, each one's answer started. Never raises: the next minute looks
-    again from the same place, and the others' comments are not its price."""
-    from datetime import UTC, datetime
+    again from the same place, and the others' comments are not its price.
 
+    EVERY COMMENT READ STANDS IN THE WORKER'S LINE FROM HERE (`comments._ROOM`), in the order
+    the comments were written — the ones the project's cap keeps on their cards too (`held`), so a
+    comment started at a later look is still before the ones written after it (seen on a
+    deployment: two held comments answered 36 seconds before one written before them). Whose turn
+    is next is the line's to say, when the turn comes; nothing is handed out here."""
     from temporalio.common import WorkflowIDReusePolicy
     from temporalio.exceptions import WorkflowAlreadyStartedError
 
@@ -147,9 +184,10 @@ async def _answers_of(client, project) -> str:
                                 "(%s); it is read again in a minute", comment_watch.UNREAD, name,
                                 str(exc)[:160])
         return f"{name}: unread"
-    turns, started = _this_workers()
+    started = _this_workers()
+    line = comments._ROOM
     room = await _room_for_more(client, project)
-    over = 0
+    held: list = []
     waits: list[tuple[str, int]] = []
     left: list[str] = []
     begun = 0
@@ -159,23 +197,25 @@ async def _answers_of(client, project) -> str:
         if f"card-comment-{name}-{one.id}" in _running_of(name):
             continue
         if room is not None and room <= 0:
-            # PAST THE PROJECT'S CAP: stays on its card, read again at the next look, never dropped
+            # PAST THE PROJECT'S CAP: stays on its card, read again at the next look, never
+            # dropped — and keeps its place in the line meanwhile
             left.append(one.card)
-            over += 1
+            line.arrive(name, one.id, held=True)
+            held.append(one)
             continue
-        wait = turns.take(datetime.now(UTC))
         try:
             await client.start_workflow(
                 "CardCommentWorkflow",
-                CardComment(project=name, card=one.card, comment=one.id, wait=wait),
+                CardComment(project=name, card=one.card, comment=one.id),
                 id=f"card-comment-{name}-{one.id}", task_queue=TASK_QUEUE,
                 # ONE PER COMMENT, whoever asks: only one that FAILED may be started again
                 id_reuse_policy=WorkflowIDReusePolicy.ALLOW_DUPLICATE_FAILED_ONLY,
                 execution_timeout=LOOKED_FOR + timedelta(hours=6))
         except WorkflowAlreadyStartedError:
-            turns.give_back()
+            # SOMEBODY IS ANSWERING IT ALREADY, or did: it is given no place here, so nobody
+            # waits behind a comment that will not ask this worker for a turn
+            pass
         except Exception as exc:  # noqa: BLE001 — that card is read again in a minute
-            turns.give_back()
             left.append(one.card)
             activity.logger.warning("%s project=%s card=%s (%s) — its answer could not be started; "
                                     "asked again in a minute", comments.UNANSWERED, name, one.card,
@@ -185,13 +225,17 @@ async def _answers_of(client, project) -> str:
             begun += 1
             room = None if room is None else room - 1
             _running_of(name).add(f"card-comment-{name}-{one.id}")
-            if wait:
-                waits.append((one.card, wait))
+            # IT STANDS IN THE LINE FROM HERE, before the next comment of the look is read: its
+            # place is the order it was written in, whenever its workflow first asks
+            ahead, seconds = line.place(name, one.id)
+            if comments.delayed(ahead):
+                waits.append((one.card, max(1, math.ceil(seconds / 60))))
         started[f"{name}/{one.id}"] = True
     comment_watch.taken(project, look, left=left)
-    if over:
+    if held:
         cap = int(project.comments_waiting_cap)
         await asyncio.to_thread(comments.tell_of_a_burst, project, cap)
+        await _tell_the_held(project, tracker, held)
     if waits:
         await asyncio.to_thread(comments.tell_what_waits, project, waits)
     return f"{name}: {begun}"
@@ -212,16 +256,21 @@ async def read_card_comments() -> list[str]:
 
 @activity.defn
 async def acknowledge_card_comment(inp: CardComment) -> bool:
-    """The comment was read, and when its answer comes — on the card. No model."""
+    """The comment was read, how many answers are ahead of it when it is delayed, and about when
+    its own comes — on the card. No model."""
     return await asyncio.to_thread(
-        lambda: comments.acknowledge(*_of(inp), inp.card, inp.comment, wait=inp.wait))
+        lambda: comments.acknowledge(*_of(inp), inp.card, inp.comment))
 
 
 @activity.defn
 async def work_out_card_comment(inp: CardComment) -> dict:
-    """One try at the answer (`comments.answer`): what it says, and nothing posted."""
+    """One try at the answer (`comments.answer`): what it says, and nothing posted. A comment whose
+    turn has not come is told so from the line alone (`comments.not_its_turn`)."""
     from beeverforge.runtime.temporal.activities import _turning
 
+    waiting = comments.not_its_turn(inp.project, inp.comment)
+    if waiting is not None:
+        return waiting
     return await _turning(
         lambda _abandoned: comments.answer(*_of(inp), inp.card, inp.comment),
         f"answering a comment on {inp.project}#{inp.card}")
@@ -285,6 +334,8 @@ class CardCommentWorkflow:
             workflow.logger.warning("a comment on %s#%s could not be acknowledged — it is "
                                     "answered all the same", inp.project, inp.card)
         if inp.wait > 0:
+            # A COMMENT STARTED BEFORE THE TURN WAS TAKEN IN THE LINE was handed its minutes to
+            # wait here, and sleeps them as its history says; none is started with any now
             await workflow.sleep(timedelta(minutes=inp.wait))
         if workflow.patched("fair-comment-room-1"):
             worked = await self._worked_out_in_turn(inp)
@@ -328,9 +379,11 @@ class CardCommentWorkflow:
                 return
 
     async def _worked_out_in_turn(self, inp: CardComment) -> dict | None:
-        """The answer, or None when `MAX_ATTEMPTS` tries did not give one or the room stayed busy
-        for `ROOM_LIMIT`. The room lets waiting comments in by arrival, project by project in turn;
-        the person is told ONCE that the answer is delayed, and by how many."""
+        """The answer, or None when `MAX_ATTEMPTS` tries did not give one or its turn did not
+        come for `ROOM_LIMIT`. The line gives the turns by arrival, project by project in turn, at
+        the deployment's pace; a person whose answer is delayed is told ONCE, and by how many —
+        by the acknowledgement when it was delayed from the start, and here otherwise (the note
+        is one per comment, by its mark: `comments.say_it_is_delayed`)."""
         tries = 0
         pause = TRY_PAUSE
         room_pause = ROOM_PAUSE

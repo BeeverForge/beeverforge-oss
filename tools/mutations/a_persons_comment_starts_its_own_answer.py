@@ -4,7 +4,7 @@ THE CLAIMS:
 
   1. **What is read follows what was written**, and what could not be read is never "nobody wrote".
   2. **Acknowledged once**, with when the answer comes.
-  3. **The bound is per minute**, what waits is said, and a busy worker is not a failure.
+  3. **The bound is a pace**, what waits is said, and a busy worker is not a failure.
   4. **Never twice**: one workflow per comment, and the mark on the card.
   5. **An order is carried out with its writer's words and under their permission**, or refused
      with its reason and who may.
@@ -17,6 +17,7 @@ ENGINE = "tests/test_ten_comments_on_a_board_of_250_cards_are_answered_in_minute
 
 COMMENTS = "beeverforge/techlead/comments.py"
 WATCH = "beeverforge/techlead/comment_watch.py"
+ROOM = "beeverforge/techlead/comment_room.py"
 WORK = "beeverforge/runtime/temporal/card_comments.py"
 LOCAL = "beeverforge/adapters/tracker/local.py"
 GITHUB = "beeverforge/adapters/tracker/github.py"
@@ -59,24 +60,39 @@ MUTATIONS = [
      "    if pending is None or ident in _marked(thread, _READ) | _marked(thread, _ANSWERED):\n",
      "    if pending is None or ident in _marked(thread, _READ):\n"),
 
-    ("the acknowledgement leaves the wait out", COMMENTS,
-     "             minutes=ANSWER_MINUTES + max(0, wait)), \"\", MARK, read_mark(ident))))\n",
-     "             minutes=ANSWER_MINUTES), \"\", MARK, read_mark(ident))))\n"),
+    # RE-PINNED 2026-12-17: when the answer comes is counted from what is ahead in the line
+    # (`comment_room.Room.place`), never a fixed five minutes plus the wait; the claim here is the
+    # half this file holds — nothing ahead, no number. The rest is in
+    # `comment_answers_take_turns_between_projects.py`.
+    ("a comment with nothing ahead of it is promised minutes", COMMENTS,
+     "    said.append(_say(\"comes_shortly\", language) if not ahead else\n",
+     "    said.append(_say(\"comes_shortly\", language) if False else\n"),
 
     ("the page goes on showing the note beside the answer", CATALOG,
      "        if body in done:\n            continue\n", ""),
 
     # ── 3. the bound ───────────────────────────────────────────────────────────────────────────
-    ("every comment starts in the same minute", WATCH,
-     "            if self._used >= self._per_minute:\n", "            if False:\n"),
+    # RE-PINNED 2026-12-17: the pace is counted in the line, as turns taken when they come
+    # (`comment_room.Room`), no longer as minutes handed out by the look (`comment_watch.Turns`).
+    ("every comment starts in the same minute", ROOM,
+     "                free = min(free, int(self._turns + 1e-9))\n", "                pass\n"),
+
+    ("a quiet hour buys an hour of turns", ROOM,
+     "            self._turns = min(float(self._per_minute),\n",
+     "            self._turns = max(float(self._per_minute),\n"),
+
+    ("a turn never comes again once the first are taken", ROOM,
+     "                              self._turns + (now - self._counted) * self._per_minute "
+     "/ 60.0)\n",
+     "                              self._turns)\n"),
 
     ("what waits is not said", COMMENTS,
      "    notice.notify(project, seen=_say(\"more_wait\", language, n=PER_MINUTE),\n",
      "    dict(project=project, seen=_say(\"more_wait\", language, n=PER_MINUTE),\n"),
 
     ("a worker with no room works the answer out all the same", COMMENTS,
-     "    if ahead is not None:\n        return {\"state\": BUSY, \"ahead\": ahead}\n",
-     "    if False:\n        return {\"state\": BUSY, \"ahead\": ahead}\n"),
+     "    if ahead is not None:\n        return _busy(ahead)\n",
+     "    if False:\n        return _busy(ahead)\n"),
 
     ("a comment nobody could answer is left in silence", WORK,
      "        if worked is None:\n            await workflow.execute_activity(\n"

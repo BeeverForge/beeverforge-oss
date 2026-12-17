@@ -24,12 +24,14 @@ MUTATIONS = [
      "        for key in sorted(self._waiting, key=lambda k: self._waiting[k][0]):\n",
      "        for key in sorted(self._waiting, key=lambda k: -self._waiting[k][0]):\n"),
 
+    # RE-PINNED 2026-12-17: the room and the pace are asked in one place (`Room._ask`), and a
+    # comment held on its card lapses later than one that asks; the two claims are unchanged.
     ("the room has no ceiling", ROOM,
-     "            if self._running + at < self._slots:\n",
-     "            if True:\n"),
+     "            free = self._slots - self._running\n",
+     "            free = len(line)\n"),
 
     ("a comment that stopped asking keeps its place", ROOM,
-     "if now - seen > self._lapse]", "if now - seen > 1e12]"),
+     "if now - seen > self._lapse * (HELD_LAPSES if held else 1)]", "if now - seen > 1e12]"),
 
     ("the person is told at every round", WORK,
      "                if not told and got.get(\"ahead\", 0) > 0:\n",
@@ -49,8 +51,16 @@ MUTATIONS = [
     ("a comment past the project's cap is started all the same", WORK,
      "        if room is not None and room <= 0:\n", "        if False:\n"),
 
+    # RE-PINNED 2026-12-17: a comment past the cap stands in the line, held, and is told at once
+    # (`comment_answers_take_turns_between_projects.py`); the two claims here are unchanged.
     ("a comment past the cap is forgotten, not left for the next look", WORK,
-     "            left.append(one.card)\n            over += 1\n", "            over += 1\n"),
+     "            left.append(one.card)\n            line.arrive(name, one.id, held=True)\n",
+     "            line.arrive(name, one.id, held=True)\n"),
 
-    ("the burst is not said", WORK, "    if over:\n", "    if False:\n"),
+    ("the burst is not said", WORK,
+     "    if held:\n        cap = int(project.comments_waiting_cap)\n",
+     "    if False:\n        cap = int(project.comments_waiting_cap)\n"),
+
+    ("a comment held past the cap hears nothing until its answer starts", WORK,
+     "        await _tell_the_held(project, tracker, held)\n", ""),
 ]
