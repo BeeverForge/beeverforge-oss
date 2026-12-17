@@ -325,6 +325,29 @@ def test_a_map_that_stops_matching_after_days_of_unmapped_commits_is_stale_from_
     assert fh.knowledge_map_check(stale, _project(), T, NOW).status == fh.OK
 
 
+def test_a_trusted_map_judged_stale_at_the_same_code_is_stale_from_that_reading_not_from_days_ago(
+        code, tmp_path):
+    """No new commit, yet the map is no longer trusted (an upgraded generator, or the round's own
+    judgement): it went stale after the last trusted reading, so it is `ok` for its first day and
+    never dated back to an unmapped commit days old."""
+    from beeverforge.knowledge import freshness
+
+    live = tmp_path / "live"
+    _publish(code, live)
+    (code / "NOTES.txt").write_text("not a source the map surveys\n")
+    _git(code, "add", "-A")
+    _git(code, "commit", "-q", "-m", "notes", when="2026-12-12T09:00:00+00:00")
+    read_at = "2026-12-16T11:00:00+00:00"
+    trusted = freshness.reading(live, code, round_word="unchanged", now=read_at)
+    assert trusted["trusted"] is True and trusted["behind"] == 1
+
+    stale = freshness.reading(live, code, round_word="reading", now=NOW.isoformat(),
+                              previous=trusted, served_why="older-generator")
+    assert stale["trusted"] is False and stale["head"] == trusted["head"]
+    assert stale["stale_since"] == read_at
+    assert fh.knowledge_map_check(stale, _project(), T, NOW).status == fh.OK
+
+
 def test_the_record_round_trips_through_the_projects_journal_directory(code, tmp_path,
                                                                        monkeypatch):
     from beeverforge.knowledge import freshness
