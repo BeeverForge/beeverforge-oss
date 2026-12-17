@@ -31,7 +31,9 @@ MUTATIONS = [
     ("the verdict is never republished on the pull request", MACHINE,
      # re-pinned for #627: the call also carries the pass's line for what the agent says it did
      "                self._republish_review(pr_url, review=review,\n"
-     "                                       account_passes=passes if pushed else ())\n",
+     "                                       account_passes=passes if pushed else (),\n"
+     "                                       notes=self._notes_of(ws, passes[0]) if pushed else None,\n"
+     "                                       ticket=ticket)\n",
      "                pass\n"),
 
     ("…and the reverse: it reviews even where the deployment turned review off", MACHINE,

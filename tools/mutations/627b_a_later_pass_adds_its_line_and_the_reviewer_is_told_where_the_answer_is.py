@@ -56,8 +56,12 @@ MUTATIONS = [
      "    return rows[:start] + section + rows[end:]\n",
      '    return rows[:end] + [""] + section + rows[end:]\n'),
     ("a pass that pushed nothing adds its line", MACHINE,
-     "                                       account_passes=passes if pushed else ())\n",
-     "                                       account_passes=passes)\n"),
+     "                                       account_passes=passes if pushed else (),\n"
+     "                                       notes=self._notes_of(ws, passes[0]) if pushed else None,\n"
+     "                                       ticket=ticket)\n",
+     "                                       account_passes=passes,\n"
+     "                                       notes=self._notes_of(ws, passes[0]) if pushed else None,\n"
+     "                                       ticket=ticket)\n"),
     ("the gate repairs after an adjust add no line", MACHINE,
      "                passes += fixes\n",
      "                fixes = fixes\n"),
@@ -149,9 +153,11 @@ MUTATIONS = [
      "        if False:\n",
      FITS),
     ("a limit is applied where the forge declares none", MACHINE,
-     '                                        description_ceiling(getattr(self, "forge", None))))\n',
+     '                                        description_ceiling(getattr(self, "forge", None)),\n'
+     "                                        notes))\n",
      '                                        description_ceiling(getattr(self, "forge", None))\n'
-     "                                        or (4000, len)))\n",
+     "                                        or (4000, len),\n"
+     "                                        notes))\n",
      FITS),
     ("Azure Repos declares no limit", AZURE,
      "    description_limit = _DESCRIPTION_MAX\n",
@@ -163,8 +169,8 @@ MUTATIONS = [
      FITS),
     # review round 1 on 9882b73: this cut survived every test
     ("a limited forge keeps no executor text where some would fit", MACHINE,
-     "                    rows = composed(acct, lo)\n",
-     "                    rows = composed(acct, 0)\n",
+     "                    rows = composed(acct, lo, notes_room)\n",
+     "                    rows = composed(acct, 0, notes_room)\n",
      FITS),
     ("a body too long without the section is not said by name", MACHINE,
      "                    log.warning(\n"

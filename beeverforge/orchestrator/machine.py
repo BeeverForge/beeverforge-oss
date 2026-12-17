@@ -73,6 +73,9 @@ from beeverforge.contracts.run import (
     AGENT_PASSES_SHOWN,
     CRITERIA_KEPT,
     FROM_THE_FORGE,
+    PR_NOTES_FILE,
+    PR_NOTES_HEADING,
+    PR_NOTES_MAX,
     SETUP_REPAIR_FILES,
     HandedBack,
     NamedTest,
@@ -996,8 +999,9 @@ def _review_lines(review: ReviewResult) -> list[str]:
 # `agent_passes`) stays raw, because the body above is composed from it (ADR-0001, D-5).
 
 #: Withholding credentials made "as it wrote it." false on its own (#885): it says what was changed.
-_CLAIM = ("This is the implementing agent's own account, as it wrote it, with any credential in it "
-          f"shown as {WITHHELD_CREDENTIAL}. No gate checked it, and the reviewer was not shown it.")
+_CLAIM = ("This is the first pass's account, as the implementing agent wrote it, with any "
+          f"credential in it shown as {WITHHELD_CREDENTIAL}. The change notes above supersede it. "
+          "No gate checked it, and the reviewer was not shown it.")
 _WROTE_NOTHING = "The agent ended its pass without a final message."
 _NOT_RECORDED = ("The account of the pass that opened this pull request was not recorded: it was "
                  "opened before this section existed.")
@@ -1293,6 +1297,141 @@ def _account_of(result: RunResult) -> _Account:
                     passes=list(result.agent_passes))
 
 
+#: THE CHANGE NOTES (#1196). Every row the agent wrote starts with `>`, so it cannot forge a
+#: heading, the cut line or a mark; the platform's own rows are told apart by what they say.
+_NOTES_CLAIM = ("These are the implementing agent's own notes on this change, rewritten by every "
+                f"pass that pushes, with any credential in them shown as {WITHHELD_CREDENTIAL}. "
+                "No gate checked them, and the reviewer was not shown them.")
+_NOTES_CUT = re.compile(r"^The notes, as quoted, were (\d+) characters; the first (\d+) are "
+                        r"shown\.$")
+_NOTES_BY = re.compile(r"^Written by (?P<by>.+)\.$")
+_NOTES_STALE = re.compile(r"^Not updated by (?P<by>.+): it left no notes file\.$")
+_NOTES_READ_MAX = 4 * PR_NOTES_MAX
+
+
+@dataclass
+class _Notes:
+    """The change notes section's parts: the agent's block as quote rows, its length as quoted, the
+    pass that wrote it and, when a later pass left no file, the pass that did not update it."""
+
+    quote: list[str]
+    total: int
+    by: str = ""
+    stale: str = ""
+
+
+@dataclass
+class _NotesOf:
+    """What one pass says about the notes: `text` its file's notes (None: it left none, or an
+    empty one), `chars` their length, `by` the pass in the words the section names it."""
+
+    text: str | None
+    chars: int
+    by: str
+
+
+def _notes_from(text: str, chars: int, by: str) -> _Notes:
+    quote = _quoted(text)
+    return _Notes(quote=quote, total=_quote_chars(quote) + max(0, chars - len(text)), by=by)
+
+
+def _notes_lines(notes: _Notes, *, room: int = PR_NOTES_MAX) -> list[str]:
+    """The pull request's `PR_NOTES_HEADING` section — the ONE place it is composed — ending in a
+    blank row. The block is cut to `room` characters as written, with a platform line giving both
+    lengths, the way the account is."""
+    kept = _cut_quote(notes.quote, room)
+    out = [PR_NOTES_HEADING, _NOTES_CLAIM, "", *kept]
+    shown = _quote_chars(kept)
+    if shown < notes.total:
+        out += [*([""] if kept else []),
+                f"The notes, as quoted, were {notes.total} characters; the first {shown} are "
+                "shown."]
+    if notes.by:
+        out += ["", f"Written by {notes.by}."]
+    if notes.stale:
+        out += ["", f"Not updated by {notes.stale}: it left no notes file."]
+    return [*out, ""]
+
+
+def _read_notes(rows: list[str]) -> tuple[int, int, _Notes] | None:
+    """The section a body carries — `(start, end, parts)`, `rows[start:end]` being the section and
+    the blank rows after it — or `None` when a pull request carries none (opened before it)."""
+    floor = _sections_from(rows)
+    start = next((floor + i for i, row in reversed(list(enumerate(rows[floor:])))
+                  if row == PR_NOTES_HEADING), None)
+    if start is None:
+        return None
+    end = next((i for i in range(start + 1, len(rows))
+                if rows[i].startswith(("## ", _COST_LINE))), len(rows))
+    body = rows[start + 1:end]
+    quote = [row for row in body if row.startswith(">")]
+    cut = next((m for m in map(_NOTES_CUT.match, body) if m), None)
+    by = next((m["by"] for m in map(_NOTES_BY.match, body) if m), "")
+    stale = next((m["by"] for m in map(_NOTES_STALE.match, body) if m), "")
+    return start, end, _Notes(quote=quote, total=int(cut.group(1)) if cut else _quote_chars(quote),
+                              by=by, stale=stale)
+
+
+def _with_notes(rows: list[str], pass_notes: _NotesOf) -> list[str]:
+    """`rows` with the section rewritten whole from `pass_notes`; or, when the pass left no file,
+    the section as it stands marked with the pass that did not update it. A pull request with no
+    section gets it inserted above the agent's account (before the `Cost:` row, or at the end,
+    where there is none) and nothing else moves."""
+    read = _read_notes(rows)
+    if pass_notes.text is None:
+        if read is None:
+            return rows
+        start, end, notes = read
+        notes.stale = pass_notes.by
+        return rows[:start] + _notes_lines(notes) + rows[end:]
+    section = _notes_lines(_notes_from(pass_notes.text, pass_notes.chars, pass_notes.by))
+    if read is not None:
+        return rows[:read[0]] + section + rows[read[1]:]
+    floor = _sections_from(rows)
+    at = next((floor + i for i, row in reversed(list(enumerate(rows[floor:])))
+               if row == AGENT_ACCOUNT_HEADING), None)
+    if at is None:
+        at = next((i for i in range(len(rows) - 1, -1, -1) if rows[i].startswith(_COST_LINE)),
+                  len(rows))
+        while at > 0 and not rows[at - 1].strip():
+            at -= 1
+        section = ["", *section[:-1]] + ([""] if at < len(rows) else [])
+    return rows[:at] + section + rows[at:]
+
+
+def _read_pr_notes(ws: Workspace) -> tuple[str, int] | None:
+    """The notes the pass left in its workspace — `(text, length)`, credentials withheld whole
+    BEFORE the cut, kept to `_NOTES_READ_MAX` — or `None`: no file, an empty one, or one that is not
+    a plain file inside the workspace. Never raises: a pass is not failed by its own notes."""
+    root = Path(getattr(ws, "host_path", None) or ws.path)
+    path = root / PR_NOTES_FILE
+    try:
+        if path.is_symlink() or not path.is_file():
+            return None
+        with path.open("rb") as fh:
+            raw = fh.read(64 * PR_NOTES_MAX)
+    except OSError as exc:
+        log.warning("BEEVERFORGE_PR_NOTES_UNREAD %s — the change notes stand as they were", exc)
+        return None
+    text = _without_credentials(raw.decode("utf-8", errors="replace")).strip()
+    return (text[:_NOTES_READ_MAX], len(text)) if text else None
+
+
+def _clear_pr_notes(ws: Workspace) -> None:
+    """Remove the notes file before a pass starts, so the file read after it is this pass's own.
+
+    The file is never committed, so it survives on disk wherever a workspace outlives its pass: a
+    reused worktree, a resumed box. Read after a later pass that wrote none, it was published as
+    that pass's notes, "Written by" it, and the "Not updated by" mark never appeared. Never
+    raises: a pass is not failed by its notes; a file that will not go is logged."""
+    root = Path(getattr(ws, "host_path", None) or ws.path)
+    try:
+        (root / PR_NOTES_FILE).unlink(missing_ok=True)
+    except OSError as exc:
+        log.warning("BEEVERFORGE_PR_NOTES_NOT_CLEARED %s — an earlier pass's notes may be read as "
+                    "this pass's", exc)
+
+
 def _pass_words(res: AgentRunResult) -> str:
     """A later pass's own words on one line: its whole final message with credentials withheld,
     whitespace runs folded, cut at `AGENT_PASS_WORDS_MAX` like the `agent finished:` note, THEN
@@ -1417,7 +1556,8 @@ def _with_passes(rows: list[str], passes: list[PassAccount]) -> list[str]:
 
 
 def _fit_to_forge(before: list[str], account: _Account, after: list[str],
-                  ceiling: tuple[int, Callable[[str], int]] | None) -> list[str]:
+                  ceiling: tuple[int, Callable[[str], int]] | None,
+                  notes: _Notes | None = None) -> list[str]:
     """`before` + the section + `after`, fitted to the forge's declared description limit — the ONE
     place the order in which the section gives way is written (#627, decision 5).
 
@@ -1432,9 +1572,15 @@ def _fit_to_forge(before: list[str], account: _Account, after: list[str],
     alone are over the limit, the section is cut to its heading, claim, cut line and newest pass,
     the warning names it, and the adapter's own cut stays the backstop: cutting the objective is
     not this function's to do. A forge that declares nothing has no limit, and every decided line
-    stands."""
-    def composed(acct: _Account, room: int = AGENT_ACCOUNT_MAX) -> list[str]:
-        return [*before, *_account_lines(acct, room=room), *after]
+    stands.
+
+    THE CHANGE NOTES (#1196) sit between `before` and the account and give way last: the account is
+    superseded by them, so only an account already cut to its heading and newest pass leaves them
+    cut, from their end, with their own line giving both lengths."""
+    def composed(acct: _Account, room: int = AGENT_ACCOUNT_MAX,
+                 notes_room: int = PR_NOTES_MAX) -> list[str]:
+        return [*before, *(_notes_lines(notes, room=notes_room) if notes else []),
+                *_account_lines(acct, room=room), *after]
 
     rows = composed(account)
     if ceiling is not None:
@@ -1453,6 +1599,17 @@ def _fit_to_forge(before: list[str], account: _Account, after: list[str],
                 rows = composed(acct)
             if not fits(rows):
                 rows = composed(acct, 0)
+                notes_room = PR_NOTES_MAX
+                if not fits(rows) and notes is not None:
+                    lo, hi = 0, PR_NOTES_MAX
+                    while lo < hi:
+                        mid = (lo + hi + 1) // 2
+                        if fits(composed(acct, 0, mid)):
+                            lo = mid
+                        else:
+                            hi = mid - 1
+                    rows = composed(acct, 0, lo)
+                    notes_room = lo
                 if not fits(rows):
                     log.warning(
                         "BEEVERFORGE_PR_BODY_OVER_LIMIT the pull request's description is %d of "
@@ -1464,11 +1621,11 @@ def _fit_to_forge(before: list[str], account: _Account, after: list[str],
                     lo, hi = 0, AGENT_ACCOUNT_MAX
                     while lo < hi:
                         mid = (lo + hi + 1) // 2
-                        if fits(composed(acct, mid)):
+                        if fits(composed(acct, mid, notes_room)):
                             lo = mid
                         else:
                             hi = mid - 1
-                    rows = composed(acct, lo)
+                    rows = composed(acct, lo, notes_room)
     cut = next((m for m in map(_CUT.match, rows) if m), None)
     if cut:  # a bound hit is logged
         log.info("the agent's account is %s characters and %s fit the pull request — the rest is "
@@ -2192,13 +2349,15 @@ def left_out_binaries(sandbox: SandboxAdapter, ws: Workspace, ticket: Ticket) ->
 
 
 def _add_leaving_out(left_out: list[str]) -> str:
-    """`_commit`'s `git add`, excluding the names `left_out_binaries` gave (#801). With nothing to
-    leave out it is `git add -A`, byte for byte as before. Each name is a literal exclude
-    pathspec, so a name with a glob character is not expanded."""
-    if not left_out:
-        return "git add -A"
+    """`_commit`'s `git add`, excluding the names `left_out_binaries` gave (#801) and the change
+    notes file, so it always carries an exclude: with nothing else to leave out it is
+    `git add -A -- .` excluding the notes alone. Each name is a literal exclude pathspec, so a
+    name with a glob character is not expanded.
+
+    THE CHANGE NOTES FILE IS NEVER ADDED (#1196): it is the pass's note to the pull request body,
+    not part of the change, and it stays on disk for the pass to read."""
     return "git add -A -- . " + " ".join(
-        shlex.quote(f":(exclude,literal){name}") for name in left_out)
+        shlex.quote(f":(exclude,literal){name}") for name in [*left_out, PR_NOTES_FILE])
 
 
 def _leaving_the_outbox_out(add: str) -> str:
@@ -2902,6 +3061,10 @@ class JobRunner:
             # …AND WHAT AN EARLIER ATTEMPT WROTE IN ITS OUTBOX IS WRITTEN BACK (T7)
             self._ws = ws
             self._write_back_the_outbox(ticket, ws)
+            # A RESUME CONTINUES THE PASS THAT WROTE THE FILE, so its notes are kept; any other
+            # start clears what an earlier pass left in a reused workspace
+            if not resuming:
+                _clear_pr_notes(ws)
             try:
                 # `at_base` is `not resuming` and not `True`: a resume restores the paused
                 # attempt's partial work, so this tree is no longer the base commit.
@@ -3567,6 +3730,8 @@ class JobRunner:
             result.auto_but_for_the_look = auto_but_for_the_look(
                 self.manifest, result, profile=getattr(self, "_profile", None))
             result.preview_shape = self._preview_shape(ws)
+            if (notes := _read_pr_notes(ws)) is not None:
+                result.pr_notes, result.pr_notes_chars = notes
             self._unless_stopped("open_pr")
             # THE PULL REQUEST IS ATTACHED TO ITS CARD (#515) only where the forge owns the card
             # AND declares it can; every other row is handed the call it always was, because an
@@ -4007,6 +4172,8 @@ class JobRunner:
             raise
         try:
             self._the_box_opens_the_product(ticket, ws)
+            # THE NOTES READ AFTER THIS PASS ARE ITS OWN, or none: never an earlier pass's file
+            _clear_pr_notes(ws)
             # WHAT THE REVIEWER READ, MEASURED BEFORE THIS PASS CAN TOUCH IT (#179). Every exit
             # below goes through `as_left`, including the ones that give up before the agent
             # writes a line: "the pass could not act" and "the pass rewrote the pull request" are
@@ -4200,7 +4367,8 @@ class JobRunner:
                 # The pass pushed and no reviewer read what it pushed, so the verdict standing on
                 # the pull request is about a diff that is gone. #187: say so THERE too.
                 if pushed:
-                    self._republish_review(pr_url, review=None, account_passes=passes)
+                    self._republish_review(pr_url, review=None, account_passes=passes,
+                                           notes=self._notes_of(ws, passes[0]), ticket=ticket)
                 return as_left(self._hold(
                     ticket, owner,
                     f"ci-repair added {because} — needs human review",
@@ -4249,7 +4417,9 @@ class JobRunner:
             # without one, what stands is dated rather than deleted.
             if pushed or review is not None:
                 self._republish_review(pr_url, review=review,
-                                       account_passes=passes if pushed else ())
+                                       account_passes=passes if pushed else (),
+                                       notes=self._notes_of(ws, passes[0]) if pushed else None,
+                                       ticket=ticket)
             self._emit(ticket, "pr", "ci-repair pushed — CI re-running", url="")
             # A GATE STILL RED ON THE BASE'S OWN TESTS NEVER MERGES ITSELF (#1143): the pass was
             # pushed because the red is not its own, and the merge is a person's — any arming
@@ -5386,8 +5556,13 @@ class JobRunner:
 
     def _code_changed(self, ws: Workspace, base: str) -> list[str] | None:
         """The files of the code repository this run changed — written or committed — outside the
-        outbox, or None when git could not say."""
-        exclude = shlex.quote(f":(exclude){OUTBOX}")
+        outbox, or None when git could not say.
+
+        NOR THE CHANGE NOTES FILE: the brief asks every pass for it, a card of documents included,
+        and it is the platform's note to a pull request, never a change. Counted, a card that wrote
+        only its notes was held as having "changed `.beeverforge/out/pr-notes.md` instead"."""
+        exclude = " ".join(shlex.quote(spec) for spec in (
+            f":(exclude){OUTBOX}", f":(exclude,literal){PR_NOTES_FILE}"))
         rc, status = self.sandbox.run(
             workspace=ws, timeout=120,
             command=f"git status --porcelain --untracked-files=all -- . {exclude}")
@@ -7161,7 +7336,9 @@ class JobRunner:
 
     def _republish_review(self, pr_url: str, *,
                           review: ReviewResult | None | object = _SECTION_AS_IT_STANDS,
-                          account_passes: list[PassAccount] | tuple = ()) -> bool:
+                          account_passes: list[PassAccount] | tuple = (),
+                          notes: _NotesOf | None = None,
+                          ticket: Ticket | None = None) -> bool:
         """Bring the pull request's own review section back into agreement with the card (#187).
 
         MEASURED ON THE PILOT. podbeam #119 was reviewed and rejected (score 58); an adjust pass
@@ -7210,7 +7387,7 @@ class JobRunner:
             return False
         spent = self._reported_cost()
         owed = (spent or 0.0) - getattr(self, "_cost_on_the_pr", 0.0)
-        if review is _SECTION_AS_IT_STANDS and not owed and not account_passes:
+        if review is _SECTION_AS_IT_STANDS and not owed and not account_passes and notes is None:
             return False  # nothing to say, so nothing is read
         body = self.forge.pr_body(pr=pr_url)
         if body is None:
@@ -7218,6 +7395,9 @@ class JobRunner:
             # nothing over whatever the pull request really says.
             log.warning("BEEVERFORGE_PR_BODY_UNREADABLE pr=%s — its review section and its Cost "
                         "line still read as they did", pr_url)
+            # A pass's notes are lost here as surely as by a refused write, so the card says so
+            self._notes_not_published(notes, ticket, "the pull request's description could not "
+                                                     "be read")
             return False
         rows = body.splitlines()
         cost_at = next((i for i in range(len(rows) - 1, -1, -1)
@@ -7243,6 +7423,10 @@ class JobRunner:
             rows = _with_passes(rows, list(account_passes))
             cost_at = next((i for i in range(len(rows) - 1, -1, -1)
                             if rows[i].startswith(_COST_LINE)), None)
+        if notes is not None:
+            rows = _with_notes(rows, notes)
+            cost_at = next((i for i in range(len(rows) - 1, -1, -1)
+                            if rows[i].startswith(_COST_LINE)), None)
         if owed and cost_at is not None:
             try:
                 stood = float(rows[cost_at][len(_COST_LINE):])
@@ -7259,7 +7443,11 @@ class JobRunner:
             read = _read_account(rows)
             if read is not None:
                 start, end, account = read
-                rows = _fit_to_forge(rows[:start], account, rows[end:], ceiling)
+                before, held = rows[:start], None
+                read_notes = _read_notes(before)
+                if read_notes is not None and read_notes[1] == start:  # directly above the account
+                    before, held = rows[:read_notes[0]], read_notes[2]
+                rows = _fit_to_forge(before, account, rows[end:], ceiling, held)
         updated = "\n".join(rows)
         if updated == body:
             return False
@@ -7269,7 +7457,25 @@ class JobRunner:
         else:
             log.warning("BEEVERFORGE_PR_BODY_REFUSED pr=%s — the pull request's review section "
                         "and Cost line still say what they said before this pass", pr_url)
+            self._notes_not_published(notes, ticket, "the forge refused the pull request's "
+                                                     "description edit")
         return took
+
+    def _notes_not_published(self, notes: _NotesOf | None, ticket: Ticket | None,
+                             why: str) -> None:
+        """Say on the card that a pass's change notes did not reach the pull request, and `why`.
+        Only for a pass that has notes to say (`notes` given): the body still carries the notes of
+        an earlier pass, or none."""
+        if notes is not None and ticket is not None:
+            self._emit(ticket, "note", f"the change notes were not published: {why}, so the "
+                                       "pull request still carries the notes of an earlier pass")
+
+    def _notes_of(self, ws: Workspace, first: PassAccount) -> _NotesOf:
+        """What a pass that pushed says about the change notes (#1196): the file it left, or that it
+        left none. Named by the pass's own kind and the commit it made."""
+        by = f"{first.kind} `{first.head[:12]}`" if first.head else first.kind
+        read = _read_pr_notes(ws)
+        return _NotesOf(text=read[0] if read else None, chars=read[1] if read else 0, by=by)
 
     def _dated(self, section: list[str]) -> list[str] | None:
         """The section as it stands, correctly dated — or None when it already says so.
@@ -7451,8 +7657,11 @@ class JobRunner:
         # section's rows first (`_fit_to_forge`); a holder with no forge declares no limit.
         cost = ["", f"{_COST_LINE}{result.total_cost_usd:.4f}"] \
             if result.total_cost_usd is not None else []
+        notes = (_notes_from(result.pr_notes, result.pr_notes_chars, "the first pass")
+                 if result.pr_notes else None)
         return "\n".join(_fit_to_forge([*lines, ""], _account_of(result), cost,
-                                        description_ceiling(getattr(self, "forge", None))))
+                                        description_ceiling(getattr(self, "forge", None)),
+                                        notes))
 
 
 # THE PUBLIC ENTRIES HAND THEIR OUTCOMES BACK (ADR-0055 D7, #414): each call's result carries what

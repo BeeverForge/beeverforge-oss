@@ -166,6 +166,14 @@ class HandedBack(BaseModel):
 #: reader that amends it on every later pass must agree, and a copy that drifts fails silently —
 #: the amendment never lands. The heading is never translated: it is parsed.
 AGENT_ACCOUNT_HEADING = "## What the agent says it did"
+#: THE CHANGE NOTES (#1196): the platform's own section of the pull request body, rewritten whole
+#: by every pass that pushes from the file the pass leaves in its workspace. ONE SPELLING each,
+#: for the reason above. The file is never committed (`_commit` leaves it out).
+PR_NOTES_HEADING = "## Change notes"
+PR_NOTES_FILE = ".beeverforge/out/pr-notes.md"
+#: The notes' quoted block, counted as written in the body like `AGENT_ACCOUNT_MAX`. The forge's own
+#: description ceiling can cut it further.
+PR_NOTES_MAX = 4000
 #: The executor's quoted block, counted AS WRITTEN IN THE BODY — after neutralising, escapes
 #: included, with every `> ` prefix — because a message of short lines would otherwise roughly
 #: double in size. The cut line counts differently, as the reader sees the quote.
@@ -519,6 +527,10 @@ class RunResult(BaseModel):
     #: are the raw ones: `decision` below is NOT raw (#197).
     agent_account: str = ""
     agent_account_chars: int = 0
+    #: THE CHANGE NOTES the first pass left (#1196): the file's text with credentials withheld, kept
+    #: to 4 × `PR_NOTES_MAX`, and its true length. `None`: the pass left no notes file.
+    pr_notes: str | None = None
+    pr_notes_chars: int = 0
     agent_passes: list[PassAccount] = Field(default_factory=list)
     #: THE WORKSPACE'S REPAIR BEFORE ANY WORK BEGAN, when there was one (`SetupRepair`): what
     #: failed, what it changed, its commit — said in the pull request's body and on the card's
