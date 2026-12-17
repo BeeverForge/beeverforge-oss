@@ -67,6 +67,7 @@ import hashlib
 import logging
 import math
 import re
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -74,6 +75,7 @@ from datetime import UTC, datetime, timedelta
 from typing import NamedTuple
 
 from beeverforge.techlead import comment_room
+from beeverforge.util.bounded import BoundedDict
 
 log = logging.getLogger("beeverforge.techlead.comments")
 
@@ -1539,11 +1541,50 @@ def acknowledge(project, tracker, card: str, ident: str) -> bool:
     TOLD HOW MANY ANSWERS ARE AHEAD, here and once: the note carries the delay's mark too, so the
     line its workflow would write when it finds the room busy (`say_it_is_delayed`) is not written
     a second time."""
+    name = str(getattr(project, "name", "") or "")
+    # THE COMMENT IS CLAIMED BEFORE ITS THREAD IS READ, and the claim is let go after the post: two
+    # looks that overlapped (seen on a deployment: six of seven held comments told twice, 40 to 90
+    # ms apart) each read the thread, each found no mark, and each posted — the mark is written by
+    # the post, so a check that comes before it cannot tell the other caller is in the middle of
+    # it. Whoever finds the claim taken leaves it to the one holding it (False: not said by this
+    # call). The mark on the card stays the proof across processes, and is read UNDER the claim.
+    if not _claim_to_tell(f"{name}/{ident}"):
+        return False
+    try:
+        return _acknowledge_claimed(project, tracker, card, ident, name)
+    finally:
+        _let_go_of_telling(f"{name}/{ident}")
+
+
+#: The comments one of this process's threads is telling right now (`acknowledge`), by project and
+#: comment. Entries live only while a post is in flight and are removed in a `finally`, so it holds
+#: as many as there are threads telling; the bound is for the tree-wide rule, never reached.
+_TELLING: BoundedDict[str, bool] = BoundedDict(5000)
+_TELLING_LOCK = threading.Lock()
+
+
+def _claim_to_tell(key: str) -> bool:
+    """Take the comment's claim, atomically: True for the one caller that took it."""
+    with _TELLING_LOCK:
+        if _TELLING.get(key):
+            return False
+        _TELLING[key] = True
+        return True
+
+
+def _let_go_of_telling(key: str) -> None:
+    with _TELLING_LOCK:
+        _TELLING.pop(key)
+
+
+def _acknowledge_claimed(project, tracker, card: str, ident: str, name: str) -> bool:
+    """`acknowledge`, with the claim held: the thread is read now, so a mark another process
+    posted a moment ago is seen."""
     pending, thread = _find(tracker, card, ident)
     if pending is None or ident in _marked(thread, _READ) | _marked(thread, _ANSWERED):
         return False
     language = _language(project, pending.body)
-    ahead, seconds = _ROOM.place(str(getattr(project, "name", "") or ""), ident)
+    ahead, seconds = _ROOM.place(name, ident)
     minutes = max(1, math.ceil(seconds / 60))
     said = [_say("read", language, card=f"#{card}")]
     marks = [MARK, read_mark(ident)]

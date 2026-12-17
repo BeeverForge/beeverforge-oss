@@ -145,16 +145,22 @@ async def _tell_the_held(project, tracker, held: list) -> None:
     not be told is told at the next look, or by its own workflow when it starts."""
     name = project.name
     for one in held:
-        if _HELD_TOLD.get(f"{name}/{one.id}"):
+        key = f"{name}/{one.id}"
+        # CLAIMED BEFORE IT IS POSTED, not marked after: the post is awaited, and a second look
+        # that overlapped this one found the comment untold for the whole of it and told it again
+        # (seen on a deployment: six of seven held comments told twice, 40 to 90 ms apart). The
+        # check and the claim have no await between them, so on one loop only one look gets it.
+        if _HELD_TOLD.get(key):
             continue
+        _HELD_TOLD[key] = True
         try:
             await asyncio.to_thread(comments.acknowledge, project, tracker, one.card, one.id)
         except Exception as exc:  # noqa: BLE001 — said by name; told at the next look
+            # NOT TOLD: the claim is given back, or no later look would ever tell it
+            _HELD_TOLD.pop(key)
             activity.logger.warning("%s project=%s card=%s (%s) — a comment held by the project's "
                                     "cap could not be told it was read; told at the next look",
                                     comments.UNANSWERED, name, one.card, str(exc)[:160])
-            continue
-        _HELD_TOLD[f"{name}/{one.id}"] = True
 
 
 async def _answers_of(client, project) -> str:
@@ -249,9 +255,29 @@ async def read_card_comments() -> list[str]:
     from beeverforge.runtime.temporal.activities import engine_client
 
     client = engine_client()
-    projects = [p for p in await asyncio.to_thread(lambda: ProjectRegistry().list())
-                if comments.answered_here(p)]
-    return list(await asyncio.gather(*(_answers_of(client, p) for p in projects)))
+    # ONE LOOK AT A TIME ON THIS WORKER. The schedule's overlap policy decides from what the
+    # engine has recorded as running, and a tick and a manual trigger (`read_the_comments_now`)
+    # arriving together can both be started before either is recorded: two looks ran at once, 70
+    # ms apart (seen on a deployment). A look that finds one running WAITS for it and then runs,
+    # not joins it: it exists because a comment was written while the first read, and the first
+    # look's result would not have it. After the first, the comment watch has moved on, so the
+    # second finds only what is new.
+    async with _look_lock():
+        projects = [p for p in await asyncio.to_thread(lambda: ProjectRegistry().list())
+                    if comments.answered_here(p)]
+        return list(await asyncio.gather(*(_answers_of(client, p) for p in projects)))
+
+
+_LOOK: list = []
+
+
+def _look_lock() -> asyncio.Lock:
+    """The worker's one lock for the look, made for the running loop: a lock belongs to the loop
+    that first waits on it, and a process may run activities on more than one over its life."""
+    loop = asyncio.get_running_loop()
+    if not _LOOK or _LOOK[0] is not loop:
+        _LOOK[:] = [loop, asyncio.Lock()]
+    return _LOOK[1]
 
 
 @activity.defn

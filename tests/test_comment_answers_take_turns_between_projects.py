@@ -494,3 +494,137 @@ def test_the_look_says_who_arrived_in_the_order_written_and_hands_out_no_minutes
     clock.now += TURN
     assert line.waits("acme", "a comment written now") is None, "a held comment kept the turn"
     assert line.place("acme", "a comment written now")[0] == 7, "…and they kept their places"
+
+
+# ── told once, whatever overlaps ───────────────────────────────────────────────────────────────
+
+def _slow_post(monkeypatch, *, fail_first: bool = False) -> list[str]:
+    """The board's post made slow (the window two overlapping looks fell in) and counted."""
+    import time
+
+    posted: list[str] = []
+    real = comments._post
+    failed: list[bool] = []
+
+    def post(project, tracker, card, text):
+        time.sleep(0.15)
+        if fail_first and not failed:
+            failed.append(True)
+            raise RuntimeError("the board refused")
+        posted.append(text)
+        real(project, tracker, card, text)
+
+    monkeypatch.setattr(comments, "_post", post)
+    return posted
+
+
+def _held_world(a_comment, monkeypatch, how_many: int):
+    import os
+
+    import yaml
+
+    from beeverforge.registry import ProjectRegistry
+    from beeverforge.runtime.temporal import card_comments
+    from beeverforge.util.bounded import BoundedDict
+
+    deployment, tracker, written, _line, _clock = a_comment
+    path = os.environ["BEEVERFORGE_REGISTRY"]
+    raw = yaml.safe_load(open(path))
+    raw["projects"]["acme"]["comments_waiting_cap"] = 1
+    yaml.safe_dump(raw, open(path, "w"))
+    project = ProjectRegistry().get("acme")
+    monkeypatch.setattr(card_comments, "_STARTED", None)
+    monkeypatch.setattr(card_comments, "_RUNNING", BoundedDict(8))
+    monkeypatch.setattr(card_comments, "_HELD_TOLD", BoundedDict(64))
+    monkeypatch.setattr(card_comments.activity, "logger", card_comments.comments.log)
+    asked = [written(f"Question {n}: is this next?") for n in range(how_many)]
+    return project, tracker, asked, [one for _card, one in asked[1:]], card_comments
+
+
+def test_two_looks_that_overlap_tell_each_held_comment_once(a_comment, monkeypatch):
+    """SEEN: two looks 70 ms apart told six of seven held comments twice, with the same words."""
+    project, tracker, asked, held, card_comments = _held_world(a_comment, monkeypatch, 4)
+    posted = _slow_post(monkeypatch)
+    asked_to_tell: list[str] = []
+    real_acknowledge = comments.acknowledge
+
+    def counting(project, tracker, card, ident):
+        asked_to_tell.append(ident)
+        return real_acknowledge(project, tracker, card, ident)
+
+    monkeypatch.setattr(comments, "acknowledge", counting)
+
+    async def two_looks():
+        await asyncio.gather(card_comments._tell_the_held(project, tracker, held),
+                             card_comments._tell_the_held(project, tracker, held))
+
+    asyncio.run(two_looks())
+    assert len(posted) == len(held)
+    assert all(len(_notes(tracker, card)) == 1 for card, _one in asked[1:])
+    assert sorted(asked_to_tell) == sorted(one.id for one in held), "a look told what was claimed"
+
+
+def test_a_held_comment_whose_post_failed_is_told_by_the_next_look(a_comment, monkeypatch):
+    project, tracker, asked, held, card_comments = _held_world(a_comment, monkeypatch, 2)
+    posted = _slow_post(monkeypatch, fail_first=True)
+    asyncio.run(card_comments._tell_the_held(project, tracker, held))
+    assert posted == [] and _notes(tracker, asked[1][0]) == []
+    asyncio.run(card_comments._tell_the_held(project, tracker, held))
+    assert len(_notes(tracker, asked[1][0])) == 1, "the claim of a failed post was never given back"
+    asyncio.run(card_comments._tell_the_held(project, tracker, held))
+    assert len(_notes(tracker, asked[1][0])) == 1
+
+
+def test_an_ordinary_acknowledgement_under_overlap_is_told_once(a_comment, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    deployment, tracker, written, _line, _clock = a_comment
+    card, one = written()
+    posted = _slow_post(monkeypatch)
+    with ThreadPoolExecutor(4) as pool:
+        said = list(pool.map(lambda _n: comments.acknowledge(deployment, tracker, card, one.id),
+                             range(4)))
+    assert said.count(True) == 1 and len(posted) == 1
+    assert len(_notes(tracker, card)) == 1
+
+
+def test_a_failed_acknowledgement_gives_the_comment_back(a_comment, monkeypatch):
+    deployment, tracker, written, _line, _clock = a_comment
+    card, one = written()
+    _slow_post(monkeypatch, fail_first=True)
+    with pytest.raises(RuntimeError):
+        comments.acknowledge(deployment, tracker, card, one.id)
+    assert comments.acknowledge(deployment, tracker, card, one.id) is True
+
+
+def test_a_look_that_finds_one_running_waits_for_it(monkeypatch):
+    """Two activities of the look started together never read at the same time."""
+    import time
+
+    from beeverforge.registry import ProjectRegistry
+    from beeverforge.runtime.temporal import activities, card_comments
+
+    inside, most = [0], [0]
+
+    async def answers(_client, _project) -> str:
+        inside[0] += 1
+        most[0] = max(most[0], inside[0])
+        await asyncio.sleep(0.05)
+        inside[0] -= 1
+        return "x"
+
+    class _Reg:
+        def list(self):
+            return [type("P", (), {"name": "acme"})()]
+
+    monkeypatch.setattr(activities, "engine_client", lambda: None)
+    monkeypatch.setattr(ProjectRegistry, "list", lambda _self: _Reg().list())
+    monkeypatch.setattr(card_comments.comments, "answered_here", lambda _p: True)
+    monkeypatch.setattr(card_comments, "_answers_of", answers)
+
+    async def both():
+        t = time.monotonic()
+        await asyncio.gather(card_comments.read_card_comments(), card_comments.read_card_comments())
+        return time.monotonic() - t
+
+    assert asyncio.run(both()) >= 0.1 and most[0] == 1

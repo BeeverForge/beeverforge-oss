@@ -93,4 +93,21 @@ MUTATIONS = [
 
     ("the worker's step works the answer out before its turn", COMMENTS,
      "    return None if ahead is None else _busy(ahead)\n", "    return None\n"),
+
+    # ── 5. told once, whatever overlaps ────────────────────────────────────────────────────────
+    ("a held comment is marked told only after it is posted: two looks tell it twice", WORK,
+     "        _HELD_TOLD[key] = True\n        try:\n",
+     "        try:\n"),
+
+    ("a held comment whose post failed keeps its claim and is never told", WORK,
+     "            _HELD_TOLD.pop(key)\n", "            pass\n"),
+
+    ("a comment being acknowledged can be acknowledged by a second caller at once", COMMENTS,
+     "        if _TELLING.get(key):\n            return False\n", ""),
+
+    ("an acknowledgement's claim is never given back after a failure", COMMENTS,
+     "        _let_go_of_telling(f\"{name}/{ident}\")\n", "        pass\n"),
+
+    ("two looks run at once on one worker", WORK,
+     "    async with _look_lock():\n", "    async with asyncio.Lock():\n"),
 ]
