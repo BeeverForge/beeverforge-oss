@@ -19,6 +19,7 @@ import uuid
 from pathlib import Path
 from types import SimpleNamespace
 
+from beeverforge.adapters.sandbox.worktree import WorktreeSandbox
 from beeverforge.contracts import (
     AcceptanceCriterion,
     AgentRunResult,
@@ -179,6 +180,52 @@ def test_the_next_pass_that_writes_notes_clears_the_mark(repo: Path, tmp_path: P
 
     notes = "\n".join(_section(forge.opened["body"], NOTES))
     assert "NOTES-C again" in notes and "Not updated" not in notes and "NOTES-A" not in notes
+
+
+class _LeavesNotesAlone(_Notes):
+    """An agent that changes the code and never touches the notes file: it neither writes nor
+    deletes it, so whatever is on disk when the pass starts is what the platform finds."""
+
+    def _pass(self, workspace) -> AgentRunResult:
+        self.passes += 1
+        (Path(workspace.path) / f"change_{self.tag}_{self.passes}.py").write_text("V = 1\n")
+        return AgentRunResult(ok=True, summary=f"pass {self.passes} done", cost_usd=0.01)
+
+
+class _ReusedBox(WorktreeSandbox):
+    """The worktree box, handing out a workspace in which an earlier pass's notes file is still on
+    disk, as a reused worktree or a resumed box does."""
+
+    def prepare(self, **kw):
+        ws = super().prepare(**kw)
+        _write_notes(ws, "NOTES-STALE from an earlier pass")
+        return ws
+
+
+def test_an_earlier_pass_notes_file_left_on_disk_is_not_the_first_pass_notes(
+        repo: Path, tmp_path: Path):
+    forge = _Forge()
+    runner = _runner(repo, FakeTracker(_ticket()), GATED, tmp_path, agent=_LeavesNotesAlone(),
+                     reviewer=FakeReviewer(), forge=forge,
+                     sandbox=_ReusedBox(root=tmp_path / "wt"))
+    runner.run("#1")
+
+    assert "NOTES-STALE" not in forge.opened["body"]
+    assert NOTES not in forge.opened["body"], "a pass that wrote no notes published a section"
+
+
+def test_an_earlier_pass_notes_file_left_on_disk_is_marked_not_updated_not_republished(
+        repo: Path, tmp_path: Path):
+    _, forge = _first_pass(repo, tmp_path, _Notes("NOTES-A first"))
+
+    runner = _runner(repo, FakeTracker(_ticket()), GATED, tmp_path, agent=_LeavesNotesAlone(),
+                     reviewer=FakeReviewer(), forge=forge,
+                     sandbox=_ReusedBox(root=tmp_path / "wt"))
+    runner.repair_ci("#1", "please change it", pr_url=PR, human=True)
+
+    notes = "\n".join(_section(forge.opened["body"], NOTES))
+    assert "NOTES-STALE" not in notes, "an earlier pass's file was published as this pass's"
+    assert "NOTES-A first" in notes and "Not updated by adjust" in notes
 
 
 # ── upgrade: a pull request opened before this change ───────────────────────────────────────────
