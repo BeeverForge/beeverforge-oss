@@ -430,3 +430,75 @@ def run_flow(*, seed_title: str, sizer, seed_body: str = "A big bundle of work."
     run.sizer_calls = sizer_adapter.calls
     run.sizer_prompts = sizer_adapter.prompts
     return run
+
+
+# ── the merge watch's forge: a `gh` stand-in, and a real branch with a real gate ─────────────────
+
+#: What `gh pr checks --json name,bucket,state,link,workflow` and `gh pr view --json
+#: headRefOid,comments` answer, field for field — the contract `FakeGh` is held to
+#: (`tests/test_a_required_review_check_is_repaired_from_its_findings.py`).
+GH_CHECK_FIELDS = frozenset({"name", "bucket", "state", "link", "workflow"})
+GH_COMMENT_FIELDS = frozenset({"author", "body", "createdAt"})
+
+
+class FakeGh:
+    """The `gh` CLI as `GitHubForge._gh` meets it, for the reads the merge watch makes: the pull
+    request's checks (`--required` or not) and its head commit with its comments. State is plain
+    attributes a test moves — a push moves `head`, a review rewrites `comments` and `checks`.
+    `calls` is every argument list, so a test can count the reads."""
+
+    def __init__(self, *, head: str, required: tuple[str, ...] = ()) -> None:
+        self.head = head
+        self.required = set(required)
+        self.checks: list[dict] = []
+        self.comments: list[dict] = []
+        self.calls: list[list[str]] = []
+        self.unreadable = ""  # a sentence: every read then fails with it
+
+    def set_check(self, name: str, bucket: str, *, workflow: str = "") -> None:
+        row = {"name": name, "bucket": bucket, "state": bucket.upper(),
+               # vendor-url-ok: the shape `gh pr checks` answers, which this fake stands in for
+               "link": f"https://github.com/testbed/app/actions/runs/{abs(hash(name)) % 10**6}",
+               "workflow": workflow}
+        self.checks = [c for c in self.checks if c["name"] != name] + [row]
+
+    def comment(self, body: str, *, login: str = "github-actions") -> None:
+        self.comments.append({"author": {"login": login}, "body": body,
+                              "createdAt": f"2026-12-17T10:{len(self.comments):02d}:00Z"})
+
+    def __call__(self, args: list[str], timeout: int = 120) -> subprocess.CompletedProcess[str]:
+        self.calls.append(list(args))
+        done = subprocess.CompletedProcess(args, 0, "", "")
+        if self.unreadable:
+            done.returncode, done.stderr = 1, self.unreadable
+            return done
+        import json
+
+        if args[:2] == ["pr", "checks"]:
+            rows = ([{"name": c["name"], "bucket": c["bucket"]} for c in self.checks
+                     if c["name"] in self.required] if "--required" in args else self.checks)
+            if not rows:
+                done.returncode, done.stderr = 1, "no checks reported"
+            else:
+                done.stdout = json.dumps(rows)
+        elif args[:2] == ["pr", "view"] and "headRefOid,comments" in args:
+            done.stdout = json.dumps({"headRefOid": self.head, "comments": self.comments})
+        elif args[:2] == ["pr", "view"]:
+            done.stdout = json.dumps({"headRefName": "beeverforge/1205"})
+        return done
+
+
+def branch_with_a_gate(manifest_extra: str = "",
+                       gate: str = "python -B -c 'import app; assert app.add(2, 2) == 4'") -> Path:
+    """A real git repository on a job branch, whose real gate is a command run as a subprocess.
+    `manifest_extra` is YAML appended to the manifest (a project's `checks:` declaration)."""
+    root = _tiny_repo(manifest_extra=f"validate:\n  test: \"{gate}\"\n" + manifest_extra)
+    subprocess.run(["git", "checkout", "-b", "beeverforge/1205"], cwd=root, check=True,
+                   capture_output=True)
+    return root
+
+
+def run_the_gate(root: Path,
+                 gate: str = "python -B -c 'import app; assert app.add(2, 2) == 4'") -> int:
+    """The gate command, really run in `root`: its exit code."""
+    return subprocess.run(gate, shell=True, cwd=root, capture_output=True).returncode

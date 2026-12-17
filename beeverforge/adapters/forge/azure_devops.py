@@ -2068,6 +2068,10 @@ class AzureReposForge(ForgeAdapter):
                 "each file are a separate read this does NOT make)\n" + "\n".join(rows))
         return _truncated(body, max_chars)
 
+    def check_findings(self, *, pr: str, name: str) -> str:
+        """`""` — a policy's findings are not read here; a declared check stays an ask."""
+        return ""
+
     def failed_ci_logs(self, *, pr: str, max_chars: int = 6000) -> str:
         """The tail of the FAILING build logs for this PR's source branch, as the repair input.
 

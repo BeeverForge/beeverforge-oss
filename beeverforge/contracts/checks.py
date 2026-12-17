@@ -101,6 +101,12 @@ NOTHING_RAN, ADVISORY = "none", "advisory"
 #: Why a person is asked.
 NO_EVIDENCE = "no-evidence"
 
+#: THE FIRST LINE OF THE EVIDENCE OF A CHECK THAT DECLARES WHERE ITS FINDINGS LIVE. The platform
+#: writes it, ahead of the findings, so the repair pass is told it is acting on a review's
+#: findings and not on a build log (`orchestrator/machine.py::repair_ci`), and so the re-run that
+#: stands in for an agent when a log names no changed file is not taken for a review.
+FINDINGS_HEADING = "Findings published by the required check"
+
 
 class Check(BaseModel):
     """One check on a pull request, as its forge's row describes it."""
@@ -119,6 +125,9 @@ class Check(BaseModel):
     url: str = ""
     #: For a check a person settles: what they do, in the vendor's words. "" when the row has none.
     remedy: str = ""
+    #: For a check that declared where its findings live and gave none: why, in a clause a person
+    #: can act on ("no comment starts with its marker"). "" for every other check.
+    cause: str = ""
 
     @property
     def failing(self) -> bool:
@@ -288,6 +297,12 @@ def decide(checks: list[Check]) -> CiDecision:
             f"{_names(process)} must pass before this pull request can merge, and no change to "
             f"the code settles {'it' if len(process) == 1 else 'them'} — a person does, on the "
             f"forge" + (f": {' '.join(remedies)}" if remedies else "."))
+    explained = [c for c in blind if c.cause]
+    blind = [c for c in blind if not c.cause]
+    for c in explained:
+        said.append(f"'{c.name}' is failing and its findings are not readable: {c.cause}. "
+                    f"Read it on the forge" + (f" ({c.url})" if c.url else "")
+                    + " and fix or re-run what is behind it.")
     if blind:
         where = next((c.url for c in blind if c.url), "")
         said.append(
@@ -340,11 +355,44 @@ def read(forge: object, pr: str) -> list[Check]:
     blind = [c for c in checks
              if c.blocking and c.failing and not c.evidence.strip()
              and (c.kind == CODE if typed else c.kind != PROCESS)]
-    if blind:
+    declared = declared_checks(forge)
+    ordinary = [c for c in blind if c.name not in declared]
+    for c in blind:
+        if c.name in declared:
+            c.evidence, c.cause = _findings_of(forge, pr, c.name)
+    if ordinary:
         logs = str(forge.failed_ci_logs(pr=pr) or "")
-        for c in blind:
+        for c in ordinary:
             c.evidence = logs
     return checks
+
+
+def declared_checks(forge: object) -> dict[str, str]:
+    """The checks the project declared a place for the findings of, `{name: marker}`. A dict
+    and nothing else counts: a `MagicMock` answers every attribute, and a test double is not a
+    declaration."""
+    got = getattr(forge, "declared_checks", None)
+    return got if isinstance(got, dict) else {}
+
+
+def _findings_of(forge: object, pr: str, name: str) -> tuple[str, str]:
+    """`(the findings, "")` of a declared check, or `("", why there are none)`.
+
+    A forge that cannot read them answers `""` with no cause (Azure DevOps, the local forge), and
+    the decision stays an ask. A forge READ THAT FAILS is not "no findings": it is said as what
+    it is, so the card names the cause."""
+    reader = getattr(forge, "check_findings_why", None)
+    if not callable(reader):
+        return "", ""
+    try:
+        text, why = reader(pr=pr, name=name)
+    except Exception as exc:  # noqa: BLE001 — any failed read is the same answer: no findings
+        log.warning("could not read the findings of '%s' on %s (%s)", name, pr, str(exc)[:160])
+        return "", f"the forge could not be read for its findings ({str(exc)[:120]})"
+    text = bounded_evidence(str(text or ""))
+    if not text.strip():
+        return "", str(why or "")
+    return f"{FINDINGS_HEADING} '{name}':\n\n{text}", ""
 
 
 def _from_the_aggregate(forge: object, pr: str) -> list[Check]:

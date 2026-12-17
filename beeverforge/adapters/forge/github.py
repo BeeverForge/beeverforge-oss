@@ -286,6 +286,11 @@ class GitHubForge(ForgeAdapter):
     #: the rows instead of the aggregate because of this declaration.
     checks_are_typed = True
 
+    #: THE CHECKS THE PROJECT DECLARED A PLACE FOR THE FINDINGS OF, `{name: marker}` (manifest
+    #: `checks:`). Set by the worker after it builds the forge; empty otherwise, and then nothing
+    #: in `pr_checks` or `failed_ci_logs` differs from what it was. Assigned, never mutated.
+    declared_checks: dict[str, str] = {}
+
     #: What this forge is called in a sentence a person or an agent reads (`base.display_name`).
     display_name = "GitHub"
 
@@ -1240,13 +1245,67 @@ class GitHubForge(ForgeAdapter):
         if not rows:
             return []
         required = {r.get("name") for r in self._checks_json(pr, "name", required=True)}
-        return [
+        out = [
             {"name": r.get("name"), "bucket": r.get("bucket"), "state": r.get("state"),
              "blocking": r.get("name") in required,
              "kind": "code" if str(r.get("workflow") or "").strip() else "unknown",
              "url": str(r.get("link") or "")}
             for r in rows
         ]
+        for row in out:
+            if row["name"] in self.declared_checks:
+                # A DECLARED CHECK'S FINDINGS ARE A COMMENT: it is about the code, and its link is
+                # not a run to read a log from or to re-run (`_failing_runs`)
+                row["kind"], row["declared"] = "code", True
+        return out
+
+    _MARKED_COMMIT = re.compile(r"Commit:\s*`?([0-9a-f]{12,40})", re.IGNORECASE)
+
+    def check_findings(self, *, pr: str, name: str) -> str:
+        """The body of the newest PR comment that starts with `name`'s declared marker and names
+        the head commit, redacted — `""` when there is none (see `check_findings_why`)."""
+        return self.check_findings_why(pr=pr, name=name)[0]
+
+    def check_findings_why(self, *, pr: str, name: str) -> tuple[str, str]:
+        """`(findings, "")`, or `("", why there are none)` — for a check the project declared.
+
+        THE COMMENT COUNTS ONLY WHEN IT BELONGS TO THIS HEAD: its body starts with the marker and
+        its `Commit:` line names the pull request's current head. A comment naming an older head
+        is a review of code that is gone. The newest such comment wins; the review edits its
+        comment in place, so "newest" is its last edit.
+
+        RAISES `RuntimeError` WHEN GITHUB COULD NOT BE READ: an unreadable forge is not "no
+        findings", and the caller names it as what it is."""
+        import json as _json
+
+        marker = self.declared_checks.get(name, "")
+        if not marker:
+            return "", f"no place is declared for the findings of '{name}'"
+        got = self._gh_read(["pr", "view", pr, "--repo", self._repo_of_pr(pr),
+                             "--json", "headRefOid,comments"], "read the pull request's comments")
+        if got is None or got.returncode != 0:
+            why = _redact((got.stderr if got is not None else "") or "").strip()[-160:]
+            raise RuntimeError(f"GitHub did not list the comments on {pr}"
+                               + (f" ({why})" if why else ""))
+        try:
+            node = _json.loads(got.stdout or "")
+            head = str(node["headRefOid"] or "")
+            comments = node["comments"] or []
+        except (ValueError, KeyError, TypeError) as exc:
+            raise RuntimeError(f"GitHub answered something that is not the pull request's "
+                               f"comments ({type(exc).__name__})") from None
+        marked = [c for c in comments
+                  if isinstance(c, dict) and str(c.get("body") or "").lstrip().startswith(marker)]
+        if not marked:
+            return "", f"no comment on the pull request starts with '{marker}'"
+        for c in sorted(marked, key=lambda c: str(c.get("updatedAt") or c.get("createdAt") or ""),
+                        reverse=True):
+            body = str(c.get("body") or "")
+            named = [m.lower() for m in self._MARKED_COMMIT.findall(body)]
+            if head and any(head.lower().startswith(n) for n in named):
+                return _redact(body.strip()), ""
+        return "", (f"the comment that starts with '{marker}' names an older commit than the "
+                    f"pull request's head ({head[:12]})")
 
     def pr_body(self, *, pr: str, repo: str = "") -> str | None:
         """`gh pr view --json body` — the description, or None when the read failed.
@@ -1422,6 +1481,8 @@ class GitHubForge(ForgeAdapter):
             if not (row["blocking"] and row["kind"] == "code"
                     and str(row.get("bucket") or "").lower() in ("fail", "cancel")):
                 continue
+            if row.get("declared"):
+                continue  # its findings are a comment, not this run's log
             named = _ACTIONS_RUN.match(str(row.get("url") or ""))
             if named and named.group(1).lower() == repo.lower():
                 runs.setdefault(named.group(2), []).append(str(row.get("name") or ""))

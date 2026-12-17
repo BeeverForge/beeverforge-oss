@@ -321,6 +321,41 @@ class Gate(BaseModel):
 CI_THAT_READS_NO_DEPLOY = "ci_that_reads_no_deploy"
 
 
+#: Where a required check's findings live, as the manifest may declare it: a PR comment.
+FINDINGS_PLACES = ("comment",)
+
+
+class CheckDecl(BaseModel):
+    """WHERE A REQUIRED CHECK'S FINDINGS LIVE — the project says so, the core names no workflow.
+
+    A check that reviews the pull request and requests changes publishes a status (red) and puts
+    its report elsewhere. `findings: comment` says the report is a PR comment whose body starts
+    with `marker`; the merge watch then repairs from it like a red build instead of parking."""
+
+    model_config = _STRICT
+
+    findings: str
+    marker: str = ""
+
+    @field_validator("findings", mode="before")
+    @classmethod
+    def _findings_is_known(cls, v: object) -> object:
+        if v not in FINDINGS_PLACES:
+            accepted = ", ".join(f"`{p}`" for p in FINDINGS_PLACES)
+            raise ValueError(
+                f"`checks.<name>.findings` is {v!r}, which this build does not know — "
+                f"accepted: {accepted}.")
+        return v
+
+    @model_validator(mode="after")
+    def _a_comment_has_a_marker(self) -> CheckDecl:
+        if self.findings == "comment" and not self.marker.strip():
+            raise ValueError(
+                "`checks.<name>.findings: comment` needs a `marker` — the text the comment's "
+                "body starts with — or any comment would be taken for the check's findings.")
+        return self
+
+
 class Manifest(BaseModel):
     model_config = _STRICT_BY_NAME
 
@@ -372,6 +407,10 @@ class Manifest(BaseModel):
     # may tighten it; `floor.yaml` states the reason about its own gates and it holds here word for
     # word — an off switch for the floor is the first thing that gets set.
     protected_paths: list[str] = Field(default_factory=list)
+
+    # WHERE A REQUIRED CHECK'S FINDINGS LIVE, by the check's name (`CheckDecl`). Absent → no check
+    # is read for findings, and every decision on the checks is what it was.
+    checks: dict[str, CheckDecl] = Field(default_factory=dict)
 
     # HOW TO ASSEMBLE THE PRODUCT FOR A PREVIEW BEFORE THE MERGE (ADR-0050; `PreviewConfig`).
     # Absent → no preview of this project, and nothing else changes.
