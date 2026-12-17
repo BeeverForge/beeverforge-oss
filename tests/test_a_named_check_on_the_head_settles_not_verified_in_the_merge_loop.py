@@ -54,6 +54,8 @@ PR = "https://github.com/acme/app/pull/7"
 OLD, HEAD = "a" * 40, "b" * 40
 #: the other required check, always green
 LINT = "lint"
+#: a check the branch does not require
+OPTIONAL = "coverage"
 
 
 class _Forge:
@@ -64,8 +66,12 @@ class _Forge:
 
     checks_are_typed = True
 
-    def __init__(self, frames, *, other="pass", mergeable=None):
+    def __init__(self, frames, *, other="pass", mergeable=None, optional=None):
         self.frames, self.reads, self.merges, self.merged = list(frames), 0, 0, False
+        #: a check the branch does NOT require (`pass` | `fail` | `pending`), or None for none:
+        #: GitHub calls a pull request whose required checks passed and whose optional one has not
+        #: `UNSTABLE`, not `CLEAN`
+        self.optional = optional
         #: pin what the forge says of mergeability (GitHub's `mergeStateStatus`, lowercased); by
         #: default it follows the checks, as GitHub's does for required ones
         self.mergeable = mergeable
@@ -102,6 +108,11 @@ class _Forge:
         bucket = {"success": "pass", "failure": "fail"}.get(state, "pending")
         rows.append({"name": NAMED, "bucket": bucket, "state": state.upper() if state else "EXPECTED",
                      "blocking": True, "kind": "code", "url": ""})
+        if self.optional is not None:
+            rows.append({"name": OPTIONAL, "bucket": self.optional,
+                         "state": {"pass": "SUCCESS", "fail": "FAILURE",
+                                   "pending": "PENDING"}[self.optional],
+                         "blocking": False, "kind": "code", "url": ""})
         return rows
 
     def failed_ci_logs(self, *, pr):
@@ -115,7 +126,9 @@ class _Forge:
         if self.mergeable is not None:
             return self.mergeable
         named = self.pr_head_check(pr=pr, check=NAMED) == "success"
-        return "clean" if named and self.other == "pass" else "blocked"
+        if not (named and self.other == "pass"):
+            return "blocked"
+        return "clean" if self.optional in (None, "pass") else "unstable"
 
     def force_merge(self, *, pr):
         self.merges += 1
@@ -482,6 +495,27 @@ async def test_a_named_pass_does_not_merge_while_another_required_check_is_not_g
     assert got.state != JobState.MERGED and forge.merges == 0
 
 
+async def test_an_unstable_pull_request_with_a_check_not_required_still_pending_does_not_merge(
+        env, on_the_worker):
+    """GitHub calls a pull request `UNSTABLE` when its required checks passed and one it does not
+    require has not: mergeable, and not every check green. The named check settles a change only
+    on the forge's `clean`, where every check on the head passed, never on `unstable`."""
+    forge = on_the_worker(_Forge(_frames((HEAD, {HEAD: {NAMED: "success"}})), optional="pending"),
+                          merge_verified_by=NAMED)
+    got = await _run(env)
+    assert forge.mergeable_state(pr=PR) == "unstable", "the premise: GitHub's UNSTABLE"
+    assert got.state != JobState.MERGED and forge.merges == 0, (
+        "a pull request with a check still pending was merged on the named check's pass")
+
+
+async def test_the_same_pull_request_merges_once_the_check_not_required_passed(env, on_the_worker):
+    """The control for the test above: the same pull request, its optional check green — clean."""
+    forge = on_the_worker(_Forge(_frames((HEAD, {HEAD: {NAMED: "success"}})), optional="pass"),
+                          merge_verified_by=NAMED)
+    got = await _run(env)
+    assert got.state == JobState.MERGED and forge.merges == 1
+
+
 # ── the fake forge is the GitHub row, on the questions this feature asks ─────────────────────────
 
 _SCENARIOS = [
@@ -552,6 +586,19 @@ def test_the_fake_forge_says_the_checks_and_the_mergeability_as_the_github_row_d
     fake = _Forge(_frames((HEAD, by_sha)))
     assert fake.pr_checks(pr=PR) == github.pr_checks(pr=PR)
     assert fake.mergeable_state(pr=PR) == github.mergeable_state(pr=PR)
+
+
+def test_a_check_not_required_and_pending_is_what_github_calls_unstable():
+    rows = [{"name": LINT, "bucket": "pass", "state": "SUCCESS", "link": "", "workflow": "ci",
+             "required": True},
+            {"name": NAMED, "bucket": "pass", "state": "SUCCESS", "link": "", "workflow": "ci",
+             "required": True},
+            {"name": OPTIONAL, "bucket": "pending", "state": "PENDING", "link": "",
+             "workflow": "ci", "required": False}]
+    github = _github_saying(state="UNSTABLE", rows=rows, required=True)
+    fake = _Forge(_frames((HEAD, {HEAD: {NAMED: "success"}})), optional="pending")
+    assert fake.pr_checks(pr=PR) == github.pr_checks(pr=PR)
+    assert fake.mergeable_state(pr=PR) == github.mergeable_state(pr=PR) == "unstable"
 
 
 def test_a_pinned_mergeability_is_what_github_says_of_a_clean_pull_request():
