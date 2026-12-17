@@ -11,7 +11,11 @@ WHAT IS PROVEN HERE:
     that broke, never reaches it;
   · a code map that stopped matching its code turns `project.knowledge_map` to `warn`, then `fail`,
     with the commits it lacks counted from a real repository; a rebuilt one is `ok` again;
-  · a paused poller shows as paused, and alarms by how long;
+  · a paused poller shows as paused, and alarms by how long — from the time the pause itself
+    recorded, or from the first tick it missed, and `unknown` when neither says; a poller switched
+    on again is judged from its resume, not from the last round before the pause;
+  · a deploy that ended red and whose card a later green run delivered is `ok`, with that run
+    named; red only while the card is undelivered;
   · the route is the panel's floor read: 401 with no credential, 403 for a product credential,
     and its body is the model it declares.
 """
@@ -58,6 +62,18 @@ def _floor(*, jobs=(), slots=1, intake=None) -> dict:
              "fired_at": ago(seconds=30)}}
 
 
+def _paused(**intake) -> dict:
+    """A floor whose poller is paused, with a note in a person's words; `intake` adds what the
+    schedule says besides (`switched_at` from the note's stamp, its last tick)."""
+    return _floor(intake={"known": True, "on": False, "note": "held by a person's words",
+                          **intake})
+
+
+#: A merged job whose after-merge deploy watch ended red an hour ago.
+_RED_JOB = {"project": "shop", "issue": "7", "deploy": "deploy_timeout",
+            "close_time": (NOW - timedelta(hours=1)).isoformat()}
+
+
 def _project(**kw) -> SimpleNamespace:
     return SimpleNamespace(**{"name": "shop", "rounds": "on", "product": None, **kw})
 
@@ -78,11 +94,18 @@ CASES = [
     ("version unread", lambda: fh.version_check(fh.BROKEN), fh.UNKNOWN),
     ("registry", lambda: fh.registry_check([_project()]), fh.OK),
     ("registry unread", lambda: fh.registry_check(fh.BROKEN), fh.UNKNOWN),
-    ("poller live", lambda: fh.poller_check(_floor(), None, T, NOW), fh.OK),
+    ("poller live", lambda: fh.poller_check(_floor(), T, NOW), fh.OK),
     ("poller dead", lambda: fh.poller_check(_floor(intake={
         "known": True, "on": True, "every_s": 180, "fired_ago_s": 7200, "next_in_s": 0,
-        "fired_at": ago(hours=2)}), None, T, NOW), fh.FAIL),
-    ("poller unread", lambda: fh.poller_check(_floor(intake={"known": False}), None, T, NOW),
+        "fired_at": ago(hours=2)}), T, NOW), fh.FAIL),
+    ("poller late", lambda: fh.poller_check(_floor(intake={
+        "known": True, "on": True, "every_s": 180, "fired_ago_s": 600, "next_in_s": 20,
+        "fired_at": ago(minutes=10)}), T, NOW), fh.WARN),
+    ("poller unread", lambda: fh.poller_check(_floor(intake={"known": False}), T, NOW),
+     fh.UNKNOWN),
+    ("poller paused a moment ago", lambda: fh.poller_check(_paused(switched_at=ago(minutes=2)),
+                                                          T, NOW), fh.OK),
+    ("poller paused, nothing says since when", lambda: fh.poller_check(_paused(), T, NOW),
      fh.UNKNOWN),
     ("lanes idle", lambda: fh.lanes_check(_floor(), T, NOW), fh.OK),
     ("lanes long job", lambda: fh.lanes_check(_floor(jobs=[
@@ -176,6 +199,14 @@ CASES = [
         {"project": "shop", "deploy": "deployed", "close_time": ago(hours=5)},
         {"project": "shop", "deploy": "deploy_failed", "close_time": ago(hours=1)}]), "shop",
         NOW), fh.FAIL),
+    ("deploy red, delivered by a later run", lambda: fh.deploy_check(
+        _floor(jobs=[_RED_JOB]), "shop", NOW,
+        {"card": "7", "delivered": True, "run": "812", "run_sha": "8d2e4410aa01",
+         "at": ago(minutes=30)}), fh.OK),
+    ("deploy red, not delivered", lambda: fh.deploy_check(
+        _floor(jobs=[_RED_JOB]), "shop", NOW, {"card": "7", "delivered": False}), fh.FAIL),
+    ("deploy red, its record unread", lambda: fh.deploy_check(
+        _floor(jobs=[_RED_JOB]), "shop", NOW, fh.BROKEN), fh.FAIL),
     ("no deploy watched", lambda: fh.deploy_check(_floor(), "shop", NOW), fh.OK),
     ("deploys unread", lambda: fh.deploy_check({"jobs": None}, "shop", NOW), fh.UNKNOWN),
     ("box proven", lambda: fh.box_check({"enabled": True, "box": {"state": "proven"}}), fh.OK),
@@ -208,8 +239,8 @@ def test_every_named_check_has_ok_warn_or_fail_and_unknown_above():
     for _what, check, status in CASES:
         seen.setdefault(check().name, set()).add(status)
     for name in fh.FACTORY_CHECKS + fh.PROJECT_CHECKS:
-        if name in ("project.knowledge_map", "factory.poller"):
-            continue        # proven below, against a record and a paused schedule
+        if name == "project.knowledge_map":
+            continue        # proven below, against a record
         assert fh.UNKNOWN in seen.get(name, set()), name
         assert fh.OK in seen.get(name, set()), name
 
@@ -426,16 +457,269 @@ def test_a_map_nobody_recorded_is_unknown_and_an_old_reading_warns():
 # ── the poller ──────────────────────────────────────────────────────────────────────────────────
 
 def test_a_paused_poller_shows_paused_and_alarms_by_how_long():
-    paused = _floor(intake={"known": True, "on": False, "note": "held by a person's words"})
-    brief = fh.poller_check(paused, ago(minutes=10), T, NOW)
+    """The age is the pause's own: the time `hold_poller` stamped at the end of the note, which
+    `view.intake` hands on as `switched_at`."""
+    brief = fh.poller_check(_paused(switched_at=ago(minutes=10)), T, NOW)
     assert brief.status == fh.OK and "paused" in brief.said and brief.value["state"] == "paused"
-    assert fh.poller_check(paused, ago(minutes=45), T, NOW).status == fh.WARN
-    long = fh.poller_check(paused, ago(hours=3), T, NOW)
+    assert brief.value["paused_s"] == 600 and brief.value["paused_from"] == "note"
+    assert fh.poller_check(_paused(switched_at=ago(minutes=45)), T, NOW).status == fh.WARN
+    long = fh.poller_check(_paused(switched_at=ago(hours=3)), T, NOW)
     assert long.status == fh.FAIL and long.since == ago(hours=3)
     # the note an operator left is a person's words: never in the answer
     assert "person's words" not in json.dumps(long.as_dict())
-    # paused and nobody can say since when: not ok
-    assert fh.poller_check(paused, None, T, NOW).status == fh.WARN
+
+
+def test_a_pause_reaches_fail_at_its_threshold_and_not_before():
+    """SEEN ON A DEPLOYMENT (thresholds of one and three minutes): `warn` the second the poller
+    was paused, and still `warn` three and a half minutes in. The age was read from a field the
+    engine does not move for a pause, so it was never known."""
+    t = {**T, "poller_paused_warn_minutes": 1, "poller_paused_fail_minutes": 3}
+
+    def after(**age) -> str:
+        return fh.poller_check(_paused(switched_at=ago(**age)), t, NOW).status
+
+    assert after(seconds=5) == fh.OK, "a pause for a two-minute install alarmed at once"
+    assert after(seconds=90) == fh.WARN
+    assert after(seconds=210) == fh.FAIL, "a poller left paused never reached fail"
+
+
+def test_a_pause_that_recorded_no_time_is_judged_from_the_first_tick_it_missed():
+    """Paused on the engine's own screen, or by a version before the stamp: the schedule's last
+    tick still bounds it. One interval after that tick the poller missed its first: paused for
+    that long at least — and the value says the age is that bound, not the pause's own record."""
+    def missed(**since_the_last_tick) -> fh.Check:
+        return fh.poller_check(_paused(every_s=180, fired_at=ago(**since_the_last_tick),
+                                       fired_ago_s=timedelta(**since_the_last_tick)
+                                       .total_seconds()), T, NOW)
+
+    fresh = missed(minutes=2)
+    assert fresh.status == fh.OK and fresh.value["paused_s"] == 0
+    assert fresh.value["paused_from"] == "last-tick" and "at least" in fresh.said
+    assert missed(minutes=40).status == fh.WARN
+    days = missed(days=2)
+    assert days.status == fh.FAIL, "a poller left paused for days stayed a warning"
+    assert days.since == (NOW - timedelta(days=2) + timedelta(seconds=180)).isoformat()
+
+
+def test_a_pause_nothing_can_date_is_unknown_never_a_warning_that_cannot_fail():
+    said = fh.poller_check(_paused(), T, NOW)
+    assert said.status == fh.UNKNOWN and said.value["paused_s"] is None
+    assert said.value["paused_from"] is None and said.since is None
+    assert "nothing says since when" in said.said
+
+
+def test_a_poller_switched_on_again_is_judged_from_its_resume_not_from_before_the_pause():
+    """SEEN AT EVERY INSTALL: paused for an hour and a half, resumed, and for one round the check
+    said "switched on and does not fire" — the age of the last round before the pause, judged as
+    if the schedule had been on all along."""
+    def resumed(seconds: float | None, *, next_in_s: float = 150) -> fh.Check:
+        return fh.poller_check(_floor(intake={
+            "known": True, "on": True, "every_s": 180, "next_in_s": next_in_s,
+            "fired_ago_s": 5400, "fired_at": ago(minutes=90),
+            **({} if seconds is None else {"switched_ago_s": seconds,
+                                           "switched_at": ago(seconds=seconds)})}), T, NOW)
+
+    just = resumed(20)
+    assert just.status == fh.OK and just.value["state"] == "live", just
+    assert just.value["resumed_s"] == 20 and just.value["fired_ago_s"] == 5400
+    # ...and a resumed poller that then does not fire is still found: late, then dead
+    assert resumed(500).status == fh.WARN
+    assert resumed(2400).status == fh.FAIL
+    assert resumed(20, next_in_s=0).status == fh.FAIL, "resumed, and no next tick"
+    # a resume that recorded no time is judged from the last tick, as it always was
+    assert resumed(None).status == fh.FAIL
+    # a stamp older than the last tick changes nothing: the tick is the newer fact
+    ticking = fh.poller_check(_floor(intake={
+        "known": True, "on": True, "every_s": 180, "next_in_s": 150, "fired_ago_s": 30,
+        "fired_at": ago(seconds=30), "switched_ago_s": 7200}), T, NOW)
+    assert ticking.status == fh.OK and "resumed_s" not in ticking.value
+
+
+class _Schedule:
+    """Enough of the engine's schedule handle for `hold_poller` and `view.intake`: the switch and
+    its note, and no time for either — which is all the engine keeps of a pause."""
+
+    def __init__(self) -> None:
+        self.state = SimpleNamespace(paused=False, note="")
+
+    async def describe(self):
+        return SimpleNamespace(schedule=SimpleNamespace(state=self.state, spec=None), info=None)
+
+    async def pause(self, *, note: str) -> None:
+        self.state = SimpleNamespace(paused=True, note=note)
+
+    async def unpause(self, *, note: str) -> None:
+        self.state = SimpleNamespace(paused=False, note=note)
+
+
+def test_the_pause_records_when_and_the_readers_get_the_time_and_the_words_apart(monkeypatch):
+    """From the lever to the check: `hold_poller` leaves the time at the end of the note, the only
+    thing a pause writes on the engine; `view.intake` hands the words and the time on apart."""
+    from beeverforge.runtime.temporal import schedule, view
+
+    handle = _Schedule()
+    client = SimpleNamespace(get_schedule_handle=lambda _id: handle)
+
+    async def connect():
+        return client
+
+    monkeypatch.setattr(schedule, "connect", connect)
+    monkeypatch.setattr(view, "_watcher_schedule_ids", lambda: [])
+    before = datetime.now(UTC).replace(microsecond=0)
+    held = asyncio.run(schedule.hold_poller(on=False, note="rolling to the next version"))
+    assert held["note"] == "rolling to the next version", "the caller is handed its own words"
+    words, at = schedule.read_note(handle.state.note)
+    assert words == "rolling to the next version" and before <= at <= datetime.now(UTC)
+
+    intake = asyncio.run(view.intake(client))
+    assert intake["on"] is False and intake["note"] == "rolling to the next version"
+    assert intake["switched_at"] == at.isoformat() and 0 <= intake["switched_ago_s"] < 60
+    later = at + timedelta(minutes=200)
+    said = fh.poller_check({"intake": intake}, T, later)
+    assert said.status == fh.FAIL and said.since == at.isoformat()
+    assert said.value["paused_from"] == "note" and said.value["paused_s"] == 12000
+
+    # pausing what is paused changes nothing, and answers the first pause's words without the time
+    again = asyncio.run(schedule.hold_poller(on=False, note="another reason"))
+    assert again == {"changed": False, "was_on": False, "note": "rolling to the next version"}
+    # the resume records its own moment the same way
+    asyncio.run(schedule.hold_poller(on=True, note="rolled"))
+    resumed = asyncio.run(view.intake(client))
+    assert resumed["on"] is True and resumed["note"] == "rolled"
+    assert 0 <= resumed["switched_ago_s"] < 60
+
+
+@pytest.mark.parametrize("note", ["held for the release", "", "see [since yesterday]",
+                                  "[since 2026-99-99T99:99:99Z]"])
+def test_a_note_without_a_stamp_is_a_persons_words_whole_and_says_no_time(note):
+    from beeverforge.runtime.temporal import schedule
+
+    assert schedule.read_note(note) == (note, None)
+    at = datetime(2026, 12, 16, 9, 30, 5, tzinfo=UTC)
+    assert schedule.read_note(schedule.stamped(note, at)) == (note, at)
+    # stamped again, it says one time: the new one
+    twice = schedule.stamped(schedule.stamped(note, at), at + timedelta(hours=1))
+    assert schedule.read_note(twice) == (note, at + timedelta(hours=1))
+
+
+# ── a deploy that ended red, and what became of its card ───────────────────────────────────────
+
+def test_a_red_deploy_a_later_run_delivered_is_ok_and_names_the_run():
+    """SEEN ON A DEPLOYMENT: a card's watch ended with no verdict, a later green run delivered the
+    card a minute and a half later, and the check was still `fail` a quarter of an hour on — an
+    alarm with nothing left to fix, until another card of the project merged."""
+    red = fh.deploy_check(_floor(jobs=[_RED_JOB]), "shop", NOW, {"card": "7", "delivered": False})
+    assert red.status == fh.FAIL and red.value["delivered"] is False
+    assert red.since == _RED_JOB["close_time"]
+    delivered = fh.deploy_check(_floor(jobs=[_RED_JOB]), "shop", NOW, {
+        "card": "7", "delivered": True, "run": "812", "run_sha": "8d2e4410aa01",
+        "at": ago(minutes=58)})
+    assert delivered.status == fh.OK, delivered
+    assert delivered.value == {"last": "deploy_timeout", "age_s": 3600, "delivered": True,
+                               "run": "812", "run_sha": "8d2e4410aa01",
+                               "delivered_at": ago(minutes=58)}
+    assert "run 812" in delivered.said and "deploy_timeout" in delivered.said
+    # delivered by a person's move into Done: ok too, and no run to name
+    by_hand = fh.deploy_check(_floor(jobs=[_RED_JOB]), "shop", NOW,
+                              {"card": "7", "delivered": True, "run": None, "at": ago(minutes=5)})
+    assert by_hand.status == fh.OK and by_hand.value["run"] is None
+    # a record nobody could read leaves the red watch standing, and says so
+    unread = fh.deploy_check(_floor(jobs=[_RED_JOB]), "shop", NOW, fh.LATE)
+    assert unread.status == fh.FAIL and unread.value["delivered"] is None
+    assert "could not be read" in unread.said
+    # the newest watched merge decides: a red one before a green one is not asked about
+    assert fh._red_card(_floor(jobs=[_RED_JOB, {"project": "shop", "issue": "8",
+                                                "deploy": "deployed",
+                                                "close_time": NOW.isoformat()}]), "shop") == ""
+    assert fh._red_card(_floor(jobs=[_RED_JOB]), "shop") == "7"
+    assert fh._red_card(_floor(jobs=[_RED_JOB]), "desk") == ""
+
+
+@pytest.fixture
+def cards_record(tmp_path, monkeypatch):
+    """A deployment whose metrics store is a real SQLite file: the cards' record is kept in it."""
+    from beeverforge.observability.sqlite_metrics import SqliteMetricsSink
+
+    monkeypatch.setenv("BEEVERFORGE_METRICS_SINK", "sqlite")
+    monkeypatch.setenv("BEEVERFORGE_METRICS_DB", str(tmp_path / "metrics.db"))
+    monkeypatch.delenv("BEEVERFORGE_METRICS_TABLE", raising=False)
+    return SqliteMetricsSink(tmp_path / "metrics.db")
+
+
+def _life(sink, card: str, *events) -> None:
+    from beeverforge.lifecycle import record
+
+    for seq, (event, by, facts) in enumerate(events, 1):
+        assert record.write(sink, "shop", record.Row(
+            card=card, seq=seq, event_id=f"{card}-{seq}", event=event, by=by, facts=facts,
+            ts=f"2026-12-16T10:{seq:02d}:00+00:00"))
+
+
+_MERGED = ("merged", "the workflow", {"job_state": "merged"})
+_HELD = ("parked", "the workflow", {"job_state": "on_hold", "deploy": {"status": "timeout"}})
+_BY_A_LATER_RUN = ("delivered", "the platform", {"job_state": "done", "deploy": {
+    "status": "success", "run": "812", "run_sha": "8d2e4410aa01ffee", "merge_sha": "3f9a1c0e",
+    "run_url": "https://forge.example/acme/shop/actions/runs/812"}})
+
+
+def test_what_became_of_a_red_deploys_card_is_read_from_its_record(cards_record, monkeypatch):
+    project = _project(name="shop")
+    _life(cards_record, "7", _MERGED, _HELD)
+    assert fh._read_delivery(project, "7") == {"card": "7", "delivered": False, "at": None,
+                                               "run": None, "run_sha": None}
+    _life(cards_record, "8", _MERGED, _HELD, _BY_A_LATER_RUN)
+    told = fh._read_delivery(project, "#8")
+    assert told == {"card": "#8", "delivered": True, "at": "2026-12-16T10:03:00+00:00",
+                    "run": "812", "run_sha": "8d2e4410aa01"}
+    assert "forge.example" not in json.dumps(told), "the run's link names the client's forge"
+    # delivered, then reopened and merged again: that delivery is not this merge's
+    _life(cards_record, "9", _MERGED, _HELD, _BY_A_LATER_RUN, ("reopened", "ana", {}), _MERGED,
+          _HELD)
+    assert fh._read_delivery(project, "9")["delivered"] is False
+    # a card with no record at all is not a delivered one
+    assert fh._read_delivery(project, "10")["delivered"] is False
+
+    # the whole answer: red while undelivered, ok once the later run delivered it
+    async def floor_of(card: str) -> dict:
+        return _floor(jobs=[{**_RED_JOB, "issue": card}])
+
+    def deploy() -> dict:
+        fh.forget()
+        answer = asyncio.run(fh.report())
+        return next(c for c in answer["projects"][0]["checks"] if c["name"] == "project.deploy")
+
+    _stub_sources(monkeypatch, projects=[project], _read_floor=lambda: floor_of("7"))
+    assert deploy()["status"] == fh.FAIL
+    _stub_sources(monkeypatch, projects=[project], _read_floor=lambda: floor_of("8"))
+    said = deploy()
+    assert said["status"] == fh.OK and said["value"]["run"] == "812", said
+
+
+def test_the_kept_answer_about_another_card_is_never_this_cards(cards_record, monkeypatch):
+    """The project's newest watched merge moves on inside the window: the delivery kept for the
+    card before it is dropped, and this card's record is read."""
+    project = _project(name="shop")
+    _life(cards_record, "8", _MERGED, _HELD, _BY_A_LATER_RUN)
+    _life(cards_record, "7", _MERGED, _HELD)
+    now = {"card": "8"}
+
+    async def floor():
+        return _floor(jobs=[{**_RED_JOB, "issue": now["card"]}])
+
+    _stub_sources(monkeypatch, projects=[project], _read_floor=floor)
+
+    async def both() -> list[str]:
+        out = []
+        for card in ("8", "7"):
+            now["card"] = card
+            if "floor" in fh._SOURCES:
+                fh._SOURCES["floor"].forget()       # the job list's window ended; the record's not
+            answer = await fh.report()
+            out.append(next(c for c in answer["projects"][0]["checks"]
+                            if c["name"] == "project.deploy")["status"])
+        return out
+
+    assert asyncio.run(both()) == [fh.OK, fh.FAIL]
 
 
 # ── the whole answer ────────────────────────────────────────────────────────────────────────────
@@ -514,10 +798,9 @@ def test_the_overall_status_is_the_worst(monkeypatch):
 
 def test_without_the_engines_client_the_worker_is_unknown_and_the_log_says_what_to_install(
         monkeypatch, caplog):
-    """The two reads that ask the engine themselves (its workers, when the poller was paused) are
-    made on an install without the `runtime` extra too: each raises the sentence every surface
-    says about it, the check answers `unknown`, and the log never holds a raw
-    `ModuleNotFoundError`."""
+    """The read that asks the engine itself (its workers) is made on an install without the
+    `runtime` extra too: it raises the sentence every surface says about it, the check answers
+    `unknown`, and the log never holds a raw `ModuleNotFoundError`."""
     import builtins
     import logging
 
@@ -534,10 +817,9 @@ def test_without_the_engines_client_the_worker_is_unknown_and_the_log_says_what_
     _stub_sources(monkeypatch, _read_worker=the_workers)
     with monkeypatch.context() as patched, caplog.at_level(logging.WARNING, logger=fh.log.name):
         patched.setattr(builtins, "__import__", _without)
-        for read in (fh._read_worker, fh._read_paused_since):
-            with pytest.raises(RuntimeError) as said:
-                asyncio.run(read())
-            assert str(said.value) == CLIENT_MISSING
+        with pytest.raises(RuntimeError) as said:
+            asyncio.run(fh._read_worker())
+        assert str(said.value) == CLIENT_MISSING
         answer = asyncio.run(fh.report())
 
     assert _statuses(answer)["factory.worker"] == fh.UNKNOWN

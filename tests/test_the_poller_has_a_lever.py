@@ -77,6 +77,19 @@ def _reading(monkeypatch, *, on: bool, note: str = "", jobs: list[dict] | None =
     monkeypatch.setattr(floor, "gather", fake_gather)
 
 
+def _words_and_when(left: str) -> str:
+    """The words of the note the lever left on the schedule, once it is seen to end with the
+    moment the lever was pulled — within this test's last minute."""
+    from datetime import UTC, datetime, timedelta
+
+    from beeverforge.runtime.temporal.schedule import read_note
+
+    words, at = read_note(left)
+    assert at is not None and left != words, "the note does not say when the switch was moved"
+    assert timedelta(0) <= datetime.now(UTC) - at < timedelta(minutes=1)
+    return words
+
+
 # ── the lever itself ────────────────────────────────────────────────────────────────────────────
 
 def test_pausing_a_running_poller_pauses_it_and_carries_the_note(monkeypatch):
@@ -88,7 +101,10 @@ def test_pausing_a_running_poller_pauses_it_and_carries_the_note(monkeypatch):
     result = asyncio.run(hold_poller(on=False, note="rolling to v0.2.1 — rob"))
 
     assert result == {"changed": True, "was_on": True, "note": "rolling to v0.2.1 — rob"}
-    assert handle.calls == [("pause", "rolling to v0.2.1 — rob")]
+    # ...and, at its end, WHEN: the engine keeps no time for a pause, so the pause writes its own
+    # (`schedule.stamped`), and every reader takes the words and the time apart (`read_note`)
+    [(verb, left)] = handle.calls
+    assert verb == "pause" and _words_and_when(left) == "rolling to v0.2.1 — rob"
 
 
 def test_pausing_what_is_already_paused_is_a_sentence_not_an_action(monkeypatch):
@@ -110,7 +126,8 @@ def test_resuming_unpauses(monkeypatch):
     result = asyncio.run(hold_poller(on=True, note="rolled"))
 
     assert result["changed"] and result["was_on"] is False
-    assert handle.calls == [("unpause", "rolled")]
+    [(verb, left)] = handle.calls
+    assert verb == "unpause" and _words_and_when(left) == "rolled"
 
 
 # ── pause is not drain, and the command says so ─────────────────────────────────────────────────

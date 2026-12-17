@@ -23,19 +23,33 @@ ARMED = "tests/test_a_disabled_project_does_not_look_armed.py"
 
 MUTATIONS = [
     # ── the ladder's own rules ──────────────────────────────────────────────────────────────────
+    # RE-PINNED 2026-12-17: the silence is counted from the later of the last tick and the resume
+    # (`silent`), so the two rules below read it; the claims are unchanged.
     ("a poller that stopped firing is called Armed again", LADDER,
-     '    if ago > late:\n        return {"verdict": "late",',
+     '    if silent > late:\n        return {"verdict": "late",',
      '    if False:\n        return {"verdict": "late",'),
 
     ("a poller with no next tick is called Armed", LADDER,
-     '    if nxt is None or nxt <= 0 or ago > dead:', '    if ago > dead:'),
+     '    if nxt is None or nxt <= 0 or silent > dead:', '    if silent > dead:'),
+
+    ("a poller just switched on again is judged from the round before its pause", LADDER,
+     "    silent = ago if ago is None or resumed is None else min(ago, resumed)\n",
+     "    silent = ago\n"),
+
+    ("a poller resumed long ago and silent since is called Armed", LADDER,
+     "    silent = ago if ago is None or resumed is None else min(ago, resumed)\n",
+     "    silent = ago if ago is None or resumed is None else 0.0\n"),
+
+    ("a schedule that never fired reads as stopped the moment it is switched on again", LADDER,
+     "        able = born if born is None or resumed is None else min(born, resumed)\n",
+     "        able = born\n"),
 
     ("an unreadable intake is treated as running", LADDER,
      '    if not intake or intake.get("known") is not True:',
      '    if not intake:'),
 
     ("a fresh deployment reads as broken for its first three minutes", LADDER,
-     '        if intake.get("num_actions") == 0 and born is not None and born <= late \\\n'
+     '        if intake.get("num_actions") == 0 and able is not None and able <= late \\\n'
      '                and nxt is not None and nxt > 0:\n'
      '            return {"verdict": "starting", "next_at": intake.get("next_at")}\n', ""),
 

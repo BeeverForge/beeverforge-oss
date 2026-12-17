@@ -11,20 +11,43 @@ CLI = "beeverforge/cli.py"
 CATALOG = "beeverforge/actions/catalog.py"
 SCHED = "beeverforge/runtime/temporal/schedule.py"
 ROWS = "tests/test_the_installation_is_changed_through_its_rows.py"
+VIEW = "beeverforge/runtime/temporal/view.py"
+HEALTH = "tests/test_the_factory_health_answers_a_monitor.py"
 
 MUTATIONS = [
+    # RE-PINNED 2026-12-17: the lever writes the moment it was pulled at the end of the note
+    # (`stamped`), and hands back the words without it (`read_note`). The three claims are
+    # unchanged.
     ("pausing what is already paused acts anyway, and overwrites the note explaining the hold",
      SCHED,
-     '    if was_on == on:\n        return {"changed": False, "was_on": was_on, "note": str(desc.schedule.state.note or "")}\n',
+     '    if was_on == on:\n        return {"changed": False, "was_on": was_on,\n'
+     '                "note": read_note(desc.schedule.state.note)[0]}\n',
      ""),
 
     ("the no-op reports the new note instead of the one that explains the hold", SCHED,
-     '        return {"changed": False, "was_on": was_on, "note": str(desc.schedule.state.note or "")}',
-     '        return {"changed": False, "was_on": was_on, "note": note}'),
+     '                "note": read_note(desc.schedule.state.note)[0]}',
+     '                "note": note}'),
 
     ("pause and resume are swapped", SCHED,
-     "    if on:\n        await handle.unpause(note=note)\n    else:\n        await handle.pause(note=note)",
-     "    if on:\n        await handle.pause(note=note)\n    else:\n        await handle.unpause(note=note)"),
+     "    if on:\n        await handle.unpause(note=left)\n    else:\n        await handle.pause(note=left)",
+     "    if on:\n        await handle.pause(note=left)\n    else:\n        await handle.unpause(note=left)"),
+
+    # ── since when (2026-12-17): the engine keeps no time for a pause, so the pause writes it ────
+    ("a pause leaves no record of when it was made", SCHED,
+     "    left = stamped(note, datetime.now(UTC))\n", "    left = note\n"),
+
+    ("the caller is handed the note with the time in it", SCHED,
+     '    return {"changed": True, "was_on": was_on, "note": note}\n',
+     '    return {"changed": True, "was_on": was_on, "note": left}\n'),
+
+    ("the no-op answers the first pause's note with its time in it", SCHED,
+     '                "note": read_note(desc.schedule.state.note)[0]}',
+     '                "note": str(desc.schedule.state.note or "")}', HEALTH),
+
+    ("a reader is handed the time as part of a person's words", VIEW,
+     '        return {"known": True, "on": not state.paused, "note": words, **cadence}\n',
+     '        return {"known": True, "on": not state.paused, "note": str(state.note or ""),\n'
+     '                **cadence}\n', HEALTH),
 
     ("a pause stops saying that a running job is still running", CLI,
      '        typer.echo("  the pause holds NEW pickups only — these are already running. Wait for "\n'

@@ -194,19 +194,29 @@ def poller_evidence(intake: dict | None) -> dict:
     late = every * LATE_TICKS + TICK_GRACE_S
     dead = max(every * DEAD_TICKS, DEAD_FLOOR_S)
     ago, nxt = intake.get("fired_ago_s"), intake.get("next_in_s")
+    # A POLLER COULD NOT FIRE WHILE IT WAS PAUSED, so its silence is counted from the later of its
+    # last tick and the moment it was switched on again (`switched_ago_s`, the stamp a resume
+    # leaves on the schedule's note). Seen at every install: paused for an hour and a half,
+    # resumed, and for one round every reader said "switched on and does not fire" — the age of
+    # the last round BEFORE the pause, judged as if the schedule had been on all along. A resume
+    # that left no stamp (made on the engine's own screen) is judged from the last tick, as before.
+    # `ago` itself stays the last tick: it is what a screen prints as "last fired".
+    resumed = intake.get("switched_ago_s")
+    silent = ago if ago is None or resumed is None else min(ago, resumed)
     if ago is None:
         # NEVER FIRED is not the same as STOPPED firing. A schedule created a minute ago has no
         # history and is perfectly healthy; one created an hour ago and still empty means nobody
         # is taking its ticks. Without this every fresh deployment reads as broken for its first
         # three minutes — the first thing a new operator would ever see.
         born = intake.get("created_ago_s")
-        if intake.get("num_actions") == 0 and born is not None and born <= late \
+        able = born if born is None or resumed is None else min(born, resumed)
+        if intake.get("num_actions") == 0 and able is not None and able <= late \
                 and nxt is not None and nxt > 0:
             return {"verdict": "starting", "next_at": intake.get("next_at")}
         return {"verdict": "never-fired", "born": born}
-    if nxt is None or nxt <= 0 or ago > dead:
+    if nxt is None or nxt <= 0 or silent > dead:
         return {"verdict": "dead", "ago": ago, "at": intake.get("fired_at")}
-    if ago > late:
+    if silent > late:
         return {"verdict": "late", "ago": ago, "every": every, "next_at": intake.get("next_at"),
                 "skipped": intake.get("skipped_overlap")}
     return {"verdict": "live", "ago": ago, "every": every, "next_at": intake.get("next_at"),
