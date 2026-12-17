@@ -42,7 +42,10 @@ VENDOR_SDKS = ("boto3", "botocore", "slack_sdk", "temporalio",
                "pypdf",
                # the `embed` extra's local embedding library (#269 slice 2): optional as well —
                # without it the product's index answers by words, metadata and date, and says so
-               "model2vec")
+               "model2vec",
+               # and the two readers it is pinned with (a `tokenizers` release the library could
+               # not read broke search by meaning on 2026-12-17): optional, never the core's
+               "tokenizers", "safetensors")
 
 
 def _probe(body: str) -> subprocess.CompletedProcess:

@@ -108,8 +108,19 @@ ingest = [
 # extra, not a core dependency and not in `dev`: without it the index answers by exact words,
 # metadata and time, and says so on every search — the suite proves that path, and the semantic
 # stage with a deterministic stand-in.
+# THE LIBRARY'S TWO READERS ARE PINNED WITH IT, NOT LEFT TO RANGES (2026-12-17). `model2vec 0.9.0`
+# asks `tokenizers` only for `>=0.20`, and an image built after `tokenizers 1.0.0` came out took
+# it: 1.0.0 has no `Tokenizer.get_vocab`, which model2vec calls to build a model, so the load
+# failed on every search and the index answered by exact words while the doctor said "on". A pin
+# on the library alone does not hold its dependencies still; a rebuild tomorrow must install the
+# set that was run, so the pair that matters is exact (`tokenizers 0.23.3`, the newest below 1.0
+# that loads and embeds) and `safetensors` with it (0.8.0 reads and writes the model files).
+# `numpy` was checked on 2.5.5 and is left to the library's own range. Lift a pin only with
+# `tests/test_the_embed_pair_works.py` green on the new set.
 embed = [
     "model2vec==0.9.0",
+    "tokenizers==0.23.3",
+    "safetensors==0.8.0",
 ]
 # NO `sandbox` AND NO `slack` EXTRA ANY MORE (2026-08-26). Both were the vendor SDKs of code
 # that is not the core's: boto3 for the S3 session snapshot inside the cloud box, slack_sdk for

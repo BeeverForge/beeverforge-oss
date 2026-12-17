@@ -111,7 +111,9 @@ def for_the_index() -> tuple[Embedder | None, str]:
 def readiness() -> tuple[str, str]:
     """What the product's search runs as on THIS machine, without building anything (#337):
     `("semantic", which model)`, `("off", why)` when a deployment turned it off on purpose,
-    `("words", why)` when it cannot run here, or `("add-on", which)` for a row an add-on ships —
+    `("words", why)` when it is not set up here, `("broken", why)` when a model IS configured and
+    verified but the installed library cannot run it (the index would answer by words anyway, and
+    the deployment's owner must hear it), or `("add-on", which)` for a row an add-on ships —
     never built by a diagnostic, since an add-on's row may be an external API that spends."""
     chosen = kind()
     if chosen == OFF:
@@ -127,6 +129,10 @@ def readiness() -> tuple[str, str]:
         folder, digest = LocalRow.verified()
     except EmbedderUnavailable as exc:
         return "words", str(exc)
+    try:
+        LocalRow.library_works()
+    except EmbedderUnavailable as exc:
+        return "broken", str(exc)
     which = PINNED.get(digest) or f"a model whose digest the deployment declared ({digest[:16]}…)"
     return "semantic", f"{which}, verified by its weights' SHA-256, in {folder}"
 
