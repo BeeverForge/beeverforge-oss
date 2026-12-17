@@ -2349,9 +2349,10 @@ def left_out_binaries(sandbox: SandboxAdapter, ws: Workspace, ticket: Ticket) ->
 
 
 def _add_leaving_out(left_out: list[str]) -> str:
-    """`_commit`'s `git add`, excluding the names `left_out_binaries` gave (#801). With nothing to
-    leave out it is `git add -A`, byte for byte as before. Each name is a literal exclude
-    pathspec, so a name with a glob character is not expanded.
+    """`_commit`'s `git add`, excluding the names `left_out_binaries` gave (#801) and the change
+    notes file, so it always carries an exclude: with nothing else to leave out it is
+    `git add -A -- .` excluding the notes alone. Each name is a literal exclude pathspec, so a
+    name with a glob character is not expanded.
 
     THE CHANGE NOTES FILE IS NEVER ADDED (#1196): it is the pass's note to the pull request body,
     not part of the change, and it stays on disk for the pass to read."""
