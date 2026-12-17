@@ -27,15 +27,15 @@ an endpoint without a region), and everything merely likely goes in the remedy t
 credentials are the clearest case: a task role delivers them with no variable set at all, so
 demanding one would fail the deployments that are configured best.
 
-`BEEVERFORGE_HARNESS_ENDPOINT` overrides everything, because no table here can enumerate a private
-VPC
-endpoint or an on-prem gateway, and a guess that blocks pickup is worse than an admitted gap.
+`BEEVERFORGE_HARNESS_ENDPOINT` overrides the HOST, because no table here can enumerate a private
+VPC endpoint or an on-prem gateway, and a guess that blocks pickup is worse than an admitted gap.
+It overrides nothing else (#1235): the route the harness takes keeps the variables it needs.
 """
 
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 #: The operator's escape hatch: a route nobody here anticipated.
 ENDPOINT_OVERRIDE = "BEEVERFORGE_HARNESS_ENDPOINT"
@@ -55,6 +55,19 @@ class AuthRoute:
     remedy: str = ""
     #: Names that could not be resolved, so the endpoint could not be built.
     unresolved: tuple[str, ...] = field(default_factory=tuple)
+    #: Names the box carries when a value answers for them, and that no check demands: a credential
+    #: that a box can do without (Entra ID, a task role) and the model ids a provider needs. A name
+    #: with no value behind it crosses nothing, so listing one is how a credential held in a mounted
+    #: file (#742) reaches a box that is built from names, without a check on the worker's own
+    #: environment that would never find it.
+    optional: tuple[str, ...] = ()
+    #: For `declared` only: the name of the route the harness takes under the declared endpoint.
+    via: str = ""
+
+    @property
+    def taken(self) -> str:
+        """The route the harness takes: this one's name, or under `declared` the one it replaces."""
+        return self.via or self.name
 
     def missing(self, present: dict[str, str] | None) -> list[str]:
         """Which requirement GROUPS are unsatisfied, rendered as the names that would satisfy each.
@@ -70,6 +83,15 @@ class AuthRoute:
 def _truthy(value: str | None) -> bool:
     return (value or "").strip().lower() not in ("", "0", "false", "no")
 
+
+#: What a Foundry box carries beyond what the route requires (#1235): the credential in use and the
+#: model ids its aliases resolve to, which are the deployment's own names and mean nothing to
+#: another provider. The key is not required because Entra ID credentials inside the box
+#: authenticate with no variable set, and a box that holds one is the better configured. It is
+#: CARRIED all the same: a key-based deployment is refused by Foundry without it, and the rehearsal
+#: box is built from names, so a name left off this list is a credential the round cannot use.
+FOUNDRY_OPTIONAL = ("ANTHROPIC_FOUNDRY_API_KEY", "ANTHROPIC_DEFAULT_OPUS_MODEL",
+                    "ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL")
 
 #: Where each harness talks when nothing redirects it. Empty string = we do not know, and an
 #: honest gap beats a guessed host that refuses pickup.
@@ -195,14 +217,34 @@ def resolve_route(project=None, env: dict[str, str] | None = None, *,
     gets a well-formed answer about the wrong harness — which is how the backfill came to report
     "no harness credential on this machine" to deployments that had one (2026-08-29).
     """
-    from beeverforge.adapters.agent.registry import harness_kind
-
     e = os.environ if env is None else env
 
+    route = _route_the_harness_takes(project, e, role=role)
     override = (e.get(ENDPOINT_OVERRIDE) or "").strip()
-    if override:
-        return AuthRoute(name="declared", endpoint=override,
-                         remedy=f"{ENDPOINT_OVERRIDE} names this endpoint explicitly")
+    return _declared(route, override) if override else route
+
+
+def _declared(route: AuthRoute, endpoint: str) -> AuthRoute:
+    """The route the harness takes, with the operator's host in place of the one this module
+    resolves or admits it does not know.
+
+    THE OVERRIDE REPLACES THE ENDPOINT AND NOTHING ELSE (#1235). It used to be answered before the
+    harness was read, with no `requires` at all, so a deployment that set it (the only way to make
+    the worker name a Foundry host until #245 gave Foundry its own route) had a route that
+    required, and carried, no name: the rehearsal box is built from the route's names, held no
+    provider variable, and Claude Code called the Anthropic API instead of the resource. The host
+    is the one thing the operator declared; the variables that reach it are still the route's."""
+    remedy = f"{ENDPOINT_OVERRIDE} names this endpoint explicitly"
+    if route.requires:
+        remedy += (f"; it replaces the host and nothing else, so the {route.name} route still "
+                   f"needs what it needed: {route.remedy}")
+    return replace(route, name="declared", endpoint=endpoint, unresolved=(), remedy=remedy,
+                   via=route.name)
+
+
+def _route_the_harness_takes(project, e: dict[str, str], *, role: str) -> AuthRoute:
+    """`resolve_route` without the operator's override: the route the environment `e` selects."""
+    from beeverforge.adapters.agent.registry import harness_kind
 
     kind = harness_kind(project, role)
 
@@ -219,6 +261,7 @@ def resolve_route(project=None, env: dict[str, str] | None = None, *,
                 name="foundry", endpoint=endpoint,
                 requires=(("CLAUDE_CODE_USE_FOUNDRY",),
                           ("ANTHROPIC_FOUNDRY_RESOURCE", "ANTHROPIC_FOUNDRY_BASE_URL")),
+                optional=FOUNDRY_OPTIONAL,
                 unresolved=() if endpoint else ("ANTHROPIC_FOUNDRY_RESOURCE",),
                 remedy="Foundry needs CLAUDE_CODE_USE_FOUNDRY and ANTHROPIC_FOUNDRY_RESOURCE (or "
                        "ANTHROPIC_FOUNDRY_BASE_URL) in the project's `box.env`. Name "

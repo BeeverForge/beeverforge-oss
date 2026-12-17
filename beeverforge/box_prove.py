@@ -1370,8 +1370,12 @@ def trust_script(names: tuple[str, ...] = TRUST_VARS) -> str:
 def _route_names(route) -> tuple[str, ...]:
     """Every variable name the route would accept — asked about by NAME, answered by presence."""
     names = [name for group in route.requires for name in group]
-    # the gateway is chosen by its URL, which no requirement lists, and the box withholds it (#885)
-    if route.name == "gateway":
+    # the names the route carries and demands of nobody: Foundry's key and model ids (#1235)
+    names.extend(route.optional)
+    # the gateway is chosen by its URL, which no requirement lists, and the box withholds it (#885).
+    # `taken`, because under `declared` the route is still the gateway, and the box that does not
+    # hold its URL calls Anthropic with the gateway's key (#1235)
+    if route.taken == "gateway":
         names.insert(0, "ANTHROPIC_BASE_URL")
     return tuple(dict.fromkeys(names))
 
@@ -1406,7 +1410,7 @@ def _withheld_not_in(route, present: dict[str, str],
     withheld = _provider_vars()
     held = {name for name, value in present.items() if (value or "").strip()}
     wanted = [group for group in route.requires if not held.intersection(group)]
-    if route.name == "gateway" and "ANTHROPIC_BASE_URL" not in held:
+    if route.taken == "gateway" and "ANTHROPIC_BASE_URL" not in held:
         wanted.insert(0, ("ANTHROPIC_BASE_URL",))
     needed = [group for group in wanted if any(name in withheld for name in group)]
     asked = {name for group in needed for name in group}
