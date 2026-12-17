@@ -19,6 +19,7 @@ LACKS = "tests/test_what_the_builder_lacks_is_said.py"
 
 MATERIAL = "beeverforge/runtime/product_material.py"
 MACHINE = "beeverforge/orchestrator/machine.py"
+CONTAINER = "beeverforge/adapters/sandbox/container.py"
 EXECUTOR_MD = "beeverforge/org_defaults/roles/executor.md"
 REFINEMENT = "beeverforge/contracts/refinement.py"
 
@@ -111,6 +112,16 @@ MUTATIONS = [
     ("a repository that cannot be read is not said in the log", MATERIAL,
      '    log.warning("BEEVERFORGE_PRODUCT_MATERIAL_UNREAD project=%s card=%s — %s; the builder runs "',
      '    log.debug("BEEVERFORGE_PRODUCT_MATERIAL_UNREAD project=%s card=%s — %s; the builder runs "'),
+
+    ("the container mounts the product writable", CONTAINER,
+     '            run_cmd += ["-v", f"{self.lent}:{PRODUCT_MOUNT}:ro"]',
+     '            run_cmd += ["-v", f"{self.lent}:{PRODUCT_MOUNT}"]'),
+
+    ("a running container answers a mount it does not have", CONTAINER,
+     "        if self._container is not None:\n"
+     '            log.warning("the box %s is already running',
+     "        if False:\n"
+     '            log.warning("the box %s is already running'),
 
     # ── 3. what is missing is said ───────────────────────────────────────────────────────────────
     ("a finished pass's block is not read", MACHINE,

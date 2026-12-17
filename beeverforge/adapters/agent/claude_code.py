@@ -14,6 +14,18 @@ Anti-black-box / anti-silent-hang measures (operator visibility):
   never a silent stall.
 - `--permission-mode acceptEdits` + explicit `--allowedTools`: anything outside the
   grant is denied, not left waiting on an approval that will never come.
+
+WHAT A PASS MAY OPEN OUTSIDE ITS WORKING DIRECTORY. Two folders a pass can be told about lie outside
+it in both boxes — the operator's guidelines and the product's documents once they are lent read
+only (`runtime/product_material.py`: a host path beside the worktrees, `/opt/beeverforge-product`
+beside `/workspace`) — and nobody is there to approve a read. The read tools are named WHOLE in
+`--allowedTools`, and a rule with no path is a rule for every path: measured with this argv on
+Claude Code 2.1.345 (2026-12-10), Read, Glob and Grep of a sealed folder beside the working
+directory answered with no permission denial, for the planner's tools and for the builder's. So the
+folder is NOT passed with `--add-dir`: a directory added that way is also one the CLI loads skills
+from (`.claude/skills`), and the product's documents are data somebody wrote, never instructions.
+`tests/test_the_builder_has_the_products_material.py` holds the argv; a change of the permission
+mode or of the allow rules means measuring the read again.
 """
 
 from __future__ import annotations

@@ -88,6 +88,15 @@ TOOLBOX_MOUNT = "/opt/beeverforge-toolbox"
 #: deployment — one job's edit would be the next job's rules.
 GUIDELINES_MOUNT = "/opt/beeverforge-guidelines"
 
+#: Where the PRODUCT's documents are mounted inside the box: the job's
+#: read-only export of the product's context repository (`runtime/product_material.py`).
+#:
+#: Under `/opt` and namespaced, like the two above, and OUTSIDE `/workspace`, the bind-mounted clone
+#: the job commits with `git add -A`: nothing of the product's documents can reach the pull
+#: request. READ-ONLY, because the builder reads the requirement and the material it cites and has
+#: no business writing to them: a write there fails with the mount's own refusal.
+PRODUCT_MOUNT = "/opt/beeverforge-product"
+
 #: Where `stage_input` puts a file the command line must not carry (#326). UNDER `/tmp`, NOT under
 #: the workspace: the workspace is the bind-mounted clone and the job commits with `git add -A`, so
 #: a prompt staged in the tree would be committed into the ticket's own pull request.
@@ -548,7 +557,9 @@ class ContainerSandbox(SandboxAdapter):
         #: The clone `_start` made for a box that is not up yet, which `prepare` removes when the
         #: start times out: `_start` records the handle only once the box is up.
         self._starting: Path | None = None
-
+        #: The directory `lend_read_only` was handed, mounted read-only at `PRODUCT_MOUNT` when the
+        #: box starts; "" when nothing was lent. Per job, like the handles above.
+        self.lent = ""
 
     def guidelines_path(self, host_dir: Path) -> str | None:
         """Where the operator's guidelines are readable FROM INSIDE THIS BOX (#318).
@@ -567,6 +578,22 @@ class ContainerSandbox(SandboxAdapter):
         except OSError:
             return None
         return GUIDELINES_MOUNT
+
+    def lend_read_only(self, host_dir: Path) -> str | None:
+        """Mount `host_dir` READ-ONLY in the box this job is about to start, and say where the
+        agent opens it: `PRODUCT_MOUNT`.
+
+        ASKED BEFORE `prepare`, because a bind mount is decided at `docker run`: a box that is
+        already up cannot be lent anything, and says so with None rather than answering a path
+        nothing is mounted at. An OPTIONAL capability, reached by `getattr` like `guidelines_path`
+        and `stage_input`: a box from outside this tree that never heard of it lends nothing, and
+        the caller says the product's documents could not be read this run."""
+        if self._container is not None:
+            log.warning("the box %s is already running, so %s cannot be mounted in it — the "
+                        "product's documents are not lent to this pass", self._container, host_dir)
+            return None
+        self.lent = str(host_dir)
+        return PRODUCT_MOUNT
 
     def stage_input(self, *, workspace: Workspace, text: str) -> str | None:
         """Put `text` in a file inside this box, and return the path IN THE BOX (#326).
@@ -805,6 +832,11 @@ class ContainerSandbox(SandboxAdapter):
             # for every box on the deployment, so a job that could write to it would be writing
             # the next job's rules. What the agent needs is to OPEN a document the index named.
             run_cmd += ["-v", f"{self.guidelines}:{GUIDELINES_MOUNT}:ro"]
+        if self.lent:
+            # READ-ONLY, and outside `/workspace`: the builder reads the
+            # product's requirement and the material it cites, and a write to them fails here,
+            # with the mount's own refusal, whatever user the image runs as.
+            run_cmd += ["-v", f"{self.lent}:{PRODUCT_MOUNT}:ro"]
         if self.cache_volume:
             run_cmd += ["-v", f"{self.cache_volume}:/cache"]
         passing = self._passthrough()
@@ -1261,6 +1293,7 @@ class ContainerSandbox(SandboxAdapter):
         container, twice (#608), and only after the clone and the handles are gone too: the
         caller reports the box left on the host, and nothing else of this job is kept for it."""
         name, self._container = self._container, None
+        self.lent = ""  # the lender gives its directory back; this box mounts it no more
         try:
             if name:
                 remove_the_box(name, sleep=self.sleep, at_start=False)
