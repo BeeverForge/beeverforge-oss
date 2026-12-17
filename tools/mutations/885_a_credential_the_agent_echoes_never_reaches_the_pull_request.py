@@ -246,7 +246,9 @@ MUTATIONS = [
     # ── the claim ───────────────────────────────────────────────────────────────────────────────
     ("the claim names no withholding", MACHINE,
      '_CLAIM = ("This is the first pass\'s account, as the implementing agent wrote it, with any "\n'
-     '          f"credential in it shown as {WITHHELD_CREDENTIAL}. The change notes above supersede it. "\n',
+     '          f"credential in it shown as {WITHHELD_CREDENTIAL}. The change notes above supersede it. "\n'
+     '          "No gate checked it, and the reviewer was not shown it.")\n',
      '_CLAIM = ("This is the first pass\'s account, as the implementing agent wrote it. "\n'
-     '          f"The change notes above supersede it. "\n'),
+     '          "The change notes above supersede it. "\n'
+     '          "No gate checked it, and the reviewer was not shown it.")\n'),
 ]

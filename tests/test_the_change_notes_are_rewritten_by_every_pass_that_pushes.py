@@ -6,18 +6,18 @@ the file, never commits it, and writes the section above `## What the agent says
 body is the store: an adjust or a CI repair runs on a fresh runner, so the section is carried over
 from the body as it stands.
 
-PROVEN ON REAL CONDITIONS: a real git repository with a bare origin, the worktree box, gates run as
-shell commands and the machine's own `run` and `repair_ci`, with the forge faked by the walking
-skeleton's `FakeForge` (the one the pull-request-body suites share).
+PROVEN ON REAL CONDITIONS: the last test goes through `beeverforge/testing/local_flow.py` with a real
+git repository and branch, the worktree box, a gate run as a real subprocess, the machine's own
+`run` and `repair_ci`, and `LocalForge` as the forge (it passes `check_forge`). The rest run the same
+machine against the walking skeleton's `FakeForge` and the file-reading path against real files.
 """
 
 from __future__ import annotations
 
 import subprocess
+import uuid
 from pathlib import Path
 from types import SimpleNamespace
-
-import pytest
 
 from beeverforge.contracts import (
     AcceptanceCriterion,
@@ -29,7 +29,7 @@ from beeverforge.contracts import (
 )
 from beeverforge.contracts import run as run_contract
 from beeverforge.observability import InMemoryEventSink
-from beeverforge.orchestrator.machine import _COST_LINE, JobRunner
+from beeverforge.orchestrator.machine import _COST_LINE, _NOTES_READ_MAX, JobRunner, _read_pr_notes
 from tests.test_walking_skeleton import (
     FakeForge,
     FakeReviewer,
@@ -45,13 +45,6 @@ NOTES = run_contract.PR_NOTES_HEADING
 ACCOUNT = run_contract.AGENT_ACCOUNT_HEADING
 PR = "https://forge/pr/1"
 GATED = Manifest(validate={"test": "true"})
-
-
-@pytest.fixture(autouse=True)
-def _the_count_of_changes_starts_over():
-    """`_Notes.made` is shared across agents so a fresh runner's agent still changes the code; it
-    must not outlive the test, or the first change of a test is not `feature1.py`."""
-    _Notes.made = 0
 
 
 def run_contract_withheld() -> str:
@@ -71,16 +64,13 @@ def _write_notes(workspace, text: str | None) -> None:
 class _Notes:
     """An agent that changes the code each pass and leaves `notes[n]` for pass n (None: no file)."""
 
-    made = 0  # across agents: a fresh runner's agent must still change the code
-
     def __init__(self, *notes: str | None) -> None:
         self.notes, self.passes = list(notes), 0
+        self.tag = uuid.uuid4().hex[:8]  # a fresh runner's agent still changes the code
 
     def _pass(self, workspace) -> AgentRunResult:
         self.passes += 1
-        type(self).made += 1
-        name = "feature1.py" if type(self).made == 1 else f"extra{type(self).made}.py"
-        (Path(workspace.path) / name).write_text(f"V = {type(self).made}\n")
+        (Path(workspace.path) / f"change_{self.tag}_{self.passes}.py").write_text("V = 1\n")
         _write_notes(workspace, self.notes[self.passes - 1])
         return AgentRunResult(ok=True, summary=f"pass {self.passes} done", cost_usd=0.01)
 
@@ -102,7 +92,7 @@ class _Forge(FakeForge):
 
 def _ticket() -> Ticket:
     return Ticket(id="#1", title="add feature", objective="add a feature", repo="o/app",
-                  acceptance_criteria=[AcceptanceCriterion(text="feature1.py exists")])
+                  acceptance_criteria=[AcceptanceCriterion(text="a change exists")])
 
 
 def _first_pass(repo: Path, tmp_path: Path, agent, forge=None):
@@ -149,7 +139,7 @@ def test_the_first_pass_publishes_its_notes_and_never_commits_the_file(repo: Pat
     assert "NOTES-A: relies on the forge body write" in "\n".join(_section(body, NOTES))
     assert body.index(NOTES) < body.index(ACCOUNT)
     assert "pr-notes.md" not in _tree(tmp_path), "the notes file was committed"
-    assert "feature1.py" in _tree(tmp_path)
+    assert "change_" in _tree(tmp_path)
 
 
 def test_an_adjust_pass_rewrites_the_notes_and_leaves_the_review_and_the_cost_alone(
@@ -227,20 +217,58 @@ def test_a_forge_that_refuses_the_body_write_does_not_stop_the_job_and_the_card_
     assert any("change notes were not published" in e.message for e in events.events)
 
 
-def test_a_notes_file_over_the_ceiling_is_cut_with_a_line_giving_both_lengths():
+def _read_from_file(tmp_path: Path, text: str) -> tuple[str, int] | None:
+    """The notes as the machine reads them: a real file in a real workspace directory."""
+    path = tmp_path / run_contract.PR_NOTES_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    return _read_pr_notes(SimpleNamespace(path=tmp_path))
+
+
+def _body_from_file(tmp_path: Path, text: str) -> str:
+    notes, chars = _read_from_file(tmp_path, text)
+    return _body(notes, chars)
+
+
+def test_a_notes_file_over_the_ceiling_is_cut_with_a_line_giving_both_lengths(tmp_path: Path):
     text = "line of notes\n" * 2000
-    body = _body(text)
+    body = _body_from_file(tmp_path, text)
     section = "\n".join(_section(body, NOTES))
-    total = 2000 * len("line of notes") + 1999
+    total = len(text.strip())
     assert f"The notes, as quoted, were {total} characters; the first " in section
     assert len(section) < run_contract.PR_NOTES_MAX + 600
 
 
-def test_a_credential_shaped_string_in_the_notes_is_withheld_as_the_account_is():
-    body = _body("token ghp_abcdefghijklmnopqrstuvwxyz0123456789 is not for the page")
+def test_a_credential_shaped_string_in_the_notes_file_is_withheld_as_the_account_is(tmp_path: Path):
+    body = _body_from_file(
+        tmp_path, "token ghp_abcdefghijklmnopqrstuvwxyz0123456789 is not for the page")
     assert "ghp_abcdefghijklmnopqrstuvwxyz0123456789" not in body
     assert "ghp\\_abcdefghijklmnopqrstuvwxyz0123456789" not in body
     assert run_contract_withheld() in body
+
+
+def test_a_credential_the_read_ceiling_would_split_is_withheld_before_the_cut(tmp_path: Path):
+    token = "ghp_abcdefghijklmnopqrstuvwxyz0123456789"
+    padding = "x" * (_NOTES_READ_MAX - 10)
+    notes, _ = _read_from_file(tmp_path, f"{padding} {token} tail")
+    assert "ghp_" not in notes and token[:14] not in notes
+
+
+def test_a_notes_file_that_is_a_symlink_or_not_a_plain_file_is_not_read(tmp_path: Path):
+    secret = tmp_path / "outside-secret.txt"
+    secret.write_text("not for the page")
+    link = tmp_path / run_contract.PR_NOTES_FILE
+    link.parent.mkdir(parents=True)
+    link.symlink_to(secret)
+    assert _read_pr_notes(SimpleNamespace(path=tmp_path)) is None
+    link.unlink()
+    link.mkdir()  # a directory where the file should be
+    assert _read_pr_notes(SimpleNamespace(path=tmp_path)) is None
+
+
+def test_an_empty_or_missing_notes_file_is_no_notes(tmp_path: Path):
+    assert _read_pr_notes(SimpleNamespace(path=tmp_path)) is None
+    assert _read_from_file(tmp_path, "  \n") is None
 
 
 def test_a_heading_in_the_notes_is_not_a_section(repo: Path):
@@ -281,11 +309,86 @@ def test_a_pass_stopped_halfway_publishes_nothing_and_the_next_pass_rewrites_the
     assert "NOTES-NEXT" in "\n".join(_section(forge.opened["body"], NOTES))
 
 
-def _body(notes: str) -> str:
+def _body(notes: str, chars: int | None = None) -> str:
     holder = SimpleNamespace(manifest=Manifest(validate={"test": "true"}), _profile=None)
     result = RunResult(
         ticket_id="#9", state="validating", branch="beeverforge/9",
         validations=[ValidationResult(name="test", command="true", exit_code=0, passed=True)],
         total_cost_usd=0.05, agent_account="did it", agent_account_chars=6,
-        pr_notes=notes, pr_notes_chars=len(notes))
+        pr_notes=notes, pr_notes_chars=len(notes) if chars is None else chars)
     return JobRunner._pr_body(holder, _sizing_ticket_id("#9"), result)
+
+
+# ── real conditions, through beeverforge/testing/local_flow.py ──────────────────────────────────
+
+def test_through_the_local_flow_the_first_pass_writes_notes_A_and_an_adjust_rewrites_them_as_B(
+        tmp_path: Path, monkeypatch):
+    """The whole thing as the project controls it, real: the git repository the flow clones from
+    and the branch the job pushes to it, the worktree box, the gate (a shell command that really
+    runs in the workspace), and the job runner's own `run` and `repair_ci`.
+
+    FAKED, as the story rules allow: the model (`_Notes`, the reviewer) and the tracker. THE FORGE
+    IS `LocalForge`, which the conformance suite passes (`check_forge`, asserted below) and which
+    keeps the pull request's body in `board.db` — a real write and a real read-back."""
+    from beeverforge.adapters.forge.local import LocalForge
+    from beeverforge.adapters.sandbox.worktree import WorktreeSandbox
+    from beeverforge.conformance.adapters import check_forge
+    from beeverforge.testing import local_flow
+
+    monkeypatch.setenv("BEEVERFORGE_BOARD_DB", str(tmp_path / "board.db"))
+    made: dict[str, Path] = {}
+    real_repo = local_flow._tiny_repo
+
+    def capture(*a, **kw) -> Path:
+        made["origin"] = real_repo(*a, **kw)
+        return made["origin"]
+
+    monkeypatch.setattr(local_flow, "_tiny_repo", capture)
+    gates = Manifest(validate={"test": "ls change_*.py"})  # really runs, and really can fail
+    seen: dict[str, object] = {}
+
+    def code(issue: str) -> object:
+        origin = made["origin"]
+        forge = LocalForge("testbed", str(origin))
+        assert check_forge(forge) == [], "the forge the flow trusts is not the port's contract"
+        ticket = Ticket(id=f"#{issue}", title="add feature", objective="add a feature",
+                        repo="testbed/app",
+                        acceptance_criteria=[AcceptanceCriterion(text="a change exists")])
+
+        def runner(agent):
+            return JobRunner(tracker=FakeTracker(ticket), forge=forge, agent=agent,
+                             sandbox=WorktreeSandbox(root=tmp_path / "wt"), manifest=gates,
+                             repo_path=origin, reviewer=FakeReviewer(),
+                             events=InMemoryEventSink())
+
+        first = runner(_Notes("NOTES-A: relies on the forge body write; a refusal is reported"))
+        opened = first.run(issue)
+        pr = opened.pr_url
+        seen["pr"], seen["forge"], seen["before"] = pr, forge, forge.pr_body(pr=pr)
+        seen["tree"] = subprocess.run(
+            ["git", "-C", str(origin), "ls-tree", "-r", "--name-only", f"beeverforge/{issue}"],
+            capture_output=True, text=True, check=True).stdout
+        later = runner(_Notes("NOTES-B: after the adjust, the table moved here")).repair_ci(
+            f"#{issue}", "please change it", pr_url=pr, human=True)
+        seen["after"] = forge.pr_body(pr=pr)
+        return opened.state, later.state
+
+    run = local_flow.run_flow(seed_title="add feature", sizer=lambda n, t, b: {
+        "verdict": "fit", "reasons": "one change"}, code=code)
+
+    assert list(run.coded.values()) == [(JobState.PR_OPEN, JobState.PR_OPEN)], run.coded
+    branch = f"beeverforge/{next(iter(run.coded))}"
+    before, after = seen["before"], seen["after"]
+    # pass 1: the body carries A, above the account, and the commit does not contain the file
+    assert "NOTES-A" in "\n".join(_section(before, NOTES))
+    assert before.index(NOTES) < before.index(ACCOUNT)
+    assert "pr-notes.md" not in seen["tree"] and "change_" in seen["tree"]
+    # the adjust: the section reads B and not A; the review and `Cost:` sections are as they were
+    notes = "\n".join(_section(after, NOTES))
+    assert "NOTES-B" in notes and "NOTES-A" not in notes
+    review = next(r for r in before.splitlines() if r.startswith("## Review"))
+    assert _section(after, review) == _section(before, review)
+    assert len([r for r in after.splitlines() if r.startswith(_COST_LINE)]) == 1
+    assert "pr-notes.md" not in subprocess.run(
+        ["git", "-C", str(made["origin"]), "ls-tree", "-r", "--name-only", branch],
+        capture_output=True, text=True, check=True).stdout
