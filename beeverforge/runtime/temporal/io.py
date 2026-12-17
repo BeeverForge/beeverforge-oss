@@ -315,8 +315,8 @@ def settled_at(word: str) -> str:
     """The head SHA of a `settled@<sha>` answer of `pr_mergeable_state` — the commit the named
     check passed on, which the merge is pinned to (#1200) — or "" for any other word. A `settled`
     with no SHA is not settled: a merge it cannot pin is not made."""
-    said, sep, sha = word.partition("@")
-    if said != SETTLED_BY_THE_NAMED_CHECK or not sep:
+    said, _, sha = word.partition("@")
+    if said != SETTLED_BY_THE_NAMED_CHECK:
         return ""
     return sha if re.fullmatch(r"[0-9a-fA-F]{7,64}", sha) else ""
 
