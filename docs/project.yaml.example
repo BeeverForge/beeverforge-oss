@@ -15,7 +15,8 @@ merge_policy: human
 #   # The required check that VERIFIES a change, by the name your forge reports it under (an
 #   # independent review that reads the PR, the issue, your rules and the tests). Under
 #   # `merge_policy: auto`, its pass on the PR's HEAD commit settles a change the factory's own
-#   # review marked NOT VERIFIED, so it merges; a pass on an older commit does not count. A rejected
+#   # review marked NOT VERIFIED, so it merges once the forge calls the PR clean (every check on
+#   # that commit passed), pinned to that commit; a pass on an older commit does not count. A rejected
 #   # blocking review, a hard suppression, a protected path or a high-risk component still go to a
 #   # person. Omit it and NOT VERIFIED always goes to a person.
 
