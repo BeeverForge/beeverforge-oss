@@ -11,6 +11,13 @@ base_branch: main                # the branch PRs target and the sandbox branche
 # auto   = the bot merges itself when: all gates green + (advisory review, or a non-rejected
 #          blocking review) + no high-risk component touched + no hard gate-suppression added.
 merge_policy: human
+# merge_verified_by: opus/semantic-review
+#   # The required check that VERIFIES a change, by the name your forge reports it under (an
+#   # independent review that reads the PR, the issue, your rules and the tests). Under
+#   # `merge_policy: auto`, its pass on the PR's HEAD commit settles a change the factory's own
+#   # review marked NOT VERIFIED, so it merges; a pass on an older commit does not count. A rejected
+#   # blocking review, a hard suppression, a protected path or a high-risk component still go to a
+#   # person. Omit it and NOT VERIFIED always goes to a person.
 
 # ── ADR-0014 knobs (safe defaults shown — omit to accept them) ───────────────
 # planner_stage: false   # false = SINGLE agent (investigate+plan+implement in one pass). Set

@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 
 from beeverforge.adapters.sandbox.registry import DEFAULT_BOX_IMAGE, BoxTraits, box_traits
 from beeverforge.contracts.project import ADJUST_PASSES
+from beeverforge.contracts.run import RunResult
 from beeverforge.preview.plan import Layout, PreviewPlan
 
 #: The box a deployment gets when it says nothing: the local container, the reference path.
@@ -259,6 +260,16 @@ class SplitInput(BaseModel):
 class MergeCheckInput(BaseModel):
     project: str
     pr_url: str
+
+
+class SettleByCheckInput(BaseModel):
+    """Ask whether the check a project names as the one that verifies a change (`merge_verified_by`,
+    #1200) settles a pull request the factory's own review could not verify. The job's own result
+    goes with it: the holds that stand whatever a check says are read off it."""
+
+    project: str
+    pr_url: str
+    result: RunResult
 
 
 class CiRepairInput(BaseModel):

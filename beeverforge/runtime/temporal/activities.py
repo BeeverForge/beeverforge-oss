@@ -100,6 +100,7 @@ from beeverforge.runtime.temporal.io import (
     ReviewPassInput,
     RunJobInput,
     ScanInput,
+    SettleByCheckInput,
     SplitInput,
     StartJobsInput,
     TicketRef,
@@ -3802,6 +3803,60 @@ def _run_review_pass(inp: ReviewPassInput, run_id: str | None = None) -> RunResu
                    **_the_change_env(inp.change)},
         journal=journal, timeout=1800, run_id=run_id,
     )
+
+
+def _settled_by_the_named_check(inp: SettleByCheckInput) -> str:
+    """One word on whether the project's named verifying check (`merge_verified_by`, #1200)
+    settles this pull request's NOT VERIFIED for the merge:
+
+        settled      named, passed on the head commit, and every other hold of
+                     `should_auto_merge` is clear — the merge may go
+        none         the project names no check (the default): NOT VERIFIED is a person's
+        held         the change is held by something a check cannot settle, or by nothing here
+        pending / failure / absent / unreadable
+                     how the named check stands on the HEAD commit (`head_check_of`)
+
+    A FAILED READ IS NEVER A PASS: the manifest, the profile and the forge are each read under
+    their own guard, and anything unreadable answers a word that is not `settled`."""
+    from beeverforge.adapters.forge.base import head_check_of
+    from beeverforge.loader import load_manifest
+    from beeverforge.orchestrator.merge_policy import should_auto_merge
+    from beeverforge.policy.profiles import resolve_profile
+
+    project = ProjectRegistry().get(inp.project)
+    try:
+        manifest = load_manifest(project)
+    except Exception as exc:  # noqa: BLE001 — an unreadable manifest names no check
+        activity.logger.warning("the manifest of %s could not be read to settle %s (%s)",
+                                inp.project, inp.pr_url, str(exc)[:160])
+        return "unreadable"
+    named = manifest.merge_verified_by
+    if not named:
+        return "none"
+    # THE HOLDS A CHECK CANNOT SETTLE ARE ASKED FIRST, and the forge not at all if one stands.
+    try:
+        profile = resolve_profile(manifest.profile)
+    except Exception as exc:  # noqa: BLE001 — a class that does not resolve is a hold, as in the policy
+        activity.logger.warning("profile %r of %s did not resolve (%s)", manifest.profile,
+                                inp.project, str(exc)[:160])
+        return "held"
+    if not should_auto_merge(manifest, inp.result, profile=profile, check_settles=True):
+        return "held"
+    on_the_head = head_check_of(_forge_for(project), inp.pr_url, named)
+    return "settled" if on_the_head == "success" else on_the_head
+
+
+@activity.defn
+async def settle_by_the_named_check(inp: SettleByCheckInput) -> str:
+    """Read-only: does the check the project names as verifying a change settle NOT VERIFIED
+    for the merge (#1200)? See `_settled_by_the_named_check`. Never raises: a read that fails
+    answers `unreadable`, which settles nothing."""
+    try:
+        return await asyncio.to_thread(_settled_by_the_named_check, inp)
+    except Exception as exc:  # noqa: BLE001 — the contract output is a word, never an exception
+        activity.logger.warning("could not ask the named check on %s (%s)", inp.pr_url,
+                                str(exc)[:160])
+        return "unreadable"
 
 
 @activity.defn

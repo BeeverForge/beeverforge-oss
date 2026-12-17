@@ -787,6 +787,31 @@ def merge_gates_of(forge: object, base: str) -> list[dict] | GatesNotListed | No
     return rows if isinstance(rows, list) else None
 
 
+#: What a forge may say about one named check on a pull request's head commit (#1200).
+HEAD_CHECK_STATES = ("success", "failure", "pending", "absent", "unreadable")
+
+
+def head_check_of(forge: object, pr: str, check: str) -> str:
+    """How the check named `check` stands on the HEAD commit of `pr`: `success` | `failure` |
+    `pending` | `absent` (nobody reported it on this commit — a pass on an older one is absent) |
+    `unreadable` (the read failed, or this forge cannot make it).
+
+    A ROW CAPABILITY, NOT A PORT METHOD, asked with `getattr` as `merge_gates_of` is: a forge that
+    does not read a commit's statuses has no answer, and the honest one is `unreadable`. Only
+    `success` ever settles anything; every other word, this one's own failure included, leaves
+    the merge where it was."""
+    ask = getattr(forge, "pr_head_check", None)
+    if not callable(ask):
+        return "unreadable"
+    try:
+        said = ask(pr=pr, check=check)
+    except Exception as exc:  # noqa: BLE001 — a failed lookup is unknown, never absent
+        log.info("%s could not read %r on the head of %s (%s)", type(forge).__name__, check, pr,
+                 str(exc)[:160])
+        return "unreadable"
+    return said if said in HEAD_CHECK_STATES else "unreadable"
+
+
 @dataclass(frozen=True)
 class ReviewComment:
     """One thing a person wrote on a pull request that still stands (#330).

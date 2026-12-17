@@ -113,6 +113,13 @@ PART_OF_ANOTHER_FACT: dict[str, str] = {
                    "review blocks at all (ADR-0014: advisory is informational, blocking gates) — "
                    "the reader is told the review's verdict, and that selection is not a second "
                    "thing owed separately from the verdict itself.",
+    "check_settles": "qualifies `review`, not a fact of its own. It is the caller's statement that "
+                     "the check the manifest names (`merge_verified_by`) passed on the head "
+                     "commit, and it only lifts the NOT VERIFIED half of that verdict; the "
+                     "verdict itself, NOT VERIFIED included, is already in the body under the "
+                     "`review` row.",
+    "merge_verified_by": "qualifies `review`, as `check_settles` does: it names the check whose "
+                         "pass settles a NOT VERIFIED verdict, which the body already says.",
     "decision": "qualifies `review`, not a fact of its own. `result.review.decision` is the same "
                "review the `review` row already covers; `_pr_body`'s review section already "
                "reads the decision when it renders the verdict, under that row's name.",
@@ -127,7 +134,8 @@ PART_OF_ANOTHER_FACT: dict[str, str] = {
 
 
 def should_auto_merge(manifest: Manifest, result: RunResult, *,
-                     profile: ResolvedProfile | None = None) -> bool:
+                     profile: ResolvedProfile | None = None,
+                     check_settles: bool = False) -> bool:
     if manifest.merge_policy != "auto":
         return False
     if not result.all_passed:
@@ -141,7 +149,12 @@ def should_auto_merge(manifest: Manifest, result: RunResult, *,
     # Advisory review leaves the deterministic gates as the merge floor (ADR-0014) — and this is
     # the case where the floor has a hole: no gate ran the evidence for the acceptance criteria.
     # A change nobody verified goes to a person, who is told so (`review/verdict.headline`).
-    if result.review is not None and _not_verified(result.review):
+    #
+    # THE ONE THING THAT MAY SETTLE IT (#1200): the check the project's manifest names as the one
+    # that verifies a change, passing on the pull request's head — which the CALLER read, and says
+    # with `check_settles`. It settles this hold and no other: everything below is still asked.
+    if (result.review is not None and _not_verified(result.review)
+            and not (check_settles and manifest.merge_verified_by)):
         return False
     # A REVIEW THAT JUDGED NOTHING (#131) is no review, and a review was asked for: the job holds
     # on one before it gets here (`JobRunner.run`), and this is the same answer in the policy,

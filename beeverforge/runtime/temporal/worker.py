@@ -102,6 +102,7 @@ from beeverforge.runtime.temporal.activities import (
     run_job,
     scan_projects,
     scan_todo,
+    settle_by_the_named_check,
     settle_ticket,
     split_ticket,
     start_jobs,
@@ -185,6 +186,7 @@ WORKER_ACTIVITIES = [
     # tick nobody is watching, which is exactly the shape that must be registered
     announce_rate_pause,
     pr_mergeable_state, update_pr_branch, force_merge_pr,
+    settle_by_the_named_check,  # #1200: a named check settles NOT VERIFIED for the merge
     # #68 — the three answers to a human-gated merge. REGISTERED, not just defined:
     # an activity the worker does not know about fails at the moment a human finally
     # answers the gate, hours later, with an unknown-activity-type error.

@@ -1223,6 +1223,37 @@ class GitHubForge(ForgeAdapter):
             for r in rows
         ]
 
+    def pr_head_check(self, *, pr: str, check: str) -> str:
+        """How the check named `check` stands on the HEAD commit of `pr` (#1200,
+        `forge/base.py::head_check_of`): success | failure | pending | absent | unreadable.
+
+        THE HEAD, READ FIRST AND ASKED BY SHA, so a pass on an older commit of the branch is
+        `absent` here and never `success`. Statuses and check runs are both read, because a
+        project's review may report either; a failed read of any of the three is `unreadable`."""
+        repo = self._repo_of_pr(pr)
+        got = self._gh_read(["pr", "view", pr, "--repo", repo, "--json", "headRefOid",
+                             "-q", ".headRefOid"], "read the head of the pull request")
+        sha = (got.stdout or "").strip() if got is not None and got.returncode == 0 else ""
+        if not re.fullmatch(r"[0-9a-fA-F]{7,64}", sha):
+            return "unreadable"
+        statuses, _ = self._api_read(f"repos/{repo}/commits/{sha}/statuses?per_page=100",
+                                     "read the statuses of the head commit", list)
+        runs, _ = self._api_read(f"repos/{repo}/commits/{sha}/check-runs?per_page=100",
+                                 "read the check runs of the head commit", dict)
+        if not isinstance(statuses, list) or not isinstance(runs, dict):
+            return "unreadable"
+        # NEWEST FIRST: the first status of a context is the one that stands.
+        for row in statuses:
+            if isinstance(row, dict) and row.get("context") == check:
+                return {"success": "success", "pending": "pending"}.get(
+                    str(row.get("state")), "failure")
+        for row in runs.get("check_runs") or []:
+            if isinstance(row, dict) and row.get("name") == check:
+                if row.get("status") != "completed":
+                    return "pending"
+                return "success" if row.get("conclusion") == "success" else "failure"
+        return "absent"
+
     def pr_body(self, *, pr: str, repo: str = "") -> str | None:
         """`gh pr view --json body` — the description, or None when the read failed.
 

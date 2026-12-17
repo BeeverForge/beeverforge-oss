@@ -38,7 +38,8 @@ MUTATIONS = [
      '    if tally["failed"]:\n'),
     # ── every surface ──────────────────────────────────────────────────────────────────────────
     ("a change nobody verified merges by itself", POLICY,
-     "    if result.review is not None and _not_verified(result.review):\n",
+     "    if (result.review is not None and _not_verified(result.review)\n"
+     "            and not (check_settles and manifest.merge_verified_by)):\n",
      "    if False:\n"),
     ("a review bypasses the evidence check", MACHINE,
      "        return settle(review, review_input.validations)\n",

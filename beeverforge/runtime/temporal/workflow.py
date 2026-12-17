@@ -124,6 +124,7 @@ with workflow.unsafe.imports_passed_through():
         repair_ci,
         review_pr,
         run_job,
+        settle_by_the_named_check,
         settle_ticket,
         split_ticket,
         stop_job,
@@ -180,6 +181,7 @@ with workflow.unsafe.imports_passed_through():
         ReviewLoopInput,
         ReviewPassInput,
         RunJobInput,
+        SettleByCheckInput,
         SplitInput,
         TicketRef,
     )
@@ -2306,6 +2308,23 @@ class JobWorkflow:
         with contextlib.suppress(TimeoutError):
             await workflow.wait_condition(lambda: self._gate is not None, timeout=nap)
 
+    async def _the_named_check_settles(self, params: JobParams, result: RunResult,
+                                       pr_url: str) -> bool:
+        """Whether the check this project names as verifying a change passed on the pull request's
+        head and nothing else holds the merge (#1200). Read-only; asked once per poll of a pull
+        request that is waiting on a person, and `False` for every project that names none."""
+        try:
+            got = await workflow.execute_activity(
+                settle_by_the_named_check,
+                SettleByCheckInput(project=params.project, pr_url=pr_url, result=result),
+                start_to_close_timeout=timedelta(minutes=2), retry_policy=_RETRY)
+        except Exception as exc:  # noqa: BLE001 — degrade, never crash: not asked is not settled
+            workflow.logger.warning(
+                "#%s: could not ask whether a named check settles the merge (%s) — it stays "
+                "with the person", params.issue, exc)
+            return False
+        return got == "settled"
+
     async def _ci_merge_loop(self, params: JobParams, result: RunResult) -> RunResult:
         """Watch an open PR until it merges, reacting to CI (ADR-0004) — for BOTH paths:
         - auto-merge: `--auto` (armed by the machine) merges once CI is green; we confirm it.
@@ -2594,6 +2613,26 @@ class JobWorkflow:
                             "PR conflicts with the base — skipped by operator",
                             by_a_person=by_a_person)
                     continue  # 'resume' → re-check mergeability (human resolved the conflict)
+                elif (mstate in ("clean", "unstable") and not result.auto_merge
+                      and not unverified
+                      and workflow.patched("a-named-check-settles-not-verified")
+                      and await self._the_named_check_settles(params, result, pr_url)):
+                    # A CHANGE THE FACTORY'S OWN REVIEW COULD NOT VERIFY, AND THE CHECK THE
+                    # PROJECT NAMES AS ITS VERIFIER PASSED ON THE HEAD (#1200). It went to a person
+                    # for that one reason and every other hold is clear; the check is the
+                    # verification the reviewer could not give. This is the person's merge made by
+                    # the machine, so it is read back like the self-heal's below.
+                    self._merge_wait = {"pr_url": pr_url, "auto": True,
+                                        "note": "the named verifying check passed on the head — "
+                                                "merging it now"}
+                    merged_ok = await workflow.execute_activity(
+                        force_merge_pr,
+                        MergeCheckInput(project=params.project, pr_url=pr_url),
+                        start_to_close_timeout=timedelta(minutes=2), retry_policy=_RETRY)
+                    if merged_ok and await self._pr_status(params, pr_url) == "merged":
+                        result.state = JobState.MERGED
+                        return result
+                    await self._rest(_CI_POLL, heard)  # not landed yet → re-poll (named check)
                 elif (mstate in ("clean", "unstable") and result.auto_merge
                       and workflow.patched("merge-self-heal-clean") and not unverified):
                     # SELF-HEAL — never leave a green, mergeable PR blocked. The PR is mergeable
