@@ -699,14 +699,17 @@ class GitHubForge(ForgeAdapter):
             return
         self._gh(["pr", "edit", pr, "--repo", self.repo, "--add-reviewer", ",".join(reviewers)])
 
-    def merge_pr(self, *, pr: str, repo: str = "") -> None:
+    def merge_pr(self, *, pr: str, repo: str = "", head: str = "") -> None:
         # --auto arms auto-merge (merges once required checks pass) — but it needs the
         # repo to have auto-merge + branch protection enabled. Where it doesn't, fall
         # back to an immediate squash merge so the autonomy chain isn't broken (A3).
+        # A HEAD THE CALLER CHECKED IS THE ONE THAT MAY BE MERGED, armed or immediate: GitHub
+        # refuses a branch that moved past it, so a push after the check goes in unread nowhere.
         target = self._repo_or_self(repo)
-        p = self._gh(["pr", "merge", pr, "--repo", target, "--squash", "--auto"])
+        pinned = ["--match-head-commit", head] if head else []
+        p = self._gh(["pr", "merge", pr, "--repo", target, "--squash", "--auto", *pinned])
         if p.returncode != 0:
-            p = self._gh(["pr", "merge", pr, "--repo", target, "--squash"])
+            p = self._gh(["pr", "merge", pr, "--repo", target, "--squash", *pinned])
             if p.returncode != 0:
                 raise self._failure(p, f"gh pr merge failed: {_redact(p.stderr)}")
 

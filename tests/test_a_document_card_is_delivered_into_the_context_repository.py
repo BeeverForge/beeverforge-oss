@@ -945,6 +945,20 @@ def test_a_resumed_job_whose_pass_wrote_only_the_record_hands_the_record_back_to
     assert [d.path for d in result.documents] == [NEW_RECORD]
 
 
+def test_the_same_card_in_a_repository_that_ignores_the_outbox_hands_the_record_back_too(
+        git_bed, context, tmp_path):
+    """…and the commit that precedes that verdict does not fail for where the outbox is."""
+    repo = a_code_repository(git_bed, tmp_path / "repo")
+    (repo / ".git" / "info" / "exclude").write_text(f"{OUTBOX}/\n")
+    agent = _Writes({f"{OUTBOX}/{NEW_RECORD}": RECORD_TEXT})
+    runner = _runner(repo, A_RECORD_AND_CODE_CARD, agent, _Reviewer(), tmp_path)
+
+    result = runner.run("#31")
+
+    assert result.state is JobState.DOCUMENTS_READY, result.note
+    assert [d.path for d in result.documents] == [NEW_RECORD]
+
+
 def test_a_card_of_code_and_a_record_that_wrote_nothing_still_delivered_nothing(
         git_bed, context, tmp_path):
     repo = a_code_repository(git_bed, tmp_path / "repo")

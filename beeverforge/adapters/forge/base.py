@@ -422,9 +422,15 @@ class ForgeAdapter(Protocol):
         """Request human reviewers (the default human-on-PR path)."""
         ...
 
-    def merge_pr(self, *, pr: str, repo: str = "") -> None:
+    def merge_pr(self, *, pr: str, repo: str = "", head: str = "") -> None:
         """Trigger a merge (only on the `auto` policy; the pipeline reacts, e.g.
         staging deploy). Never reachable for a bot whose token lacks the right.
+
+        `head` IS THE COMMIT THE CALLER CHECKED, when it checked one: the forge merges that commit
+        or refuses, and never a commit pushed after the check (an armed merge would otherwise take
+        whatever the branch holds when its checks end). Empty merges the branch as it stands,
+        which is what every caller did before it existed. A caller passes it only when set, so a
+        forge written before it keeps working for the callers that have none.
 
         `repo` DISAMBIGUATES A BARE REF, AND A PULL REQUEST THAT NAMES ITS OWN REPOSITORY WINS
         OVER IT. That is not a design choice, it is what both vendors do, measured on both

@@ -738,8 +738,22 @@ def opened_in(material: ProductMaterial | None, run) -> str:
 #: The most characters of one document, and of all of them together, a review's prompt carries. Past
 #: the first a document is cut, and says by how much; past the second it is said as not shown, and
 #: no criterion that needs it is passed (`review/documents.py`).
-REVIEW_DOCUMENT_MAX = 12_000
-REVIEW_DOCUMENTS_MAX = 60_000
+#: Both are read when a review is handed its documents, from `BEEVERFORGE_REVIEW_DOCUMENT_MAX` and
+#: `BEEVERFORGE_REVIEW_DOCUMENTS_MAX`; a value that is not a positive whole number is the default.
+#: The defaults are what a card that delivers design records needs: a record is often 20,000
+#: characters, a card cites five or six, and a bound under their sum left a criterion that needs
+#: the last one `unknown` on every attempt.
+REVIEW_DOCUMENT_MAX = 40_000
+REVIEW_DOCUMENTS_MAX = 240_000
+
+
+def _review_bound(name: str, default: int) -> int:
+    """The bound `name` sets, or `default` when it is unset, not a number, or not above zero."""
+    try:
+        wanted = int(os.environ.get(name, "").strip() or default)
+    except ValueError:
+        return default
+    return wanted if wanted > 0 else default
 
 
 def cited_documents(project, ticket, material: ProductMaterial | None, *,
@@ -781,7 +795,8 @@ def cited_documents(project, ticket, material: ProductMaterial | None, *,
                 cited.append(found.target)
     cited = [moved_to(p, held, folder) or p for p in cited if p]
     out: list = []
-    left = REVIEW_DOCUMENTS_MAX
+    each = _review_bound("BEEVERFORGE_REVIEW_DOCUMENT_MAX", REVIEW_DOCUMENT_MAX)
+    left = _review_bound("BEEVERFORGE_REVIEW_DOCUMENTS_MAX", REVIEW_DOCUMENTS_MAX)
     declared = dict.fromkeys(p.strip().lstrip("/") for p in cited if p and p.strip())
     for path in dict.fromkeys([*declared, *_named_in_words(ticket, material, code_root)]):
         root = material.host_dir
@@ -800,12 +815,12 @@ def cited_documents(project, ticket, material: ProductMaterial | None, *,
             text, why = "", f"it is not in the product's documents at {material.commit[:12]}"
         else:
             text, why = _text_of_a_document(project, here, path)
-        if not why and min(len(text), REVIEW_DOCUMENT_MAX) > left:
+        if not why and min(len(text), each) > left:
             why = "it is past what one review is shown of the documents a card cites"
         if why:
             out.append(ProductDocument(path=path, unread=why, declared=path in declared))
             continue
-        shown = text[:REVIEW_DOCUMENT_MAX]
+        shown = text[:each]
         left -= len(shown)
         out.append(ProductDocument(path=path, text=shown, left_out=len(text) - len(shown),
                                    declared=path in declared))
