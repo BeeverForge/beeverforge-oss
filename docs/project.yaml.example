@@ -119,8 +119,13 @@ validate:
 # After a repair pushes, the watch waits (up to 45 minutes) for the comment to name the new head.
 # `inconclusive` lists the status descriptions that mean the review reached NO verdict: it is
 # re-run once, with `rerun_workflow` dispatched (`gh workflow run <file> -f <rerun_input>=<pr>`,
-# `rerun_input` is `pr` unless said) or, with none, the forge's own re-run, and then a person is
-# asked with the reason. No agent runs for a verdict with no findings.
+# `rerun_input` is `pr` unless said) or, with none, by re-running whole the workflow run its status
+# links to (`gh run rerun <id>`), and the watch waits up to 45 minutes for the verdict; then a
+# person is asked with the reason. A status that links to no workflow run of the repository is not
+# re-run: the person is asked at once, told so. Declare `rerun_workflow` when re-running the run
+# would not review again (a workflow that skips a head it already gave a status, for one).
+# A person's `resume` on such a question starts the wait over: the review of the head is waited for
+# again, and an inconclusive one is re-run once more. No agent runs for a verdict with no findings.
 # checks:
 #   opus/semantic-review:
 #     findings: comment
