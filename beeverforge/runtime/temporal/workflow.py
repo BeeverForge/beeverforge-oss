@@ -153,6 +153,7 @@ with workflow.unsafe.imports_passed_through():
         refresh_product_knowledge,
         release_claim,
         release_prod,
+        remember_conversations,
         repair_ci,
         review_pr,
         run_contents,
@@ -543,6 +544,18 @@ class _ItEnded(BaseException):
 _THE_MAP_HAS_ITS_OWN_FLIGHT = "the-map-has-its-own-flight"
 #: The marker under which a refresh that failed is tried again and said to the operators.
 _A_FAILED_REFRESH_IS_TRIED_AGAIN = "a-failed-refresh-is-tried-again"
+
+#: The marker under which the role's memory is read again while it is behind.
+_THE_MEMORY_CATCHES_UP = "the-memory-catches-up"
+#: How many further passes of the memory one tick runs, and how long they may take together (the
+#: schedule's ceiling holds both beside the map and the documents). A pass reads at most
+#: `remember.PER_PASS` spans of 40,000 characters; eight more are 1.8 million characters a tick.
+MEMORY_EXTRA_PASSES = 8
+MEMORY_CATCH_UP_WITHIN = timedelta(minutes=45)
+#: One pass is bounded at five minutes of model calls (`DISTIL_PASS_SECONDS`) with a call's room.
+MEMORY_PASS_CEILING = timedelta(minutes=9)
+#: Several cheap-model calls of up to a minute each between two beats of `_turning` (every 5 s).
+MEMORY_PASS_HEARTBEAT = timedelta(minutes=2)
 
 #: A refresh that failed is tried twice more, minutes apart: a forge or a context repository that
 #: did not answer is usually back by then. No more than that: each try may pay for agent passes.
@@ -1413,8 +1426,45 @@ class KnowledgeRefreshWorkflow:
             start_to_close_timeout=timedelta(minutes=10),
             retry_policy=_ONCE,
         )
+        if workflow.patched(_THE_MEMORY_CATCHES_UP):
+            workflow.logger.info("memory of %s: %s", project_name,
+                                 await self._the_memory_catches_up(project_name))
         return (f"{refreshed}; " + (f"conversations: {distilled}; " if distilled else "")
                 + f"documents: {documents}")
+
+    async def _the_memory_catches_up(self, project_name: str) -> str:
+        """THE ROLE'S MEMORY, READ AGAIN WHILE IT IS BEHIND. The pass inside the distillation
+        reads at most a few spans, and a conversation that grows by more than that between two
+        ticks was 1.5 million characters behind - ten days - on a product in use, so what the
+        person said in those days was in the role's memory only as the prompt's short rolling
+        summary holds it. Each further pass is its
+        own activity, bounded by count and by the workflow's clock, and ends when the pass says
+        nothing is left, or nothing was read (a model that is paused, a conversation that cannot
+        be read): the next tick goes on from the marks. Best-effort: a failed pass is the tick's
+        word, never its failure. After the documents, so a backlog never delays them; its own
+        project's tick only - every project has its own."""
+        began = workflow.now()
+        said = ""
+        for _ in range(MEMORY_EXTRA_PASSES):
+            if workflow.now() - began > MEMORY_CATCH_UP_WITHIN:
+                said += " (stopped at its time bound)"
+                break
+            try:
+                got = await workflow.execute_activity(
+                    remember_conversations,
+                    KnowledgeRefreshInput(project=project_name),
+                    start_to_close_timeout=MEMORY_PASS_CEILING,
+                    heartbeat_timeout=MEMORY_PASS_HEARTBEAT,
+                    retry_policy=_ONCE,
+                )
+            except ActivityError as exc:
+                workflow.logger.warning("the memory pass of %s did not finish (%s)", project_name,
+                                        describe(exc))
+                return said + " failed"
+            said = str((got or {}).get("said") or "")
+            if not (got or {}).get("more"):
+                break
+        return said
 
 
     async def _refresh(self, project: str, after: str) -> str:

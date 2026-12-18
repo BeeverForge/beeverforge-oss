@@ -495,7 +495,8 @@ def _the_search_before_the_turn(module, root) -> tuple[dict[str, str], list[str]
                           cards=cards, said=retrieval.said_of(project))
         _found, text = retrieval.before_the_turn(
             project, question=question, said=str(getattr(module, "_said_before", "") or ""),
-            audience=audience, conversation=conversation, own=own)
+            audience=audience, conversation=conversation, own=own,
+            held_from=str(getattr(module, "_held_from", "") or ""))
     except Exception as exc:  # noqa: BLE001 — the answer goes out without it, and says so
         # THE WORDS OF WHAT FAILED GO TO THE LOG, never into the manifest the role reads and a
         # client may be answered from (`_could_not`'s rule, for this branch too)
@@ -3420,6 +3421,11 @@ class ProductModule:
         (`plans.block`, #485) — told by the engine before the answer, and handed to the role
         `_role` builds, so "the next requirement" is the plan's next unwritten item."""
         self._plan_block = str(block or "")
+
+    def holding_from(self, ts: str) -> None:
+        """The `ts` of the oldest line of the conversation the prompt carries verbatim: the search
+        before the turn leaves out what the prompt holds and finds what it does not."""
+        self._held_from = str(ts or "")
 
     def answering_in(self, conversation: str) -> None:
         """The KEY of the conversation this module's turn answers in (#267 slice 3) — so the

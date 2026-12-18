@@ -102,6 +102,7 @@ from beeverforge.runtime.temporal.activities import (
     refresh_product_knowledge,
     release_claim,
     release_prod,
+    remember_conversations,
     repair_ci,
     review_pr,
     run_contents,
@@ -241,7 +242,7 @@ WORKER_ACTIVITIES = [
     tell_the_operators_the_map_is_behind,
     # #269 — the product's documents, read on the knowledge refresh's own tick, and its quiet
     # conversations distilled just before them (slice 3)
-    ingest_documents, distil_conversations,
+    ingest_documents, distil_conversations, remember_conversations,
     # #1004 — a product's knowledge brought up to date when somebody asks, not only on the tick
     refresh_product_knowledge,
     # #237 — one project's box proven when somebody asks through the `box_prove` row

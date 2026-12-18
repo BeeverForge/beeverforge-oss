@@ -92,13 +92,19 @@ DEFAULTS: dict[str, float] = {
     "notices_warn_hours": 24, "notices_fail_hours": 72,
     "todo_warn_hours": 48, "todo_fail_hours": 0,
     "needs_action_warn_hours": 24, "needs_action_fail_hours": 72,
+    # THE ROLE'S MEMORY OF ITS PEOPLE AND PRODUCT (`project.product_memory`): how old the oldest
+    # conversation line still unread is - the pass reads up to half an hour ago, so a day is
+    # four ticks missed - and how old the pass's own measure may be (four ticks and two hours).
+    "product_memory_warn_hours": 24, "product_memory_fail_hours": 72,
+    "product_memory_unmeasured_hours": 26,
 }
 
 #: The checks, in the order they are answered. Stable: an alarm is configured on these names.
 FACTORY_CHECKS = ("factory.engine", "factory.worker", "factory.version", "factory.registry",
                   "factory.poller", "factory.lanes", "factory.waiting", "factory.model_routes",
                   "factory.disk", "factory.memory", "factory.notices")
-PROJECT_CHECKS = ("project.knowledge_map", "project.context_index", "project.board",
+PROJECT_CHECKS = ("project.knowledge_map", "project.context_index", "project.product_memory",
+                  "project.board",
                   "project.forge_access", "project.pickup", "project.todo",
                   "project.needs_action", "project.deploy", "project.box_proof",
                   "project.readiness", "project.notices")
@@ -482,6 +488,18 @@ def _read_context_index(project) -> dict | None:
     return {"refreshed_at": said.get("refreshed_at"), "outcome": said.get("outcome"),
             "finished_at": said.get("finished_at"), "degraded": len(said.get("degraded") or []),
             "running_since": said.get("running_since")}
+
+
+def _read_product_memory(project) -> dict | None:
+    """How far behind the conversations the role's memory stands, as the last pass measured it
+    (`product/remember.py::note_lag`), read where the worker wrote it - None for a project with no
+    product role, `{}` when no pass has measured yet."""
+    product = getattr(project, "product", None)
+    if product is None or not getattr(product, "enabled", True):
+        return None
+    from beeverforge.product import remember
+
+    return remember.read_lag(project) or {}
 
 
 def _read_forge(project) -> bool:
@@ -904,6 +922,50 @@ def context_index_check(source: Any, t: dict, now: datetime) -> Check:
                  since=source.get("refreshed_at") if status != OK else None)
 
 
+def product_memory_check(source: Any, t: dict, now: datetime) -> Check:
+    """Whether the role's memory of its people and its product is up to date with the
+    conversations (`product/remember.py`): the age of the oldest line past the quiet time that no
+    reading covered. A memory that stood ten days behind was found out by a person ("it does not
+    remember"); this says it first, in numbers - lines, characters, conversations, hours - and
+    never a word anybody said. `warn` past `product_memory_warn_hours`, `fail` past the fail
+    hours; a measure older than `product_memory_unmeasured_hours` is at least `warn`: a pass that
+    stopped running says nothing else."""
+    name = "project.product_memory"
+    threshold = {"warn_hours": t["product_memory_warn_hours"],
+                 "fail_hours": t["product_memory_fail_hours"],
+                 "unmeasured_hours": t["product_memory_unmeasured_hours"]}
+    if isinstance(source, Unread):
+        return _unknown(name, source, "the record of the role's memory", threshold)
+    if source is None:
+        return Check(name, OK, "does not apply: this project has no product role",
+                     {"product": False}, threshold)
+    if not source.get("at"):
+        return Check(name, UNKNOWN, "no pass has measured how far behind the role's memory is "
+                                    "yet", {"product": True}, threshold)
+    lag = _age(source.get("oldest"), now) if source.get("oldest") else 0.0
+    measured = _age(source.get("at"), now)
+    value = {"product": True, "unread_lines": int(source.get("lines") or 0),
+             "unread_chars": int(source.get("chars") or 0),
+             "conversations": int(source.get("conversations") or 0),
+             "behind_s": lag, "oldest_unread_at": source.get("oldest") or None,
+             "measured_at": source.get("at")}
+    status = _by_age(lag, 3600 * t["product_memory_warn_hours"],
+                     3600 * t["product_memory_fail_hours"])
+    if status == OK and measured is not None and t["product_memory_unmeasured_hours"] \
+            and measured >= 3600 * t["product_memory_unmeasured_hours"]:
+        return Check(name, WARN, f"the role's memory was last measured {_hours(measured)} ago: "
+                                 f"the pass that reads conversations for it has not run since",
+                     value, threshold, since=source.get("at"))
+    if not value["unread_lines"]:
+        return Check(name, status, "the role's memory has read every conversation up to the quiet "
+                                   "time", value, threshold)
+    said = (f"the role's memory is {_hours(lag)} behind: {value['unread_lines']} line(s), "
+            f"{value['unread_chars']} characters, in {value['conversations']} conversation(s) "
+            f"are not read yet - the role's memory does not hold what was said in them")
+    return Check(name, status, said, value, threshold,
+                 since=source.get("oldest") if status != OK else None)
+
+
 def board_check(source: Any) -> Check:
     name = "project.board"
     if isinstance(source, Unread):
@@ -1134,6 +1196,8 @@ async def report(*, now: datetime | None = None) -> dict:
                                      lambda: _on_a_thread(lambda: _read_knowledge_map(p))),
             "context_index": _source(f"context:{name}",
                                      lambda: _on_a_thread(lambda: _read_context_index(p))),
+            "product_memory": _source(f"memory:{name}",
+                                      lambda: _on_a_thread(lambda: _read_product_memory(p))),
             "notices": _source(f"notices:{name}", lambda: _on_a_thread(lambda: _read_notices(p))),
             "board": _source(f"board:{name}", lambda: _on_a_thread(lambda: _read_board(p)),
                              remote=True),
@@ -1187,6 +1251,7 @@ async def report(*, now: datetime | None = None) -> dict:
         checks = [
             knowledge_map_check(got["knowledge_map"], p, t, now),
             context_index_check(got["context_index"], t, now),
+            product_memory_check(got["product_memory"], t, now),
             board_check(got["board"]),
             forge_check(got["forge"]),
             pickup_check(row),

@@ -9508,6 +9508,34 @@ def _remember_conversations(project) -> str:
         return "memory: failed"
 
 
+def _do_remember_more(inp: KnowledgeRefreshInput) -> dict:
+    """ANOTHER PASS OF THE ROLE'S MEMORY, because the one before said lines were still unread
+    (`product/remember.py`): the knowledge tick runs this again while `more` is true, bounded by
+    the workflow, so a conversation that grew faster than one pass reads is caught up within the
+    tick and not in a week. `{"said": the pass's sentence, "more": whether to run it again}`.
+    It reads the recall index as the pass before left it - the lines said since are the next tick's.
+    A pass that failed is `more: False` and a word: the tick that follows reads again."""
+    from beeverforge.product.index.retrieval import said_of
+    from beeverforge.product.remember import run
+
+    try:
+        project = ProjectRegistry().get(inp.project)
+        report = run(project, said=said_of(project), budget_seconds=DISTIL_PASS_SECONDS)
+    except Exception:  # noqa: BLE001 - said, and read again at the next tick
+        activity.logger.warning("BEEVERFORGE_PRODUCT_REMEMBER_FAILED the conversations of %s could "
+                                "not be read for the role's memory", inp.project, exc_info=True)
+        return {"said": "memory: failed", "more": False}
+    return {"said": report.sentence(), "more": bool(report.more)}
+
+
+@activity.defn
+async def remember_conversations(inp: KnowledgeRefreshInput) -> dict:
+    """The role's memory read again while it is behind - a cheap model call per span, so it
+    HEARTBEATS between them (`_turning`): a worker that dies mid-pass is noticed within the
+    workflow's heartbeat, not at the activity's ceiling."""
+    return await _turning(lambda _abandoned: _do_remember_more(inp), f"memory of {inp.project}")
+
+
 @activity.defn
 async def distil_conversations(inp: KnowledgeRefreshInput) -> str:
     """#269 slice 3 — the product's quiet conversations distilled, on the knowledge refresh's tick,

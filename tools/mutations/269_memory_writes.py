@@ -207,8 +207,8 @@ MUTATIONS = [
      "        items = list(getattr(reading, name))"),
 
     ("the model is handed the lines with their names", DISTIL,
-     "                             text=scrub(str(s.text).strip(), people)) for s in spoken)",
-     "                             text=str(s.text).strip()) for s in spoken)"),
+     "                         text=scrub(str(s.text).strip(), people)) for s in spoken)",
+     "                         text=str(s.text).strip()) for s in spoken)"),
 
     ("a speaker is handed to the model by id", DISTIL,
      "    return SAID_AS.get(person(project, str(getattr(line, \"actor\", \"\") or \"\")).role, "
@@ -216,16 +216,16 @@ MUTATIONS = [
      "    return str(getattr(line, \"actor\", \"\") or \"\")"),
 
     ("a line said in a group to somebody else is handed over", DISTIL,
-     "        addressed = [s for s in taken if s.addressed]",
-     "        addressed = list(taken)"),
+     "    addressed = [s for s in taken if s.addressed]",
+     "    addressed = list(taken)"),
 
     ("a conversation still talking is distilled", DISTIL,
-     "        if newest is None or newest > cutoff:",
-     "        if newest is None:"),
+     "        elif newest is None or newest > cutoff:",
+     "        elif newest is None:"),
 
     ("a span is unbounded", DISTIL,
-     "            if len(taken) >= MAX_LINES or size + len(s.text) > MAX_CHARS:",
-     "            if False:"),
+     "        if len(taken) >= MAX_LINES or size + len(s.text) > MAX_CHARS:",
+     "        if False:"),
 
     ("a span starts at the conversation's first line, whatever was distilled", DISTIL,
      "        fresh = sorted((s for s in held if str(s.ts) > after), key=lambda s: str(s.ts))",
@@ -272,8 +272,8 @@ MUTATIONS = [
      "        if False:", TICK),
 
     ("the worker does not register the distillation", WORKER,
-     "    ingest_documents, distil_conversations,\n",
-     "    ingest_documents,\n", TICK),
+     "    ingest_documents, distil_conversations, remember_conversations,\n",
+     "    ingest_documents, remember_conversations,\n", TICK),
 
     # ── 4. saved when confirmed ───────────────────────────────────────────────────────────────
     ("a yes the semaphore refused is lost with its proposal", CONFIRM,

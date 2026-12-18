@@ -225,11 +225,19 @@ def _audience(project, conversation: str) -> str:
 
 
 def spans(project, said, *, distilled: dict[str, str], now: datetime | None = None,
-          quiet_hours: float = QUIET_HOURS) -> list[Span]:
+          quiet_hours: float = QUIET_HOURS, catch_up: int = 0) -> list[Span]:
     """The spans ready to be distilled, the longest-quiet first: each conversation's addressed
-    lines after its last distillate, when its newest line is `quiet_hours` old — bounded."""
+    lines after its last distillate, when its newest line is `quiet_hours` old — bounded.
+
+    `catch_up` is how many spans of ONE conversation may be returned, one after the other, oldest
+    first (0: one, as the distillates into the context repository always were). The role's memory
+    (`product/remember.py`) asks for more because a conversation that grows faster than one span
+    a pass never catches up (150,000 characters a day against 40,000 every six hours).
+    Asked for, the QUIET TIME MOVES FROM THE CONVERSATION TO THE LINE: a conversation that is
+    being used is read up to `quiet_hours` ago - its lines older than that - and never skipped
+    whole because its newest line is recent. Each span after the first starts where the one
+    before it ended (`after`), so the marks a caller writes in order never skip a line."""
     from beeverforge.memory.recall import CONVERSATION
-    from beeverforge.product.conversation import is_private
     from beeverforge.product.index.items import conversation_digest
 
     now = now or datetime.now(UTC)
@@ -253,41 +261,79 @@ def spans(project, said, *, distilled: dict[str, str], now: datetime | None = No
         after = distilled.get(digest, "")
         fresh = sorted((s for s in held if str(s.ts) > after), key=lambda s: str(s.ts))
         newest = _when(fresh[-1].ts) if fresh else None
-        if newest is None or newest > cutoff:
+        if catch_up:
+            fresh = _older_than(fresh, cutoff)
+        elif newest is None or newest > cutoff:
             continue  # nothing new, or still talking
-        taken: list = []
-        size = 0
-        for s in fresh:
-            if len(taken) >= MAX_LINES or size + len(s.text) > MAX_CHARS:
+        for _ in range(max(1, catch_up)):
+            if not fresh:
                 break
-            taken.append(s)
-            size += len(s.text)
-        # NEVER A LINE SAID IN A GROUP TO SOMEBODY ELSE (ADR-0053 D12): what was agreed with the
-        # role is what was said to it
-        addressed = [s for s in taken if s.addressed]
-        if len(addressed) < MIN_LINES or not any(s.role != "agent" for s in addressed):
-            continue  # not an exchange at all — a lonely line, as it always was: not a span
-        # THE PLATFORM'S OWN SENTENCES ARE NOT THE ROLE'S ANSWER (#457): a crash reply, an
-        # unavailable, a busy acknowledgement, a hand-off — none is handed to a model, and none
-        # counts toward MIN_LINES. What a model reads is the people's lines and the role's ANSWERS;
-        # a span whose only role lines are platform sentences keeps nothing, and is marked read with
-        # no model call so it is never read again.
-        spoken = [s for s in addressed if not _is_platform(s)]
-        worth_a_model = (len(spoken) >= MIN_LINES and any(s.role != "agent" for s in spoken)
-                         and any(s.role == "agent" for s in spoken))
-        ready.append(Span(
-            conversation=where, digest=digest, private=is_private(where),
-            audience=_audience(project, where), after=after, since=str(taken[0].ts),
-            until=str(taken[-1].ts),
-            # THE LINES NAME NOBODY THE PRODUCT KNOWS before any model reads them: what it was
-            # never handed it cannot write down (`scrub`, again, on what it answers). Empty when
-            # nothing is worth a model — the span is still returned, so `distil` marks it read.
-            lines=tuple(Line(ts=str(s.ts), who=_who(project, s),
-                             text=scrub(str(s.text).strip(), people)) for s in spoken)
-                  if worth_a_model else (),
-            people=people))
+            taken = _chunk(fresh, force=bool(catch_up))
+            fresh = fresh[len(taken):]
+            span = _span_of(project, where, digest, after, taken, people)
+            after = str(taken[-1].ts)
+            if span is not None:
+                ready.append(span)
     ready.sort(key=lambda s: s.until)
     return ready
+
+
+def _older_than(fresh: list, cutoff: datetime) -> list:
+    """The lines (oldest first) said before `cutoff` - the prefix: a line is never read before the
+    one under it."""
+    out = []
+    for s in fresh:
+        said = _when(s.ts)
+        if said is None or said > cutoff:
+            break
+        out.append(s)
+    return out
+
+
+def _chunk(fresh: list, *, force: bool = False) -> list:
+    """The oldest lines that fit one span (`MAX_LINES`, `MAX_CHARS`). A pass that must go on
+    (`force`) takes at least one line, so a single line past `MAX_CHARS` is a span of its own
+    instead of a conversation that is never read past it."""
+    taken: list = []
+    size = 0
+    for s in fresh:
+        if len(taken) >= MAX_LINES or size + len(s.text) > MAX_CHARS:
+            break
+        taken.append(s)
+        size += len(s.text)
+    return taken or (fresh[:1] if force else [])
+
+
+def _span_of(project, where: str, digest: str, after: str, taken: list, people) -> Span | None:
+    """One span of the lines `taken`, or None when they are not an exchange at all."""
+    from beeverforge.product.conversation import is_private
+
+    if not taken:
+        return None
+    # NEVER A LINE SAID IN A GROUP TO SOMEBODY ELSE (ADR-0053 D12): what was agreed with the
+    # role is what was said to it
+    addressed = [s for s in taken if s.addressed]
+    if len(addressed) < MIN_LINES or not any(s.role != "agent" for s in addressed):
+        return None  # not an exchange at all — a lonely line, as it always was: not a span
+    # THE PLATFORM'S OWN SENTENCES ARE NOT THE ROLE'S ANSWER (#457): a crash reply, an
+    # unavailable, a busy acknowledgement, a hand-off — none is handed to a model, and none
+    # counts toward MIN_LINES. What a model reads is the people's lines and the role's ANSWERS;
+    # a span whose only role lines are platform sentences keeps nothing, and is marked read with
+    # no model call so it is never read again.
+    spoken = [s for s in addressed if not _is_platform(s)]
+    worth_a_model = (len(spoken) >= MIN_LINES and any(s.role != "agent" for s in spoken)
+                     and any(s.role == "agent" for s in spoken))
+    return Span(
+        conversation=where, digest=digest, private=is_private(where),
+        audience=_audience(project, where), after=after, since=str(taken[0].ts),
+        until=str(taken[-1].ts),
+        # THE LINES NAME NOBODY THE PRODUCT KNOWS before any model reads them: what it was
+        # never handed it cannot write down (`scrub`, again, on what it answers). Empty when
+        # nothing is worth a model — the span is still returned, so `distil` marks it read.
+        lines=tuple(Line(ts=str(s.ts), who=_who(project, s),
+                         text=scrub(str(s.text).strip(), people)) for s in spoken)
+              if worth_a_model else (),
+        people=people)
 
 
 def _is_platform(line) -> bool:
