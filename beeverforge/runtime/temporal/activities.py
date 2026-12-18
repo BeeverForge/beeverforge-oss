@@ -1207,6 +1207,17 @@ def _the_area_map_of(project) -> dict[str, list[str]] | None:
         return None
 
 
+async def _the_area_map_in_its_budget(project) -> dict[str, list[str]] | None:
+    """`_the_area_map_of`, off the event loop and bounded: a map not read in its budget is a map
+    not known (None), never a wait without end."""
+    try:
+        return await asyncio.wait_for(asyncio.to_thread(_the_area_map_of, project), timeout=60)
+    except Exception as exc:  # noqa: BLE001 — a map not read in its budget is a map not known
+        activity.logger.info("the area map of %s was not read in time (%s)",
+                             getattr(project, "name", "?"), str(exc)[:120])
+        return None
+
+
 def _tracker_for(project):
     """A tracker bound to `project` — chosen by the REGISTRY, never named here.
 
@@ -6500,12 +6511,7 @@ async def scan_todo(inp: ScanInput) -> list[str]:
 
     # EACH OPEN CARD'S AREAS ARE RECORDED ON IT (#1162), from the card this scan already read: no
     # card is read again, and none is held for want of an area.
-    try:
-        area_map = await asyncio.wait_for(asyncio.to_thread(_the_area_map_of, project), timeout=60)
-    except Exception as exc:  # a map not read in its budget is a map not known
-        activity.logger.info("the area map of %s was not read in time (%s)", inp.project,
-                             str(exc)[:120])
-        area_map = None
+    area_map = await _the_area_map_in_its_budget(project)
     if area_map is not None:
         for ref in open_refs:
             if read.get(ref) is not None:
@@ -6514,8 +6520,8 @@ async def scan_todo(inp: ScanInput) -> list[str]:
     # A CARD THAT TOUCHES THE SAME AREAS AS ONE RUNNING WAITS, inside the lane's own read of what
     # runs, so no second question is asked of the engine (#1163)
     async def beside(running: list, lane: int, ordered: list[str]):
-        return await _not_beside_an_overlapping_card(project, lane, running, ordered, read,
-                                                     tracker=tracker, area_map=area_map)
+        return await not_beside_an_overlapping_card(project, lane, running, ordered, read,
+                                                    tracker=tracker, area_map=area_map)
 
     # C-18'S HALF OF THE GATE (2026-08-13). The project-level gate at the top answered for the
     # DEFAULT repository — it runs before the board is read, so no card and therefore no repo is
@@ -7165,14 +7171,25 @@ async def _no_more_than_the_floor_has_free(admitted: list[str]) -> list[str]:
     return admitted[:free]
 
 
-async def _not_beside_an_overlapping_card(project, lane: int, running: list, admitted: list[str],
-                                          read: dict[str, object], *, tracker,
-                                          area_map) -> tuple[list[str], dict]:
+#: `area_map` not given: `not_beside_an_overlapping_card` reads it itself, and only when it holds
+_READ_THE_MAP = object()
+
+
+async def not_beside_an_overlapping_card(project, lane: int, running: list, admitted: list[str],
+                                         read: dict[str, object], *, tracker,
+                                         area_map=_READ_THE_MAP) -> tuple[list[str], dict]:
     """`(admitted, holds)`: `admitted` without the cards whose areas overlap a running card's, or
     an earlier card's of this scan, and for each held card the `Hold` that says behind which card
     and in which area (#1163). The running cards are those whose jobs hold a place in the lane,
     parked ones too: a job holds its place until its pull request is merged or closed (ADR-0007),
     so a held card starts by itself on a later scan.
+
+    THE ONE HOLD AT EVERY DOOR THAT STARTS CARDS FROM THE QUEUE (ADR-0007: no path starts a card
+    beyond its lane): the poller (`scan_todo`, inside `_within_the_projects_lane`'s read of what
+    runs) and the panel's "Scan TO-DO now" (`actions/catalog.py::_scan`, with its own engine
+    client's read) both ask it. The button had its own cut and started a card beside the running
+    card that touched the same area (review of #1163, F2). `area_map` not given is read here, in
+    its budget, and only when the hold is on.
 
     THE PLATFORM READS: the cards of the column (already read by this scan) and each running card
     (one `get_ticket`, bounded, off the event loop). A card that cannot be read — the tracker
@@ -7185,6 +7202,8 @@ async def _not_beside_an_overlapping_card(project, lane: int, running: list, adm
 
     if not admitted or not overlap.is_on(project, lane):
         return admitted, {}
+    if area_map is _READ_THE_MAP:
+        area_map = await _the_area_map_in_its_budget(project)
     # EVERY RUNNING CARD, those still in the column too: one that sits behind a card overlapping
     # it must hold that card, not be held behind it (review of #1163, F1)
     theirs = [str(r) for r in running if r not in (None, "")]

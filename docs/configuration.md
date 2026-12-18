@@ -638,7 +638,8 @@ parked. The board shows the card as waiting, with the card and area it waits beh
 
 It is on by default when the lane is more than one and has no effect with one lane. Turn it off
 with `hold_overlap: false` in the project's registry entry (the operator's, never the manifest).
-The panel's "Scan TO-DO now" button does not apply this hold yet; the poller does.
+The poller and the panel's "Scan TO-DO now" button apply the same hold; the button's answer says,
+for each card it held, which card and which area it waits behind.
 
 ### Which card goes first: `pickup_priority`
 

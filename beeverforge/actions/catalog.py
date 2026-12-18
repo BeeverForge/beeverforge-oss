@@ -1071,6 +1071,19 @@ async def _scan(*, project: str, by: Actor) -> Outcome:
             running=running, turned_away=turned_away,
         )
 
+    # A CARD THAT TOUCHES THE SAME AREAS AS A RUNNING ONE WAITS HERE AS AT THE POLLER (#1163): the
+    # poller's own hold (`activities.not_beside_an_overlapping_card`), over the cards this button
+    # would start, in board order, against this project's running jobs as counted above. Without
+    # it the button started a card beside the running card that changes the same files.
+    candidates = [ref for ref in todo if ref in ready and ref not in already]
+    _unheld, overlaps = await pickup.not_beside_an_overlapping_card(
+        proj, lane, theirs, candidates, cards, tracker=tracker)
+    #: one sentence per card held for an overlap, said in the answer as the board says it
+    held_said = "".join(
+        " " + lanes.said_overlaps(proj.name, ref, hold.behind, hold.area,
+                                  language=getattr(proj, "language", None))
+        for ref, hold in overlaps.items())
+
     # Resolved ONCE, against the sandbox JobParams will ACTUALLY use — the same default_factory
     # the model would apply — because resolving against nothing would skip the refusal and hand a
     # declaring project an image its box cannot honour, silently. Passing it explicitly also stops
@@ -1108,6 +1121,9 @@ async def _scan(*, project: str, by: Actor) -> Outcome:
                 continue
             if issue in waiting_on_a_card:
                 skipped.append(issue)  # its prerequisite is open: it starts when that is delivered
+                continue
+            if issue in overlaps:
+                skipped.append(issue)  # it touches what a running card touches: said below
                 continue
             if issue in turned_away:
                 skipped.append(issue)  # unchanged since it ended without delivering: told why
@@ -1161,7 +1177,7 @@ async def _scan(*, project: str, by: Actor) -> Outcome:
             held = (f"{proj.name}'s lane of {lane} holds them"
                     if lane - mine <= floor_free else "one at a time")
             msg += f" — {len(skipped)} left in TO-DO ({held})."
-    elif turned_away or not_ready or taken_out or waiting_on_a_card:
+    elif turned_away or not_ready or taken_out or waiting_on_a_card or overlaps:
         msg = "Nothing was started."
     else:
         msg = "All TO-DO items are already running."
@@ -1169,8 +1185,10 @@ async def _scan(*, project: str, by: Actor) -> Outcome:
                   " Not started, not verified before the lane — each told why, or checked again "
                   "at the next pickup: " + ", ".join("#" + r.lstrip("#") for r in not_ready)
                   + ".")
-    return done(msg + away + unverified, started=started, skipped=skipped, todo=todo,
-                running=running, turned_away=turned_away, not_ready=not_ready)
+    return done(msg + away + unverified + held_said, started=started, skipped=skipped,
+                todo=todo, running=running, turned_away=turned_away, not_ready=not_ready,
+                overlaps={ref: {"behind": h.behind, "area": h.area}
+                          for ref, h in overlaps.items()})
 
 
 # ── start — one job for one ticket ──────────────────────────────────────────────────────────────
