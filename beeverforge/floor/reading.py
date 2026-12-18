@@ -69,10 +69,12 @@ FAST: tuple[str, ...] = ("jobs",)
 SLOW: tuple[str, ...] = ("intake", "build", "projects")
 COSTLY: tuple[str, ...] = ("budget",)
 EVERYTHING: tuple[str, ...] = FAST + SLOW + COSTLY
-#: READ ONLY BY A CALLER THAT ASKS: the deploy watches, one listing, which the ladder does not
-#: judge — `beeverforge poller status` and the pause say them, because a card whose deploy is
-#: watched is in flight between its merge and its delivery, and its job is not.
-ON_ASK: tuple[str, ...] = ("watches",)
+#: READ ONLY BY A CALLER THAT ASKS: the deploy watches, the requirements being broken down and the
+#: conversation turns being answered, which the ladder does not judge — `beeverforge poller
+#: status` and the pause say them, because a card whose deploy is watched is in flight between its
+#: merge and its delivery, and its job is not, and a breakdown or a turn is an activity of a
+#: workflow of its own that no job list counts.
+ON_ASK: tuple[str, ...] = ("watches", "breakdowns", "turns")
 
 _KNOWN = frozenset(EVERYTHING + ON_ASK)
 
@@ -104,7 +106,7 @@ async def gather(client=None, *, want: tuple[str, ...] = FAST + SLOW,
         raise ValueError(f"gather() cannot read {unknown} — known fields are {sorted(_KNOWN)}")
 
     got = FloorInputs(now=now or datetime.now(UTC), budget=budget)
-    needs_engine = bool({"jobs", "intake", "watches"} & set(want))
+    needs_engine = bool({"jobs", "intake", "watches", "breakdowns", "turns"} & set(want))
 
     if needs_engine:
         client, got.connected, got.engine_address, got.engine_error = await _engine(client)
@@ -119,6 +121,10 @@ async def gather(client=None, *, want: tuple[str, ...] = FAST + SLOW,
         got.slots = max_concurrent_jobs()
     if "watches" in want and got.connected:
         got.watches = await _watches(client)
+    if "breakdowns" in want and got.connected:
+        got.breakdowns = await _read_or_unread("breakdowns", client)
+    if "turns" in want and got.connected:
+        got.turns = await _read_or_unread("turns", client)
     if "intake" in want and got.connected:
         got.intake = await _intake(client, now=got.now)
     # THE SLOW TIER LEAVES THE LOOP (#748), the rule `_budget_cached` follows since #240/#241:
@@ -528,6 +534,20 @@ async def _watches(client) -> list[dict] | None:
         return await tv.list_watches(client)
     except Exception as exc:  # noqa: BLE001 — the floor degrades, it never 500s
         log.warning("floor: could not list the deploy watches (%s)", str(exc)[:160])
+        return None
+
+
+async def _read_or_unread(what: str, client) -> list[dict] | None:
+    """The requirements being broken down (`view.list_breakdowns`) or the conversation turns being
+    answered (`view.list_turns`) now, or None when they could not be listed: an unread list is
+    never "none running" — it is the line an operator reads before an install."""
+    try:
+        from beeverforge.runtime.temporal import view as tv
+
+        return await (tv.list_breakdowns if what == "breakdowns" else tv.list_turns)(client)
+    except Exception as exc:  # noqa: BLE001 — the floor degrades, it never 500s
+        log.warning("BEEVERFORGE_FLOOR_LIST_UNREAD floor: could not list the %s (%s)", what,
+                    str(exc)[:160])
         return None
 
 
