@@ -336,7 +336,7 @@ _PEM_BLOCK = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A
                         r"PRIVATE KEY-----|\Z)", re.S)
 _PEM_TAIL = re.compile(r"(?:[A-Za-z0-9+/=]+[ \t]*\n)*[A-Za-z0-9+/=]*[ \t]*"
                        r"-----END [A-Z0-9 ]*PRIVATE KEY-----")
-_BASE64_LINES = re.compile(r"(?:^[A-Za-z0-9+/]{60,76}={0,2}[ \t]*(?:\n|\Z)){3,}", re.M)
+_BASE64_LINES = re.compile(r"(?:^[A-Za-z0-9+/]{60,76}={0,2}[ \t]*(?:\r?\n|\Z)){3,}", re.M)
 _USERINFO = re.compile(r"(\b[a-zA-Z][a-zA-Z0-9+.-]*://)[^\s/@]+@")
 #: The value of an `Authorization` header after a one-token scheme named by HTTP or a forge
 #: (`Bearer`, `Basic`, `token`, `Bot`, `Negotiate`, `NTLM`), as a header, a `curl -H` or a JSON key

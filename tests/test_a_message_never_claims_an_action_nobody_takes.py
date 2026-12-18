@@ -82,7 +82,12 @@ def test_the_sentence_says_what_happened_and_refuses_to_guess_WHICH():
     # that parks a pass with no diff must still say it through that one function.
     # …through `_delivered_nothing`, the one end of a pass that changed nothing, which classifies
     # its cause and says the sentence with `_changed_nothing`
-    assert "_delivered_nothing(" in src[src.index("if not diff.strip():"):][:300], (
+    # …by `_nothing_to_commit`, which hands a card's finished document over as a document and
+    # ends every other pass that changed nothing through that one exit
+    assert "_nothing_to_commit(" in src[src.index("if not diff.strip():"):][:300], (
+        "the end of a pass that changed nothing no longer goes through its one classified exit")
+    end = src[src.index("def _nothing_to_commit("):]
+    assert "return self._delivered_nothing(" in end[:end.index("    def _left_as_found")], (
         "the end of a pass that changed nothing no longer goes through its one classified exit")
     ending = src[src.index("    def _delivered_nothing("):src.index("    def _unchanged(")]
     assert "_changed_nothing(" in ending, (

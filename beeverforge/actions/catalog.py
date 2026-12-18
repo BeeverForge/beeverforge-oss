@@ -2964,7 +2964,8 @@ async def _the_whole_failure_of(client, project: str, ref: str) -> str | None:
     from beeverforge.runtime.temporal.workflow import JobWorkflow
 
     try:
-        park = await tv.job_handle(client, project, ref).query(JobWorkflow.awaiting_action)
+        park = await tv._within(f"for the failure of #{ref}", tv.job_handle(
+            client, project, ref).query(JobWorkflow.awaiting_action))
     except Exception as exc:  # noqa: BLE001 — the diagnosis goes on, and is told
         log.warning("BEEVERFORGE_FAILURE_TEXT_UNREAD could not ask #%s on %s for the whole text "
                     "of its failure (%s)", ref, project, str(exc)[:120])
@@ -11677,7 +11678,11 @@ async def _poller_hold(*, on: bool, by: Actor, note: object) -> Outcome:
     somebody who believed the opposite. `in_flight` is the running jobs, and `None` when the job
     list could not be read (#298): an unread list is not a drained floor. `watching` is the deploy
     watches running (`view.list_watches`), `None` when they could not be listed: a merged card's
-    deploy is in flight while its job is not, and a restart is safe for it."""
+    deploy is in flight while its job is not, and a restart is safe for it. `breaking_down` is the
+    requirements being broken down into cards (`view.list_breakdowns`) and `answering` the
+    conversation turns being answered (`view.list_turns`), `None` when unread: neither is a job,
+    and "Nothing is in flight" is said only when the job list, the breakdowns and the turns were
+    all read and all are empty."""
     from beeverforge.runtime import host
     from beeverforge.util.causes import first_message
 
@@ -11710,8 +11715,9 @@ async def _poller_hold(*, on: bool, by: Actor, note: object) -> Outcome:
                 else "the poller was already on. Nothing was changed")
         return done(said, changed=result["changed"], was_on=result["was_on"],
                     note=result["note"], intake=intake)
-    got = await floor.gather(want=("jobs", "watches"))
+    got = await floor.gather(want=("jobs", "watches", "breakdowns", "turns"))
     jobs, watches = got.jobs, got.watches
+    breaking, answering = got.breakdowns, got.turns
     running = None if jobs is None else [j for j in jobs if j.get("status") == "running"]
     said = ("the poller is paused — no card in TO-DO will be picked up anywhere"
             if result["changed"] else
@@ -11722,8 +11728,38 @@ async def _poller_hold(*, on: bool, by: Actor, note: object) -> Outcome:
     elif running:
         said += (f". The pause holds new pickups only, and {len(running)} job(s) are still "
                  f"running: wait for them before rolling the deployment")
+    elif breaking or answering or breaking is None or answering is None:
+        said += ". No job is running"
     else:
         said += ". Nothing is in flight"
+    if breaking is None:
+        said += (". The requirements being broken down could not be read, so this cannot say "
+                 "whether one is: do not roll the deployment until they can")
+    elif breaking:
+        from beeverforge.runtime.temporal.io import breakdown_re_runs
+
+        said += (f". {len(breaking)} requirement(s) being broken down — "
+                 + ("a restart is safe for them: the round is run again by itself and what it "
+                    "filed is not filed twice, at the cost of the time already spent"
+                    if breakdown_re_runs() else
+                    "a restart is NOT safe for them: it ends the breakdown and the person will "
+                    "have to ask again"))
+    if answering is None:
+        said += (". The conversation turns could not be read, so this cannot say whether one is "
+                 "being answered: do not roll the deployment until they can")
+    elif answering:
+        # A TURN ON ITS SECOND TRY IS NOT SAFE: a restart under it ends it with the apology the
+        # person reads, and this sentence is what an installer reads (`cli._say_turns` is per turn)
+        second = [t for t in answering if int(t.get("attempt") or 1) > 1]
+        said += f". {len(answering)} conversation turn(s) being answered — "
+        if second:
+            said += (f"a restart is NOT safe for {len(second)} of them, on their second try: it "
+                     f"ends the turn with an apology to the person. ")
+        if len(second) < len(answering):
+            said += ("For the others a restart" if second else "A restart")
+            said += (" is safe for the message: the turn is run again once on the new worker, at "
+                     "the cost of the time already spent, and a second restart under its second "
+                     "try ends it with an apology to the person")
     if watches is None:
         said += (". The deploy watches could not be read, so this cannot say whether a merged "
                  "card's deploy is still being watched")
@@ -11731,7 +11767,7 @@ async def _poller_hold(*, on: bool, by: Actor, note: object) -> Outcome:
         said += (f". {len(watches)} deploy(s) of merged cards are being watched — a restart is "
                  f"safe for them: a watch resumes by itself")
     return done(said, changed=result["changed"], was_on=result["was_on"], note=result["note"],
-                in_flight=running, watching=watches)
+                in_flight=running, watching=watches, breaking_down=breaking, answering=answering)
 
 
 async def _poller_pause(*, by: Actor, note: object = "") -> Outcome:

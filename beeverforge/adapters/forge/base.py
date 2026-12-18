@@ -933,10 +933,10 @@ def rerun_failed_of(forge: object, pr: str) -> Reran | RerunRefused | None:
     A ROW CAPABILITY, NOT A PORT METHOD, asked with `getattr` like `merge_gates` and
     `review_comments`. The core calls it — the CI repair re-runs a red check that names no
     changed file before paying an agent to repair it — so it is not a provider feature leaking
-    into a port (CONTRIBUTING, "Widening a port because a provider has a feature"). But only one
-    row can answer it today (GitHub Actions' `run rerun --failed`), so it stays optional: a
-    Protocol method would make Azure Repos, the local forge, every add-on and every test double
-    claim a re-run they cannot make, against the ADR-0022 bar of an axis born with two.
+    into a port (CONTRIBUTING, "Widening a port because a provider has a feature"). Two rows
+    answer it today (GitHub Actions' `run rerun --failed`, Azure Repos' re-queue of a failed
+    build policy), so it stays optional: a Protocol method would make the local forge, every
+    add-on and every test double claim a re-run they cannot make.
 
     THE ANSWERS:
       · `None` — no callable `rerun_failed` on the row: nothing was asked, repair as before;

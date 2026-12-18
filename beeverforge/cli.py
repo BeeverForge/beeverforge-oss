@@ -1650,8 +1650,10 @@ poller_app = typer.Typer(help="The schedule that picks cards up.")
 app.add_typer(poller_app, name="poller")
 
 
-def _poller_reading() -> tuple[dict, list[dict] | None, list[dict] | None]:
-    """The schedule's state, the jobs in flight and the deploys being watched, from ONE gather.
+def _poller_reading() -> tuple[dict, list[dict] | None, list[dict] | None,
+                                list[dict] | None, list[dict] | None]:
+    """The schedule's state, the jobs in flight, the deploys being watched, the requirements being
+    broken down and the conversation turns being answered, from ONE gather.
 
     Both questions are asked together because the answer to either alone misleads. "Paused" reads
     as "safe to roll" and is not — a pause holds NEW pickups and does nothing to a job already
@@ -1664,11 +1666,16 @@ def _poller_reading() -> tuple[dict, list[dict] | None, list[dict] | None]:
 
     AND THE WATCHES, because a merged card's deploy is in flight and its job is not: the job ends
     at the merge, and this said "in flight: nothing" while the watch that delivers the card was
-    still running (`view.list_watches`)."""
+    still running (`view.list_watches`).
+
+    AND A REQUIREMENT BEING BROKEN DOWN AND A TURN BEING ANSWERED, which no job list counts either:
+    this said "in flight: nothing" while one ran, and an install made on that word restarted the
+    worker under it (`view.list_breakdowns`, `view.list_turns`)."""
     from beeverforge.floor import reading as floor
 
-    got = asyncio.run(floor.gather(want=("intake", "jobs", "watches")))
-    return (got.intake or {"known": False, "on": None, "note": ""}), got.jobs, got.watches
+    got = asyncio.run(floor.gather(want=("intake", "jobs", "watches", "breakdowns", "turns")))
+    return ((got.intake or {"known": False, "on": None, "note": ""}), got.jobs, got.watches,
+            got.breakdowns, got.turns)
 
 
 def _in_flight(jobs: list[dict]) -> list[dict]:
@@ -1683,16 +1690,52 @@ _RESTART_NOT_SAFE = "restart: NOT safe — a running build is cut off by a resta
 _RESTART_SAFE_WATCH = "restart: safe — the watch resumes by itself"
 
 
-def _say_flight(jobs: list[dict] | None, watches: list[dict] | None, *,
-                after_pause: bool = False) -> None:
+def _restart_for_a_breakdown() -> str:
+    """What a restart does to a requirement being broken down, in this build: where the workflow
+    runs a round again (`io.breakdown_re_runs`) it is safe, and what the round filed is found, not
+    filed twice; where it does not, the restart ends the breakdown and the person must ask again."""
+    from beeverforge.runtime.temporal.io import breakdown_re_runs
+
+    if not (times := breakdown_re_runs()):
+        return ("restart: NOT safe — a restart ends the breakdown and the person will have to ask "
+                "again; what it already filed stays on the board and is not filed twice")
+    return (f"restart: safe — the round is run again by itself (up to {times} more times) and "
+            f"what it filed is found, not filed twice; it costs the time already spent")
+
+
+#: A TURN IS RUN AGAIN ONCE (`conversation.TURN_RETRY`), so a restart under its FIRST try is safe
+#: for the message and a restart under its second is not: the apology is what the person reads.
+_RESTART_SAFE_TURN = ("restart: safe for the message — the turn is run again once on the new "
+                      "worker, and the person's words are kept; it costs the time already spent, "
+                      "and a second restart under the second try ends it with an apology")
+_RESTART_NOT_SAFE_TURN = ("restart: NOT safe — this is the turn's second try, and a restart ends "
+                          "it with an apology to the person")
+
+#: Said instead of a count when a list could not be read, and not passed in at all by a caller that
+#: did not ask for it (`beeverforge poller status` and the pause ask).
+_NOT_ASKED: list[dict] = []
+
+
+def _say_flight(jobs: list[dict] | None, watches: list[dict] | None,
+                breakdowns: list[dict] | None = _NOT_ASKED,
+                turns: list[dict] | None = _NOT_ASKED, *, after_pause: bool = False) -> None:
     """What is in flight, in lines a script can read: `in flight: nothing` or `in flight: N
-    job(s)`, then `watching: N deploy(s)` — `UNKNOWN` where a list could not be read — and under
-    each, one line per thing with whether a restart is safe for it."""
-    _say_jobs(jobs, after_pause=after_pause)
+    job(s)` — with `, N breakdown(s)` and `, N turn(s)` when those run — then `watching: N
+    deploy(s)`, `breaking down: N requirement(s)` and `answering: N conversation turn(s)`,
+    `UNKNOWN` where a list could not be read, and under each, one line per thing with whether a
+    restart is safe for it.
+
+    `in flight: nothing` IS SAID ONLY WHEN NO JOB, NO BREAKDOWN AND NO TURN RUNS: an installer
+    parses it, and said over a breakdown it let a restart through. A list a caller did not ask for
+    (`_NOT_ASKED`) is left unsaid, as before there was one."""
+    _say_jobs(jobs, breakdowns, turns, after_pause=after_pause)
     _say_watches(watches)
+    _say_breakdowns(breakdowns)
+    _say_turns(turns)
 
 
-def _say_jobs(jobs: list[dict] | None, *, after_pause: bool) -> None:
+def _say_jobs(jobs: list[dict] | None, breakdowns: list[dict] | None = _NOT_ASKED,
+              turns: list[dict] | None = _NOT_ASKED, *, after_pause: bool = False) -> None:
     if jobs is None:
         # AN UNREAD LIST IS NOT A DRAINED FLOOR (#298): say what could not be read, and after a
         # pause say what that means for a roll — the same caution as a job that IS running.
@@ -1703,10 +1746,19 @@ def _say_jobs(jobs: list[dict] | None, *, after_pause: bool) -> None:
                        "status` can read the job list.")
         return
     running = _in_flight(jobs)
-    if not running:
+    counted = [f"{len(running)} job(s)"] if running else []
+    counted += [f"{len(found)} {noun}" for found, noun in ((breakdowns, "breakdown(s)"),
+                                                           (turns, "turn(s)")) if found]
+    unread = [what for found, what in ((breakdowns, "breakdowns"), (turns, "conversation turns"))
+              if found is None]
+    if not counted and unread:
+        typer.echo(f"in flight: UNKNOWN — the {' and the '.join(unread)} could not be read "
+                   f"(is the engine reachable?)")
+        return
+    if not counted:
         typer.echo("in flight: nothing")
         return
-    typer.echo(f"in flight: {len(running)} job(s)")
+    typer.echo(f"in flight: {', '.join(counted)}")
     for job in running:
         # WAITING ON A PERSON is the engine's own flag (`floor.ladder.waits_on_a_person`'s first
         # half): a live run at a gate or parked. A wedged run is not: it may be inside its build
@@ -1735,6 +1787,40 @@ def _say_watches(watches: list[dict] | None) -> None:
         change = f" (change {watch['change']})" if int(watch.get("change") or 1) > 1 else ""
         typer.echo(f"    {card}{change}  deploy being watched since {watch.get('since') or '?'}"
                    f"  {_RESTART_SAFE_WATCH}")
+
+
+def _say_breakdowns(breakdowns: list[dict] | None) -> None:
+    """Every requirement being broken down into cards (`view.list_breakdowns`), since when, and
+    that a restart is safe for it: its workflow runs the round again."""
+    if breakdowns is _NOT_ASKED:
+        return
+    if breakdowns is None:
+        typer.echo("breaking down: UNKNOWN — the breakdowns could not be read (is the engine "
+                   "reachable?)")
+        return
+    typer.echo(f"breaking down: {len(breakdowns)} requirement(s)")
+    for row in breakdowns:
+        what = (f"{row.get('project')} REQ-{row['number']}" if row.get("project")
+                and row.get("number") else str(row.get("workflow_id") or "?"))
+        typer.echo(f"    {what}  breaking down since {row.get('since') or '?'}  "
+                   f"{_restart_for_a_breakdown()}")
+
+
+def _say_turns(turns: list[dict] | None) -> None:
+    """Every conversation turn being answered (`view.list_turns`), since when, on which try, and
+    what a restart does to it."""
+    if turns is _NOT_ASKED:
+        return
+    if turns is None:
+        typer.echo("answering: UNKNOWN — the conversation turns could not be read (is the engine "
+                   "reachable?)")
+        return
+    typer.echo(f"answering: {len(turns)} conversation turn(s)")
+    for row in turns:
+        second = int(row.get("attempt") or 1) > 1
+        typer.echo(f"    {row.get('workflow_id') or '?'}  turn running since "
+                   f"{row.get('since') or '?'} (attempt {int(row.get('attempt') or 1)})  "
+                   f"{_RESTART_NOT_SAFE_TURN if second else _RESTART_SAFE_TURN}")
 
 
 def _describe_intake(intake: dict) -> None:
@@ -1785,9 +1871,9 @@ def poller_status() -> None:
     # a question about a process, for a reader whose remedy is an install, while `beeverforge
     # floor` on the same machine named the install. Same sentence, same exit code as its siblings.
     _refuse_without_the_client("the poller's schedule cannot be read", code=2)
-    intake, jobs, watches = _poller_reading()
+    intake, jobs, watches, breakdowns, turns = _poller_reading()
     _describe_intake(intake)
-    _say_flight(jobs, watches)
+    _say_flight(jobs, watches, breakdowns, turns)
 
 
 @poller_app.command("pause")
@@ -1810,7 +1896,9 @@ def poller_pause(
     else:
         typer.echo("poller: PAUSED — no card in TO-DO will be picked up anywhere")
         typer.echo(f'  note: "{reason}"')
-    _say_flight(outcome.data["in_flight"], outcome.data.get("watching"), after_pause=True)
+    _say_flight(outcome.data["in_flight"], outcome.data.get("watching"),
+                outcome.data.get("breaking_down", _NOT_ASKED),
+                outcome.data.get("answering", _NOT_ASKED), after_pause=True)
 
 
 @poller_app.command("resume")

@@ -172,15 +172,22 @@ amendment, not a reversal: the agent still repairs every red build the step does
   (PO, 2026-10-19). A pass that pushed, one whose change could not be measured
   (`code_changed is None`), a hold, a pause or a failure, and a person's adjust pass re-run nothing.
 - **A row capability, not a port method.** `forge/base.py::rerun_failed_of` reads `rerun_failed`
-  with `getattr`, like `merge_gates` and `review_comments`. Only `GitHubForge` declares it: `gh run
-  rerun <id> --failed --repo <the pull request's repository>`, for every run the same
+  with `getattr`, like `merge_gates` and `review_comments`. `GitHubForge` and `AzureReposForge`
+  declare it. GitHub: `gh run rerun <id> --failed --repo <the pull request's repository>`, for
+  every run the same
   `_failing_runs` chooses for `failed_ci_logs`: the first two, and of those only a run whose
   failing log reads (non-empty) when read again just before, so no run is re-run whose log the
   decision did not read (one more `gh run view --log-failed` per run, at most two, on the re-run
   paths only). A red check whose run is past the first two is neither read nor re-run, and is not
   a refusal (refusing would launch the agent at once on logs that named no changed file): the row
   answers it as left (`Reran.left`), and the comment and the note name it as not re-run and left
-  red. Azure Repos, the local forge and every add-on declare nothing.
+  red. Azure Repos re-queues the policy evaluation (`PATCH policy/evaluations/{id}`) of each
+  blocking build policy whose latest run failed, and answers `left` for a failed build whose
+  evaluation carries no id. As on GitHub, only the first two failed builds, the ones
+  `failed_ci_logs` reads, are re-queued: a third is answered as left, through one selection both
+  methods use. A build still running is never asked for again: the service would
+  cancel it and start another (measured 2026-12-18). The local forge and every add-on declare
+  nothing.
   Their diff is never read for this, nothing is said, and the agent repairs as before.
 - **A refusal falls through to the agent, and is said** (PO, 2026-10-19). A refusal is a
   `RerunRefused` value: no `Actions: write`, a run still in progress, checks that could not be read,

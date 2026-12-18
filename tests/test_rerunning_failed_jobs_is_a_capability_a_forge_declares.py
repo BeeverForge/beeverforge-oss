@@ -170,7 +170,7 @@ FIRST = CiRepairInput(project="p", issue="12", pr_url=PR, sandbox="worktree", at
 
 
 def test_a_forge_without_the_capability_gets_the_agent_as_before(on_the_worker):
-    """Azure DevOps, the local forge and every add-on today: the repair is the one it was — the
+    """The local forge and every add-on without the capability: the repair is the one it was — the
     agent, handed the log the decision was made from (#184), no comment, and the diff never read
     (the capability is asked first, so no forge pays a read for a move it cannot make).
 
@@ -451,10 +451,10 @@ def test_github_a_run_left_unread_is_a_refusal_naming_it(monkeypatch, exit_code,
 
 
 def test_only_rows_that_can_rerun_declare_it():
-    """GitHub Actions re-runs a run's failed jobs; Azure DevOps (until a real organisation proves
-    its retry, a follow-up) and the local forge declare nothing, and are repaired as before."""
+    """GitHub Actions re-runs a run's failed jobs and Azure DevOps re-queues a failed build policy;
+    the local forge declares nothing, and is repaired as before."""
     assert callable(getattr(GitHubForge, "rerun_failed", None))
-    assert getattr(AzureReposForge, "rerun_failed", None) is None
+    assert callable(getattr(AzureReposForge, "rerun_failed", None))
     assert getattr(LocalForge, "rerun_failed", None) is None
 
 

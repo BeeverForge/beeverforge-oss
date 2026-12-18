@@ -357,3 +357,20 @@ async def test_the_on_demand_diagnosis_is_handed_the_whole_cause(monkeypatch):
     assert TOKEN not in seen["note"]
 
 
+async def test_a_job_that_does_not_answer_in_time_is_read_as_unreadable_not_waited_for(
+        monkeypatch):
+    import asyncio
+
+    from beeverforge.actions.catalog import _the_whole_failure_of
+    from beeverforge.runtime.temporal import view
+
+    class _Silent:
+        async def query(self, asked):
+            await asyncio.sleep(30)
+
+    monkeypatch.setattr(view, "read_deadline", lambda: 0.05)
+    monkeypatch.setattr(view, "_SILENT_UNTIL", 0.0)
+    monkeypatch.setattr(view, "job_handle", lambda client, project, issue: _Silent())
+
+    assert await asyncio.wait_for(_the_whole_failure_of(object(), "demo", "412"), 5) is None
+

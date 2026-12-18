@@ -68,3 +68,17 @@ def test_a_key_whose_begin_and_end_were_both_cut_away_is_withheld_as_lines_of_ba
 def test_what_is_not_a_key_is_left_as_it_was(text):
     assert scrub_credentials(text) == text
     assert WITHHELD_CREDENTIAL not in scrub_credentials(text)
+
+
+def test_a_key_whose_lines_end_in_a_carriage_return_is_withheld_too():
+    out = scrub_credentials("start:\r\n" + "\r\n".join(LINES[3:12]) + "\r\nend")
+    assert _no_line_survives(out) and out.startswith("start:\r\n") and out.endswith("end")
+
+
+def test_a_cut_key_takes_the_word_it_began_on_and_leaves_the_readable_line_before_it():
+    for glue in (" ", ":"):
+        out = scrub_credentials("fatal: the key follows" + glue + LINES[0][20:] + "\n"
+                                + LINES[1][:40] + "\n" + END + "\nend")
+        assert out.startswith("fatal: the key follows") and LINES[0][30:50] not in out
+        assert LINES[1][:30] not in out and out.endswith("\nend")
+

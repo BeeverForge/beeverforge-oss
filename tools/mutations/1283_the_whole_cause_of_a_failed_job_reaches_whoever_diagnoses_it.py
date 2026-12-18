@@ -87,7 +87,15 @@ MUTATIONS = [
      '    text = _BASE64_LINES.sub(WITHHELD_CREDENTIAL + "\\n", text)\n',
      "    text = text\n", "tests/test_a_private_key_is_withheld_wherever_credentials_are.py"),
     ("two lines are taken for a key", MODEL,
-     "{60,76}={0,2}[ \\t]*(?:\\n|\\Z)){3,}",
-     "{60,76}={0,2}[ \\t]*(?:\\n|\\Z)){2,}",
+     "{60,76}={0,2}[ \\t]*(?:\\r?\\n|\\Z)){3,}",
+     "{60,76}={0,2}[ \\t]*(?:\\r?\\n|\\Z)){2,}",
      "tests/test_a_private_key_is_withheld_wherever_credentials_are.py"),
+    ("a line ending in a carriage return is no line of a key", MODEL,
+     "{0,2}[ \\t]*(?:\\r?\\n|\\Z)){3,}", "{0,2}[ \\t]*(?:\\n|\\Z)){3,}",
+     "tests/test_a_private_key_is_withheld_wherever_credentials_are.py"),
+    ("the on-demand read of the failure waits for ever", CATALOG,
+     '        park = await tv._within(f"for the failure of #{ref}", tv.job_handle(\n'
+     "            client, project, ref).query(JobWorkflow.awaiting_action))\n",
+     "        park = await tv.job_handle(client, project, ref).query("
+     "JobWorkflow.awaiting_action)\n"),
 ]
