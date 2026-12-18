@@ -415,7 +415,7 @@ class OidcIdentity:
             if -LEEWAY_SECONDS <= age <= within:
                 return StepUp(FRESH)
             return StepUp(NEEDED, again)
-        except Exception as exc:  # noqa: BLE001 — a step-up answers as a value, never raises
+        except Exception as exc:
             log.warning("the OIDC identity provider could not answer a step-up (%s)", exc)
             return StepUp(NEEDED, again)
 

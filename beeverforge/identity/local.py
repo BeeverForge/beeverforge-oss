@@ -284,7 +284,7 @@ class LocalIdentity:
 
         try:
             person = self._readable().snapshot().people.get(str(subject.id or ""))
-        except Exception as exc:  # noqa: BLE001 — a step-up answers as a value, never raises
+        except Exception as exc:
             log.warning("the local identity provider could not read the people store (%s)", exc)
             return StepUp(UNAVAILABLE, "the people store could not be read, so nobody's password "
                                        "can be checked")

@@ -1931,7 +1931,7 @@ def _step_up_refusal(by: Actor, *, proof: str) -> Outcome | None:
         answer = (ask(by.subject, credential=by.credential, within=window, proof=proof)
                   if ask else StepUp("unavailable", "this deployment's identity provider cannot "
                                                     "ask a person to prove who they are again"))
-    except Exception as exc:  # noqa: BLE001 — a step-up that breaks refuses, with the cause
+    except Exception as exc:
         log.warning("BEEVERFORGE_STEP_UP_FAILED %s", first_message(exc))
         answer = StepUp("unavailable", "the identity provider could not be asked")
     if answer.satisfied:
