@@ -7,6 +7,59 @@ Every pull request carries the line its release's notes will read for it, as a f
 into the version's section here, and its GitHub release page carries the same notes
 ([docs/RELEASING.md](docs/RELEASING.md), "The release notes").
 
+## 0.3.14 (2026-12-18)
+
+### New behaviour
+
+- The pull request's `## Change notes` section is rewritten whole by every pass that pushes, from `.beeverforge/out/pr-notes.md` (never committed), so a person no longer edits a factory pull request's description; the first pass's account is headed as superseded (#1196).
+- A project can name the required check that verifies a change (`merge_verified_by` in its manifest, for example `opus/semantic-review`). Under `merge_policy: auto`, a change the factory's own review could not verify merges once that check passes on the pull request's head commit and the forge calls the pull request clean, with every check on that commit passed. The merge is pinned to that commit, so a push after the check was read is not merged on it. A pass on an older commit does not count, and a rejected blocking review, a hard suppression, a protected path or a high-risk component still go to a person. With no check named, NOT VERIFIED still goes to a person. Only the GitHub forge reads a named check and pins the merge; on other forges NOT VERIFIED still goes to a person (#1200).
+- A `claude_code` project on Microsoft Foundry can run with no `ANTHROPIC_FOUNDRY_API_KEY` anywhere, so the deployment can disable key access on its Foundry resource. Name `ANTHROPIC_FOUNDRY_AUTH_TOKEN` in the project's `box.env` instead of the key, and the worker mints an Entra ID token for the Foundry audience from the identity its machine was given (or its `az` login) and hands it to the box for each pass: the job's box, `box prove`, `env rehearse` and the worktree box the judging roles run in; a remote box is handed the token as a value when it is launched. Claude Code reads the token once, so a pass is bounded by the life its token has left and, when the token cuts it, the call continues the same session on a fresh token (up to three times) instead of holding the job as a stuck agent. The container box of such a project cuts itself off from the machine's metadata endpoint before anything runs in it (a blackhole route made by a short-lived `alpine:3` sidecar; the box is not started if the cut cannot be made), the worktree box now strips the variables an Azure machine's identity is read from, and the doctor reads a Foundry worker with no key as a worker with a credential, proves the token, and tells a 401 from a 403 (the role to assign). A project that names the key is never handed a token. The setup, the role to assign and how to turn key access off are in `docs/setup/foundry.md` (#1236).
+- `GET /api/v1/health` answers the factory's state for a monitor: an overall status, the factory's checks and the same checks for every project — each ok, warn, fail or unknown with its value, its threshold and since when — including whether each project's code map matches its code. Thresholds are settings (`BEEVERFORGE_HEALTH_THRESHOLDS`); every check and what to do when it alarms is in docs/reference/health.md (#1258).
+
+### Fixes
+
+- **A first round on a Foundry project reaches the diff.** `env rehearse` builds its box from the names of the harness's route, and a Foundry project's route carried none that let the harness authenticate: with `BEEVERFORGE_HARNESS_ENDPOINT` set the route was `declared` and named nothing, and without it the `foundry` route left out the key, so Claude Code called the Anthropic API and refused the Foundry deployment's name at `agent`. `BEEVERFORGE_HARNESS_ENDPOINT` now replaces only the host: the route keeps the variables it requires, so a worker that sets it is checked for them inside the box, as one that does not, and a declared gateway still carries its URL. The Foundry route carries `ANTHROPIC_FOUNDRY_API_KEY` and the `ANTHROPIC_DEFAULT_OPUS_MODEL`, `ANTHROPIC_DEFAULT_SONNET_MODEL` and `ANTHROPIC_DEFAULT_HAIKU_MODEL` names, none of them required, and the `workspace` line lists as withheld only the names of `box.env` that the box does not carry. A ticket was never affected: its box receives all of `box.env` (#1235).
+- `GET /api/v1/health` reads three states truly. A paused poller is judged by the time the pause recorded — the pause and the resume now write it at the end of the note they leave on the schedule, and every surface shows a person the words alone — or, when it recorded none, from the first tick the schedule missed, so a long pause reaches `fail`; when nothing can date it the check is `unknown`, never a warning that no length of pause turns into a failure. `project.deploy` reads the card's own record when the project's newest watched merge is red: a card delivered since, by a later green run or by a person, is `ok` and names the run, instead of staying red for good. A poller switched on again is judged from its resume, on the health answer and on the panel's floor, so it is no longer called dead for the round before it (#1260).
+- Answers to comments on cards take turns between projects. The pace is counted as turns given when they come — four after a quiet minute, then one every fifteen seconds — each to the project answered least recently, so a burst of questions on one project delays another project's first question by one answer, not by the whole burst. The acknowledgement tells a wait counted from what is ahead and from what the last answers took, where it used to add a fixed five minutes (people were told five to eight minutes for answers that came in seconds); it tells no number when nothing is ahead, and tells a person whose answer will not start in the next round how many answers are ahead, once. A comment held by its project's limit of answers waiting at once is told at once that it was read, keeps its place in the line and holds no other project's question, and two looks at the comments that overlap no longer acknowledge the same comment twice (#1261).
+- Search by meaning loads again on an image built after `tokenizers 1.0.0` was released. That release dropped the call `model2vec` builds a model with, so every search fell back to exact words, metadata and time; the `embed` extra now pins `model2vec 0.9.0`, `tokenizers 0.23.3` and `safetensors 0.8.0` exactly, so a rebuild installs the set that was run. `beeverforge doctor` runs a tiny model through the installed library, and when a model is configured and verified but the library cannot run it, `product_search` is a FAIL with the reason and the installed versions instead of saying search by meaning is on (#1262).
+- **The whole floor's verdict no longer leads with the first stopped line by name.** While any line can take a card, a line whose pickup is off or whose box would be refused is said beside the headline under its own name, and the headline says what the rest of the floor is doing; when every line is stopped, one sentence counts them and names none (#1268).
+
+### Upgrade notes
+
+- **OpenFactory 0.7's names are still read**, each until the BeeverForge release named, which reads only the new name:
+  - the `openfactory` command, an alias of `beeverforge`: until 1.1
+  - the `openfactory` import name, an alias of the `beeverforge` package: until 1.1
+  - `OPENFACTORY_*` environment variables, read as their `BEEVERFORGE_*` names: until 1.1
+  - add-ons registered under the `openfactory.adapters` entry-point group, now `beeverforge.adapters`: until 1.1
+  - OpenFactory 0.7's evidence packs and thresholds files, `openfactory.certify/1` and `openfactory.certify.thresholds/1`, read by `beeverforge certify verify`: until 1.1
+  - work an OpenFactory 0.7 deployment left in Temporal, on its `openfactory-jobs` task queue and under its `openfactory-` workflow ids: until 1.0
+
+### Issues closed since v0.3.13
+
+- #1258 A monitor cannot ask the factory whether it is doing its work: there is no health answer beyond "the process serves" (pull request #1259)
+- #1235 `env rehearse` gives a Foundry project's box no credential: the `declared` endpoint override drops the route's names, and the `foundry` route never carries the key (pull request #1265)
+- #1268 The whole floor is led by its first stopped line by name, and says Stopped while other lines take cards (pull request #1269)
+- #1236 A Claude Code project on Microsoft Foundry needs an API key in every box, so the deployment cannot disable key access on its Foundry resource (pull request #1267)
+- #1196 The pull request's change notes are rewritten by every pass, so no person has to edit a factory PR's description (pull request #1257)
+- #1200 A required review check that passes can settle a change the factory's own review could not verify (pull request #1256)
+
+### Merged since v0.3.13
+
+- #1259 feat(health): /api/v1/health answers the factory's state for a monitor, the code map's freshness included, issue #1258
+- #1265 #1235: the rehearsal box carries the credential of the Foundry route it really takes, issue #1235
+- `6353c02` fix(embed): search by meaning loads again — the library's readers are pinned with it, and the doctor says when a configured model cannot run
+- `7fbd220` test(embed): the guards of search by meaning get a mutation plan
+- `281d498` fix(health): a pause is judged by its true age, a delivered card clears its red deploy, and a resumed poller is not called dead
+- `929e7a1` test(poller): an unreadable schedule is said on the poller's own line
+- `e5a09d1` test(health): four rules the tests asserted get their cuts — the stamp read back, resumed_s, "at least", an unread record
+- `f9ab531` fix(techlead): comment answers take turns between projects, and a person is told the true wait and how many are ahead
+- `e421823` fix(comments): a held comment is told it was read once, even when two looks overlap
+- `a88fb70` test(comments): a restarted worker forgets the answers it saw running, so only the engine's id rule keeps one from starting twice
+- #1269 fix(floor): the whole floor is not led by its first stopped line by name (#1268), issue #1268
+- #1267 #1236: a Claude Code project on Foundry runs with no API key, issue #1236
+- #1257 #1196: The pull request's change notes are rewritten by every pass, so no person has to edit a factory PR's description, issue #1196
+- #1256 #1200: A required review check that passes can settle a change the factory's own review could not verify, issue #1200
+
 ## 0.3.13 (2026-12-17)
 
 ### New behaviour
