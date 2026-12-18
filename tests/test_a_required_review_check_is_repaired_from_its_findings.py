@@ -41,11 +41,11 @@ from beeverforge.testing.local_flow import (
     run_the_gate,
 )
 from tests import test_a_failing_check_is_read_for_what_it_is as base
+from tests import the_git_bed
 from tests.test_the_repair_brief_states_the_failure_it_was_given import (
     _an_open_pull_request,
     _machine,
 )
-from tests.test_walking_skeleton import _git
 
 NAME = "opus/semantic-review"
 MARKER = "<!-- beeverforge-opus-semantic-review -->"
@@ -53,6 +53,8 @@ HEAD = "a" * 40
 OLD = "b" * 40
 PR = "https://github.com/acme/x/pull/2"
 DECLARED = {NAME: MARKER}
+
+git_bed = the_git_bed.git_bed
 
 
 def _review(sha: str = HEAD, text: str = "1. `app.add` returns the wrong sum.") -> str:
@@ -431,22 +433,9 @@ async def test_the_watch_repairs_a_failed_review_check_from_its_findings__real_g
 
 
 @pytest.fixture
-def repo(tmp_path):
-    """A real repository with a bare origin to push to."""
-    origin = tmp_path / "origin.git"
-    subprocess.run(["git", "init", "--bare", "-b", "main", str(origin)], check=True,
-                   capture_output=True)
-    r = tmp_path / "repo"
-    r.mkdir()
-    _git(["init", "-b", "main"], r)
-    _git(["config", "user.email", "t@t.dev"], r)
-    _git(["config", "user.name", "t"], r)
-    _git(["remote", "add", "origin", str(origin)], r)
-    (r / "README.md").write_text("# app\n")
-    _git(["add", "-A"], r)
-    _git(["commit", "-m", "init"], r)
-    _git(["push", "-u", "origin", "main"], r)
-    return r
+def repo(tmp_path, git_bed):
+    """A real repository with a bare origin to push to, copied from the bed."""
+    return the_git_bed.a_repository_with_an_origin(git_bed, tmp_path / "bed")
 
 
 # ═══ the machine hands the findings to the executor with the review rule ════════════════════════
