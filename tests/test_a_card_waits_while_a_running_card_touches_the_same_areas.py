@@ -36,8 +36,7 @@ def test_a_card_in_the_area_of_a_running_card_is_held_and_the_next_disjoint_card
 def test_the_hold_names_the_first_area_both_touch():
     _, held = overlap.decide(["Y"], ["X"], {"X": ["c", "a", "b"], "Y": ["b", "a"]})
 
-    assert held["Y"].area == "b" or held["Y"].area == "a"
-    assert held["Y"].behind == "X"
+    assert held["Y"] == overlap.Hold(behind="X", area="b")  # the waiting card's first that X has
 
 
 def test_a_running_card_later_in_the_order_holds_an_earlier_card_and_is_not_held_itself():
@@ -74,14 +73,14 @@ def test_a_card_whose_running_neighbour_cannot_be_read_is_held_and_says_so():
     kept, held = overlap.decide(["Y"], ["X"], {"X": None, "Y": ["a"]})
 
     assert kept == []
-    assert held == {"Y": overlap.Hold(behind="X", area=overlap.UNREAD)}
+    assert held == {"Y": overlap.Hold(behind="X", area=overlap.UNREAD, unread="X")}
 
 
 def test_a_card_that_cannot_be_read_is_held_when_something_is_ahead_of_it():
     kept, held = overlap.decide(["Y"], ["X"], {"X": ["a"], "Y": None})
 
     assert kept == []
-    assert held["Y"].area == overlap.UNREAD
+    assert held["Y"] == overlap.Hold(behind="X", area=overlap.UNREAD, unread="Y")
 
 
 def test_a_card_that_depends_on_a_held_card_never_goes_before_it():
@@ -135,13 +134,15 @@ def test_with_one_lane_the_setting_has_no_effect():
     assert overlap.is_on(SimpleNamespace(hold_overlap=None), lane=1) is False
 
 
-def test_the_project_accepts_the_setting_and_it_is_off_unless_said():
+def test_the_project_leaves_the_setting_unset_which_holds_and_takes_false_to_turn_it_off():
     from beeverforge.contracts.project import Project, ProviderRef
 
     base = dict(name="p", repo_path="/x", tracker=ProviderRef(kind="local", repo="p", options={}))
 
     assert Project(**base).hold_overlap is None
+    assert overlap.is_on(Project(**base), lane=2) is True  # unset is ON
     assert Project(**base, hold_overlap=False).hold_overlap is False
+    assert overlap.is_on(Project(**base, hold_overlap=False), lane=2) is False
 
 
 # ── what the waiting card says ──────────────────────────────────────────────────────────────────
@@ -160,15 +161,33 @@ def test_the_two_languages_say_it_differently():
             != lanes.said_overlaps("shop", "58", "56", "api", language="pt-BR"))
 
 
-def test_unknown_and_unread_areas_are_said_as_such():
-    unknown = lanes.said_overlaps("shop", "58", "56", U, language="en")
-    unread = lanes.said_overlaps("shop", "58", "56", overlap.UNREAD, language="en")
+@pytest.mark.parametrize("language,not_known,not_read", [
+    ("en", "the areas of one of them are not known", "the areas of #{unread} could not be read"),
+    ("pt-BR", "as áreas de um dos dois não são conhecidas",
+     "as áreas de #{unread} não puderam ser lidas"),
+])
+def test_unknown_and_unread_areas_are_said_as_such(language, not_known, not_read):
+    unknown = lanes.said_overlaps("shop", "58", "56", U, language=language)
+    unread_behind = lanes.said_overlaps("shop", "58", "56", overlap.UNREAD, unread="56",
+                                        language=language)
+    unread_itself = lanes.said_overlaps("shop", "58", "56", overlap.UNREAD, unread="58",
+                                        language=language)
 
-    assert "not known" in unknown and "#56" in unknown
-    assert "could not be read" in unread and "#56" in unread
-    assert unknown != unread
-    for text in (unknown, unread):
-        assert lanes.said_overlaps("shop", "58", "56", U, language="pt-BR") != text
+    assert not_known in unknown and "#58" in unknown and "#56" in unknown
+    # THE CARD THAT COULD NOT BE READ IS NAMED: the running one, or the waiting card itself
+    assert not_read.format(unread="56") in unread_behind
+    assert not_read.format(unread="58") in unread_itself
+    assert len({unknown, unread_behind, unread_itself}) == 3
+    for text in (unknown, unread_behind, unread_itself):
+        assert text.count(".") == 1  # one sentence
+
+
+def test_the_two_languages_say_unknown_and_unread_differently():
+    for area, unread in ((U, ""), (overlap.UNREAD, "56")):
+        en = lanes.said_overlaps("shop", "58", "56", area, unread=unread, language="en")
+        pt = lanes.said_overlaps("shop", "58", "56", area, unread=unread, language="pt-BR")
+        assert en != pt
+        assert "está esperando atrás de #56" in pt and "is waiting behind #56" in en
 
 
 def test_the_board_shows_an_overlap_as_waiting_not_parked(monkeypatch, tmp_path):
@@ -213,17 +232,23 @@ class _Engine:
             yield SimpleNamespace(id=wid)
 
 
-def _card(area: str | None) -> str:
-    return "x" if area is None else f"---\nareas: [{area}]\n---\nx"
+def _card(area: str | None, *, after: str | None = None) -> str:
+    fence = ([] if area is None else [f"areas: [{area}]"]) + ([] if after is None
+                                                            else [f'depends_on: ["#{after}"]'])
+    return "x" if not fence else "---\n" + "\n".join(fence) + "\n---\nx"
 
 
 def _a_board(monkeypatch, tmp_path, *, in_todo: dict[str, str | None],
              running: dict[str, str | None], lane: str = "2", hold_overlap=None,
-             language: str = "en", dragged_back: tuple[str, ...] = ()):
+             language: str = "en", dragged_back: tuple[str, ...] = (),
+             depends: dict[str, str] | None = None, labels: dict[str, list[str]] | None = None,
+             priority: list[str] | None = None):
     """`shop` with a card for each of `running` (not in TO-DO: its job runs) and for each of
     `in_todo`, in that order; the value is the card's `areas:`. The running cards named in
     `dragged_back` are put back in TO-DO after the others, as a person drags a parked card back:
-    its job still runs and the card sits in the queue BEHIND the cards of `in_todo`."""
+    its job still runs and the card sits in the queue BEHIND the cards of `in_todo`. `depends`
+    names, for a card, the card it `depends_on` (made before it); `labels` its labels; `priority`
+    the project's `pickup_priority`."""
     from beeverforge.adapters.board import build_board
     from beeverforge.adapters.board_setup.local import LocalBoardSetup
     from beeverforge.adapters.tracker.registry import build_tracker
@@ -237,6 +262,8 @@ def _a_board(monkeypatch, tmp_path, *, in_todo: dict[str, str | None],
     monkeypatch.setenv(LANE, lane)
     monkeypatch.setenv(FLOOR, "6")
     extra = {} if hold_overlap is None else {"hold_overlap": hold_overlap}
+    if priority:
+        extra["pickup_priority"] = priority
     registry = ProjectRegistry()
     registry.add(Project(name="shop", repo_path=str(tmp_path), language=language,
                          tracker=ProviderRef(kind="local", repo="shop", options={}), **extra))
@@ -246,7 +273,11 @@ def _a_board(monkeypatch, tmp_path, *, in_todo: dict[str, str | None],
     board = build_board(project)
     refs: dict[str, str] = {}
     for title, area in [*running.items(), *in_todo.items()]:
-        refs[title] = tracker.create_ticket(title=title, body=_card(area)).lstrip("#")
+        after = (depends or {}).get(title)
+        refs[title] = tracker.create_ticket(
+            title=title, body=_card(area, after=refs[after] if after else None)).lstrip("#")
+        for label in (labels or {}).get(title, []):
+            tracker.add_label(refs[title], label)
     for title in [*in_todo, *dragged_back]:
         assert board.set_column(issue=refs[title], issue_url="", name=QUEUE) is True
     monkeypatch.setattr(act, "engine_client",
@@ -294,6 +325,45 @@ def test_a_running_card_still_in_todo_holds_the_earlier_card_that_overlaps_it(mo
     assert refs["R"] not in lanes.recorded("shop")
 
 
+def test_a_card_that_depends_on_a_held_card_does_not_start_through_the_scan(monkeypatch,
+                                                                           tmp_path):
+    """Y waits behind X (both `a`); Z (`b`) depends on Y and touches nothing running, yet it does
+    not go first; W (`c`) depends on nothing and starts. Z waits for Y, not for an overlap."""
+    refs = _a_board(monkeypatch, tmp_path, running={"X": "a"},
+                    in_todo={"Y": "a", "Z": "b", "W": "c"}, depends={"Z": "Y"}, lane="3")
+
+    assert _scan() == [refs["W"]]
+    holds = lanes.recorded_overlaps("shop")
+    assert holds == {refs["Y"]: overlap.Hold(behind=refs["X"], area="a")}
+    assert refs["Z"] not in holds
+
+
+def test_an_urgent_card_that_overlaps_a_running_card_waits_through_the_scan(monkeypatch,
+                                                                            tmp_path):
+    """`pickup_priority` puts the urgent card first; it overlaps the running card and waits like
+    any other, and the plain card after it starts."""
+    refs = _a_board(monkeypatch, tmp_path, running={"X": "a"},
+                    in_todo={"plain": "b", "urgent": "a"}, labels={"urgent": ["urgent"]},
+                    priority=["urgent"])
+
+    assert _scan() == [refs["plain"]]
+    assert lanes.recorded_overlaps("shop") == {refs["urgent"]: overlap.Hold(behind=refs["X"],
+                                                                            area="a")}
+
+
+def test_the_urgent_card_goes_first_through_the_scan_and_holds_the_one_that_overlaps_it(
+        monkeypatch, tmp_path):
+    """The order comes before the hold: the urgent card, last on the board, starts, and the plain
+    card before it on the board waits behind it — not the other way round."""
+    refs = _a_board(monkeypatch, tmp_path, running={},
+                    in_todo={"plain": "a", "urgent": "a"}, labels={"urgent": ["urgent"]},
+                    priority=["urgent"])
+
+    assert _scan() == [refs["urgent"]]
+    assert lanes.recorded_overlaps("shop") == {refs["plain"]: overlap.Hold(behind=refs["urgent"],
+                                                                           area="a")}
+
+
 def test_a_scan_with_the_setting_off_starts_in_board_order(monkeypatch, tmp_path):
     refs = _a_board(monkeypatch, tmp_path, running={"X": "a"}, in_todo={"Y": "a", "Z": "b"},
                     hold_overlap=False)
@@ -338,18 +408,34 @@ def test_a_running_card_that_cannot_be_read_holds_the_card_and_parks_nothing(mon
     monkeypatch.setattr(act, "_tracker_for", _blind)
 
     assert _scan() == []
-    assert lanes.recorded_overlaps("shop")[refs["Y"]] == overlap.Hold(behind=refs["X"],
-                                                                      area=overlap.UNREAD)
+    assert lanes.recorded_overlaps("shop")[refs["Y"]] == overlap.Hold(
+        behind=refs["X"], area=overlap.UNREAD, unread=refs["X"])
 
 
 def test_the_record_the_board_reads_is_json_and_survives_a_reread(monkeypatch, tmp_path):
     monkeypatch.setenv("BEEVERFORGE_STATE_DIR", str(tmp_path))
-    lanes.record("shop", {"5": ["4"]}, {"5": overlap.Hold(behind="4", area="web")})
+    lanes.record("shop", {"5": ["4"], "6": ["4"]},
+                 {"5": overlap.Hold(behind="4", area="web"),
+                  "6": overlap.Hold(behind="4", area=overlap.UNREAD, unread="4")})
 
     data = json.loads((tmp_path / "lanes" / "shop.json").read_text())
 
-    assert data["overlaps"] == {"5": {"behind": "4", "area": "web"}}
-    assert lanes.recorded_overlaps("shop") == {"5": overlap.Hold(behind="4", area="web")}
+    assert data["overlaps"]["5"] == {"behind": "4", "area": "web", "unread": ""}
+    assert lanes.recorded_overlaps("shop") == {
+        "5": overlap.Hold(behind="4", area="web"),
+        "6": overlap.Hold(behind="4", area=overlap.UNREAD, unread="4")}
+
+
+def test_the_board_names_the_card_that_could_not_be_read(monkeypatch, tmp_path):
+    monkeypatch.setenv("BEEVERFORGE_STATE_DIR", str(tmp_path))
+    lanes.record("shop", {"58": ["56"]},
+                 {"58": overlap.Hold(behind="56", area=overlap.UNREAD, unread="56")})
+
+    shown = lanes.reading("shop", 2, [{"project": "shop", "status": "running", "issue": "56"}],
+                          lanes.recorded("shop"), overlaps=lanes.recorded_overlaps("shop"),
+                          language="en")
+
+    assert "the areas of #56 could not be read" in shown["waiting"][0]["said"]
 
 
 # ── real conditions: a real two-lane project, the real poller read and queue ────────────────────
