@@ -598,6 +598,7 @@ def _projects() -> list[dict] | None:
                      # the poller last left waiting behind what. The ladder joins the running
                      # count from the job list it reads.
                      "lane": lanes.lane_of(p), "lane_waits": lanes.recorded(p.name),
+                     "lane_overlaps": lanes.recorded_overlaps(p.name),
                      "language": str(getattr(p, "language", "") or ""),
                      # THE DOOR BEFORE THE LANE, MEASURED (ready-before-the-lane §4): ESCAPED and
                      # FALSE HOLDS, for the people who run the deployment — None when the store

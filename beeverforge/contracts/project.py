@@ -674,6 +674,13 @@ class Project(BaseModel):
     #: able to open its own door. Read through `runtime.ready.mode_of`.
     door: str | None = None
 
+    #: A CARD WAITS WHILE A RUNNING CARD TOUCHES THE SAME AREAS (#1163). `None` (unset) and `True`
+    #: hold a card whose areas (`areas.py`) overlap those of a card that runs or is parked with its
+    #: pull request open, and start the next card that does not; `False` turns the hold off. It has
+    #: NO EFFECT WITH ONE LANE (a card never starts beside another then). THE OPERATOR'S, in the
+    #: registry and never the manifest, for `lane`'s reason. Read through `runtime.overlap.is_on`.
+    hold_overlap: bool | None = None
+
     @field_validator("lane", mode="before")
     @classmethod
     def _lane_is_a_whole_number_above_zero(cls, v):

@@ -105,3 +105,16 @@ the cards waiting behind it, and what frees it (an answer, `resume`, `skip`, or 
 own end). The floor is said as the deployment's ceiling, and as full only when it is; no sentence
 counts its other slots as room for a project whose lane is full. A card awaiting refinement with the
 product owner holds no lane and is said as that.
+
+
+## Amended 2026-12-18 — a card waits while a running card touches the same areas (#1163)
+
+**With a lane above one, only cards that change different areas run together.** A card whose areas
+(#1162) overlap those of a card that runs, or is parked with its pull request open, waits, and the
+next card that does not overlap takes the free place; it starts by itself once that pull request is
+merged or closed. A card with unknown areas overlaps every card, and a card whose areas cannot be
+read never starts beside another card on a guess, and none starts beside it. Both doors that start
+cards from the queue, the poller and the panel's "Scan TO-DO now", ask the same hold
+(`activities.not_beside_an_overlapping_card`), so neither starts a card the other would hold. A
+start by name is not a pick from the queue and is not held for an overlap. A project turns the hold
+off with `hold_overlap: false`; it has no effect with a lane of one.

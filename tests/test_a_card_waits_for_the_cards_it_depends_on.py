@@ -49,7 +49,8 @@ def _world(monkeypatch, tmp_path, *, cards, running=(), unproven=(), closed=(), 
     project = Project(name="dsk", repo_path=str(tmp_path),
                       tracker=ProviderRef(kind="github", repo="acme/api",
                                           options={"board_owner": "acme", "board_number": "1"}),
-                      forge=ProviderRef(kind="github", repo="acme/api"), lane=lane)
+                      forge=ProviderRef(kind="github", repo="acme/api"), lane=lane,
+                      hold_overlap=False)  # these rows are about waits, not about areas (#1163)
     monkeypatch.setattr(acts.ProjectRegistry, "get", lambda self, name: project)
     titles = titles or {}
     tickets = {ref: Ticket(id=ref, title=titles.get(ref, f"Card {ref}"), objective="x",

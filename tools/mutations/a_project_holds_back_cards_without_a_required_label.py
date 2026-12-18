@@ -42,7 +42,7 @@ MUTATIONS = [
      "    # `admitted`, so the lane keeps the cards `pickup_priority` puts first, as the floor's cut does.\n"
      "    if priority:\n"
      "        admitted = _in_pickup_order(open_refs, admitted, labels_of, read, priority)\n"
-     "    admitted = await _within_the_projects_lane(inp.project, admitted)\n"
+     "    admitted = await _within_the_projects_lane(inp.project, admitted, beside=beside)\n"
      "    return await _no_more_than_the_floor_has_free(admitted)\n",
      "    # A CARD ANOTHER DEPLOYMENT CLAIMED IS NOT WAITING (#749): left out here, before the lane and\n"
      "    # the floor count it, so it takes no slot this deployment could give a card nobody works\n"
@@ -69,7 +69,7 @@ MUTATIONS = [
      "    # `admitted`, so the lane keeps the cards `pickup_priority` puts first, as the floor's cut does.\n"
      "    if priority:\n"
      "        admitted = _in_pickup_order(open_refs, admitted, labels_of, read, priority)\n"
-     "    admitted = await _within_the_projects_lane(inp.project, admitted)\n"
+     "    admitted = await _within_the_projects_lane(inp.project, admitted, beside=beside)\n"
      "    admitted = await _no_more_than_the_floor_has_free(admitted)\n"
      "    return _without_the_cards_missing_a_required_label(inp.project, admitted, labels_of,\n"
      "                                                       required)\n"),

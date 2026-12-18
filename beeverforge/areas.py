@@ -24,8 +24,8 @@ from typing import NamedTuple
 
 from beeverforge.techlead.voice import say
 
-__all__ = ["ROOT", "UNKNOWN", "Found", "area_fields", "area_of", "paths_in", "read_map",
-           "record_in", "record_of", "resolve", "sentence", "with_record"]
+__all__ = ["ROOT", "UNKNOWN", "Found", "area_fields", "area_of", "of_card", "paths_in",
+           "read_map", "record_in", "record_of", "resolve", "sentence", "with_record"]
 
 ROOT = "root"
 UNKNOWN = "unknown"
@@ -153,6 +153,19 @@ def sentence(found: Sequence[str], source: str, language: str | None) -> str:
         return say(_SAID, "areas.unknown", language)
     return say(_SAID, "areas.found", language, areas=", ".join(found),
                where=say(_SAID, f"areas.source.{source}", language))
+
+
+def of_card(card, area_map: Mapping[str, Sequence[str]] | None) -> list[str]:
+    """The areas of a card as the scan holds it for an overlap (#1163): a person's `areas:` or the
+    sizer's record when the card has one, else what its text names against `area_map` — the card
+    this scan read may not carry the record this same scan has just written. With no map known
+    (None) the record on the card is all there is."""
+    found, source = record_of(str(getattr(card, "raw", "") or ""))
+    if source in SOURCES[:2] or area_map is None:
+        return found
+    text = "\n".join([str(getattr(card, "objective", "") or ""),
+                      *(c.text for c in getattr(card, "acceptance_criteria", []) or [])])
+    return resolve(card_areas=[], sizer_paths=[], text=text, area_map=area_map).areas
 
 
 def _fence(body: str) -> tuple[dict, str]:

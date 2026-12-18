@@ -626,6 +626,21 @@ project's own, in the registry and never the manifest (the agent edits the manif
   lane, how many run, the card each waiting card waits behind and the parked cards that hold the
   lane.
 
+### Cards that touch the same areas wait: `hold_overlap`
+
+With a lane above one, a card whose areas (see `areas:` in the manifest) overlap those of a card
+that is running — or parked with its pull request open — is **held**, and the next card that does
+not overlap starts in the free place. It starts by itself once the other card's pull request is
+merged or closed. A card with unknown areas overlaps everything (it never starts beside another card
+and none starts beside it), so a project with no area map keeps one card at a time. A running card
+whose areas cannot be read holds the waiting card too, with a sentence that says so; nothing is
+parked. The board shows the card as waiting, with the card and area it waits behind.
+
+It is on by default when the lane is more than one and has no effect with one lane. Turn it off
+with `hold_overlap: false` in the project's registry entry (the operator's, never the manifest).
+The poller and the panel's "Scan TO-DO now" button apply the same hold; the button's answer says,
+for each card it held, which card and which area it waits behind.
+
 ### Which card goes first: `pickup_priority`
 
 By default a project takes its TO-DO cards in **board order**. To have urgent work go first
