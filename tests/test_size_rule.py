@@ -97,8 +97,9 @@ def test_the_sizer_prompt_is_unchanged_without_a_rule_and_drops_the_conflict_wit
 
 #: sha256 of `role_prompt("sizer")` as a project with no size rule reads it: the role's own text,
 #: with no word about rules (#1146). Re-pinned when the sizer's own instructions change, last
-#: for the plan each criterion gets in the one pre-flight call.
-_SIZER_BEFORE = "c4cb7057f622bb6c15a928e1e7c41750f6fc639312468f3e9f40bf9358bad734"
+#: for what the rehearsal may call missing (#1241): material, a dependency, a criterion nothing
+#: can prove — and a detail the builder settles, which is a decision.
+_SIZER_BEFORE = "fde16546bbf79ed3e5ca96570804bccadfe77b977b73ffeb1c0b05b2862ae50f"
 
 
 def test_the_sizer_prompt_is_byte_identical_with_no_rule():

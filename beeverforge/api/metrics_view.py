@@ -481,7 +481,8 @@ def readiness_block(records: list[dict], project: str, *, failed: Exception | No
 
     if failed is not None:
         return {"read": False, "escaped": None, "false_holds": None, "held": None,
-                "would_have_held": None, "caught": None, "plans_recorded": None,
+                "would_have_held": None, "caught": None, "ended_unsaid": None,
+                "plans_recorded": None,
                 "plans_compared": None, "plans_matched": None, "rows": [], "plans": [],
                 "verdicts": {}}
     out = ready.counters_of(records, project)

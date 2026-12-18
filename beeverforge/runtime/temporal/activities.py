@@ -1398,6 +1398,24 @@ def _the_builders_reach(project, ticket, manifest, checkout):
             return False
 
     docs = product_material.docs_repo_of(project)
+    listed: dict = {}
+
+    def code_files() -> list[str] | None:
+        # THE CHECKOUT'S FILES, listed once and only when a card names material without a path
+        # (`contract.supplied`); bounded as the product's documents are. A listing cut at the
+        # bound is NOT the checkout: it is unknown (None), never a tree a file is missing from
+        if "code" not in listed:
+            import os
+
+            out: list[str] = []
+            for top, dirs, files in os.walk(root):
+                dirs[:] = [d for d in dirs if d not in (".git", "node_modules")]
+                out += [(Path(top) / f).relative_to(root).as_posix() for f in files]
+                if len(out) >= product_material.FILES_MAX:
+                    break
+            listed["code"] = None if len(out) >= product_material.FILES_MAX else out
+        return listed["code"]
+
     return contract.Reach(
         code=code, code_commit=_head_of(root),
         context=product_material.reach_for(project, ticket) if docs else None,
@@ -1411,7 +1429,55 @@ def _the_builders_reach(project, ticket, manifest, checkout):
         # reading a review the project runs
         watch=getattr(manifest, "post_merge_deploy", None) is not None,
         review=getattr(manifest, "review_mode", "advisory") != "off",
-        artefacts=criterion_kinds.looks_inside_the_run(project, manifest))
+        artefacts=criterion_kinds.looks_inside_the_run(project, manifest),
+        delivered=_delivered_on_the_board(project, ticket),
+        code_files=code_files,
+        context_files=(lambda: product_material.files_for(project, ticket)) if docs else None)
+
+
+def _delivered_on_the_board(project, ticket):
+    """WHETHER ANOTHER CARD'S DELIVERY IS ALREADY THERE, asked of the board when the contract
+    meets a criterion that `needs` it (`contract.Reach.delivered`) — by the one answer every door
+    gives about a predecessor (`predecessors.read`: closed as finished, nothing still to come).
+    True delivered, False not, None not known (the tracker could not be asked just now). Each
+    card asked once per door.
+
+    WHY THE BOARD AND NEVER THE CARD: the card's decision about what it waits for is written
+    without the cards already delivered — nobody is asked whether to wait for a delivery that is
+    done (`_waits_to_judge`) — so the card's text cannot say a delivery happened. A card that
+    `needs` card #N was held as "the decision says it does not wait for #N" the day after #N was
+    delivered, and judged again with the same answer, because nothing here looked.
+
+    A BARE NUMBER IS A CARD OF THE CARD'S OWN REPOSITORY, as `_waits_to_judge` reads one, so a
+    board of several repositories asks about the right card. NEVER RAISES."""
+    from beeverforge.runtime import predecessors
+
+    answers: dict[str, bool | None] = {}
+
+    def delivered(ref: str) -> bool | None:
+        asked = str(ref or "").strip()
+        if not asked:
+            return None
+        if asked not in answers:
+            try:
+                if "/" in str(getattr(ticket, "id", "")) and asked.startswith("#"):
+                    repo, _bare = _ref_repo(project, ticket.id)
+                    asked_as = f"{repo}{asked}"
+                else:
+                    asked_as = asked
+                verdict, _card = predecessors.read(project, asked_as,
+                                                   tracker=_tracker_for(project),
+                                                   not_found=predecessors.not_found)
+                answers[asked] = (None if verdict.kind == predecessors.UNREAD
+                                  else verdict.delivered)
+            except Exception as exc:  # noqa: BLE001 — not known: the need is judged as before
+                activity.logger.info("BEEVERFORGE_PREDECESSOR_UNREAD whether %s is delivered could "
+                                     "not be asked (%s): what needs it is judged as before", asked,
+                                     str(exc)[:120])
+                answers[asked] = None
+        return answers[asked]
+
+    return delivered
 
 
 def _what_stops_it(project, ticket, manifest, checkout, *, reach=None,
@@ -1684,6 +1750,13 @@ def _do_preflight(inp: PreflightInput) -> PreflightVerdict:
         # go on holding a card for a refusal it took when it was a gate. The card is judged
         # again, as shadow judges — what the start check always stopped still stops it
         had = None
+    if had is not None and not had.ready and _a_wait_it_was_held_for_is_delivered(had, reach):
+        # HELD FOR A DELIVERY THAT HAS SINCE BEEN MADE: the verdict was right for the board it was
+        # taken on, and the board moved. The card's text and the trees may be exactly as they
+        # were — the delivery can land in another repository, or the code head may not have
+        # moved yet — so the verdict is not reused: the card is judged again, on the board as it
+        # is. (A refusal fixed elsewhere lifts by itself, as when the commits move.)
+        had = None
     words = words_to_settle(ticket)
     if judging.get("unread"):
         return degrade("what the card waits for could not be read")
@@ -1930,20 +2003,43 @@ def _do_preflight(inp: PreflightInput) -> PreflightVerdict:
                                           digest, kind=ready.CONTRACT if would_hold
                                           else ready.REHEARSED, lang=_lang,
                                           events=events, touches=verdict.touches,
-                                          holds=not shadow, spoken=spoken)
-    rendered = rehearsal.render(checked.steps, ticket)
+                                          holds=not shadow, spoken=spoken,
+                                          notes=checked.notes)
+    # THE DETAILS LEFT TO THE BUILDER ride with the plan it is handed (at a gate) and are kept with
+    # the verdict on the card's record (`Verdict.notes`), in shadow too: what the door chose not
+    # to hold the card for is written down where a person can read it
+    rendered = rehearsal.render(checked.steps, ticket, notes=checked.notes)
     ready.record(project, ready.Verdict(
         card=str(ticket.id), digest=digest, ready=True, kind=ready.REHEARSED,
         code_commit=reach.code_commit, context_commit=reach.context_commit, plan=rendered,
         steps=tuple(s.as_dict() for s in checked.steps), touches=tuple(verdict.touches),
-        instruction=spoken))
+        instruction=spoken, notes=tuple(n.as_dict() for n in checked.notes)))
     _pf_emit(events, inp.project, inp.issue, "note",
              f"verdict: FIT and VERIFIED — {len(checked.steps)} criteria planned, "
-             f"{sum(checked.checked.values())} citations and checks verified", verdict="fit")
+             f"{sum(checked.checked.values())} citations and checks verified"
+             + (f", {len(checked.notes)} detail(s) left to the builder" if checked.notes else ""),
+             verdict="fit")
     # THE PLAN LEAVES THE RECORD ONLY AT A GATE (`ready.handed`): in shadow it is measured, and
     # the run is the run it would have been
     return verdict.model_copy(update={"plan": ready.handed(project, rendered),
                                       "kind": ready.REHEARSED})
+
+
+def _a_wait_it_was_held_for_is_delivered(had, reach) -> bool:
+    """Whether a not-ready verdict held its card, among other things, for ANOTHER CARD'S DELIVERY
+    that the board now shows delivered (`contract.delivered`): the verdict is stale, whatever else
+    it said, and the card is judged again. NEVER RAISES: a record nobody can read is no reason to
+    judge again."""
+    from beeverforge.contracts import refinement
+    from beeverforge.product import contract
+
+    try:
+        waited = [m for m in (contract.Missing.from_dict(x) for x in had.missing or ())
+                  if m is not None and m.cause == refinement.WAIT and m.card]
+        return any(contract.delivered(reach, m.card) for m in waited)
+    except Exception as exc:  # noqa: BLE001 — see the docstring; said in the log
+        _log.info("BEEVERFORGE_READY_WAIT_NOT_READ (%s)", str(exc)[:160])
+        return False
 
 
 def _read_again(project, tracker, issue: str, ticket, digest: str, said: list):
@@ -1984,7 +2080,8 @@ def _read_again(project, tracker, issue: str, ticket, digest: str, said: list):
 
 def _not_ready_before_the_lane(project, tracker, ticket, missing: list, reach, digest: str, *,
                                kind: str, lang: str, events=None, touches=(),
-                               holds: bool = True, spoken: str = "") -> PreflightVerdict:
+                               holds: bool = True, spoken: str = "",
+                               notes=()) -> PreflightVerdict:
     """A card the contract or the rehearsal found not ready: the verdict recorded with its digest
     and the commits it was validated against (`ready.record`), counted once per card and text
     (`ready.held`), and the card ROUTED BY CAUSE (`_route_not_ready`). It never takes the lane.
@@ -1999,7 +2096,11 @@ def _not_ready_before_the_lane(project, tracker, ticket, missing: list, reach, d
     `holds=False` — THE DOOR STANDS IN SHADOW: the same verdict is recorded, marked as one that
     held nothing; NOTHING IS SAID ON THE CARD AND NOTHING IS ROUTED; and the answer is `fit`,
     carrying what the door would have said (`would_have_held`). The card starts, and what then
-    happens to it is counted against the verdict (`ready.delivered`, `ready.escaped`)."""
+    happens to it is counted against the verdict (`ready.delivered`, `ready.escaped`).
+
+    `notes` are the details the rehearsal left to the builder (`rehearsal.Note`): kept with the
+    verdict, whatever else holds the card, so a person reading why it was held also reads what was
+    NOT a reason to hold it."""
     from beeverforge.product import contract
     from beeverforge.runtime import ready
 
@@ -2011,7 +2112,8 @@ def _not_ready_before_the_lane(project, tracker, ticket, missing: list, reach, d
             card=str(ticket.id), digest=digest, ready=False, kind=kind,
             code_commit=reach.code_commit, context_commit=reach.context_commit,
             missing=tuple(m.as_dict() for m in missing), cause=cause, said=said,
-            touches=tuple(touches), shadow=not holds, instruction=instruction))
+            touches=tuple(touches), shadow=not holds, instruction=instruction,
+            notes=tuple(n.as_dict() for n in notes or ())))
 
     ready.held(project, str(ticket.id), digest=digest, cause=cause,
                kinds=[m.kind for m in missing], shadow=not holds)
