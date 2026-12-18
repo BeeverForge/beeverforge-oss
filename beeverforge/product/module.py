@@ -1659,6 +1659,19 @@ def _because(result: WriteResult, cause: str) -> WriteResult:
     return replace(result, because=cause)
 
 
+def _column_on_the_read(on_board: dict | None, ref: object) -> str | None:
+    """The column a board read shows `ref` in, `""` for a card shown with none, `None` for a card
+    the read does not contain (or no read): the ref is looked up through `refs.board_key`, the one
+    place a ref is looked up in a board read, so `dar-1` and `DAR-1` are one card and a card of
+    another repository (`owner/web#3`) is never taken for a plain `3`."""
+    if on_board is None:
+        return None
+    from beeverforge.contracts.refs import board_key
+
+    key = board_key({k: "here" for k in on_board}, ref)
+    return on_board[key] if key else None
+
+
 @dataclass(frozen=True)
 class _Filing:
     """What a breakdown hands `_file_one` for ONE front (#487): who asked, the breakdown's fence,
@@ -1687,6 +1700,10 @@ class _Filing:
     written_again: Callable | None = None
     #: the review passed this very draft, and it was put off then: it is not asked again
     vetted: bool = False
+    #: WHAT THE BREAKDOWN'S ONE BOARD READ SHOWED, number → column ("" for a card shown with none):
+    #: the column of a card the run found is taken from it, never from another read. `None` when
+    #: the board could not be read, or for a filing that read none: nothing is then placed.
+    on_board: dict | None = None
 
 
 _ALONE = _Filing()
@@ -4638,6 +4655,8 @@ class ProductModule:
 
         whole, board_error = self._read_board(whole=True)
         tickets = newest(whole)
+        on_board = (None if board_error else
+                    {str(t.number): str(getattr(t, "column", "") or "").strip() for t in whole})
         if not board_error:
             self._board_tickets = tickets
         shown = self._board_tickets or (None if board_error else tickets)
@@ -4816,7 +4835,8 @@ class ProductModule:
                                                        rounds_left=rounds_left,
                                                        conversation=conversation,
                                                        written_again=again,
-                                                       vetted=index in put_off))
+                                                       vetted=index in put_off,
+                                                       on_board=on_board))
                 if result is None:
                     # ITS SECOND DRAFT BUILDS ON OTHER FRONTS: it takes its place among the ones
                     # not filed yet, as a first draft that said so would have (`_filing_order`) —
@@ -6225,7 +6245,7 @@ class ProductModule:
         reused = self._reused_card(draft, requirement, tracker, known_open)
         if reused:
             self._place_a_card_never_placed(f"#{reused}", tracker=tracker, board=board,
-                                            by=filing.by)
+                                            by=filing.by, on_board=filing.on_board)
             return WriteResult(ok=True, ref=f"#{reused}", existed=True,
                                detail=breakdown_said("already_carried", ref=reused,
                                                      language=lang))
@@ -6296,7 +6316,7 @@ class ProductModule:
                             breakdown_said("because_unrecorded", language=lang))
         if written.ok and written.existed and not written.just_asked:
             self._place_a_card_never_placed(written.ref, tracker=tracker, board=board,
-                                            by=filing.by)
+                                            by=filing.by, on_board=filing.on_board)
         if not written.ok or written.existed:
             return written
         ref = written.ref
@@ -6338,7 +6358,8 @@ class ProductModule:
         return WriteResult(ok=True, ref=str(ref), detail=elsewhere,
                            manual_verify=verified_by_a_person)
 
-    def _place_a_card_never_placed(self, ref: str, *, tracker, board, by: str = "") -> None:
+    def _place_a_card_never_placed(self, ref: str, *, tracker, board, by: str = "",
+                                   on_board: dict | None = None) -> None:
         """A CARD A BREAKDOWN FOUND ON THE BOARD, and that no door ever placed: placed now.
 
         THE WINDOW THIS CLOSES. A round of the breakdown is run again when its worker went away
@@ -6351,11 +6372,13 @@ class ProductModule:
         ONLY A CARD WITH NO RECORD AT ALL. A card that has any transition went through its door,
         and a person may have moved it since; filing it again would pull it back to the backlog.
 
-        AND ONLY ONE THAT STANDS IN NO COLUMN. No record is not proof that nobody placed it: a card
-        a person wrote or moved by hand has none either, and neither has one another tool wrote.
-        The breakdown finds such a card too, and "placing" it would pull it out of the column it
-        stands in, in the middle of its work. On a board where a card is born in a column there is
-        nothing to place.
+        AND ONLY ONE THE BREAKDOWN'S OWN READ SHOWS IN NO COLUMN. No record is not proof that
+        nobody placed it: a card a person wrote or moved by hand has none either, and neither has
+        one another tool wrote. The column comes from the board read the breakdown made once
+        (`on_board`, looked up as the rest of the code looks a ref up: `refs.board_key`), never
+        from another read per card. A card that read does not contain (another repository's, one
+        not on the board) is not "in no column": it is left alone, as is every card when the
+        board could not be read.
 
         A record or a board that cannot be read says nothing, and nothing is done: unread is not
         empty. NEVER RAISES — the card is found either way, and the log says why not placed."""
@@ -6373,31 +6396,16 @@ class ProductModule:
             return
         if not never_placed:
             return
-        stands = self._the_column_it_stands_in(str(ref))
+        stands = _column_on_the_read(on_board, ref)
         if stands is None:
-            log.info("BEEVERFORGE_PRODUCT_FOUND_CARD_BOARD_UNREAD ref=%s — a card the breakdown "
-                     "found was not checked for a placement", ref)
+            log.info("BEEVERFORGE_PRODUCT_FOUND_CARD_NOT_ON_THE_READ ref=%s — a card the breakdown "
+                     "found is not on the board it read, so it is left alone", ref)
+            return
         if stands != "":
             return
         placed, column = self._filed_through_the_door(str(ref), by=by, tracker=tracker, board=board)
         log.info("BEEVERFORGE_PRODUCT_FOUND_CARD_PLACED ref=%s column=%s placed=%s — a card an "
                  "earlier run of the breakdown wrote and never placed", ref, column, placed)
-
-    def _the_column_it_stands_in(self, ref: str) -> str | None:
-        """The column the board shows the card in, "" for none, None when the board could not be
-        read. Read whole: a card is not "in no column" for being older than the newest."""
-        from beeverforge.contracts.refs import canonical_ref
-
-        try:
-            tickets, error = self._read_board(whole=True)
-        except Exception:  # noqa: BLE001 — unread is not empty: the caller leaves the card alone
-            log.info("BEEVERFORGE_PRODUCT_FOUND_CARD_BOARD_READ_FAILED the board could not be "
-                     "read for the column of %s", ref, exc_info=True)
-            return None
-        if error:
-            return None
-        return next((str(getattr(t, "column", "") or "").strip() for t in tickets
-                     if canonical_ref(t.number) == canonical_ref(ref)), "")
 
     def _born_in_the_queue(self, tracker, board, *, act: str) -> WriteResult | None:
         """The refusal to file, when a card filed now would be BORN in the pickup column — `None`

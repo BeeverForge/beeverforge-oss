@@ -116,7 +116,7 @@ def test_the_status_command_asks_for_the_watches_and_says_them(monkeypatch):
     async def gather(client=None, *, want=(), **_kw):
         asked.append(tuple(want))
         return FloorInputs(intake={"known": True, "on": True, "note": ""}, jobs=[],
-                           watches=[WATCH])
+                           watches=[WATCH], breakdowns=[], turns=[])
 
     monkeypatch.setattr(floor, "gather", gather)
     monkeypatch.setattr("beeverforge.runtime.host.the_client", lambda: True)
@@ -135,7 +135,8 @@ def test_the_pause_names_the_deploys_being_watched(monkeypatch):
     from beeverforge.runtime.temporal import schedule
 
     async def gather(client=None, *, want=(), **_kw):
-        return FloorInputs(jobs=[], watches=[WATCH] if "watches" in want else None)
+        return FloorInputs(jobs=[], watches=[WATCH] if "watches" in want else None,
+                           breakdowns=[], turns=[])
 
     async def hold_poller(*, on, note):
         return {"changed": True, "was_on": True, "note": note}
@@ -376,7 +377,8 @@ def test_the_pause_command_prints_the_watching_line(monkeypatch):
     from beeverforge.runtime.temporal import schedule
 
     async def gather(client=None, *, want=(), **_kw):
-        return FloorInputs(jobs=[], watches=[WATCH] if "watches" in want else None)
+        return FloorInputs(jobs=[], watches=[WATCH] if "watches" in want else None,
+                           breakdowns=[], turns=[])
 
     async def hold_poller(*, on, note):
         return {"changed": True, "was_on": True, "note": note}
@@ -398,7 +400,7 @@ def test_a_pause_that_could_not_read_the_watches_says_so(monkeypatch):
     from beeverforge.runtime.temporal import schedule
 
     async def gather(client=None, *, want=(), **_kw):
-        return FloorInputs(jobs=[], watches=None)
+        return FloorInputs(jobs=[], watches=None, breakdowns=[], turns=[])
 
     async def hold_poller(*, on, note):
         return {"changed": True, "was_on": True, "note": note}

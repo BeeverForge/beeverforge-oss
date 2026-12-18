@@ -72,7 +72,7 @@ def _reading(monkeypatch, *, on: bool, note: str = "", jobs: list[dict] | None =
     intake = {"known": known, "on": on, "note": note, "every_s": 180, "next_in_s": 42}
 
     async def fake_gather(client=None, *, want=(), **kw):
-        return FloorInputs(intake=intake, jobs=list(jobs or []))
+        return FloorInputs(intake=intake, jobs=list(jobs or []), breakdowns=[], turns=[])
 
     monkeypatch.setattr(floor, "gather", fake_gather)
 

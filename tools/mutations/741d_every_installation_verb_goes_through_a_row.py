@@ -73,12 +73,15 @@ MUTATIONS = [
      "    try:\n        registered = store.people()\n",
      GUARD),
     ("`poller status` holds the schedule through the module's attribute", CLI,
-     # re-pinned when the status learned the deploy watches (`_poller_reading` reads three)
-     "    intake, jobs, watches = _poller_reading()\n    _describe_intake(intake)\n",
+     # re-pinned when the status learned the deploy watches, then the breakdowns and turns
+     # (`_poller_reading` reads five)
+     "    intake, jobs, watches, breakdowns, turns = _poller_reading()\n"
+     "    _describe_intake(intake)\n",
      "    import asyncio\n\n"
      "    from beeverforge.runtime.temporal import schedule\n\n"
      '    asyncio.run(schedule.hold_poller(on=False, note="held while reading"))\n'
-     "    intake, jobs, watches = _poller_reading()\n    _describe_intake(intake)\n",
+     "    intake, jobs, watches, breakdowns, turns = _poller_reading()\n"
+     "    _describe_intake(intake)\n",
      GUARD),
     ("`product status` calls a row's runner itself, without the door", CLI,
      '    outcome = _perform("product_status", project=name)\n',

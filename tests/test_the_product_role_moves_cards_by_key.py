@@ -744,7 +744,8 @@ def test_the_product_role_names_a_column_only_through_its_two_keys():
     assert named["FILING_KEY"] == {"_filed_through_the_door", "reorder"}, named
     # `_place_a_card_never_placed` is the breakdown run again, placing a card it found that no door
     # ever placed: it names no column, it hands the card to the same `_filed_through_the_door`
-    assert filers == {"file_ticket", "file_defect", "_file_one", "_place_a_card_never_placed"}, filers
+    assert filers == {"file_ticket", "file_defect", "_file_one",
+                      "_place_a_card_never_placed"}, filers
 
     executor = parsed(ROOT / "beeverforge" / "lifecycle" / "executor.py")
     [placing] = [c for c in ast.walk(executor) if isinstance(c, ast.Call)

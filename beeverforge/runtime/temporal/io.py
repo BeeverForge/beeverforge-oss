@@ -696,6 +696,31 @@ def breakdown_workflow_id(project: str, number: int) -> str:
     return f"beeverforge-product-breakdown-{project}-{number}"
 
 
+def parse_breakdown_id(wf_id: str) -> tuple[str | None, int | None]:
+    """`(project, requirement)` of a breakdown's execution id (`breakdown_workflow_id`), and
+    OpenFactory 0.7's prefix read the same until 1.0. `(None, None)` for an id of another shape.
+
+    THE REQUIREMENT IS WHAT FOLLOWS THE LAST DASH and the project everything between: a project
+    name may carry dashes, the number never does. The id is spelled here and nowhere else."""
+    from beeverforge.runtime.temporal import FORMER_WORKFLOW_ID_PREFIX
+
+    own = breakdown_workflow_id("", 0)[:-len("-0")]
+    for prefix in (own, FORMER_WORKFLOW_ID_PREFIX + own.removeprefix("beeverforge-")):
+        if wf_id.startswith(prefix):
+            project, _, number = wf_id[len(prefix):].rpartition("-")
+            if project and number.isdigit():
+                return project, int(number)
+    return None, None
+
+
+def breakdown_re_runs() -> int:
+    """How many times a round of the breakdown is run again when its worker went away, as THIS
+    build knows it: the workflow's bound `BREAKDOWN_RE_RUNS` where the workflow runs a round again,
+    and 0 where it does not (a restart then ends the breakdown). Read by name, so what a restart
+    report promises is what the workflow in the same tree does, never more."""
+    return int(globals().get("BREAKDOWN_RE_RUNS", 0))
+
+
 class ProductQueueInput(BaseModel):
     """What should start next, proposed ON THE WORKER.
 

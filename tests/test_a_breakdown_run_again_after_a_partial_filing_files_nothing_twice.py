@@ -15,8 +15,9 @@ Each case runs the real `file_issues` and `_file_one` twice, the first killed th
   where a card is on the board and the first run's record knows nothing of it: the second run finds
   the card and places it, instead of leaving it for ever in no column;
 - a card a person has already moved is never moved back by the second run;
-- a card that stands in a column is never moved, whoever put it there: one a person wrote or moved by
-  hand has no record of the factory's either, and any breakdown may find it by its title;
+- a card that stands in a column is never moved, whoever put it there: one a person wrote or moved
+  by hand has no record of the factory's either, and any breakdown may find it by its title; the
+  column is the one the breakdown's own board read shows, a card that read does not show is left;
 - what the second run cannot find: a front the writer words differently on the second pass. That
   is a card of another title, nothing a title can match, and it is said in the last test rather than
   assumed away.
@@ -95,7 +96,7 @@ class _Forge:
         return True
 
     def read(self, **_k):
-        """The board as the module reads it: a card's number bare (`101`), as the vendors give it."""
+        """The board as the module reads it: a card's number bare (`101`), as vendors give it."""
         return [SimpleNamespace(number=c.number.lstrip("#"), title=c.title, body=c.body,
                                 state=c.state, column=getattr(c, "column", ""))
                 for c in self.cards], ""
@@ -110,8 +111,9 @@ def _front(title: str, **kw) -> IssueDraft:
                       proves_with=["test"], cites=66, builds_on=[], depends_on=[], **kw)
 
 
-def _run(tmp_path, monkeypatch, forge: _Forge, fronts):
-    mod, requirement = _module(tmp_path, monkeypatch, forge, fronts, read_board=forge.read)
+def _run(tmp_path, monkeypatch, forge: _Forge, fronts, *, read=None):
+    mod, requirement = _module(tmp_path, monkeypatch, forge, fronts,
+                               read_board=read or forge.read)
     monkeypatch.setattr(mod, "_vetter", lambda req, tr: (lambda draft: (draft, "")))
     monkeypatch.setattr(mod, "_born_in_the_queue", lambda *a, **k: None)
     return mod.file_issues(requirement, actor="<@U1>", tracker=forge, board=forge)
@@ -229,6 +231,67 @@ def test_a_card_a_person_put_in_a_column_is_found_and_never_moved(tmp_path, monk
 
     assert len(forge.cards) == 1 and results[0].existed and results[0].ref == number
     assert forge.placed == [], "a person's card was pulled out of its column"
+
+
+def _reads_of_a_breakdown_that_finds_three_cards(tmp_path, monkeypatch, column: str):
+    forge = _Forge()
+    for title in (ALPHA, BETA, GAMMA):
+        forge.create_ticket(title=title, body="Written by a person.")
+        forge.cards[-1].column = column
+    reads: list[int] = []
+
+    def counted(**k):
+        reads.append(1)
+        return forge.read(**k)
+
+    _run(tmp_path, monkeypatch, forge, [_front(ALPHA), _front(BETA), _front(GAMMA)], read=counted)
+    return len(reads), len(forge.placed)
+
+
+def test_finding_a_card_with_no_record_costs_no_read_of_the_board(tmp_path, monkeypatch):
+    """The column of a found card comes from the read the breakdown already made, whatever the
+    store keeps (here one that keeps records): placing the three cards that stand in no column
+    reads the board exactly as often as leaving the three that stand in one."""
+    placing, placed = _reads_of_a_breakdown_that_finds_three_cards(tmp_path, monkeypatch, "")
+    leaving, left = _reads_of_a_breakdown_that_finds_three_cards(tmp_path, monkeypatch, "Doing")
+
+    assert (placed, left) == (3, 0)
+    assert placing == leaving, f"placing read the board {placing - leaving} more times"
+
+
+def _found_but_shown_as(forge: _Forge, monkeypatch, *, card: str, shown: list[tuple[str, str]]):
+    """A card the tracker finds by its title, and a board read showing `shown` (number, column)."""
+    forge.create_ticket(title=ALPHA, body="Written by a person.")
+    forge.cards[-1].number = card
+    monkeypatch.setattr(forge, "read", lambda **_k: (
+        [SimpleNamespace(number=n, title=ALPHA, body="", state="open", column=c)
+         for n, c in shown], ""))
+
+
+@pytest.mark.parametrize(
+    "card, shown",
+    [("owner/web#3", [("3", "")]),            # another repository's card is not the plain 3
+     ("#101", []),                            # a card the board read does not contain
+     ("#101", [("102", "")])],                # a read that shows other cards only
+    ids=["another repository", "not on the board", "other cards only"])
+def test_a_card_the_board_read_does_not_show_is_left_alone(tmp_path, monkeypatch, card, shown):
+    forge = _Forge()
+    _found_but_shown_as(forge, monkeypatch, card=card, shown=shown)
+
+    results = _run(tmp_path, monkeypatch, forge, [_front(ALPHA)])
+
+    assert results[0].existed and forge.placed == [], "a card not on the read was placed"
+
+
+@pytest.mark.parametrize("column, placed", [("", True), ("Doing", False)],
+                         ids=["no column", "in a column"])
+def test_a_key_in_another_case_is_the_same_card_on_the_read(tmp_path, monkeypatch, column, placed):
+    forge = _Forge()
+    _found_but_shown_as(forge, monkeypatch, card="dar-1", shown=[("DAR-1", column)])
+
+    _run(tmp_path, monkeypatch, forge, [_front(ALPHA)])
+
+    assert bool(forge.placed) is placed, forge.placed
 
 
 def test_a_card_in_no_column_of_a_board_that_cannot_be_read_is_left(tmp_path, monkeypatch):

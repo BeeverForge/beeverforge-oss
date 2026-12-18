@@ -72,9 +72,37 @@ MUTATIONS = [
      FILING),
 
     ("a board that could not be read is taken for a card in no column", MODULE,
-     "        if stands != \"\":\n            return\n",
-     "        if stands:\n            return\n",
+     "    if on_board is None:\n        return None\n",
+     "    if on_board is None:\n        return \"\"\n",
      FILING),
+
+    ("a card the board read does not contain is taken for a card in no column", MODULE,
+     "    return on_board[key] if key else None\n",
+     "    return on_board[key] if key else \"\"\n",
+     FILING),
+
+    ("a card's key is compared as typed, and not as the board read spells it", MODULE,
+     "    key = board_key({k: \"here\" for k in on_board}, ref)\n",
+     "    key = str(ref).lstrip(\"#\") if str(ref).lstrip(\"#\") in on_board else \"\"\n",
+     FILING),
+
+    ("the column of a found card is read from the board again, once per card", MODULE,
+     "        stands = _column_on_the_read(on_board, ref)\n",
+     "        stands = _column_on_the_read(\n"
+     "            {str(t.number): str(getattr(t, \"column\", \"\") or \"\")\n"
+     "             for t in self._read_board(whole=True)[0]}, ref)\n",
+     "tests/test_breakdown_reuses_what_exists.py"),
+
+    ("the breakdown's board read is not handed to the filing of each front", MODULE,
+     "                                                       on_board=on_board))",
+     "                                                       on_board=None))",
+     FILING),
+
+    ("a card cut before its door is left without a column by the run that finishes the round",
+     MODULE,
+     "        if stands != \"\":\n            return\n",
+     "        if True:\n            return\n",
+     "tests/test_a_breakdown_cut_by_a_restart_is_finished_by_the_next_worker.py"),
 
     ("a card found by the exact title of a card written by the same run is not placed", MODULE,
      "        if written.ok and written.existed and not written.just_asked:\n",
