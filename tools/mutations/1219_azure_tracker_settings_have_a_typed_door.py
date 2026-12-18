@@ -20,6 +20,13 @@ MUTATIONS = [
     ("case-insensitive duplicate areas silently overwrite each other", CATALOG,
      "        if len({k.strip().casefold() for k in value}) != len(value):",
      "        if False:"),
+    ("an area named twice in a map's text keeps only the last", CATALOG,
+     "                value = json.loads(value, object_pairs_hook=_no_repeated_keys)",
+     "                value = json.loads(value)"),
+    ("a key named twice in an options object keeps only the last", CATALOG,
+     "                    return _options_asked(json.loads(text,"
+     " object_pairs_hook=_no_repeated_keys))",
+     "                    return _options_asked(json.loads(text))"),
     ("an area map merges into the one the project holds", CATALOG,
      "        return json.dumps(clean, ensure_ascii=False)",
      '        return json.dumps({**json.loads(held.get(key) or "{}"), **clean},'

@@ -50,11 +50,39 @@ def test_azure_board_and_tracker_read_the_settings_written_by_the_action(registe
 
 
 @pytest.mark.parametrize("areas", ["not-json", [], {"Portal": 5}, {"": "web"}, {"Portal": ""},
-                                   {"Portal": "web", " portal ": "api"}])
+                                   {"Portal": "web", " portal ": "api"},
+                                   '{"Portal": "web", "Portal": "api"}'])
 def test_bad_area_maps_are_refused_without_changing_the_project(registered, areas):
     before = ProjectRegistry().get("api").model_dump()
     outcome = _set({"team": "Platform", "areas": areas})
     assert not outcome.ok and "areas" in outcome.message
+    assert ProjectRegistry().get("api").model_dump() == before
+
+
+@pytest.mark.parametrize("options", [
+    '{"areas": {"Portal": "web", "Portal": "api"}}',
+    '{"team": "Platform", "team": "Core"}',
+])
+def test_an_options_object_that_names_a_key_twice_is_refused(registered, options):
+    """JSON KEEPS THE LAST OF A REPEATED KEY AND DROPS THE FIRST WITHOUT A WORD (review of #1219):
+    the whole `options` object is read refusing one, at every depth, so a repeated area is not
+    collapsed before the area map is checked."""
+    before = ProjectRegistry().get("api").model_dump()
+    outcome = _set(options)
+    assert not outcome.ok and "twice" in outcome.message, outcome.message
+    assert ProjectRegistry().get("api").model_dump() == before
+
+
+def test_the_cli_refuses_an_area_named_twice(registered):
+    """The command hands every map as text, so this is the way a repeated area comes in."""
+    from typer.testing import CliRunner
+
+    from beeverforge.cli import app
+
+    before = ProjectRegistry().get("api").model_dump()
+    out = CliRunner().invoke(app, ["project", "set-tracker-options", "api",
+                                  'areas={"Portal":"web","Portal":"api"}'])
+    assert out.exit_code != 0 and "areas" in out.output, out.output
     assert ProjectRegistry().get("api").model_dump() == before
 
 
@@ -153,6 +181,9 @@ def _keys_read(*functions) -> set[str]:
             if isinstance(key, ast.Constant):
                 read.add(key.value)
             elif isinstance(key, ast.Name):
+                assert hasattr(credentials, key.id), (
+                    f"{function.__qualname__} reads options.get({key.id}), a name the credential "
+                    f"registry does not define: say here which module it comes from")
                 read.add(getattr(credentials, key.id))
     return read
 

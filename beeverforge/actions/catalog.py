@@ -11311,6 +11311,23 @@ _A_VARIABLE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _A_STORED_NAME = re.compile(r"[a-z][a-z0-9_-]*:[A-Za-z0-9_.-]+")
 
 
+class _RepeatedKey(ValueError):
+    """A JSON object named one key twice. Carries no key: it may be refused before a credential's
+    shape is looked for."""
+
+
+def _no_repeated_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    """`json.loads`'s `object_pairs_hook` refusing a key named twice in one object (review of
+    #1219): the parser alone keeps the last and drops the first without a word, so
+    `{"Portal": "web", "Portal": "api"}` was written as one area routed to `api`."""
+    obj: dict[str, object] = {}
+    for key, value in pairs:
+        if key in obj:
+            raise _RepeatedKey
+        obj[key] = value
+    return obj
+
+
 def _options_asked(options: object) -> dict[str, object]:
     """`{option: value}` from what a caller handed: a mapping, a JSON object, or `key=value` items
     (each split at its FIRST `=`, so a JQL condition or a JSON map keeps its own). RAISES
@@ -11331,7 +11348,10 @@ def _options_asked(options: object) -> dict[str, object]:
             if text.startswith("{"):
                 # a text that opens with `{` and parses is an object: nothing else can follow it
                 try:
-                    return _options_asked(json.loads(text))
+                    return _options_asked(json.loads(text, object_pairs_hook=_no_repeated_keys))
+                except _RepeatedKey:
+                    raise ValueError("`options` names a key twice in one object, and only the "
+                                     "last would be kept") from None
                 except ValueError:
                     raise ValueError("`options` is not a JSON object") from None
             items: Sequence[object] = [text]
@@ -11446,7 +11466,10 @@ def _option_value(key: str, shape: str, value: object, held: dict[str, str]) -> 
     if shape == "string_map":
         if isinstance(value, str):
             try:
-                value = json.loads(value)
+                value = json.loads(value, object_pairs_hook=_no_repeated_keys)
+            except _RepeatedKey:
+                raise ValueError(f"`{key}` names one name twice, and only the last would be "
+                                 f"kept") from None
             except ValueError:
                 raise ValueError(f"`{key}` must be a JSON object of names to names") from None
         if not isinstance(value, dict) or any(
