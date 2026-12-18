@@ -38,7 +38,7 @@ MUTATIONS = [
 
     ("the decision stops carrying the typed failing checks", CHECKS,
      "            advisory=advisory,\n"
-     "            failing=[c.model_copy(update={\"evidence\": bounded_evidence(c.evidence)})\n"
+     "            failing=[c.model_copy(update={\"evidence\": _kept(c.evidence)})\n"
      "                     for c in fixable[:MOST_KEPT]])\n",
      "            advisory=advisory)\n"),
 
@@ -144,7 +144,7 @@ MUTATIONS = [
 
     # a decision keeps the excerpt of a log, not the log (review of the flow-v2 PR)
     ("the decision keeps every kept check's whole log again", CHECKS,
-     "            failing=[c.model_copy(update={\"evidence\": bounded_evidence(c.evidence)})\n"
+     "            failing=[c.model_copy(update={\"evidence\": _kept(c.evidence)})\n"
      "                     for c in fixable[:MOST_KEPT]])",
      "            failing=fixable[:MOST_KEPT])", BOUND_TEST),
 
