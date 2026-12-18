@@ -40,6 +40,15 @@ def test_the_hold_names_the_first_area_both_touch():
     assert held["Y"].behind == "X"
 
 
+def test_a_running_card_later_in_the_order_holds_an_earlier_card_and_is_not_held_itself():
+    """A running card can still sit in the queue (its card stays in TO-DO until its job moves it,
+    or a person drags a parked card back), and it can sit BEHIND a card that overlaps it."""
+    kept, held = overlap.decide(["A", "R", "Z"], ["R"], {"A": ["a"], "R": ["a"], "Z": ["b"]})
+
+    assert kept == ["Z"]
+    assert held == {"A": overlap.Hold(behind="R", area="a")}
+
+
 def test_a_card_that_starts_in_this_scan_holds_the_card_after_it_that_overlaps_it():
     kept, held = overlap.decide(["Y", "Z"], [], {"Y": ["a"], "Z": ["a", "b"]})
 
@@ -210,9 +219,11 @@ def _card(area: str | None) -> str:
 
 def _a_board(monkeypatch, tmp_path, *, in_todo: dict[str, str | None],
              running: dict[str, str | None], lane: str = "2", hold_overlap=None,
-             language: str = "en"):
+             language: str = "en", dragged_back: tuple[str, ...] = ()):
     """`shop` with a card for each of `running` (not in TO-DO: its job runs) and for each of
-    `in_todo`, in that order; the value is the card's `areas:`."""
+    `in_todo`, in that order; the value is the card's `areas:`. The running cards named in
+    `dragged_back` are put back in TO-DO after the others, as a person drags a parked card back:
+    its job still runs and the card sits in the queue BEHIND the cards of `in_todo`."""
     from beeverforge.adapters.board import build_board
     from beeverforge.adapters.board_setup.local import LocalBoardSetup
     from beeverforge.adapters.tracker.registry import build_tracker
@@ -236,7 +247,7 @@ def _a_board(monkeypatch, tmp_path, *, in_todo: dict[str, str | None],
     refs: dict[str, str] = {}
     for title, area in [*running.items(), *in_todo.items()]:
         refs[title] = tracker.create_ticket(title=title, body=_card(area)).lstrip("#")
-    for title in in_todo:
+    for title in [*in_todo, *dragged_back]:
         assert board.set_column(issue=refs[title], issue_url="", name=QUEUE) is True
     monkeypatch.setattr(act, "engine_client",
                         lambda: _Engine([f"beeverforge-shop-{refs[t]}" for t in running]))
@@ -268,6 +279,19 @@ def test_the_waiting_card_starts_by_itself_once_the_running_card_is_gone(monkeyp
 
     assert _scan() == [refs["Y"], refs["Z"]]
     assert lanes.recorded("shop") == {}
+
+
+def test_a_running_card_still_in_todo_holds_the_earlier_card_that_overlaps_it(monkeypatch,
+                                                                            tmp_path):
+    """R runs in `a` and its card is still in TO-DO, behind A (also `a`) on the board: a lane of
+    two has a place free, and A must not take it beside R. R itself is running, not waiting: it is
+    neither held nor said as held."""
+    refs = _a_board(monkeypatch, tmp_path, running={"R": "a"}, in_todo={"A": "a"},
+                    dragged_back=("R",))
+
+    assert _scan() == []
+    assert lanes.recorded_overlaps("shop") == {refs["A"]: overlap.Hold(behind=refs["R"], area="a")}
+    assert refs["R"] not in lanes.recorded("shop")
 
 
 def test_a_scan_with_the_setting_off_starts_in_board_order(monkeypatch, tmp_path):
