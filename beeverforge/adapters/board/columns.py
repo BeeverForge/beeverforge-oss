@@ -137,6 +137,11 @@ AFTER_THE_FACTORY: tuple[str, ...] = ("done",)
 #: states.
 WAITING_ON_A_PERSON_KEYS: tuple[str, ...] = ("needs_review", "needs_action")
 
+#: The keys a card sits in while a JOB is meant to be working on it: the factory's own work and its
+#: own review. The column says only that one was; a job stopped from outside, or lost, leaves the
+#: card here with nothing behind it, and only the engine says whether a job is.
+WORK_KEYS: tuple[str, ...] = ("in_progress", "in_review")
+
 #: The keys whose DEFAULT name yields to any other key that carries it (#753): `needs_review` is
 #: optional, and its default "Needs Review" may already be a deployment's park. Only these: a
 #: rule that let every renamed key beat a default read a wait pointed at the review column's
