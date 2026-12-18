@@ -26,11 +26,12 @@ MUTATIONS = [
      "    record_start(view, str(issue), tracker=getattr(runner, \"tracker\", None))\n", "",
      f"{TEST}::test_the_attended_driver_records_the_start"),
     ("a start moves the card", TABLE,
-     # re-pinned 2026-12-15: a comment read as an instruction moves nothing either
+     # re-pinned 2026-12-15: a comment read as an instruction moves nothing either; and again for
+     # #1323, whose two events move nothing too
      "CardEvent.PICKED_UP,\n                                                 CardEvent.INSTRUCTED, "
-     "CardEvent.AMENDED})",
+     "CardEvent.AMENDED,",
      "\n                                                 CardEvent.INSTRUCTED, "
-     "CardEvent.AMENDED})",
+     "CardEvent.AMENDED,",
      "tests/test_the_card_lifecycle_does_what_its_table_says.py"),
     ("a run tried again by the engine is a second start", ACTIVITIES,
      "    record_start(project, issue, event_id=_this_activitys_event(\"picked_up\"), by=who)\n",

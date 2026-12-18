@@ -230,6 +230,7 @@ def _the_round_reads(monkeypatch, tmp_path, payload: dict):
                   "_close_unfiled_of_retired", "_settle_waits_by_the_platform"):
         monkeypatch.setattr(acts, quiet, lambda *a, **k: None)
     monkeypatch.setattr(acts, "_the_rounds_deliveries", _nothing)
+    monkeypatch.setattr(acts, "_the_rounds_merged_cards", _nothing)
     monkeypatch.setattr(acts, "_offer_the_release_to_the_client", _nothing)
     monkeypatch.setattr(acts, "_queued_tickets", lambda project: [])
     monkeypatch.setattr(acts, "_recent_causes", lambda name: {})

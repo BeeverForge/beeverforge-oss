@@ -622,6 +622,42 @@ class Manifest(BaseModel):
                                                               problem)
         return {**data, "areas": read, **({"areas_problem": problem} if problem else {})}
 
+    #: SERIAL PATHS (#1323): path globs (`migrations/**`) where two cards never run together — a
+    #: migration chain, a composition root. Empty (the default) is the hold of #1163 as it was. A
+    #: list that is malformed is NOT a load error and NOT empty: it is read as no paths and
+    #: `serial_paths_refused` is `[cause, entry]` naming the bad glob (`areas.SERIAL_REFUSED`),
+    #: which the scan reads as a list it cannot trust (no card starts beside another) and says in
+    #: the project's language; `serial_paths_problem` is the same in the loader's one sentence.
+    serial_paths: list[str] = Field(default_factory=list)
+    serial_paths_refused: list[str] = Field(default_factory=list)
+
+    @property
+    def serial_paths_problem(self) -> str:
+        """The refused list in one English sentence, as the loader logs it; "" when it is fine."""
+        from beeverforge.areas import serial_problem
+
+        return serial_problem(self.serial_paths_refused)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _a_malformed_serial_list_is_refused_and_no_card_starts_beside_another(cls, data):
+        if not isinstance(data, dict):
+            return data
+        # `serial_paths_refused` IS THE LOADER'S WORDS, never a manifest's (nor the sentence's
+        # name, which is no field)
+        data = {k: v for k, v in data.items()
+                if k not in ("serial_paths_refused", "serial_paths_problem")}
+        if "serial_paths" not in data:
+            return data
+        from beeverforge.areas import read_serial_paths, serial_problem
+
+        read, refused = read_serial_paths(data.get("serial_paths"))
+        if refused:
+            logging.getLogger("beeverforge.manifest").warning("BEEVERFORGE_SERIAL_PATHS_REFUSED %s",
+                                                              serial_problem(refused))
+        return {**data, "serial_paths": read,
+                **({"serial_paths_refused": refused} if refused else {})}
+
     # ADR-0013: pre-Fargate sizing gate + effort governance + autonomous recovery.
     preflight: PreflightConfig = Field(default_factory=PreflightConfig)
     # The ticket-wide effort budget (cumulative agent turns across executor + repairs +

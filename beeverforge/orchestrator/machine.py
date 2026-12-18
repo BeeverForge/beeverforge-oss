@@ -14,6 +14,7 @@ import logging
 import os
 import re
 import shlex
+import subprocess
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
@@ -2482,6 +2483,13 @@ def _dropped_from_the_commit(runner: object) -> list[str]:
     return lines
 
 
+def _origin_url(repo_path: Path) -> str | None:
+    """Where the repository the job works in fetches from, or None when it has no `origin`."""
+    done = subprocess.run(["git", "-C", str(repo_path), "remote", "get-url", "origin"],
+                          capture_output=True, text=True, timeout=30, check=False)
+    return (done.stdout.strip() or None) if done.returncode == 0 else None
+
+
 @dataclass
 class JobRunner:
     tracker: TrackerAdapter  # where the ticket lives
@@ -2702,6 +2710,27 @@ class JobRunner:
         self._held_for_documents: set[int] = getattr(self, "_held_for_documents", set())
         return without_the_unread(settled, ticket.acceptance_criteria,
                                   getattr(self, "_read_for_review", ()), self._held_for_documents)
+
+    def _a_persons_mend(self, ticket: Ticket, branch: str, base: str):
+        """The commits on the card's branch that a person made after the factory's last (None when
+        there are none, or when the branch could not be read): `a_persons_mend.find`, asked of the
+        remote `publish_branch` pushes to, else of the repository's own `origin`."""
+        from beeverforge.orchestrator import a_persons_mend
+
+        try:
+            url = self.forge.push_remote() or _origin_url(self.repo_path)
+            mend = a_persons_mend.find(url, branch, base, self.bot)
+            # A BRANCH WHOSE PULL REQUEST MERGED IS NO MEND: its work is in the base, squashed as
+            # often as not, and a card asked for again would be built on top of its own past
+            if mend is not None and (pr := self.forge.pr_for_head(branch)) != "":
+                if pr is None or self.forge.pr_merged(pr=pr):
+                    log.info("BEEVERFORGE_MEND_NOT_USED %s on %s: its pull request %s", branch,
+                             ticket.id, "merged" if pr else "could not be read")
+                    return None
+            return mend
+        except Exception as exc:  # noqa: BLE001 — unknown never changes how a run starts
+            log.warning("BEEVERFORGE_MEND_UNREAD %s on %s: %s", branch, ticket.id, str(exc)[:160])
+            return None
 
     def _job_branch(self, ticket: Ticket) -> str:
         """The branch this job works on — fresh work, a CI repair and a C2 resume alike.
@@ -3034,10 +3063,20 @@ class JobRunner:
         # the partial code is present, instead of a fresh branch off base. Best-effort — if the
         # branch isn't there (nothing was preserved), prepare() falls back cleanly and we replan.
         resuming = bool(resume_handle)
+        # A PERSON'S MEND OF THE CARD'S BRANCH IS THE WORK THIS RUN CONTINUES, not something built
+        # again beside it (`a_persons_mend`): asked only of a run that is not a resume, whose handle
+        # already says where it starts
+        mend = None if resuming else self._a_persons_mend(ticket, branch, base)
+        from_the_branch = resuming or mend is not None
 
         self._set_state(ticket, JobState.PREPARING)
         if resuming:
             self._emit(ticket, "note", "▶ resuming a paused attempt — restoring partial work")
+        elif mend is not None:
+            self._emit(ticket, "note",
+                       f"▶ `{branch}` holds {len(mend.commits)} commit(s) a person made after the "
+                       f"last run — this run starts from them and completes them against the "
+                       f"criteria, instead of building the card again")
         # THE PRODUCT'S DOCUMENTS, LENT BEFORE THE BOX STARTS (builder-has-the-product): a
         # container mounts what it is lent at `docker run`, so this comes before `prepare`, and is
         # given back on every way out of it.
@@ -3045,7 +3084,7 @@ class JobRunner:
         try:
             ws = self.sandbox.prepare(
                 repo_path=self.repo_path, base_branch=base, branch=branch,
-                checkout_existing=resuming,
+                checkout_existing=from_the_branch,
                 # the same authenticated remote `publish_branch` pushes to — a resume fetches the
                 # preserved branch from the FORGE, and the worker's cache origin carries no token
                 remote_url=self.forge.push_remote(),
@@ -3087,14 +3126,15 @@ class JobRunner:
             if not resuming:
                 _clear_pr_notes(ws)
             try:
-                # `at_base` is `not resuming` and not `True`: a resume restores the paused
-                # attempt's partial work, so this tree is no longer the base commit.
-                self._run_setup(ticket, ws, at_base=not resuming)
+                # `at_base` is `not from_the_branch` and not `True`: a resume restores the paused
+                # attempt's partial work and a person's mend is their commits, so this tree is no
+                # longer the base commit.
+                self._run_setup(ticket, ws, at_base=not from_the_branch)
             except SetupFailed as exc:
                 # THE REPOSITORY'S OWN FILES ARE THE BUILDER'S TO MEND, ONCE; anything else — and a
                 # turn that did not mend it — is the operators'
                 stopped = self._the_builder_mends_the_workspace(ticket, ws, branch, exc,
-                                                                at_base=not resuming)
+                                                                at_base=not from_the_branch)
                 if stopped is not None:
                     return stopped
 
@@ -3113,6 +3153,7 @@ class JobRunner:
             ctx.decision = self._decision  # a resolved human choice, injected into the agents
             ctx.another_pass = self._another_pass  # what the last change still got wrong (#448)
             ctx.said_since = _said_since(self._said_since)  # what lifted the card's hold (K7)
+            ctx.a_mend = mend.lines() if mend is not None else []  # a person's commits to keep
 
             # PLAN → the planner investigates (read-only) and drafts a testable plan. Optional:
             # an adapter that doesn't split roles simply has no plan() and we go straight to

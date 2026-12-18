@@ -1,6 +1,7 @@
 # ADR 0041 — The roles read facts as files, not through a tool protocol
 
-- **Status:** **Accepted**
+- **Status:** **Accepted; superseded by [ADR-0061](0061-a-role-is-a-session-with-tools.md)** for the
+  roles a person or a stop talks to. Facts as files stays for every read-only pass.
 - **Date:** 2026-08-20
 - **Relates to:** ADR-0038 (the platform is complete on its own; channels are add-ons — the same
   shape, one layer up), ADR-0040 (the core runs on the client's own machines),

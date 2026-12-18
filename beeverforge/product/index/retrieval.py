@@ -247,13 +247,22 @@ def search_knowledge(project, *, text: str, limit: int = KNOWLEDGE_LIMIT,
 
 
 def before_the_turn(project, *, question: str, said: str = "", audience: str = INTERNAL,
-                    conversation: str = "", own: bool = True) -> tuple[Found, str]:
+                    conversation: str = "", own: bool = True,
+                    held_from: str = "") -> tuple[Found, str]:
     """The engine's search before a turn, and the file it becomes. `own` is whether the pack is
-    this turn's alone: when it is not, the search is a room's — no private line at all."""
+    this turn's alone: when it is not, the search is a room's — no private line at all.
+
+    `held_from` is the `ts` of the oldest line of the conversation the prompt carries word for
+    word. The lines from there on are left out - the prompt has them - and the OLDER ones are
+    searched: the prompt holds the recent turns word for word and one short rolling summary for
+    every earlier turn, so a line said before them was reachable only through that summary and is
+    now found by this search. Empty (the prompt's window
+    is not known): the whole conversation is left out, as it was."""
     # A PACK OTHERS MAY READ keeps every document — the product's, everybody's (the product
     # owner's decision of 2026-09-25) — and no private line: those stay their person's
     query = Query(text=query_of(question, said), audience=audience,
-                  own=conversation if own else "", exclude=conversation, overheard=False)
+                  own=conversation if own else "", exclude=conversation, exclude_from=held_from,
+                  overheard=False)
     found = run(project, query, by=ENGINE, conversation=conversation)
     text = render(found, heading="before this turn", by=ENGINE)
     _measured(project, ENGINE, [found], text)

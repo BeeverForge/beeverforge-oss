@@ -641,6 +641,49 @@ with `hold_overlap: false` in the project's registry entry (the operator's, neve
 The poller and the panel's "Scan TO-DO now" button apply the same hold; the button's answer says,
 for each card it held, which card and which area it waits behind.
 
+#### Serial paths: where two cards never run together
+
+Areas are a guess about files, and two cards whose areas look apart can still change the same
+hot spot: a migration chain with a single-head check, a composition root, a translation file. Name
+those places in the manifest, which is the project's own (it lives in the repository):
+
+```yaml
+serial_paths:
+  - migrations/**
+  - app/composition.py
+```
+
+**How to choose them.** List only what breaks when two changes land together, not what is merely
+busy: a path every card touches would keep the project to one card at a time. A glob is relative
+to the repository (`dir/**` covers the whole subtree; a path without glob characters covers itself
+and what is under it). Good candidates are files with a single head or a generated lock, such as
+migrations, a lock file or a schema snapshot.
+
+Two cards that both touch a serial path never run together, whatever their areas; the second waits
+behind the first through the same hold, and starts by itself once the first card's pull request is
+merged or closed. A card touches a serial path when some file falls under both the serial path and
+a path its text names, one of its areas, or a file of its pull request (the forge's own list, for a
+card that is running), whichever of the two is wider: an area `app/**` touches the serial path
+`app/composition.py`, and a card that names the folder `migrations/` touches
+`migrations/versions/**`. Its areas here are the ones a person wrote on the card (`areas:`) or the
+sizer recorded; a card whose areas were only read from its own text is judged by the paths that
+text names. The board shows the waiting card with one sentence naming the other card and the path;
+the card's record (`card_transition`, events `held_behind` and `hold_lifted`) holds the same, once
+when the wait began and once when it ended, with `behind` and `path` in its facts.
+
+**When it cannot be read.** A glob the manifest cannot take (absolute, with `..`, with a `[` it
+never closes, not a string) does not stop the manifest from loading, and it does not mean "no
+serial paths": while it stands no card starts beside another, and each card held says why in one
+sentence, in the project's language, naming the glob. A card, a pull request or its files that
+cannot be read (the board or the forge failed) hold the card that touches a serial path, and say
+which read failed; what the board or the forge answered is kept in the card's record (`detail`)
+and in the log. Nothing is parked. A manifest that cannot be read at all leaves the hold to the
+areas alone, as before.
+
+**How to turn it off.** Serial paths are part of the overlap hold: `hold_overlap: false` in the
+project's registry entry turns them off with it, and with one lane they have no effect. A manifest
+without `serial_paths:` behaves exactly as the hold did before.
+
 ### Which card goes first: `pickup_priority`
 
 By default a project takes its TO-DO cards in **board order**. To have urgent work go first

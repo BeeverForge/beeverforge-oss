@@ -159,10 +159,10 @@ MUTATIONS = [
     ("a run lends nothing", MACHINE,
      "        self._lend_the_product(ticket)\n        try:\n            ws = self.sandbox.prepare(\n"
      "                repo_path=self.repo_path, base_branch=base, branch=branch,\n"
-     "                checkout_existing=resuming,",
+     "                checkout_existing=from_the_branch,",
      "        try:\n            ws = self.sandbox.prepare(\n"
      "                repo_path=self.repo_path, base_branch=base, branch=branch,\n"
-     "                checkout_existing=resuming,"),
+     "                checkout_existing=from_the_branch,"),
 
     ("a run never gives the product back", MACHINE,
      "            self._give_back_the_product()\n"

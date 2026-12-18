@@ -17,7 +17,8 @@ MUTATIONS = [
 
     ("a measured harness quietly leaves the table", DOC, "| Codex | `-s read-only` |", ""),
 
-    ("the decision stops saying what would reverse it", DOC, "supersede", "revisit"),
+    ("the decision stops saying what would reverse it", DOC, "this ADR is the thing to supersede",
+     "this ADR is the thing to revisit"),
 
     
 ]

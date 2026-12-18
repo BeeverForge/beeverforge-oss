@@ -965,6 +965,15 @@ nothing is routed):
   when its text or the trees move; `force=yes` starts it as it is;
 - **a true wait** — the Tech Lead's decision of what the card waits for is written on it.
 
+**What the door holds a card for, and only that:** input **material** the card needs that nobody
+supplied (a file, a data set, a value nobody wrote down — including material the card says was
+"supplied" or "attached" and that is in no tree the builder will have), **another card's delivery**
+that is not delivered yet (a card already delivered is never a wait, whatever the card's decision
+says), and a **criterion nothing can prove**. A detail the builder can settle within the card's
+scope — what becomes of a folder the card does not name, what a term means, which version of a
+rule set — is a **note**: handed to the builder with the plan and kept with the verdict, never a
+hold.
+
 A refusal fixed elsewhere — a gate added to the manifest, a document filed — **lifts by itself**
 when the commits it was validated against move: queue the card again, no comment or force needed.
 A product admin may start a card the door refused as it is, with `force=yes` (or `--force` on the
@@ -987,6 +996,7 @@ per-project read (`/api/floor`, with `door`: how the door stands):
 | `false_holds` | of those, the ones that were DELIVERED — the door was wrong; at a gate, a card refused, forced unchanged by an admin, and delivered |
 | `caught` | in shadow: of those, the ones that ended without delivery for the door's kind of cause — the door was right |
 | `escaped` | a card the door started (or would have) whose run ended without delivery for a cause the door should have caught, with the verdict it had, the builder's finding and the run's cost |
+| `ended_unsaid` | a run that changed nothing and gave no reason — counted apart from `escaped` and `caught`: nothing shows whether the card or the builder failed |
 | `held` | at a gate: every refusal, once per card and text |
 | `plans_recorded` | verified plans recorded with their verdict, once per card and text — in shadow and at a gate |
 | `plans_compared` | of those, the ones whose card's run ended with a change that could be read whole, so every planned proof is told present or absent |

@@ -190,6 +190,17 @@ RECOGNISERS = {
     ("beeverforge/product/readiness.py", "_ATTACHED"): "attached",
     ("beeverforge/product/readiness.py", "_UI"): "button",
     ("beeverforge/product/readiness.py", "_DOCUMENT_TITLE"): "contract",
+    # DECLARED 2026-12-16 (the door holds only what blocks): what reads a card's text for input
+    # material it says it was GIVEN ("the supplied LG-07 CSV files") — the verbs, the nouns, the
+    # articles and prepositions around the material's name, and who supplies it at run time. A
+    # card is written in either language, so each table carries both.
+    ("beeverforge/product/contract.py", "_SUPPLIED_VERB"): "supplied",
+    ("beeverforge/product/contract.py", "_MATERIAL_NOUN"): "files?",
+    ("beeverforge/product/contract.py", "_DEFINITE"): "the|these|those",
+    ("beeverforge/product/contract.py", "_WORD"): "with",
+    ("beeverforge/product/contract.py", "_GIVEN_AFTER"): "that|which",
+    ("beeverforge/product/contract.py", "_AT_RUN_TIME"): "users?",
+    ("beeverforge/product/contract.py", "_NOT_A_NAME"): "files",
     # DECLARED 2026-12-10 (builder-has-the-product): what reads a card's text for an ADR it asks
     # for, and the words a document's name carries that say nothing about which document it is —
     # a card and a file name are written in either language, so each table carries both.
