@@ -4,7 +4,7 @@ THE CLAIMS, each held by the test file named on its row:
 
   1. **The pass reads span after span of one conversation**, oldest first, up to the quiet time:
      a conversation in use is not skipped whole, a line over the span's size is a span of its own,
-     a failed span keeps the later ones of its conversation waiting, a paused model ends the pass
+     a failed span keeps the later ones of its conversation waiting, a line over the size of a span is read with the one beside it, lines that are no exchange are passed over, a paused model ends the pass
      quietly, and a further pass is asked for only when this one read something.
   2. **The tick runs the pass again while it is behind**, behind a patch marker, bounded by count,
      never failing the tick.
@@ -33,16 +33,24 @@ HEALTH_PY = "beeverforge/observability/factory_health.py"
 MUTATIONS = [
     # ── 1. span after span ───────────────────────────────────────────────────────────────────
     ("a pass reads one span per conversation, as before", DISTIL,
-     "        for _ in range(max(1, catch_up)):\n",
-     "        for _ in range(1):\n", MEMORY),
+     "        left = max(1, catch_up)\n", "        left = 1\n", MEMORY),
+
+    ("a line over the span's size is taken alone, and its conversation stops at it", DISTIL,
+     "    return taken if len(taken) >= MIN_LINES else fresh[:MIN_LINES]\n",
+     "    return taken\n", MEMORY),
+
+    ("a chunk that is no exchange is counted as a span read", DISTIL,
+     "                ready.append(span)\n                left -= 1\n",
+     "                ready.append(span)\n            left -= 1\n", MEMORY),
+
+    ("a conversation stops at the first chunk that is no exchange", DISTIL,
+     "            if span is not None:\n                ready.append(span)\n                left -= 1\n",
+     "            if span is None:\n                break\n            if span is not None:\n"
+     "                ready.append(span)\n                left -= 1\n", MEMORY),
 
     ("a conversation in use is skipped whole until its newest line is quiet", DISTIL,
      "        if catch_up:\n            fresh = _older_than(fresh, cutoff)\n",
      "        if False:\n            fresh = _older_than(fresh, cutoff)\n", MEMORY),
-
-    ("a line over the span's size blocks its conversation for ever", DISTIL,
-     "    return taken or (fresh[:1] if force else [])\n",
-     "    return taken\n", MEMORY),
 
     ("the spans after a failed one are read, and its lines lost", REMEMBER,
      "        if span.digest in waiting:\n            continue",
@@ -98,10 +106,6 @@ MUTATIONS = [
     ("a memory that is days behind is said as up to date", HEALTH_PY,
      "    lag = _age(source.get(\"oldest\"), now) if source.get(\"oldest\") else 0.0\n",
      "    lag = 0.0\n", HEALTH),
-
-    ("a quiet conversation whose next line is over a span stops the product's distillation", DISTIL,
-     "            if not taken:\n                break  #",
-     "            if False:\n                break  #", MEMORY),
 
     # ── 5. the operators are told ────────────────────────────────────────────────────────────
     ("the operators are told at every tick while the memory is behind", REMEMBER,

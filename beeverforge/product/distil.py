@@ -265,17 +265,17 @@ def spans(project, said, *, distilled: dict[str, str], now: datetime | None = No
             fresh = _older_than(fresh, cutoff)
         elif newest is None or newest > cutoff:
             continue  # nothing new, or still talking
-        for _ in range(max(1, catch_up)):
-            if not fresh:
-                break
-            taken = _chunk(fresh, force=bool(catch_up))
-            if not taken:
-                break  # the next line alone is over MAX_CHARS: this conversation waits, as it did
+        # LINES THAT ARE NO EXCHANGE ARE PASSED OVER, never waited on: a conversation that stops at
+        # them is never read again, and nobody is told
+        left = max(1, catch_up)
+        while fresh and left:
+            taken = _chunk(fresh)
             fresh = fresh[len(taken):]
             span = _span_of(project, where, digest, after, taken, people)
             after = str(taken[-1].ts)
             if span is not None:
                 ready.append(span)
+                left -= 1
     ready.sort(key=lambda s: s.until)
     return ready
 
@@ -292,10 +292,10 @@ def _older_than(fresh: list, cutoff: datetime) -> list:
     return out
 
 
-def _chunk(fresh: list, *, force: bool = False) -> list:
-    """The oldest lines that fit one span (`MAX_LINES`, `MAX_CHARS`). A pass that must go on
-    (`force`) takes at least one line, so a single line past `MAX_CHARS` is a span of its own
-    instead of a conversation that is never read past it."""
+def _chunk(fresh: list) -> list:
+    """The oldest lines that fit one span (`MAX_LINES`, `MAX_CHARS`), and never fewer than an
+    exchange has (`MIN_LINES`) when there are that many: a line past `MAX_CHARS` is read together
+    with the one beside it, instead of a conversation that is never read past it."""
     taken: list = []
     size = 0
     for s in fresh:
@@ -303,7 +303,7 @@ def _chunk(fresh: list, *, force: bool = False) -> list:
             break
         taken.append(s)
         size += len(s.text)
-    return taken or (fresh[:1] if force else [])
+    return taken if len(taken) >= MIN_LINES else fresh[:MIN_LINES]
 
 
 def _span_of(project, where: str, digest: str, after: str, taken: list, people) -> Span | None:

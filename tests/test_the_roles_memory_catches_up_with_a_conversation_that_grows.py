@@ -229,7 +229,10 @@ def test_the_helpers_take_the_prefix_before_the_cutoff_and_the_oldest_lines_that
     assert [s.id for s in older] == [s.id for s in said[:3]], "the lines said before the cutoff"
 
     big = _conversation(lines=3, chars=distil.MAX_CHARS + 1, newest_minutes_ago=0)
-    assert distil._chunk(big) == [] and distil._chunk(big, force=True) == big[:1]
+    assert distil._chunk(big) == big[:2], "a line over the size is read with the one beside it"
+    assert distil._chunk([said[0], *big]) == [said[0], big[0]], (
+        "a question is never read without the long answer it got")
+    assert distil._chunk(big[:1]) == big[:1], "never empty: a pass always goes on"
     assert distil._chunk(said) == said, "lines that fit are taken whole"
 
 
@@ -244,7 +247,7 @@ def _two_conversations(first_line_chars: int):
     return first + second
 
 
-def test_a_quiet_conversation_whose_next_line_is_over_a_span_waits_and_the_next_one_is_read(
+def test_a_quiet_conversation_whose_next_line_is_over_a_span_is_read_and_so_is_the_next_one(
         home, project):
     from beeverforge.product import distil
 
@@ -252,11 +255,27 @@ def test_a_quiet_conversation_whose_next_line_is_over_a_span_waits_and_the_next_
 
     found = distil.spans(project, said, distilled={}, now=NOW, quiet_hours=0.5)
 
-    assert [s.conversation for s in found] == ["room-b"], (
-        "the blocked conversation waits and the product's other conversations are still read")
+    assert [s.conversation for s in found] == ["room-a", "room-b"], (
+        "one long line stops neither its own conversation nor the product's others")
+    assert found[0].since == said[0].ts and found[0].until == said[1].ts, (
+        "the long line is read with the one beside it")
 
 
-def test_the_same_line_is_a_span_of_its_own_for_the_memory_pass(home, project):
+def test_lines_that_are_no_exchange_do_not_hold_their_conversation_for_ever(home, project):
+    """The pass that asks for one span of a conversation: lines only the role said fill the first
+    chunk, and the exchange after them is the span."""
+    from beeverforge.product import distil
+
+    said = _conversation(lines=16, chars=5000, newest_minutes_ago=300, step_minutes=1)
+    for n in range(8):
+        said[n] = dataclasses.replace(said[n], role="agent", actor="")
+
+    found = distil.spans(project, said, distilled={}, now=NOW, quiet_hours=0.5)
+
+    assert [(s.since, s.until) for s in found] == [(said[8].ts, said[15].ts)]
+
+
+def test_the_same_line_is_read_by_the_memory_pass_too(home, project):
     from beeverforge.product import distil, remember
 
     said = _two_conversations(distil.MAX_CHARS + 1)
@@ -265,10 +284,11 @@ def test_the_same_line_is_a_span_of_its_own_for_the_memory_pass(home, project):
 
     assert {s.conversation for s in found} == {"room-a", "room-b"}
     room_a = [s for s in found if s.conversation == "room-a"]
-    assert room_a and room_a[0].since > said[0].ts, (
-        "the long line is a chunk of its own (no exchange by itself) and the lines after it are read")
+    assert [(s.since, s.until) for s in room_a] == [
+        (said[0].ts, said[1].ts), (said[2].ts, said[3].ts)], "the long line and then the rest"
+    assert len(room_a[0].lines[0].text) > distil.MAX_CHARS, "and its words reach the model whole"
     report = remember.run(project, said=said, rememberer=_Reads(), now=NOW)
-    assert _marks(project)[_digest("room-a")] == said[3].ts and report.read == 2
+    assert _marks(project)[_digest("room-a")] == said[3].ts and report.read == 3
 
 
 def test_a_chunk_in_the_middle_that_is_not_an_exchange_is_passed_over_and_the_next_is_read(
