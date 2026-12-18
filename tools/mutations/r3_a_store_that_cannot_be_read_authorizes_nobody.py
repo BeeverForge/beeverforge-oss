@@ -183,8 +183,8 @@ MUTATIONS = [
      "    if False:\n        return refused(DENIED,"),
 
     ("the synchronous release path asks the gate about nobody", CATALOG,
-     "    if not verify_approver(approver, password, manifest.prod_approvers):\n"
-     "        return _approval_denied(approver)",
-     "    if not verify_approver(approver, password, manifest.prod_approvers):\n"
-     "        return _approval_denied()"),
+     "    if not verify_approver(approver, password, allowed):\n"
+     "        return \"\", False, _approval_denied(approver)",
+     "    if not verify_approver(approver, password, allowed):\n"
+     "        return \"\", False, _approval_denied()"),
 ]

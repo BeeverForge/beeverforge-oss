@@ -1308,10 +1308,11 @@ def _actor(request: Request) -> actions.Actor:
     A CALLER NOBODY NAMED MAY LABEL ITSELF, and the label is carried as `Actor.label` — beside the
     actor, never in its id or its display (`_label_of`). A person the provider named carries none:
     they must not be able to rename themselves in the audit trail."""
-    return _actor_of(request, _subject(request), label=_label_of(request))
+    return _actor_of(request, _subject(request), label=_label_of(request),
+                     credential=_credential_of(request))
 
 
-def _actor_of(connection, subject, *, label: str = "") -> actions.Actor:
+def _actor_of(connection, subject, *, label: str = "", credential: str = "") -> actions.Actor:
     """`_actor`, for a subject already resolved — a request's, or a socket's (`HTTPConnection`
     either way, so the conversation is keyed off the same cookies).
 
@@ -1321,14 +1322,20 @@ def _actor_of(connection, subject, *, label: str = "") -> actions.Actor:
     marked anonymous carries no id here even if it filled one in.
 
     `label` is what the request said about itself (`_label_of`): kept for an anonymous subject, as
-    a hint beside it, and dropped for a named one."""
+    a hint beside it, and dropped for a named one.
+
+    A NAMED SUBJECT RIDES ALONG WITH ITS CREDENTIAL (#1231), because a production approval is by
+    the person who is signed in and a provider's step-up reads that credential; an anonymous one
+    carries neither."""
     scopes = _scopes_of(subject)
     known = getattr(subject, "known", False)
     return actions.Actor(id=(subject.id or "") if known else "",
                          display=subject.display or subject.id or "panel",
                          via="panel", admin=True, scopes=scopes,
                          conversation=_conversation_of(connection, subject),
-                         label="" if known else label)
+                         label="" if known else label,
+                         subject=subject if known else None,
+                         credential=str(credential or "") if known else "")
 
 
 #: The cookie a browser nobody has identified carries, so that ITS conversation with the product
@@ -3424,10 +3431,15 @@ def promote_info(project: str, issue: str) -> dict:
 
 
 class PromoteBody(BaseModel):
-    approver: str
-    password: str
     version: str
     comment: str = ""
+    #: The signed-in person's own password again, when this deployment asks for a step-up and its
+    #: provider is the local one (#1231). Never the approver store's.
+    proof: str = ""
+    #: DEPRECATED break-glass for old clients (#1231): a name and a password from the approver
+    #: store, honoured only for a caller who is not signed in as a named person.
+    approver: str = ""
+    password: str = ""
 
 
 @app.post("/api/promote/{project}/{issue}", dependencies=_AUTH)
@@ -3436,7 +3448,8 @@ async def promote_prod(project: str, issue: str, body: PromoteBody, request: Req
     `promote` action (C-23)."""
     outcome = await actions.perform("promote", by=_actor(request), project=project, issue=issue,
                                     version=body.version, approver=body.approver,
-                                    password=body.password, comment=body.comment)
+                                    password=body.password, proof=body.proof,
+                                    comment=body.comment)
     _raise_unless_ok(outcome)
     return {"ok": True, "state": outcome.data.get("state"), "note": outcome.data.get("note")}
 
@@ -3750,7 +3763,8 @@ async def temporal_approve(project: str, issue: str, body: PromoteBody, request:
     the human-in-the-loop path of the runtime. A mapping onto the `approve_prod` action (C-23)."""
     outcome = await actions.perform("approve_prod", by=_actor(request), project=project,
                                     issue=issue, version=body.version, approver=body.approver,
-                                    password=body.password, comment=body.comment)
+                                    password=body.password, proof=body.proof,
+                                    comment=body.comment)
     _raise_unless_ok(outcome)
     return {"ok": True, "signaled": True}
 

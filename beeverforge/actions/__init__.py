@@ -480,7 +480,7 @@ async def perform(name: str, /, *, by: Actor, **params: object) -> Outcome:
 #: Parameters whose VALUE must never reach a log line. `approve_prod` and `promote` take the
 #: approver's password, and this module writes an audit line on every call including the refusals —
 #: which is precisely the path a wrong password takes.
-_SECRET = frozenset({"password", "token", "secret", "key"})
+_SECRET = frozenset({"password", "proof", "token", "secret", "key"})
 
 #: What a log line holds of a person's words (#205): how much was said and a digest that proves
 #: which words, never the words. A message refused at the gate, or accepted, is not something a log

@@ -83,17 +83,21 @@ MUTATIONS = [
      '    return actions.Actor(id=subject.id or "",\n'),
 
     ("a named person keeps the label they sent",
-     _APP, '                         label="" if known else label)\n',
-     '                         label=label)\n'),
+     _APP, '                         label="" if known else label,\n',
+     '                         label=label,\n'),
 
     ("the header is read a second time, outside `_label_of`",
-     _APP, "    return _actor_of(request, _subject(request), label=_label_of(request))\n",
+     _APP, ("    return _actor_of(request, _subject(request), label=_label_of(request),\n"
+     "                     credential=_credential_of(request))\n"),
      '    return _actor_of(request, _subject(request),\n'
-     '                     label=request.headers.get("x-beeverforge-actor", ""))\n'),
+     '                     label=request.headers.get("x-beeverforge-actor", ""),\n'
+     '                     credential=_credential_of(request))\n'),
 
     ("the label is not carried at all, so a script on a shared token cannot say what it is",
-     _APP, "    return _actor_of(request, _subject(request), label=_label_of(request))\n",
-     '    return _actor_of(request, _subject(request), label="")\n', _LABEL_TEST),
+     _APP, ("    return _actor_of(request, _subject(request), label=_label_of(request),\n"
+     "                     credential=_credential_of(request))\n"),
+     '    return _actor_of(request, _subject(request), label="",\n'
+     '                     credential=_credential_of(request))\n', _LABEL_TEST),
 
     ("the audit line no longer prints the label",
      _ACTIONS,

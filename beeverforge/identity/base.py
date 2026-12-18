@@ -65,6 +65,29 @@ class Subject:
         return bool(self.id) and self.via != ANONYMOUS
 
 
+#: What `step_up` answers (`StepUp.state`): the person proved who they are inside the window, they
+#: must do it again (`how` says how), or this provider cannot ask (`how` says why).
+FRESH = "fresh"
+NEEDED = "needed"
+UNAVAILABLE = "unavailable"
+
+
+@dataclass(frozen=True)
+class StepUp:
+    """Whether a signed-in person has proved who they are RECENTLY ENOUGH for one sensitive act.
+
+    A value, never an exception: the caller turns `needed` and `unavailable` into two different
+    refusals, and an `unavailable` is a refusal too — never a wave-through."""
+
+    state: str
+    #: For `needed`, what the person does; for `unavailable`, why nobody can. One sentence.
+    how: str = ""
+
+    @property
+    def satisfied(self) -> bool:
+        return self.state == FRESH
+
+
 #: The three doors the panel mounts for a provider that has a login (#33) — the OIDC row's
 #: redirect, the local row's form — and the cookie the panel already reads. Named HERE, once,
 #: because the page, the gate's 401 and the routes must agree on the spelling, and because
@@ -100,7 +123,12 @@ class IdentityProvider(Protocol):
                                     to look — a store of its own that would not answer. The door
                                     then refuses with "cannot check" (503) instead of "you are
                                     nobody" (401). `None` still means what it says everywhere
-                                    else; only a non-empty `str` is a declaration.
+                                    else; only a non-empty `str` is a declaration;
+      `step_up(subject, *, credential, within, proof="") -> StepUp`
+                                    whether `subject` proved who they are within the last `within`
+                                    seconds, for the acts that ask it (a production approval). A
+                                    row that declares none is `unavailable` to them, and an act
+                                    that needs a step-up and gets that is refused.
     """
 
     def identify(self, *, credential: str, via: str = "") -> Subject | None:

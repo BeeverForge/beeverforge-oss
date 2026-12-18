@@ -64,7 +64,15 @@ import logging
 from collections.abc import Collection, Mapping
 
 from beeverforge import former_names
-from beeverforge.identity.base import LOGIN_PATH, UNKNOWN, Subject
+from beeverforge.identity.base import (
+    FRESH,
+    LOGIN_PATH,
+    NEEDED,
+    UNAVAILABLE,
+    UNKNOWN,
+    StepUp,
+    Subject,
+)
 from beeverforge.login_names import (
     BOARD_PEOPLE_ENV,
     BOARD_SHARED_ENV,
@@ -265,6 +273,27 @@ class LocalIdentity:
         except Exception as exc:  # noqa: BLE001 — an identity provider never takes the door down
             log.warning("the local identity provider could not read a credential (%s)", exc)
             return None
+
+    def step_up(self, subject: Subject, *, credential: str, within: int, proof: str = "") -> StepUp:
+        """Whether `subject` can type their OWN password now — the one in the people store, the one
+        that signed them in, not a second one. `within` and `credential` are not used: this
+        provider keeps no sign-in time, so it asks again every time. A person with no password of
+        their own (a deployment's token row) cannot step up, which is `unavailable`, not
+        `needed`: nothing they type would ever satisfy it."""
+        from beeverforge.approvals import _password_matches
+
+        try:
+            person = self._readable().snapshot().people.get(str(subject.id or ""))
+        except Exception as exc:  # noqa: BLE001 — a step-up answers as a value, never raises
+            log.warning("the local identity provider could not read the people store (%s)", exc)
+            return StepUp(UNAVAILABLE, "the people store could not be read, so nobody's password "
+                                       "can be checked")
+        if person is None or not person.password_hash:
+            return StepUp(UNAVAILABLE, f"{subject.id or 'this caller'} has no password of their "
+                                       f"own in this deployment's people store")
+        if proof and _password_matches(str(proof), person.password_hash):
+            return StepUp(FRESH)
+        return StepUp(NEEDED, "type your own password again to approve")
 
     def _session_of(self, token: str):
         """The registered person holding this session, or None — and None with `unavailable()`

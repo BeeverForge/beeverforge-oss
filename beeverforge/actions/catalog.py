@@ -1887,10 +1887,104 @@ def _approval_denied(approver: str = "") -> Outcome:
                     "operator)")
 
 
+#: How long ago, in seconds, an approver must have proved who they are for an approval to count.
+#: Unset or `0` means the deployment asks for no step-up (ADR-0057 D4); a value that is not a
+#: whole number of seconds is a misconfiguration and is read as the safe direction, five minutes.
+STEP_UP_WINDOW_ENV = "BEEVERFORGE_APPROVAL_STEP_UP_SECONDS"
+_STEP_UP_DEFAULT_SECONDS = 300
+
+
+def _step_up_window() -> int:
+    import os
+
+    raw = os.environ.get(STEP_UP_WINDOW_ENV, "").strip()
+    if not raw:
+        return 0
+    try:
+        return max(0, int(raw))
+    except ValueError:
+        log.error("BEEVERFORGE_STEP_UP_WINDOW_UNREADABLE %s=%r is not a whole number of seconds "
+                  "— asking for a step-up within %d", STEP_UP_WINDOW_ENV, raw,
+                  _STEP_UP_DEFAULT_SECONDS)
+        return _STEP_UP_DEFAULT_SECONDS
+
+
+def _holds_the_approver_role(subject, allowed: list[str]) -> bool:
+    """Whether the signed-in person IS one of the project's approvers: their id, or a group their
+    provider asserts, is on the allowlist. Exact equality and nothing looser, as `policy.authz`."""
+    names = set(allowed)
+    return subject.id in names or any(group in names for group in subject.groups)
+
+
+def _step_up_refusal(by: Actor, *, proof: str) -> Outcome | None:
+    """`None` when this deployment asks for no step-up or the person satisfied it; otherwise the
+    refusal. A provider that cannot ask is a refusal too, never a wave-through."""
+    window = _step_up_window()
+    if not window:
+        return None
+    from beeverforge.identity import build_identity
+    from beeverforge.identity.base import StepUp
+    from beeverforge.util.causes import first_message
+
+    try:
+        ask = getattr(build_identity(), "step_up", None)
+        answer = (ask(by.subject, credential=by.credential, within=window, proof=proof)
+                  if ask else StepUp("unavailable", "this deployment's identity provider cannot "
+                                                    "ask a person to prove who they are again"))
+    except Exception as exc:  # noqa: BLE001 — a step-up that breaks refuses, with the cause
+        log.warning("BEEVERFORGE_STEP_UP_FAILED %s", first_message(exc))
+        answer = StepUp("unavailable", "the identity provider could not be asked")
+    if answer.satisfied:
+        return None
+    if answer.state == "needed":
+        return refused(DENIED, f"production needs you to prove who you are again within the last "
+                               f"{window} seconds — {answer.how}")
+    return refused(UNAVAILABLE, f"production needs a step-up within {window} seconds and it "
+                                f"cannot be asked on this deployment — {answer.how} (tell the "
+                                f"operator)")
+
+
+def _who_approves(by: Actor, allowed: list[str], *, approver: str, password: str,
+                  proof: str) -> tuple[str, bool, Outcome | None]:
+    """`(the approver to record, deprecated path used, None)` or `("", False, the refusal)`.
+
+    A SIGNED-IN PERSON IS THE APPROVER (#1231): they must hold the role, and anything typed into
+    `approver`/`password` changes nothing — another person's name and password cannot rescue a
+    caller who is not one. The name-and-password path is the break-glass of a caller who is NOT
+    signed in as a person (the CLI, a script on a shared token), and says so."""
+    named = getattr(by, "subject", None)
+    subject = named if named is not None and named.known else None
+    if subject is not None:
+        if not _holds_the_approver_role(subject, allowed):
+            log.warning("BEEVERFORGE_APPROVAL_NOT_AN_APPROVER %s is not an approver here",
+                        subject.id)
+            return "", False, refused(DENIED, f"{subject.id} is not an approver of this project — "
+                                              f"ask whoever owns the host to grant the role")
+        bad = _step_up_refusal(by, proof=proof)
+        return (subject.id, False, None) if bad is None else ("", False, bad)
+    if not (approver and password):
+        return "", False, refused(
+            DENIED, "a production release is approved by a named person — sign in with your own "
+                    "credential and hold the approver role")
+    from beeverforge.approvals import verify_approver
+
+    if not verify_approver(approver, password, allowed):
+        return "", False, _approval_denied(approver)
+    log.warning("BEEVERFORGE_APPROVER_PASSWORD_DEPRECATED a production release was approved with "
+                "a name and a password from the approver store — sign in and approve with your "
+                "own credential; this path is removed in a later release")
+    return approver, True, None
+
+
+_DEPRECATED_NOTE = (" The approver/password path is deprecated — sign in and approve with your "
+                    "own credential.")
+
+
 # ── approve_prod — answer the durable release gate ──────────────────────────────────────────────
 
-async def _approve_prod(*, project: str, issue: str, version: str, approver: str, password: str,
-                        by: Actor, comment: str = "") -> Outcome:
+async def _approve_prod(*, project: str, issue: str, version: str, by: Actor,
+                        approver: str = "", password: str = "", proof: str = "",
+                        comment: str = "") -> Outcome:
     """Deliver an authenticated human decision on a job's production-release gate, as a durable
     signal to the parked workflow (D-12) — the human-in-the-loop path of the runtime.
 
@@ -1908,10 +2002,10 @@ async def _approve_prod(*, project: str, issue: str, version: str, approver: str
     found, bad = _project(project)
     if bad:
         return bad
-    from beeverforge.approvals import verify_approver
-
-    if not verify_approver(approver, password, _prod_allowlist(found)):
-        return _approval_denied(approver)
+    approver, deprecated, bad = _who_approves(by, _prod_allowlist(found), approver=approver,
+                                              password=password, proof=proof)
+    if bad:
+        return bad
     client, bad = await _connected()
     if bad:
         return bad
@@ -1937,14 +2031,16 @@ async def _approve_prod(*, project: str, issue: str, version: str, approver: str
     if bad:
         return bad
     return _after_the_door(moved, done(
-        f"#{issue}: production release ({version}) approved by {approver}.",
-        project=found.name, issue=issue, version=version, approver=approver, signaled=True))
+        f"#{issue}: production release ({version}) approved by {approver}."
+        f"{_DEPRECATED_NOTE if deprecated else ''}",
+        project=found.name, issue=issue, version=version, approver=approver, signaled=True,
+        **({"deprecated": True} if deprecated else {})))
 
 
 # ── promote — run the release in this process ───────────────────────────────────────────────────
 
-async def _promote(*, project: str, issue: str, version: str, approver: str, password: str,
-                   by: Actor, comment: str = "") -> Outcome:
+async def _promote(*, project: str, issue: str, version: str, by: Actor, approver: str = "",
+                   password: str = "", proof: str = "", comment: str = "") -> Outcome:
     """Authenticated human action to release to prod (ADR-0001 D-12), run synchronously in this
     process rather than signalled to a durable workflow — the local/dev path, where there is no
     parked Temporal job waiting for the answer because the ticket was never durable to begin with.
@@ -1956,7 +2052,6 @@ async def _promote(*, project: str, issue: str, version: str, approver: str, pas
     the real message (`perform`'s catch-all), where it used to be a bare 500."""
     from beeverforge.adapters.environment.registry import build_observer
     from beeverforge.adapters.tracker.registry import build_tracker
-    from beeverforge.approvals import verify_approver
     from beeverforge.observability.registry import journal_for
     from beeverforge.orchestrator.promotion import PromotionRunner
     from beeverforge.paths import events_file
@@ -1970,8 +2065,10 @@ async def _promote(*, project: str, issue: str, version: str, approver: str, pas
     if bad:
         return bad
     p, manifest, forge = _forge_and_manifest(project)
-    if not verify_approver(approver, password, manifest.prod_approvers):
-        return _approval_denied(approver)
+    approver, deprecated, bad = _who_approves(by, manifest.prod_approvers, approver=approver,
+                                              password=password, proof=proof)
+    if bad:
+        return bad
     # EACH AXIS ASKS ITS OWN (#162). `token_from_env()` was `BEEVERFORGE_BOT_TOKEN`, else a minted
     # GitHub App installation token — one vendor's credential, handed to a tracker and to an
     # observer on a path that names no vendor. It also OVERRODE a project's own PAT, because an
@@ -2000,8 +2097,10 @@ async def _promote(*, project: str, issue: str, version: str, approver: str, pas
 
     the_outcome_goes_through_the_door(p, f"#{issue.lstrip('#')}", result,
                                       tracker=getattr(runner, "tracker", None))
-    return done(f"#{issue}: {result.note or result.state.value}",
-                project=p.name, issue=issue, state=result.state.value, note=result.note)
+    return done(f"#{issue}: {result.note or result.state.value}"
+                f"{_DEPRECATED_NOTE if deprecated else ''}",
+                project=p.name, issue=issue, state=result.state.value, note=result.note,
+                **({"deprecated": True} if deprecated else {}))
 
 
 # ── merge / adjust / discard — the human-gated PR becomes a question (#68, C-32) ────────────────
@@ -14689,16 +14788,16 @@ CATALOG: dict[str, ActionSpec] = {
             summary="answer a job's production-release gate — the parked workflow is waiting on it",
             run=_approve_prod,
             refuses=(DENIED, NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),
-            required=("project", "issue", "version", "approver", "password"),
-            optional=("comment",),
+            required=("project", "issue", "version"),
+            optional=("comment", "approver", "password", "proof"),
         ),
         ActionSpec(
             name="promote",
             summary="run the staging→production promotion for a ticket in this process",
             run=_promote,
             refuses=(DENIED, NOT_FOUND, UNAVAILABLE),
-            required=("project", "issue", "version", "approver", "password"),
-            optional=("comment",),
+            required=("project", "issue", "version"),
+            optional=("comment", "approver", "password", "proof"),
         ),
         ActionSpec(
             name="ask",

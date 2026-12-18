@@ -2099,7 +2099,7 @@ def test_the_merge_rows_never_touch_the_release_machinery():
 
     tree = parsed(Path("beeverforge/actions/catalog.py"))
     forbidden = {"verify_approver", "approve_job", "PromotionRunner", "release_prod",
-                 "_prod_allowlist", "_approval_denied"}
+                 "_prod_allowlist", "_approval_denied", "_who_approves"}
     for name in ("_merge", "_adjust", "_discard", "_answer_gate"):
         fn = next(n for n in ast.walk(tree)
                   if isinstance(n, ast.AsyncFunctionDef | ast.FunctionDef) and n.name == name)
@@ -2118,7 +2118,12 @@ def test_the_release_rows_still_DO_touch_it():
         fn = next(n for n in ast.walk(tree)
                   if isinstance(n, ast.AsyncFunctionDef | ast.FunctionDef) and n.name == name)
         used = {getattr(n, "id", None) or getattr(n, "attr", "") for n in ast.walk(fn)}
-        assert "verify_approver" in used, f"{name} no longer checks the approver's password"
+        # the check is `_who_approves`'s since #1231: the row asks it, and it holds the password
+        assert "_who_approves" in used, f"{name} no longer asks who approves"
+    helper = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)
+                  and n.name == "_who_approves")
+    assert "verify_approver" in {getattr(n, "id", None) or getattr(n, "attr", "")
+                                 for n in ast.walk(helper)}
 
 
 # ── diagnose — the last row to move, and the layer gap it closes ─────────────────────────────────

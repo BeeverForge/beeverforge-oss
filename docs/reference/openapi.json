@@ -8981,14 +8981,6 @@
       },
       "PromoteBody": {
         "properties": {
-          "approver": {
-            "type": "string",
-            "title": "Approver"
-          },
-          "password": {
-            "type": "string",
-            "title": "Password"
-          },
           "version": {
             "type": "string",
             "title": "Version"
@@ -8997,12 +8989,25 @@
             "type": "string",
             "title": "Comment",
             "default": ""
+          },
+          "proof": {
+            "type": "string",
+            "title": "Proof",
+            "default": ""
+          },
+          "approver": {
+            "type": "string",
+            "title": "Approver",
+            "default": ""
+          },
+          "password": {
+            "type": "string",
+            "title": "Password",
+            "default": ""
           }
         },
         "type": "object",
         "required": [
-          "approver",
-          "password",
           "version"
         ],
         "title": "PromoteBody"
