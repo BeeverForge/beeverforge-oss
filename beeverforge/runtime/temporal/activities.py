@@ -1223,6 +1223,103 @@ async def _the_area_map_in_its_budget(project) -> dict[str, list[str]] | None:
         return None
 
 
+def _the_serial_paths_of(project) -> tuple[list[str], str] | None:
+    """The project's serial paths and the sentence its manifest refused them with (#1323), read the
+    way `_the_area_map_of` reads the area map. None when the manifest could not be read: the scan
+    then holds a card for the areas alone, as it did before there were serial paths."""
+    try:
+        from beeverforge.loader import load_manifest
+
+        manifest = load_manifest(project)
+        return list(manifest.serial_paths), str(manifest.serial_paths_problem or "")
+    except Exception as exc:
+        activity.logger.info("no serial paths read for %s (%s)", getattr(project, "name", "?"),
+                             str(exc)[:120])
+        return None
+
+
+async def _the_serial_paths_in_its_budget(project) -> tuple[list[str], str] | None:
+    """`_the_serial_paths_of`, off the event loop and bounded: not read in its budget, not read."""
+    try:
+        return await asyncio.wait_for(asyncio.to_thread(_the_serial_paths_of, project),
+                                      timeout=60)
+    except Exception as exc:
+        activity.logger.info("the serial paths of %s were not read in time (%s)",
+                             getattr(project, "name", "?"), str(exc)[:120])
+        return None
+
+
+async def _what_each_card_touches_on_a_serial_path(
+        project, globs: list[str], area_map, admitted: list[str], running: list[str],
+        cards: dict[str, object]) -> tuple[dict[str, list[str] | None], dict[str, str]]:
+    """`(serials, causes)` (#1323): for each waiting card and each running one, the serial paths it
+    touches, or None with the cause when that could not be read.
+
+    THE PLATFORM READS: the cards (the board, already read by this scan or by `get_ticket`) and,
+    for each RUNNING card, its pull request's own files (`pr_for_head`, `changed_files`, each
+    bounded and off the event loop) — what the job changes, beside what its card predicted. A card
+    with no pull request yet is read by its text; a pull request whose files cannot be read is
+    None, never "touches nothing"; a forge that has no list of files is not asked."""
+    from beeverforge import areas as _areas
+    from beeverforge.adapters.forge.base import changed_files_of
+    from beeverforge.namespace import job_branch
+
+    serials: dict[str, list[str] | None] = {}
+    causes: dict[str, str] = {}
+    for ref in admitted:
+        if cards.get(ref) is None:
+            serials[ref], causes[ref] = None, "the card could not be read"
+        else:
+            serials[ref] = _areas.serial_touched(cards[ref], area_map, globs)
+    forge, forge_cause = None, ""
+    if running:
+        try:
+            forge = _forge_for(project)
+        except Exception as exc:
+            forge_cause = f"the forge could not be reached ({str(exc)[:100]})"
+    for ref in running:
+        card = cards.get(ref)
+        if card is None:
+            serials[ref], causes[ref] = None, "the card could not be read"
+            continue
+        files: list[str] = []
+        try:
+            if forge is None:
+                raise RuntimeError(forge_cause)
+            pr = await asyncio.wait_for(
+                asyncio.to_thread(forge.pr_for_head, job_branch(ref.lstrip("#"))), timeout=30)
+            if pr and callable(getattr(forge, "changed_files", None)):
+                changed = await asyncio.wait_for(
+                    asyncio.to_thread(changed_files_of, forge, pr=str(pr)), timeout=60)
+                if changed is None:
+                    raise RuntimeError("the files of its pull request could not be read")
+                files = [c.path for c in changed]
+            serials[ref] = _areas.serial_touched(card, area_map, globs, files=files)
+        except Exception as exc:
+            activity.logger.warning("BEEVERFORGE_SERIAL_UNREAD #%s: what it touches could not be "
+                                    "read (%s) — a card that touches a serial path waits",
+                                    ref.lstrip("#"), str(exc)[:120])
+            serials[ref], causes[ref] = None, str(exc)[:120] or type(exc).__name__
+    return serials, causes
+
+
+def _record_the_serial_waits(project, tracker, admitted: list[str], held: dict) -> None:
+    """The waits on a serial path begun in this scan, and those that ended, on the cards' records
+    (`lifecycle/serial_hold.py`, #1323). Never raises."""
+    from beeverforge.lifecycle import serial_hold
+    from beeverforge.runtime import lanes, overlap
+
+    language = getattr(project, "language", None)
+    for ref in admitted:
+        hold = held.get(ref)
+        if hold is not None and hold.area in overlap.SERIAL_KINDS:
+            said = lanes.said_overlaps(project.name, ref, hold.behind, hold.area,
+                                       unread=hold.unread, detail=hold.detail, language=language)
+            serial_hold.record_held(project, ref, hold, said=said, tracker=tracker)
+        else:
+            serial_hold.record_lifted(project, ref, tracker=tracker)
+
+
 def _tracker_for(project):
     """A tracker bound to `project` — chosen by the REGISTRY, never named here.
 
@@ -7283,7 +7380,8 @@ _READ_THE_MAP = object()
 
 async def not_beside_an_overlapping_card(project, lane: int, running: list, admitted: list[str],
                                          read: dict[str, object], *, tracker,
-                                         area_map=_READ_THE_MAP) -> tuple[list[str], dict]:
+                                         area_map=_READ_THE_MAP,
+                                         serial=_READ_THE_MAP) -> tuple[list[str], dict]:
     """`(admitted, holds)`: `admitted` without the cards whose areas overlap a running card's, or
     an earlier card's of this scan, and for each held card the `Hold` that says behind which card
     and in which area (#1163). The running cards are those whose jobs hold a place in the lane,
@@ -7301,7 +7399,15 @@ async def not_beside_an_overlapping_card(project, lane: int, running: list, admi
     (one `get_ticket`, bounded, off the event loop). A card that cannot be read — the tracker
     failed or timed out — has no areas: it is `None`, and what that touches is a guess nobody
     makes, so the waiting card is HELD with a sentence that says so and nothing is parked or
-    moved. With one lane, or the project's `hold_overlap` off, `admitted` is returned as it came."""
+    moved. With one lane, or the project's `hold_overlap` off, `admitted` is returned as it came.
+
+    SERIAL PATHS (#1323): when the manifest names `serial_paths:`, two cards that touch one never
+    start together, whatever their areas. A running card's touched paths are read from its pull
+    request's files through the forge (`_what_each_card_touches_on_a_serial_path`); a card, a pull
+    request or a manifest list that cannot be read HOLDS the card that touches a serial path (or
+    every card with one ahead, for a refused list), with one sentence naming the cause, and
+    nothing is started on a guess or parked. The wait and its end are written on the card's
+    record. A manifest with no serial paths reads nothing more and records nothing."""
     from beeverforge import areas as _areas
     from beeverforge.runtime import overlap
     from beeverforge.runtime.waits import waits_of as card_waits
@@ -7314,8 +7420,10 @@ async def not_beside_an_overlapping_card(project, lane: int, running: list, admi
     # it must hold that card, not be held behind it (review of #1163, F1)
     theirs = [str(r) for r in running if r not in (None, "")]
     found: dict[str, list[str] | None] = {}
+    cards: dict[str, object] = {}
     for ref in admitted:
         card = read.get(ref)
+        cards[ref] = card
         found[ref] = None if card is None else _areas.of_card(card, area_map)
     for ref in theirs:
         card = read.get(ref)
@@ -7323,6 +7431,7 @@ async def not_beside_an_overlapping_card(project, lane: int, running: list, admi
             if card is None:
                 card = await asyncio.wait_for(
                     asyncio.to_thread(tracker.get_ticket, ref.lstrip("#")), timeout=30)
+            cards[ref] = card
             found[ref] = _areas.of_card(card, area_map)
         except Exception as exc:  # noqa: BLE001 — an unread card is held on, never guessed at
             activity.logger.warning("BEEVERFORGE_OVERLAP_UNREAD #%s: its areas could not be read "
@@ -7330,7 +7439,18 @@ async def not_beside_an_overlapping_card(project, lane: int, running: list, admi
                                     ref.lstrip("#"), str(exc)[:120])
             found[ref] = None
     depends = {ref: card_waits(read.get(ref)) for ref in admitted}
-    kept, held = overlap.decide(admitted, theirs, found, depends_on=depends)
+    if serial is _READ_THE_MAP:
+        serial = await _the_serial_paths_in_its_budget(project)
+    globs, refused = serial if serial is not None else ([], "")
+    serials, causes = None, {}
+    if globs and not refused:
+        serials, causes = await _what_each_card_touches_on_a_serial_path(
+            project, globs, area_map if isinstance(area_map, dict) else {}, admitted,
+            theirs, cards)
+    kept, held = overlap.decide(admitted, theirs, found, depends_on=depends, serials=serials,
+                                serial_cause=causes, serial_refused=refused)
+    if globs or refused:
+        await asyncio.to_thread(_record_the_serial_waits, project, tracker, admitted, held)
     for ref, hold in held.items():
         activity.logger.info("BEEVERFORGE_OVERLAP_WAITS #%s waits behind #%s: %s", ref.lstrip("#"),
                              hold.behind.lstrip("#"), hold.area)

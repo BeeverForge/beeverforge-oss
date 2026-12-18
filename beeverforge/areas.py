@@ -25,7 +25,8 @@ from typing import NamedTuple
 from beeverforge.techlead.voice import say
 
 __all__ = ["ROOT", "UNKNOWN", "Found", "area_fields", "area_of", "of_card", "paths_in",
-           "read_map", "record_in", "record_of", "resolve", "sentence", "with_record"]
+           "read_map", "read_serial_paths", "record_in", "record_of", "resolve", "sentence",
+           "serial_touched", "with_record"]
 
 ROOT = "root"
 UNKNOWN = "unknown"
@@ -70,6 +71,31 @@ def read_map(raw: object) -> tuple[dict[str, list[str]], str]:
                 return {}, _bad(name, f"the glob {glob!r} must be relative to the repository")
         out[name.strip()] = [g.strip() for g in globs]
     return out, ""
+
+
+def _refused_serial(why: str) -> str:
+    return f"the serial paths are refused: {why}, so no card is started beside another."
+
+
+def read_serial_paths(raw: object) -> tuple[list[str], str]:
+    """`(globs, "")` for a well-formed list of serial paths (#1323), or `([], one sentence)` naming
+    the first bad one. Never raises. The sentence is not "no serial paths": the scan reads it as a
+    list it cannot trust and starts no card beside another."""
+    if raw is None:
+        return [], ""
+    if not isinstance(raw, list):
+        return [], _refused_serial("`serial_paths` must be a list of path globs")
+    out: list[str] = []
+    for glob in raw:
+        if not isinstance(glob, str) or not glob.strip():
+            return [], _refused_serial(f"every glob must be a non-empty string (got {glob!r})")
+        g = glob.strip()
+        if g.startswith("/") or ".." in g.split("/"):
+            return [], _refused_serial(f"the glob {glob!r} must be relative to the repository")
+        if g.count("[") != g.count("]"):
+            return [], _refused_serial(f"the glob {glob!r} has an unclosed bracket")
+        out.append(g)
+    return list(dict.fromkeys(out)), ""
 
 
 def _clean(path: str) -> str:
@@ -166,6 +192,24 @@ def of_card(card, area_map: Mapping[str, Sequence[str]] | None) -> list[str]:
     text = "\n".join([str(getattr(card, "objective", "") or ""),
                       *(c.text for c in getattr(card, "acceptance_criteria", []) or [])])
     return resolve(card_areas=[], sizer_paths=[], text=text, area_map=area_map).areas
+
+
+def serial_touched(card, area_map: Mapping[str, Sequence[str]] | None, serial: Sequence[str], *,
+                   files: Sequence[str] = ()) -> list[str]:
+    """The serial paths (#1323) `card` touches: those that a path its text names, a file of its
+    pull request (`files`), or a glob of one of its areas falls under. A glob stands for the files
+    it covers, so an area declared as `migrations/**` touches the serial path `migrations/**`."""
+    from beeverforge.orchestrator.validation import _touches
+
+    # THE WHOLE BODY, not only the objective and the criteria the areas read: a path the card names
+    # anywhere is one it may touch, and a serial path held on a false guess only waits (#1323)
+    text = "\n".join([str(getattr(card, "objective", "") or ""),
+                      *(c.text for c in getattr(card, "acceptance_criteria", []) or []),
+                      str(getattr(card, "raw", "") or "")])
+    named = [*paths_in(text), *(_clean(f) for f in files)]
+    for area in record_of(str(getattr(card, "raw", "") or ""))[0]:
+        named.extend(_clean(g) for g in (area_map or {}).get(area, ()))
+    return [g for g in serial if any(_touches(p, g) for p in named if p)]
 
 
 def _fence(body: str) -> tuple[dict, str]:

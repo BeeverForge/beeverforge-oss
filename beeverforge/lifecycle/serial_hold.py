@@ -1,0 +1,88 @@
+"""A card waits behind another on a serial path, and the wait ends — written on the card's record
+(`held_behind` and `hold_lifted`, #1323).
+
+The queue holds a card whose predicted files meet another card's on a serial path the manifest
+names (`runtime/overlap.py`). The board says the wait in the lane's own sentence; THE RECORD says it
+for whoever reads the card's story later: the card it waited behind and the path, once when the
+wait began and once when it ended — never once per scan, so a card that waits for an hour leaves
+two rows and not sixty.
+
+Through the card's door (`transition`), so each row is kept like every other. NEVER RAISES, AND
+NEVER CHANGES WHAT THE QUEUE DECIDED: a row the door could not write is said in the log by name, and
+the hold stands.
+"""
+
+from __future__ import annotations
+
+import logging
+
+log = logging.getLogger("beeverforge.lifecycle.serial_hold")
+
+BY = "the factory"
+#: What the lift is recorded with: the card is held no more, and why that is true.
+LIFTED_WHY = "the card it waited behind no longer holds the serial path with it"
+
+
+def _latest(project, card: str, tracker):
+    """The newest `held_behind` or `hold_lifted` row of `card`, None when it has neither. RAISES
+    when the record cannot be read: an unread history is not an empty one."""
+    from beeverforge.contracts.refs import canonical_ref
+    from beeverforge.lifecycle import record
+    from beeverforge.lifecycle.ports import Ports
+    from beeverforge.lifecycle.table import CardEvent
+
+    ports = Ports(project, tracker=tracker, board=None, columns={})
+    history = record.read(ports.sink(), ports.name, canonical_ref(card))
+    ours = {CardEvent.HELD_BEHIND.value, CardEvent.HOLD_LIFTED.value}
+    return next((r for r in reversed(history.rows) if r.event in ours), None)
+
+
+def _write(project, card: str, event, *, why: str, facts: dict, tracker) -> bool:
+    from beeverforge.lifecycle.card import transition
+
+    moved = transition(project, str(card), event, by=BY, why=why, facts={**facts, "note": ""},
+                       tracker=tracker, board=None, columns={}, publish=False)
+    if moved.refused:
+        log.warning("BEEVERFORGE_SERIAL_HOLD_UNRECORDED project=%s card=%s event=%s — %s",
+                    getattr(project, "name", "?"), card, event.value, moved.refused[:160])
+        return False
+    return moved.recorded
+
+
+def record_held(project, card: str, hold, *, said: str = "", tracker=None) -> bool:
+    """Record that `card` waits behind `hold.behind` on a serial path, and say whether it is on the
+    record. A wait already recorded as the same one is not recorded again."""
+    from beeverforge.lifecycle.table import CardEvent
+    from beeverforge.runtime.overlap import SERIAL
+
+    facts = {"behind": str(hold.behind), "cause": str(hold.area),
+             "path": str(hold.detail) if hold.area == SERIAL else "",
+             "detail": str(hold.detail)}
+    try:
+        last = _latest(project, card, tracker)
+        if (last is not None and last.event == CardEvent.HELD_BEHIND.value
+                and all(last.facts.get(k) == v for k, v in facts.items())):
+            return True
+        return _write(project, card, CardEvent.HELD_BEHIND, why=said, facts=facts, tracker=tracker)
+    except Exception as exc:
+        log.warning("BEEVERFORGE_SERIAL_HOLD_UNRECORDED project=%s card=%s — %s",
+                    getattr(project, "name", "?"), card, str(exc)[:160])
+        return False
+
+
+def record_lifted(project, card: str, *, tracker=None) -> bool:
+    """Record that the wait of `card` ended, naming the card and the path it waited on — only when
+    its latest row is a wait, so a card never waited is not "let go" and a lift is written once."""
+    from beeverforge.lifecycle.table import CardEvent
+
+    try:
+        last = _latest(project, card, tracker)
+        if last is None or last.event != CardEvent.HELD_BEHIND.value:
+            return False
+        facts = {k: last.facts.get(k, "") for k in ("behind", "cause", "path", "detail")}
+        return _write(project, card, CardEvent.HOLD_LIFTED, why=LIFTED_WHY, facts=facts,
+                      tracker=tracker)
+    except Exception as exc:
+        log.warning("BEEVERFORGE_SERIAL_HOLD_UNRECORDED project=%s card=%s — %s",
+                    getattr(project, "name", "?"), card, str(exc)[:160])
+        return False

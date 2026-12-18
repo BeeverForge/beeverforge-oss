@@ -125,11 +125,11 @@ MUTATIONS = [
      "        if card in overlaps:  # an overlap",
      "        if False:  # an overlap"),
     ("the unread sentence names the card ahead, whichever could not be read", LANES,
-     "        unread=shown(unread or behind))",
-     "        unread=shown(behind))"),
+     "        unread=shown(unread or behind), detail=detail)",
+     "        unread=shown(behind), detail=detail)"),
     ("the board's record forgets which card could not be read", LANES,
-     "                         unread=str(h.get(\"unread\", \"\") or \"\"))",
-     "                         unread=\"\")"),
+     "                         unread=str(h.get(\"unread\", \"\") or \"\"),\n",
+     "                         unread=\"\",\n"),
 
     # 7. the real queue starts through the poller's start (F4)
     ("REVIEW F4: what the scan returned is taken as started", FLOW,

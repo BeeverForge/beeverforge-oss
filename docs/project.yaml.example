@@ -313,6 +313,15 @@ docs:
 #                               #   without areas.
 # areas_problem: ""             # set by the loader, never written: the sentence naming the bad
 #                               #   entry of a refused `areas:` map, empty when the map is fine.
+# serial_paths: []              # default none — path globs where two cards NEVER run together,
+#   - migrations/**             #   whatever their areas: a migration chain with a single-head
+#                               #   check, a composition root. Two cards that touch one wait, the
+#                               #   second behind the first. Needs a lane above one and the
+#                               #   registry's `hold_overlap` not off. A glob that is not
+#                               #   relative to the repository is refused with one sentence, and
+#                               #   no card then starts beside another.
+# serial_paths_problem: ""      # set by the loader, never written: the sentence naming the bad
+#                               #   glob of a refused `serial_paths:`, empty when the list is fine.
 
 # ── The independent review ───────────────────────────────────────────────────
 # review_mode: advisory         # default advisory — it informs, it never blocks the merge.
