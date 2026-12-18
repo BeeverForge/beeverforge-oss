@@ -51,8 +51,8 @@ MUTATIONS = [
 
     # ── 2. a dry run unless asked ─────────────────────────────────────────────────────────────
     ("settle_stranded writes on a dry run", CATALOG,
-     "        if state.stranded and not applying:\n",
-     "        if False:\n"),
+     "        elif state.stranded and not applying:\n",
+     "        elif False:\n"),
 
     # ── 3. recheck_held reads the same facts, and the door wants the proof ─────────────────────
     ("recheck_held reads only the record", CATALOG,

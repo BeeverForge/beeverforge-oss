@@ -913,6 +913,12 @@ _SAID_TABLE = {
                               "merged, in {tries} tries, so it describes the code as it was "
                               "before: {why}. Nothing waits for it; the next merge and the next "
                               "scheduled refresh try again.",
+        "memory_behind": "The product role's memory of {project} is {hours} hours or more behind "
+                         "its conversations: {lines} lines, {chars} characters, in "
+                         "{conversations} conversations are not read yet, the oldest said at "
+                         "{oldest}. The role does not hold what was said in them. The knowledge "
+                         "tick keeps reading; this is not said again until the memory has "
+                         "caught up.",
         "map_behind_no_cause": "no try ended with a cause of its own, each was interrupted",
         "map_behind_interrupted": "The last try was interrupted: the worker running it stopped "
                                   "answering{at}, as it does when it is restarted.",
@@ -951,6 +957,12 @@ _SAID_TABLE = {
                               "merge de {card}, em {tries} tentativas, e descreve o código como "
                               "era antes: {why}. Nada fica à espera dele; o próximo merge e a "
                               "próxima atualização agendada tentam de novo.",
+        "memory_behind": "A memória do product owner de {project} está {hours} horas ou mais "
+                         "atrás das conversas: {lines} linhas, {chars} caracteres, em "
+                         "{conversations} conversas ainda não foram lidas, a mais antiga dita "
+                         "em {oldest}. O product owner não guarda o que foi dito nelas. A "
+                         "atualização do conhecimento continua a ler; isto não é dito de novo "
+                         "até a memória estar em dia.",
         "map_behind_no_cause": "nenhuma tentativa terminou com uma causa própria, todas foram "
                                "interrompidas",
         "map_behind_interrupted": "A última tentativa foi interrompida: o worker que a executava "
@@ -996,6 +1008,17 @@ def map_behind_said(project, *, issue: str, why: str, tries: int, interrupted: b
     step = " ".join(str(step or "").split()).replace("`", "'")
     return f"{said} " + words["map_behind_interrupted"].format(
         at=words["map_behind_interrupted_at"].format(step=step) if step else "")
+
+
+def memory_behind_said(project, *, hours: float, record: dict) -> str:
+    """What the operators read when the role's memory of its people and product is a day or more
+    behind its conversations (`product/remember.py::late`): numbers and a moment, never a word
+    anybody said."""
+    words = _words(getattr(project, "language", None))
+    return words["memory_behind"].format(
+        project=getattr(project, "name", "") or "", hours=f"{hours:g}",
+        lines=int(record.get("lines") or 0), chars=int(record.get("chars") or 0),
+        conversations=int(record.get("conversations") or 0), oldest=record.get("oldest") or "?")
 
 
 def descriptions_behind_said(project, *, source: str, memory) -> str:

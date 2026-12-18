@@ -473,8 +473,8 @@ def test_the_main_path_says_which_tree_it_is_on_and_the_ci_repair_path_says_the_
 
     src = _source_of(machine_mod)
 
-    assert "self._run_setup(ticket, ws, at_base=not resuming)" in src, (
-        "the main path must pass `at_base=not resuming` — a resume is not the base commit")
+    assert "self._run_setup(ticket, ws, at_base=not from_the_branch)" in src, (
+        "the main path must pass `at_base=not from_the_branch` — neither a resume nor a person's mend is the base commit")
     assert "self._run_setup(ticket, ws)\n" in src, (
         "the CI-repair path checks out an open pull request's branch and must take no baseline")
 

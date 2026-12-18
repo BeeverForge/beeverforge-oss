@@ -142,10 +142,11 @@ MUTATIONS = [
     # re-pinned 2026-09-24: the tick runs two activities now (#269), so its bound is 25 minutes
     # re-pinned again the same day: three (#269 slice 3, the distillation), so 35
     # re-pinned 2026-12-14: the map is tried three times, inside a limit of its own
+    # re-pinned 2026-12-18: the role's memory is read again while it is behind: three and a half hours
     ("overlapping ticks queue instead of being dropped, so the one repository slow enough to "
      "outlast its own interval turns a refresh into a backlog that never drains",
      "beeverforge/runtime/temporal/schedule.py",
-     "            execution_timeout=timedelta(hours=2, minutes=30),\n"
+     "            execution_timeout=timedelta(hours=3, minutes=30),\n"
      "        ),\n"
      "        spec=ScheduleSpec(intervals=[ScheduleIntervalSpec("
      "every=timedelta(hours=every_hours))]),\n"
@@ -154,7 +155,7 @@ MUTATIONS = [
      "\n"
      "\n"
      "async def ensure_okf_refresh",
-     "            execution_timeout=timedelta(hours=2, minutes=30),\n"
+     "            execution_timeout=timedelta(hours=3, minutes=30),\n"
      "        ),\n"
      "        spec=ScheduleSpec(intervals=[ScheduleIntervalSpec("
      "every=timedelta(hours=every_hours))]),\n"

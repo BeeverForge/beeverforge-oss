@@ -586,6 +586,16 @@ treats an unknown or closed card as one it may queue or move. `settle_stranded` 
 `apply=true`: it lists what it would move and why, and never moves an unknown card. A card read
 reads its thread once for its people's comments and its state (#478).
 
+AMENDED 2026-12-18 (#1326): `settle_stranded` with `finish_merged` and `apply` also looks at the work
+columns (In progress, In review), for one kind of card only: one whose change MERGED while no job
+holds it (a job ended from outside before the merge was seen). The Tech Lead's hourly round asks for
+it with `only_work`, so it looks at the work columns alone and moves nothing out of a needs-action column, and `recheck` does the same on demand: a later green run that contains the merge delivers the
+card, else one watch is started on the merge commit (one id per merge, so two looks at once start
+one), else, where the project declares no deploy and no chain after the merge, the merge is the
+delivery and the card goes to Done through its own door. A job on the card, a watch of it that runs
+or ended without delivering, a deploy that went red and waits for a green run, and a record, an
+engine or a forge that cannot be read leave it alone, with a `BEEVERFORGE_MERGED_CARD_LEFT` line.
+
 What people said on a card since it LAST RAN is its next run's instruction, whether or not it ever
 ended: the last ending's cut when it has one (the start door's), else the newest row a job wrote on
 its record (a refusal at its start included), else the last write of its text, else everything

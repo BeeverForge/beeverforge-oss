@@ -25,8 +25,8 @@ _AGREEMENT = ("tests/test_the_memory_writes.py::"
 
 MUTATIONS = [
     ("a platform sentence is handed to the model, not left out of the span", DISTIL,
-     "        spoken = [s for s in addressed if not _is_platform(s)]\n",
-     "        spoken = list(addressed)\n",
+     "    spoken = [s for s in addressed if not _is_platform(s)]\n",
+     "    spoken = list(addressed)\n",
      _AGREEMENT),
     ("distilled_in stops reading the marked tree, so a marked span is read again", DISTIL,
      "    for top in (DISTILLATES, MARKED):\n",

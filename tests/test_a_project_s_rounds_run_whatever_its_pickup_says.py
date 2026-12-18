@@ -307,6 +307,12 @@ def test_the_watch_round_reads_whether_the_projects_pickup_is_on(tmp_path, monke
         return None
 
     monkeypatch.setattr(acts, "_the_rounds_deliveries", _nothing)
+    merged_looked_at: list[str] = []
+
+    async def _merged(project):
+        merged_looked_at.append(project.name)
+
+    monkeypatch.setattr(acts, "_the_rounds_merged_cards", _merged)
     monkeypatch.setattr(acts, "_offer_the_release_to_the_client", _nothing)
     monkeypatch.setattr(acts, "_queued_tickets", lambda project: ["7"])
     monkeypatch.setattr(acts, "_recent_causes", lambda name: {})
@@ -315,6 +321,7 @@ def test_the_watch_round_reads_whether_the_projects_pickup_is_on(tmp_path, monke
     _run(acts.techlead_watch(PROJECT))
 
     assert seen and seen[0].pickup_on is False, seen
+    assert merged_looked_at == [PROJECT], "the hourly round never looked at the merged cards"
 
 
 def test_the_panel_schedules_the_rounds_of_a_project_registered_with_pickup_off(

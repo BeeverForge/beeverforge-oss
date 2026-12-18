@@ -9638,6 +9638,83 @@ def _remember_conversations(project) -> str:
         return "memory: failed"
 
 
+def _do_remember_more(inp: KnowledgeRefreshInput) -> dict:
+    """ANOTHER PASS OF THE ROLE'S MEMORY, because the one before said lines were still unread
+    (`product/remember.py`): the knowledge tick runs this again while `more` is true, bounded by
+    the workflow, so a conversation that grew faster than one pass reads is caught up within the
+    tick and not in a week. `{"said": the pass's sentence, "more": whether to run it again}`.
+    It reads the recall index as the pass before left it - the lines said since are the next tick's.
+    A pass that failed is `more: False` and a word: the tick that follows reads again."""
+    from datetime import UTC, datetime, timedelta
+
+    from beeverforge.product.index.retrieval import said_of
+    from beeverforge.product.remember import read_lag, run
+
+    try:
+        project = ProjectRegistry().get(inp.project)
+        # NOTHING DUE, NOTHING PAID: the pass inside the distillation has just measured the
+        # backlog; when it left no line unread this one does not load the recall index again
+        try:
+            held = read_lag(project) or {}
+        except Exception:  # noqa: BLE001 - an unread record is not 'nothing due'
+            activity.logger.warning("BEEVERFORGE_PRODUCT_REMEMBER_LAG_UNREAD the record of the "
+                                    "memory of %s could not be read; the pass reads", inp.project,
+                                    exc_info=True)
+            held = {}
+        at = _the_moment(held.get("at"))
+        if at is not None and not held.get("lines") and \
+                (datetime.now(UTC) - at) < timedelta(hours=1):
+            return {"said": "memory: nothing due", "more": False}
+        report = run(project, said=said_of(project), budget_seconds=DISTIL_PASS_SECONDS)
+    except Exception:  # noqa: BLE001 - said, and read again at the next tick
+        activity.logger.warning("BEEVERFORGE_PRODUCT_REMEMBER_FAILED the conversations of %s could "
+                                "not be read for the role's memory", inp.project, exc_info=True)
+        return {"said": "memory: failed", "more": False}
+    return {"said": report.sentence(), "more": bool(report.more)}
+
+
+def _the_moment(ts):
+    from datetime import UTC, datetime
+
+    try:
+        moment = datetime.fromisoformat(str(ts or "").replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return moment if moment.tzinfo else moment.replace(tzinfo=UTC)
+
+
+@activity.defn
+async def tell_the_operators_the_memory_is_behind(inp: KnowledgeRefreshInput) -> None:
+    """THE ROLE'S MEMORY IS A DAY OR MORE BEHIND ITS CONVERSATIONS after the tick has ended its
+    passes: said once to the people who run this deployment, as the code map's being behind is
+    (`tell_the_operators_the_map_is_behind`), in numbers and one moment, never a word anybody said.
+    Once for as long as the backlog lasts (`remember.mark_told`); the record forgets it when the
+    memory has caught up."""
+    from beeverforge.observability import factory_health
+    from beeverforge.product import remember
+    from beeverforge.runtime import ready
+
+    def _tell() -> None:
+        project = ProjectRegistry().get(inp.project)
+        hours = factory_health.thresholds()["product_memory_warn_hours"]
+        record = remember.late(project, warn_hours=hours)
+        if record is None:
+            return
+        remember.mark_told(project)
+        ready.tell_the_operators(project, "", ready.memory_behind_said(
+            project, hours=hours, record=record))
+
+    await asyncio.to_thread(_tell)
+
+
+@activity.defn
+async def remember_conversations(inp: KnowledgeRefreshInput) -> dict:
+    """The role's memory read again while it is behind - a cheap model call per span, so it
+    HEARTBEATS between them (`_turning`): a worker that dies mid-pass is noticed within the
+    workflow's heartbeat, not at the activity's ceiling."""
+    return await _turning(lambda _abandoned: _do_remember_more(inp), f"memory of {inp.project}")
+
+
 @activity.defn
 async def distil_conversations(inp: KnowledgeRefreshInput) -> str:
     """#269 slice 3 — the product's quiet conversations distilled, on the knowledge refresh's tick,
@@ -11081,6 +11158,10 @@ async def techlead_watch(project_name: str) -> str:
     # answer (`runtime/temporal/card_comments.py`)
     await _the_rounds_deliveries(project)
 
+    # A MERGED CARD NO JOB HOLDS, in a work column, is taken to its delivery: its job ended from
+    # outside before the merge was seen, and nothing else ever finishes it
+    await _the_rounds_merged_cards(project)
+
     client = engine_client()
 
     # The staging bridge (board #6), on this round because a parked release holds the pipeline and
@@ -11628,6 +11709,31 @@ def _queued_cards_that_will_stop(project) -> list:
     action_sessions.sync_expected(project, found, cards, judged=judged, complete=not why,
                                   language=str(getattr(project, "language", "") or ""))
     return [WillStop(ticket=n.ref, title=n.title, reason=n.reason) for n in found]
+
+
+async def _the_rounds_merged_cards(project) -> None:
+    """The cards a work column (In progress, In review) holds whose change MERGED with no job
+    behind them, taken to their delivery (`settle_stranded`, `only_work`, `finish_merged`): nothing
+    in a needs-action column is looked at or moved. The engine is asked
+    for each card itself before it is touched, so a job that began a moment ago is never
+    delivered from under. Logged; never raises: the round goes on."""
+    from beeverforge import actions
+
+    try:
+        out = await actions.perform("settle_stranded", project=project.name, apply=True,
+                                    only_work=True, finish_merged=True, by=actions.Actor(
+                                        id="techlead", display="the Tech Lead", via="techlead",
+                                        admin=True, scopes=None))
+    except Exception as exc:  # noqa: BLE001 — the round goes on; said by name
+        activity.logger.warning("BEEVERFORGE_MERGED_CARDS_FAILED %s (%s)", project.name,
+                                str(exc)[:160])
+        return
+    if not out.ok:
+        activity.logger.warning("BEEVERFORGE_MERGED_CARDS_REFUSED %s (%s)", project.name,
+                                out.message[:160])
+    if (out.data or {}).get("finished"):
+        activity.logger.info("BEEVERFORGE_MERGED_CARDS_FINISHED %s: %s", project.name,
+                             ", ".join(f"#{c['ref']}" for c in out.data["finished"]))
 
 
 async def _the_rounds_deliveries(project) -> None:
