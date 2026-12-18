@@ -38,9 +38,8 @@ from beeverforge.runtime.temporal.workflow import JobWorkflow
 from beeverforge.testing.local_flow import (
     GH_CHECK_FIELDS,
     GH_COMMENT_FIELDS,
+    ChecksOnPush,
     FakeGh,
-    branch_with_a_gate,
-    run_the_gate,
 )
 from tests import test_a_failing_check_is_read_for_what_it_is as base
 from tests import the_git_bed
@@ -52,6 +51,7 @@ from tests.test_the_repair_brief_states_the_failure_it_was_given import (
     in_the_box,  # noqa: F401 — the fixture: the box's repair with its seams replaced
     on_the_worker,  # noqa: F401 — the fixture: the worker's repair with its seams replaced
 )
+from tests.test_walking_skeleton import FakeForge, FakeTracker, _runner, _sizing_ticket_id
 
 NAME = "opus/semantic-review"
 MARKER = "<!-- beeverforge-opus-semantic-review -->"
@@ -304,16 +304,65 @@ def test_a_repair_stopped_halfway_leaves_the_branch_as_it_was_and_the_next_read_
 
 # ═══ the contract the fake forge is held to ═════════════════════════════════════════════════════
 
-def test_the_fake_gh_answers_the_fields_the_real_gh_does():
+#: WHAT REAL `gh` ANSWERS, recorded from gh 2.102.0 on 2026-12-18 against a pull request whose
+#: required `opus/semantic-review` status was red (bodies cut): `gh pr checks --json nope` lists
+#: the fields it accepts, and `gh pr view --json headRefOid,comments` is what the findings read
+#: asks. The fake is held to THESE, not to constants it carries itself.
+REAL_CHECK_FIELDS = {"bucket", "completedAt", "description", "event", "link", "name", "startedAt",
+                     "state", "workflow"}
+REAL_STATUS_ROW = {"bucket": "fail", "link": "https://github.com/acme/x/actions/runs/50268554358",
+                   "name": NAME, "state": "FAILURE", "workflow": ""}
+REAL_VIEW = {"comments": [{
+    "author": {"login": "github-actions"}, "authorAssociation": "NONE",
+    "body": _review(HEAD, "1. `app.add` returns the wrong sum."),
+    "createdAt": "2026-12-18T01:21:15Z", "id": "IC_kwDOVW_tP88AAAAB0oLiZQ",
+    "includesCreatedEdit": True, "isMinimized": False, "minimizedReason": "",
+    "reactionGroups": [], "url": "https://github.com/acme/x/pull/2#issuecomment-7826760293",
+    "viewerDidAuthor": False}], "headRefOid": HEAD}
+
+
+def test_the_fake_gh_answers_what_the_real_gh_does():
+    assert set(GH_CHECK_FIELDS) == REAL_CHECK_FIELDS
+    assert set(GH_COMMENT_FIELDS) == set(REAL_VIEW["comments"][0])
     gh = FakeGh(head=HEAD, required=(NAME,))
     gh.set_check(NAME, "fail")
     gh.comment(_review())
-    rows = json.loads(gh(["pr", "checks", "1", "--json", "x"]).stdout)
-    assert set(rows[0]) == GH_CHECK_FIELDS
+    fields = ",".join(sorted(REAL_STATUS_ROW))
+    (row,) = json.loads(gh(["pr", "checks", "1", "--json", fields]).stdout)
+    assert set(row) == set(REAL_STATUS_ROW) and row["workflow"] == "" and row["state"] == "FAILURE"
     view = json.loads(gh(["pr", "view", "1", "--json", "headRefOid,comments"]).stdout)
-    assert set(view) == {"headRefOid", "comments"} and set(view["comments"][0]) == GH_COMMENT_FIELDS
-    assert json.loads(gh(["pr", "checks", "1", "--required", "--json", "name"]).stdout) == [
+    assert set(view) == set(REAL_VIEW)
+    assert set(view["comments"][0]) == set(REAL_VIEW["comments"][0])
+    assert view["comments"][0]["author"] == {"login": PUBLISHER}
+    assert json.loads(gh(["pr", "checks", "1", "--required", "--json", "name,bucket"]).stdout) == [
         {"name": NAME, "bucket": "fail"}]
+
+
+def test_the_fake_gh_refuses_a_field_the_real_gh_does_not_know():
+    gh = FakeGh(head=HEAD)
+    gh.set_check(NAME, "fail")
+    for args in (["pr", "checks", "1", "--json", "name,updatedAt"],
+                 ["pr", "view", "1", "--json", "headRefOid,nope"]):
+        got = gh(args)
+        assert got.returncode != 0 and "Unknown JSON field" in got.stderr
+
+
+def test_every_field_the_adapter_asks_of_gh_is_one_the_real_gh_answers():
+    """The adapter's own reads, through the fake: every `--json` field it names is in the recorded
+    list, so a read the fake answers is a read real `gh` answers."""
+    f, gh = _forge(comments=[_review()])
+    decide(checks.read(f, PR))
+    asked = {field for c in gh.calls if "--json" in c
+             for field in c[c.index("--json") + 1].split(",")}
+    view = {"headRefOid", "comments"}
+    assert asked and asked <= REAL_CHECK_FIELDS | view, asked - (REAL_CHECK_FIELDS | view)
+
+
+def test_the_adapter_reads_the_recorded_answer_as_it_reads_the_fakes():
+    f, gh = _forge()
+    gh.comments = REAL_VIEW["comments"]
+    got = f.check_findings(pr=PR, name=NAME)
+    assert "`app.add` returns the wrong sum" in got
 
 
 # ═══ the brief a repair is given ════════════════════════════════════════════════════════════════
@@ -404,63 +453,72 @@ async def test_a_history_recorded_on_a_park_before_this_change_replays():
                    ).replay_workflow(WorkflowHistory.from_json("parked-before-1205", raw))
 
 
+GATE = "python -B -c 'import app; assert app.add(2, 2) == 4'"
+
+
+class _Fixer:
+    """The model, faked: it records the brief the real machine wrote and makes `add` add."""
+
+    def __init__(self):
+        self.briefs: list[str] = []
+
+    def repair(self, *, sandbox, workspace, context, failure_log):
+        self.briefs.append(failure_log)
+        (workspace.path / "app.py").write_text("def add(a, b):\n    return a + b\n")
+        return AgentRunResult(ok=True, summary="made add add", cost_usd=0.01, actions=[])
+
+
 @engine
 async def test_the_watch_repairs_a_failed_review_check_from_its_findings__real_git_real_gate(
-        env, monkeypatch, tmp_path):
-    """REAL CONDITIONS. `_ci_merge_loop` runs on a real engine with the real `read_ci_checks`
-    and the real repair gate. The repository is real git on a job branch; the gate is a real
-    subprocess that is red until the agent's commit lands; the forge is the contract-tested
-    `FakeGh` under the real `GitHubForge`, whose required status is `failure` and whose PR comment
-    carries the marker and the head SHA. Only the model is faked."""
-    root = branch_with_a_gate(
-        f"checks:\n  {NAME}:\n    findings: comment\n    marker: '{MARKER}'\n    author: {PUBLISHER}\n")
+        env, monkeypatch, tmp_path, git_bed):
+    """REAL CONDITIONS. `_ci_merge_loop` runs on a real engine with the real `read_ci_checks`, the
+    real repair gate and the real `JobRunner.repair_ci`, which checks the branch out of a real
+    origin, writes the executor's brief, commits and pushes. The forge is the contract-tested
+    `FakeGh` under the real `GitHubForge`; its CI (`ChecksOnPush`) runs the real gate as a
+    subprocess on every head the branch reaches, red on the change under review, and publishes the
+    review's comment naming that head. Only the model is faked."""
+    repo = the_git_bed.a_repository_with_an_origin(git_bed, tmp_path / "bed")
+    origin = repo.parent / "origin.git"
+    branch = "beeverforge/12"
+
     def git(*args: str) -> str:
-        return subprocess.run(["git", *args], cwd=root, capture_output=True, text=True,
+        return subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True,
                               check=True).stdout.strip()
 
-    def sha() -> str:
-        return git("rev-parse", "HEAD")
+    git("checkout", "-q", "-b", branch)
+    (repo / "app.py").write_text("def add(a, b):\n    return a - b\n")
+    git("add", "-A")
+    git("commit", "-q", "-m", "the change under review")
+    git("push", "-q", "-u", "origin", branch)
+    git("checkout", "-q", "main")
+    git("branch", "-q", "-D", branch)
+    reviewed = git("rev-parse", f"origin/{branch}")
 
-    def count() -> int:
-        return int(git("rev-list", "--count", "HEAD"))
-
-    (root / "app.py").write_text("def add(a, b):\n    return a - b\n")
-    git("commit", "-am", "the change under review")
-    assert run_the_gate(root) != 0, "the gate must be red before the repair"
-    commits_before = count()
-
-    gh = FakeGh(head=sha(), required=(NAME,))
-    gh.set_check(NAME, "fail")
-    gh.comment(_review(gh.head, "1. `app.add` subtracts: it must add."))
+    gh = FakeGh(head="", required=(NAME,))
+    ci = ChecksOnPush(gh, origin=origin, branch=branch, check=NAME, gate=GATE,
+                      review=lambda sha, ok: _review(sha, "no findings" if ok else
+                                                     "1. `app.add` subtracts: it must add."))
+    gh.on_read = ci
     forge = GitHubForge("acme/x")
     vars(forge)["_gh"] = gh  # the seam the adapter itself uses
-    briefs: list[str] = []
-
-    def runner(*a, **kw):
-        def repair_ci(issue, ci_log, pr_url="", human=False):
-            briefs.append(ci_log)
-            (root / "app.py").write_text("def add(a, b):\n    return a + b\n")
-            subprocess.run(["git", "commit", "-am", "fix the findings"], cwd=root, check=True,
-                           capture_output=True)
-            assert run_the_gate(root) == 0, "the real gate is still red after the repair"
-            gh.head = sha()                      # the push
-            gh.set_check(NAME, "pass")           # the review ran again on the new head
-            gh.comment(_review(gh.head, "no findings"))
-            return RunResult(ticket_id=issue, state=JobState.PR_OPEN, pr_url=pr_url)
-        return SimpleNamespace(repair_ci=repair_ci)
+    fixer = _Fixer()
+    shown = FakeForge()
+    shown.display_name = "GitHub"
+    manifest = Manifest.model_validate(yaml.safe_load(
+        f"validate:\n  test: \"{GATE}\"\nchecks:\n  {NAME}:\n    findings: comment\n"
+        f"    marker: '{MARKER}'\n    author: {PUBLISHER}\n"))
+    machine = _runner(repo, FakeTracker(_sizing_ticket_id("12")), manifest, tmp_path,
+                      agent=fixer, forge=shown)
 
     project = SimpleNamespace(name="p", forge=None, tracker=SimpleNamespace(repo="acme/x"))
-    from beeverforge import namespace
-
-    manifest = Manifest.model_validate(yaml.safe_load((root / namespace.MANIFEST).read_text()))
     monkeypatch.setattr(acts, "ProjectRegistry", lambda: SimpleNamespace(get=lambda _n: project))
     monkeypatch.setattr(acts, "_forge_for", lambda _p: forge)
-    monkeypatch.setattr(acts, "_worker_checkout", lambda _p, _r: (root, manifest, "", ""))
+    monkeypatch.setattr(acts, "_worker_checkout", lambda _p, _r: (repo, manifest, "", ""))
     monkeypatch.setattr(acts, "_ref_repo", lambda _p, _i: ("acme/x", ""))
     monkeypatch.setattr(acts, "_runner_view", lambda _p, _i: (project, ""))
     monkeypatch.setattr(acts, "_resolved_image", lambda _p, sandbox: "")
     monkeypatch.setattr(acts, "installed_box_traits", lambda _s: SimpleNamespace(remote=False))
-    monkeypatch.setattr(acts, "build_runner", runner)
+    monkeypatch.setattr(acts, "build_runner", lambda *a, **kw: machine)
     monkeypatch.setattr(acts.time, "sleep", lambda _s: None)
 
     @activity.defn(name="repair_ci")
@@ -471,11 +529,17 @@ async def test_the_watch_repairs_a_failed_review_check_from_its_findings__real_g
                                                                     base.mock_mark)]
                            + [acts.read_ci_checks, repair, _counting_mark], open_for=3)
     reads = [c for c in gh.calls if c[:2] == ["pr", "checks"] and "--required" not in c]
+    pushed = subprocess.run(["git", "--git-dir", str(origin), "rev-parse", branch],
+                            capture_output=True, text=True, check=True).stdout.strip()
 
     assert result.state == JobState.MERGED
-    assert len(briefs) == 1, f"{len(briefs)} CI repairs ran"
-    assert "`app.add` subtracts" in briefs[0] and briefs[0].startswith(FINDINGS_HEADING)
-    assert count() == commits_before + 1, "the branch has no new commit"
+    assert len(fixer.briefs) == 1, f"{len(fixer.briefs)} CI repairs ran"
+    (brief,) = fixer.briefs
+    assert "`app.add` subtracts" in brief and FINDINGS_HEADING in brief
+    assert "review.md" in brief and "reviewed it on GitHub and requested changes" in brief
+    assert pushed != reviewed, "the branch on the forge has no new commit"
+    assert ci.runs == [(reviewed, False), (pushed, True)], (
+        "the real gate did not run red on the reviewed head and green on the pushed one")
     assert len(reads) >= 2, "the checks were not read again after the repair"
     assert _MARKS == [], f"the job parked on a check: {_MARKS}"
 
