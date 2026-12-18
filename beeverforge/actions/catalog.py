@@ -1903,8 +1903,8 @@ def _step_up_window() -> int:
     try:
         return max(0, int(raw))
     except ValueError:
-        log.error("BEEVERFORGE_STEP_UP_WINDOW_UNREADABLE %s=%r is not a whole number of seconds "
-                  "— asking for a step-up within %d", STEP_UP_WINDOW_ENV, raw,
+        log.error("BEEVERFORGE_APPROVAL_STEP_UP_SECONDS_UNREADABLE %s=%r is not a whole number "
+                  "of seconds — asking for a step-up within %d", STEP_UP_WINDOW_ENV, raw,
                   _STEP_UP_DEFAULT_SECONDS)
         return _STEP_UP_DEFAULT_SECONDS
 
@@ -1950,8 +1950,11 @@ def _who_approves(by: Actor, allowed: list[str], *, approver: str, password: str
 
     A SIGNED-IN PERSON IS THE APPROVER (#1231): they must hold the role, and anything typed into
     `approver`/`password` changes nothing — another person's name and password cannot rescue a
-    caller who is not one. The name-and-password path is the break-glass of a caller who is NOT
-    signed in as a person (the CLI, a script on a shared token), and says so."""
+    caller who is not one (a signed-in person whose id is not on the list is refused even with a
+    valid approver-store login: it is another person's, and cannot be told from a borrowed one).
+    The name-and-password path is the break-glass of a caller who is NOT signed in as a person
+    (the CLI, a script on a shared token), and says so. It names nobody to ask, so the step-up
+    window does not apply to it: that is the break-glass's purpose, and the release note says so."""
     named = getattr(by, "subject", None)
     subject = named if named is not None and named.known else None
     if subject is not None:

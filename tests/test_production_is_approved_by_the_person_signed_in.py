@@ -282,6 +282,59 @@ async def test_an_existing_file_store_and_an_old_client_still_approve(signals, m
     assert right.ok and signals[0]["approver"] == "ana@acme.example"
 
 
+def _file_store(monkeypatch, tmp_path, **people: str) -> None:
+    store = tmp_path / "approvers.json"
+    store.write_text(json.dumps({n: approvals.hash_password(pw) for n, pw in people.items()}))
+    monkeypatch.setenv("BEEVERFORGE_APPROVERS_FILE", str(store))
+    monkeypatch.delenv("BEEVERFORGE_APPROVERS", raising=False)
+
+
+async def test_an_old_client_signed_in_as_themselves_approves_and_a_borrowed_login_does_not(
+        signals, monkeypatch, tmp_path):
+    """A panel client from before this release is signed in AND still sends the name and password
+    the approver store holds. If the person is an approver by their own id the role carries it and
+    the typed words change nothing; if not, a store entry is another person's login and is refused
+    (the ticket: a caller without the role cannot approve with another's name and password)."""
+    _file_store(monkeypatch, tmp_path, **{"bruno@acme.example": "bruno-secret"})
+    monkeypatch.setenv("BEEVERFORGE_PROD_APPROVERS", "bruno@acme.example")
+
+    borrowed = await _approve(_person("carla@acme.example"), approver="bruno@acme.example",
+                              password="bruno-secret")
+    own = await _approve(_person("bruno@acme.example"), approver="bruno@acme.example",
+                         password="bruno-secret")
+
+    assert borrowed.code == actions.DENIED
+    assert own.ok and signals[0]["approver"] == "bruno@acme.example" and len(signals) == 1
+
+
+async def test_a_signed_in_old_client_is_held_to_the_window_and_the_typed_words_change_nothing(signals, monkeypatch, tmp_path):
+    _file_store(monkeypatch, tmp_path, **{"ana@acme.example": "ana-secret"})
+    monkeypatch.setenv(WINDOW_ENV, "300")
+    _provider_is(monkeypatch, LocalIdentity(env={}, store=_People(**{"ana@acme.example": "pw-123456"})))
+    monkeypatch.setenv("BEEVERFORGE_PROD_APPROVERS", "ana@acme.example")
+
+    out = await _approve(_person(), approver="ana@acme.example", password="ana-secret")
+
+    # she holds the role, so the role path asks the step-up and the typed words change nothing
+    assert out.code == actions.DENIED and signals == []
+
+
+def test_the_credential_a_person_presented_is_never_printed():
+    by = _person(credential="eyJ.secret.token")
+
+    assert "eyJ.secret.token" not in repr(by) and "eyJ.secret.token" not in str(by)
+
+
+def test_a_malformed_window_asks_for_five_minutes_and_names_its_own_variable(monkeypatch, caplog):
+    from beeverforge.actions import catalog
+
+    monkeypatch.setenv(WINDOW_ENV, "five")
+    caplog.set_level(logging.ERROR)
+
+    assert catalog._step_up_window() == 300
+    assert WINDOW_ENV in caplog.text
+
+
 # ── promote ─────────────────────────────────────────────────────────────────────────────────────
 
 async def test_promote_is_allowed_to_the_signed_in_approver_and_not_to_anyone_else(
