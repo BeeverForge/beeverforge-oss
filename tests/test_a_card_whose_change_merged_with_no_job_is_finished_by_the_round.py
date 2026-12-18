@@ -32,6 +32,7 @@ from tests.test_a_merged_card_held_by_its_deploy_is_delivered_by_a_person import
     ROOM,
     _history,
     _merged_and_held,
+    _said_on,
     _where,
     board,
     deployment,
@@ -365,3 +366,119 @@ def test_the_watches_of_a_card_are_unknown_not_none_when_the_engine_cannot_be_as
     world.state.engine.unreadable = True
 
     assert asyncio.run(catalog._watches_of(world.state.engine, ROOM, world.ref)) is None
+
+
+# ── 5. what the answer says, and what a review asked ──────────────────────────────────────────
+
+def test_a_watch_that_died_is_started_again_once_and_a_red_one_that_parked_the_card_ends_the_repeat(
+        world):
+    """The engine forgot the ended watch: the round starts one more. When that one ends red and
+    leaves its park, the record holds the card, whatever the engine's list says from then on."""
+    out = _the_round()
+    assert [c["ref"] for c in out.data["finished"]] == [world.ref]
+    assert len(world.state.engine.started) == 1
+    world.state.engine.watches.clear()          # the engine's retention took the ended watch
+
+    _merged_and_held(world.ref, "failure")      # ... which ended red and parked the card
+    world.board.set_column(issue=world.ref, issue_url="", name="In review")
+    for _ in range(2):
+        again = _the_round()
+        assert again.data["finished"] == []
+        world.state.engine.watches.clear()
+
+    assert len(world.state.engine.started) == 1
+
+
+def test_a_card_the_round_delivered_is_listed_as_delivered_not_as_staying(world):
+    world.state.deploy = None
+    out = _the_round()
+    assert [c["ref"] for c in out.data["finished"]] == [world.ref]
+    assert out.data["stays"] == [] and "stays in" not in out.message
+    assert "stay where something holds them" not in out.message
+    assert f"#{world.ref}" in out.message and "Done" in out.message
+
+
+def test_a_card_whose_watch_was_started_stays_and_the_line_says_so(world):
+    out = _the_round()
+    assert [c["ref"] for c in out.data["stays"]] == [world.ref]
+    assert "stays in" in out.message and "reading the" in out.message
+
+
+def test_a_card_whose_state_could_not_be_told_is_left_with_a_line_and_a_row(world, monkeypatch,
+                                                                       caplog):
+    from beeverforge.adapters.forge import registry
+
+    def broken(*_a, **_k):
+        raise OSError("the forge did not answer")
+
+    # card_state's OWN read of the forge, broken at its lowest layer
+    monkeypatch.setattr(card_state, "pull_request_of", card_state._forge_pull_request)
+    monkeypatch.setattr(registry, "build_forge", broken)
+    with caplog.at_level(logging.INFO):
+        out = _the_round()
+    assert out.data["finished"] == [] and world.state.engine.started == []
+    assert [c["ref"] for c in out.data["stays"]] == [world.ref]
+    assert "could not be told" in out.message
+    assert f"BEEVERFORGE_MERGED_CARD_LEFT {ROOM}#{world.ref}" in caplog.text
+
+
+def test_a_card_whose_state_could_not_be_told_is_said_only_when_the_round_finishes(world,
+                                                                               monkeypatch):
+    from beeverforge import actions
+    from beeverforge.adapters.forge import registry
+
+    monkeypatch.setattr(card_state, "pull_request_of", card_state._forge_pull_request)
+    monkeypatch.setattr(registry, "build_forge", lambda *a, **k: (_ for _ in ()).throw(OSError()))
+    by = actions.Actor(id="techlead", display="t", via="techlead", admin=True, scopes=None)
+    out = asyncio.run(actions.perform("settle_stranded", project=ROOM, apply=True, by=by))
+    assert out.data["stays"] == []
+
+
+def test_a_job_list_that_cannot_be_read_is_unavailable_for_the_check_and_for_the_delivery(
+        world, monkeypatch):
+    from beeverforge.actions import catalog
+
+    async def cannot_tell(project, issue):
+        return catalog._JobOnTheCard(cannot_tell="the engine could not be asked")
+
+    monkeypatch.setattr(catalog, "_job_on_the_card", cannot_tell)
+    for deploy in (DEPLOY, None):
+        world.state.deploy = deploy
+        out = asyncio.run(catalog._recheck(project=ROOM, issue=world.ref,
+                                           by=SimpleNamespace(id="x")))
+        assert not out.ok and out.code == catalog.UNAVAILABLE
+    assert _where(world.ref)[0] == "open"
+
+
+def test_the_comment_that_says_why_is_on_the_card(world):
+    world.state.deploy = None
+    _the_round()
+    said = " ".join(_said_on(world.tracker, world.ref))
+    assert after_merge.NOTHING_FOLLOWS in said
+
+
+def test_the_recheck_action_itself_delivers_a_project_that_declares_no_deploy(world):
+    from beeverforge import actions
+
+    world.state.deploy = None
+    by = actions.Actor(id="op", display="an operator", via="panel", admin=True, scopes=None)
+    out = asyncio.run(actions.perform("recheck", project=ROOM, issue=world.ref, by=by))
+    assert out.ok and out.data["delivered"] is True, out.message
+    assert _where(world.ref)[0] == "closed" and world.state.engine.started == []
+
+
+def test_a_job_list_that_fails_between_the_check_and_the_delivery_delivers_nothing(world,
+                                                                              monkeypatch):
+    from beeverforge.actions import catalog
+
+    world.state.deploy = None
+    answers = [catalog._JobOnTheCard(running=False),
+               catalog._JobOnTheCard(cannot_tell="the engine could not be asked")]
+
+    async def second_look_fails(project, issue):
+        return answers.pop(0)
+
+    monkeypatch.setattr(catalog, "_job_on_the_card", second_look_fails)
+    out = asyncio.run(catalog._recheck(project=ROOM, issue=world.ref, by=SimpleNamespace(id="x")))
+    assert not out.ok and out.code == catalog.UNAVAILABLE
+    assert _where(world.ref)[0] == "open"

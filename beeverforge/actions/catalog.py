@@ -516,8 +516,20 @@ async def _settle_stranded(*, project: str, by: Actor, apply: object = False,
         if in_work:
             if state.kind == card_state.MERGED and not state.job_state:
                 row["finish"] = await _finish_a_merged_card(proj, str(ref), by=by)
-                if row["finish"]["delivered"] or row["finish"]["started"]:
+                if row["finish"]["delivered"]:
+                    # DONE, NOT A CARD THAT STAYS: it is listed as what was done to it
                     finished.append(row)
+                    continue
+                if row["finish"]["started"]:
+                    finished.append(row)
+                stays.append({**row, "column": column})
+            elif state.kind in (card_state.UNKNOWN, card_state.UNREADABLE):
+                # WHAT COULD NOT BE TOLD IS SAID, never skipped in silence: the forge or the engine
+                # did not answer, so this card may be a merged one
+                why = state.why or "its state could not be read"
+                log.info("BEEVERFORGE_MERGED_CARD_LEFT %s#%s: %s", proj.name, ref, why)
+                row["finish"] = {"delivered": False, "started": False,
+                                 "said": f"left alone, its state could not be told: {why}"}
                 stays.append({**row, "column": column})
         elif state.stranded and not applying:
             moved.append({**row, "column": card_state.backlog_name(board)})
@@ -530,12 +542,14 @@ async def _settle_stranded(*, project: str, by: Actor, apply: object = False,
         else:
             stays.append({**row, "column": column})
     verb = "moved" if applying else "would move"
+    delivered = [c for c in finished if c["finish"]["delivered"]]
     lines = [f"#{c['ref']}: {c['said']}" + (f" — {c['why']}" if c["why"] else "")
              + (f" → {c['column']}" if c in moved else
                 f" (could not be moved: still in {c['column']})" if c in failed else
+                "" if c in delivered else
                 f" (stays in {c['column']})")
              + (f" — {c['finish']['said']}" if c.get("finish") else "")
-             for c in [*moved, *failed, *stays]]
+             for c in [*moved, *failed, *stays, *delivered]]
     head = (f"{len(moved)} card(s) {verb} to the backlog, {len(stays)} stay where something "
             f"holds them" if moved else
             "nothing to do: no card in a needs-action column is stranded" if not failed else "")
@@ -2362,7 +2376,8 @@ async def _recheck(*, project: str, issue: str, by: Actor) -> Outcome:
     # from here would be a second watch on one merge
     job = await _job_on_the_card(proj.name, str(issue))
     if job.cannot_tell:
-        return refused(CONFLICT, job.cannot_tell)
+        # AN UNREAD SOURCE IS `unavailable`, which can safely be asked again
+        return refused(UNAVAILABLE, job.cannot_tell)
     if job.running:
         return refused(CONFLICT, f"#{issue} has a job on it, and the job finishes its own merge "
                                  f"— nothing was started.")
@@ -2481,7 +2496,7 @@ async def _the_merge_is_the_delivery(proj, issue: str, pr: str, *, by: Actor) ->
     async def no_job_waits() -> Outcome | None:
         job = await _job_on_the_card(proj.name, issue)
         if job.cannot_tell:
-            return refused(CONFLICT, job.cannot_tell)
+            return refused(UNAVAILABLE, job.cannot_tell)
         if job.running:
             return refused(CONFLICT, f"#{issue} has a job on it again; it is not delivered from "
                                      f"under that job.")

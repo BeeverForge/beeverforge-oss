@@ -54,6 +54,29 @@ MUTATIONS = [
      "    except KeyError as exc:  # noqa: BLE001 — the round goes on; said by name\n"
      "        activity.logger.warning(\"BEEVERFORGE_MERGED_CARDS_FAILED"),
 
+    ("a card the round delivered is also listed as one that stays", CATALOG,
+     "                    finished.append(row)\n                    continue\n",
+     "                    finished.append(row)\n"),
+
+    ("a card whose state could not be told is skipped in silence", CATALOG,
+     "            elif state.kind in (card_state.UNKNOWN, card_state.UNREADABLE):",
+     "            elif False:"),
+
+    ("a job list that cannot be read is a conflict for the check", CATALOG,
+     "        # AN UNREAD SOURCE IS `unavailable`, which can safely be asked again\n"
+     "        return refused(UNAVAILABLE, job.cannot_tell)",
+     "        return refused(CONFLICT, job.cannot_tell)"),
+
+    ("a job list that fails at the door is a conflict", CATALOG,
+     "            return refused(UNAVAILABLE, job.cannot_tell)\n        if job.running:\n"
+     "            return refused(CONFLICT, f\"#{issue} has a job on it again",
+     "            return refused(CONFLICT, job.cannot_tell)\n        if job.running:\n"
+     "            return refused(CONFLICT, f\"#{issue} has a job on it again"),
+
+    ("the delivery's line on the card says nothing of why", CATALOG,
+     "        facts={\"note\": after_merge.NOTHING_FOLLOWS, \"job_state\": \"done\"},",
+     "        facts={\"job_state\": \"done\"},"),
+
     # ── 2. what is left alone ──────────────────────────────────────────────────────────────────
     ("a job on the card does not stop a check from here", CATALOG,
      "    if job.running:\n        return refused(CONFLICT, f\"#{issue} has a job on it, and the",
