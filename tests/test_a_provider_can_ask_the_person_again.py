@@ -20,6 +20,7 @@ from beeverforge.identity.base import (
     EXPIRED,
     REFUSED,
     SATISFIED,
+    StepUp,
     Subject,
     ask_step_up,
 )
@@ -94,6 +95,38 @@ def test_a_hook_that_answers_anything_but_a_step_up_is_refused_never_taken_for_a
         assert got.status == REFUSED and got.reason, answer
         assert type(answer).__name__ in got.reason, answer
         assert not got.holds(0) and got.within == WINDOW, answer
+
+
+def test_a_hook_that_raises_is_refused_with_the_exception_named_never_approved():
+    """The provider's failure reaches `ask_step_up` as an exception (review of #1230, finding 2):
+    the answer is `refused`, the reason names the exception type, and nothing escapes."""
+    class Raising:
+        def __init__(self, exc: Exception) -> None:
+            self.exc = exc
+
+        def identify(self, *, credential, via=""):
+            return None
+
+        def step_up(self, subject, *, within, proof=""):
+            raise self.exc
+
+    for exc in (RuntimeError("down"), KeyError("who"), TimeoutError()):
+        got = ask_step_up(Raising(exc), Subject(id="x", via="raising"), within=WINDOW,
+                          proof=PASSWORD)
+        assert got is not None and got.status == REFUSED, exc
+        assert type(exc).__name__ in got.reason, exc
+        assert PASSWORD not in got.reason and not got.holds(0), exc
+
+
+def test_a_hook_written_without_proof_is_refused_never_raised():
+    """A hook to the bare `step_up(subject, *, within)` cannot take the credential: it fails
+    closed, a refusal naming the TypeError."""
+    class NoProof:
+        def step_up(self, subject, *, within):
+            return StepUp(SATISFIED, "", 0, within)
+
+    got = ask_step_up(NoProof(), Subject(id="x", via="np"), within=WINDOW)
+    assert got is not None and got.status == REFUSED and "TypeError" in got.reason
 
 
 # ── local ────────────────────────────────────────────────────────────────────────────────────
