@@ -153,6 +153,7 @@ MUTATIONS = [
      "                done.stdout = json.dumps(rows)\n"),
     ("the forge's CI passes a head whatever its gate says",
      _FLOW,
-     "            passed = run_the_gate(where / \"head\", self.gate) == 0\n",
+     # re-pinned: the head's tree is extracted with `git archive`, not cloned
+     "            passed = run_the_gate(Path(where), self.gate) == 0\n",
      "            passed = True\n"),
 ]

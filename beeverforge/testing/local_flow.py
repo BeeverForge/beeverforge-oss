@@ -649,9 +649,10 @@ def run_the_gate(root: Path, gate: str) -> int:
 
 class ChecksOnPush:
     """THE FORGE'S CI FOR ONE BRANCH, as `FakeGh.on_read`: before every read it looks at the
-    branch's tip on `origin` (a real bare repository), and on a tip it has not seen it clones that
-    head, runs `gate` as a subprocess, sets `check` to pass or fail, and publishes `review(sha,
-    passed)` as the check's comment. `runs` is every `(head, passed)` it ran, in order."""
+    branch's tip on `origin` (a real bare repository), and on a tip it has not seen it extracts
+    that head's tree, runs `gate` in it as a subprocess, sets `check` to pass or fail, and
+    publishes `review(sha, passed)` as the check's comment. `runs` is every `(head, passed)` it
+    ran, in order."""
 
     def __init__(self, gh: FakeGh, *, origin: Path, branch: str, check: str, gate: str,
                  review: Callable[[str, bool], str]) -> None:
@@ -665,15 +666,17 @@ class ChecksOnPush:
                              ).stdout.strip()
         if not tip or tip == self.gh.head:
             return
-        where = Path(mkdtemp(prefix="checks-on-push-"))
-        try:
-            subprocess.run(["git", "clone", "-q", "--branch", self.branch, str(self.origin),
-                            str(where / "head")], check=True, capture_output=True)
-            passed = run_the_gate(where / "head", self.gate) == 0
-        finally:
-            import shutil
+        # THE HEAD'S TREE, NOT A CLONE: `git archive` reads the bare repository's own objects and
+        # reaches no remote, so the gate runs on exactly the files the tip holds
+        tree = subprocess.run(["git", "--git-dir", str(self.origin), "archive", "--format=tar",
+                               tip], check=True, capture_output=True).stdout
+        with TemporaryDirectory(prefix="checks-on-push-") as where:
+            import io
+            import tarfile
 
-            shutil.rmtree(where, ignore_errors=True)
+            with tarfile.open(fileobj=io.BytesIO(tree)) as tar:
+                tar.extractall(where, filter="data")
+            passed = run_the_gate(Path(where), self.gate) == 0
         self.gh.head = tip
         self.gh.set_check(self.check, "pass" if passed else "fail")
         self.gh.comment(self.review(tip, passed))

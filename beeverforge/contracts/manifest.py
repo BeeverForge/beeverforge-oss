@@ -341,8 +341,8 @@ class CheckDecl(BaseModel):
 
     findings: str
     marker: str = ""
-    #: The login whose comment counts (`github-actions` for a GitHub Actions workflow; a trailing
-    #: `[bot]` is the same account, as the REST API and the web page spell it).
+    #: The login whose comment counts, as the forge names it (how a forge spells a bot's login is
+    #: the forge row's to read: `adapters/forge/github.py::_same_login`).
     author: str = ""
 
     @field_validator("findings", mode="before")
@@ -364,8 +364,8 @@ class CheckDecl(BaseModel):
         if self.findings == "comment" and not self.author.strip():
             raise ValueError(
                 "`checks.<name>.author` is missing — the login that publishes the check's comment "
-                "(`github-actions` for a GitHub Actions workflow) — or anybody who can comment on "
-                "the pull request could write the findings an agent acts on.")
+                "— or anybody who can comment on the pull request could write the findings an "
+                "agent acts on.")
         return self
 
 
