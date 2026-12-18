@@ -4813,8 +4813,7 @@ def _forge_reading_declared_checks(project, pr_url: str):
         named = _re.search(r"github\.com/([^/]+/[^/]+)/pull", pr_url or "")
         repo = named.group(1) if named else _ref_repo(project, "")[0]
         _path, manifest, _url, _token = _worker_checkout(project, repo)
-        declared = {name: d.marker for name, d in manifest.checks.items()
-                    if d.findings == "comment" and d.marker.strip()}
+        declared = {name: d for name, d in manifest.checks.items() if d.findings == "comment"}
     except Exception as exc:  # unreadable declarations: said, and the checks read as before
         activity.logger.warning("could not read the project's declared checks for %s (%s) — "
                                 "reading its checks as before", pr_url, str(exc)[:160])

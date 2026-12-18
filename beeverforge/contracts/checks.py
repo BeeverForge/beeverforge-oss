@@ -367,8 +367,8 @@ def read(forge: object, pr: str) -> list[Check]:
     return checks
 
 
-def declared_checks(forge: object) -> dict[str, str]:
-    """The checks the project declared a place for the findings of, `{name: marker}`. A dict
+def declared_checks(forge: object) -> dict:
+    """The checks the project declared a place for the findings of, `{name: CheckDecl}`. A dict
     and nothing else counts: a `MagicMock` answers every attribute, and a test double is not a
     declaration."""
     got = getattr(forge, "declared_checks", None)

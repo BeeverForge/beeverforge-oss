@@ -330,12 +330,20 @@ class CheckDecl(BaseModel):
 
     A check that reviews the pull request and requests changes publishes a status (red) and puts
     its report elsewhere. `findings: comment` says the report is a PR comment whose body starts
-    with `marker`; the merge watch then repairs from it like a red build instead of parking."""
+    with `marker` and that `author` wrote; the merge watch then repairs from it like a red build
+    instead of parking.
+
+    `author` IS REQUIRED, because the findings become an agent's work order and anybody who can
+    open the pull request can comment on it: a stranger's comment that copies the marker and the
+    head commit would otherwise say what the factory changes (#1205's review)."""
 
     model_config = _STRICT
 
     findings: str
     marker: str = ""
+    #: The login whose comment counts (`github-actions` for a GitHub Actions workflow; a trailing
+    #: `[bot]` is the same account, as the REST API and the web page spell it).
+    author: str = ""
 
     @field_validator("findings", mode="before")
     @classmethod
@@ -353,6 +361,11 @@ class CheckDecl(BaseModel):
             raise ValueError(
                 "`checks.<name>.findings: comment` needs a `marker` — the text the comment's "
                 "body starts with — or any comment would be taken for the check's findings.")
+        if self.findings == "comment" and not self.author.strip():
+            raise ValueError(
+                "`checks.<name>.author` is missing — the login that publishes the check's comment "
+                "(`github-actions` for a GitHub Actions workflow) — or anybody who can comment on "
+                "the pull request could write the findings an agent acts on.")
         return self
 
 

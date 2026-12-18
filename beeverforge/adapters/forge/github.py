@@ -268,6 +268,22 @@ _RELEASES_QUERY = (
     " nodes { tagName isDraft publishedAt createdAt } } } }")
 
 
+def _login_of(comment: dict) -> str:
+    """The login `gh pr view --json comments` names a comment's author by, `""` when it names none
+    (a deleted account is `ghost`, a login like any other)."""
+    author = comment.get("author")
+    return str(author.get("login") or "") if isinstance(author, dict) else ""
+
+
+def _same_login(got: str, declared: str) -> bool:
+    """Whether two logins are one account: case-blind, and `github-actions` is
+    `github-actions[bot]` — `gh` drops the suffix the REST API and the web page show."""
+    def bare(login: str) -> str:
+        login = login.strip().lower()
+        return login[:-len("[bot]")] if login.endswith("[bot]") else login
+    return bool(got.strip()) and bare(got) == bare(declared)
+
+
 class GitHubForge(ForgeAdapter):
     #: THE WORD THIS FORGE CLOSES ITS OWN ISSUE WITH, written only on a card it owns (#167, see
     #: `contracts/item_space.py`). It was declared because on GitHub it was the ONLY thing that
@@ -286,10 +302,10 @@ class GitHubForge(ForgeAdapter):
     #: the rows instead of the aggregate because of this declaration.
     checks_are_typed = True
 
-    #: THE CHECKS THE PROJECT DECLARED A PLACE FOR THE FINDINGS OF, `{name: marker}` (manifest
-    #: `checks:`). Set by the worker after it builds the forge; empty otherwise, and then nothing
+    #: THE CHECKS THE PROJECT DECLARED A PLACE FOR THE FINDINGS OF, `{name: CheckDecl}` (manifest
+    #: `checks:`, `contracts/checks.py::tell_declared_checks`). Empty otherwise, and then nothing
     #: in `pr_checks` or `failed_ci_logs` differs from what it was. Assigned, never mutated.
-    declared_checks: dict[str, str] = {}
+    declared_checks: dict = {}
 
     #: What this forge is called in a sentence a person or an agent reads (`base.display_name`).
     display_name = "GitHub"
@@ -1278,8 +1294,10 @@ class GitHubForge(ForgeAdapter):
         findings", and the caller names it as what it is."""
         import json as _json
 
-        marker = self.declared_checks.get(name, "")
-        if not marker:
+        declared = self.declared_checks.get(name)
+        marker = str(getattr(declared, "marker", "") or "")
+        author = str(getattr(declared, "author", "") or "")
+        if not marker or not author:
             return "", f"no place is declared for the findings of '{name}'"
         got = self._gh_read(["pr", "view", pr, "--repo", self._repo_of_pr(pr),
                              "--json", "headRefOid,comments"], "read the pull request's comments")
@@ -1298,6 +1316,13 @@ class GitHubForge(ForgeAdapter):
                   if isinstance(c, dict) and str(c.get("body") or "").lstrip().startswith(marker)]
         if not marked:
             return "", f"no comment on the pull request starts with '{marker}'"
+        # ONLY THE DECLARED AUTHOR'S: anybody can comment, and the findings are a work order
+        strangers = [c for c in marked if not _same_login(_login_of(c), author)]
+        marked = [c for c in marked if _same_login(_login_of(c), author)]
+        if not marked:
+            return "", (f"the comment that starts with '{marker}' was written by "
+                        f"'{_login_of(strangers[-1]) or 'an unknown author'}', not by '{author}', "
+                        f"the author the project declared for it")
         for c in sorted(marked, key=lambda c: str(c.get("updatedAt") or c.get("createdAt") or ""),
                         reverse=True):
             body = str(c.get("body") or "")
