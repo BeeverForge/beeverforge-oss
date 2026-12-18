@@ -53,6 +53,142 @@ def _touches(path: str, pattern: str) -> bool:
     return path == pattern or path.startswith(pattern + "/")
 
 
+def _set_end(pattern: str, at: int) -> int:
+    """Where the `[...]` set opened at `pattern[at]` ends (the index of its `]`), or -1 when fnmatch
+    reads that `[` as the character itself because nothing closes it. fnmatch's own scan: a `!`
+    first negates, and a `]` first (after the `!`) is a member, not the end."""
+    j = at + 1
+    if j < len(pattern) and pattern[j] == "!":
+        j += 1
+    if j < len(pattern) and pattern[j] == "]":
+        j += 1
+    while j < len(pattern) and pattern[j] != "]":
+        j += 1
+    return j if j < len(pattern) else -1
+
+
+def opens_a_set_it_never_closes(pattern: str) -> bool:
+    """Whether some `[` of `pattern` opens a set nothing closes — which fnmatch reads as the
+    character `[`, never what a person who wrote a set meant. A `]` with no `[` before it is the
+    character too, and harmless: counting the two (`a]b[`: one of each) passed an open set."""
+    i = 0
+    while i < len(pattern):
+        if pattern[i] == "[":
+            end = _set_end(pattern, i)
+            if end < 0:
+                return True
+            i = end
+        i += 1
+    return False
+
+
+#: one piece of a path pattern: a one-character fnmatch pattern, or None for a `*`
+_Piece = str | None
+
+
+def _one(ch: str) -> str:
+    """`ch` as a one-character fnmatch pattern that matches only itself."""
+    return f"[{ch}]" if ch in "*?[" else ch
+
+
+def _pieces(pattern: str) -> list[_Piece]:
+    """`pattern` as fnmatch reads it, one piece per position: a one-character pattern (`?`, a set,
+    or the character itself) for each character a path has there, and None for a `*` — any run of
+    characters, `/` included."""
+    out: list[_Piece] = []
+    i = 0
+    while i < len(pattern):
+        ch = pattern[i]
+        if ch == "*":
+            if not out or out[-1] is not None:
+                out.append(None)
+        elif ch == "?":
+            out.append("?")
+        elif ch == "[" and (end := _set_end(pattern, i)) >= 0:
+            out.append(pattern[i:end + 1])
+            i = end
+        else:
+            out.append(_one(ch))
+        i += 1
+    return out
+
+
+def _forms(pattern: str) -> list[list[_Piece]]:
+    """The paths `_touches` lets fall under `pattern`, as the piece lists any of which they match:
+    the glob as fnmatch reads it, plus — for a glob — its bare prefix and what is under it, or —
+    for a plain path — the path itself and what is under it."""
+    pattern = pattern.rstrip("/")
+    if any(ch in pattern for ch in "*?["):
+        bare: list[_Piece] = [_one(ch) for ch in pattern.rstrip("*").rstrip("/")]
+        return [_pieces(pattern), bare, [*bare, "/", None]]
+    plain: list[_Piece] = [_one(ch) for ch in pattern]
+    return [plain, [*plain, "/", None]]
+
+
+def _a_character_of_both(a: str, b: str) -> str | None:
+    """A character both one-character patterns match, or None. A set is ranges and single
+    characters, or the rest of them, so where two meet begins at the first character, at a
+    character either names, or one past it: those are all that need asking."""
+    from fnmatch import fnmatchcase
+
+    named = set(a + b)
+    asked = sorted({"\x00", *named, *(chr(ord(ch) + 1) for ch in named if ord(ch) < 0x10FFFF)})
+    return next((ch for ch in asked if fnmatchcase(ch, a) and fnmatchcase(ch, b)), None)
+
+
+def _a_path_matching_both(a: list[_Piece], b: list[_Piece]) -> str | None:
+    """The shortest string both piece lists match, or None: a walk over the pairs of positions,
+    where a `*` may end, or take the next character the other side's piece takes."""
+    from collections import deque
+
+    came: dict[tuple[int, int], tuple[tuple[int, int], str] | None] = {(0, 0): None}
+    todo = deque([(0, 0)])
+    while todo:
+        i, j = here = todo.popleft()
+        if i == len(a) and j == len(b):
+            path: list[str] = []
+            while (step := came[here]) is not None:
+                here, ch = step
+                path.append(ch)
+            return "".join(reversed(path))
+        pa = a[i] if i < len(a) else ""
+        pb = b[j] if j < len(b) else ""
+        steps: list[tuple[tuple[int, int], str | None]] = []
+        if pa is None:
+            steps.append(((i + 1, j), ""))                           # the star ends here
+            if pb:
+                steps.append(((i, j + 1), _a_character_of_both("?", pb)))  # it takes b's one
+        if pb is None:
+            steps.append(((i, j + 1), ""))
+            if pa:
+                steps.append(((i + 1, j), _a_character_of_both(pa, "?")))
+        if pa and pb:
+            steps.append(((i + 1, j + 1), _a_character_of_both(pa, pb)))
+        for there, taken in steps:
+            if taken is not None and there not in came:
+                came[there] = (here, taken)
+                todo.append(there)
+    return None
+
+
+def a_path_under_both(a: str, b: str) -> str | None:
+    """A path that falls under both `a` and `b`, each read as `_touches` reads a component's path,
+    or None when no path does. What `globs_overlap` decides by, named so a reader — or a test —
+    can check it with `_touches` itself."""
+    found = [p for x in _forms(a) for y in _forms(b)
+             if (p := _a_path_matching_both(x, y)) is not None]
+    return min(found, key=len) if found else None
+
+
+def globs_overlap(a: str, b: str) -> bool:
+    """Whether some path falls under both `a` and `b`, each read as `_touches` reads a component's
+    path — WHICHEVER OF THE TWO IS WIDER (#1323, review F1). An area `app/**` and a serial path
+    `app/composition.py` meet, and so do `migrations/versions/**` and `migrations`; `app/**` and
+    `application/**` do not. Matching one way only, a glob wider than the path it was asked about
+    never met it."""
+    return a_path_under_both(a, b) is not None
+
+
 def as_gate(value):
     """A `Gate` from either shape a manifest may hold. One place, because a consumer that has to
     remember both is a consumer that will forget: `box prove`, the command hash, the runner and

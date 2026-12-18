@@ -294,6 +294,17 @@ def _tiny_repo(manifest_extra: str = "", files: dict[str, str] | None = None) ->
     return d
 
 
+def _the_waits_written(refs: list[str]) -> dict[str, list[tuple[str, dict]]]:
+    """For each card of `refs`, the `held_behind` and `hold_lifted` rows its record holds, read
+    from the store the harness runs on (the ones of #1323)."""
+    from beeverforge.lifecycle import record as card_record
+
+    sink = card_record.keyed_sink()
+    ours = {"held_behind", "hold_lifted"}
+    return {ref: [(r.event, dict(r.facts)) for r in card_record.read(sink, "testbed", ref).rows
+                  if r.event in ours] for ref in refs}
+
+
 class _NoPullRequests:
     """The forge as this harness has it: no card ever opened a pull request."""
 
@@ -473,11 +484,15 @@ class QueueRun:
     holds: list[dict] = field(default_factory=list)
     #: the number of each card, in the order given
     refs: list[str] = field(default_factory=list)
+    #: with `record=True`, after each tick: for each card, the facts of its `held_behind` and
+    #: `hold_lifted` rows as `(event, facts)`, read from the deployment's real metrics store
+    waits: list[dict[str, list[tuple[str, dict]]]] = field(default_factory=list)
 
 
 def run_queue(*, cards: list[tuple[str, str]], lane: int = 2,
               manifest_extra: str = "areas:\n  api: ['api/**']\n  web: ['web/**']\n",
-              hold_overlap: bool | None = None, scans: int = 3) -> QueueRun:
+              hold_overlap: bool | None = None, scans: int = 3,
+              record: bool = False) -> QueueRun:
     """Drive the REAL poller tick over a real project of `lane` places and a real manifest
     declaring its areas, with `cards` (title, body) in TO-DO in that order. Each tick is the
     poller's own sequence of activities (`PollWorkflow.run`): the floor's free slots
@@ -491,7 +506,11 @@ def run_queue(*, cards: list[tuple[str, str]], lane: int = 2,
     so what it held starts at the next tick. Only the forge's answers, the tracker, the engine (its
     list and its start) and the box's proof are doubles: a durable job runs in a box that bounds
     it (`durable_refusal`), and such a box is proven before anything is picked up (ADR-0037 D5) —
-    by `beeverforge box prove`, which runs the box and is not what this harness proves."""
+    by `beeverforge box prove`, which runs the box and is not what this harness proves.
+
+    `record=True` keeps the cards' record in a real store (sqlite, in the harness's state dir) and
+    reads, after each tick, the waits written on it (`QueueRun.waits`) — the serial paths' proof
+    (#1323): the second card waits, and starts after the first merges."""
     import os
 
     from beeverforge.contracts.project import Project, ProviderRef
@@ -511,6 +530,9 @@ def run_queue(*, cards: list[tuple[str, str]], lane: int = 2,
     state = TemporaryDirectory(prefix="beeverforge-queue-state-")
     env = {"BEEVERFORGE_STATE_DIR": state.name, "BEEVERFORGE_SANDBOX": "container",
            "BEEVERFORGE_MAX_CONCURRENT_JOBS": "8"}
+    if record:
+        env["BEEVERFORGE_METRICS_SINK"] = "sqlite"
+        env["BEEVERFORGE_METRICS_DB"] = str(Path(state.name) / "metrics.db")
 
     from beeverforge.runtime import lanes
 
@@ -546,6 +568,8 @@ def run_queue(*, cards: list[tuple[str, str]], lane: int = 2,
             run.launched.append(launched[before:])
             run.waiting.append(lanes.recorded("testbed"))
             run.holds.append(lanes.recorded_overlaps("testbed"))
+            if record:
+                run.waits.append(_the_waits_written(run.refs))
             if n >= 1 and running:
                 tracker.coded(running.pop(0))
     return run
