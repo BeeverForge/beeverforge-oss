@@ -460,7 +460,8 @@ async def _skip(*, project: str, issue: str, by: Actor) -> Outcome:
     return _refusal_of(moved) or _after_the_door(moved, said["it"])
 
 
-async def _settle_stranded(*, project: str, by: Actor, apply: object = False) -> Outcome:
+async def _settle_stranded(*, project: str, by: Actor, apply: object = False,
+                           finish_merged: object = False) -> Outcome:
     """Every card a needs-action column holds with NOTHING BEHIND IT — no job, no question
     waiting, no delivery to come — moved to its real state, the backlog, through its door with one
     comment saying why (T1, `card_state.settle`); every other card there listed with what holds
@@ -470,11 +471,19 @@ async def _settle_stranded(*, project: str, by: Actor, apply: object = False) ->
     A DRY RUN UNLESS `apply` (seen on a deployment: two merged cards older than the record were
     moved as "not started" before anybody saw the list): it says what it would move and why, and
     writes only when asked. A card whose state the facts do not settle (`card_state.UNKNOWN`) is
-    never moved — it is listed with what could not be read."""
+    never moved — it is listed with what could not be read.
+
+    `finish_merged` (with `apply`) also looks at the work columns (In progress, In review), for
+    one thing: a card whose change MERGED with no job behind it (a job ended from outside, its
+    pull request merged later) is taken to its delivery by `recheck`, once
+    (`_finish_a_merged_card`) — nothing else ever did, and the card stood In review for good."""
     import asyncio
 
     from beeverforge.adapters.board.base import stage_key
-    from beeverforge.adapters.board.columns import WAITING_ON_A_PERSON_KEYS
+    from beeverforge.adapters.board.columns import (
+        WAITING_ON_A_PERSON_KEYS,
+        WORK_KEYS,
+    )
     from beeverforge.runtime import card_state
 
     proj, tracker, board, bad = _board_pair(project)
@@ -492,16 +501,25 @@ async def _settle_stranded(*, project: str, by: Actor, apply: object = False) ->
                                     "nothing was moved.")
     lang = getattr(proj, "language", None)
     applying = _said_yes(apply)
-    moved, stays, failed = [], [], []
+    moved, stays, failed, finished = [], [], [], []
     for ref, column in placed.items():
         key = stage_key(board, column)
-        if key not in WAITING_ON_A_PERSON_KEYS:
+        # A WORK COLUMN IS LOOKED AT FOR ONE THING ONLY: a card whose change merged with no job
+        # behind it. Any other card there is a job's to settle, and is not listed.
+        in_work = applying and _said_yes(finish_merged) and key in WORK_KEYS
+        if key not in WAITING_ON_A_PERSON_KEYS and not in_work:
             continue
         state = await asyncio.to_thread(card_state.of, proj, ref, board=board, rows=rows,
                                         column=(column, key), tracker=tracker)
         row = {"ref": str(ref), "kind": state.kind, "why": state.why,
                "said": card_state.said(state, language=lang)}
-        if state.stranded and not applying:
+        if in_work:
+            if state.kind == card_state.MERGED and not state.job_state:
+                row["finish"] = await _finish_a_merged_card(proj, str(ref), by=by)
+                if row["finish"]["delivered"] or row["finish"]["started"]:
+                    finished.append(row)
+                stays.append({**row, "column": column})
+        elif state.stranded and not applying:
             moved.append({**row, "column": card_state.backlog_name(board)})
         elif state.stranded:
             now = await asyncio.to_thread(card_state.settle, proj, state, by=str(by.id or by),
@@ -516,6 +534,7 @@ async def _settle_stranded(*, project: str, by: Actor, apply: object = False) ->
              + (f" → {c['column']}" if c in moved else
                 f" (could not be moved: still in {c['column']})" if c in failed else
                 f" (stays in {c['column']})")
+             + (f" — {c['finish']['said']}" if c.get("finish") else "")
              for c in [*moved, *failed, *stays]]
     head = (f"{len(moved)} card(s) {verb} to the backlog, {len(stays)} stay where something "
             f"holds them" if moved else
@@ -525,13 +544,58 @@ async def _settle_stranded(*, project: str, by: Actor, apply: object = False) ->
             f"{len(failed)} card(s) could not be moved ("
             + ", ".join(f"#{c['ref']}" for c in failed) + "), and nothing holds them: they are "
             "still in their column — see the log (BEEVERFORGE_CARD_NOT_SETTLED)")
+    if finished:
+        again = f"{len(finished)} merged card(s) with no job taken to their delivery"
+        head = again if head.startswith("nothing to do") else f"{head}; {again}"
     if moved and not applying:
         head += " — a dry run: nothing was written; run it again with apply=true to move them"
     data = {"project": proj.name, "moved": moved, "stays": stays, "failed": failed,
-            "applied": applying}
+            "finished": finished, "applied": applying}
     if failed:
         return refused(FAILED, "\n".join([head, *lines]), **data)
     return done("\n".join([head, *lines]), **data)
+
+
+async def _finish_a_merged_card(proj, ref: str, *, by: Actor) -> dict:
+    """The round's look at ONE merged card no job holds: `{"delivered", "started", "said"}`.
+
+    LEFT ALONE, AND SAID IN THE LOG, whenever finishing it could mean two watches on one merge or
+    a card closed over a red deploy: its record says its watched deploy was its last stage and
+    reported (`held_by_its_deploy`: it waits for a green run, `recheck_held`'s), a deploy watch of
+    it exists on the engine — running, or ENDED without delivering, which is a stop a role or a
+    person reads, never one more watch an hour — or the record, the engine or the forge could not
+    be read. Else `recheck`, the act that exists: a later green run that contains the merge, else
+    a watch on the merge commit, else (no deploy declared) the card's own delivery."""
+    import asyncio
+
+    from beeverforge.lifecycle import reading
+
+    out = {"delivered": False, "started": False, "said": ""}
+
+    def leave(why: str) -> dict:
+        log.info("BEEVERFORGE_MERGED_CARD_LEFT %s#%s: %s", proj.name, ref, why)
+        return {**out, "said": why}
+
+    history, unread = await asyncio.to_thread(_the_cards_record, proj, ref)
+    if history is None:
+        return leave(unread)
+    if reading.held_by_its_deploy(history):
+        return leave("its deploy was watched and did not go green: it waits for a green run")
+    client, bad = await _connected()
+    if bad:
+        return leave(bad.message)
+    watches = await _watches_of(client, proj.name, ref)
+    if watches is None:
+        return leave("the engine could not say whether a deploy watch exists")
+    if watches:
+        return leave("a deploy watch of it " + ("is running" if any(
+            status == "running" for _id, status in watches)
+            else "ended without delivering it — a role or a person reads that"))
+    done_ = await _recheck(project=proj.name, issue=ref, by=by)
+    if not done_.ok:
+        return leave(done_.message)
+    delivered = bool((done_.data or {}).get("delivered"))
+    return {"delivered": delivered, "started": not delivered, "said": done_.message}
 
 
 def _ended(proj, issue: str, tracker, outcome: str, *, by: Actor, why: str) -> dict:
@@ -821,7 +885,8 @@ async def _dismiss(*, project: str, issue: str, by: Actor, why: str = "") -> Out
 
 async def _through_the_door(proj, issue: str, event, *, by: Actor, why: str = "",
                             facts: dict | None = None, act=None, tracker=None, board=None,
-                            stage: _Stage | None = None, columns: dict[str, str] | None = None):
+                            stage: _Stage | None = None, columns: dict[str, str] | None = None,
+                            event_id: str = ""):
     """`lifecycle.transition`, from an async row. The door reads and writes through blocking
     ports, so it runs on a thread; `act` — the engine's half of the decision, a coroutine function
     returning an `Outcome` — runs back on THIS loop, where the row's engine client lives, between
@@ -829,7 +894,9 @@ async def _through_the_door(proj, issue: str, event, *, by: Actor, why: str = ""
 
     `stage` is where the row's own gate read the card (`_withdraw_refusal`): handed to the door as
     the board's answer, so the gate and the door judge one read, not two (#162). `columns` is the
-    same answer for a row that read no stage — a card it has just written is on no column yet."""
+    same answer for a row that read no stage — a card it has just written is on no column yet.
+    `event_id` names a decision that must be taken once however many looks make it at once: the
+    door answers the second with the record of the first."""
     import asyncio
 
     from beeverforge.contracts.refs import canonical_ref
@@ -845,7 +912,7 @@ async def _through_the_door(proj, issue: str, event, *, by: Actor, why: str = ""
 
     return await asyncio.to_thread(lambda: transition(
         proj, issue, event, by=str(by), why=why, facts=facts, act=engine if act else None,
-        tracker=tracker, board=board, columns=columns))
+        tracker=tracker, board=board, columns=columns, event_id=event_id))
 
 
 def _refusal_of(moved) -> Outcome | None:
@@ -2259,7 +2326,8 @@ async def _recheck(*, project: str, issue: str, by: Actor) -> Outcome:
     check is re-read by `resume` on the park that waits for it -- this row refuses that case by
     name rather than watching a deploy that has not happened."""
     import asyncio
-    import uuid
+
+    from temporalio.exceptions import WorkflowAlreadyStartedError
 
     from beeverforge.namespace import job_branch
     from beeverforge.runtime.temporal import TASK_QUEUE
@@ -2273,7 +2341,9 @@ async def _recheck(*, project: str, issue: str, by: Actor) -> Outcome:
         return refused(UNAVAILABLE, f"{project}'s manifest could not be read here "
                                     f"({first_message(exc, limit=120)}), so its deploy is unknown.")
     watch = getattr(manifest, "post_merge_deploy", None)
-    if watch is None:
+    if watch is None and getattr(manifest, "environments", None):
+        # A PROMOTION CHAIN FOLLOWS THE MERGE, so the merge is not the delivery and nothing here
+        # watches a stage it does not own
         return refused(INVALID, f"{proj.name} declares no deploy to watch (`post_merge_deploy`), "
                                 f"so there is nothing to check again.")
     try:
@@ -2288,12 +2358,25 @@ async def _recheck(*, project: str, issue: str, by: Actor) -> Outcome:
         return refused(CONFLICT, f"#{issue}'s pull request is not merged, so there is no deploy "
                                  f"to check. If a check on it is what holds the job, `resume` "
                                  f"reads it again.")
+    # A JOB THAT HOLDS THE CARD FINISHES IT ITSELF (its own watch, its own settle): a second look
+    # from here would be a second watch on one merge
+    job = await _job_on_the_card(proj.name, str(issue))
+    if job.cannot_tell:
+        return refused(CONFLICT, job.cannot_tell)
+    if job.running:
+        return refused(CONFLICT, f"#{issue} has a job on it, and the job finishes its own merge "
+                                 f"— nothing was started.")
+    if watch is None:
+        return await _the_merge_is_the_delivery(proj, str(issue), str(pr), by=by)
     # A LATER GREEN RUN THAT CONTAINS THE MERGE DELIVERS IT NOW (T3): asked first, on demand, as
     # the Tech Lead's round asks it every hour
     _p, tracker, board, bad = _board_pair(project)
     bad_pair, proven = bad, {}
     if not bad:
-        proven = await _delivered_by_a_later_run(proj, tracker, board, str(issue), by=by)
+        # THE FORGE SAID IT MERGED just above, so the card's own merged pull request stands for
+        # the merge the record may not hold (a job ended from outside never wrote it)
+        proven = await _delivered_by_a_later_run(proj, tracker, board, str(issue), by=by,
+                                                 held_by_the_facts=True)
         if proven["delivered"]:
             return done(f"#{issue}: {proven['said']}", project=proj.name, issue=str(issue),
                         pr_url=str(pr), by=str(by), delivered=True, proof=proven["proof"])
@@ -2307,6 +2390,15 @@ async def _recheck(*, project: str, issue: str, by: Actor) -> Outcome:
     client, bad = await _connected()
     if bad:
         return bad
+    # ONE WATCH PER MERGE: a watch of this card that is running reads this deploy already, and a
+    # second one would say everything twice
+    watches = await _watches_of(client, proj.name, str(issue))
+    if watches is None:
+        return refused(UNAVAILABLE, f"the engine could not say whether a deploy watch already "
+                                    f"runs for #{issue} — nothing was started.")
+    if any(status == "running" for _id, status in watches):
+        return refused(CONFLICT, f"a deploy watch is already running for #{issue}; what it finds "
+                                 f"is said on the card — nothing was started.")
     from beeverforge.runtime.temporal.io import DeployWatchInput
     from beeverforge.runtime.temporal.workflow import DeployWatchWorkflow
 
@@ -2319,8 +2411,13 @@ async def _recheck(*, project: str, issue: str, by: Actor) -> Outcome:
                              url=getattr(watch, "url", "") or "",
                              delivers=not getattr(manifest, "environments", None),
                              expects=expects),
-            id=f"beeverforge-deploy-{proj.name}-{issue}-recheck-{uuid.uuid4().hex[:8]}",
+            # ONE ID PER MERGE: two looks at once (two rounds, a round and a person) cannot both
+            # start a watch on it, whatever each read of the engine said a moment before
+            id=f"beeverforge-deploy-{proj.name}-{issue}-recheck-{_one_per(str(pr))}",
             task_queue=TASK_QUEUE)
+    except WorkflowAlreadyStartedError:
+        return refused(CONFLICT, f"a deploy watch is already running for #{issue}; what it finds "
+                                 f"is said on the card — nothing was started.")
     except Exception as exc:  # noqa: BLE001
         return refused(FAILED, f"the deploy watch could not be started "
                                f"({first_message(exc, limit=140)}) — nothing was checked.")
@@ -2332,6 +2429,85 @@ async def _recheck(*, project: str, issue: str, by: Actor) -> Outcome:
                 + ("" if bad_pair else " No later green run was found to contain it"
                    + (f": {earlier}" if earlier else "") + "."),
                 project=proj.name, issue=str(issue), pr_url=str(pr), by=str(by))
+
+
+def _one_per(pr: str) -> str:
+    """Eight hex characters naming one pull request, so one merge has one recheck watch id."""
+    import hashlib
+
+    return hashlib.sha256(pr.encode()).hexdigest()[:8]
+
+
+async def _watches_of(client, project: str, issue: str) -> list[tuple[str, str]] | None:
+    """`(workflow id, status)` of every deploy watch the engine holds for `issue`, running or ended
+    — the first one's id is the change's own, a later change's carries its number, and a recheck's
+    its own suffix. None when the engine could not be asked: "none" is an answer, an unread engine
+    is not, and the caller changes nothing on it."""
+    from beeverforge.registry import ProjectRegistry
+    from beeverforge.runtime.temporal import view as tv
+
+    names = [p.name for p in ProjectRegistry().list()]
+    found: list[tuple[str, str]] = []
+    try:
+        async for wf in client.list_workflows(
+                f'WorkflowType="DeployWatchWorkflow" AND '
+                f'WorkflowId STARTS_WITH "beeverforge-deploy-{project}-{issue}"'):
+            wf_id = str(wf.id)
+            # `-recheck-…` is no change number: its project and card read the same way
+            base = wf_id.split("-recheck-")[0]
+            if tv.parse_watch_id(base, known_projects=names)[:2] == (project, issue):
+                found.append((wf_id, str(tv.status_label(wf.status))))
+    except Exception as exc:  # noqa: BLE001 — said by name; the caller starts nothing on it
+        log.warning("BEEVERFORGE_DEPLOY_WATCHES_UNREAD %s#%s (%s)", project, issue, str(exc)[:160])
+        return None
+    return found
+
+
+async def _the_merge_is_the_delivery(proj, issue: str, pr: str, *, by: Actor) -> Outcome:
+    """A merged change of a project that declares no deploy to watch and no chain after it: the
+    merge IS the delivery, so the card goes to done through its own door as the job's own ending
+    does it (`finish_at_the_merge`: `delivered`, the same note, `job_state` done) — never a column
+    written by hand."""
+    import asyncio
+
+    from beeverforge import after_merge
+    from beeverforge.lifecycle import CardEvent
+
+    _p, tracker, board, bad = _board_pair(proj.name)
+    if bad:
+        return bad
+    stage = await asyncio.to_thread(_stage, proj, board, issue)
+
+    async def no_job_waits() -> Outcome | None:
+        job = await _job_on_the_card(proj.name, issue)
+        if job.cannot_tell:
+            return refused(CONFLICT, job.cannot_tell)
+        if job.running:
+            return refused(CONFLICT, f"#{issue} has a job on it again; it is not delivered from "
+                                     f"under that job.")
+        return None
+
+    moved = await _through_the_door(
+        proj, issue, CardEvent.DELIVERED,
+        by=by, why="its change is merged and the project declares nothing after the merge",
+        facts={"note": after_merge.NOTHING_FOLLOWS, "job_state": "done"},
+        act=no_job_waits, tracker=tracker, board=board,
+        stage=None if stage.cannot_tell else stage,
+        # ONE DELIVERY PER MERGE: two looks at once (two rounds, a round and a person) read the
+        # card before either wrote, and the door answers the second with the first's record
+        event_id=f"delivered-at-the-merge-{_one_per(pr)}")
+    bad = _refusal_of(moved)
+    if bad:
+        return bad
+    if not moved.replayed:
+        await asyncio.to_thread(_journal_the_delivery, proj, issue, by=by,
+                                note=after_merge.NOTHING_FOLLOWS)
+        log.info("BEEVERFORGE_DELIVERED_AT_THE_MERGE %s#%s by %s", proj.name, issue, by)
+    return _after_the_door(moved, done(
+        f"#{issue}: its change is merged and {proj.name} declares nothing after the merge, so the "
+        f"merge is its delivery — the card is Done.",
+        project=proj.name, issue=issue, pr_url=pr, by=str(by), delivered=True,
+        proof="the merge"))
 
 
 async def _discard(*, project: str, issue: str, by: Actor, reason: str = "") -> Outcome:
@@ -14375,11 +14551,13 @@ CATALOG: dict[str, ActionSpec] = {
                     "job, no question, no delivery to come — and, with apply=true, move it to the "
                     "backlog saying why; list the rest with what holds them",
             run=_settle_stranded,
-            refuses=(INVALID, NOT_FOUND, UNAVAILABLE, FAILED),
+            refuses=(INVALID, NOT_FOUND, UNAVAILABLE, FAILED, CONFLICT),
             required=("project",),
-            optional=("apply",),
+            optional=("apply", "finish_merged"),
             params={"apply": "`true` to move the cards it lists; without it the action only says "
-                             "what it would move and why"},
+                             "what it would move and why",
+                    "finish_merged": "`true`, with apply, to take a card whose change merged "
+                                     "with no job behind it to its delivery"},
             needs_code=False,
             choose_when="once, after an upgrade, or when a card sits in Needs Action with no job "
                         "behind it; it is idempotent",

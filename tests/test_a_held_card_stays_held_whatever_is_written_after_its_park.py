@@ -128,6 +128,10 @@ def test_recheck_says_why_the_earlier_look_did_not_deliver(world, monkeypatch):
         async def start_workflow(self, *args, **kwargs):
             started.append((args, kwargs))
 
+        async def list_workflows(self, query):
+            for _ in ():
+                yield _
+
     async def connected():
         return _Engine(), None
 

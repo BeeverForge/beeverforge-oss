@@ -10951,6 +10951,10 @@ async def techlead_watch(project_name: str) -> str:
     # answer (`runtime/temporal/card_comments.py`)
     await _the_rounds_deliveries(project)
 
+    # A MERGED CARD NO JOB HOLDS, in a work column, is taken to its delivery: its job ended from
+    # outside before the merge was seen, and nothing else ever finishes it
+    await _the_rounds_merged_cards(project)
+
     client = engine_client()
 
     # The staging bridge (board #6), on this round because a parked release holds the pipeline and
@@ -11498,6 +11502,30 @@ def _queued_cards_that_will_stop(project) -> list:
     action_sessions.sync_expected(project, found, cards, judged=judged, complete=not why,
                                   language=str(getattr(project, "language", "") or ""))
     return [WillStop(ticket=n.ref, title=n.title, reason=n.reason) for n in found]
+
+
+async def _the_rounds_merged_cards(project) -> None:
+    """The cards a work column (In progress, In review) holds whose change MERGED with no job
+    behind them, taken to their delivery (`settle_stranded`, `finish_merged`). The engine is asked
+    for each card itself before it is touched, so a job that began a moment ago is never
+    delivered from under. Logged; never raises: the round goes on."""
+    from beeverforge import actions
+
+    try:
+        out = await actions.perform("settle_stranded", project=project.name, apply=True,
+                                    finish_merged=True, by=actions.Actor(
+                                        id="techlead", display="the Tech Lead", via="techlead",
+                                        admin=True, scopes=None))
+    except Exception as exc:  # noqa: BLE001 — the round goes on; said by name
+        activity.logger.warning("BEEVERFORGE_MERGED_CARDS_FAILED %s (%s)", project.name,
+                                str(exc)[:160])
+        return
+    if not out.ok:
+        activity.logger.warning("BEEVERFORGE_MERGED_CARDS_REFUSED %s (%s)", project.name,
+                                out.message[:160])
+    if (out.data or {}).get("finished"):
+        activity.logger.info("BEEVERFORGE_MERGED_CARDS_FINISHED %s: %s", project.name,
+                             ", ".join(f"#{c['ref']}" for c in out.data["finished"]))
 
 
 async def _the_rounds_deliveries(project) -> None:
