@@ -169,6 +169,7 @@ with workflow.unsafe.imports_passed_through():
         work_history_projects,
     )
     from beeverforge.runtime.temporal.io import (
+        BREAKDOWN_RE_RUNS,
         BREAKDOWN_ROUNDS,
         HELD_WHATEVER_A_CHECK_SAYS,
         REVIEW_THREAD,
@@ -635,6 +636,39 @@ def _split_refusal(exc: BaseException) -> str:
     return ""
 
 
+#: THE ENGINE'S WORD FOR AN ACTIVITY ITS WORKER SHUT DOWN UNDER: the worker, asked to stop, ends
+#: what it runs and reports it failed with this type (measured on the test server, SDK 1.34).
+_WORKER_SHUTDOWN = "WorkerShutdown"
+#: THE MARKER OF A BREAKDOWN ROUND RUN AGAIN BECAUSE ITS WORKER WENT AWAY: asked only after such a
+#: failure, so a breakdown whose history ended the old way at that failure replays as it did, and
+#: one in flight takes the new way at its next.
+_A_ROUND_IS_RUN_AGAIN = "a-breakdown-round-whose-worker-went-away-is-run-again"
+#: What bounds one round of the breakdown: the ceiling of its work, and how long the engine waits
+#: for a sign of life before it takes the worker for gone. Named so a test can shorten them.
+_ROUND_CEILING = timedelta(minutes=60)
+_ROUND_HEARTBEAT = timedelta(minutes=2)
+
+
+def _the_worker_went_away(exc: ActivityError) -> bool:
+    """Whether an activity ended because its WORKER was gone, and not for anything it did.
+
+    DECIDED BY THE FAILURE'S CAUSE, never by its message: a heartbeat that stopped
+    (`TimeoutType.HEARTBEAT`), or a worker that was shut down under it (`WorkerShutdown`), or an
+    activity cancelled while the workflow itself was not (a workflow cancelled by an operator
+    reaches here as a cancelled activity too, and `cancelling()` tells the two apart). What is NOT
+    this: an error the activity raised, and the ceiling of the round (`START_TO_CLOSE`) — a
+    breakdown that ran an hour and did not end is not one a second hour will mend."""
+    cause = exc.cause
+    if isinstance(cause, TimedOut):
+        return cause.type == TimeoutType.HEARTBEAT
+    if isinstance(cause, ApplicationError):
+        return cause.type == _WORKER_SHUTDOWN
+    if is_cancelled_exception(cause):
+        task = asyncio.current_task()
+        return task is None or task.cancelling() == 0
+    return False
+
+
 def _utc(epoch: float) -> str:
     return datetime.fromtimestamp(epoch, tz=UTC).strftime("%Y-%m-%d %H:%M:%SZ")
 
@@ -763,9 +797,17 @@ class ProductBreakdownWorkflow:
     before this starts, so nothing here can cost it — the caller reports the acceptance whatever
     comes back, and this failing means cards are missing, never that a promise was lost.
 
-    ONE ATTEMPT. `file_issues` writes tickets to a client's board, and a retry that ran after a
-    partial success would file the same work twice; `break_down`'s own results already distinguish
-    a card it created from one that `existed`.
+    ONE ATTEMPT PER RUN, AND A RUN AGAIN ONLY WHEN THE WORKER WENT AWAY. The first version said one
+    attempt because a retry "would file the same work twice", and a worker restarted by an install
+    then ended the breakdown and told the person it did not finish. A round run again files
+    nothing twice: the cards its first run filed are on the board, read as the requirement's own
+    (`_executing`), a front of the same title is found rather than written (`title_exists`), and
+    the next round below already relies on exactly that. So a round whose heartbeat stopped, or
+    whose worker was shut down, is run again by the workflow, the same round, at most
+    `BREAKDOWN_RE_RUNS` more times and telling nobody. Decided by the failure's CAUSE
+    (`_the_worker_went_away`): an error the breakdown raised, the ceiling of the round and an
+    operator's cancel are not run again, and a person is told it did not finish only when the
+    runs are used up. History recorded before this ended at that failure; it replays as it did.
 
     AND A NEXT ROUND, BOUNDED, for a card only its writer can mend. A round whose results ask for a
     card again (`retry`) is followed by another — the requirement decomposed again, the cards the
@@ -782,14 +824,26 @@ class ProductBreakdownWorkflow:
         # (`cards.BREAKDOWN_BUDGET_SECONDS`, past which it starts no new card and says so) and the
         # heartbeat notices a dead worker in two minutes instead of at the ceiling
         rounds_left = BREAKDOWN_ROUNDS - 1
+        re_runs_left = BREAKDOWN_RE_RUNS
         try:
             while True:
-                rows = await workflow.execute_activity(
-                    product_role_break_down, inp.model_copy(update={"rounds_left": rounds_left}),
-                    start_to_close_timeout=timedelta(minutes=60),
-                    heartbeat_timeout=timedelta(minutes=2),
-                    retry_policy=RetryPolicy(maximum_attempts=1),
-                )
+                try:
+                    rows = await workflow.execute_activity(
+                        product_role_break_down,
+                        inp.model_copy(update={"rounds_left": rounds_left}),
+                        start_to_close_timeout=_ROUND_CEILING,
+                        heartbeat_timeout=_ROUND_HEARTBEAT,
+                        retry_policy=RetryPolicy(maximum_attempts=1),
+                    )
+                except ActivityError as lost:
+                    # A WORKER THAT WENT AWAY ENDS THE ROUND, NOT THE BREAKDOWN: the same round is
+                    # run again, nobody told, a few times at most. `patched` is asked only here,
+                    # so a history that ended the old way at this failure replays as it did.
+                    if (re_runs_left <= 0 or not _the_worker_went_away(lost)
+                            or not workflow.patched(_A_ROUND_IS_RUN_AGAIN)):
+                        raise
+                    re_runs_left -= 1
+                    continue
                 if rounds_left <= 0 or not any(isinstance(r, dict) and r.get("retry")
                                                for r in rows or []):
                     return rows

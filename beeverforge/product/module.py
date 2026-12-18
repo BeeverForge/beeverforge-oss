@@ -6224,6 +6224,8 @@ class ProductModule:
         lang = getattr(self.project, "language", None)
         reused = self._reused_card(draft, requirement, tracker, known_open)
         if reused:
+            self._place_a_card_never_placed(f"#{reused}", tracker=tracker, board=board,
+                                            by=filing.by)
             return WriteResult(ok=True, ref=f"#{reused}", existed=True,
                                detail=breakdown_said("already_carried", ref=reused,
                                                      language=lang))
@@ -6292,6 +6294,9 @@ class ProductModule:
             return _because(_could_not(breakdown_said("file_failed", title=title, language=lang),
                                        act=f"file work: {title[:60]}", cause=exc),
                             breakdown_said("because_unrecorded", language=lang))
+        if written.ok and written.existed and not written.just_asked:
+            self._place_a_card_never_placed(written.ref, tracker=tracker, board=board,
+                                            by=filing.by)
         if not written.ok or written.existed:
             return written
         ref = written.ref
@@ -6332,6 +6337,67 @@ class ProductModule:
                                manual_verify=verified_by_a_person)
         return WriteResult(ok=True, ref=str(ref), detail=elsewhere,
                            manual_verify=verified_by_a_person)
+
+    def _place_a_card_never_placed(self, ref: str, *, tracker, board, by: str = "") -> None:
+        """A CARD A BREAKDOWN FOUND ON THE BOARD, and that no door ever placed: placed now.
+
+        THE WINDOW THIS CLOSES. A round of the breakdown is run again when its worker went away
+        (`ProductBreakdownWorkflow`). The card is written first and placed in its column after, and
+        a worker that died between the two left a card on the board that the run again found by
+        its title, called `existed`, and went past — with no column and no record, so nothing
+        placed it afterwards: `_filed_through_the_door`'s repair is of a RECORDED transition, and
+        this one never was.
+
+        ONLY A CARD WITH NO RECORD AT ALL. A card that has any transition went through its door,
+        and a person may have moved it since; filing it again would pull it back to the backlog.
+
+        AND ONLY ONE THAT STANDS IN NO COLUMN. No record is not proof that nobody placed it: a card
+        a person wrote or moved by hand has none either, and neither has one another tool wrote.
+        The breakdown finds such a card too, and "placing" it would pull it out of the column it
+        stands in, in the middle of its work. On a board where a card is born in a column there is
+        nothing to place.
+
+        A record or a board that cannot be read says nothing, and nothing is done: unread is not
+        empty. NEVER RAISES — the card is found either way, and the log says why not placed."""
+        if board is None or not ref:
+            return
+        from beeverforge.contracts.refs import canonical_ref
+        from beeverforge.lifecycle import record
+
+        name = getattr(getattr(self, "project", None), "name", "") or ""
+        try:
+            never_placed = not record.read(record.keyed_sink(), name, canonical_ref(ref)).rows
+        except Exception:  # noqa: BLE001 — unread is not empty: leave the card as it is
+            log.info("BEEVERFORGE_PRODUCT_FOUND_CARD_RECORD_UNREAD ref=%s — a card the breakdown "
+                     "found was not checked for a placement", ref, exc_info=True)
+            return
+        if not never_placed:
+            return
+        stands = self._the_column_it_stands_in(str(ref))
+        if stands is None:
+            log.info("BEEVERFORGE_PRODUCT_FOUND_CARD_BOARD_UNREAD ref=%s — a card the breakdown "
+                     "found was not checked for a placement", ref)
+        if stands != "":
+            return
+        placed, column = self._filed_through_the_door(str(ref), by=by, tracker=tracker, board=board)
+        log.info("BEEVERFORGE_PRODUCT_FOUND_CARD_PLACED ref=%s column=%s placed=%s — a card an "
+                 "earlier run of the breakdown wrote and never placed", ref, column, placed)
+
+    def _the_column_it_stands_in(self, ref: str) -> str | None:
+        """The column the board shows the card in, "" for none, None when the board could not be
+        read. Read whole: a card is not "in no column" for being older than the newest."""
+        from beeverforge.contracts.refs import canonical_ref
+
+        try:
+            tickets, error = self._read_board(whole=True)
+        except Exception:  # noqa: BLE001 — unread is not empty: the caller leaves the card alone
+            log.info("BEEVERFORGE_PRODUCT_FOUND_CARD_BOARD_READ_FAILED the board could not be "
+                     "read for the column of %s", ref, exc_info=True)
+            return None
+        if error:
+            return None
+        return next((str(getattr(t, "column", "") or "").strip() for t in tickets
+                     if canonical_ref(t.number) == canonical_ref(ref)), "")
 
     def _born_in_the_queue(self, tracker, board, *, act: str) -> WriteResult | None:
         """The refusal to file, when a card filed now would be BORN in the pickup column — `None`
