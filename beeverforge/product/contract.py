@@ -976,6 +976,8 @@ def supplied(card, reach: Reach) -> Supplied:
                    f"builder will have carries “{identifier}” in its name{kind}",
             looked=(*looked, "the card's body", "the requirement"), who=REQUESTER,
             cause=refinement.CARD_CONTENT, kind=NEED_NOT_SUPPLIED, criterion=n,
+            what=(("phrase", phrase), ("identifier", identifier),
+                  ("types", kind)),
             proposed=f"Attach the {identifier} material to the requirement in the product's "
                      f"documents (or commit it under the repository's test data), and cite it on "
                      f"the card as `context:<path>`."))
@@ -1179,16 +1181,44 @@ UNCLEAR = "unclear"
 TOO_LARGE = "too-large"
 _NEEDS = {
     "en": {
+        NEED_NOT_SUPPLIED: "“{phrase}”, the input it works from, which nobody supplied: no file "
+                           "the builder will have carries “{identifier}” in its name{types}",
         UNCLEAR: "an answer to: {question}",
         TOO_LARGE: "to be split by hand into smaller cards ({titles}): it is too large for one "
                    "run, and the factory could not split it itself ({why})",
     },
     "pt-BR": {
+        NEED_NOT_SUPPLIED: "“{phrase}”, o insumo com que trabalha, que ninguém forneceu: nenhum "
+                           "arquivo que o construtor terá traz “{identifier}” no nome{types}",
         UNCLEAR: "uma resposta a: {question}",
         TOO_LARGE: "ser dividido à mão em cartões menores ({titles}): é grande demais para uma "
                    "execução, e a fábrica não conseguiu dividi-lo sozinha ({why})",
     },
 }
+
+
+#: What the correction PROPOSED for a platform-worded item says, per language, filled with the
+#: item's `what` (the same fields `_NEEDS` has).
+_PROPOSES = {
+    "en": {NEED_NOT_SUPPLIED: "Attach the {identifier} material to the requirement in the "
+                              "product's documents (or commit it under the repository's test "
+                              "data), and cite it on the card as `context:<path>`."},
+    "pt-BR": {NEED_NOT_SUPPLIED: "Anexe o material {identifier} ao requisito nos documentos do "
+                                 "produto (ou faça commit dele nos dados de teste do repositório) "
+                                 "e cite-o no cartão como `context:<caminho>`."},
+}
+
+
+def _proposal(item: Missing, language=None) -> str:
+    """What `item` proposes, in `language` where the platform words it (`_PROPOSES`), else the
+    item's own words."""
+    from beeverforge.product.voice import _pick
+
+    template = _pick(_PROPOSES, language).get(item.kind) if item.what else None
+    try:
+        return template.format(**dict(item.what)) if template else item.proposed
+    except (KeyError, IndexError):
+        return item.proposed
 
 
 def needs_of_its_product_owner(kind: str, language=None, **what: str) -> Missing:
@@ -1235,7 +1265,8 @@ def said(item: Missing, language=None) -> str:
         except (KeyError, IndexError):
             return item.needed      # a kind the start check has no sentence for: its text
     words = _words(language)
-    head = (words["criterion"].format(n=item.criterion, needed=item.needed) if item.criterion
+    head = (words["criterion"].format(n=item.criterion, needed=_needed(item, language))
+            if item.criterion
             else words["card"].format(needed=_needed(item, language)))
     looked = words["looked"].format(looked=", ".join(item.looked)) if item.looked else ""
     return head + looked
@@ -1264,7 +1295,7 @@ def proposed_wording(missing: Iterable[Missing], card, language=None) -> str:
         where = ""
         if 1 <= item.criterion <= len(criteria):
             where = f"“{_one_line(getattr(criteria[item.criterion - 1], 'text', ''), 120)}” — "
-        line = f"{where}{item.proposed}"
+        line = f"{where}{_proposal(item, language)}"
         if line not in lines:
             lines.append(line)
     if not lines:

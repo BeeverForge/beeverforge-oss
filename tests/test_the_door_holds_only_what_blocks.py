@@ -152,9 +152,13 @@ def test_a_wait_the_rehearsal_names_on_a_card_already_delivered_is_a_note():
     already delivered is checked against the board by the platform, and rides with the plan as a
     note. Not delivered, it holds the card as a wait."""
     card = a_card("Each invoice shows its triage summary row.")
-    said = rehearsal.parse({"plan": [], "missing": [{
-        "criterion": 1, "needed": "the triage table, which #121 creates", "kind": "dependency",
-        "card": "#121", "who": "tech-lead"}]})
+    said = rehearsal.parse({
+        "plan": [{"criterion": 1, "reads": ["code:src/invoices/totals.py"],
+                  "changes": ["src/invoices/totals.py"], "creates": ["tests/test_summary_row.py"],
+                  "check": "new test: tests/test_summary_row.py"}],
+        "missing": [{
+            "criterion": 1, "needed": "the triage table, which #121 creates",
+            "kind": "dependency", "card": "#121", "who": "tech-lead"}]})
 
     delivered = rehearsal.verify(said, card, a_reach(delivered=lambda c: c == "#121"))
     assert delivered.ok and delivered.missing == ()
@@ -435,3 +439,84 @@ def test_the_shapes_of_the_reading_replayed_give_the_verdict_each_should(capsys)
     assert by["#118"]["notes"] and "pending credit note" in by["#118"]["notes"][0]
     assert by["#119"]["cause"] == "wait"
     assert by["#122"]["notes"] and "#121 is delivered" in by["#122"]["notes"][0]
+
+
+# ── what a round of review asked ──────────────────────────────────────────────────────────────
+
+def test_a_listing_cut_at_its_bound_is_unknown_never_a_tree_the_material_is_missing_from(
+        tmp_path, monkeypatch):
+    """The checkout holds more files than the bound lists, and the card's material sits past the
+    cut: the tree is UNKNOWN, so the card is rehearsed and not held for files that exist."""
+    from types import SimpleNamespace
+
+    from beeverforge.contracts import Manifest
+    from beeverforge.runtime import product_material
+    from beeverforge.runtime.temporal.activities import _the_builders_reach
+
+    for n in range(6):
+        (tmp_path / f"f{n}.txt").write_text("x")
+    (tmp_path / "zz").mkdir()
+    (tmp_path / "zz" / "LG-07-totals.csv").write_text("a,b")
+    ticket = Ticket(id="#1", title="t", objective="o", repo="acme/app")
+    project = SimpleNamespace(name="acme", product=None)
+
+    monkeypatch.setattr(product_material, "FILES_MAX", 4)
+    cut = _the_builders_reach(project, ticket, Manifest(), tmp_path)
+    assert cut.code_files() is None
+    found = contract.supplied(a_card(SUPPLIED), cut)
+    assert found.missing == () and found.suspected, "a cut listing called the material missing"
+
+    monkeypatch.setattr(product_material, "FILES_MAX", 20_000)
+    whole = _the_builders_reach(project, ticket, Manifest(), tmp_path)
+    assert "zz/LG-07-totals.csv" in whole.code_files()
+
+
+def test_the_listing_of_the_products_documents_cut_at_its_bound_is_unknown(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from beeverforge.runtime import product_material
+
+    for n in range(5):
+        (tmp_path / f"d{n}.md").write_text("x")
+    project = SimpleNamespace(name="acme", product=SimpleNamespace(enabled=True,
+                                                                   docs_repo="acme/docs"))
+    monkeypatch.setattr(product_material, "_served", lambda project, cache=None: (tmp_path, ""))
+    monkeypatch.setattr(product_material, "_tree_to_lend", lambda served: "")
+
+    monkeypatch.setattr(product_material, "FILES_MAX", 5)
+    assert product_material.files_for(project) is None
+    monkeypatch.setattr(product_material, "FILES_MAX", 6)
+    assert sorted(product_material.files_for(project)) == [f"d{n}.md" for n in range(5)]
+
+
+def test_an_answer_of_details_alone_is_no_plan_and_the_card_is_not_verified():
+    card = a_card("Every draft older than a year is archived.")
+    said = rehearsal.parse({"plan": [], "missing": [
+        {"criterion": 1, "needed": "which order the archive is listed in", "kind": "decision"}]})
+
+    checked = rehearsal.verify(said, card, a_reach())
+
+    assert not checked.ok and len(checked.notes) == 1
+    assert [m.kind for m in checked.missing] == [rehearsal.NO_PLAN]
+
+
+@pytest.mark.parametrize("kind", ["", "an opinion", "unknown"])
+def test_an_entry_of_no_known_kind_holds_nothing_even_when_it_names_the_operators(kind):
+    said = rehearsal.parse({"plan": [], "missing": [{
+        "criterion": 1, "needed": "what the criterion relies on", "who": "operators",
+        "kind": kind}]})
+
+    assert said.missing == () and len(said.notes) == 1
+
+
+def test_material_nobody_supplied_is_said_in_the_language_of_the_project():
+    [item] = contract.validate(a_card(SUPPLIED), a_reach()).missing
+
+    portuguese = contract.sentence([item], "pt-BR")
+    english = contract.sentence([item], "en")
+
+    assert "nenhum arquivo" in portuguese and "LG-07" in portuguese
+    assert "no file the builder will have" not in portuguese
+    assert "no file the builder will have" in english
+    wording = contract.proposed_wording([item], a_card(SUPPLIED), "pt-BR")
+    assert "Anexe" in wording and "Attach" not in wording

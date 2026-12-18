@@ -125,9 +125,10 @@ def category_of(raw: dict) -> str:
     only for what it shows it is."""
     kind = _text(raw.get("kind"), 20).lower()
     said = _SAID_AS.get(kind, DECISION)
-    if _SAID_AS.get(kind) != DECISION and _text(raw.get("who"), 40).lower() == contract.OPERATORS:
-        # WHAT ONLY THE PEOPLE WHO RUN THE FACTORY CAN SUPPLY is what it cannot reach — unless the
-        # answer itself calls it a decision
+    if said != DECISION and _text(raw.get("who"), 40).lower() == contract.OPERATORS:
+        # WHAT ONLY THE PEOPLE WHO RUN THE FACTORY CAN SUPPLY is what it cannot reach — when the
+        # answer says what KIND of thing it is, and does not call it a decision or a detail: an
+        # entry of no known kind holds nothing, whoever it names
         return CAPABILITY
     return said
 
@@ -190,7 +191,10 @@ class Verified:
 
     @property
     def ok(self) -> bool:
-        return bool(self.steps or self.notes) and not self.missing
+        """A plan with AT LEAST ONE STEP and nothing missing. Notes (details the builder settles)
+        ride with the plan and hold nothing, but they are not a plan: an answer made only of notes
+        planned no criterion, and is not verified (`NO_PLAN`)."""
+        return bool(self.steps) and not self.missing
 
     @property
     def routed(self) -> tuple[Missing, ...]:
@@ -485,6 +489,10 @@ def verify(plan: Plan, card, reach: Reach) -> Verified:
         if n not in planned:
             unverified(n, "a plan for it: the rehearsal planned nothing for this criterion and "
                           "said nothing was missing", ("the rehearsal's answer",), kind=NO_PLAN)
+    if criteria_ and not kept and not missing:
+        # DETAILS ARE NOT A PLAN: an answer of notes alone planned no criterion
+        unverified(0, "a plan: the rehearsal gave only details left to the builder, and not one "
+                      "step for any criterion", ("the rehearsal's answer",), kind=NO_PLAN)
     if not criteria_:
         missing.append(Missing(needed="acceptance criteria that say when the card is done",
                                looked=("the card",), who=contract.PRODUCT_OWNER,

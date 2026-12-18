@@ -1400,9 +1400,10 @@ def _the_builders_reach(project, ticket, manifest, checkout):
     docs = product_material.docs_repo_of(project)
     listed: dict = {}
 
-    def code_files() -> list[str]:
+    def code_files() -> list[str] | None:
         # THE CHECKOUT'S FILES, listed once and only when a card names material without a path
-        # (`contract.supplied`); bounded as the product's documents are
+        # (`contract.supplied`); bounded as the product's documents are. A listing cut at the
+        # bound is NOT the checkout: it is unknown (None), never a tree a file is missing from
         if "code" not in listed:
             import os
 
@@ -1412,7 +1413,7 @@ def _the_builders_reach(project, ticket, manifest, checkout):
                 out += [(Path(top) / f).relative_to(root).as_posix() for f in files]
                 if len(out) >= product_material.FILES_MAX:
                     break
-            listed["code"] = out[:product_material.FILES_MAX]
+            listed["code"] = None if len(out) >= product_material.FILES_MAX else out
         return listed["code"]
 
     return contract.Reach(
