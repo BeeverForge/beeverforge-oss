@@ -307,18 +307,25 @@ def recorded(project: str) -> dict[str, list[str]]:
 def recorded_overlaps(project: str) -> dict:
     """The `Hold` of each card `record` last left as waiting for an overlap of areas, `{}` when
     none or when the record cannot be read."""
+    return last_holds(project) or {}
+
+
+def last_holds(project: str) -> dict | None:
+    """`recorded_overlaps`, but None when there is no record or it cannot be read — what the last
+    pass held is then NOT KNOWN, which is not "it held nothing" (the serial waits' record reads
+    every card once for it, #1323)."""
     from beeverforge.runtime.overlap import Hold
 
     try:
         data = json.loads(_record_path(project).read_text())
     except FileNotFoundError:
-        return {}
+        return None
     except (OSError, ValueError) as exc:
         log.warning("the lane record of %s could not be read (%s)", project, exc)
-        return {}
+        return None
     held = data.get("overlaps") if isinstance(data, dict) else None
     if not isinstance(held, dict):
-        return {}
+        return None
     return {str(c): Hold(behind=str(h.get("behind", "")), area=str(h.get("area", "")),
                          unread=str(h.get("unread", "") or ""),
                          detail=str(h.get("detail", "") or ""),

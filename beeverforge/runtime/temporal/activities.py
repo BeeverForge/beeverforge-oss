@@ -29,7 +29,7 @@ from collections.abc import Callable
 from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 from temporalio import activity
 from temporalio.exceptions import ApplicationError, ApplicationErrorCategory
@@ -1198,55 +1198,43 @@ def _record_the_areas(tracker, ticket, area_map: dict[str, list[str]], *,
                                 getattr(ticket, "id", "?"), str(exc)[:160])
 
 
-def _the_area_map_of(project) -> dict[str, list[str]] | None:
-    """The project's declared area map, read from its manifest the way every reader of it does —
-    through `load_manifest`, which resolves a project registered by clone URL to the worker's own
-    cached checkout. `{}` when the project declares none (or the map was refused: the manifest
-    load logs why); None when the manifest could not be read at all, which is NOT "no map": a scan
-    that cannot tell the names records nothing, so it never renames what an earlier pass wrote."""
+class _QueueMap(NamedTuple):
+    """What the queue reads of a project's manifest, in ONE read: its area map (#1162), its serial
+    paths and, when the serial list was refused, `[cause, entry]` (#1323)."""
+    areas: dict[str, list[str]]
+    serial: list[str]
+    refused: list[str]
+
+
+def _the_queue_map_of(project) -> _QueueMap | None:
+    """The project's declared area map and serial paths, read from its manifest the way every
+    reader of it does — through `load_manifest`, which resolves a project registered by clone URL
+    to the worker's own cached checkout. An empty map when the project declares none (or the map
+    was refused: the manifest load logs why); None when the manifest could not be read at all,
+    which is NOT "no map": a scan that cannot tell the names records nothing, so it never renames
+    what an earlier pass wrote, and holds a card for the areas it has, as before serial paths.
+
+    ONE READ FOR BOTH (review F4 of #1323): the serial paths were a second `load_manifest`, with
+    a budget of its own, on every scan of a project with a lane above one, serial paths or none."""
     try:
         from beeverforge.loader import load_manifest
 
-        return dict(load_manifest(project).areas)
+        manifest = load_manifest(project)
+        return _QueueMap(dict(manifest.areas), list(manifest.serial_paths),
+                         list(manifest.serial_paths_refused))
     except Exception as exc:
         activity.logger.info("no area map read for %s (%s)", getattr(project, "name", "?"),
                              str(exc)[:120])
         return None
 
 
-async def _the_area_map_in_its_budget(project) -> dict[str, list[str]] | None:
-    """`_the_area_map_of`, off the event loop and bounded: a map not read in its budget is a map
+async def _the_queue_map_in_its_budget(project) -> _QueueMap | None:
+    """`_the_queue_map_of`, off the event loop and bounded: a map not read in its budget is a map
     not known (None), never a wait without end."""
     try:
-        return await asyncio.wait_for(asyncio.to_thread(_the_area_map_of, project), timeout=60)
+        return await asyncio.wait_for(asyncio.to_thread(_the_queue_map_of, project), timeout=60)
     except Exception as exc:  # noqa: BLE001 — a map not read in its budget is a map not known
         activity.logger.info("the area map of %s was not read in time (%s)",
-                             getattr(project, "name", "?"), str(exc)[:120])
-        return None
-
-
-def _the_serial_paths_of(project) -> tuple[list[str], list[str]] | None:
-    """The project's serial paths and, when its manifest refused them, `[cause, entry]` (#1323),
-    read the way `_the_area_map_of` reads the area map. None when the manifest could not be read:
-    the scan then holds a card for the areas alone, as it did before there were serial paths."""
-    try:
-        from beeverforge.loader import load_manifest
-
-        manifest = load_manifest(project)
-        return list(manifest.serial_paths), list(manifest.serial_paths_refused)
-    except Exception as exc:
-        activity.logger.info("no serial paths read for %s (%s)", getattr(project, "name", "?"),
-                             str(exc)[:120])
-        return None
-
-
-async def _the_serial_paths_in_its_budget(project) -> tuple[list[str], list[str]] | None:
-    """`_the_serial_paths_of`, off the event loop and bounded: not read in its budget, not read."""
-    try:
-        return await asyncio.wait_for(asyncio.to_thread(_the_serial_paths_of, project),
-                                      timeout=60)
-    except Exception as exc:
-        activity.logger.info("the serial paths of %s were not read in time (%s)",
                              getattr(project, "name", "?"), str(exc)[:120])
         return None
 
@@ -1309,21 +1297,29 @@ async def _what_each_card_touches_on_a_serial_path(
     return serials, causes
 
 
-def _record_the_serial_waits(project, tracker, admitted: list[str], held: dict) -> None:
+def _record_the_serial_waits(project, tracker, admitted: list[str], held: dict,
+                             last: dict | None) -> None:
     """The waits on a serial path begun in this scan, and those that ended, on the cards' records
-    (`lifecycle/serial_hold.py`, #1323). Never raises."""
+    (`lifecycle/serial_hold.py`, #1323). Never raises.
+
+    ONLY WHAT MAY HAVE CHANGED IS READ (review F4): a card held now is recorded (its record read to
+    write the wait once); a card not held now is let go only when `last` — what the last pass
+    left held, `lanes.last_holds` — had it held on a serial path, since no other card has a wait to
+    end. Every admitted card's record was read on every scan. `last` None (no record of the last
+    pass, or one that cannot be read) is not knowing, and every card is looked at once."""
     from beeverforge.lifecycle import serial_hold
     from beeverforge.runtime import lanes, overlap
 
     language = getattr(project, "language", None)
     for ref in admitted:
         hold = held.get(ref)
+        was = None if last is None else last.get(ref)
         if hold is not None and hold.area in overlap.SERIAL_KINDS:
             said = lanes.said_overlaps(project.name, ref, hold.behind, hold.area,
                                        unread=hold.unread, detail=hold.detail, cause=hold.cause,
                                        language=language)
             serial_hold.record_held(project, ref, hold, said=said, tracker=tracker)
-        else:
+        elif last is None or (was is not None and was.area in overlap.SERIAL_KINDS):
             serial_hold.record_lifted(project, ref, tracker=tracker)
 
 
@@ -6753,7 +6749,8 @@ async def scan_todo(inp: ScanInput) -> list[str]:
 
     # EACH OPEN CARD'S AREAS ARE RECORDED ON IT (#1162), from the card this scan already read: no
     # card is read again, and none is held for want of an area.
-    area_map = await _the_area_map_in_its_budget(project)
+    queue_map = await _the_queue_map_in_its_budget(project)
+    area_map = None if queue_map is None else queue_map.areas
     if area_map is not None:
         for ref in open_refs:
             if read.get(ref) is not None:
@@ -6762,8 +6759,13 @@ async def scan_todo(inp: ScanInput) -> list[str]:
     # A CARD THAT TOUCHES THE SAME AREAS AS ONE RUNNING WAITS, inside the lane's own read of what
     # runs, so no second question is asked of the engine (#1163)
     async def beside(running: list, lane: int, ordered: list[str]):
+        from beeverforge.runtime import lanes
+
+        # WHAT THE LAST PASS HELD, read before this one replaces it: only a card it held on a
+        # serial path can have a wait to end (#1323)
         return await not_beside_an_overlapping_card(project, lane, running, ordered, read,
-                                                    tracker=tracker, area_map=area_map)
+                                                    tracker=tracker, queue_map=queue_map,
+                                                    last=lanes.last_holds(project.name))
 
     # C-18'S HALF OF THE GATE (2026-08-13). The project-level gate at the top answered for the
     # DEFAULT repository — it runs before the board is read, so no card and therefore no repo is
@@ -7413,14 +7415,14 @@ async def _no_more_than_the_floor_has_free(admitted: list[str]) -> list[str]:
     return admitted[:free]
 
 
-#: `area_map` not given: `not_beside_an_overlapping_card` reads it itself, and only when it holds
+#: `queue_map` not given: `not_beside_an_overlapping_card` reads it itself, and only when it holds
 _READ_THE_MAP = object()
 
 
 async def not_beside_an_overlapping_card(project, lane: int, running: list, admitted: list[str],
                                          read: dict[str, object], *, tracker,
-                                         area_map=_READ_THE_MAP,
-                                         serial=_READ_THE_MAP) -> tuple[list[str], dict]:
+                                         queue_map=_READ_THE_MAP,
+                                         last: dict | None = None) -> tuple[list[str], dict]:
     """`(admitted, holds)`: `admitted` without the cards whose areas overlap a running card's, or
     an earlier card's of this scan, and for each held card the `Hold` that says behind which card
     and in which area (#1163). The running cards are those whose jobs hold a place in the lane,
@@ -7431,8 +7433,10 @@ async def not_beside_an_overlapping_card(project, lane: int, running: list, admi
     beyond its lane): the poller (`scan_todo`, inside `_within_the_projects_lane`'s read of what
     runs) and the panel's "Scan TO-DO now" (`actions/catalog.py::_scan`, with its own engine
     client's read) both ask it. The button had its own cut and started a card beside the running
-    card that touched the same area (review of #1163, F2). `area_map` not given is read here, in
-    its budget, and only when the hold is on.
+    card that touched the same area (review of #1163, F2). `queue_map` not given — the area map
+    and the serial paths, one read of the manifest — is read here, in its budget, and only when
+    the hold is on. `last` is what the poller's last pass left held (`lanes.last_holds`), None
+    when not known: the panel's button reads every card's record it holds or lets go.
 
     THE PLATFORM READS: the cards of the column (already read by this scan) and each running card
     (one `get_ticket`, bounded, off the event loop). A card that cannot be read — the tracker
@@ -7446,15 +7450,17 @@ async def not_beside_an_overlapping_card(project, lane: int, running: list, admi
     request or a manifest list that cannot be read HOLDS the card that touches a serial path (or
     every card with one ahead, for a refused list), with one sentence naming the cause, and
     nothing is started on a guess or parked. The wait and its end are written on the card's
-    record. A manifest with no serial paths reads nothing more and records nothing."""
+    record. A manifest with no serial paths reads nothing more and records nothing; the serial
+    paths come with the area map, in the same read of the manifest (review F4)."""
     from beeverforge import areas as _areas
     from beeverforge.runtime import overlap
     from beeverforge.runtime.waits import waits_of as card_waits
 
     if not admitted or not overlap.is_on(project, lane):
         return admitted, {}
-    if area_map is _READ_THE_MAP:
-        area_map = await _the_area_map_in_its_budget(project)
+    if queue_map is _READ_THE_MAP:
+        queue_map = await _the_queue_map_in_its_budget(project)
+    area_map = None if queue_map is None else queue_map.areas
     # EVERY RUNNING CARD, those still in the column too: one that sits behind a card overlapping
     # it must hold that card, not be held behind it (review of #1163, F1)
     theirs = [str(r) for r in running if r not in (None, "")]
@@ -7478,19 +7484,17 @@ async def not_beside_an_overlapping_card(project, lane: int, running: list, admi
                                     ref.lstrip("#"), str(exc)[:120])
             found[ref] = None
     depends = {ref: card_waits(read.get(ref)) for ref in admitted}
-    if serial is _READ_THE_MAP:
-        serial = await _the_serial_paths_in_its_budget(project)
-    globs, refused = serial if serial is not None else ([], [])
+    globs = [] if queue_map is None else queue_map.serial
+    refused = [] if queue_map is None else queue_map.refused
     serials: dict[str, list[str] | None] | None = None
     causes: dict[str, tuple[str, str]] = {}
     if globs and not refused:
         serials, causes = await _what_each_card_touches_on_a_serial_path(
-            project, globs, area_map if isinstance(area_map, dict) else {}, admitted,
-            theirs, cards)
+            project, globs, area_map or {}, admitted, theirs, cards)
     kept, held = overlap.decide(admitted, theirs, found, depends_on=depends, serials=serials,
                                 serial_cause=causes, serial_refused=refused or None)
     if globs or refused:
-        await asyncio.to_thread(_record_the_serial_waits, project, tracker, admitted, held)
+        await asyncio.to_thread(_record_the_serial_waits, project, tracker, admitted, held, last)
     for ref, hold in held.items():
         activity.logger.info("BEEVERFORGE_OVERLAP_WAITS #%s waits behind #%s: %s", ref.lstrip("#"),
                              hold.behind.lstrip("#"), hold.area)
