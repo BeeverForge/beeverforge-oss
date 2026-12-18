@@ -451,11 +451,15 @@ def test_a_real_two_lane_project_starts_the_disjoint_card_beside_the_first_and_h
                            ("third", "Change web/page.tsx")])
     first, second, third = run.refs
 
+    # STARTED BY THE POLLER'S OWN START (`start_jobs`): the engine was asked for these jobs, and
+    # nothing else — what the scan returned is not taken as started
+    assert run.launched[0] == [f"beeverforge-testbed-{first}", f"beeverforge-testbed-{third}"]
     assert run.started[0] == [first, third]
     assert run.waiting[0] == {second: [first]}
     assert run.holds[0][second].area == "api" and run.holds[0][second].behind == first
     assert run.started[1] == []                      # still held while the first runs
     assert run.started[2] == [second]                # and it starts by itself after the merge
+    assert run.launched[2] == [f"beeverforge-testbed-{second}"]
 
 
 def test_a_real_two_lane_project_with_the_hold_off_starts_in_board_order():
@@ -466,6 +470,7 @@ def test_a_real_two_lane_project_with_the_hold_off_starts_in_board_order():
     first, second, _third = run.refs
 
     assert run.started[0] == [first, second]
+    assert run.launched[0] == [f"beeverforge-testbed-{first}", f"beeverforge-testbed-{second}"]
     assert run.holds[0] == {}
 
 
