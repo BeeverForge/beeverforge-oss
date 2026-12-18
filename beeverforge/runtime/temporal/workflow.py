@@ -3497,6 +3497,14 @@ class JobWorkflow:
                         params, result,
                         "a check only a person can settle is holding the PR — skipped by operator",
                         by_a_person=by_a_person)
+                # A PERSON'S ANSWER STARTS THE WAIT OVER (#1206, review of #1334). The wait and the
+                # re-run were cleared only by a repair or a head that moved, so a `resume` after the
+                # 45 minutes met the same stale or inconclusive read and asked again at the next
+                # look, with nothing waited for and nothing re-run. Now, as on a new head: a stale
+                # review is waited for again, and an inconclusive one is run again once more — the
+                # person's answer is the go-ahead for one more try, and each try is theirs. State,
+                # not commands: it is read only inside the patched branch above.
+                waiting_head, waiting_since, rerun_at, rerun_said = "", None, None, ""
                 continue  # 'resume' → read the checks again (the person settled it)
             if ci == "failure":
                 if attempts >= _CI_REPAIR_MAX:
