@@ -11506,14 +11506,15 @@ def _queued_cards_that_will_stop(project) -> list:
 
 async def _the_rounds_merged_cards(project) -> None:
     """The cards a work column (In progress, In review) holds whose change MERGED with no job
-    behind them, taken to their delivery (`settle_stranded`, `finish_merged`). The engine is asked
+    behind them, taken to their delivery (`settle_stranded`, `only_work`, `finish_merged`): nothing
+    in a needs-action column is looked at or moved. The engine is asked
     for each card itself before it is touched, so a job that began a moment ago is never
     delivered from under. Logged; never raises: the round goes on."""
     from beeverforge import actions
 
     try:
         out = await actions.perform("settle_stranded", project=project.name, apply=True,
-                                    finish_merged=True, by=actions.Actor(
+                                    only_work=True, finish_merged=True, by=actions.Actor(
                                         id="techlead", display="the Tech Lead", via="techlead",
                                         admin=True, scopes=None))
     except Exception as exc:  # noqa: BLE001 — the round goes on; said by name

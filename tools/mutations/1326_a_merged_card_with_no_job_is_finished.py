@@ -45,8 +45,16 @@ MUTATIONS = [
      "", ROUNDS),
 
     ("the round's step does not ask to finish them", ACTIVITIES,
-     "                                    finish_merged=True, by=actions.Actor(",
-     "                                    by=actions.Actor("),
+     "                                    only_work=True, finish_merged=True, by=actions.Actor(",
+     "                                    only_work=True, by=actions.Actor("),
+
+    ("the round asks for no restriction, so it settles needs-action cards too", ACTIVITIES,
+     "                                    only_work=True, finish_merged=True, by=actions.Actor(",
+     "                                    finish_merged=True, by=actions.Actor("),
+
+    ("`only_work` still looks at the needs-action columns", CATALOG,
+     "if (key not in WAITING_ON_A_PERSON_KEYS or _said_yes(only_work)) and not in_work:",
+     "if (key not in WAITING_ON_A_PERSON_KEYS or False) and not in_work:"),
 
     ("the round's step lets the act's failure through", ACTIVITIES,
      "    except Exception as exc:  # noqa: BLE001 — the round goes on; said by name\n"

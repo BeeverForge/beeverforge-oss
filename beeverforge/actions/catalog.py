@@ -461,11 +461,13 @@ async def _skip(*, project: str, issue: str, by: Actor) -> Outcome:
 
 
 async def _settle_stranded(*, project: str, by: Actor, apply: object = False,
-                           finish_merged: object = False) -> Outcome:
+                           only_work: object = False, finish_merged: object = False) -> Outcome:
     """Every card a needs-action column holds with NOTHING BEHIND IT — no job, no question
     waiting, no delivery to come — moved to its real state, the backlog, through its door with one
     comment saying why (T1, `card_state.settle`); every other card there listed with what holds
-    it. ONE READ OF THE ENGINE for them all. IDEMPOTENT: a settled card is in the backlog, and a
+    it. `only_work` looks at the work columns alone — what the Tech Lead's hourly round asks for,
+    which finishes merged cards there and moves nothing out of a needs-action column. ONE READ OF
+    THE ENGINE for them all. IDEMPOTENT: a settled card is in the backlog, and a
     second run moves nothing and says so. An engine that could not be read moves nothing.
 
     A DRY RUN UNLESS `apply` (seen on a deployment: two merged cards older than the record were
@@ -507,7 +509,7 @@ async def _settle_stranded(*, project: str, by: Actor, apply: object = False,
         # A WORK COLUMN IS LOOKED AT FOR ONE THING ONLY: a card whose change merged with no job
         # behind it. Any other card there is a job's to settle, and is not listed.
         in_work = applying and _said_yes(finish_merged) and key in WORK_KEYS
-        if key not in WAITING_ON_A_PERSON_KEYS and not in_work:
+        if (key not in WAITING_ON_A_PERSON_KEYS or _said_yes(only_work)) and not in_work:
             continue
         state = await asyncio.to_thread(card_state.of, proj, ref, board=board, rows=rows,
                                         column=(column, key), tracker=tracker)
@@ -2341,8 +2343,6 @@ async def _recheck(*, project: str, issue: str, by: Actor) -> Outcome:
     name rather than watching a deploy that has not happened."""
     import asyncio
 
-    from temporalio.exceptions import WorkflowAlreadyStartedError
-
     from beeverforge.namespace import job_branch
     from beeverforge.runtime.temporal import TASK_QUEUE
     from beeverforge.util.causes import first_message
@@ -2414,6 +2414,8 @@ async def _recheck(*, project: str, issue: str, by: Actor) -> Outcome:
     if any(status == "running" for _id, status in watches):
         return refused(CONFLICT, f"a deploy watch is already running for #{issue}; what it finds "
                                  f"is said on the card — nothing was started.")
+    from temporalio.exceptions import WorkflowAlreadyStartedError
+
     from beeverforge.runtime.temporal.io import DeployWatchInput
     from beeverforge.runtime.temporal.workflow import DeployWatchWorkflow
 
@@ -14568,9 +14570,10 @@ CATALOG: dict[str, ActionSpec] = {
             run=_settle_stranded,
             refuses=(INVALID, NOT_FOUND, UNAVAILABLE, FAILED, CONFLICT),
             required=("project",),
-            optional=("apply", "finish_merged"),
+            optional=("apply", "only_work", "finish_merged"),
             params={"apply": "`true` to move the cards it lists; without it the action only says "
                              "what it would move and why",
+                    "only_work": "`true` to look only at the In progress and In review columns",
                     "finish_merged": "`true`, with apply, to take a card whose change merged "
                                      "with no job behind it to its delivery"},
             needs_code=False,

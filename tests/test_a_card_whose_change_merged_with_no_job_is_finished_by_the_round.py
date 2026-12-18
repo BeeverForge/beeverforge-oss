@@ -107,7 +107,7 @@ def _the_round():
     by = actions.Actor(id="techlead", display="the Tech Lead", via="techlead", admin=True,
                        scopes=None)
     return asyncio.run(actions.perform("settle_stranded", project=ROOM, apply=True,
-                                       finish_merged=True, by=by))
+                                       only_work=True, finish_merged=True, by=by))
 
 
 # ── 1. the round finishes it ──────────────────────────────────────────────────────────────────
@@ -370,23 +370,45 @@ def test_the_watches_of_a_card_are_unknown_not_none_when_the_engine_cannot_be_as
 
 # ── 5. what the answer says, and what a review asked ──────────────────────────────────────────
 
-def test_a_watch_that_died_is_started_again_once_and_a_red_one_that_parked_the_card_ends_the_repeat(
+def test_a_watch_that_died_is_started_again_once_and_the_card_its_park_took_out_ends_the_repeat(
         world):
-    """The engine forgot the ended watch: the round starts one more. When that one ends red and
-    leaves its park, the record holds the card, whatever the engine's list says from then on."""
+    """The engine forgot the ended watch (the job ended from outside and wrote nothing): the round
+    starts one more. That watch ends red and PARKS the card, which leaves the work column; the
+    round never looks at it again, whatever the engine's list says from then on."""
     out = _the_round()
     assert [c["ref"] for c in out.data["finished"]] == [world.ref]
     assert len(world.state.engine.started) == 1
     world.state.engine.watches.clear()          # the engine's retention took the ended watch
 
-    _merged_and_held(world.ref, "failure")      # ... which ended red and parked the card
-    world.board.set_column(issue=world.ref, issue_url="", name="In review")
+    world.board.set_column(issue=world.ref, issue_url="", name="Needs Tech Intervention")   # the park
     for _ in range(2):
         again = _the_round()
-        assert again.data["finished"] == []
+        assert again.data["finished"] == [] and again.data["stays"] == []
         world.state.engine.watches.clear()
 
     assert len(world.state.engine.started) == 1
+    assert _where(world.ref)[2] == "needs_action"
+
+
+def test_the_round_leaves_a_stranded_needs_action_card_where_it_is_and_the_action_alone_moves_it(
+        world, monkeypatch):
+    from beeverforge import actions
+    from beeverforge.runtime.temporal.activities import _the_rounds_merged_cards
+
+    other = world.tracker.create_ticket(title="Stranded", body="x").lstrip("#")
+    merged_one = card_state.pull_request_of
+    monkeypatch.setattr(card_state, "pull_request_of", lambda project, ref: (
+        ("", "") if str(ref).lstrip("#") == other else merged_one(project, ref)))
+    world.board.set_column(issue=other, issue_url="", name="Needs Tech Intervention")
+    said_before = list(_said_on(world.tracker, other))
+
+    asyncio.run(_the_rounds_merged_cards(SimpleNamespace(name=ROOM)))
+
+    assert _where(other)[2] == "needs_action", "the round moved a card it was not asked to touch"
+    assert _said_on(world.tracker, other) == said_before
+    by = actions.Actor(id="op", display="an operator", via="panel", admin=True, scopes=None)
+    asyncio.run(actions.perform("settle_stranded", project=ROOM, apply=True, by=by))
+    assert _where(other)[2] != "needs_action", "the control: the action alone does move it"
 
 
 def test_a_card_the_round_delivered_is_listed_as_delivered_not_as_staying(world):
