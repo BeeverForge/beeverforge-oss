@@ -194,22 +194,45 @@ def of_card(card, area_map: Mapping[str, Sequence[str]] | None) -> list[str]:
     return resolve(card_areas=[], sizer_paths=[], text=text, area_map=area_map).areas
 
 
+def _globs_of(area: str, area_map: Mapping[str, Sequence[str]] | None) -> list[str]:
+    """The path globs an area stands for: the map's, or — for a name the map does not declare — the
+    top-level folder of that name, which is what `area_of` makes such an area. `root` (the files at
+    the repository's root) and `unknown` stand for no glob."""
+    declared = (area_map or {}).get(area)
+    if declared:
+        return [_clean(g) for g in declared]
+    return [] if area in (ROOT, UNKNOWN) or not _clean(area) else [_clean(area)]
+
+
 def serial_touched(card, area_map: Mapping[str, Sequence[str]] | None, serial: Sequence[str], *,
                    files: Sequence[str] = ()) -> list[str]:
-    """The serial paths (#1323) `card` touches: those that a path its text names, a file of its
-    pull request (`files`), or a glob of one of its areas falls under. A glob stands for the files
-    it covers, so an area declared as `migrations/**` touches the serial path `migrations/**`."""
-    from beeverforge.orchestrator.validation import _touches
+    """The serial paths (#1323) `card` touches: those that some path falls under together with a
+    path its text names, a glob of one of its areas, or a file of its pull request (`files`).
 
+    A PATH OR A GLOB IS A SET OF PATHS, and it touches a serial path when the two sets meet,
+    WHICHEVER OF THE TWO IS WIDER (review F1): an area `app/**` touches the serial path
+    `app/composition.py` inside it, and a folder the text names, `migrations/`, touches
+    `migrations/versions/**` under it. Matched one way only, a card whose area held the serial path
+    started beside the card changing it. A file of a pull request is a file: it touches the serial
+    paths it falls under.
+
+    The areas read are a person's `areas:` and the sizer's record. Areas the scan recorded from the
+    card's own text are a coarser copy of the paths that text names, which are read instead."""
+    from beeverforge.orchestrator.validation import _touches, globs_overlap
+
+    raw = str(getattr(card, "raw", "") or "")
     # THE WHOLE BODY, not only the objective and the criteria the areas read: a path the card names
     # anywhere is one it may touch, and a serial path held on a false guess only waits (#1323)
     text = "\n".join([str(getattr(card, "objective", "") or ""),
-                      *(c.text for c in getattr(card, "acceptance_criteria", []) or []),
-                      str(getattr(card, "raw", "") or "")])
-    named = [*paths_in(text), *(_clean(f) for f in files)]
-    for area in record_of(str(getattr(card, "raw", "") or ""))[0]:
-        named.extend(_clean(g) for g in (area_map or {}).get(area, ()))
-    return [g for g in serial if any(_touches(p, g) for p in named if p)]
+                      *(c.text for c in getattr(card, "acceptance_criteria", []) or []), raw])
+    named = list(paths_in(text))
+    found, source = record_of(raw)
+    if source in SOURCES[:2]:
+        for area in found:
+            named.extend(_globs_of(area, area_map))
+    changed = [p for p in (_clean(f) for f in files) if p]
+    return [g for g in serial
+            if any(_touches(f, g) for f in changed) or any(globs_overlap(p, g) for p in named if p)]
 
 
 def _fence(body: str) -> tuple[dict, str]:
