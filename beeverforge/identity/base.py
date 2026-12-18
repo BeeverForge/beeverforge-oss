@@ -161,8 +161,12 @@ class IdentityProvider(Protocol):
       `step_up(subject, *, within, proof="") -> StepUp`
                                     re-confirms the person within `within` seconds (absent = the
                                     provider cannot; see `ask_step_up`). `proof` is what the
-                                    person presents again: a password, a fresh id_token. It has no
-                                    side effect, so asking twice is safe.
+                                    person presents again: the local provider's password, the
+                                    OIDC provider's fresh id_token. It is a parameter because a
+                                    step-up checks something the person hands over NOW, and
+                                    without it that credential has no way to reach the provider;
+                                    `ask_step_up` always passes it, so a hook must accept it.
+                                    Asking has no side effect, so asking twice is safe.
     """
 
     def identify(self, *, credential: str, via: str = "") -> Subject | None:
