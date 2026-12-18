@@ -96,14 +96,14 @@ MUTATIONS = [
      "                if False:\n", WATCH),
 
     ("the rebase-conflict hold no longer names its pull request", MACHINE,
-     '"rebase", JobState.ON_HOLD, branch=branch, pr_url=pr,',
-     '"rebase", JobState.ON_HOLD, branch=branch,', REBASED),
+     'f"rebase\\n\\n{tried}{said}", JobState.ON_HOLD, branch=branch, pr_url=pr)',
+     'f"rebase\\n\\n{tried}{said}", JobState.ON_HOLD, branch=branch)', REBASED),
 
     ("the hold after a rebase whose gates failed no longer names its pull request", MACHINE,
-     '                    f"PR {pr} rebased onto {base} but validations then failed — needs a '
-     'human",\n                    JobState.ON_HOLD, branch=branch, pr_url=pr,\n',
-     '                    f"PR {pr} rebased onto {base} but validations then failed — needs a '
-     'human",\n                    JobState.ON_HOLD, branch=branch,\n', REBASED),
+     '_failing_gates_said(validations, self._in_the_gates_reach()),\n'
+     '            JobState.ON_HOLD, branch=branch, pr_url=pr)\n',
+     '_failing_gates_said(validations, self._in_the_gates_reach()),\n'
+     '            JobState.ON_HOLD, branch=branch)\n', REBASED),
 
     # re-pinned 2026-12-15: `closedBy` is read through `_identity_named`, then read again
     ("Azure DevOps never says who completed or abandoned a pull request", AZURE,

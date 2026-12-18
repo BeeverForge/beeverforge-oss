@@ -4739,7 +4739,7 @@ async def merge_pr_now(inp: MergeCheckInput) -> bool:
 
     def _do() -> bool:
         try:
-            forge.merge_pr(pr=inp.pr_url)
+            forge.merge_pr(pr=inp.pr_url, **({"head": inp.head} if inp.head else {}))
             return True
         except Exception as exc:  # noqa: BLE001 — refusal is an answer; the caller asks again
             activity.logger.warning("merge refused for %s (%s) — the human is told why",
@@ -4772,7 +4772,7 @@ async def merge_pr_saying_why(inp: MergeCheckInput) -> str:
 
     def _do() -> str:
         try:
-            forge.merge_pr(pr=inp.pr_url)
+            forge.merge_pr(pr=inp.pr_url, **({"head": inp.head} if inp.head else {}))
             return ""
         except Exception as exc:  # noqa: BLE001 — refusal is an answer; the caller asks again
             said = str(exc).strip() or f"{type(exc).__name__} with no message"

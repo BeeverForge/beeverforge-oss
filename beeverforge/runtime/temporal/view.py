@@ -1905,7 +1905,7 @@ async def approve_job(
 
 @_a_write
 async def answer_merge_gate(client: Client, project: str, issue: str, *, answer: str,
-                            instruction: str = "", by: str = "") -> dict:
+                            instruction: str = "", by: str = "", head: str = "") -> dict:
     """Deliver a human's answer to a PR waiting on them (#68). Returns the merge-wait dict.
 
     QUERY BEFORE SIGNAL, exactly as `approve_job` does above and for the same reason: a signal is
@@ -1941,8 +1941,10 @@ async def answer_merge_gate(client: Client, project: str, issue: str, *, answer:
         raise AdjustsSpent(int(gate.get("adjust_passes") or 0))
     # Sealed for `approve_job`'s reason above.
     seal = gate_seal.seal(gate_seal.MERGE_GATE, handle.id, answer, instruction, by)
-    await handle.signal(JobWorkflow.human_merge_gate, args=[answer, instruction, by, seal])
-    return dict(gate)
+    # THE CHECKED COMMIT TRAVELS ONLY WHEN THERE IS ONE: a worker from before it takes four
+    await handle.signal(JobWorkflow.human_merge_gate,
+                        args=[answer, instruction, by, seal, *([head] if head else [])])
+    return {**gate, **({"head": head} if head else {})}
 
 
 async def _where_it_hears(handle, answer: str) -> dict | None:

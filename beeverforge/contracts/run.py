@@ -187,7 +187,7 @@ AGENT_PASSES_SHOWN = 10
 #: Every kind of later pass a line can name. A label is followed by its ordinal where a run can
 #: hold several (`gate repair 2`); any other kind is refused — an unknown kind raises.
 PASS_KINDS = ("recovery", "gate repair", "suppression repair", "review repair", "adjust",
-              "CI repair", "adjust gate repair", "proof repair", "setup repair")
+              "CI repair", "adjust gate repair", "proof repair", "setup repair", "conflict repair")
 
 
 class PassAccount(BaseModel):
