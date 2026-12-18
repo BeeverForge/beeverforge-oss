@@ -107,6 +107,21 @@ validate:
   # source tree — this project's own suite marks them `whole_tree` — by adding
   # `-m "not whole_tree"` to its `test:` command. CI still runs them before a human merges.
 
+# ── Checks: where a REQUIRED check's findings live ──
+# Default: none — a required check that fails with no failure log asks a person, as it always did.
+# A check that reviews the pull request and requests changes publishes a status (red) and puts its
+# report in a PR comment. Declared here, the merge watch repairs from that comment like a red
+# build, inside the CI repair budget. A comment counts only when its body starts with `marker`,
+# `author` wrote it, and it names the pull request's current head commit (`Commit: <sha>`);
+# otherwise a person is asked, with the cause. `author` is required: anybody can comment on a pull
+# request, and the findings are what the repair agent is told to change. Accepted `findings`:
+# `comment` (GitHub).
+# checks:
+#   opus/semantic-review:
+#     findings: comment
+#     marker: "<!-- beeverforge-opus-semantic-review -->"
+#     author: github-actions
+
 # ── Preview: the product, assembled for a change, before its PR merges (ADR-0050) ──
 # Default: none — no preview of this project, and nothing changes. Declared, a card whose pull
 # request waits for a person can start a preview: the WHOLE product from your own compose file,

@@ -268,6 +268,22 @@ _RELEASES_QUERY = (
     " nodes { tagName isDraft publishedAt createdAt } } } }")
 
 
+def _login_of(comment: dict) -> str:
+    """The login `gh pr view --json comments` names a comment's author by, `""` when it names none
+    (a deleted account is `ghost`, a login like any other)."""
+    author = comment.get("author")
+    return str(author.get("login") or "") if isinstance(author, dict) else ""
+
+
+def _same_login(got: str, declared: str) -> bool:
+    """Whether two logins are one account: case-blind, and `github-actions` is
+    `github-actions[bot]` — `gh` drops the suffix the REST API and the web page show."""
+    def bare(login: str) -> str:
+        login = login.strip().lower()
+        return login[:-len("[bot]")] if login.endswith("[bot]") else login
+    return bool(got.strip()) and bare(got) == bare(declared)
+
+
 class GitHubForge(ForgeAdapter):
     #: THE WORD THIS FORGE CLOSES ITS OWN ISSUE WITH, written only on a card it owns (#167, see
     #: `contracts/item_space.py`). It was declared because on GitHub it was the ONLY thing that
@@ -285,6 +301,11 @@ class GitHubForge(ForgeAdapter):
     #: failing log `failed_ci_logs` can read) or a status some other app posted. The core reads
     #: the rows instead of the aggregate because of this declaration.
     checks_are_typed = True
+
+    #: THE CHECKS THE PROJECT DECLARED A PLACE FOR THE FINDINGS OF, `{name: CheckDecl}` (manifest
+    #: `checks:`, `contracts/checks.py::tell_declared_checks`). Empty otherwise, and then nothing
+    #: in `pr_checks` or `failed_ci_logs` differs from what it was. Assigned, never mutated.
+    declared_checks: dict = {}
 
     #: What this forge is called in a sentence a person or an agent reads (`base.display_name`).
     display_name = "GitHub"
@@ -1250,13 +1271,82 @@ class GitHubForge(ForgeAdapter):
         if not rows:
             return []
         required = {r.get("name") for r in self._checks_json(pr, "name", required=True)}
-        return [
+        out = [
             {"name": r.get("name"), "bucket": r.get("bucket"), "state": r.get("state"),
              "blocking": r.get("name") in required,
              "kind": "code" if str(r.get("workflow") or "").strip() else "unknown",
              "url": str(r.get("link") or "")}
             for r in rows
         ]
+        for row in out:
+            if row["name"] in self.declared_checks:
+                # A DECLARED CHECK'S FINDINGS ARE A COMMENT: it is about the code, and its link is
+                # not a run to read a log from or to re-run (`_failing_runs`)
+                row["kind"], row["declared"] = "code", True
+        return out
+
+    _MARKED_COMMIT = re.compile(r"Commit:\s*`?([0-9a-f]{12,40})", re.IGNORECASE)
+
+    def check_findings(self, *, pr: str, name: str) -> str:
+        """The body of the newest PR comment that starts with `name`'s declared marker and names
+        the head commit, redacted — `""` when there is none (see `check_findings_why`)."""
+        return self.check_findings_why(pr=pr, name=name)[0]
+
+    def check_findings_why(self, *, pr: str, name: str) -> tuple[str, str]:
+        """`(findings, "")`, or `("", why there are none)` — for a check the project declared.
+
+        THE COMMENT COUNTS ONLY WHEN IT BELONGS TO THIS HEAD: its body starts with the marker and
+        its `Commit:` line names the pull request's current head, and the project's declared
+        `author` wrote it. A comment naming an older head is a review of code that is gone. The
+        newest such comment by its creation wins: `gh` gives a comment no `updatedAt` (gh 2.102.0),
+        and a review that edits its one comment in place names the head it reviewed last.
+
+        RAISES `RuntimeError` WHEN GITHUB COULD NOT BE READ: an unreadable forge is not "no
+        findings", and the caller names it as what it is."""
+        import json as _json
+
+        declared = self.declared_checks.get(name)
+        marker = str(getattr(declared, "marker", "") or "")
+        author = str(getattr(declared, "author", "") or "")
+        if not marker or not author:
+            return "", f"no place is declared for the findings of '{name}'"
+        got = self._gh_read(["pr", "view", pr, "--repo", self._repo_of_pr(pr),
+                             "--json", "headRefOid,comments"], "read the pull request's comments")
+        if got is None or got.returncode != 0:
+            why = _redact((got.stderr if got is not None else "") or "").strip()[-160:]
+            raise RuntimeError(f"GitHub did not list the comments on {pr}"
+                               + (f" ({why})" if why else ""))
+        try:
+            node = _json.loads(got.stdout or "")
+            head = str(node["headRefOid"] or "")
+            comments = node["comments"] or []
+        except (ValueError, KeyError, TypeError) as exc:
+            raise RuntimeError(f"GitHub answered something that is not the pull request's "
+                               f"comments ({type(exc).__name__})") from None
+        marked = [c for c in comments
+                  if isinstance(c, dict) and str(c.get("body") or "").lstrip().startswith(marker)]
+        if not marked:
+            return "", f"no comment on the pull request starts with '{marker}'"
+        # ONLY THE DECLARED AUTHOR'S: anybody can comment, and the findings are a work order
+        strangers = [c for c in marked if not _same_login(_login_of(c), author)]
+        marked = [c for c in marked if _same_login(_login_of(c), author)]
+        if not marked:
+            return "", (f"the comment that starts with '{marker}' was written by "
+                        f"'{_login_of(strangers[-1]) or 'an unknown author'}', not by '{author}', "
+                        f"the author the project declared for it")
+        named_any = False
+        for c in sorted(marked, key=lambda c: str(c.get("createdAt") or ""), reverse=True):
+            body = str(c.get("body") or "")
+            named = [m.lower() for m in self._MARKED_COMMIT.findall(body)]
+            named_any = named_any or bool(named)
+            if head and any(head.lower().startswith(n) for n in named):
+                return _redact(body.strip()), ""
+        if not named_any:
+            return "", (f"the comment that starts with '{marker}' names no commit (`Commit: "
+                        f"<sha>`), so it cannot be told to be about the pull request's head "
+                        f"({head[:12]})")
+        return "", (f"the comment that starts with '{marker}' names an older commit than the "
+                    f"pull request's head ({head[:12]})")
 
     def pr_head_sha(self, *, pr: str) -> str:
         """The SHA of the pull request's HEAD commit (#1200, `forge/base.py::head_sha_of`), or ""
@@ -1472,6 +1562,8 @@ class GitHubForge(ForgeAdapter):
             if not (row["blocking"] and row["kind"] == "code"
                     and str(row.get("bucket") or "").lower() in ("fail", "cancel")):
                 continue
+            if row.get("declared"):
+                continue  # its findings are a comment, not this run's log
             named = _ACTIONS_RUN.match(str(row.get("url") or ""))
             if named and named.group(1).lower() == repo.lower():
                 runs.setdefault(named.group(2), []).append(str(row.get("name") or ""))

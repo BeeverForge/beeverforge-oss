@@ -353,6 +353,29 @@ def a_hosted_door(bed: Bed, dest: Path) -> Path:
     return bed.copy("hosted-door", dest, _hosted_door)
 
 
+def _with_an_origin(where: Path, _env: pytest.MonkeyPatch) -> None:
+    where.mkdir()
+    origin, repo = where / "origin.git", where / "repo"
+    subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(origin)],
+                   capture_output=True, check=True)
+    subprocess.run(["git", "init", "-q", "-b", "main", str(repo)], capture_output=True, check=True)
+    _git(repo, "config", "user.email", "t@t.dev")
+    _git(repo, "config", "user.name", "t")
+    _git(repo, "config", "commit.gpgsign", "false")
+    _git(repo, "remote", "add", "origin", str(origin))
+    (repo / "README.md").write_text("# app\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "init")
+    _git(repo, "push", "-q", "-u", "origin", "main")
+
+
+def a_repository_with_an_origin(bed: Bed, dest: Path) -> Path:
+    """`dest / "repo"`: a repository on `main` with one commit (`README.md`), pushed to and
+    tracking `origin`, the bare `dest / "origin.git"` — what `publish_branch`'s `git push origin`
+    needs, as `test_walking_skeleton.py::repo` builds it per test."""
+    return bed.copy("with-an-origin", dest, _with_an_origin) / "repo"
+
+
 def _files_repository(files: dict[str, str]) -> Build:
     def build(where: Path, _env: pytest.MonkeyPatch) -> None:
         subprocess.run(["git", "init", "-q", "-b", "main", str(where)], capture_output=True,

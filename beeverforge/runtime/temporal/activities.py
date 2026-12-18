@@ -44,9 +44,11 @@ from beeverforge.contracts import JobState, RunResult
 from beeverforge.contracts.checks import (
     NOTHING_RAN,
     CiDecision,
+    carries_findings,
     decide,
     declares_no_checks,
     for_the_history,
+    tell_declared_checks,
 )
 from beeverforge.contracts.checks import read as read_checks
 from beeverforge.contracts.refs import (
@@ -4909,6 +4911,34 @@ def _without_credentials_in(decision: CiDecision) -> CiDecision:
         "evidence": scrubbed(decision.evidence) if decision.evidence else ""})
 
 
+def _forge_reading_declared_checks(project, pr_url: str):
+    """`_forge_for(project)`, told which checks the project declared a place for the findings of
+    (manifest `checks:`, the worker's synced checkout of the pull request's repository;
+    `contracts/checks.py::tell_declared_checks`).
+
+    A PROJECT THAT DECLARES NONE GETS THE FORGE UNTOUCHED: nothing is assigned, so every decision
+    is what it was. A manifest that cannot be read degrades to exactly that — the checks are then
+    read as they were before, and the cause is in the worker log, because failing the merge watch
+    over a declaration it cannot see would turn a red check into a dead job.
+
+    ONLY A FORGE THAT CAN READ FINDINGS (`check_findings_why`) IS TOLD: the others answer `""` for
+    a declared check, so the decision stays an ask without a checkout being synced for it."""
+    forge = _forge_for(project)
+    if not callable(getattr(type(forge), "check_findings_why", None)):
+        return forge  # a forge that cannot read findings has nothing to be told (and no clone)
+    try:
+        import re as _re
+
+        named = _re.search(r"github\.com/([^/]+/[^/]+)/pull", pr_url or "")
+        repo = named.group(1) if named else _ref_repo(project, "")[0]
+        _path, manifest, _url, _token = _worker_checkout(project, repo)
+    except Exception as exc:  # unreadable declarations: said, and the checks read as before
+        activity.logger.warning("could not read the project's declared checks for %s (%s) — "
+                                "reading its checks as before", pr_url, str(exc)[:160])
+        return forge
+    return tell_declared_checks(forge, manifest)
+
+
 @activity.defn
 async def read_ci_checks(inp: MergeCheckInput) -> CiDecision:
     """Read-only: what the PR's checks ARE and what the merge watch does about them (#184).
@@ -4917,7 +4947,8 @@ async def read_ci_checks(inp: MergeCheckInput) -> CiDecision:
     `contracts/checks.py::decide` is the one table that turns them into an act: repair, ask a
     person, or stay on the path. DECIDED HERE AND RECORDED, not in the workflow: the answer is in
     the job's history, so a later change to the table cannot re-decide a step that already ran."""
-    forge = _forge_for(ProjectRegistry().get(inp.project))
+    forge = await asyncio.to_thread(
+        lambda: _forge_reading_declared_checks(ProjectRegistry().get(inp.project), inp.pr_url))
 
     def decided() -> CiDecision:
         # …AND RECORDED AS AN EXCERPT: the whole logs of every failing check were stored in the
@@ -4969,7 +5000,8 @@ def _the_checks_went_red(inp: CiRepairInput) -> None:
 def _nothing_to_repair(project, inp: CiRepairInput) -> tuple[RunResult | None, str]:
     """`(the hold, "")` when no agent should run on this pull request, else `(None, the log)` —
     the worker's door into `runtime/repairable.py`, the gate the box goes through as well."""
-    return what_to_repair(lambda: _forge_for(project), inp.issue, inp.pr_url)
+    return what_to_repair(lambda: _forge_reading_declared_checks(project, inp.pr_url),
+                          inp.issue, inp.pr_url)
 
 
 def _not_rerun(left: list[str], *, quoted: bool, then: str = "") -> str:
@@ -5151,9 +5183,11 @@ def _run_ci_repair(inp: CiRepairInput, run_id: str | None = None,
             return held
         # A THIRD MOVE, BETWEEN THE HOLD AND THE AGENT (#756): a log that names no changed file
         # is re-run first. Asked only here, after the gate, so an empty log never reaches it.
-        rerun = _rerun_what_the_change_does_not_touch(project, inp, repo, evidence)
-        if rerun is not None:
-            return rerun
+        # A REVIEW'S FINDINGS NAME WHAT TO CHANGE: re-running the review would fix nothing
+        if not carries_findings(evidence):
+            rerun = _rerun_what_the_change_does_not_touch(project, inp, repo, evidence)
+            if rerun is not None:
+                return rerun
     else:
         evidence = ""
     if not installed_box_traits(inp.sandbox).remote:  # a local box runs the repair inline
