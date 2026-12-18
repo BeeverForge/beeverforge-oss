@@ -80,7 +80,9 @@ class _Forge:
         if self.die_before_the_door:
             raise _Killed
         card = next((c for c in self.cards if c.number == ref), None)
-        return SimpleNamespace(title=card.title if card else "", state="open", raw="")
+        return SimpleNamespace(title=card.title if card else "", id=ref,
+                               state=card.state if card else "open",
+                               raw=card.body if card else "")
 
     def comment(self, *_a, **_k):
         return None
@@ -104,6 +106,23 @@ class _Forge:
     @property
     def titles(self) -> list[str]:
         return [c.title for c in self.cards]
+
+
+class _BoardOfAddedCards(_Forge):
+    """A board where a card is on it only after `add_item`, as a hosted project board is: the
+    board's read lists the cards that were added, and a card written and never added is not in it."""
+
+    def __init__(self):
+        super().__init__()
+        self.added: set[str] = set()
+
+    def add_item(self, *, issue_url):
+        self.added.add("#" + issue_url.rsplit("/", 1)[-1])
+        return True
+
+    def read(self, **k):
+        tickets, error = super().read(**k)
+        return [t for t in tickets if "#" + t.number in self.added], error
 
 
 def _front(title: str, **kw) -> IssueDraft:
@@ -259,9 +278,10 @@ def test_finding_a_card_with_no_record_costs_no_read_of_the_board(tmp_path, monk
     assert placing == leaving, f"placing read the board {placing - leaving} more times"
 
 
-def _found_but_shown_as(forge: _Forge, monkeypatch, *, card: str, shown: list[tuple[str, str]]):
+def _found_but_shown_as(forge: _Forge, monkeypatch, *, card: str, shown: list[tuple[str, str]],
+                        body: str = "Written by a person."):
     """A card the tracker finds by its title, and a board read showing `shown` (number, column)."""
-    forge.create_ticket(title=ALPHA, body="Written by a person.")
+    forge.create_ticket(title=ALPHA, body=body)
     forge.cards[-1].number = card
     monkeypatch.setattr(forge, "read", lambda **_k: (
         [SimpleNamespace(number=n, title=ALPHA, body="", state="open", column=c)
@@ -271,16 +291,88 @@ def _found_but_shown_as(forge: _Forge, monkeypatch, *, card: str, shown: list[tu
 @pytest.mark.parametrize(
     "card, shown",
     [("owner/web#3", [("3", "")]),            # another repository's card is not the plain 3
-     ("#101", []),                            # a card the board read does not contain
+     ("#101", []),                            # a person's card, which the read does not contain
      ("#101", [("102", "")])],                # a read that shows other cards only
     ids=["another repository", "not on the board", "other cards only"])
 def test_a_card_the_board_read_does_not_show_is_left_alone(tmp_path, monkeypatch, card, shown):
+    """A card of a person's, written by hand, which no read of the board holds: not the
+    breakdown's, so not placed."""
     forge = _Forge()
     _found_but_shown_as(forge, monkeypatch, card=card, shown=shown)
 
     results = _run(tmp_path, monkeypatch, forge, [_front(ALPHA)])
 
     assert results[0].existed and forge.placed == [], "a card not on the read was placed"
+
+
+def _cut_before_the_door(tmp_path, monkeypatch, forge: _Forge, fronts):
+    """The window: a card written, the worker gone before it went through its door."""
+    forge.die_before_the_door = True
+    with pytest.raises(_Killed):
+        _run(tmp_path, monkeypatch, forge, fronts)
+    forge.die_before_the_door = False
+    assert len(forge.cards) == 1 and forge.placed == [], "the case did not open the window"
+
+
+def test_a_card_written_and_never_added_to_the_board_is_placed_by_the_run_again(
+        tmp_path, monkeypatch):
+    """THE WINDOW ON A BOARD THAT LISTS ONLY WHAT WAS ADDED. The card is in no read of the board,
+    and it is the breakdown's own: written by this role's breakdown of this requirement, in the
+    tracker's own repository, open, with no record. It is read once, and placed."""
+    forge = _BoardOfAddedCards()
+    fronts = [_front(ALPHA)]
+    _cut_before_the_door(tmp_path, monkeypatch, forge, fronts)
+    assert forge.read()[0] == [], "the board listed a card nobody added"
+    reads: list[str] = []
+    monkeypatch.setattr(forge, "get_ticket", lambda ref, _real=forge.get_ticket: (
+        reads.append(ref), _real(ref))[1])
+
+    results = _run(tmp_path, monkeypatch, forge, fronts)
+
+    assert len(forge.cards) == 1 and results[0].existed
+    assert [issue for issue, _ in forge.placed] == ["101"], forge.placed
+    assert forge.added == {"#101"}
+    # the card read once to tell whose it is, and once by its door
+    assert reads.count("#101") <= 2, reads
+
+
+@pytest.mark.parametrize("what", [
+    "a person's own card",
+    "a card of another requirement",
+    "a card filed from another file of the same number",
+    "a defect card of the same requirement",
+    "a closed card",
+    "a card of another repository",
+    "a card with a record",
+])
+def test_a_card_the_read_does_not_hold_is_placed_only_when_it_is_this_breakdowns(
+        tmp_path, monkeypatch, _the_record, what):
+    forge = _BoardOfAddedCards()
+    fronts = [_front(ALPHA)]
+    _cut_before_the_door(tmp_path, monkeypatch, forge, fronts)
+    card = forge.cards[0]
+    if what == "a person's own card":
+        card.body = "Written by a person."
+    elif what == "a card of another requirement":
+        assert "REQ-0066" in card.body, card.body
+        card.body = card.body.replace("REQ-0066", "REQ-0007")
+    elif what == "a card filed from another file of the same number":
+        assert "requirements/0066.md" in card.body, card.body
+        card.body = card.body.replace("requirements/0066.md", "requirements/0066-removed.md")
+    elif what == "a defect card of the same requirement":
+        card.body = ("**Type:** defect\n\n## The broken promise \u2014 REQ-0066\n\nIt broke.\n")
+    elif what == "a closed card":
+        card.state = "closed"
+        monkeypatch.setattr(forge, "find_ticket", lambda **_k: card.number)
+    elif what == "a card of another repository":
+        card.number = "acme/web#101"
+    else:
+        record.write(_the_record, "books", record.Row(
+            card="101", seq=1, event_id="e1", event="filed", by="the product role"))
+
+    results = _run(tmp_path, monkeypatch, forge, fronts)
+
+    assert results[0].existed and forge.placed == [], (what, forge.placed)
 
 
 @pytest.mark.parametrize("column, placed", [("", True), ("Doing", False)],
@@ -338,3 +430,79 @@ def test_a_front_worded_differently_by_the_run_again_is_a_new_card_and_that_is_s
                         second=[_front("Keep every version that was delivered"), _front(BETA)])
 
     assert len(forge.cards) == 3 and all(r.ok for r in results)
+
+
+def test_a_card_that_cannot_be_read_or_placed_never_loses_the_round(tmp_path, monkeypatch, caplog):
+    """The check of a found card is a courtesy: whatever it raises, the card is still reported as
+    found, the round goes on to its other fronts, and the log says why it was not placed."""
+    forge = _BoardOfAddedCards()
+    fronts = [_front(ALPHA), _front(BETA)]
+    _cut_before_the_door(tmp_path, monkeypatch, forge, [_front(ALPHA)])
+
+    real, asked = forge.get_ticket, []
+
+    def unreadable(ref):
+        asked.append(ref)
+        if len(asked) == 1:
+            raise OSError("the tracker did not answer")
+        return real(ref)
+
+    monkeypatch.setattr(forge, "get_ticket", unreadable)
+    with caplog.at_level("INFO"):
+        results = _run(tmp_path, monkeypatch, forge, fronts)
+
+    assert [r.ok for r in results] == [True, True] and results[0].existed
+    assert all(issue != "101" for issue, _ in forge.placed), "an unread card was placed"
+    assert "BEEVERFORGE_PRODUCT_FOUND_CARD_UNREAD" in caplog.text
+
+
+def test_a_placement_that_raises_never_loses_the_round(tmp_path, monkeypatch, caplog):
+    forge = _BoardOfAddedCards()
+    fronts = [_front(ALPHA), _front(BETA)]
+    _cut_before_the_door(tmp_path, monkeypatch, forge, [_front(ALPHA)])
+    from beeverforge.product.module import ProductModule
+
+    real = ProductModule._filed_through_the_door
+
+    def the_door(self, ref, **kw):
+        if ref == "#101":
+            raise RuntimeError("the door fell over")
+        return real(self, ref, **kw)
+
+    monkeypatch.setattr(ProductModule, "_filed_through_the_door", the_door)
+    with caplog.at_level("INFO"):
+        results = _run(tmp_path, monkeypatch, forge, fronts)
+
+    assert [r.ok for r in results] == [True, True] and results[0].existed
+    assert "BEEVERFORGE_PRODUCT_FOUND_CARD_NOT_CHECKED" in caplog.text
+    assert [c.title for c in forge.cards] == [ALPHA, BETA]
+
+
+def test_the_real_github_read_lists_a_card_that_was_never_added_with_no_column(monkeypatch):
+    """What the board read really answers on GitHub, over the shape of a recorded `gh issue list`:
+    an issue written and never added to the project is IN the read, in no column. So on this
+    tracker the card is found by the read; the provenance check above covers a read that is
+    scoped or capped (the cards this one lacks), not this one."""
+    import json
+    import subprocess
+
+    from beeverforge.adapters.tracker.github import GitHubIssuesTracker
+    from beeverforge.product import board as product_board
+
+    rows = [{"number": n, "title": t, "body": "", "state": "OPEN", "stateReason": "",
+             "labels": [], "assignees": [], "updatedAt": "2026-12-17T10:00:00Z"}
+            for n, t in ((1, ALPHA), (2, BETA))]
+    tracker = GitHubIssuesTracker("acme/books")
+    monkeypatch.setattr(tracker, "_gh", lambda args, **_k: subprocess.CompletedProcess(
+        args, 0, stdout=json.dumps(rows), stderr=""))
+    monkeypatch.setattr(product_board, "_columns", lambda project, token: {"1": "Backlog"})
+    project = SimpleNamespace(name="books", forge=SimpleNamespace(repo="acme/books"))
+    product_board.forget_board("books")
+    try:
+        tickets, error = product_board.read_board(project, limit=0, fresh=True, tracker=tracker)
+    finally:
+        product_board.forget_board("books")
+
+    assert not error
+    assert {t.number: t.column for t in tickets} == {"1": "Backlog", "2": ""}
+

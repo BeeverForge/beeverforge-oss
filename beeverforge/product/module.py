@@ -6245,7 +6245,8 @@ class ProductModule:
         reused = self._reused_card(draft, requirement, tracker, known_open)
         if reused:
             self._place_a_card_never_placed(f"#{reused}", tracker=tracker, board=board,
-                                            by=filing.by, on_board=filing.on_board)
+                                            by=filing.by, on_board=filing.on_board,
+                                            requirement=requirement)
             return WriteResult(ok=True, ref=f"#{reused}", existed=True,
                                detail=breakdown_said("already_carried", ref=reused,
                                                      language=lang))
@@ -6316,7 +6317,8 @@ class ProductModule:
                             breakdown_said("because_unrecorded", language=lang))
         if written.ok and written.existed and not written.just_asked:
             self._place_a_card_never_placed(written.ref, tracker=tracker, board=board,
-                                            by=filing.by, on_board=filing.on_board)
+                                            by=filing.by, on_board=filing.on_board,
+                                            requirement=requirement)
         if not written.ok or written.existed:
             return written
         ref = written.ref
@@ -6359,12 +6361,12 @@ class ProductModule:
                            manual_verify=verified_by_a_person)
 
     def _place_a_card_never_placed(self, ref: str, *, tracker, board, by: str = "",
-                                   on_board: dict | None = None) -> None:
-        """A CARD A BREAKDOWN FOUND ON THE BOARD, and that no door ever placed: placed now.
+                                   on_board: dict | None = None, requirement=None) -> None:
+        """A CARD A BREAKDOWN FOUND, AND THAT NO DOOR EVER PLACED: placed now.
 
         THE WINDOW THIS CLOSES. A round of the breakdown is run again when its worker went away
         (`ProductBreakdownWorkflow`). The card is written first and placed in its column after, and
-        a worker that died between the two left a card on the board that the run again found by
+        a worker that died between the two left a card in the tracker that the run again found by
         its title, called `existed`, and went past — with no column and no record, so nothing
         placed it afterwards: `_filed_through_the_door`'s repair is of a RECORDED transition, and
         this one never was.
@@ -6372,19 +6374,41 @@ class ProductModule:
         ONLY A CARD WITH NO RECORD AT ALL. A card that has any transition went through its door,
         and a person may have moved it since; filing it again would pull it back to the backlog.
 
-        AND ONLY ONE THE BREAKDOWN'S OWN READ SHOWS IN NO COLUMN. No record is not proof that
-        nobody placed it: a card a person wrote or moved by hand has none either, and neither has
-        one another tool wrote. The column comes from the board read the breakdown made once
-        (`on_board`, looked up as the rest of the code looks a ref up: `refs.board_key`), never
-        from another read per card. A card that read does not contain (another repository's, one
-        not on the board) is not "in no column": it is left alone, as is every card when the
-        board could not be read.
+        AND ONLY ONE THE BREAKDOWN'S OWN READ SHOWS IN NO COLUMN, or one that read does not hold
+        and is demonstrably this breakdown's. No record is not proof that nobody placed it: a card
+        a person wrote or moved by hand has none either, and neither has one another tool wrote.
+        The column comes from the board read the breakdown made once (`on_board`, looked up as the
+        rest of the code looks a ref up: `refs.board_key`), never from another read per card.
+
+        A CARD THE READ DOES NOT HOLD is not "in no column", and it is not always somebody else's:
+        a read lists the tracker's cards and overlays the board's columns, so a card written and
+        never added to a board that needs `add_item` still comes back with no column on the
+        trackers that list every issue (GitHub, a local board), but a read that is scoped (an epic
+        below which a card is listed, a query's slice) or capped leaves it out — and that is
+        exactly the card a worker that died after the write leaves. So membership of the read does
+        not tell the factory's card from a person's; PROVENANCE does. The card is read once, and is
+        placed only when it is in the tracker's own repository, is open, and says in its own body
+        that this role's breakdown of THIS requirement wrote it (`filed_by_the_product_role`, and
+        the requirement its `## Source` cites, from the same file). Any other card the read lacks
+        (another repository's, a person's, another tool's, another requirement's, a closed one) is
+        left alone.
 
         A record or a board that cannot be read says nothing, and nothing is done: unread is not
         empty. NEVER RAISES — the card is found either way, and the log says why not placed."""
         if board is None or not ref:
             return
-        from beeverforge.contracts.refs import canonical_ref
+        try:
+            self._place_a_found_card(ref, tracker=tracker, board=board, by=by,
+                                     on_board=on_board, requirement=requirement)
+        except Exception:  # noqa: BLE001 — a courtesy to a card already found: never lose the round
+            log.warning("BEEVERFORGE_PRODUCT_FOUND_CARD_NOT_CHECKED ref=%s — a card the breakdown "
+                        "found could not be checked for a placement; it is left as it is", ref,
+                        exc_info=True)
+
+    def _place_a_found_card(self, ref: str, *, tracker, board, by: str, on_board: dict | None,
+                            requirement) -> None:
+        """The body of `_place_a_card_never_placed`, which owns what it does when this raises."""
+        from beeverforge.contracts.refs import canonical_ref, split_repo_ref
         from beeverforge.lifecycle import record
 
         name = getattr(getattr(self, "project", None), "name", "") or ""
@@ -6396,16 +6420,52 @@ class ProductModule:
             return
         if not never_placed:
             return
+        if on_board is None:
+            log.info("BEEVERFORGE_PRODUCT_FOUND_CARD_BOARD_UNREAD ref=%s — the board could not "
+                     "be read, so a card the breakdown found is left as it is", ref)
+            return
         stands = _column_on_the_read(on_board, ref)
         if stands is None:
-            log.info("BEEVERFORGE_PRODUCT_FOUND_CARD_NOT_ON_THE_READ ref=%s — a card the breakdown "
-                     "found is not on the board it read, so it is left alone", ref)
-            return
-        if stands != "":
+            why = self._not_this_breakdowns_card(ref, tracker=tracker, requirement=requirement,
+                                                 own_repo=not split_repo_ref(ref)[0])
+            if why:
+                log.info("BEEVERFORGE_PRODUCT_FOUND_CARD_NOT_ON_THE_READ ref=%s — a card the "
+                         "breakdown found is not on the board it read and %s, so it is left "
+                         "alone", ref, why)
+                return
+        elif stands != "":
             return
         placed, column = self._filed_through_the_door(str(ref), by=by, tracker=tracker, board=board)
         log.info("BEEVERFORGE_PRODUCT_FOUND_CARD_PLACED ref=%s column=%s placed=%s — a card an "
                  "earlier run of the breakdown wrote and never placed", ref, column, placed)
+
+    @staticmethod
+    def _not_this_breakdowns_card(ref: str, *, tracker, requirement, own_repo: bool) -> str:
+        """Why a card the board read does not hold is NOT one this breakdown wrote, in words for
+        the log — `""` when it is: the tracker's own, open, and written by the role's breakdown of
+        this requirement (its body says so). One read of the card, and only here."""
+        from types import SimpleNamespace
+
+        if requirement is None:
+            return "no requirement says whose it is"
+        if not own_repo:
+            return "belongs to another repository"
+        try:
+            card = tracker.get_ticket(ref)
+        except Exception:  # noqa: BLE001 — unread is not ours: left alone, and said
+            log.info("BEEVERFORGE_PRODUCT_FOUND_CARD_UNREAD ref=%s — a card the breakdown found "
+                     "could not be read to tell whose it is", ref, exc_info=True)
+            return "could not be read"
+        if (getattr(card, "state", "") or "open") != "open":
+            return "is closed"
+        body = str(getattr(card, "raw", "") or "")
+        if filed_by_the_product_role(body) != "requirement":
+            return "does not say a breakdown wrote it"
+        number = getattr(requirement, "number", None)
+        if _cited_requirement(body) != number or not _cards_filed_from_the_file(
+                [SimpleNamespace(body=body)], getattr(requirement, "path", "") or ""):
+            return "serves another requirement"
+        return ""
 
     def _born_in_the_queue(self, tracker, board, *, act: str) -> WriteResult | None:
         """The refusal to file, when a card filed now would be BORN in the pickup column — `None`

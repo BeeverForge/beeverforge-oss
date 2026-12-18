@@ -94,6 +94,7 @@ async def test_a_breakdown_cut_after_some_cards_is_finished_by_the_next_worker_o
     forge = _CutForge()
     told: list[tuple[str, str]] = []
     runs: list[int] = []
+    first_run_over = threading.Event()
     mod, requirement = _module(tmp_path, monkeypatch, forge,
                                [_front(ALPHA), _front(BETA), _front(GAMMA)], read_board=forge.read)
     monkeypatch.setattr(mod, "_vetter", lambda req, tr: (lambda draft: (draft, "")))
@@ -102,8 +103,13 @@ async def test_a_breakdown_cut_after_some_cards_is_finished_by_the_next_worker_o
     def the_real_filing(project, number, actor, asked_for, *, conversation="", requester="",
                         rounds_left=0):
         runs.append(rounds_left)
-        return mod.file_issues(requirement, actor=actor, tracker=forge, board=forge,
-                               conversation=conversation, rounds_left=rounds_left)
+        first = len(runs) == 1
+        try:
+            return mod.file_issues(requirement, actor=actor, tracker=forge, board=forge,
+                                   conversation=conversation, rounds_left=rounds_left)
+        finally:
+            if first:
+                first_run_over.set()
 
     async def said(project, *, id, conversation, text, room="", **_kw):
         told.append((id, text))
@@ -130,7 +136,11 @@ async def test_a_breakdown_cut_after_some_cards_is_finished_by_the_next_worker_o
         async with _worker(env):
             rows = await asyncio.wait_for(handle.result(), timeout=90)
     finally:
+        # THE FIRST RUN'S THREAD IS LET GO AND WAITED FOR, never left to finish under the
+        # assertions: what it does with the error it raises (a log, a write) is over before any
+        # of them reads the tracker, by an event it sets itself and not by a pause
         forge.hold.set()
+        assert await asyncio.to_thread(first_run_over.wait, 30), "the first run never ended"
 
     assert [c.title for c in forge.cards] == [ALPHA, BETA, GAMMA], "a card was filed twice"
     assert sorted(issue for issue, _ in forge.placed) == ["101", "102", "103"], forge.placed
