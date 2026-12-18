@@ -7199,7 +7199,7 @@ async def _not_beside_an_overlapping_card(project, lane: int, running: list, adm
                 card = await asyncio.wait_for(
                     asyncio.to_thread(tracker.get_ticket, ref.lstrip("#")), timeout=30)
             found[ref] = _areas.of_card(card, area_map)
-        except Exception as exc:  # an unread card is held on, never guessed at
+        except Exception as exc:  # noqa: BLE001 — an unread card is held on, never guessed at
             activity.logger.warning("BEEVERFORGE_OVERLAP_UNREAD #%s: its areas could not be read "
                                     "(%s) — the cards that would start beside it wait",
                                     ref.lstrip("#"), str(exc)[:120])
