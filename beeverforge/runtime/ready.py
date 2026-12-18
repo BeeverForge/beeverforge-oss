@@ -57,8 +57,9 @@ NOBODY FORCES IS NEVER SEEN IN GATE: a person rewords the card until the door le
 cost was paid uncounted — which is why the door is measured in shadow first, where every card
 runs and the four cells are counted whole: WOULD HAVE HELD (once per card and text), and of those
 FALSE HOLDS (it was delivered) and CAUGHT (it ended without delivery for the door's kind of
-cause); ESCAPED is a card it would have started that ended so. On the costs read and the
-operators' view.
+cause); ESCAPED is a card it would have started that ended so. A run that changed nothing and
+gave no reason is none of these — the builder may have failed — and is counted apart
+(`ENDED_UNSAID`). On the costs read and the operators' view.
 
 NEVER RAISES TO A DOOR, AND NEVER SILENT. A rehearsal that cannot run (the model is down, the
 checkout failed): AT A GATE it starts nothing and is tried again, and after `TRIES` the operators
@@ -102,7 +103,15 @@ CAUGHT = "caught"
 #: planned proof, the file the plan named is in the change or not — `compared`).
 PLAN_RECORDED = "plan_recorded"
 PLAN_COMPARED = "plan_compared"
-COUNTERS = (ESCAPED, FALSE_HOLD, HELD, WOULD_HOLD, CAUGHT, PLAN_RECORDED, PLAN_COMPARED)
+#: A RUN THAT CHANGED NOTHING AND GAVE NO REASON (`refinement.NO_REASON`), counted APART from the
+#: door's cells. Nothing says the card was the problem: the builder may have failed, or found the
+#: card already true, and said neither. Counted as ESCAPED it charged the door with a miss nobody
+#: can show (measured: one of the two escapes of a reading was such a run, delivered unchanged
+#: once a person looked); counted as CAUGHT it would credit a hold with a failure it did not
+#: predict. So it is neither, and the operators read how many there were beside the four cells.
+ENDED_UNSAID = "ended_unsaid"
+COUNTERS = (ESCAPED, FALSE_HOLD, HELD, WOULD_HOLD, CAUGHT, PLAN_RECORDED, PLAN_COMPARED,
+            ENDED_UNSAID)
 #: How many of a plan's proofs a comparison's row keeps, and how many comparisons a reader is shown.
 PROOFS_MAX = 40
 PLANS_SHOWN = 50
@@ -156,6 +165,10 @@ class Verdict:
     #: WHAT PEOPLE HAD SAID ON THE CARD SINCE ITS LAST ENDING when the verdict was taken, as a
     #: short hash (`spoken`; `""` for nothing): the instruction its run would have been handed.
     instruction: str = ""
+    #: THE DETAILS THE REHEARSAL LEFT TO THE BUILDER (`rehearsal.Note.as_dict`: criterion and
+    #: text) — what the door did NOT hold the card for, kept on the card's record beside why it
+    #: was ready or not. Never a reason to hold.
+    notes: tuple = ()
 
     def valid_for(self, digest: str, code_commit: str, context_commit: str,
                   instruction: str = "") -> bool:
@@ -184,7 +197,8 @@ class Verdict:
                 "plan": self.plan, "steps": list(self.steps), "missing": list(self.missing),
                 "cause": self.cause, "said": self.said, "by": self.by, "at": self.at,
                 "touches": list(self.touches), "over": dict(self.over),
-                "shadow": self.shadow, "instruction": self.instruction}
+                "shadow": self.shadow, "instruction": self.instruction,
+                "notes": [dict(n) for n in self.notes if isinstance(n, dict)]}
 
     @classmethod
     def from_extra(cls, raw: object) -> Verdict | None:
@@ -201,7 +215,8 @@ class Verdict:
                    at=str(raw.get("at") or ""), touches=tuple(raw.get("touches") or ()),
                    over=dict(raw.get("over") or {}),
                    shadow=bool(raw.get("shadow")) and not bool(raw.get("ready")),
-                   instruction=str(raw.get("instruction") or ""))
+                   instruction=str(raw.get("instruction") or ""),
+                   notes=tuple(n for n in raw.get("notes") or () if isinstance(n, dict)))
 
 
 @dataclass(frozen=True)
@@ -796,10 +811,11 @@ def counters_of(rows, project: str = "") -> dict:
     each, the rows of what the door got right or wrong, newest first — what feeds the labelled
     set — and the comparisons of the plans (`compared`). BOUNDED: 50 rows, `PLANS_SHOWN` plans."""
     out: dict = {"escaped": 0, "false_holds": 0, "held": 0, "would_have_held": 0, "caught": 0,
-                 "plans_recorded": 0, "plans_compared": 0, "plans_matched": 0,
-                 "rows": [], "plans": []}
+                 "ended_unsaid": 0, "plans_recorded": 0, "plans_compared": 0,
+                 "plans_matched": 0, "rows": [], "plans": []}
     keys = {ESCAPED: "escaped", FALSE_HOLD: "false_holds", HELD: "held",
-            WOULD_HOLD: "would_have_held", CAUGHT: "caught", PLAN_RECORDED: "plans_recorded"}
+            WOULD_HOLD: "would_have_held", CAUGHT: "caught", PLAN_RECORDED: "plans_recorded",
+            ENDED_UNSAID: "ended_unsaid"}
     for raw in rows or []:
         if not isinstance(raw, dict) or raw.get("kind") != COUNT_KIND:
             continue
@@ -846,8 +862,10 @@ def counters(project) -> dict | None:
 def escaped(project, card: str, *, cause: str, reason: str, finding: dict | None = None,
             cost_usd: float | None = None, once: str = "") -> bool:
     """A run ended without delivery for a cause the door should have caught — the card's content,
-    a capability this deployment lacks, or a builder that gave no reason. Counted with the card,
-    the verdict it had, the builder's finding and what the run cost."""
+    or a capability this deployment lacks — counted with the card, the verdict it had, the
+    builder's finding and what the run cost. A builder that changed nothing and GAVE NO REASON is
+    counted too, and APART (`ENDED_UNSAID`): it is not shown to be the door's miss, nor its catch.
+    """
     from beeverforge.contracts import refinement
 
     if cause not in (refinement.CARD_CONTENT, refinement.PLATFORM_CAPABILITY,
@@ -855,8 +873,10 @@ def escaped(project, card: str, *, cause: str, reason: str, finding: dict | None
         return False
     had = latest(project, card)
     # IN SHADOW the card ran whatever the door said. A card it WOULD HAVE HELD that ended so is
-    # what the door was right about (CAUGHT); one it would have started is an escape, as in gate
-    counter = CAUGHT if had is not None and had.shadow and not had.ready else ESCAPED
+    # what the door was right about (CAUGHT); one it would have started is an escape, as in gate.
+    # An end with no reason is neither: nobody can tell the card from the builder there
+    counter = (ENDED_UNSAID if cause == refinement.NO_REASON
+               else CAUGHT if had is not None and had.shadow and not had.ready else ESCAPED)
     return count(project, card, counter, once=once or _now(), facts={
         "cause": cause, "reason": " ".join(str(reason or "").split())[:400],
         "finding": finding or {}, "cost_usd": cost_usd,

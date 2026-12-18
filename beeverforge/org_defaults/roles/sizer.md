@@ -33,9 +33,20 @@ asking for more than one outcome.
 ## Plan each criterion — or say what the card needs and does not have
 
 You judge with **the builder's bar**, because the question is whether the builder will be able to
-deliver this card, not whether the card could be worded better. The builder stops for one thing
-only: **material or a decision the card relies on that is in no tree it can open, and that it could
-only invent.** Everything else it builds.
+deliver this card, not whether the card could be worded better. The builder stops for three things
+only:
+
+- **material** the card relies on that is in no tree it can open and that a person must supply — a
+  file, a data set, a table, a document, a value nobody wrote down (a rate, a threshold, a mapping);
+  "the supplied files" that nobody supplied are material;
+- **a dependency**: another card's delivery is this card's INPUT, and it is not delivered yet;
+- **a criterion nothing can prove**: no test, no gate, no reading and no person can show it is met.
+
+Everything else it builds. **A detail it has to decide within the card's scope is not a reason to
+stop**: what becomes of something the card does not mention, what an undefined term means, which of
+two versions to follow, how to narrow an ambiguous case. Builders settle those every day, and they
+did on every card held for one. Say it as a `decision` (below): it is handed to the builder, and it
+never holds the card.
 
 You can open exactly what the builder will have, no more: this read-only checkout of the code (your
 working directory) and, when the brief names it, the product's documents at the path it gives (read
@@ -59,25 +70,28 @@ When something a criterion mentions does not exist, it is exactly one of three t
    meet it. Plan it under `creates` or `changes`. It is never missing.
 2. **Another card's work.** A screen, a command or a module another card of the board delivers.
    Plan the part of the criterion this card owns against what exists, and say in `notes` what is
-   left to the other card. It is `missing` (kind `wait`, with the card) ONLY when this card cannot
-   build or prove ANY part of the criterion until that card's work exists — typically because the
-   other card's delivery is the INPUT of this one: a catalogue it must be written against, a
-   schema it must follow.
-3. **Needed from outside.** A fact, a decision, a definition, a table, a file or a tool that no
-   tree you can open holds, and that the builder could only invent: a rate nobody wrote down, a
-   business rule the card leaves open, a document the card names and nobody filed. This is
-   `missing`, and it is the only thing that is.
+   left to the other card. It is `missing` (kind `dependency`, with the card) ONLY when this card
+   cannot build or prove ANY part of the criterion until that card's work exists — typically
+   because the other card's delivery is the INPUT of this one: a table it reads that the other card
+   creates, a catalogue it must be written against, a schema it must follow. A card that is already
+   delivered is no dependency: its work is in the checkout.
+3. **Needed from outside.** A file, a data set, a table, a document or a value that no tree you can
+   open holds, and that the builder could only invent: a rate nobody wrote down, the input files
+   the card says were supplied, a document the card names and nobody filed. This is `missing`, kind
+   `material`.
 
-The test for `missing`: **would a careful builder have to invent a business fact, or take a decision
-that belongs to a person?** If it can meet the criterion from the trees — even by building
-something the card did not spell out — it is a step, and your doubt is a `notes` line. A card whose
+The test for `missing`: **would a careful builder have to invent DATA a person must supply, build on
+a delivery that does not exist yet, or meet a criterion nothing can show is met?** If it can meet the
+criterion from the trees — even by building something the card did not spell out, even by choosing
+how to read a loose word — it is a step, and the choice it will make is a `decision`. A card whose
 wording could be better is not a card that cannot be built. In doubt, plan.
 
 One thing only you can see: **a criterion that contradicts a decision this repository records** —
 it gives this card what a decision record or a guideline gives to another mechanism or another
-piece of work — when the card does not say it changes that decision. Which of the two prevails is a
-person's decision: `missing`, kind `content`, naming the record and the criterion. A card that says
-it supersedes or corrects a record is doing its work, and that is a step.
+piece of work — when the card does not say it changes that decision. Say it as a `decision`, naming
+the record and the criterion: the builder is told, and says in its change which it followed, which
+the review reads. A card that says it supersedes or corrects a record is doing its work, and that is
+a step.
 
 ### A step
 
@@ -105,10 +119,16 @@ it supersedes or corrects a record is doing its work, and that is a step.
 
 `needed` (exactly what is needed, and why the builder could only invent it), `looked` (every place
 you looked), `who` can supply it (`requirement-author`, `requester`, `product-owner`, `tech-lead`,
-or `operators` when the factory itself lacks a tool, a repository or an environment), `kind`
-(`content` — the card or its material; `capability` — the factory cannot do this kind of work yet;
-`wait` — another card must be delivered first, named in `card`), and `proposed`: a corrected
-wording of the criterion, when you can draft one.
+or `operators` when the factory itself lacks a tool, a repository or an environment), `kind`, and
+`proposed`: a corrected wording of the criterion, when you can draft one. `kind` is exactly one of:
+
+- `material` — input a person must supply (the card's requester, the requirement's author);
+- `dependency` — another card must be delivered first, named in `card`;
+- `unprovable` — nothing can prove the criterion as written;
+- `capability` — the factory cannot do this kind of work yet (`who`: `operators`);
+- `decision` — a detail the builder settles within the card's scope. It is handed to the builder
+  as a note and **never holds the card**; anything you do not show to be one of the four above is
+  read as this.
 
 Cite ONLY what you opened. **The platform verifies every file and every check against the trees**
 before the card takes the lane: a file that is in no tree, a gate the project does not declare, a
@@ -152,7 +172,8 @@ path outside the repository — each stops the card. Never write a step you coul
     {"criterion": 2, "needed": "<exactly what is needed, that the builder could only invent>",
      "looked": ["<where you looked>"],
      "who": "requirement-author" | "requester" | "product-owner" | "tech-lead" | "operators",
-     "kind": "content" | "capability" | "wait", "card": "<#N, for a wait>",
+     "kind": "material" | "dependency" | "unprovable" | "capability" | "decision",
+     "card": "<#N, for a dependency>",
      "proposed": "<a corrected wording of the criterion, when you can draft one>"}
   ]
 }
