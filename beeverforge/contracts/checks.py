@@ -212,8 +212,10 @@ class CiDecision(BaseModel):
     #: `MOST_EVIDENCE_CHARS`): `checks` still names every one.
     #: Empty on every decision recorded before it, which then parks with its first line alone.
     failing: list[Check] = Field(default_factory=list)
-    #: THE DECLARED CHECKS A PERSON IS ASKED ABOUT (#1206): their findings are in the comment the
-    #: project declared, so the tech lead's take on the park is never to skip them.
+    #: THE DECLARED CHECKS THIS DECISION IS ABOUT (#1206): the ones a repair reads its findings
+    #: from, or the ones a person is asked about. Their findings are in the comment the project
+    #: declared, so the tech lead's take on a park about them — the park of a CI repair budget
+    #: spent on those findings included — is never to skip them.
     declared: list[str] = Field(default_factory=list)
     #: The head the pull request had when `why` is `stale-findings`, so the watch can tell a head
     #: that moved from one still waiting for its review. "" otherwise, and in every older history.
@@ -335,7 +337,8 @@ def decide(checks: list[Check]) -> CiDecision:
             evidence="\n\n".join(dict.fromkeys(c.evidence.strip() for c in fixable)),
             advisory=advisory,
             failing=[c.model_copy(update={"evidence": _kept(c.evidence)})
-                     for c in fixable[:MOST_KEPT]])
+                     for c in fixable[:MOST_KEPT]],
+            declared=[c.name for c in fixable if c.declared])
 
     process = [c for c in failing if c.kind == PROCESS]
     blind = [c for c in failing if c.kind != PROCESS]

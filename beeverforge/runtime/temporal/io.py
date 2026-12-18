@@ -1087,6 +1087,10 @@ class HoldSyncInput(BaseModel):
     #: diagnosis to read after the note, which is the short sentence. `""` for an input recorded
     #: before this field and for every park that has none.
     failure: str = ""
+    #: The declared review checks the park is about (`RunResult.declared_checks`, #1206), for the
+    #: diagnosis to say their findings are in the declared comment and never to suggest `skip`.
+    #: Empty for every other park, and on an input recorded before this field.
+    declared_checks: list[str] = []
     #: WHAT THE BUILDER SAID IT LACKED, part by part (`RunResult.refinement_finding`, as a mapping),
     #: and WHY THE RUN DELIVERED NOTHING (`refinement.cause_of`) — for the end of a run that found
     #: its card needs refinement (`end_for_refinement`), which routes it by that cause and builds

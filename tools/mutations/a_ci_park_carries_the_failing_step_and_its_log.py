@@ -39,8 +39,8 @@ MUTATIONS = [
     ("the decision stops carrying the typed failing checks", CHECKS,
      "            advisory=advisory,\n"
      "            failing=[c.model_copy(update={\"evidence\": _kept(c.evidence)})\n"
-     "                     for c in fixable[:MOST_KEPT]])\n",
-     "            advisory=advisory)\n"),
+     "                     for c in fixable[:MOST_KEPT]],\n",
+     "            advisory=advisory,\n"),
 
     ("the note drops the link", PARK,
      '    head += f" — {check.url}" if check.url else ""\n',
@@ -145,8 +145,8 @@ MUTATIONS = [
     # a decision keeps the excerpt of a log, not the log (review of the flow-v2 PR)
     ("the decision keeps every kept check's whole log again", CHECKS,
      "            failing=[c.model_copy(update={\"evidence\": _kept(c.evidence)})\n"
-     "                     for c in fixable[:MOST_KEPT]])",
-     "            failing=fixable[:MOST_KEPT])", BOUND_TEST),
+     "                     for c in fixable[:MOST_KEPT]],",
+     "            failing=fixable[:MOST_KEPT],", BOUND_TEST),
 
     ("the bound is lifted to the whole of a log", CHECKS,
      "    if len(log) <= limit:\n        return log\n", "    return log\n", BOUND_TEST),

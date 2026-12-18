@@ -7869,16 +7869,12 @@ async def start_jobs(inp: StartJobsInput) -> list[str]:
 # --- the project's tech-lead coordinator (v0: advisory) --------------------------------
 def _declared_findings_brief(names: list[str]) -> str:
     """What the tech lead is told about a park for a check whose findings the project declared
-    (#1206): where they are, and that dropping the work is not the take. Platform words, apart from
-    the park's own text, which stays data."""
-    named = ", ".join(f"'{n}'" for n in names)
-    return (f"THE CHECK(S) {named} PUBLISH THEIR FINDINGS in the declared comment of the pull "
-            "request (the one the project declared for them in `checks:` of its manifest), not in "
-            "a build log: a person reads that comment, and the factory repairs from it. Never "
-            "recommend `skip` for this park: "
-            "it would drop work whose review already says what to change. Recommend the option "
-            "that re-reads the checks once the person has dealt with the check, and say where "
-            "the findings are.\n\n")
+    (#1206): the diagnosis's own sentence (`diagnosis.declared_findings_brief`), with the option
+    this take recommends instead."""
+    from beeverforge.techlead.diagnosis import declared_findings_brief
+
+    return declared_findings_brief(names, then=(
+        "Recommend the option that re-reads the checks once the person has dealt with the check."))
 
 
 def _never_skip_findings(advice, item: CoordinatorItem):
@@ -8018,7 +8014,8 @@ def _do_diagnose(inp: HoldSyncInput) -> bool:
     ho = diagnosis.diagnose(project, issue=inp.issue, state=inp.state,
                             note=diagnosis.with_the_whole_cause(inp.note, inp.failure),
                             tracker=tracker, branch=inp.branch,
-                            ci_log=_the_failing_log(project, inp))
+                            ci_log=_the_failing_log(project, inp),
+                            declared_checks=list(inp.declared_checks))
     if ho is None:
         logs.announce(activity.logger, f"BEEVERFORGE_TECHLEAD: no parseable handoff for "
                                        f"{inp.project}#{inp.issue}", logging.WARNING)

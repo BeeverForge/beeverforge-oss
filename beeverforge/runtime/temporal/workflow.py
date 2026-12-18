@@ -3513,6 +3513,11 @@ class JobWorkflow:
                         # hold whose cause the watch knew exactly. A FIELD on the result, which an
                         # in-flight job simply carries as "" (ADR-0001 D-16).
                         hold_cause=CAUSE_CODE,
+                        # …AND WHICH DECLARED REVIEW CHECKS THE BUDGET WAS SPENT ON (#1206): the
+                        # one park whose findings exist, so the tech lead's diagnosis is told they
+                        # are in the declared comment and never suggests `skip`. A field, like
+                        # `hold_cause`: the diagnosis's INPUT changes, and no command.
+                        declared_checks=list(asked.declared) if asked is not None else [],
                     )
                 attempts += 1
                 rerun_at, rerun_said = None, ""  # a new head's review is run again on its own
@@ -5378,7 +5383,10 @@ class JobWorkflow:
                                           branch=job_branch(params.issue, change=params.change),
                                           # THE WHOLE CAUSE, which `note` is the short sentence
                                           # of: only the input changes, so no new command
-                                          failure=parked.failure or ""),
+                                          failure=parked.failure or "",
+                                          # …and the declared review checks a spent CI budget
+                                          # is about (#1206): an input too
+                                          declared_checks=list(parked.declared_checks)),
                             start_to_close_timeout=timedelta(minutes=10), retry_policy=_ONCE)
                     except Exception:  # noqa: BLE001 — the diagnosis is additive; never block the park
                         # THE ONE THAT COST EIGHTEEN HOURS. When this failed it took the only Slack
