@@ -28,7 +28,7 @@ from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Replayer, Worker
 
-from beeverforge.adapters.forge.base import RerunRefused, rerun_check_of
+from beeverforge.adapters.forge.base import Reran, RerunRefused, rerun_check_of
 from beeverforge.adapters.forge.github import GitHubForge
 from beeverforge.contracts import AgentRunResult, JobState, Manifest, RunResult, checks
 from beeverforge.contracts.checks import (
@@ -162,9 +162,9 @@ async def test_the_activity_says_which_head_a_stale_decision_waits_on(monkeypatc
     monkeypatch.setattr(acts, "_forge_reading_declared_checks", lambda _p, _u: f)
     monkeypatch.setattr(acts, "ProjectRegistry", lambda: SimpleNamespace(get=lambda _n: None))
     f.pr_head_sha = lambda *, pr: HEAD
-    got = await acts.read_ci_checks.__wrapped__(acts.MergeCheckInput(project="p", pr_url=PR)) \
-        if hasattr(acts.read_ci_checks, "__wrapped__") else await acts.read_ci_checks(
-            acts.MergeCheckInput(project="p", pr_url=PR))
+    # THE ACTIVITY ITSELF: `activity.defn` registers the function and returns it unwrapped
+    assert not hasattr(acts.read_ci_checks, "__wrapped__")
+    got = await acts.read_ci_checks(acts.MergeCheckInput(project="p", pr_url=PR))
     assert got.why == STALE and got.head == HEAD
 
 
@@ -197,17 +197,80 @@ def test_a_dispatch_the_forge_refuses_is_a_refusal_in_its_words():
     assert isinstance(reran, RerunRefused) and "HTTP 403" in str(reran)
 
 
-def test_a_check_with_no_declared_workflow_is_re_run_by_the_forges_own_rerun_failed():
-    declared = {NAME: CheckDecl(findings="comment", marker=MARKER, author=PUBLISHER)}
-    f, gh = _forge(declared=declared)
+#: A declared check with no `rerun_workflow`: re-run through the run its status links to.
+UNDECLARED_RERUN = {NAME: CheckDecl(findings="comment", marker=MARKER, author=PUBLISHER,
+                                    inconclusive=WORDS)}
+#: …a workflow run of the pull request's own repository (`PR` is acme/x's).
+OWN_RUN = "https://github.com/acme/x/actions/runs/4242"
+
+
+def _reruns(gh) -> list[list[str]]:
+    return [c for c in gh.calls if c[:2] in (["workflow", "run"], ["run", "rerun"])]
+
+
+def test_without_a_declared_workflow_the_run_its_status_links_to_is_re_run():
+    """B2 WITHOUT `rerun_workflow`: the check is re-run by re-running, whole, the workflow run that
+    published its status — the one forge order that runs THAT check again. `rerun_failed` re-runs
+    the failed jobs of the pull request's own red builds and skips a declared check by design."""
+    f, gh = _forge(declared=UNDECLARED_RERUN)
+    gh.checks[0]["link"] = OWN_RUN
     reran = rerun_check_of(f, PR, NAME)
-    # a declared check is not a run to re-run, so there is nothing `rerun_failed` can do: said
-    assert not any(c[:2] == ["workflow", "run"] for c in gh.calls)
-    assert isinstance(reran, RerunRefused) or list(reran) == []
+    assert type(reran) is Reran and reran == [NAME]
+    assert _reruns(gh) == [["run", "rerun", "4242", "--repo", "acme/x"]]
+
+
+@pytest.mark.parametrize("link", [
+    "https://github.com/testbed/app/actions/runs/4242",   # a run of another repository
+    "https://reviews.example.test/acme/x/2",               # wherever the app that posted it chose
+    "",                                                     # no link at all
+])
+def test_a_status_that_links_to_no_run_of_the_repository_is_re_run_by_nothing(link):
+    """Nothing re-runs it, and the answer says exactly that: an empty `Reran`, no order sent."""
+    f, gh = _forge(declared=UNDECLARED_RERUN)
+    gh.checks[0]["link"] = link
+    reran = rerun_check_of(f, PR, NAME)
+    assert type(reran) is Reran and reran == [] and _reruns(gh) == []
+
+
+def test_a_re_run_of_the_linked_run_that_the_forge_refuses_is_a_refusal_in_its_words():
+    f, gh = _forge(declared=UNDECLARED_RERUN)
+    gh.checks[0]["link"] = OWN_RUN
+    gh.refuses_dispatch = "HTTP 403: Resource not accessible by integration"
+    reran = rerun_check_of(f, PR, NAME)
+    assert isinstance(reran, RerunRefused) and "HTTP 403" in str(reran) and "4242" in str(reran)
 
 
 def test_a_forge_that_can_re_run_nothing_answers_none():
     assert rerun_check_of(object(), PR, NAME) is None
+
+
+def test_a_forge_with_no_re_run_of_a_check_does_not_re_run_its_failed_builds_instead():
+    """A row that can only re-run failed BUILDS would re-run checks nobody asked about and report
+    them as the review's re-run: it answers None, and the person is told this forge has none."""
+    asked: list[str] = []
+    builds_only = SimpleNamespace(rerun_failed=lambda *, pr: asked.append(pr) or Reran(["build"]))
+    assert rerun_check_of(builds_only, PR, NAME) is None and asked == []
+
+
+def test_an_empty_re_run_is_not_a_re_run():
+    """`Reran` is a list: empty is falsy whatever `left` says, so `if not reran` reads an empty
+    answer as nothing re-run and never waits on a run that was never ordered."""
+    assert not Reran() and not Reran([], left=["build"]) and Reran([NAME])
+
+
+async def test_the_activity_says_nothing_was_re_run_when_the_forge_re_ran_nothing(monkeypatch):
+    f, gh = _forge(declared=UNDECLARED_RERUN)  # its status links to another repository's run
+    monkeypatch.setattr(acts, "_forge_reading_declared_checks", lambda _p, _u: f)
+    monkeypatch.setattr(acts, "ProjectRegistry", lambda: SimpleNamespace(get=lambda _n: None))
+    said = await acts.rerun_declared_check(RerunCheckInput(project="p", pr_url=PR, name=NAME))
+    assert NAME in said and "rerun_workflow" in said and "links to no workflow run" in said
+    gh.checks[0]["link"] = OWN_RUN
+    assert await acts.rerun_declared_check(
+        RerunCheckInput(project="p", pr_url=PR, name=NAME)) == ""
+    builds_only = SimpleNamespace(rerun_failed=lambda *, pr: Reran(["build"]))
+    monkeypatch.setattr(acts, "_forge_reading_declared_checks", lambda _p, _u: builds_only)
+    assert "no re-run" in await acts.rerun_declared_check(
+        RerunCheckInput(project="p", pr_url=PR, name=NAME))
 
 
 async def test_the_activity_answers_the_refusal_as_a_sentence_and_success_as_nothing(monkeypatch):
@@ -274,6 +337,82 @@ def test_another_recommendation_for_a_declared_check_is_left_as_it_is(monkeypatc
     assert acts._do_coordinate(_item(declared_checks=[NAME]))["recommend"] == "resume"
 
 
+# ═══ the park where the findings ARE: the CI budget spent on them ═══════════════════════════════
+
+def test_a_repair_from_a_declared_checks_findings_names_the_check_as_declared():
+    """The decision that repairs carries the declared checks too, so the park that follows a spent
+    budget can say where their findings are. A build's log is no declared check."""
+    build = checks.Check(name="build", bucket="fail", kind="code", evidence="boom")
+    assert FOUND.action == REPAIR and FOUND.declared == [NAME]
+    assert decide([build]).declared == []
+
+
+def _the_lead(monkeypatch, handoff: str) -> dict:
+    """`diagnosis.diagnose` with its model answering `handoff` and nothing cloned: what it was told
+    and what it answered."""
+    from beeverforge.techlead import diagnosis
+
+    seen: dict = {}
+
+    class _Lead:
+        def diagnose(self, *, sandbox, workspace, situation):
+            seen["situation"] = situation
+            return AgentRunResult(ok=True, cost_usd=0.0, actions=[],
+                                  summary=f"```json\n{handoff}\n```")
+
+    monkeypatch.setattr(diagnosis, "_situation", lambda *a, **k: "A job PARKED.\n\n")
+    monkeypatch.setattr(diagnosis, "_checkout", lambda project, ref, branch="": (Path("."), False))
+    monkeypatch.setattr("beeverforge.adapters.agent.build_techlead", lambda _p: _Lead())
+    monkeypatch.setattr("beeverforge.adapters.sandbox.registry.judging_worktree",
+                        lambda project, root: object())
+    monkeypatch.setattr(diagnosis.scratch, "discard", lambda _p: None)
+    return seen
+
+
+_SKIP_IT = ('{"headline": "h", "recommendation": "Skip it; the review is noise.", '
+            '"suggested_command": "skip #12"}')
+
+
+def test_the_diagnosis_of_a_park_on_declared_findings_names_the_comment_and_never_suggests_skip(
+        monkeypatch):
+    """B3 ON THE PARK OF A SPENT BUDGET. It carries no decision, so the coordinator is never asked:
+    the tech lead's take on it is the diagnosis. Told where the findings are, and a `skip` it
+    suggests anyway is dropped in code, with the reason in its recommendation."""
+    from beeverforge.techlead import diagnosis
+
+    seen = _the_lead(monkeypatch, _SKIP_IT)
+    ho = diagnosis.diagnose(SimpleNamespace(name="p"), issue="12", declared_checks=[NAME])
+    assert "Never recommend `skip`" in seen["situation"]
+    assert NAME in seen["situation"] and "declared comment" in seen["situation"]
+    assert ho.suggested_command == ""
+    assert ho.recommendation.startswith("`skip` would drop work") and NAME in ho.recommendation
+    assert "Skip it; the review is noise." in ho.recommendation
+
+
+def test_every_other_diagnosis_keeps_its_skip(monkeypatch):
+    from beeverforge.techlead import diagnosis
+
+    seen = _the_lead(monkeypatch, _SKIP_IT)
+    ho = diagnosis.diagnose(SimpleNamespace(name="p"), issue="12")
+    assert ho.suggested_command == "skip #12" and "declared comment" not in seen["situation"]
+    seen = _the_lead(monkeypatch, _SKIP_IT.replace("skip #12", "resume #12"))
+    ho = diagnosis.diagnose(SimpleNamespace(name="p"), issue="12", declared_checks=[NAME])
+    assert ho.suggested_command == "resume #12"
+
+
+def test_the_impediment_diagnosis_hands_over_the_declared_checks(monkeypatch):
+    from beeverforge.techlead import diagnosis
+
+    seen: dict = {}
+    monkeypatch.setattr(acts, "ProjectRegistry", lambda: SimpleNamespace(get=lambda _n: "proj"))
+    monkeypatch.setattr(acts, "_tracker_for", lambda _p: SimpleNamespace())
+    monkeypatch.setattr(acts, "_the_failing_log", lambda _p, _i: "")
+    monkeypatch.setattr(diagnosis, "diagnose", lambda project, **kw: seen.update(kw))
+    acts._do_diagnose(HoldSyncInput(project="p", issue="12", note="CI still failing",
+                                    declared_checks=[NAME]))
+    assert seen.get("declared_checks") == [NAME], seen
+
+
 # ═══ the watch ══════════════════════════════════════════════════════════════════════════════════
 
 _RERUNS: list[RerunCheckInput] = []
@@ -299,6 +438,15 @@ async def _notify(item: CoordinatorItem) -> None:
     _COORD.append(item)
 
 
+_DIAGNOSED: list[HoldSyncInput] = []
+
+
+@activity.defn(name="diagnose_impediment")
+async def _diagnose(inp: HoldSyncInput) -> bool:
+    _DIAGNOSED.append(inp)
+    return False
+
+
 @pytest.fixture
 async def env():
     e = await WorkflowEnvironment.start_time_skipping(data_converter=pydantic_data_converter)
@@ -309,13 +457,13 @@ async def env():
 
 
 def _mocks():
-    gone = {base.mock_mark, base.mock_notify}
-    return [*(m for m in base.MOCKS if m not in gone), _rerun, _mark, _notify]
+    gone = {base.mock_mark, base.mock_notify, base.mock_diagnose}
+    return [*(m for m in base.MOCKS if m not in gone), _rerun, _mark, _notify, _diagnose]
 
 
 def _reset(*reads: CiDecision, open_for: int, said: str = "") -> None:
     base._reset(*reads, open_for=open_for)
-    _RERUNS.clear(), _MARKS.clear(), _COORD.clear()
+    _RERUNS.clear(), _MARKS.clear(), _COORD.clear(), _DIAGNOSED.clear()
     _SAID[0] = said
 
 
@@ -449,6 +597,55 @@ async def test_a_budget_spent_on_findings_parks_with_their_first_lines_and_the_a
     assert len(base._REPAIRS) == _CI_REPAIR_MAX == 2
     assert "1. first finding" in result.note and "2. second finding" in result.note
     assert "39. later finding" not in result.note
+
+
+@engine
+async def test_the_park_of_a_budget_spent_on_a_declared_checks_findings_tells_the_tech_lead_which(
+        env):
+    """B3 WHERE THE FINDINGS ARE (review finding 1). The decision read by the workflow — not an
+    item built by hand — repairs twice from the declared comment and parks on the spent budget;
+    the tech lead's diagnosis of that park is told which declared checks it is about. A red build's
+    spent budget tells it none."""
+    _reset(FOUND, open_for=10_000)
+    _, result = await _go(env, open_for=10_000)
+    assert result.state == JobState.ON_HOLD and len(base._REPAIRS) == _CI_REPAIR_MAX
+    assert [getattr(d, "declared_checks", None) for d in _DIAGNOSED] == [[NAME]], _DIAGNOSED
+    _reset(base.RED_BUILD, open_for=10_000)
+    await _go(env, open_for=10_000)
+    assert [getattr(d, "declared_checks", None) for d in _DIAGNOSED] == [[]], _DIAGNOSED
+
+
+async def _asked_again_after_a_resume(h, env) -> tuple[int, int]:
+    """Answer the first park with `resume`, then count the minutes until the person is asked
+    again; and the re-runs ordered before that first park."""
+    await _park_after(h, env)
+    before = len(_RERUNS)
+    await h.signal(JobWorkflow.act_on_impediment, args=["resume", "resume"])
+    for minute in range(1, 200):
+        await env.sleep(timedelta(minutes=1))
+        if minute > 1 and await h.query(JobWorkflow.awaiting_action):
+            return before, minute
+    raise AssertionError("never asked again")
+
+
+@engine
+async def test_a_persons_resume_runs_an_inconclusive_review_again_and_waits_once_more(env):
+    """REVIEW FINDING 3, DEFINED: a person's answer starts the wait over. `resume` on the park after
+    an inconclusive verdict orders one more re-run and waits `_FINDINGS_WAIT` for its verdict, as
+    the first time; it does not ask again at the next look with nothing re-run."""
+    _reset(_inconclusive(), open_for=10_000)
+    _, (before, minutes) = await _go(env, open_for=10_000, until=_asked_again_after_a_resume)
+    assert before == 1 and len(_RERUNS) == 2, (before, len(_RERUNS))
+    assert minutes >= _FINDINGS_WAIT / timedelta(minutes=1) - 5, minutes
+    assert base._REPAIRS == []
+
+
+@engine
+async def test_a_persons_resume_waits_again_for_the_review_of_the_head_a_repair_pushed(env):
+    _reset(FOUND, _stale(), open_for=10_000)
+    _, (_before, minutes) = await _go(env, open_for=10_000, until=_asked_again_after_a_resume)
+    assert minutes >= _FINDINGS_WAIT / timedelta(minutes=1) - 5, minutes
+    assert len(base._REPAIRS) == 1
 
 
 @engine
@@ -620,6 +817,26 @@ async def test_an_inconclusive_review_is_re_run_once_then_a_person_is_asked_and_
     assert NAME in parked["note"] and "without a verdict" in parked["note"]
     assert "ran it again once" in parked["note"]
     assert [m.state for m in _MARKS] == ["blocked"]
+
+
+@engine
+async def test_without_a_declared_workflow_the_linked_run_is_re_run_once_then_a_person_is_asked__real_git(
+        env, monkeypatch, tmp_path, git_bed):
+    """REAL CONDITIONS, B2 WITHOUT `rerun_workflow` (review finding 2): the project lists the words
+    and no workflow. The workflow run that published the status is re-run once, whole, through
+    the real `GitHubForge`; the verdict stays what it was, so a person is asked, and no agent ran."""
+    real = _Real(monkeypatch, tmp_path, git_bed, declare=(
+        "    inconclusive: [Inconclusive, Review unavailable]\n"))
+    real.gh.head = real.reviewed
+    real.gh.set_check(NAME, "fail", description="Inconclusive")
+    real.gh.checks[0]["link"] = OWN_RUN
+    real.gh.comment(_review(real.reviewed, "The evidence is not enough to say."))
+    base._reset(base.GREEN, open_for=10_000)
+    _MARKS.clear()
+    _, parked = await _go_with(env, real.mocks(), _park_after)
+    assert real.gh.dispatched == [["run", "rerun", "4242", "--repo", "acme/x"]]
+    assert real.fixer.briefs == [] and real.tip() == real.reviewed
+    assert "ran it again once" in parked["note"], parked["note"]
 
 
 async def _go_with(env, mocks, until):
