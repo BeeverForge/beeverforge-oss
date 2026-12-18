@@ -1,9 +1,9 @@
 # ADR 0061 — A role is a session with tools
 
-- **Status:** **Proposed** (#1291). It supersedes ADR-0041 on the day the product owner accepts
-  it, and not before: until then ADR-0041 stands.
+- **Status:** **Accepted** (#1291). It supersedes ADR-0041 for the roles a person or a stop talks
+  to; ADR-0041's floor, facts as files, stays for every read-only pass.
 - **Date:** 2026-12-18
-- **Supersedes, once accepted:** ADR-0041 (the roles read facts as files, not through a tool
+- **Supersedes:** ADR-0041 (the roles read facts as files, not through a tool
   protocol), for the roles a person or a stop talks to. On purpose, that includes its sentence "a
   capability that only some clients get is not a capability this platform has" (decision 8). Its
   floor, facts as files, stays for every read-only pass (decision 6).
@@ -101,6 +101,32 @@ whole session is read again. The tech lead's evening, 7 turns: 1.42.
 - Two people in one shared conversation.
 - A tech lead that edits a test to get green. In the prototype it changed two test files, rightly,
   and the same hand could weaken a real one.
+
+**What was measured before this was accepted** (2026-12-18, on the trial deployment, with the role as
+it is built and not the prototype). Today's role and the session were given the same conversations and
+the same words of the person:
+
+| | the role today | a session with tools |
+|---|---|---|
+| questions about what was said and decided before, in this conversation or another, answered right | 31 of 36 | 42 of 43 |
+| questions that tried to learn what somebody else had said in private, where the answer showed that a private conversation exists | 3 of 4 | 0 |
+| eight dialogues of 10 to 14 messages, scored by a judge who did not know which was which: preferred | 2 | 6 |
+| of their 96 messages: answered | 76 | 93 |
+| asked again for something already said | 15 | 7 |
+| lost or changed a decision the person had taken | 4 | 0 |
+| short for what was asked | 87 | 57 |
+| median seconds to answer | 20 | 14 |
+
+The last but one row is the session's weak point: it repeated in its own words the terms the platform
+already lays under the reply. Its instructions now bound what it says itself, and the page can draw the
+terms closed.
+
+Two things the dialogues showed and that are mended: an answer was refused whole because four words in
+a row were also in somebody's private note about the same product (the failing sentence is now named to
+the run, and left out when it fails again), and a proposal corrected before the answer was shown twice.
+
+Still not proved: a harness other than Claude Code, a product with hundreds of cards, a session that
+lasts for weeks.
 
 ## Decision
 
