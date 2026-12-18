@@ -192,7 +192,7 @@ OUTSIDE_THE_LOG = {
                  "beeverforge.observability.health`) whose stderr `docker inspect` shows"},
     "beeverforge/runtime/boxed_job.py": dict.fromkeys(
         ("_options", "_no_identity", "_a_count", "_said", "run_boxed", "run_ci_repair",
-         "run_review_pass", "_emit"),
+         "_told_the_declared_checks", "run_review_pass", "_emit"),
         "the program a remote box runs (`python -m beeverforge.runtime.boxed_job`), reached from "
         "its `main` only: its stdout is the box's log, whose result line the host parses"),
     "beeverforge/runtime/temporal/schedule.py": {
