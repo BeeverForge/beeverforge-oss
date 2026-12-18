@@ -329,3 +329,28 @@ def test_the_check_verifies_the_SAME_board_the_role_was_shown(tmp_path):
     assert len(reads) == 1, (
         f"the board was read {len(reads)}× for one breakdown — the quota is shared with the "
         f"poller and every job, and two reads can also disagree")
+
+
+def test_the_check_verifies_the_SAME_board_with_a_store_that_keeps_a_cards_record(
+        tmp_path, monkeypatch):
+    """The same property on a deployment whose store keeps records: a card found with no record is
+    looked at for its column, and that look is the read the breakdown already made, not another."""
+    from beeverforge.lifecycle import record
+    from beeverforge.observability.metrics import InMemoryMetricsSink
+
+    sink = InMemoryMetricsSink()
+    monkeypatch.setattr(record, "keyed_sink", lambda: sink)
+    mod, h = _module(tmp_path, answer=_NAMES_288)
+    reads: list[int] = []
+
+    def _one_board(**_):
+        reads.append(1)
+        return list(_OPEN_288), ""
+
+    mod._read_board = _one_board  # noqa: SLF001
+    tracker = _Tracker()
+
+    mod.file_issues(REQ, actor=ADMIN, tracker=tracker, board=_Board())
+
+    assert tracker.created == [], "the filing did not recognise the card the prompt listed"
+    assert len(reads) == 1, f"the board was read {len(reads)}× for one breakdown"

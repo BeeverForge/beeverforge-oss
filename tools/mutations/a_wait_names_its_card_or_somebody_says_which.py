@@ -190,8 +190,8 @@ MUTATIONS = [
      '            if False:\n',
      LATER),
     ("a front put off is reviewed and written again a second time", MODULE,
-     "                                                       vetted=index in put_off))\n",
-     "                                                       vetted=False))\n",
+     "                                                       vetted=index in put_off,\n",
+     "                                                       vetted=False,\n",
      LATER),
     ("a position outside the list, or the card's own, is kept", CARDS,
      "        out[\"builds_on\"] = positions_of_others(IssueDraft._positions(again[\"builds_on\"]), own,\n"

@@ -89,9 +89,9 @@ MUTATIONS = [
      '                if rounds_left <= 0 or not any(isinstance(r, dict) and r.get("retry")\n',
      '                if True or not any(isinstance(r, dict) and r.get("retry")\n'),
     ("every round is told another follows it", WORKFLOW,
-     '                    product_role_break_down, inp.model_copy(update={"rounds_left": '
-     "rounds_left}),\n",
-     '                    product_role_break_down, inp.model_copy(update={"rounds_left": 1}),\n'),
+     # RE-PINNED 2026-12-18: the call sits inside the try that runs a round again
+     '                        inp.model_copy(update={"rounds_left": rounds_left}),\n',
+     '                        inp.model_copy(update={"rounds_left": 1}),\n'),
     ("a breakdown runs one round only", IO,
      "BREAKDOWN_ROUNDS = 2\n",
      "BREAKDOWN_ROUNDS = 1\n"),

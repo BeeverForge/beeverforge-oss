@@ -681,6 +681,12 @@ class ProductBreakdownInput(BaseModel):
 #: filed twice. So the bound is the cost of a second decomposition, once. Past it, the operators
 #: are told.
 BREAKDOWN_ROUNDS = 2
+#: HOW MANY TIMES A ROUND OF THE BREAKDOWN IS RUN AGAIN BECAUSE ITS WORKER WENT AWAY — restarted by
+#: an install, or silent past the heartbeat — beyond its first run. A round run again is the SAME
+#: round (the same `rounds_left`), not the next one, and it files nothing twice: the cards it filed
+#: before are on the board, read as the requirement's own, and a front of the same title is found
+#: rather than written again. Past this the person is told the breakdown did not finish.
+BREAKDOWN_RE_RUNS = 3
 
 
 def breakdown_workflow_id(project: str, number: int) -> str:
