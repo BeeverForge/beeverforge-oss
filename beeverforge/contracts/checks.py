@@ -210,6 +210,12 @@ MOST_KEPT = 6
 #: kept check is for is the park note (`runtime/ci_park.py`): the check, the STEP of the log's
 #: first error and four lines that say why. A few kilobytes keep all of that.
 MOST_EVIDENCE_CHARS = 4096
+#: THE MOST OF A DECLARED CHECK'S FINDINGS THE REPAIR PASS IS HANDED, through the same
+#: `bounded_evidence`. A review is read from the top, and the cut keeps a long text's last lines:
+#: under `MOST_EVIDENCE_CHARS` the review this check published on #1205's own pull request (7,830
+#: characters, 2026-12-18) reached the agent as its eight closing lines. This bound holds a review
+#: of that length whole; the history keeps only the kept check's excerpt either way (`failing`).
+MOST_FINDINGS_CHARS = 16_000
 #: What survives of a log, in lines: the heading of the step the first error is in, the lines
 #: before that error (the note shows them when the errors are few), the first errors, or the log's
 #: last lines when it has no error line. Each line is cut: a minified bundle is one line.
@@ -415,7 +421,7 @@ def _findings_of(forge: object, pr: str, name: str) -> tuple[str, str]:
     except Exception as exc:  # any failed read is the same answer: no findings
         log.warning("could not read the findings of '%s' on %s (%s)", name, pr, str(exc)[:160])
         return "", f"the forge could not be read for its findings ({str(exc)[:120]})"
-    text = bounded_evidence(str(text or ""))
+    text = bounded_evidence(str(text or ""), limit=MOST_FINDINGS_CHARS)
     if not text.strip():
         return "", str(why or "")
     return f"{FINDINGS_HEADING} '{name}':\n\n{text}", ""

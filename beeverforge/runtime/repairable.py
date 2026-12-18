@@ -35,7 +35,7 @@ from collections.abc import Callable
 
 from beeverforge.adapters.forge.base import DIFF_CUT_MARKER, LOG_CUT_MARKER
 from beeverforge.contracts import JobState, RunResult
-from beeverforge.contracts.checks import ASK, REPAIR, decide
+from beeverforge.contracts.checks import ASK, NO_EVIDENCE, REPAIR, decide
 from beeverforge.contracts.checks import read as read_checks
 from beeverforge.techlead.classify import GATE
 
@@ -84,6 +84,12 @@ def what_to_repair(forge_of: Callable[[], object], issue: str,
     # throttle need different people, and the rules read that better than a guess made here.
     if decision is not None:
         note, hold_cause = decision.note, GATE
+        if decision.why == NO_EVIDENCE:
+            # THE WATCH DECIDED TO REPAIR, from evidence this read no longer finds: a log or a
+            # review's findings that went away between the two reads (a comment deleted, a new
+            # push). Said as what happened, ahead of what the table sees now.
+            note = ("the merge watch read a failure it could repair, and by this repair's own "
+                    "read there is none to act on any more: " + note)
     else:
         note, hold_cause = (
             f"the checks on this pull request could not be read ({failure}), so no repair pass "

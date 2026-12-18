@@ -1323,12 +1323,18 @@ class GitHubForge(ForgeAdapter):
             return "", (f"the comment that starts with '{marker}' was written by "
                         f"'{_login_of(strangers[-1]) or 'an unknown author'}', not by '{author}', "
                         f"the author the project declared for it")
+        named_any = False
         for c in sorted(marked, key=lambda c: str(c.get("updatedAt") or c.get("createdAt") or ""),
                         reverse=True):
             body = str(c.get("body") or "")
             named = [m.lower() for m in self._MARKED_COMMIT.findall(body)]
+            named_any = named_any or bool(named)
             if head and any(head.lower().startswith(n) for n in named):
                 return _redact(body.strip()), ""
+        if not named_any:
+            return "", (f"the comment that starts with '{marker}' names no commit (`Commit: "
+                        f"<sha>`), so it cannot be told to be about the pull request's head "
+                        f"({head[:12]})")
         return "", (f"the comment that starts with '{marker}' names an older commit than the "
                     f"pull request's head ({head[:12]})")
 
