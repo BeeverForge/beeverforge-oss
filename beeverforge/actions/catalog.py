@@ -1080,7 +1080,7 @@ async def _scan(*, project: str, by: Actor) -> Outcome:
         proj, lane, theirs, candidates, cards, tracker=tracker)
     #: one sentence per card held for an overlap, said in the answer as the board says it
     held_said = "".join(
-        " " + lanes.said_overlaps(proj.name, ref, hold.behind, hold.area,
+        " " + lanes.said_overlaps(proj.name, ref, hold.behind, hold.area, unread=hold.unread,
                                   language=getattr(proj, "language", None))
         for ref, hold in overlaps.items())
 
@@ -1187,7 +1187,7 @@ async def _scan(*, project: str, by: Actor) -> Outcome:
                   + ".")
     return done(msg + away + unverified + held_said, started=started, skipped=skipped,
                 todo=todo, running=running, turned_away=turned_away, not_ready=not_ready,
-                overlaps={ref: {"behind": h.behind, "area": h.area}
+                overlaps={ref: {"behind": h.behind, "area": h.area, "unread": h.unread}
                           for ref, h in overlaps.items()})
 
 

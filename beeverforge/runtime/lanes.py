@@ -101,10 +101,10 @@ _SAID_OVERLAP: dict[str, dict[str, str]] = {
                  "conhecidas, então podem mexer nos mesmos arquivos.",
     },
     "overlaps_unread": {
-        "en": "{card} is waiting behind {behind}: its areas could not be read, so it is held "
-              "rather than started on a guess.",
-        "pt-BR": "{card} está esperando atrás de {behind}: as áreas dele não puderam ser lidas, "
-                 "então fica retido em vez de começar por palpite.",
+        "en": "{card} is waiting behind {behind}: the areas of {unread} could not be read, so it "
+              "is held rather than started on a guess.",
+        "pt-BR": "{card} está esperando atrás de {behind}: as áreas de {unread} não puderam ser "
+                 "lidas, então fica retido em vez de começar por palpite.",
     },
 }
 
@@ -131,15 +131,17 @@ def said_waits(project: str, lane: int, card, behind: list, *, language=None) ->
         behind=", ".join(shown(b) for b in behind))
 
 
-def said_overlaps(project: str, card, behind, area: str, *, language=None) -> str:
+def said_overlaps(project: str, card, behind, area: str, *, unread="", language=None) -> str:
     """One sentence for a card held beside a card that touches the same area (#1163): which card
-    and which area — or that the areas are not known, or could not be read."""
+    and which area — or that the areas are not known, or that those of `unread` (the card ahead,
+    or the waiting card itself) could not be read."""
     from beeverforge.areas import UNKNOWN
     from beeverforge.runtime.overlap import UNREAD
 
     key = {UNKNOWN: "overlaps_unknown", UNREAD: "overlaps_unread"}.get(area, "overlaps")
     return _SAID_OVERLAP[key][_lang(language)].format(
-        project=project, card=shown(card), behind=shown(behind), area=area)
+        project=project, card=shown(card), behind=shown(behind), area=area,
+        unread=shown(unread or behind))
 
 
 def said_how_to_go_on(*, language=None) -> str:
@@ -230,7 +232,8 @@ def record(project: str, waits: dict[str, list[str]], overlaps: dict | None = No
         tmp = path.with_suffix(".tmp")
         tmp.write_text(json.dumps({
             "at": time.time(), "waits": waits,
-            "overlaps": {str(c): {"behind": str(h.behind), "area": str(h.area)}
+            "overlaps": {str(c): {"behind": str(h.behind), "area": str(h.area),
+                                  "unread": str(getattr(h, "unread", "") or "")}
                          for c, h in (overlaps or {}).items()}}))
         os.replace(tmp, path)
     except OSError as exc:
@@ -266,7 +269,8 @@ def recorded_overlaps(project: str) -> dict:
     held = data.get("overlaps") if isinstance(data, dict) else None
     if not isinstance(held, dict):
         return {}
-    return {str(c): Hold(behind=str(h.get("behind", "")), area=str(h.get("area", "")))
+    return {str(c): Hold(behind=str(h.get("behind", "")), area=str(h.get("area", "")),
+                         unread=str(h.get("unread", "") or ""))
             for c, h in held.items() if isinstance(h, dict)}
 
 
@@ -288,8 +292,9 @@ def reading(project: str, lane: int, jobs: list[dict], waits: dict[str, list[str
 
     def said(card, behind) -> str:
         if card in overlaps:  # an overlap of areas is waiting, and says which card and area
-            return said_overlaps(project, card, overlaps[card].behind, overlaps[card].area,
-                                 language=language)
+            hold = overlaps[card]
+            return said_overlaps(project, card, hold.behind, hold.area,
+                                 unread=getattr(hold, "unread", ""), language=language)
         return said_waits(project, lane, card, behind, language=language)
 
     waiting = [{"card": card, "behind": behind, "said": said(card, behind)}

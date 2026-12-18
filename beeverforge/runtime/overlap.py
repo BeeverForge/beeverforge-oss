@@ -34,9 +34,12 @@ UNREAD = "unread"
 
 class Hold(NamedTuple):
     """Why a card waits: the card it waits behind and the area they share — an area's name, or
-    `unknown` (one of them has none) or `unread` (one of them could not be read)."""
+    `unknown` (one of them has none) or `unread` (one of them could not be read). For `unread`,
+    `unread` names WHICH card could not be read — the one ahead, or the waiting card itself — so
+    its sentence says which; "" otherwise."""
     behind: str
     area: str
+    unread: str = ""
 
 
 def is_on(project, lane: int) -> bool:
@@ -97,7 +100,9 @@ def decide(order: Sequence[str], running: Sequence[str],
         for other in ahead:
             area = _shared(areas.get(ref), areas.get(other))
             if area:
-                hold = Hold(behind=other, area=area)
+                hold = Hold(behind=other, area=area,
+                            unread="" if area != UNREAD else
+                            str(ref) if areas.get(ref) is None else other)
                 break
         if hold is None:
             kept.append(ref)
