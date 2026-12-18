@@ -58,7 +58,12 @@ with workflow.unsafe.imports_passed_through():
         nothing_ran_note,
     )
     from beeverforge.contracts.project import ADJUST_PASSES
-    from beeverforge.contracts.run import FROM_THE_FORGE, DeliveredDocument, PassAccount
+    from beeverforge.contracts.run import (
+        FAILURE_MAX,
+        FROM_THE_FORGE,
+        DeliveredDocument,
+        PassAccount,
+    )
     from beeverforge.contracts.state import (
         A_CANCELLED_JOB,
         AWAITING_REFINEMENT,
@@ -260,7 +265,7 @@ with workflow.unsafe.imports_passed_through():
     # inside the sandbox pass-through, because rendering is a dict lookup plus `format`: pure, and
     # therefore replay-safe. The language is `params.language`, a field for exactly this reason.
     from beeverforge.techlead import voice as tl_voice
-    from beeverforge.util.causes import describe
+    from beeverforge.util.causes import describe, describe_whole
 
 # run_job is one COARSE activity (the whole JobRunner): re-running it re-invokes
 # the agent (cost) and duplicates tracker comments, so it stays single-attempt
@@ -282,6 +287,7 @@ def _the_park_of_a_failed_run_job(exc: BaseException, params: JobParams) -> RunR
     return _an_attempt_past_its_limit(exc, params) or RunResult(
         ticket_id=params.issue, state=JobState.ON_HOLD,
         note=f"job errored after retries: {describe(exc, limit=150)}",
+        failure=describe_whole(exc, limit=FAILURE_MAX),
     )
 
 
@@ -2450,6 +2456,11 @@ class JobWorkflow:
                         # (`refinement.CAUSES`): whose the stop is. "" for a park that is no end
                         # of that kind, or one that did not say.
                         "refinement_cause": str(getattr(result, "refinement_cause", "") or ""),
+                        # …AND THE WHOLE CAUSE of a job that failed past its retries, which the
+                        # note is the short sentence of: the Tech Lead's rounds read this payload
+                        # and nothing else, and the reason is at the END of the text
+                        # (`RunResult.failure`). "" for every park that has none.
+                        "failure": result.failure or "",
                         **({"acting": dict(acting)} if acting else {}),
                         **hears}
         self._action = None
@@ -5179,7 +5190,10 @@ class JobWorkflow:
                             HoldSyncInput(project=params.project, issue=params.issue,
                                           state=parked.state.value, note=parked.note or "",
                                           pr_url=parked.pr_url or "",
-                                          branch=job_branch(params.issue, change=params.change)),
+                                          branch=job_branch(params.issue, change=params.change),
+                                          # THE WHOLE CAUSE, which `note` is the short sentence
+                                          # of: only the input changes, so no new command
+                                          failure=parked.failure or ""),
                             start_to_close_timeout=timedelta(minutes=10), retry_policy=_ONCE)
                     except Exception:  # noqa: BLE001 — the diagnosis is additive; never block the park
                         # THE ONE THAT COST EIGHTEEN HOURS. When this failed it took the only Slack

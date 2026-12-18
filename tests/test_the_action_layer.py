@@ -2158,6 +2158,12 @@ async def test_diagnose_produces_an_analysis_and_publishes_NOTHING(monkeypatch):
         seen.update(project=project.name, issue=issue, state=state, note=note)
         return _HandOff()
 
+    class _Job:  # the job itself, asked for the whole text of its failure: it has none
+        async def query(self, asked):
+            return {"note": "gates failed"}
+
+    monkeypatch.setattr("beeverforge.runtime.temporal.view.job_handle",
+                        lambda client, project, issue: _Job())
     monkeypatch.setattr("beeverforge.techlead.diagnosis.diagnose", _diagnose)
     monkeypatch.setattr("beeverforge.contracts.handoff_to_plain",
                         lambda ho, ref="": f"analysis: {ho.headline}")

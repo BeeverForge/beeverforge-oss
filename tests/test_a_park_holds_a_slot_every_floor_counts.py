@@ -216,7 +216,7 @@ async def test_a_park_carries_what_its_deadline_does(monkeypatch, kind, timeout,
     monkeypatch.setattr(wf.workflow, "wait_condition", _wait)
     monkeypatch.setattr(wf.workflow, "logger", logging.getLogger("test.the_park"))
     parked = SimpleNamespace(state=SimpleNamespace(value="needs_refinement"), note="spec unclear",
-                             decision=None)
+                             decision=None, failure="")
 
     act, _choice, answered = await job._wait_operator(kind, parked, timeout, default)
 

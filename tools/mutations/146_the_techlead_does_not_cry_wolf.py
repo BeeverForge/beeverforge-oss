@@ -22,8 +22,8 @@ MUTATIONS = [
      ""),
 
     ("the field never travels, so the rule is asked about nothing", ACT,
-     '                             wakes_at=str(state.get("wakes_at") or "")))',
-     '                             wakes_at=""))'),
+     '                             wakes_at=str(state.get("wakes_at") or ""),\n',
+     '                             wakes_at="",\n'),
 
     ("the park forgets it can carry a deadline at all", WATCH,
      "    wakes_at: str = \"\"", "    _unused_wakes_at: str = \"\""),

@@ -178,6 +178,8 @@ PR_NOTES_MAX = 4000
 #: included, with every `> ` prefix — because a message of short lines would otherwise roughly
 #: double in size. The cut line counts differently, as the reader sees the quote.
 AGENT_ACCOUNT_MAX = 2000
+#: The most characters of a failure's whole text a result carries (`RunResult.failure`): its END.
+FAILURE_MAX = 6000
 #: One later pass's own words, flattened to one line: the cut the `agent finished:` note uses.
 AGENT_PASS_WORDS_MAX = 200
 #: Later passes listed; the older ones are counted, and the count accumulates across republishes.
@@ -662,6 +664,16 @@ class RunResult(BaseModel):
     #: the end is (`refinement.owner_of`): the product owner's ends the job and frees the lane,
     #: the operators' stays a park about the run.
     refinement_cause: str = ""
+    #: THE WHOLE CAUSE OF A FAILURE, for whoever diagnoses it (`util/causes.py::describe_whole`):
+    #: `note` is the sentence people are shown and stays short, and a tool's reason comes LAST in
+    #: its output, so what a diagnosis needs is not in the front of it. Set by the end that parked
+    #: because the job's own code raised (`workflow._the_park_of_a_failed_run_job`); bounded to
+    #: `FAILURE_MAX`, the END kept and a cut text begun with "…". It rides in the park's payload to
+    #: the Tech Lead's rounds (`techlead/watch.py::Parked.failure`) and to the diagnosis of a park
+    #: asked for on demand. RAW, as `agent_account` is: it is read by operators and the diagnosis,
+    #: and it is meant for no one else; whoever reads it first outside the engine scrubs it. ""
+    #: on every other end, and on a result written before it.
+    failure: str = ""
     #: THE OUTCOMES THE BOX REACHED ON THE CARD, IN ORDER, AND DID NOT WRITE (ADR-0055 D7, #414):
     #: a pull request opened, a merge, a delivery, a refusal, a park. The worker that receives this
     #: result applies each through the card's door, so the board, the record, the promise and the
