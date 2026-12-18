@@ -160,6 +160,26 @@ def test_local_a_satisfied_step_up_older_than_the_window_is_expired(store, clock
     assert later.status == EXPIRED and later.reason and not later.holds(clock.now + WINDOW + 1)
 
 
+def test_a_providers_own_answer_held_past_its_window_reads_as_expired(store, clock, issuer):
+    """The providers answer `satisfied` with the moment of proof; `StepUp.at_time` is how a
+    holder of that answer judges it later. Both rows, through the port."""
+    who = _registered(store)
+    local = ask_step_up(LocalIdentity(env={}, store=store, now=clock), who, within=WINDOW,
+                        proof=PASSWORD)
+    assert local is not None and local.status == SATISFIED
+    assert local.at_time(clock.now + WINDOW) is local
+    assert local.at_time(clock.now + WINDOW + 1).status == EXPIRED
+
+    sso = provider(issuer)
+    now = int(time.time())
+    sso._now = lambda: now
+    tok = issuer.token(iat=now, exp=now + 3600, auth_time=now - 30)
+    got = ask_step_up(sso, Subject(id="ana@acme.example", via="oidc"), within=WINDOW, proof=tok)
+    assert got is not None and got.status == SATISFIED
+    later = got.at_time(now - 30 + WINDOW + 1)
+    assert later.status == EXPIRED and later.reason and not later.holds(now - 30 + WINDOW + 1)
+
+
 def test_local_has_no_side_effect_and_never_logs_the_password(store, clock, caplog):
     who = _registered(store)
     before = store.snapshot()
@@ -241,6 +261,32 @@ def test_oidc_no_auth_time_a_bad_token_or_another_person_is_refused(issuer):
     for proof in (no_claim, other, "garbage", ""):
         got = sso.step_up(ana, within=WINDOW, proof=proof)
         assert got.status == REFUSED and got.reason, proof
+
+
+def test_oidc_an_auth_time_that_is_not_a_number_or_in_the_future_is_refused(issuer):
+    sso = provider(issuer)
+    now = int(time.time())
+    sso._now = lambda: now
+    ana = Subject(id="ana@acme.example", via="oidc")
+    for auth_time in (DROP, True, str(now), None):
+        got = sso.step_up(ana, within=WINDOW, proof=issuer.token(iat=now, exp=now + 3600,
+                                                                 auth_time=auth_time))
+        assert got.status == REFUSED and "auth_time" in got.reason, auth_time
+    ahead = issuer.token(iat=now, exp=now + 3600, auth_time=now + oidc.LEEWAY_SECONDS + 60)
+    got = sso.step_up(ana, within=WINDOW, proof=ahead)
+    assert got.status == REFUSED and "future" in got.reason
+
+
+def test_oidc_a_failure_inside_the_check_is_refused_never_raised(issuer):
+    def broken_clock():
+        raise RuntimeError("clock")
+
+    sso = provider(issuer)
+    sso._now = broken_clock
+    now = int(time.time())
+    got = sso.step_up(Subject(id="ana@acme.example", via="oidc"), within=WINDOW,
+                      proof=issuer.token(iat=now, exp=now + 3600, auth_time=now))
+    assert got.status == REFUSED and got.reason
 
 
 def test_oidc_an_unreachable_issuer_is_refused_never_raised(issuer):
