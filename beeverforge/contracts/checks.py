@@ -74,6 +74,7 @@ from __future__ import annotations
 
 import logging
 from datetime import timedelta
+from typing import Any
 
 from pydantic import BaseModel, Field
 
@@ -381,6 +382,23 @@ def declared_checks(forge: object) -> dict:
     declaration."""
     got = getattr(forge, "declared_checks", None)
     return got if isinstance(got, dict) else {}
+
+
+def tell_declared_checks(forge: Any, manifest: object) -> Any:
+    """`forge`, told which checks `manifest` declared a place for the findings of — the one door
+    both readers of the checks go through, the worker's (`read_ci_checks`, the repair gate) and
+    the remote box's (`boxed_job.run_ci_repair`), which builds a forge of its own.
+
+    ONLY A FORGE THAT CAN READ FINDINGS (`check_findings_why`) IS TOLD, and only when the manifest
+    declares one: every other forge, and every project with no `checks:`, is handed back exactly
+    as it came, so its decisions are what they were."""
+    if not callable(getattr(type(forge), "check_findings_why", None)):
+        return forge
+    declared = {name: d for name, d in (getattr(manifest, "checks", None) or {}).items()
+                if getattr(d, "findings", "") == "comment"}
+    if declared:
+        forge.declared_checks = declared
+    return forge
 
 
 def _findings_of(forge: object, pr: str, name: str) -> tuple[str, str]:

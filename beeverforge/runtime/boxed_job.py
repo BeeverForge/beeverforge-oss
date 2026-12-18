@@ -363,6 +363,27 @@ def _register(cfg: BoxConfig, workdir: Path, token: str | None):
     return reg.get(cfg.project)
 
 
+def _told_the_declared_checks(forge, project):
+    """`forge`, told the checks the manifest in this box's own clone declares a place for the
+    findings of (#1205) — the worker tells its forge the same, and this box builds its own.
+
+    A MANIFEST THAT CANNOT BE READ IS SAID, AND THE CHECKS ARE READ AS BEFORE: a declared check
+    then holds as one with no failure log, which is what it did before the declaration existed —
+    never a dead box over a declaration it cannot see."""
+    from beeverforge.contracts.checks import tell_declared_checks
+    from beeverforge.loader import load_manifest
+
+    if not callable(getattr(type(forge), "check_findings_why", None)):
+        return forge  # nothing to tell a forge that cannot read findings, and no manifest read
+    try:
+        manifest = load_manifest(project, repo_root=Path(project.repo_path))
+    except Exception as exc:  # any unreadable manifest is the same answer here
+        print(f"BEEVERFORGE_WARN: could not read the project's declared checks "
+              f"({str(exc)[:160]}) — reading its checks as before", flush=True)
+        return forge
+    return tell_declared_checks(forge, manifest)
+
+
 def run_ci_repair(cfg: BoxConfig, *, workdir: Path, token: str | None, human: bool = False):
     """One repair pass on the existing branch, pushed to the same PR. Runs INSIDE the task — it
     has gh + creds + the clone. The durable workflow drives the bounded loop.
@@ -388,7 +409,9 @@ def run_ci_repair(cfg: BoxConfig, *, workdir: Path, token: str | None, human: bo
         # ran the agent whatever came back, an empty string included — the blind repair, on the
         # one door the worker's check does not cover once the task is launched. No pull request
         # named is the same answer as no failure shown: nothing is launched on a guess.
-        held, ci_log = what_to_repair(lambda: build_forge(project, token=token), cfg.issue, pr)
+        held, ci_log = what_to_repair(
+            lambda: _told_the_declared_checks(build_forge(project, token=token), project),
+            cfg.issue, pr)
         if held is not None:
             print("BEEVERFORGE_PHASE: ci-repair (nothing to repair)", flush=True)
             return held

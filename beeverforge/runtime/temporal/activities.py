@@ -47,6 +47,7 @@ from beeverforge.contracts.checks import (
     decide,
     declares_no_checks,
     for_the_history,
+    tell_declared_checks,
 )
 from beeverforge.contracts.checks import read as read_checks
 from beeverforge.contracts.refs import (
@@ -4795,7 +4796,8 @@ def _without_credentials_in(decision: CiDecision) -> CiDecision:
 
 def _forge_reading_declared_checks(project, pr_url: str):
     """`_forge_for(project)`, told which checks the project declared a place for the findings of
-    (manifest `checks:`, the worker's synced checkout of the pull request's repository).
+    (manifest `checks:`, the worker's synced checkout of the pull request's repository;
+    `contracts/checks.py::tell_declared_checks`).
 
     A PROJECT THAT DECLARES NONE GETS THE FORGE UNTOUCHED: nothing is assigned, so every decision
     is what it was. A manifest that cannot be read degrades to exactly that — the checks are then
@@ -4813,14 +4815,11 @@ def _forge_reading_declared_checks(project, pr_url: str):
         named = _re.search(r"github\.com/([^/]+/[^/]+)/pull", pr_url or "")
         repo = named.group(1) if named else _ref_repo(project, "")[0]
         _path, manifest, _url, _token = _worker_checkout(project, repo)
-        declared = {name: d for name, d in manifest.checks.items() if d.findings == "comment"}
     except Exception as exc:  # unreadable declarations: said, and the checks read as before
         activity.logger.warning("could not read the project's declared checks for %s (%s) — "
                                 "reading its checks as before", pr_url, str(exc)[:160])
         return forge
-    if declared:
-        forge.declared_checks = declared
-    return forge
+    return tell_declared_checks(forge, manifest)
 
 
 @activity.defn
