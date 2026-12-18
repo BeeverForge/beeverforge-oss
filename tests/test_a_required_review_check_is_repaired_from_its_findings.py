@@ -28,7 +28,7 @@ from temporalio.worker import Replayer, Worker
 from beeverforge.adapters.forge.azure_devops import AzureReposForge
 from beeverforge.adapters.forge.github import GitHubForge
 from beeverforge.adapters.forge.local import LocalForge
-from beeverforge.contracts import JobState, Manifest, RunResult, checks
+from beeverforge.contracts import AgentRunResult, JobState, Manifest, RunResult, checks
 from beeverforge.contracts.checks import ASK, FINDINGS_HEADING, REPAIR, CiDecision, decide
 from beeverforge.runtime.temporal import activities as acts
 from beeverforge.runtime.temporal.io import CiRepairInput, HoldSyncInput
@@ -213,14 +213,40 @@ def test_a_comment_deleted_between_the_read_and_the_repair_holds_with_the_cause(
     assert f"no comment on the pull request starts with '{MARKER}'" in held.note
 
 
-def test_a_repair_stopped_halfway_leaves_the_next_read_starting_from_the_checks():
-    """`repair_ci` hands back a hold when its agent stops; nothing the pass left changes what the
-    table reads: the next read is the checks again, and it is a repair again."""
+def test_a_repair_stopped_halfway_leaves_the_branch_as_it_was_and_the_next_read_starts_from_the_checks(
+        repo, tmp_path):
+    """`repair_ci` really runs, with an agent that writes a file and then stops. The pull
+    request's branch on the forge is the commit it was (nothing was pushed), the pass hands back a
+    hold, and the next read is the checks again — a repair again."""
+    _an_open_pull_request(repo)
+    runner, _agent, _ = _machine(repo, tmp_path, forge_name="GitHub")
+
+    class Stops:
+        def __init__(self):
+            self.briefs: list[str] = []
+
+        def repair(self, *, sandbox, workspace, context, failure_log):
+            self.briefs.append(failure_log)
+            (workspace.path / "half_done.py").write_text("HALF = True\n")
+            return AgentRunResult(ok=False, summary="out of turns", actions=[])
+
+    stopper = Stops()
+    runner.agent = stopper
+    def tip() -> str:
+        return subprocess.run(["git", "ls-remote", "origin", "beeverforge/9"], cwd=repo,
+                              capture_output=True, text=True, check=True).stdout
+
+    origin_before = tip()
     f, gh = _forge(comments=[_review(HEAD)])
     first = decide(checks.read(f, PR))
-    stopped = RunResult(ticket_id="1205", state=JobState.ON_HOLD, pr_url=PR,
-                        note="ci-repair agent stopped: out of turns")
-    assert stopped.state == JobState.ON_HOLD
+    assert first.action == REPAIR
+
+    got = runner.repair_ci("#9", first.evidence, pr_url="https://x/pr/9")
+
+    assert got.state == JobState.ON_HOLD and "ci-repair agent stopped" in got.note
+    assert stopper.briefs and "`app.add` returns the wrong sum" in stopper.briefs[0]
+    assert tip() == origin_before, "a pass that stopped pushed to the pull request's branch"
+    gh.calls.clear()
     again = decide(checks.read(f, PR))
     assert again.action == REPAIR and again.evidence == first.evidence
     assert [c for c in gh.calls if c[:2] == ["pr", "checks"]], "the checks were not read again"
@@ -293,8 +319,7 @@ async def _run(env: WorkflowEnvironment, mocks, *, open_for: int):
 async def test_a_job_parked_on_a_check_before_this_reads_the_checks_again_and_repairs(env):
     """UPGRADE, over a recorded history. The park is what a job recorded before this holds: the
     status was blind, so the table asked. The person resumes, the watch re-reads the checks, the
-    table now has the findings, and ONE CI repair runs — no state was migrated. The history then
-    replays on this code without a non-determinism error."""
+    table now has the findings, and ONE CI repair runs — no state was migrated."""
     blind = decide([checks.Check(name=NAME, bucket="fail", kind="unknown")])
     found = decide([checks.Check(name=NAME, bucket="fail", kind="code",
                                  evidence=f"{FINDINGS_HEADING} '{NAME}':\n\n{_review()}")])
@@ -311,6 +336,22 @@ async def test_a_job_parked_on_a_check_before_this_reads_the_checks_again_and_re
     assert result.state == JobState.MERGED and len(base._REPAIRS) == 1
     await Replayer(workflows=[JobWorkflow],
                    data_converter=pydantic_data_converter).replay_workflow(history)
+
+
+async def test_a_history_recorded_on_a_park_before_this_change_replays():
+    """UPGRADE, over a history on disk: `fixtures/histories/parked_on_a_declared_check_before_
+    1205.json` is a job parked on a `check` decision for the blind status, recorded by the
+    workflow as it stood before this change (this change leaves `workflow.py` as it was — the
+    table moved into `read_ci_checks`, which a replay never runs). Replayed on today's code it
+    raises no non-determinism error."""
+    from pathlib import Path
+
+    from temporalio.client import WorkflowHistory
+
+    raw = (Path(__file__).parent / "fixtures" / "histories"
+           / "parked_on_a_declared_check_before_1205.json").read_text()
+    await Replayer(workflows=[JobWorkflow], data_converter=pydantic_data_converter
+                   ).replay_workflow(WorkflowHistory.from_json("parked-before-1205", raw))
 
 
 @engine

@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import subprocess
+import zlib
 from collections.abc import Callable
 from contextlib import ExitStack
 from dataclasses import dataclass, field
@@ -438,7 +439,7 @@ def run_flow(*, seed_title: str, sizer, seed_body: str = "A big bundle of work."
 #: headRefOid,comments` answer, field for field — the contract `FakeGh` is held to
 #: (`tests/test_a_required_review_check_is_repaired_from_its_findings.py`).
 GH_CHECK_FIELDS = frozenset({"name", "bucket", "state", "link", "workflow"})
-GH_COMMENT_FIELDS = frozenset({"author", "body", "createdAt"})
+GH_COMMENT_FIELDS = frozenset({"author", "body", "createdAt", "updatedAt"})
 
 
 class FakeGh:
@@ -456,15 +457,17 @@ class FakeGh:
         self.unreadable = ""  # a sentence: every read then fails with it
 
     def set_check(self, name: str, bucket: str, *, workflow: str = "") -> None:
+        run = zlib.crc32(name.encode()) % 10**6
         row = {"name": name, "bucket": bucket, "state": bucket.upper(),
                # vendor-url-ok: the shape `gh pr checks` answers, which this fake stands in for
-               "link": f"https://github.com/testbed/app/actions/runs/{abs(hash(name)) % 10**6}",
+               "link": f"https://github.com/testbed/app/actions/runs/{run}",
                "workflow": workflow}
         self.checks = [c for c in self.checks if c["name"] != name] + [row]
 
     def comment(self, body: str, *, login: str = "github-actions") -> None:
         self.comments.append({"author": {"login": login}, "body": body,
-                              "createdAt": f"2026-12-17T10:{len(self.comments):02d}:00Z"})
+                              "createdAt": f"2026-12-17T10:{len(self.comments):02d}:00Z",
+                              "updatedAt": f"2026-12-17T10:{len(self.comments):02d}:00Z"})
 
     def __call__(self, args: list[str], timeout: int = 120) -> subprocess.CompletedProcess[str]:
         self.calls.append(list(args))
@@ -501,4 +504,6 @@ def branch_with_a_gate(manifest_extra: str = "",
 def run_the_gate(root: Path,
                  gate: str = "python -B -c 'import app; assert app.add(2, 2) == 4'") -> int:
     """The gate command, really run in `root`: its exit code."""
-    return subprocess.run(gate, shell=True, cwd=root, capture_output=True).returncode
+    import shlex
+
+    return subprocess.run(shlex.split(gate), cwd=root, capture_output=True).returncode
