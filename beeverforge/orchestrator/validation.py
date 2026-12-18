@@ -119,9 +119,9 @@ def _forms(pattern: str) -> list[list[_Piece]]:
     for a plain path — the path itself and what is under it."""
     pattern = pattern.rstrip("/")
     if any(ch in pattern for ch in "*?["):
-        bare = [_one(ch) for ch in pattern.rstrip("*").rstrip("/")]
+        bare: list[_Piece] = [_one(ch) for ch in pattern.rstrip("*").rstrip("/")]
         return [_pieces(pattern), bare, [*bare, "/", None]]
-    plain = [_one(ch) for ch in pattern]
+    plain: list[_Piece] = [_one(ch) for ch in pattern]
     return [plain, [*plain, "/", None]]
 
 
@@ -164,9 +164,9 @@ def _a_path_matching_both(a: list[_Piece], b: list[_Piece]) -> str | None:
                 steps.append(((i + 1, j), _a_character_of_both(pa, "?")))
         if pa and pb:
             steps.append(((i + 1, j + 1), _a_character_of_both(pa, pb)))
-        for there, ch in steps:
-            if ch is not None and there not in came:
-                came[there] = (here, ch)
+        for there, taken in steps:
+            if taken is not None and there not in came:
+                came[there] = (here, taken)
                 todo.append(there)
     return None
 
