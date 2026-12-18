@@ -86,6 +86,56 @@ SECURE_TOKEN_COOKIE = "__Host-beeverforge_token"
 UNKNOWN = Subject(id="", display="somebody with the panel token", via=ANONYMOUS)
 
 
+#: What a step-up answered. `satisfied` is the only one that lets anything proceed.
+SATISFIED = "satisfied"
+REFUSED = "refused"
+EXPIRED = "expired"
+
+
+@dataclass(frozen=True)
+class StepUp:
+    """The answer to "is this person who they were, right now?" — a result, never an exception.
+
+    `status` is `satisfied`, `refused` (with a `reason`) or `expired` (they proved it, too long
+    ago). `at` is when the person last proved it, epoch seconds; `within` the window asked for.
+    Anything that is not `satisfied` is a no."""
+
+    status: str
+    reason: str = ""
+    at: int = 0
+    within: int = 0
+
+    def holds(self, now: float) -> bool:
+        """Whether this still counts at `now`: satisfied, and not older than its window."""
+        return self.status == SATISFIED and now - self.at <= self.within
+
+    def at_time(self, now: float) -> StepUp:
+        """The same answer seen at `now`: a satisfied one older than its window is `expired`."""
+        if self.status == SATISFIED and not self.holds(now):
+            return StepUp(EXPIRED, f"the last confirmation was more than {self.within} seconds "
+                          "ago — ask for the password again", self.at, self.within)
+        return self
+
+
+def refused(reason: str, *, within: int = 0) -> StepUp:
+    return StepUp(REFUSED, reason, 0, within)
+
+
+def ask_step_up(provider: object, subject: Subject, *, within: int,
+                proof: str = "") -> StepUp | None:
+    """Ask `provider` to step `subject` up, or None when it declares no `step_up` hook.
+
+    NEVER RAISES, and a provider that fails answers `refused` — a failure is never an approval."""
+    hook = getattr(provider, "step_up", None)
+    if hook is None:
+        return None
+    try:
+        return hook(subject, within=within, proof=proof)
+    except Exception as exc:  # a provider's failure is a refusal, never an approval
+        return refused(f"the identity provider could not check ({type(exc).__name__})",
+                       within=within)
+
+
 @runtime_checkable
 class IdentityProvider(Protocol):
     """One way of turning a credential into a person.
@@ -100,7 +150,12 @@ class IdentityProvider(Protocol):
                                     to look — a store of its own that would not answer. The door
                                     then refuses with "cannot check" (503) instead of "you are
                                     nobody" (401). `None` still means what it says everywhere
-                                    else; only a non-empty `str` is a declaration.
+                                    else; only a non-empty `str` is a declaration;
+      `step_up(subject, *, within, proof="") -> StepUp`
+                                    re-confirms the person within `within` seconds (absent = the
+                                    provider cannot; see `ask_step_up`). `proof` is what the
+                                    person presents again: a password, a fresh id_token. It has no
+                                    side effect, so asking twice is safe.
     """
 
     def identify(self, *, credential: str, via: str = "") -> Subject | None:

@@ -73,10 +73,14 @@ import jwt
 
 from beeverforge.identity.base import (
     CALLBACK_PATH,
+    EXPIRED,
     LOGIN_PATH,
     LOGOUT_PATH,
+    SATISFIED,
     TOKEN_COOKIE,
+    StepUp,
     Subject,
+    refused,
 )
 from beeverforge.identity.local import PRODUCT_GROUP
 
@@ -358,6 +362,7 @@ class OidcIdentity:
             from beeverforge.adapters.credential_store.registry import refusals
 
             self._refused = bool(refusals((CLIENT_SECRET_ENV,)))
+        self._now = time.time
         self._fetch = fetch or _http_json
         self._post = post or _http_post_form
 
@@ -391,11 +396,47 @@ class OidcIdentity:
             log.warning("the OIDC identity provider could not read a credential (%s)", exc)
             return None
 
+    def step_up(self, subject: Subject, *, within: int, proof: str = "") -> StepUp:
+        """Whether `proof` — an id_token the issuer minted after a `max_age` request (see
+        `begin_login`) — shows THIS person authenticated within `within` seconds.
+
+        The token is verified like any other; it must be the same person; and its `auth_time`
+        is the only clock read: absent is refused (the issuer ignored `max_age`), older than the
+        window is `expired`. NO SIDE EFFECT, NEVER RAISES: a failure is a refusal."""
+        try:
+            if self.misconfiguration():
+                return refused("the identity provider is not configured", within=within)
+            claims = self._claims(str(proof or "").strip())
+            if isinstance(claims, str):
+                return refused(f"the token was refused: {claims}", within=within)
+            who = self._subject(claims)
+            if who is None or who.id != subject.id:
+                return refused("the token belongs to somebody else", within=within)
+            auth_time = claims.get("auth_time")
+            if isinstance(auth_time, bool) or not isinstance(auth_time, int | float):
+                return refused("the token carries no auth_time, so it is not known when the "
+                               "person last signed in", within=within)
+            now = self._now()
+            if auth_time > now + LEEWAY_SECONDS:
+                return refused("the token's auth_time is in the future", within=within)
+            if now - auth_time > within:
+                return StepUp(EXPIRED, f"the person last signed in more than {within} seconds "
+                              "ago", int(auth_time), within)
+            return StepUp(SATISFIED, "", int(auth_time), within)
+        except Exception as exc:
+            log.warning("the OIDC identity provider could not re-check a person (%s)",
+                        type(exc).__name__)
+            return refused("the identity provider could not be asked", within=within)
+
     # ── the login flow, as pure steps the routes call ─────────────────────────────────────────
 
-    def begin_login(self, *, callback_url: str, next_path: str) -> tuple[str, str] | str:
+    def begin_login(self, *, callback_url: str, next_path: str,
+                    max_age: int | None = None) -> tuple[str, str] | str:
         """`(where to send the browser, the flight cookie's value)`, or a sentence when the
-        issuer could not be read. PKCE (S256) on every login, a fresh `state` and `nonce` each."""
+        issuer could not be read. PKCE (S256) on every login, a fresh `state` and `nonce` each.
+
+        `max_age` is the step-up's ask (OIDC Core 3.1.2.1): the issuer must authenticate the person
+        again unless they did so within that many seconds."""
         doc = self._discovery()
         if isinstance(doc, str):
             return doc
@@ -413,6 +454,8 @@ class OidcIdentity:
             "code_challenge": challenge,
             "code_challenge_method": "S256",
         }
+        if max_age is not None:
+            query["max_age"] = str(int(max_age))
         return f"{doc['authorization_endpoint']}?{urlencode(query)}", self._sign(flight)
 
     def finish_login(self, *, callback_url: str, code: str, state: str, flight_cookie: str,
