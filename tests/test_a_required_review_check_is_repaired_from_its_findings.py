@@ -514,8 +514,14 @@ async def test_the_watch_repairs_a_failed_review_check_from_its_findings__real_g
                       review=lambda sha, ok: _review(sha, "no findings" if ok else
                                                      "1. `app.add` subtracts: it must add."))
     gh.on_read = ci
-    forge = GitHubForge("acme/x")
-    vars(forge)["_gh"] = gh  # the seam the adapter itself uses
+
+    def a_forge(_project) -> GitHubForge:
+        """A NEW forge per build, as `_forge_for` builds one: what one reader was told is never
+        what the next one knows."""
+        forge = GitHubForge("acme/x")
+        vars(forge)["_gh"] = gh  # the seam the adapter itself uses
+        return forge
+
     fixer = _Fixer()
     shown = FakeForge()
     shown.display_name = "GitHub"
@@ -527,7 +533,7 @@ async def test_the_watch_repairs_a_failed_review_check_from_its_findings__real_g
 
     project = SimpleNamespace(name="p", forge=None, tracker=SimpleNamespace(repo="acme/x"))
     monkeypatch.setattr(acts, "ProjectRegistry", lambda: SimpleNamespace(get=lambda _n: project))
-    monkeypatch.setattr(acts, "_forge_for", lambda _p: forge)
+    monkeypatch.setattr(acts, "_forge_for", a_forge)
     monkeypatch.setattr(acts, "_worker_checkout", lambda _p, _r: (repo, manifest, "", ""))
     monkeypatch.setattr(acts, "_ref_repo", lambda _p, _i: ("acme/x", ""))
     monkeypatch.setattr(acts, "_runner_view", lambda _p, _i: (project, ""))
