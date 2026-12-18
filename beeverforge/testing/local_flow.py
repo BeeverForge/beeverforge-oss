@@ -433,20 +433,32 @@ def run_flow(*, seed_title: str, sizer, seed_body: str = "A big bundle of work."
     return run
 
 
-# ── the merge watch's forge: a `gh` stand-in, and a real branch with a real gate ─────────────────
+# ── the merge watch's forge: a `gh` stand-in, and its CI running a real gate on every push ───────
 
-#: What `gh pr checks --json name,bucket,state,link,workflow` and `gh pr view --json
-#: headRefOid,comments` answer, field for field — the contract `FakeGh` is held to
-#: (`tests/test_a_required_review_check_is_repaired_from_its_findings.py`).
-GH_CHECK_FIELDS = frozenset({"name", "bucket", "state", "link", "workflow"})
-GH_COMMENT_FIELDS = frozenset({"author", "body", "createdAt", "updatedAt"})
+#: WHAT REAL `gh` ANSWERS, recorded from gh 2.102.0 on 2026-12-18: the fields `gh pr checks
+#: --json` accepts (its "Available fields"), and the keys of one entry of `gh pr view --json
+#: comments`. A comment carries no `updatedAt`: an edit in place keeps its `createdAt`. The fake
+#: answers these and refuses any other field, as `gh` does; `tests/test_a_required_review_check_
+#: is_repaired_from_its_findings.py` holds it to a recorded answer.
+GH_CHECK_FIELDS = frozenset({"bucket", "completedAt", "description", "event", "link", "name",
+                             "startedAt", "state", "workflow"})
+GH_COMMENT_FIELDS = frozenset({"author", "authorAssociation", "body", "createdAt", "id",
+                               "includesCreatedEdit", "isMinimized", "minimizedReason",
+                               "reactionGroups", "url", "viewerDidAuthor"})
+#: The `gh pr view --json` fields the fake answers (real `gh` accepts more; none is read here).
+GH_VIEW_FIELDS = frozenset({"headRefOid", "headRefName", "comments"})
+
+
+def _asked(args: list[str]) -> list[str]:
+    return args[args.index("--json") + 1].split(",") if "--json" in args else []
 
 
 class FakeGh:
     """The `gh` CLI as `GitHubForge._gh` meets it, for the reads the merge watch makes: the pull
-    request's checks (`--required` or not) and its head commit with its comments. State is plain
-    attributes a test moves — a push moves `head`, a review rewrites `comments` and `checks`.
-    `calls` is every argument list, so a test can count the reads."""
+    request's checks (`--required` or not) and its head commit with its comments, each answered
+    with exactly the `--json` fields asked. State is plain attributes a test moves — a push moves
+    `head`, a review rewrites `comments` and `checks` — or `on_read`, called before every answer,
+    moves for it (`ChecksOnPush`). `calls` is every argument list, so a test can count the reads."""
 
     def __init__(self, *, head: str, required: tuple[str, ...] = ()) -> None:
         self.head = head
@@ -455,55 +467,96 @@ class FakeGh:
         self.comments: list[dict] = []
         self.calls: list[list[str]] = []
         self.unreadable = ""  # a sentence: every read then fails with it
+        self.on_read: Callable[[], None] | None = None
 
     def set_check(self, name: str, bucket: str, *, workflow: str = "") -> None:
         run = zlib.crc32(name.encode()) % 10**6
-        row = {"name": name, "bucket": bucket, "state": bucket.upper(),
+        state = {"pass": "SUCCESS", "fail": "FAILURE", "pending": "PENDING"}.get(bucket,
+                                                                               bucket.upper())
+        row = {"name": name, "bucket": bucket, "state": state, "description": "",
+               "event": "" if not workflow else "pull_request",
                # vendor-url-ok: the shape `gh pr checks` answers, which this fake stands in for
                "link": f"https://github.com/testbed/app/actions/runs/{run}",
-               "workflow": workflow}
+               "workflow": workflow, "startedAt": "2026-12-17T10:00:00Z",
+               "completedAt": "2026-12-17T10:05:00Z"}
         self.checks = [c for c in self.checks if c["name"] != name] + [row]
 
     def comment(self, body: str, *, login: str = "github-actions") -> None:
-        self.comments.append({"author": {"login": login}, "body": body,
-                              "createdAt": f"2026-12-17T10:{len(self.comments):02d}:00Z",
-                              "updatedAt": f"2026-12-17T10:{len(self.comments):02d}:00Z"})
+        n = len(self.comments)
+        self.comments.append({
+            "author": {"login": login}, "authorAssociation": "NONE", "body": body,
+            "createdAt": f"2026-12-17T10:{n:02d}:00Z", "id": f"IC_fake{n}",
+            "includesCreatedEdit": False, "isMinimized": False, "minimizedReason": "",
+            "reactionGroups": [],
+            # vendor-url-ok: the shape `gh pr view --json comments` answers
+            "url": f"https://github.com/testbed/app/pull/1#issuecomment-{n}",
+            "viewerDidAuthor": False})
 
     def __call__(self, args: list[str], timeout: int = 120) -> subprocess.CompletedProcess[str]:
         self.calls.append(list(args))
+        if self.on_read is not None:
+            self.on_read()
         done = subprocess.CompletedProcess(args, 0, "", "")
         if self.unreadable:
             done.returncode, done.stderr = 1, self.unreadable
             return done
         import json
 
+        fields = _asked(args)
+        known = GH_CHECK_FIELDS if args[:2] == ["pr", "checks"] else GH_VIEW_FIELDS
+        unknown = [f for f in fields if f not in known]
+        if unknown:
+            done.returncode, done.stderr = 1, f'Unknown JSON field: "{unknown[0]}"'
+            return done
         if args[:2] == ["pr", "checks"]:
-            rows = ([{"name": c["name"], "bucket": c["bucket"]} for c in self.checks
-                     if c["name"] in self.required] if "--required" in args else self.checks)
+            rows = [c for c in self.checks
+                    if "--required" not in args or c["name"] in self.required]
             if not rows:
                 done.returncode, done.stderr = 1, "no checks reported"
             else:
-                done.stdout = json.dumps(rows)
-        elif args[:2] == ["pr", "view"] and "headRefOid,comments" in args:
-            done.stdout = json.dumps({"headRefOid": self.head, "comments": self.comments})
+                done.stdout = json.dumps([{f: c[f] for f in fields} for c in rows])
         elif args[:2] == ["pr", "view"]:
-            done.stdout = json.dumps({"headRefName": "beeverforge/1205"})
+            view = {"headRefOid": self.head, "headRefName": "beeverforge/12",
+                    "comments": self.comments}
+            done.stdout = json.dumps({f: view[f] for f in fields})
         return done
 
 
-def branch_with_a_gate(manifest_extra: str = "",
-                       gate: str = "python -B -c 'import app; assert app.add(2, 2) == 4'") -> Path:
-    """A real git repository on a job branch, whose real gate is a command run as a subprocess.
-    `manifest_extra` is YAML appended to the manifest (a project's `checks:` declaration)."""
-    root = _tiny_repo(manifest_extra=f"validate:\n  test: \"{gate}\"\n" + manifest_extra)
-    subprocess.run(["git", "checkout", "-b", "beeverforge/1205"], cwd=root, check=True,
-                   capture_output=True)
-    return root
-
-
-def run_the_gate(root: Path,
-                 gate: str = "python -B -c 'import app; assert app.add(2, 2) == 4'") -> int:
-    """The gate command, really run in `root`: its exit code."""
+def run_the_gate(root: Path, gate: str) -> int:
+    """The gate command, really run in `root` as a subprocess: its exit code."""
     import shlex
 
     return subprocess.run(shlex.split(gate), cwd=root, capture_output=True).returncode
+
+
+class ChecksOnPush:
+    """THE FORGE'S CI FOR ONE BRANCH, as `FakeGh.on_read`: before every read it looks at the
+    branch's tip on `origin` (a real bare repository), and on a tip it has not seen it clones that
+    head, runs `gate` as a subprocess, sets `check` to pass or fail, and publishes `review(sha,
+    passed)` as the check's comment. `runs` is every `(head, passed)` it ran, in order."""
+
+    def __init__(self, gh: FakeGh, *, origin: Path, branch: str, check: str, gate: str,
+                 review: Callable[[str, bool], str]) -> None:
+        self.gh, self.origin, self.branch = gh, Path(origin), branch
+        self.check, self.gate, self.review = check, gate, review
+        self.runs: list[tuple[str, bool]] = []
+
+    def __call__(self) -> None:
+        tip = subprocess.run(["git", "--git-dir", str(self.origin), "rev-parse", "--verify", "-q",
+                              f"refs/heads/{self.branch}"], capture_output=True, text=True
+                             ).stdout.strip()
+        if not tip or tip == self.gh.head:
+            return
+        where = Path(mkdtemp(prefix="checks-on-push-"))
+        try:
+            subprocess.run(["git", "clone", "-q", "--branch", self.branch, str(self.origin),
+                            str(where / "head")], check=True, capture_output=True)
+            passed = run_the_gate(where / "head", self.gate) == 0
+        finally:
+            import shutil
+
+            shutil.rmtree(where, ignore_errors=True)
+        self.gh.head = tip
+        self.gh.set_check(self.check, "pass" if passed else "fail")
+        self.gh.comment(self.review(tip, passed))
+        self.runs.append((tip, passed))

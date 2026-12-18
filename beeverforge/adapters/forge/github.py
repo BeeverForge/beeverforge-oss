@@ -1286,9 +1286,10 @@ class GitHubForge(ForgeAdapter):
         """`(findings, "")`, or `("", why there are none)` — for a check the project declared.
 
         THE COMMENT COUNTS ONLY WHEN IT BELONGS TO THIS HEAD: its body starts with the marker and
-        its `Commit:` line names the pull request's current head. A comment naming an older head
-        is a review of code that is gone. The newest such comment wins; the review edits its
-        comment in place, so "newest" is its last edit.
+        its `Commit:` line names the pull request's current head, and the project's declared
+        `author` wrote it. A comment naming an older head is a review of code that is gone. The
+        newest such comment by its creation wins: `gh` gives a comment no `updatedAt` (gh 2.102.0),
+        and a review that edits its one comment in place names the head it reviewed last.
 
         RAISES `RuntimeError` WHEN GITHUB COULD NOT BE READ: an unreadable forge is not "no
         findings", and the caller names it as what it is."""
@@ -1324,8 +1325,7 @@ class GitHubForge(ForgeAdapter):
                         f"'{_login_of(strangers[-1]) or 'an unknown author'}', not by '{author}', "
                         f"the author the project declared for it")
         named_any = False
-        for c in sorted(marked, key=lambda c: str(c.get("updatedAt") or c.get("createdAt") or ""),
-                        reverse=True):
+        for c in sorted(marked, key=lambda c: str(c.get("createdAt") or ""), reverse=True):
             body = str(c.get("body") or "")
             named = [m.lower() for m in self._MARKED_COMMIT.findall(body)]
             named_any = named_any or bool(named)
