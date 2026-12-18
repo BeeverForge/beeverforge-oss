@@ -16,7 +16,7 @@ import re
 import shlex
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from beeverforge import after_merge, namespace
@@ -3490,11 +3490,11 @@ class JobRunner:
             # ITS LAST WORDS ARE THE LAST PASS'S: `account` is the first one's, and a recovery
             # pass may have finished since
             if self._started_from and self._unchanged(ws, base):   # only its workspace, mended
-                return self._delivered_nothing(ticket, owner, branch, lacking,
-                                               final_text(agent_result))
+                return self._nothing_to_commit(ticket, owner, ws, base, branch, lacking,
+                                               agent_result, account, passes, total_cost)
             if not diff.strip():
-                return self._delivered_nothing(ticket, owner, branch, lacking,
-                                               final_text(agent_result))
+                return self._nothing_to_commit(ticket, owner, ws, base, branch, lacking,
+                                               agent_result, account, passes, total_cost)
             _what_the_diff_holds(result, diff)
 
             # D-6's OWN CATCH (ADR-0001, ADR-0002 §3): "the diff is the source of truth for scope
@@ -5278,6 +5278,35 @@ class JobRunner:
             f"this run ({why}), so nobody can tell whether the card lacks anything. {remedy}",
             JobState.ON_HOLD, branch=branch, refinement_finding=finding, refinement_cause=cause,
             hold_cause=ENVIRONMENT)
+
+    def _nothing_to_commit(self, ticket: Ticket, owner: str | None, ws: Workspace, base: str,
+                           branch: str, finding: RefinementFinding | None,
+                           agent_result: AgentRunResult, account: str,
+                           passes: list[PassAccount], total_cost: float) -> RunResult:
+        """THE END OF A CODE PATH WHOSE PASS LEFT THE CODE AS IT FOUND IT.
+
+        A card that delivers code AND a document (`BOTH`) whose pass wrote only the document has
+        delivered what the card asked for: the document is in the outbox, and "the agent changed
+        nothing" would drop it. It is delivered as what it is, a card of documents (`DOCUMENTS`),
+        read by the same review and filed by the same door; an outbox that cannot be carried is
+        held there with its reason, never reported as an empty pass. Any other card, and a `BOTH`
+        card whose outbox holds nothing, ends as a pass that changed nothing (`_delivered_nothing`).
+        """
+        decided = getattr(self, "_delivery", None)
+        if decided is not None and decided.kind == BOTH:
+            documents, cannot = self._outbox(ws)
+            if documents or cannot:
+                self._delivery = replace(decided, kind=DOCUMENTS)
+                self._emit(ticket, "note", "the pass changed no code, and the document this card "
+                           "delivers is written: it is delivered as the card's only deliverable")
+                delivered = self._deliver_documents(ticket, owner, ws, base, branch, agent_result,
+                                                    account, passes, total_cost)
+                # SAID, NOT LEFT FOR A READER TO INFER: the card may have asked for code too
+                if delivered.state is JobState.DOCUMENTS_READY:
+                    delivered.note = ("no code was written for this card, only its document: "
+                                      + delivered.note)
+                return delivered
+        return self._delivered_nothing(ticket, owner, branch, finding, final_text(agent_result))
 
     def _left_as_found(self, ws: Workspace, base: str) -> bool:
         """Whether a pass that STOPPED left the tree as it found it: no commit on the branch and
