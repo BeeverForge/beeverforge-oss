@@ -31,6 +31,7 @@ from beeverforge.adapters.forge.local import LocalForge
 from beeverforge.contracts import AgentRunResult, JobState, Manifest, RunResult, checks
 from beeverforge.contracts.checks import ASK, FINDINGS_HEADING, REPAIR, CiDecision, decide
 from beeverforge.contracts.manifest import CheckDecl
+from beeverforge.runtime import boxed_job
 from beeverforge.runtime.temporal import activities as acts
 from beeverforge.runtime.temporal.io import CiRepairInput, HoldSyncInput
 from beeverforge.runtime.temporal.workflow import JobWorkflow
@@ -44,9 +45,11 @@ from beeverforge.testing.local_flow import (
 from tests import test_a_failing_check_is_read_for_what_it_is as base
 from tests import the_git_bed
 from tests.test_the_repair_brief_states_the_failure_it_was_given import (
+    CFG,
     INPUT,
     _an_open_pull_request,
     _machine,
+    in_the_box,  # noqa: F401 — the fixture: the box's repair with its seams replaced
     on_the_worker,  # noqa: F401 — the fixture: the worker's repair with its seams replaced
 )
 
@@ -537,3 +540,44 @@ def test_findings_behind_a_build_log_are_not_re_run_instead_of_repaired(on_the_w
 
     assert reran == [], "a review's findings were answered with a re-run of the failed jobs"
     assert on_the_worker == [{"log": _mixed(), "human": False}]
+
+
+# ═══ the remote box reads the declaration from its own clone (#1205's review) ═══════════════════
+
+def _a_clone(root, manifest: str):
+    from beeverforge import namespace
+
+    (root / namespace.DIR).mkdir(parents=True)
+    (root / namespace.MANIFEST).write_text(manifest)
+    return SimpleNamespace(name="p", manifest_path=namespace.MANIFEST, repo_path=str(root))
+
+
+def test_the_box_reads_the_declared_checks_from_its_clone_and_repairs(in_the_box,  # noqa: F811
+                                                                      monkeypatch, tmp_path):
+    """A REMOTE BOX BUILDS ITS OWN FORGE, which nobody told about the declaration: its own read of
+    the checks found a status with no log and held what the worker had decided to repair."""
+    forge, _ = _forge(comments=[_review()], declared={})
+    ran = in_the_box(forge, env={"BEEVERFORGE_PR": PR})
+    project = _a_clone(tmp_path / "clone", f"version: 1\nchecks:\n  {NAME}:\n"
+                       f"    findings: comment\n    marker: '{MARKER}'\n    author: {PUBLISHER}\n")
+    monkeypatch.setattr(boxed_job, "_register", lambda cfg, workdir, token: project)
+
+    got = boxed_job.run_ci_repair(CFG, workdir=tmp_path, token=None)
+
+    assert got.state is JobState.PR_OPEN, got.note
+    assert len(ran) == 1 and ran[0]["log"].startswith(FINDINGS_HEADING)
+    assert "`app.add` returns the wrong sum" in ran[0]["log"]
+
+
+def test_a_box_whose_manifest_cannot_be_read_reads_the_checks_as_before(in_the_box,  # noqa: F811
+                                                                        monkeypatch, tmp_path,
+                                                                        capsys):
+    forge, _ = _forge(comments=[_review()], declared={})
+    ran = in_the_box(forge, env={"BEEVERFORGE_PR": PR})
+    project = _a_clone(tmp_path / "clone", "version: 1\nchecks: [not, a, map]\n")
+    monkeypatch.setattr(boxed_job, "_register", lambda cfg, workdir, token: project)
+
+    got = boxed_job.run_ci_repair(CFG, workdir=tmp_path, token=None)
+
+    assert ran == [] and got.state is JobState.ON_HOLD and "no failure log" in got.note
+    assert "could not read the project's declared checks" in capsys.readouterr().out
