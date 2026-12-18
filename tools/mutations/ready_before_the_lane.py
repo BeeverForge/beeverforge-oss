@@ -561,8 +561,11 @@ MUTATIONS = [
      WITNESS + "::test_any_other_word_is_refused_when_the_project_loads"),
 
     ("in shadow the door holds a card the rehearsal finds not ready", ACTIVITIES,
-     "                                          holds=not shadow, spoken=spoken)",
-     "                                          holds=True, spoken=spoken)",
+     # (re-pinned 2026-12-16: the details left to the builder ride with the verdict)
+     "                                          holds=not shadow, spoken=spoken,\n"
+     "                                          notes=checked.notes)",
+     "                                          holds=True, spoken=spoken,\n"
+     "                                          notes=checked.notes)",
      WITNESS + "::test_in_shadow_a_card_the_rehearsal_finds_not_ready_starts_and_nothing_is_said"),
 
     ("in shadow the card is told and routed all the same", ACTIVITIES,
@@ -618,8 +621,9 @@ MUTATIONS = [
                "by_nobody"),
 
     ("a card the door would have held that ended without delivery escaped", READY,
-     "    counter = CAUGHT if had is not None and had.shadow and not had.ready else ESCAPED",
-     "    counter = ESCAPED",
+     # (re-pinned 2026-12-16: an end with no reason is counted apart, before this)
+     "               else CAUGHT if had is not None and had.shadow and not had.ready else ESCAPED)",
+     "               else ESCAPED)",
      WITNESS + "::test_a_card_the_door_would_have_held_that_ends_without_delivery_was_caught"),
 
     ("a verdict taken in shadow lets the card by the day the door is a gate", ACTIVITIES,
@@ -669,9 +673,9 @@ MUTATIONS = [
      REHEARSED + "::test_a_verdict_holds_for_what_was_said_as_for_the_text_and_the_trees"),
 
     ("a verdict that starts the card is recorded without what was said", ACTIVITIES,
-     "        steps=tuple(s.as_dict() for s in checked.steps), touches=tuple(verdict.touches),\n"
-     "        instruction=spoken))",
-     "        steps=tuple(s.as_dict() for s in checked.steps), touches=tuple(verdict.touches)))",
+     # (re-pinned 2026-12-16: the details left to the builder are recorded beside it)
+     "        instruction=spoken, notes=tuple(n.as_dict() for n in checked.notes)))",
+     "        notes=tuple(n.as_dict() for n in checked.notes)))",
      SAID),
 
     ("a held refusal is recorded with what was said before it", ACTIVITIES,
@@ -904,8 +908,11 @@ MUTATIONS = [
                "and_matched"),
 
     ("an unread store says no plan was recorded", "beeverforge/api/metrics_view.py",
-     "                \"would_have_held\": None, \"caught\": None, \"plans_recorded\": None,",
-     "                \"would_have_held\": None, \"caught\": None, \"plans_recorded\": 0,",
+     # (re-pinned 2026-12-16: an end with no reason has its own counter beside them)
+     "                \"would_have_held\": None, \"caught\": None, \"ended_unsaid\": None,\n"
+     "                \"plans_recorded\": None,",
+     "                \"would_have_held\": None, \"caught\": None, \"ended_unsaid\": None,\n"
+     "                \"plans_recorded\": 0,",
      WITNESS + "::test_the_costs_read_and_the_operators_view_say_how_many_plans_were_recorded_"
                "and_matched"),
 

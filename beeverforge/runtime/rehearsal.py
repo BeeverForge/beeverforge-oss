@@ -22,9 +22,12 @@ project can execute. A file the plan relies on that is nowhere is a `missing` it
 WHAT IS VERIFIED IS WHAT CAN BE ABSENT. A section of the requirement and a passage of the card are
 labels inside what the builder is handed whole; a plan that words one differently from the text
 plans nothing that is missing, and is not held for it (measured: 55 such labels refused 17
-delivered cards whose every file was there). And a `missing` item is a NEED — material or a
-decision in no tree, that the builder could only invent — never the rehearsal's own answer falling
-short: what does not exist in the code yet is the card's work, or another card's, and what the
+delivered cards whose every file was there). And a `missing` item HOLDS the card only for one of
+three things (`HOLDS`, decided here and not by the prompt's words): MATERIAL nobody supplied, a
+DEPENDENCY on a card not delivered yet, a criterion nothing can PROVE. A detail the builder must
+settle — a term, a choice, a version — is a DECISION: a `Note` handed to the builder with the plan
+and recorded with the verdict, never a hold (measured: eight of ten such holds were delivered
+anyway). What does not exist in the code yet is the card's work, or another card's, and what the
 rehearsal notices below that bar rides with the plan as a `note` (`Step.notes`), for the builder.
 
 A CRITERION'S KIND IS THE CARD'S, AND IS TAKEN AS GIVEN (`contracts/criteria.py`). What proves a
@@ -79,9 +82,67 @@ NO_PLAN = "no_plan"
 #: factory's: this cause, these people. Never the card's content, never the product owner's.
 ITS_OWN = (refinement.PLATFORM_CAPABILITY, contract.OPERATORS)
 
-#: The kind the rehearsal says of a missing item, and the cause it is routed by.
-_KINDS = {"content": refinement.CARD_CONTENT, "capability": refinement.PLATFORM_CAPABILITY,
-          "wait": refinement.WAIT}
+# ── what may hold a card ────────────────────────────────────────────────────────────────────────
+#
+# MEASURED IN SHADOW: of ten cards the rehearsal would have held, eight were delivered anyway and
+# none was ever shown right. Most were "the builder would have to decide a detail" — what becomes
+# of a folder the card does not name, what an undecided term means, which version of a set of
+# rules — and each time the builder settled it within the card's scope and delivered. A hold costs
+# a person's time and a day of the card's; a detail costs the builder a sentence. So THE DOOR
+# HOLDS ON THREE THINGS ONLY, and the rule is code, not the prompt's words:
+#
+#   MATERIAL     input the card needs that no tree holds and a person must supply — a file, a
+#                data set, a table, a value nobody wrote down; and, its own case, what this
+#                deployment cannot reach (CAPABILITY, the operators');
+#   DEPENDENCY   another card's delivery is this card's input, and it is not delivered yet;
+#   UNPROVABLE   nothing — no test, no gate, no reading, no person — can show a criterion is met.
+#
+# Everything else the rehearsal says is MISSING is a DECISION: a detail the builder settles within
+# the card's scope. It is a NOTE — handed to the builder with the plan, and recorded with the
+# verdict on the card's record — never a hold. An entry that says no category is not shown to be
+# one of the three, and is a note too. A DEPENDENCY on a card already delivered is no longer one
+# (`verify`): the delivery it waited for is there.
+#
+# THE OLDER WORDS an answer recorded before these categories may carry are read as they meant:
+# `content` ("the card or its material") as MATERIAL, `wait` as DEPENDENCY. A replay of recorded
+# answers judges them as the door that recorded them did.
+MATERIAL = "material"
+DEPENDENCY = "dependency"
+UNPROVABLE = "unprovable"
+CAPABILITY = "capability"
+DECISION = "decision"
+#: The categories that hold a card. Nothing else does.
+HOLDS = frozenset({MATERIAL, DEPENDENCY, UNPROVABLE, CAPABILITY})
+_SAID_AS = {MATERIAL: MATERIAL, DEPENDENCY: DEPENDENCY, UNPROVABLE: UNPROVABLE,
+            CAPABILITY: CAPABILITY, DECISION: DECISION, "detail": DECISION,
+            "content": MATERIAL, "wait": DEPENDENCY}
+
+
+def category_of(raw: dict) -> str:
+    """The category of one `missing` entry of the answer — one of `HOLDS`, or `DECISION`. Its
+    `kind` as the answer says it (the older words read as they meant); the operators as who can
+    supply it make it a CAPABILITY; anything else, or nothing, is a DECISION: an entry is held
+    only for what it shows it is."""
+    kind = _text(raw.get("kind"), 20).lower()
+    said = _SAID_AS.get(kind, DECISION)
+    if _SAID_AS.get(kind) != DECISION and _text(raw.get("who"), 40).lower() == contract.OPERATORS:
+        # WHAT ONLY THE PEOPLE WHO RUN THE FACTORY CAN SUPPLY is what it cannot reach — unless the
+        # answer itself calls it a decision
+        return CAPABILITY
+    return said
+
+
+@dataclass(frozen=True)
+class Note:
+    """A detail the builder settles within the card's scope, as the rehearsal said it — for
+    criterion `criterion` (0: the card as a whole). Handed to the builder with the plan and kept
+    with the verdict; never a reason to hold the card."""
+
+    criterion: int
+    text: str
+
+    def as_dict(self) -> dict:
+        return {"criterion": self.criterion, "text": self.text}
 
 
 @dataclass(frozen=True)
@@ -105,26 +166,31 @@ class Step:
 
 @dataclass(frozen=True)
 class Plan:
-    """What the rehearsal answered: its steps and the items it said are missing. `said` is whether
-    the answer carried a plan at all — an answer with neither half plans nothing."""
+    """What the rehearsal answered: its steps, the items it said are missing that may hold the
+    card (`HOLDS`), and the details it left to the builder (`notes`). `said` is whether the answer
+    carried a plan at all — an answer with neither half plans nothing."""
 
     steps: tuple[Step, ...] = ()
     missing: tuple[Missing, ...] = ()
     said: bool = False
+    notes: tuple[Note, ...] = ()
 
 
 @dataclass(frozen=True)
 class Verified:
-    """The plan as the platform verified it: the steps that hold, and everything missing — what the
-    rehearsal said is missing and what the platform could not verify. Verified iff nothing is."""
+    """The plan as the platform verified it: the steps that hold, everything missing — what the
+    rehearsal said is missing and what the platform could not verify — and the notes the builder
+    is handed. Verified iff nothing is missing and something was planned: a criterion whose only
+    word is a detail the builder settles is planned by that note."""
 
     steps: tuple[Step, ...] = ()
     missing: tuple[Missing, ...] = ()
     checked: dict = field(default_factory=dict)
+    notes: tuple[Note, ...] = ()
 
     @property
     def ok(self) -> bool:
-        return bool(self.steps) and not self.missing
+        return bool(self.steps or self.notes) and not self.missing
 
     @property
     def routed(self) -> tuple[Missing, ...]:
@@ -163,33 +229,36 @@ def _number(value: object) -> int:
     return int(number) if number.is_integer() and number > 0 else 0
 
 
-def _missing_said(raw: dict) -> Missing | None:
-    """One `missing` entry of the answer as a `Missing`: its cause from the kind it says, and the
-    operators' when the operators are who can supply it. A wait that names no card is the card's
-    content: there is nothing to decide a wait about."""
+def _missing_said(raw: dict) -> Missing | Note | None:
+    """One `missing` entry of the answer: a `Missing` when its category holds the card
+    (`category_of`, one of `HOLDS`), with the cause it is routed by and who can supply it; a `Note`
+    when it is a DECISION the builder settles. A dependency that names no card is the card's
+    content — work it relies on that no card of the board is named for, which nobody can decide a
+    wait about; it still holds, since no builder can build on what nobody delivers."""
     needed = _text(raw.get("needed"))
     if not needed:
         return None
+    category = category_of(raw)
+    criterion = _number(raw.get("criterion"))
+    if category not in HOLDS:
+        return Note(criterion=criterion, text=needed)
     who = _text(raw.get("who"), 40).lower()
     who = who if who in contract.WHO else contract.PRODUCT_OWNER
-    cause = _KINDS.get(_text(raw.get("kind"), 20).lower(), refinement.CARD_CONTENT)
     card = _text(raw.get("card"), 40)
-    if who == contract.OPERATORS:
-        cause = refinement.PLATFORM_CAPABILITY
-    if cause == refinement.PLATFORM_CAPABILITY:
-        who = contract.OPERATORS
-    if cause == refinement.WAIT and not card:
-        cause = refinement.CARD_CONTENT
-    if cause == refinement.WAIT:
+    cause, kind = refinement.CARD_CONTENT, contract.NEED_UNRESOLVED
+    if category == CAPABILITY:
+        cause, kind, who = refinement.PLATFORM_CAPABILITY, contract.NEED_OUT_OF_REACH, \
+            contract.OPERATORS
+    elif category == DEPENDENCY and card:
         from beeverforge.product.readiness import ref_key
 
-        card, who = ref_key(card), contract.TECH_LEAD
+        cause, kind, card, who = (refinement.WAIT, contract.WAIT_UNDECIDED, ref_key(card),
+                                  contract.TECH_LEAD)
+    elif category == UNPROVABLE:
+        kind = contract.NEED_UNPROVABLE
     return Missing(needed=needed, looked=_items(raw.get("looked"))[:8], who=who, cause=cause,
-                   kind={refinement.WAIT: contract.WAIT_UNDECIDED,
-                         refinement.PLATFORM_CAPABILITY: contract.NEED_OUT_OF_REACH}.get(
-                             cause, contract.NEED_UNRESOLVED),
-                   criterion=_number(raw.get("criterion")), proposed=_text(raw.get("proposed")),
-                   card=card)
+                   kind=kind, criterion=criterion, proposed=_text(raw.get("proposed")),
+                   card=card if cause == refinement.WAIT else "")
 
 
 def parse(answer: object) -> Plan:
@@ -215,9 +284,12 @@ def parse(answer: object) -> Plan:
                                         for p in _items(entry.get("creates"))),
                           check=_text(entry.get("check"), 300),
                           notes=_text(entry.get("notes"), 400)))
-    missing = [m for m in (_missing_said(e) for e in (raw_missing if isinstance(raw_missing, list)
-                                                      else []) if isinstance(e, dict)) if m]
-    return Plan(steps=tuple(steps[:STEPS_MAX]), missing=tuple(missing[:MISSING_MAX]), said=said)
+    entries = [_missing_said(e) for e in (raw_missing if isinstance(raw_missing, list) else [])
+               if isinstance(e, dict)]
+    missing = [e for e in entries if isinstance(e, Missing)]
+    notes = [e for e in entries if isinstance(e, Note)]
+    return Plan(steps=tuple(steps[:STEPS_MAX]), missing=tuple(missing[:MISSING_MAX]), said=said,
+                notes=tuple(notes[:MISSING_MAX]))
 
 
 # ── the platform verifies ───────────────────────────────────────────────────────────────────────
@@ -286,12 +358,24 @@ def verify(plan: Plan, card, reach: Reach) -> Verified:
     criteria_ = list(getattr(card, "acceptance_criteria", None) or [])
     created = {p for s in plan.steps for p in s.creates}
     changed = {p for s in plan.steps for p in s.changes}
-    missing: list[Missing] = list(plan.missing)
     kept: list[Step] = []
     slips: set[str] = set()
     code_where = f"the code repository at {_short(reach.code_commit)}"
     checked = {"reads": 0, "labels": 0, "unlocated": 0, "changes": 0, "creates": 0, "checks": 0,
-               "readings": 0}
+               "readings": 0, "delivered": 0}
+    missing: list[Missing] = []
+    notes: list[Note] = list(plan.notes)
+    for item in plan.missing:
+        if item.cause == refinement.WAIT and item.card and contract.delivered(reach, item.card):
+            # A DEPENDENCY ON A CARD ALREADY DELIVERED IS NONE: the rehearsal reads the card and
+            # the code, never the board, and a delivery made since the card was written is
+            # exactly what it cannot see. The board answers (`Reach.delivered`); what it said
+            # rides with the plan as a note, and holds nothing
+            checked["delivered"] += 1
+            notes.append(Note(criterion=item.criterion,
+                              text=f"{item.needed} ({item.card} is delivered: build on it)"))
+            continue
+        missing.append(item)
     kinds = _kinds_of(card, reach)
     no_room = criteria.leaves_no_room_for_a_test(card) if criteria_ else False
 
@@ -393,7 +477,10 @@ def verify(plan: Plan, card, reach: Reach) -> Verified:
         if len(missing) == before:
             kept.append(replace(step, check=says,
                                 reads=tuple(r for r in step.reads if r not in slips)))
-    planned = {s.criterion for s in plan.steps} | {m.criterion for m in plan.missing}
+    # A CRITERION IS PLANNED by a step, by what it lacks, or by a detail the builder settles: the
+    # rehearsal said something of it, and only silence is its own failure
+    planned = ({s.criterion for s in plan.steps} | {m.criterion for m in plan.missing}
+               | {n.criterion for n in plan.notes})
     for n in range(1, len(criteria_) + 1):
         if n not in planned:
             unverified(n, "a plan for it: the rehearsal planned nothing for this criterion and "
@@ -402,19 +489,27 @@ def verify(plan: Plan, card, reach: Reach) -> Verified:
         missing.append(Missing(needed="acceptance criteria that say when the card is done",
                                looked=("the card",), who=contract.PRODUCT_OWNER,
                                cause=refinement.CARD_CONTENT, kind=NO_PLAN))
-    return Verified(steps=tuple(kept), missing=tuple(contract._unique(missing)), checked=checked)
+    return Verified(steps=tuple(kept), missing=tuple(contract._unique(missing)), checked=checked,
+                    notes=tuple(dict.fromkeys(notes)))
 
 
 # ── the builder's `## Plan` ─────────────────────────────────────────────────────────────────────
 
-def render(steps: Iterable[Step], card) -> str:
+def render(steps: Iterable[Step], card, notes: Iterable[Note] = ()) -> str:
     """The verified plan as the builder's `## Plan`: per criterion, what to read, change and
     create, and the check that proves it — each verified by the platform before the card took the
-    lane. `""` for no steps."""
+    lane — and THE DETAILS LEFT TO THE BUILDER (`notes`): beside the step of their criterion, and
+    the rest after the steps, so a detail the door did not hold the card for reaches the one who
+    settles it. `""` for nothing planned."""
     steps = sorted(steps, key=lambda s: s.criterion)
-    if not steps:
+    notes = [n for n in notes if isinstance(n, Note) and n.text]
+    if not steps and not notes:
         return ""
     criteria_ = list(getattr(card, "acceptance_criteria", None) or [])
+    beside: dict[int, list[str]] = {}
+    for note in notes:
+        beside.setdefault(note.criterion, []).append(note.text)
+    stepped = {s.criterion for s in steps}
     lines = ["Rehearsed before this card took the lane, and verified by the platform: every file "
              "below is one you can open, every file you change exists, every file you create has "
              "a place, and every check can run. Follow it; adapt only where it is clearly wrong "
@@ -433,6 +528,13 @@ def render(steps: Iterable[Step], card) -> str:
             lines.append(f"   - proven by: {step.check}")
         if step.notes:
             lines.append(f"   - note: {step.notes}")
+        for text in beside.get(step.criterion, ()):
+            lines.append(f"   - yours to settle: {text}")
+    rest = [(n, text) for n, texts in sorted(beside.items()) if n not in stepped for text in texts]
+    if rest:
+        lines += ["", "Left to you to settle within the card's scope (the card was not held for "
+                      "them; say in the change what you chose):"]
+        lines += [f"- criterion {n}: {text}" if n else f"- {text}" for n, text in rest]
     return "\n".join(lines)
 
 
@@ -442,7 +544,9 @@ def render(steps: Iterable[Step], card) -> str:
 #: sentence, now with the plan beside it).
 _PLAN_EACH = ("Then plan each numbered acceptance criterion from what you can open — the code "
               "checkout and the product's documents named below — with the builder's bar: what is "
-              "not there yet is work; only material or a decision that no tree holds is missing.")
+              "not there yet is work; only material nobody supplied, a delivery not made yet, or a "
+              "criterion nothing can prove is missing — a detail the builder can settle is a "
+              "decision, never missing.")
 JUDGE = ("Judge size by INVEST (one cohesive, independent, testable outcome), never by counting "
          "files. " + _PLAN_EACH)
 #: …and for a project that declares a size rule (#1146): the rule is rendered ahead of everything

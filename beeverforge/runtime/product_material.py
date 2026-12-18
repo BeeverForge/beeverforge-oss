@@ -1161,6 +1161,43 @@ def _size_at(served: Path, commit: str, path: str) -> int | None:
     return int(first) if first.isdigit() else None
 
 
+#: The files of one commit of one checkout, per process: `(checkout, commit)` — what `files_for`
+#: answers. A commit's tree never changes, so nothing is ever stale; small, as `_REACH` is.
+_FILES: BoundedDict[tuple[str, str], list[str]] = BoundedDict(16)
+
+
+def files_for(project, ticket=None, *, cache=None) -> list[str] | None:
+    """THE FILES OF THE PRODUCT'S DOCUMENTS A RUN OF `ticket` WOULD BE LENT, by path — the same
+    tree `reach_for` asks (`_tree_to_lend`, the head), listed whole and bounded by `FILES_MAX`.
+    What a card names WITHOUT A PATH is looked up here by its name (`contract.supplied`: "the
+    supplied LG-07 CSV files"); a file attached to the requirement is filed in this tree.
+
+    None when the project names no context repository, or it could not be read or listed (said
+    in the log): a tree nobody could list is never "it is not there". One listing per commit."""
+    docs = docs_repo_of(project)
+    if not docs:
+        return None
+    served, why = _served(project, cache)
+    if served is None:
+        log.warning("BEEVERFORGE_PRODUCT_MATERIAL_UNREAD project=%s — %s; the material a card "
+                    "names without a path is not looked for this time",
+                    getattr(project, "name", "?"), why)
+        return None
+    commit = _tree_to_lend(served)
+    if not commit:
+        return _listing(served)
+    key = (str(served), commit)
+    if key not in _FILES:
+        files = _listing_at(served, commit)
+        if files is None:
+            log.warning("BEEVERFORGE_PRODUCT_MATERIAL_UNREAD project=%s — the tree of %s could not "
+                        "be listed; the material a card names without a path is not looked for",
+                        getattr(project, "name", "?"), commit[:12])
+            return None
+        _FILES[key] = files
+    return _FILES[key]
+
+
 def _text_at(served: Path, commit: str, path: str) -> str | None:
     """The text of `path` in `commit`'s tree, or None when it holds no such file — or when it is one
     that is never lent, whatever way it is spelled (`_readable`). EVERY READ OF THE REPOSITORY'S
