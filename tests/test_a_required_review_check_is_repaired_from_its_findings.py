@@ -441,8 +441,10 @@ async def test_a_history_recorded_on_a_park_before_this_change_replays():
     """UPGRADE, over a history on disk: `fixtures/histories/parked_on_a_declared_check_before_
     1205.json` is a job parked on a `check` decision for the blind status, recorded by the
     workflow as it stood before this change (this change leaves `workflow.py` as it was — the
-    table moved into `read_ci_checks`, which a replay never runs). Replayed on today's code it
-    raises no non-determinism error."""
+    table moved into `read_ci_checks`, which a replay never runs). Recorded on main at c6c329d3
+    with every activity the path reaches registered, so the history holds no "not registered"
+    failure: the ask from `read_ci_checks`, the `mark_needs_action` park and the timer it waits
+    on. Replayed on today's code it raises no non-determinism error."""
     from pathlib import Path
 
     from temporalio.client import WorkflowHistory
