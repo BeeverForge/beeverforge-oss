@@ -7185,8 +7185,9 @@ async def _not_beside_an_overlapping_card(project, lane: int, running: list, adm
 
     if not admitted or not overlap.is_on(project, lane):
         return admitted, {}
-    mine = {str(r) for r in admitted}
-    theirs = [str(r) for r in running if r not in (None, "") and str(r) not in mine]
+    # EVERY RUNNING CARD, those still in the column too: one that sits behind a card overlapping
+    # it must hold that card, not be held behind it (review of #1163, F1)
+    theirs = [str(r) for r in running if r not in (None, "")]
     found: dict[str, list[str] | None] = {}
     for ref in admitted:
         card = read.get(ref)

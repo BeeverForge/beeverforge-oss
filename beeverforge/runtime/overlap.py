@@ -72,13 +72,24 @@ def decide(order: Sequence[str], running: Sequence[str],
     `running` are the cards whose jobs hold a place; `areas` is each card's areas, None for a card
     whose areas could not be read. A card with nothing ahead of it has nothing to overlap, so a
     card that cannot be read is held only when something is ahead of it. A card dropped for what it
-    `depends_on` is neither kept nor in `held`: its own wait says why."""
+    `depends_on` is neither kept nor in `held`: its own wait says why.
+
+    EVERY RUNNING CARD IS AHEAD OF EVERY CARD IN `order`, wherever it sits in the queue. A card
+    whose job runs can still be in the column — it stays there until its job moves it, and a person
+    can drag a parked card back — and it can sit BEHIND a card that overlaps it. Taken as a
+    candidate, it was checked only against the cards before it, so the earlier card started beside
+    it in the same area and the running card was "held" behind it (review of #1163, F1). A
+    running card in `order` is skipped: it is neither kept nor held, and the lane's cut leaves it
+    out too."""
     ahead = [str(r) for r in running if r not in (None, "")]
+    runs = {_bare(r) for r in ahead}
     waits_on = {_bare(k): {_bare(d) for d in v} for k, v in (depends_on or {}).items()}
     kept: list[str] = []
     held: dict[str, Hold] = {}
     dropped: set[str] = set()
     for ref in order:
+        if _bare(ref) in runs:
+            continue
         if waits_on.get(_bare(ref), set()) & ({_bare(h) for h in held} | dropped):
             dropped.add(_bare(ref))
             continue
