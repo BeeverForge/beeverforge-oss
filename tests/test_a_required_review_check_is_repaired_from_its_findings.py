@@ -259,6 +259,8 @@ def test_a_comment_deleted_between_the_read_and_the_repair_holds_with_the_cause(
     held, evidence = acts.what_to_repair(lambda: f, "1205", PR)
     assert evidence == "" and held.state == JobState.ON_HOLD and held.merge_refused is True
     assert f"no comment on the pull request starts with '{MARKER}'" in held.note
+    assert "by this repair's own read" in held.note, (
+        "the note does not say the findings the watch read went away before the repair")
 
 
 def test_a_repair_stopped_halfway_leaves_the_branch_as_it_was_and_the_next_read_starts_from_the_checks(
@@ -581,3 +583,24 @@ def test_a_box_whose_manifest_cannot_be_read_reads_the_checks_as_before(in_the_b
 
     assert ran == [] and got.state is JobState.ON_HOLD and "no failure log" in got.note
     assert "could not read the project's declared checks" in capsys.readouterr().out
+
+
+# ═══ the review's other observations ═══════════════════════════════════════════════════════════
+
+def test_a_marked_comment_naming_no_commit_is_not_said_to_name_an_older_one():
+    f, _ = _forge(comments=[f"{MARKER}\n## changes requested\n\n1. a finding\n"])
+    d = decide(checks.read(f, PR))
+    assert d.action == ASK and "names no commit" in d.note and "older" not in d.note
+
+
+def test_a_review_of_the_usual_length_reaches_the_repair_whole():
+    """`bounded_evidence` keeps a log's last eight lines past 4,096 characters, and a review is
+    read from the top: the review this check published on this very pull request was 7,830
+    characters (2026-12-18), so its findings reached the agent as its closing remarks."""
+    findings = "\n".join(f"{i}. finding number {i}: " + "the code must change here. " * 10
+                          for i in range(1, 31))
+    assert 7_000 < len(findings) < 10_000
+    f, _ = _forge(comments=[_review(HEAD, findings)])
+    d = decide(checks.read(f, PR))
+    assert d.action == REPAIR
+    assert "1. finding number 1:" in d.evidence and "30. finding number 30:" in d.evidence
