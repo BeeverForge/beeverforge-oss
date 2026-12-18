@@ -504,7 +504,9 @@ async def test_after_a_repair_pushed_the_watch_waits_for_the_review_of_the_new_h
     h, result = await _go(env, open_for=6)
     assert result.state == JobState.MERGED
     assert len(base._REPAIRS) == 1 and _MARKS == [], (len(base._REPAIRS), _MARKS)
-    assert (await h.fetch_history()) is not None
+    # …and what it recorded replays on the same code
+    await Replayer(workflows=[JobWorkflow], data_converter=pydantic_data_converter
+                   ).replay_workflow(await h.fetch_history())
 
 
 async def _park_after(h, env):
@@ -677,6 +679,54 @@ async def test_a_history_recorded_with_an_adjust_spent_on_review_findings_replay
            / "an_adjust_spent_on_review_findings_before_1206.json").read_text()
     await Replayer(workflows=[JobWorkflow], data_converter=pydantic_data_converter
                    ).replay_workflow(WorkflowHistory.from_json("adjust-before-1206", raw))
+
+
+_WAITED = Path(__file__).parent / "fixtures" / "histories" / (
+    "a_review_waited_for_re_run_and_resumed_1206.json")
+
+
+def _what_it_recorded(raw: str) -> dict:
+    """The fixture, read as the engine recorded it: patch markers, scheduled activities, signals
+    and every activity result's decoded text."""
+    import base64
+    import json
+
+    events = json.loads(raw)["events"]
+
+    def text(payloads) -> list[str]:
+        return [base64.b64decode(p.get("data", "")).decode() for p in payloads.get("payloads", [])]
+
+    return {
+        "markers": [json.loads(text(m["details"]["patch-data"])[0])["id"]
+                    for e in events if (m := e.get("markerRecordedEventAttributes"))],
+        "scheduled": [e["activityTaskScheduledEventAttributes"]["activityType"]["name"]
+                      for e in events if "activityTaskScheduledEventAttributes" in e],
+        "signals": [e["workflowExecutionSignaledEventAttributes"]["signalName"]
+                    for e in events if "workflowExecutionSignaledEventAttributes" in e],
+        "results": [t for e in events if (c := e.get("activityTaskCompletedEventAttributes"))
+                    for t in text(c.get("result", {}))],
+    }
+
+
+async def test_a_history_that_waited_re_ran_and_was_resumed_replays():
+    """REVIEW FINDING 5: THE BRANCHES THIS CHANGE ADDS, REPLAYED. `a_review_waited_for_re_run_and_
+    resumed_1206.json` was recorded on this change's code (the fixes of the review of #1334 in): one
+    CI repair from a declared check's findings, the review of the pushed head waited for (stale),
+    an inconclusive verdict whose re-run the forge refused, the person asked with the coordinator
+    told the declared check, their `resume`, the wait started over with a second re-run, and the
+    merge. A later change to these branches that a job recorded on this release cannot replay
+    fails here. The recording is read first, so the fixture cannot quietly stop covering them."""
+    from temporalio.client import WorkflowHistory
+
+    raw = _WAITED.read_text()
+    got = _what_it_recorded(raw)
+    assert "a-review-check-is-waited-for-and-re-run" in got["markers"]
+    assert got["scheduled"].count("rerun_declared_check") == 2 and "repair_ci" in got["scheduled"]
+    assert got["signals"] == ["act_on_impediment"]
+    assert any('"why":"stale-findings"' in r for r in got["results"])
+    assert any('"why":"inconclusive"' in r for r in got["results"])
+    await Replayer(workflows=[JobWorkflow], data_converter=pydantic_data_converter
+                   ).replay_workflow(WorkflowHistory.from_json("waited-1206", raw))
 
 
 # ═══ real conditions: local_flow.py, a real repository, the real gate, a contract-tested forge ═══
