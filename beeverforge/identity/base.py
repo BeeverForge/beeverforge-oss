@@ -125,15 +125,22 @@ def ask_step_up(provider: object, subject: Subject, *, within: int,
                 proof: str = "") -> StepUp | None:
     """Ask `provider` to step `subject` up, or None when it declares no `step_up` hook.
 
-    NEVER RAISES, and a provider that fails answers `refused` — a failure is never an approval."""
+    NEVER RAISES, and a provider that fails answers `refused` — a failure is never an approval.
+    `None` means ONLY "no hook": a hook that answers anything but a `StepUp` (`None`, `True`, a
+    dict) is refused, because a caller reads `None` as "this provider cannot step up", and a
+    broken provider must not pass for one that never offered (review of #1230, finding 1)."""
     hook = getattr(provider, "step_up", None)
     if hook is None:
         return None
     try:
-        return hook(subject, within=within, proof=proof)
+        got = hook(subject, within=within, proof=proof)
     except Exception as exc:  # a provider's failure is a refusal, never an approval
         return refused(f"the identity provider could not check ({type(exc).__name__})",
                        within=within)
+    if not isinstance(got, StepUp):
+        return refused("the identity provider answered something that is not a step-up "
+                       f"({type(got).__name__})", within=within)
+    return got
 
 
 @runtime_checkable
