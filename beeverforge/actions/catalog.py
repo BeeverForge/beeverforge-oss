@@ -13020,6 +13020,23 @@ _A_VARIABLE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _A_STORED_NAME = re.compile(r"[a-z][a-z0-9_-]*:[A-Za-z0-9_.-]+")
 
 
+class _RepeatedKey(ValueError):
+    """A JSON object named one key twice. Carries no key: it may be refused before a credential's
+    shape is looked for."""
+
+
+def _no_repeated_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    """`json.loads`'s `object_pairs_hook` refusing a key named twice in one object (review of
+    #1219): the parser alone keeps the last and drops the first without a word, so
+    `{"Portal": "web", "Portal": "api"}` was written as one area routed to `api`."""
+    obj: dict[str, object] = {}
+    for key, value in pairs:
+        if key in obj:
+            raise _RepeatedKey
+        obj[key] = value
+    return obj
+
+
 def _options_asked(options: object) -> dict[str, object]:
     """`{option: value}` from what a caller handed: a mapping, a JSON object, or `key=value` items
     (each split at its FIRST `=`, so a JQL condition or a JSON map keeps its own). RAISES
@@ -13040,7 +13057,10 @@ def _options_asked(options: object) -> dict[str, object]:
             if text.startswith("{"):
                 # a text that opens with `{` and parses is an object: nothing else can follow it
                 try:
-                    return _options_asked(json.loads(text))
+                    return _options_asked(json.loads(text, object_pairs_hook=_no_repeated_keys))
+                except _RepeatedKey:
+                    raise ValueError("`options` names a key twice in one object, and only the "
+                                     "last would be kept") from None
                 except ValueError:
                     raise ValueError("`options` is not a JSON object") from None
             items: Sequence[object] = [text]
@@ -13152,6 +13172,24 @@ def _option_value(key: str, shape: str, value: object, held: dict[str, str]) -> 
 
     if shape == "stage_map":
         return _stage_map(key, value, _held_stage_map(key, held.get(key)))
+    if shape == "string_map":
+        if isinstance(value, str):
+            try:
+                value = json.loads(value, object_pairs_hook=_no_repeated_keys)
+            except _RepeatedKey:
+                raise ValueError(f"`{key}` names one name twice, and only the last would be "
+                                 f"kept") from None
+            except ValueError:
+                raise ValueError(f"`{key}` must be a JSON object of names to names") from None
+        if not isinstance(value, dict) or any(
+            not isinstance(k, str) or not k.strip() or not isinstance(v, str) or not v.strip()
+            for k, v in value.items()
+        ):
+            raise ValueError(f"`{key}` must be an object of non-empty names to names")
+        if len({k.strip().casefold() for k in value}) != len(value):
+            raise ValueError(f"`{key}` repeats a name ignoring case")
+        clean = {k.strip(): v.strip() for k, v in value.items()}
+        return json.dumps(clean, ensure_ascii=False)
     # TEXT IS A STRING, OR A LIST OF THEM — deliberately: the options that take several names
     # (`scope_labels`, the not-delivered names) read a JSON list, so a list is held as one. A null
     # is no value (it was held as the word "null"); a number, a boolean or an object is not text.
@@ -13164,6 +13202,8 @@ def _option_value(key: str, shape: str, value: object, held: dict[str, str]) -> 
     text = value.strip()
     if not text:
         raise ValueError(f"{key!r} is empty — give it a value")
+    if shape == "identity" and text.lower() != "workload":
+        raise ValueError(f"`{key}` must be workload")
     if shape == "url" and (why := _url_refused(key, text)):
         raise ValueError(why)
     if shape == "key" and not _AN_UPPER_KEY.fullmatch(text):
@@ -13255,6 +13295,11 @@ async def _project_set_tracker_options(*, project: str, by: Actor, options: obje
 
     trial = found.model_copy(deep=True)
     trial.tracker.options = {**held, **write}
+    from beeverforge.adapters.credential.registry import declared_identity
+
+    _, problem = declared_identity(trial.tracker.options)
+    if problem:
+        return no(problem)
     try:
         build_tracker(trial)
     except ValueError as exc:

@@ -644,7 +644,9 @@ def project_set_tracker_options(
 ) -> None:
     """Set this project's tracker options — on Jira its site (and `api_base`, the gateway its
     REST calls go through when that is not the site), account e-mail, project key, `scope_jql`,
-    `status_map`, `not_delivered_status` and the rest its row reads — merged into what it holds.
+    `status_map`, `not_delivered_status` and the rest its row reads; on Azure DevOps its team,
+    board, area-to-repository map, column and state maps, and workload identity.
+    Options are merged into what the project holds; an `areas` map replaces that map as a whole.
     A credential is named by its variable with `token_env`, never given. An option the tracker
     does not read, an unbalanced `scope_jql`, a `status_map` that is not an object of the core's
     stages and a credential's value are refused, and nothing is changed. `beeverforge doctor

@@ -239,8 +239,9 @@ MUTATIONS = [
      '                except ValueError:\n                    pass'),
 
     ("a JSON-object string is read as one key=value item", CATALOG,
-     "                    return _options_asked(json.loads(text))",
-     "                    json.loads(text)"),
+     "                    return _options_asked(json.loads(text,"
+     " object_pairs_hook=_no_repeated_keys))",
+     "                    json.loads(text, object_pairs_hook=_no_repeated_keys)"),
 
     ("options of another type are read as no items", CATALOG,
      '            raise ValueError("`options` is a mapping, a JSON object or key=value items")',
