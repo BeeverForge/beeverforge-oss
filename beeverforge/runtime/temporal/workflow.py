@@ -75,6 +75,10 @@ with workflow.unsafe.imports_passed_through():
     # #237 — an asked onboarding's bounds, beside the run they bound: plain `timedelta`s
     from beeverforge.onboarding.onboard import ONBOARD_CEILING, ONBOARD_HEARTBEAT
 
+    # #1200: whether NOT VERIFIED alone holds a result — pure, of the result, so a poll carries
+    # the result only when the project's named check may settle it
+    from beeverforge.orchestrator.merge_policy import a_check_may_settle
+
     # #1004 — an asked refresh's bounds, beside the pass they bound: plain `timedelta`s
     from beeverforge.product.refresh import PASS_CEILING as KNOWLEDGE_PASS_CEILING
     from beeverforge.product.refresh import PASS_HEARTBEAT as KNOWLEDGE_PASS_HEARTBEAT
@@ -166,7 +170,9 @@ with workflow.unsafe.imports_passed_through():
     )
     from beeverforge.runtime.temporal.io import (
         BREAKDOWN_ROUNDS,
+        HELD_WHATEVER_A_CHECK_SAYS,
         REVIEW_THREAD,
+        THE_NAMED_CHECK_PASSED,
         AdjustedInput,
         AdjustInput,
         AskInput,
@@ -220,6 +226,7 @@ with workflow.unsafe.imports_passed_through():
         SplitInput,
         TicketRef,
         WhoActsInput,
+        settled_at,
     )
 
     # WHAT THE STANDING PR WAIT IS ON, in one definition the page can read (#148, #178). It was
@@ -1899,6 +1906,10 @@ class JobWorkflow:
         self._quick_from: datetime | None = None
         self._moves = 0
         self._landing_itself = False
+        # THE NAMED CHECK SAID THIS RESULT IS HELD BY WHAT NO CHECK SETTLES (#1200): the watch
+        # stops handing its polls the word that it may settle, for the rest of the job. A person
+        # merges it, as they would have; nothing is merged for want of asking again.
+        self._no_check_settles = False
 
     @workflow.signal
     async def advise_decision(self, advice: dict) -> None:
@@ -3104,6 +3115,39 @@ class JobWorkflow:
             await workflow.wait_condition(
                 lambda: bool(self._pr_end) or (heard and self._gate is not None), timeout=nap)
 
+    async def _the_mergeable_state(self, params: JobParams, result: RunResult, pr_url: str) -> str:
+        """`pr_mergeable_state`, and the named check that rides on it (#1200).
+
+        THE RESULT RIDES ON ONE ASK, NOT ON EVERY POLL. A pull request that waits on a person is
+        read every few minutes for up to the merge deadline, and the history keeps every poll's
+        input; the job's result is ~2 KB of it (measured 2026-12-17, 2154 bytes against under 300
+        for a poll without it). So a poll carries only the word that NOT VERIFIED alone holds the
+        job (`a_check_may_settle`, of the result alone), and the result goes only on the ask made
+        after the poll answered that the project's check passed on the head. A result held by
+        something no check settles is said once (`held`) and not asked again in this job.
+
+        Commands follow recorded answers alone, so a history replays as it ran; the input is not
+        compared on replay."""
+        may = (not result.auto_merge and not self._no_check_settles
+               and a_check_may_settle(result))
+        said = await self._or_it_ended(workflow.execute_activity(
+            pr_mergeable_state,
+            MergeCheckInput(project=params.project, pr_url=pr_url, may_settle=may),
+            start_to_close_timeout=timedelta(minutes=2), retry_policy=_RETRY,
+        ))
+        if said == THE_NAMED_CHECK_PASSED:
+            said = await self._or_it_ended(workflow.execute_activity(
+                pr_mergeable_state,
+                MergeCheckInput(project=params.project, pr_url=pr_url, may_settle=True,
+                                result=result),
+                start_to_close_timeout=timedelta(minutes=2), retry_policy=_RETRY,
+            ))
+        if said == HELD_WHATEVER_A_CHECK_SAYS:
+            self._no_check_settles = True
+        # `held` and `passed` reach the arms below as they are: only a job a person merges is
+        # asked them, and every arm but `behind`, `dirty` and the named check's own waits for it
+        return said
+
     async def _ci_merge_loop(self, params: JobParams, result: RunResult) -> RunResult:
         """Watch an open PR until it merges, reacting to CI (ADR-0004) — for BOTH paths:
         - auto-merge: `--auto` (armed by the machine) merges once CI is green; we confirm it.
@@ -3364,11 +3408,18 @@ class JobWorkflow:
                         return answered
                 await self._rest(_CI_POLL, heard)  # let the re-pushed CI start before re-checking
             else:  # CI isn't failing — but the PR may still be unable to MERGE; keep it FRESH
-                mstate = await self._or_it_ended(workflow.execute_activity(
-                    pr_mergeable_state,
-                    MergeCheckInput(project=params.project, pr_url=pr_url),
-                    start_to_close_timeout=timedelta(minutes=2), retry_policy=_RETRY,
-                ))
+                # THE NAMED CHECK RIDES ON THIS READ (#1200): it answers `settled` when the check
+                # the project names passed on the head and nothing else holds the merge
+                # (`_the_mergeable_state`). NOT a `patched()` gate and NOT an activity of its own:
+                # a gate memoises the answer a replay gave and never fires for a job already
+                # parked, and a second activity would grow the history of every project at every
+                # poll.
+                mstate = await self._the_mergeable_state(params, result, pr_url)
+                # THE HEAD THE NAMED CHECK PASSED ON, which the merge below is pinned to (#1200)
+                settled_head = settled_at(mstate)
+                settled = bool(settled_head)
+                if settled:
+                    mstate = "clean"  # it is the forge's `clean` first: every arm below reads that
                 if mstate == "behind":
                     # Busy-main starvation: other developers advanced the base, so auto-merge
                     # stalls. Bring the PR up to date so it can land — SELF-HEAL, bounded. Past
@@ -3414,6 +3465,27 @@ class JobWorkflow:
                     if act == "resume":
                         self._it_moves_soon()   # they say they cleared it: the branch was updated
                     continue  # 'resume' → re-check mergeability (human resolved the conflict)
+                elif settled and not result.auto_merge and not unverified:
+                    # A CHANGE THE FACTORY'S OWN REVIEW COULD NOT VERIFY, AND THE CHECK THE
+                    # PROJECT NAMES AS ITS VERIFIER PASSED ON THE HEAD (#1200). It went to a person
+                    # for that one reason and every other hold is clear; the check is the
+                    # verification the reviewer could not give. This is the person's merge made by
+                    # the machine, so it is read back like the self-heal's below.
+                    self._merge_wait = {"pr_url": pr_url, "auto": True,
+                                        "note": "the named verifying check passed on the head — "
+                                                "merging it now"}
+                    # before a merge the policy makes, the description says what is true now
+                    await self._the_description_is_current(params, result, pr_url)
+                    # PINNED TO THE HEAD THE CHECK PASSED ON: a push since is refused, not merged
+                    merged_ok = await workflow.execute_activity(
+                        force_merge_pr,
+                        MergeCheckInput(project=params.project, pr_url=pr_url,
+                                        head=settled_head),
+                        start_to_close_timeout=timedelta(minutes=2), retry_policy=_RETRY)
+                    if merged_ok and await self._pr_status(params, pr_url) == "merged":
+                        result.state = JobState.MERGED
+                        return result
+                    await self._rest(_CI_POLL, heard)  # not landed yet → re-poll (named check)
                 elif (mstate in ("clean", "unstable") and result.auto_merge
                       and workflow.patched("merge-self-heal-clean") and not unverified):
                     # SELF-HEAL — never leave a green, mergeable PR blocked. The PR is mergeable

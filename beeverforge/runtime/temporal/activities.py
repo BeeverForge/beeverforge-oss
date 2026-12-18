@@ -37,6 +37,7 @@ from temporalio.exceptions import ApplicationError, ApplicationErrorCategory
 from beeverforge import gitpin
 from beeverforge.adapters.board.columns import CANONICAL_COLUMNS
 from beeverforge.adapters.channel.registry import channel_destination
+from beeverforge.adapters.forge.base import force_merge_at
 from beeverforge.adapters.sandbox.registry import installed_box_traits, remote_box
 from beeverforge.adapters.sandbox.stopping import Stop
 from beeverforge.contracts import JobState, RunResult
@@ -64,7 +65,10 @@ from beeverforge.registry import ProjectRegistry
 from beeverforge.runtime.card_repo import _checkout_key, _ref_repo, _runner_view
 from beeverforge.runtime.repairable import changed_paths, log_names_the_change, what_to_repair
 from beeverforge.runtime.temporal.io import (
+    HELD_WHATEVER_A_CHECK_SAYS,
     REVIEW_THREAD,
+    SETTLED_BY_THE_NAMED_CHECK,
+    THE_NAMED_CHECK_PASSED,
     AdjustedInput,
     AdjustInput,
     AskInput,
@@ -127,6 +131,7 @@ from beeverforge.runtime.temporal.io import (
     TurnInput,
     TurnProgress,
     WhoActsInput,
+    settled_at,
 )
 from beeverforge.util import yaml_io
 from beeverforge.util.bounded import BoundedDict
@@ -4357,7 +4362,37 @@ async def pr_mergeable_state(inp: MergeCheckInput) -> str:
     so the merge-watch can KEEP A BEHIND PR FRESH instead of waiting on a merge that never fires
     (busy-main starvation). Worker (gh + creds)."""
     forge = _forge_for(ProjectRegistry().get(inp.project))
-    return await asyncio.to_thread(lambda: forge.mergeable_state(pr=inp.pr_url))
+    state = await asyncio.to_thread(lambda: forge.mergeable_state(pr=inp.pr_url))
+    # THE NAMED CHECK, ASKED HERE AND NOT IN AN ACTIVITY OF ITS OWN (#1200). A pull request that
+    # waits on a person is read every poll for up to the merge deadline: a second activity would
+    # add its events to the history of every project, those naming no check included. And the
+    # answer replays as recorded (`clean` in a history from before), where a `patched()` gate
+    # memoises its first answer and never fires for a job already parked.
+    #
+    # IN TWO ASKS, SO THE RESULT RIDES ON ONE: the watch hands a poll no result, only its word that
+    # NOT VERIFIED alone holds it (`may_settle`). The first ask reads the manifest and the head,
+    # neither of which needs the result, and answers `THE_NAMED_CHECK_PASSED` when the check
+    # passed; only then does the watch ask again with the result, for the holds read off it.
+    #
+    # ONLY ON THE FORGE'S `clean`, NEVER ON `unstable`: GitHub calls a pull request unstable when
+    # its required checks passed and one it does not require is pending or red. The named check
+    # stands for the factory's own review, not for every other check on the head, and on a
+    # repository that requires few checks (or none) `unstable` is a check nobody has seen land.
+    if not inp.may_settle or state != "clean":
+        return state
+    try:
+        if inp.result is None:
+            passed = await asyncio.to_thread(_the_named_check_passed, inp.project, inp.pr_url)
+            return THE_NAMED_CHECK_PASSED if passed else state
+        said = await asyncio.to_thread(_settled_by_the_named_check, inp.project, inp.pr_url,
+                                       inp.result)
+    except Exception as exc:  # a read that fails settles nothing: the forge's own word stands
+        activity.logger.warning("could not ask the named check on %s (%s)", inp.pr_url,
+                                str(exc)[:160])
+        return state
+    if settled_at(said):
+        return said  # `settled@<sha>`: the head the check passed on, which the merge is pinned to
+    return HELD_WHATEVER_A_CHECK_SAYS if said == "held" else state
 
 
 @activity.defn
@@ -4378,7 +4413,12 @@ async def force_merge_pr(inp: MergeCheckInput) -> bool:
 
     def _do() -> bool:
         try:
-            forge.force_merge(pr=inp.pr_url)
+            if inp.head:
+                # THE MERGE A NAMED CHECK SETTLED, AT THE HEAD IT PASSED ON (#1200): refused, and
+                # read again at the next poll, if a push moved the head since
+                force_merge_at(forge, inp.pr_url, inp.head)
+            else:
+                forge.force_merge(pr=inp.pr_url)
             return True
         except Exception as exc:  # noqa: BLE001 — refusal is an answer; it parks
             activity.logger.warning("admin merge refused for %s (%s) — the PR stays parked",
@@ -4619,6 +4659,72 @@ def _run_review_pass(inp: ReviewPassInput, run_id: str | None = None) -> RunResu
                    **_the_change_env(inp.change), **_the_decided_env(inp.decided_from)},
         journal=journal, timeout=1800, run_id=run_id,
     )
+
+
+def _the_named_check_passed(project_name: str, pr_url: str) -> bool:
+    """Whether the project names a verifying check under `merge_policy: auto` and that check passed
+    on the pull request's head (#1200): the first of `pr_mergeable_state`'s two asks, made with
+    no result. Only True sends the watch back with the result; a failed read is False."""
+    from beeverforge.adapters.forge.base import head_check_of
+    from beeverforge.loader import load_manifest
+
+    project = ProjectRegistry().get(project_name)
+    try:
+        manifest = load_manifest(project)
+    except Exception as exc:  # an unreadable manifest names no check
+        activity.logger.warning("the manifest of %s could not be read to settle %s (%s)",
+                                project_name, pr_url, str(exc)[:160])
+        return False
+    if not manifest.merge_verified_by or manifest.merge_policy != "auto":
+        return False
+    return head_check_of(_forge_for(project), pr_url, manifest.merge_verified_by) == "success"
+
+
+def _settled_by_the_named_check(project_name: str, pr_url: str, result: RunResult) -> str:
+    """One word on whether the project's named verifying check (`merge_verified_by`, #1200)
+    settles this pull request's NOT VERIFIED for the merge (asked by `pr_mergeable_state`):
+
+        settled@<sha>
+                     named, passed on the head commit <sha>, and every other hold of
+                     `should_auto_merge` is clear — the merge may go
+        none         the project names no check (the default): NOT VERIFIED is a person's
+        held         the change is held by something a check cannot settle, or by nothing here
+        pending / failure / absent / unreadable
+                     how the named check stands on the HEAD commit (`head_check_of`)
+
+    A FAILED READ IS NEVER A PASS: the manifest, the profile and the forge are each read under
+    their own guard, and anything unreadable answers a word that is not `settled`."""
+    from beeverforge.adapters.forge.base import head_check_of, head_sha_of
+    from beeverforge.loader import load_manifest
+    from beeverforge.orchestrator.merge_policy import should_auto_merge
+    from beeverforge.policy.profiles import resolve_profile
+
+    project = ProjectRegistry().get(project_name)
+    try:
+        manifest = load_manifest(project)
+    except Exception as exc:  # an unreadable manifest names no check
+        activity.logger.warning("the manifest of %s could not be read to settle %s (%s)",
+                                project_name, pr_url, str(exc)[:160])
+        return "unreadable"
+    named = manifest.merge_verified_by
+    if not named:
+        return "none"
+    # THE HOLDS A CHECK CANNOT SETTLE ARE ASKED FIRST, and the forge not at all if one stands.
+    try:
+        profile = resolve_profile(manifest.profile)
+    except Exception as exc:  # a class that does not resolve is a hold, as in the policy
+        activity.logger.warning("profile %r of %s did not resolve (%s)", manifest.profile,
+                                project_name, str(exc)[:160])
+        return "held"
+    if not should_auto_merge(manifest, result, profile=profile, check_settles=True):
+        return "held"
+    # THE HEAD IS READ ONCE, AND THE CHECK ASKED OF THAT COMMIT: the merge is pinned to it
+    forge = _forge_for(project)
+    head = head_sha_of(forge, pr_url)
+    if not head:
+        return "unreadable"
+    on_the_head = head_check_of(forge, pr_url, named, head=head)
+    return f"{SETTLED_BY_THE_NAMED_CHECK}@{head}" if on_the_head == "success" else on_the_head
 
 
 #: How much of what the first decision read a remote box is handed (K8). Past it nothing is

@@ -791,6 +791,65 @@ def merge_gates_of(forge: object, base: str) -> list[dict] | GatesNotListed | No
     return rows if isinstance(rows, list) else None
 
 
+#: What a forge may say about one named check on a pull request's head commit (#1200).
+HEAD_CHECK_STATES = ("success", "failure", "pending", "absent", "unreadable")
+
+
+def head_sha_of(forge: object, pr: str) -> str:
+    """The SHA of `pr`'s HEAD commit, or "" when it could not be read or this forge cannot read it
+    (#1200). A row capability like `head_check_of`: the SHA the named check is asked of is the
+    one the merge is then pinned to (`force_merge_at`), so the two reads cannot disagree."""
+    ask = getattr(forge, "pr_head_sha", None)
+    if not callable(ask):
+        return ""
+    try:
+        sha = ask(pr=pr)
+    except Exception as exc:  # a failed lookup is no head, never a guessed one
+        log.info("%s could not read the head of %s (%s)", type(forge).__name__, pr,
+                 str(exc)[:160])
+        return ""
+    return sha if isinstance(sha, str) and re.fullmatch(r"[0-9a-fA-F]{7,64}", sha) else ""
+
+
+def head_check_of(forge: object, pr: str, check: str, head: str = "") -> str:
+    """How the check named `check` stands on the HEAD commit of `pr`: `success` | `failure` |
+    `pending` | `absent` (nobody reported it on this commit — a pass on an older one is absent) |
+    `unreadable` (the read failed, or this forge cannot make it). With `head`, on that commit:
+    the one `head_sha_of` read, so the merge can be pinned to the commit the check passed on.
+
+    A ROW CAPABILITY, NOT A PORT METHOD, asked with `getattr` as `merge_gates_of` is: a forge that
+    does not read a commit's statuses has no answer, and the honest one is `unreadable`. Only
+    `success` ever settles anything; every other word, this one's own failure included, leaves
+    the merge where it was."""
+    ask = getattr(forge, "pr_head_check", None)
+    if not callable(ask):
+        return "unreadable"
+    try:
+        said = ask(pr=pr, check=check, head=head) if head else ask(pr=pr, check=check)
+    except Exception as exc:  # a failed lookup is unknown, never absent
+        log.info("%s could not read %r on the head of %s (%s)", type(forge).__name__, check, pr,
+                 str(exc)[:160])
+        return "unreadable"
+    return said if said in HEAD_CHECK_STATES else "unreadable"
+
+
+def force_merge_at(forge: object, pr: str, head: str) -> None:
+    """Merge `pr` NOW, past its gates, ONLY IF its head is still `head` (#1200): the merge a named
+    check settled, pinned to the commit that check passed on. A push that lands between the read
+    and the merge makes the forge refuse it, and the next poll reads the new head.
+
+    RAISES, as `force_merge` does, when the merge is refused — and when this forge cannot pin a
+    merge to a head at all, or no head is given: merging unpinned is exactly the merge of an
+    unchecked commit this exists to refuse."""
+    pinned = getattr(forge, "force_merge_pinned", None)
+    if not head:
+        raise RuntimeError(f"no head commit to pin the merge of {pr} to — not merged")
+    if not callable(pinned):
+        raise RuntimeError(f"{type(forge).__name__} cannot pin a merge to a head commit — "
+                           f"{pr} is not merged by the named check; a person merges it")
+    pinned(pr=pr, head=head)
+
+
 @dataclass(frozen=True)
 class ReviewComment:
     """One thing a person wrote on a pull request that still stands (#330).

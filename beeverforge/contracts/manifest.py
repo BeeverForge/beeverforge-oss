@@ -576,6 +576,14 @@ class Manifest(BaseModel):
     # the review is not rejected, all validations pass, and no touched component is
     # high risk.
     merge_policy: Literal["human", "auto"] = "human"
+    # THE REQUIRED CHECK THAT VERIFIES A CHANGE (#1200), by the name the forge reports it under
+    # (e.g. `opus/semantic-review`): an independent review that reads the pull request, the issue,
+    # the project's rules and the tests. Under `merge_policy: auto`, its pass on the pull request's
+    # HEAD commit settles a change this platform's own review marked NOT VERIFIED, when the forge
+    # calls the pull request clean, and the merge is pinned to that commit. None (the default):
+    # NOT VERIFIED goes to a person. It settles nothing else — a rejected blocking review, a hard
+    # suppression, a protected path and a high-risk component still go to a person.
+    merge_verified_by: str | None = Field(default=None, min_length=1, max_length=200)
     reviewers: list[str] = Field(default_factory=list)  # requested on the human path
 
     # Bounded repair loop (ADR-0001 D-12): on failed validation the agent gets up to

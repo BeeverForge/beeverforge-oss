@@ -25,8 +25,9 @@ LOOPS = "beeverforge/lifecycle/loops.py"
 
 MUTATIONS = [
     ("a reading read against its criterion still never merges", POLICY,
-     "            and not verified_in_its_kind(result)):\n",
-     "            and not False):\n"),
+     # re-pinned for #1200: the named check's exception follows on its own line
+     "            and not verified_in_its_kind(result)\n",
+     "            and not False\n"),
 
     # RE-PINNED 2026-12-12: a reading is also the check placed by its number (proof at the source)
     ("a check nothing executed counts as read", POLICY,
