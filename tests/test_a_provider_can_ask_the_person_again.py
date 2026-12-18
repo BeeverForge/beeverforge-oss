@@ -75,6 +75,27 @@ def test_a_provider_without_step_up_still_works_and_the_hook_is_absent():
     assert ask_step_up(p, Subject(id="x", via="plain"), within=WINDOW) is None
 
 
+def test_a_hook_that_answers_anything_but_a_step_up_is_refused_never_taken_for_absent():
+    """A hook that returns `None` must not read as "this provider has no hook": slice 2 treats
+    absent as "cannot step up", and a broken provider would then pass for one without the hook."""
+    class Broken:
+        def __init__(self, answer) -> None:
+            self.answer = answer
+
+        def identify(self, *, credential, via=""):
+            return None
+
+        def step_up(self, subject, *, within, proof=""):
+            return self.answer
+
+    for answer in (None, True, False, "satisfied", {"status": SATISFIED}, (SATISFIED,), 1, object()):
+        got = ask_step_up(Broken(answer), Subject(id="x", via="broken"), within=WINDOW)
+        assert got is not None, answer
+        assert got.status == REFUSED and got.reason, answer
+        assert type(answer).__name__ in got.reason, answer
+        assert not got.holds(0) and got.within == WINDOW, answer
+
+
 # ── local ────────────────────────────────────────────────────────────────────────────────────
 
 def test_local_a_correct_password_is_satisfied(store, clock):
