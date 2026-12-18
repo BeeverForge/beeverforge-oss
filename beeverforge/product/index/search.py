@@ -116,6 +116,10 @@ class Query:
     audience: str = INTERNAL
     own: str = ""
     exclude: str = ""
+    #: THE PART OF `exclude` THE PROMPT HOLDS: when set, only the lines of that conversation said
+    #: at or after this `ts` are left out; the older ones - which the prompt does not hold - are
+    #: searchable. Empty: the whole conversation is left out, as before.
+    exclude_from: str = ""
     overheard: bool = False
     limit: int = DEFAULT_LIMIT
     kinds: tuple[str, ...] = ()
@@ -285,12 +289,15 @@ def _filters(key: str, query: Query) -> tuple[str, list]:
                # a line of a conversation: somebody's private one only to it, a line said to
                # somebody else only when a person or the role asked for a search, and the
                # conversation already in front of the role not at all
+               # (its lines older than what the prompt holds, when that is said, are found)
                "(items.kind != 'turn' OR ((items.private = 0 OR items.conversation = ?) "
-               "AND (? = 1 OR items.addressed = 1) AND items.conversation != ?))",
+               "AND (? = 1 OR items.addressed = 1) AND (items.conversation != ? "
+               "OR (? != '' AND COALESCE(json_extract(items.extra, '$.ts'), '') < ?))))",
                # a conversation's distillate: a private conversation's only to it (#269 slice 3)
                "(items.kind != 'distillate' OR items.private = 0 OR items.conversation = ?)"]
     params: list = [key, *allowed, conversation_digest(query.own) or "-",
                     1 if query.overheard else 0, conversation_digest(query.exclude) or "-",
+                    query.exclude_from, query.exclude_from,
                     conversation_digest(query.own) or "-"]
     from beeverforge.memory.people import person_digest
     from beeverforge.product.conversation import is_private

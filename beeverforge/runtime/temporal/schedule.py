@@ -735,9 +735,10 @@ def _okf_schedule(project_name: str, every_hours: int) -> Schedule:
             task_queue=TASK_QUEUE,
             # The same reasoning as its two neighbours, for THREE activities — the map, with its
             # tries (`knowledge/rounds.ROUND_CEILING`, three times, and the waits between), then
-            # the product's quiet conversations distilled and its documents (#269), 10m each. At a
-            # six-hour cadence a stuck tick still never eats the next one's slot under SKIP.
-            execution_timeout=timedelta(hours=2, minutes=30),
+            # the product's quiet conversations distilled and its documents (#269), 10m each, and
+            # the role's memory read again while it is behind (up to 45 minutes). At a six-hour
+            # cadence a stuck tick still never eats the next one's slot under SKIP.
+            execution_timeout=timedelta(hours=3, minutes=30),
         ),
         spec=ScheduleSpec(intervals=[ScheduleIntervalSpec(every=timedelta(hours=every_hours))]),
         policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),

@@ -154,13 +154,13 @@ MUTATIONS = [
 
     # ── 4. unaddressed lines, and private conversations ───────────────────────────────────────
     ("the engine's own search reads what was said to somebody else", RETRIEVAL,
-     "own=conversation if own else \"\", exclude=conversation, overheard=False)",
-     "own=conversation if own else \"\", exclude=conversation, overheard=True)", STEP),
+     "exclude=conversation, exclude_from=held_from,\n                  overheard=False)",
+     "exclude=conversation, exclude_from=held_from,\n                  overheard=True)", STEP),
 
     # re-pinned 2026-09-24: the distillates' clause follows it in the list (#269 slice 3)
     ("the filter lets an unaddressed line through whatever the search", SEARCH,
-     "               \"AND (? = 1 OR items.addressed = 1) AND items.conversation != ?))\",",
-     "               \"AND (? = 1 OR 1 = 1) AND items.conversation != ?))\",", STEP),
+     "               \"AND (? = 1 OR items.addressed = 1) AND (items.conversation != ? \"",
+     "               \"AND (? = 1 OR 1 = 1) AND (items.conversation != ? \"", STEP),
 
     ("a line's mark — said to somebody else — is lost when it is indexed", ITEMS,
      "addressed=bool(said.addressed),",

@@ -391,6 +391,8 @@ class Exchange:
         #: How many characters of the conversation stood after the summary's cut when the role
         #: read it (lot 6): near `thread.THRESHOLD`, the turn ends by asking for a summary.
         self.thread_tail = 0
+        #: the `ts` of the oldest line the prompt carries word for word ("" when it carries none)
+        self.held_from = ""
         self.intake = ""
         #: THE DRAFT THIS TURN MAY REPLACE (#661): the proposal still waiting for this person's
         #: yes, or the one this message's "no" just took off the table. A draft written after it
@@ -2303,6 +2305,7 @@ def _this_conversation(ex: Exchange, *, arrival_ts: str = "") -> tuple[str, list
     before = _not_the_platform(window.turns)
     got = thread_memory.reading(before, thread_memory.read(project, ex.thread or ex.channel))
     ex.thread_tail = sum(len(t.text) for t in got.verbatim)
+    ex.held_from = min((str(t.ts) for t in got.verbatim if t.ts), default="")
     # WHEN EACH LINE WAS SAID, AND WHEN THIS TURN IS (`product/clock.py`): without them five days
     # of silence read as one sitting, and the role said "ontem" about last week
     zone, _zone_name = clock.zone_of(project)
@@ -2435,6 +2438,9 @@ def converse(ex: Exchange, waiting: dict | None, *, arrival_ts: str = ""):
     answering_in = getattr(module, "answering_in", None)
     if callable(answering_in):
         answering_in(thread)
+    holding_from = getattr(module, "holding_from", None)
+    if callable(holding_from):
+        holding_from(ex.held_from)
     _hand_the_plan(project, thread, module)
     ex.progress("answering")
     def ask(carried: str):
