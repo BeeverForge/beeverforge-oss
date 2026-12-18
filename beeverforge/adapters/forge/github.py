@@ -1634,20 +1634,21 @@ class GitHubForge(ForgeAdapter):
     def rerun_check(self, *, pr: str, name: str) -> Reran:
         """Run a declared check again (#1206): the workflow the project declared for it,
         dispatched with the pull request's number — `gh workflow run <file> --repo <repo> -f
-        <input>=<n>` — or, when none is declared, the forge's re-run of failed jobs.
+        <input>=<n>` — or, when none is declared, the workflow run that published its status,
+        re-run whole (`_rerun_the_run_behind`).
 
-        A DECLARED CHECK IS NOT A RUN `rerun_failed` CAN FIND (its status links to the Actions run
-        of a workflow that is not the pull request's own), so without a declared workflow the
-        answer is that nothing could be re-run: `[]`, which the caller says as what it is.
+        NOT `rerun_failed` (review of #1334): it re-runs the failed jobs of the pull request's own
+        red builds, and `_failing_runs` skips a declared check by design, so it never re-ran the
+        review. Its own docstring said so, and the fallback re-ran nothing.
 
         RAISES `RerunRefused` in the forge's words when `gh` refuses (an App without `Actions:
-        write`, a workflow without `workflow_dispatch`)."""
+        write`, a workflow without `workflow_dispatch`, a run still in progress)."""
         from beeverforge.adapters.forge.base import RerunRefused
 
         declared = self.declared_checks.get(name)
         workflow = str(getattr(declared, "rerun_workflow", "") or "")
         if not workflow:
-            return self.rerun_failed(pr=pr)
+            return self._rerun_the_run_behind(pr, name)
         field = str(getattr(declared, "rerun_input", "") or "pr")
         number = pr.rstrip("/").rsplit("/", 1)[-1]
         if not number.isdigit():
@@ -1657,6 +1658,39 @@ class GitHubForge(ForgeAdapter):
         if got.returncode != 0:
             said = _redact(got.stderr or "").strip().removeprefix("gh: ")[-200:]
             raise RerunRefused(f"gh workflow run {workflow} refused: {said or 'no reason given'}")
+        return Reran([name])
+
+    def _rerun_the_run_behind(self, pr: str, name: str) -> Reran:
+        """Re-run the workflow run the status of `name` links to — `gh run rerun <id> --repo <the
+        pull request's repository>` — WHOLE, not `--failed`: a review that ended "Inconclusive"
+        is a run whose jobs passed and published a red status, so it has no failed job to re-run.
+
+        `[]` WHEN NOTHING CAN RE-RUN IT: the status links to no workflow run of the pull request's
+        repository (another repository's run, or wherever the app that posted it chose), or no row
+        of that name is there. The caller says so, and the person is asked at once.
+
+        A RE-RUN IS THE RUN AGAIN, NOT A PROMISE OF A VERDICT: a workflow that skips a head it
+        already gave a status publishes nothing new, and the watch asks a person when its wait is
+        over. Such a project declares `rerun_workflow`.
+
+        RAISES `RerunRefused` when the checks could not be read, or `gh` refused the re-run."""
+        from beeverforge.adapters.forge.base import RerunRefused
+
+        repo = self._repo_of_pr(pr)
+        try:
+            rows = self.pr_checks(pr=pr)
+        except RuntimeError as exc:
+            raise RerunRefused(f"the checks of this pull request could not be read "
+                               f"({str(exc)[:160]})") from exc
+        link = next((str(r.get("url") or "") for r in rows if r.get("name") == name), "")
+        named = _ACTIONS_RUN.match(link)
+        if not named or named.group(1).lower() != repo.lower():
+            return Reran()
+        rid = named.group(2)
+        got = self._gh(["run", "rerun", rid, "--repo", repo])
+        if got.returncode != 0:
+            said = _redact(got.stderr or "").strip().removeprefix("gh: ")[-200:]
+            raise RerunRefused(f"gh run rerun {rid} refused: {said or 'no reason given'}")
         return Reran([name])
 
     def merge_commit_sha(self, *, pr: str) -> str | None:

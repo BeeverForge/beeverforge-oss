@@ -971,12 +971,16 @@ def rerun_failed_of(forge: object, pr: str) -> Reran | RerunRefused | None:
 
 def rerun_check_of(forge: object, pr: str, name: str) -> Reran | RerunRefused | None:
     """Run the declared check `name` of `pr` again (#1206): the names re-run, why the forge
-    refused, or `None` when the row can re-run nothing. `rerun_check` when the row has it, else
-    `rerun_failed_of`'s answer. Every answer is `rerun_failed_of`'s: a refusal is a value, never
-    an exception, and an answer that is not a list of names is a refusal."""
+    refused, or `None` when the row has no `rerun_check`. Answered as `rerun_failed_of` answers: a
+    refusal is a value, never an exception; an answer that is not a list of names is a refusal;
+    and `[]` is "asked, and nothing could be re-run", which the caller says as such.
+
+    NOT `rerun_failed_of` WHEN THE ROW HAS NO `rerun_check` (review of #1334): that re-runs the
+    failed jobs of the pull request's red BUILDS, which a declared check is not, so it re-ran
+    nothing of the review — or other checks, answered under the review's name as its re-run."""
     ask = getattr(forge, "rerun_check", None)
     if not callable(ask):
-        return rerun_failed_of(forge, pr)
+        return None
     try:
         names = ask(pr=pr, name=name)
     except RerunRefused as said:

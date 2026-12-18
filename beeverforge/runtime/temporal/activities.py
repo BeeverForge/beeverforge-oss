@@ -5197,9 +5197,9 @@ async def rerun_declared_check(inp: RerunCheckInput) -> str:
             return f"this forge has no re-run for '{inp.name}'"
         if isinstance(reran, RerunRefused):
             return f"the forge refused to re-run '{inp.name}': {scrubbed(str(reran))[:240]}"
-        if not reran:
-            return (f"the project declared no re-run for '{inp.name}' (`rerun_workflow`) and the "
-                    "forge has no failed job of it to re-run")
+        if not reran:  # `Reran` is a list: empty is nothing re-run, whatever its `left`
+            return (f"the project declared no re-run for '{inp.name}' (`rerun_workflow`), and its "
+                    "status links to no workflow run of the pull request's repository to re-run")
         return ""
 
     return await asyncio.to_thread(ask)

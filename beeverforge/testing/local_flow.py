@@ -609,8 +609,9 @@ class FakeGh:
         self.comments: list[dict] = []
         self.calls: list[list[str]] = []
         self.unreadable = ""  # a sentence: every read then fails with it
-        #: `gh workflow run <file> --repo R -f key=value` as the forge was asked, in order, and the
-        #: sentence a refusal says (`gh` exits 1 with it, e.g. "HTTP 403: …"): "" accepts
+        #: `gh workflow run <file> --repo R -f key=value` and `gh run rerun <id> --repo R` as the
+        #: forge was asked, in order, and the sentence a refusal of either says (`gh` exits 1 with
+        #: it, e.g. "HTTP 403: …"): "" accepts
         self.dispatched: list[list[str]] = []
         self.refuses_dispatch = ""
         self.on_read: Callable[[], None] | None = None
@@ -649,7 +650,7 @@ class FakeGh:
             return done
         import json
 
-        if args[:2] == ["workflow", "run"]:
+        if args[:2] in (["workflow", "run"], ["run", "rerun"]):
             self.dispatched.append(list(args))
             if self.refuses_dispatch:
                 done.returncode, done.stderr = 1, self.refuses_dispatch

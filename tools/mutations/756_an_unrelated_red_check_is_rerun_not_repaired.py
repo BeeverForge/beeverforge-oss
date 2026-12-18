@@ -333,8 +333,10 @@ MUTATIONS = [
 
     ("GitHub: checks it could not read answer `[]`, \"nothing to re-run\", not a refusal", GITHUB,
      "            raise RerunRefused(f\"the checks of this pull request could not be read \"\n"
-     "                               f\"({str(exc)[:160]})\") from exc\n",
-     "            return []\n",
+     "                               f\"({str(exc)[:160]})\") from exc\n"
+     "        rerun: list[str] = []\n",
+     "            return []\n"
+     "        rerun: list[str] = []\n",
      CAPABILITY),
 
     ("generic code calls the forge's CLI directly in the re-run helper", ACTIVITIES,
