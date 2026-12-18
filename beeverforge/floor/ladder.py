@@ -87,6 +87,11 @@ class FloorInputs:
     #: the deploy watches running now, one per card between its merge and its delivery
     #: (`runtime.temporal.view.list_watches` rows) — read only when asked for (`reading.ON_ASK`)
     watches: list[dict] | None = None
+    #: the requirements being broken down into cards now (`view.list_breakdowns` rows), and the
+    #: conversation turns being answered now (`view.list_turns` rows) — in flight like a watch,
+    #: and in no job list; read only when asked for (`reading.ON_ASK`)
+    breakdowns: list[dict] | None = None
+    turns: list[dict] | None = None
     intake: dict | None = None                # runtime.temporal.view.intake
     build: dict | None = None                 # the build-stamp agreement report
     projects: list[dict] | None = None        # name / enabled / box{state,gate,detail}
