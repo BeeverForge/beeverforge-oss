@@ -137,6 +137,19 @@ def test_a_declared_status_is_typed_code_and_an_undeclared_one_is_not():
     assert f.pr_checks(pr=PR)[0]["kind"] == "unknown"
 
 
+def test_a_declared_check_is_not_a_run_to_read_a_log_from_or_to_re_run():
+    """Its link is the Actions run that published the status: reading that run's log, or
+    re-running it, is not what its findings say to do (`_failing_runs` serves both)."""
+    f, _ = _forge()
+    rows = f.pr_checks(pr=PR)
+    assert rows[0]["kind"] == "code"
+    assert GitHubForge._failing_runs("testbed/app", rows) == ({}, [])
+    f, _ = _forge(declared={})
+    f.declared_checks = {}
+    plain = [dict(r, kind="code") for r in f.pr_checks(pr=PR)]
+    assert GitHubForge._failing_runs("testbed/app", plain)[0], "the cut proves nothing"
+
+
 def test_the_findings_are_the_newest_marked_comment_that_names_the_head():
     f, _ = _forge(comments=[_review(HEAD, "first"), "a person's comment", _review(HEAD, "second"),
                             _review(OLD, "stale")])
