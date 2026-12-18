@@ -91,11 +91,53 @@ def _record_asked(text: str, *, title: bool = False) -> bool:
                 or (title and _TITLE_OPENS_WITH_THE_RECORD.search(text)))
 
 
+#: THE ENDINGS A FILE OF A REPOSITORY CARRIES. A dotted name is a path only when it ends as one of
+#: these does: `orders.approve` (a permission), `feature.flags.enabled` (a setting key) and
+#: `OrderService.approve` (a method) end as no file does, and a card that names them in its text
+#: names no file. The platform cannot look in the repository from a card's text, so the ending is
+#: the evidence it has; a file with an ending not listed is not read as one, and the card is
+#: judged by the rest of what it says (a criterion proved by a check, a path it does name).
+#:
+#: WIDE ON PURPOSE, BECAUSE THE TWO MISTAKES DO NOT COST THE SAME. A name wrongly read as a file
+#: sends a record card down the longer path, and it still delivers its record (a pass that wrote
+#: only the document delivers the document). A file wrongly read as no file can take the code out
+#: of a card that asked for code and a record. So an ending that some stack really gives its files
+#: belongs here even when a setting key could end the same way (`app.config`, `response.json`,
+#: `mutex.lock`, `session.cmd`, a host under a country code that is also an ending): those stay
+#: read as files, on purpose.
+FILE_ENDINGS = frozenset((
+    "md mdx markdown rst txt adoc tex "
+    "py pyi pyw ipynb js jsx mjs cjs ts tsx mts cts vue svelte astro elm "
+    "java kt kts scala groovy gradle jsp "
+    "cs csproj fs fsproj vb vbproj sln sqlproj nuspec cshtml razor xaml resx props targets "
+    "config aspx ascx "
+    "go mod rs c h cc cpp cxx hpp hh m mm swift dart zig nim ml "
+    "rb erb rake gemspec php pl pm lua r jl ex exs erl hs clj sql prisma "
+    "sh bash zsh ps1 psm1 bat cmd mk cmake nix "
+    "json json5 jsonc jsonl ndjson yaml yml toml ini cfg conf properties xml xsd xsl xslt "
+    "wsdl plist env lock "
+    "html htm css scss sass less ejs hbs pug twig liquid "
+    "tf tfvars hcl bicep proto graphql gql rego feature http "
+    "csv tsv xls xlsx xlsm doc docx ppt pptx pdf svg png jpg jpeg gif ico webp bmp "
+    "puml drawio "
+    "tpl tmpl j2 jinja njk mustache haml slim styl coffee "
+    # contracts, build tools, binaries and archives a card may name beside its code
+    "sol vy sbt cabal wasm wat jar war ear zip tar gz tgz whl gem nupkg dll exe so class pyc "
+    "pyx pxd rbi rbs podspec cls bas vbs vba ino asm vhd vhdl sv "
+    "cljs cljc edn lisp el mli fsx fsi pas f90 cob cbl rkt tcl awk "
+    "glsl vert frag hlsl wgsl metal cu cuh hxx gd tscn "
+    "sum dockerfile gitignore editorconfig dockerignore npmrc "
+    "ps sqlite db parquet avro rmd qmd jsonnet cue dhall tfstate pem crt cer key "
+    "csx master svc asmx ashx proj pbxproj xcconfig storyboard xib strings m4 spec rpm "
+    "deb").split())
+_ENDING = "(?:" + "|".join(sorted(FILE_ENDINGS, key=len, reverse=True)) + ")"
+
 #: A path the card names: one with a folder (`src/jobs/run.py`, `docs/adr/0003-x.md`), or a bare
-#: file name written in backticks (`` `setup.py` ``). A bare name in prose is not one: `Node.js`,
-#: `Vue.js`, `Next.js` and `appsettings.json` are technologies and settings a record talks about.
-_PATH = re.compile(r"(?<![\w/.\-])(?:\./)?((?:[\w\-]+/)+[\w\-.]+\.[A-Za-z][A-Za-z0-9]{0,6})\b"
-                   r"|`(?:\./)?([\w\-]+\.[A-Za-z][A-Za-z0-9]{0,6})`")
+#: file name written in backticks (`` `setup.py` ``), either ending as a file does (`FILE_ENDINGS`).
+#: A bare name in prose is not one: `Node.js`, `Vue.js`, `Next.js` and `appsettings.json` are
+#: technologies and settings a record talks about.
+_PATH = re.compile(r"(?<![\w/.\-])(?:\./)?((?:[\w\-]+/)+[\w\-.]+\." + _ENDING + r")\b"
+                   r"|`(?:\./)?([\w\-]+\." + _ENDING + r")`", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
