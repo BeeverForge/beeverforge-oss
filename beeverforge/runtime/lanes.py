@@ -106,7 +106,9 @@ _SAID_OVERLAP: dict[str, dict[str, str]] = {
         "pt-BR": "{card} está esperando atrás de {behind}: as áreas de {unread} não puderam ser "
                  "lidas, então fica retido em vez de começar por palpite.",
     },
-    # THE SERIAL PATHS (#1323): the path, or the cause, is named in the one sentence
+    # THE SERIAL PATHS (#1323): the path, or the cause, is named in the one sentence — the cause as
+    # a word said in the sentence's own language (`_SAID_SERIAL_CAUSE`, `areas.SERIAL_REFUSED`),
+    # never another sentence pasted in (review F3)
     "serial": {
         "en": "{card} is waiting behind {behind}: both would change the serial path {detail}, "
               "where {project} never runs two cards at once.",
@@ -114,17 +116,31 @@ _SAID_OVERLAP: dict[str, dict[str, str]] = {
                  "{detail}, onde {project} nunca roda dois cartões ao mesmo tempo.",
     },
     "serial_unread": {
-        "en": "{card} is waiting behind {behind}: what {unread} touches could not be read "
-              "({detail}), so it is held rather than started beside a serial path on a guess.",
-        "pt-BR": "{card} está esperando atrás de {behind}: não foi possível ler o que {unread} "
-                 "altera ({detail}), então fica retido em vez de começar ao lado de um caminho "
-                 "serial por palpite.",
+        "en": "{card} is waiting behind {behind}: {reason}, so it is held rather than started "
+              "beside a serial path on a guess.",
+        "pt-BR": "{card} está esperando atrás de {behind}: {reason}, então fica retido em vez de "
+                 "começar ao lado de um caminho serial por palpite.",
     },
     "serial_refused": {
-        "en": "{card} is waiting behind {behind}: {detail}",
+        "en": "{card} is waiting behind {behind}: the manifest's serial paths are refused "
+              "({reason}), so no card starts beside another.",
         "pt-BR": "{card} está esperando atrás de {behind}: os caminhos seriais do manifesto "
-                 "foram recusados ({detail}), então nenhum cartão começa ao lado de outro.",
+                 "foram recusados ({reason}), então nenhum cartão começa ao lado de outro.",
     },
+}
+
+#: Which read failed, for a card held on a serial path because what one touches is not known
+#: (`overlap.UNREAD_CAUSES`). What the failing read answered is the record's and the log's to keep:
+#: a forge's words are in its own language, not the project's.
+_SAID_SERIAL_CAUSE: dict[str, dict[str, str]] = {
+    "card": {"en": "the card {unread} could not be read",
+             "pt-BR": "não foi possível ler o cartão {unread}"},
+    "forge": {"en": "the forge did not say whether {unread} has a pull request",
+              "pt-BR": "o forge não disse se {unread} tem um pull request"},
+    "files": {"en": "the files of the pull request of {unread} could not be read",
+              "pt-BR": "não foi possível ler os arquivos do pull request de {unread}"},
+    "": {"en": "what {unread} touches could not be read",
+         "pt-BR": "não foi possível ler o que {unread} altera"},
 }
 
 
@@ -150,20 +166,28 @@ def said_waits(project: str, lane: int, card, behind: list, *, language=None) ->
         behind=", ".join(shown(b) for b in behind))
 
 
-def said_overlaps(project: str, card, behind, area: str, *, unread="", detail="",
+def said_overlaps(project: str, card, behind, area: str, *, unread="", detail="", cause="",
                   language=None) -> str:
     """One sentence for a card held beside a card that touches the same area (#1163): which card
     and which area — or that the areas are not known, or that those of `unread` (the card ahead,
-    or the waiting card itself) could not be read. A serial path's hold (#1323) names the path in
-    `detail`, or the cause a read failed, or why the manifest's list was refused."""
-    from beeverforge.areas import UNKNOWN
+    or the waiting card itself) could not be read. A serial path's hold (#1323) names the path
+    (`detail`), or which read failed (`cause`), or why the manifest's list was refused (`cause`,
+    and the entry, `detail`) — each in the sentence's own language."""
+    from beeverforge.areas import UNKNOWN, said_serial_refusal
     from beeverforge.runtime.overlap import SERIAL, SERIAL_REFUSED, SERIAL_UNREAD, UNREAD
 
+    lang = _lang(language)
     key = {UNKNOWN: "overlaps_unknown", UNREAD: "overlaps_unread", SERIAL: "serial",
            SERIAL_UNREAD: "serial_unread", SERIAL_REFUSED: "serial_refused"}.get(area, "overlaps")
-    return _SAID_OVERLAP[key][_lang(language)].format(
+    who = shown(unread or behind)
+    reason = ""
+    if area == SERIAL_UNREAD:
+        reason = _SAID_SERIAL_CAUSE.get(cause, _SAID_SERIAL_CAUSE[""])[lang].format(unread=who)
+    elif area == SERIAL_REFUSED:
+        reason = said_serial_refusal(cause, detail, lang)
+    return _SAID_OVERLAP[key][lang].format(
         project=project, card=shown(card), behind=shown(behind), area=area,
-        unread=shown(unread or behind), detail=detail)
+        unread=who, detail=detail, reason=reason)
 
 
 def said_how_to_go_on(*, language=None) -> str:
@@ -256,10 +280,10 @@ def record(project: str, waits: dict[str, list[str]], overlaps: dict | None = No
             "at": time.time(), "waits": waits,
             "overlaps": {str(c): {"behind": str(h.behind), "area": str(h.area),
                                   "unread": str(getattr(h, "unread", "") or ""),
-                                  # only a serial path's hold has one: the record of every other
-                                  # keeps its shape (#1323)
-                                  **({"detail": str(h.detail)}
-                                     if getattr(h, "detail", "") else {})}
+                                  # only a serial path's hold has them: the record of every
+                                  # other keeps its shape (#1323)
+                                  **{k: str(getattr(h, k)) for k in ("detail", "cause")
+                                     if getattr(h, k, "")}}
                          for c, h in (overlaps or {}).items()}}))
         os.replace(tmp, path)
     except OSError as exc:
@@ -297,7 +321,8 @@ def recorded_overlaps(project: str) -> dict:
         return {}
     return {str(c): Hold(behind=str(h.get("behind", "")), area=str(h.get("area", "")),
                          unread=str(h.get("unread", "") or ""),
-                         detail=str(h.get("detail", "") or ""))
+                         detail=str(h.get("detail", "") or ""),
+                         cause=str(h.get("cause", "") or ""))
             for c, h in held.items() if isinstance(h, dict)}
 
 
@@ -322,7 +347,8 @@ def reading(project: str, lane: int, jobs: list[dict], waits: dict[str, list[str
             hold = overlaps[card]
             return said_overlaps(project, card, hold.behind, hold.area,
                                  unread=getattr(hold, "unread", ""),
-                                 detail=getattr(hold, "detail", ""), language=language)
+                                 detail=getattr(hold, "detail", ""),
+                                 cause=getattr(hold, "cause", ""), language=language)
         return said_waits(project, lane, card, behind, language=language)
 
     waiting = [{"card": card, "behind": behind, "said": said(card, behind)}

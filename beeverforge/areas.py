@@ -25,8 +25,8 @@ from typing import NamedTuple
 from beeverforge.techlead.voice import say
 
 __all__ = ["ROOT", "UNKNOWN", "Found", "area_fields", "area_of", "of_card", "paths_in",
-           "read_map", "read_serial_paths", "record_in", "record_of", "resolve", "sentence",
-           "serial_touched", "with_record"]
+           "read_map", "read_serial_paths", "record_in", "record_of", "resolve",
+           "said_serial_refusal", "sentence", "serial_problem", "serial_touched", "with_record"]
 
 ROOT = "root"
 UNKNOWN = "unknown"
@@ -73,29 +73,63 @@ def read_map(raw: object) -> tuple[dict[str, list[str]], str]:
     return out, ""
 
 
-def _refused_serial(why: str) -> str:
-    return f"the serial paths are refused: {why}, so no card is started beside another."
+#: WHY A MANIFEST'S `serial_paths:` IS REFUSED (#1323), by cause, in each language — `{entry}` is
+#: the entry refused, as the manifest wrote it. The cause and the entry travel together
+#: (`Manifest.serial_paths_refused`, a hold's `cause` and `detail`), so each reader says them in
+#: its own language: a Portuguese board said them around the loader's English sentence (review
+#: F3).
+SERIAL_REFUSED: dict[str, dict[str, str]] = {
+    "not_a_list": {"en": "`serial_paths` is not a list of path globs",
+                   "pt-BR": "`serial_paths` não é uma lista de caminhos"},
+    "not_a_glob": {"en": "the entry {entry} is not a non-empty string",
+                   "pt-BR": "a entrada {entry} não é um texto preenchido"},
+    "not_relative": {"en": "the glob {entry} is not relative to the repository",
+                     "pt-BR": "o padrão {entry} não é relativo ao repositório"},
+    "unclosed": {"en": "the glob {entry} opens a bracket it never closes",
+                 "pt-BR": "o padrão {entry} abre um colchete que nunca fecha"},
+}
 
 
-def read_serial_paths(raw: object) -> tuple[list[str], str]:
-    """`(globs, "")` for a well-formed list of serial paths (#1323), or `([], one sentence)` naming
-    the first bad one. Never raises. The sentence is not "no serial paths": the scan reads it as a
-    list it cannot trust and starts no card beside another."""
+def said_serial_refusal(cause: str, entry: str, language: str | None) -> str:
+    """Why a serial list was refused, in `language`: the cause and the entry it names."""
+    return say(SERIAL_REFUSED, cause, language, entry=entry)
+
+
+def serial_problem(refused: Sequence[str]) -> str:
+    """The loader's one sentence for a refused list (`[cause, entry]`), "" for none — what the log
+    says, in English as the log is."""
+    if len(refused) != 2:
+        return ""
+    return (f"the serial paths are refused: {said_serial_refusal(refused[0], refused[1], 'en')}, "
+            "so no card is started beside another.")
+
+
+def read_serial_paths(raw: object) -> tuple[list[str], list[str]]:
+    """`(globs, [])` for a well-formed list of serial paths (#1323), or `([], [cause, entry])`
+    naming the first bad one — a cause of `SERIAL_REFUSED` and the entry as the manifest wrote it.
+    Never raises. A refusal is not "no serial paths": the scan reads it as a list it cannot trust
+    and starts no card beside another.
+
+    A BRACKET IS READ AS FNMATCH READS IT (review F6): a `[` nothing closes is refused, since
+    fnmatch takes it for the character and the set its writer meant is not there; a `]` alone is
+    the character. Counting the two passed `a]b[`, whose `[` is open."""
+    from beeverforge.orchestrator.validation import opens_a_set_it_never_closes
+
     if raw is None:
-        return [], ""
+        return [], []
     if not isinstance(raw, list):
-        return [], _refused_serial("`serial_paths` must be a list of path globs")
+        return [], ["not_a_list", ""]
     out: list[str] = []
     for glob in raw:
         if not isinstance(glob, str) or not glob.strip():
-            return [], _refused_serial(f"every glob must be a non-empty string (got {glob!r})")
+            return [], ["not_a_glob", repr(glob)]
         g = glob.strip()
         if g.startswith("/") or ".." in g.split("/"):
-            return [], _refused_serial(f"the glob {glob!r} must be relative to the repository")
-        if g.count("[") != g.count("]"):
-            return [], _refused_serial(f"the glob {glob!r} has an unclosed bracket")
+            return [], ["not_relative", repr(glob)]
+        if opens_a_set_it_never_closes(g):
+            return [], ["unclosed", repr(glob)]
         out.append(g)
-    return list(dict.fromkeys(out)), ""
+    return list(dict.fromkeys(out)), []
 
 
 def _clean(path: str) -> str:

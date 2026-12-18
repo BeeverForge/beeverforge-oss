@@ -30,17 +30,22 @@ from typing import NamedTuple
 
 from beeverforge.areas import UNKNOWN
 
-__all__ = ["SERIAL", "SERIAL_REFUSED", "SERIAL_UNREAD", "UNREAD", "Hold", "decide", "is_on"]
+__all__ = ["SERIAL", "SERIAL_KINDS", "SERIAL_REFUSED", "SERIAL_UNREAD", "UNREAD", "UNREAD_CAUSES",
+           "Hold", "decide", "is_on"]
 
 #: What stands for the area of a card whose areas could not be read.
 UNREAD = "unread"
 #: What stands for the area of a hold that is a serial path (#1323): `Hold.detail` is the glob.
 SERIAL = "serial"
-#: …of a hold because what a card touches could not be read: `detail` is the cause, `unread` the
-#: card.
+#: …of a hold because what a card touches could not be read: `cause` says which read (one of
+#: `UNREAD_CAUSES`), `unread` the card, `detail` what the failing read answered (for the record).
 SERIAL_UNREAD = "serial_unread"
-#: …of a hold because the manifest's serial paths are refused: `detail` is the sentence.
+#: …of a hold because the manifest's serial paths are refused: `cause` is a cause of
+#: `areas.SERIAL_REFUSED`, `detail` the entry refused.
 SERIAL_REFUSED = "serial_refused"
+#: Which read failed, for a `SERIAL_UNREAD` hold: the card on the board, the forge's answer about
+#: the card's pull request, or the files of that pull request ("" when not known).
+UNREAD_CAUSES = ("card", "forge", "files")
 #: The holds that are the serial paths', not the areas'.
 SERIAL_KINDS = (SERIAL, SERIAL_UNREAD, SERIAL_REFUSED)
 
@@ -50,12 +55,14 @@ class Hold(NamedTuple):
     `unknown` (one of them has none) or `unread` (one of them could not be read). For `unread`,
     `unread` names WHICH card could not be read — the one ahead, or the waiting card itself — so
     its sentence says which; "" otherwise. For a serial hold (`SERIAL_KINDS`, #1323) `area` is the
-    kind and `detail` is what it names: the serial path, the cause a read failed, or the sentence
-    the manifest's list was refused with."""
+    kind; `detail` is the serial path, what a failing read answered, or the entry the manifest's
+    list was refused for; and `cause` is which read failed or why the list was refused — a word
+    each reader says in its own language, never a sentence in one (review F3)."""
     behind: str
     area: str
     unread: str = ""
     detail: str = ""
+    cause: str = ""
 
 
 def is_on(project, lane: int) -> bool:
@@ -78,7 +85,7 @@ def _shared(mine: Sequence[str] | None, theirs: Sequence[str] | None) -> str:
 
 
 def _serial_hold(ref: str, other: str, serials: Mapping[str, Sequence[str] | None],
-                 cause: Mapping[str, str]) -> Hold | None:
+                 cause: Mapping[str, Sequence[str]]) -> Hold | None:
     """The hold between `ref` and the card `other` ahead of it on a serial path, or None."""
     mine, theirs = serials.get(ref, []), serials.get(other, [])
     if mine is not None and theirs is not None:
@@ -87,8 +94,9 @@ def _serial_hold(ref: str, other: str, serials: Mapping[str, Sequence[str] | Non
     if mine is not None and not mine:
         return None            # it touches no serial path: what the other touches cannot meet it
     unread = ref if mine is None else other
-    return Hold(behind=other, area=SERIAL_UNREAD, unread=unread,
-                detail=str(cause.get(unread) or "the read failed"))
+    why, answered = (list(cause.get(unread) or ()) + ["", ""])[:2]
+    return Hold(behind=other, area=SERIAL_UNREAD, unread=unread, cause=str(why),
+                detail=str(answered))
 
 
 def _bare(ref: object) -> str:
@@ -99,8 +107,8 @@ def decide(order: Sequence[str], running: Sequence[str],
            areas: Mapping[str, Sequence[str] | None], *,
            depends_on: Mapping[str, Sequence[str]] | None = None,
            serials: Mapping[str, Sequence[str] | None] | None = None,
-           serial_cause: Mapping[str, str] | None = None,
-           serial_refused: str = ""
+           serial_cause: Mapping[str, Sequence[str]] | None = None,
+           serial_refused: Sequence[str] | None = None
            ) -> tuple[list[str], dict[str, Hold]]:
     """`(kept, held)`: of `order`, the cards that start in this scan, in order, and for each card
     held for an overlap the `Hold` that says behind which card and in which area.
@@ -120,8 +128,8 @@ def decide(order: Sequence[str], running: Sequence[str],
 
     `serials` is each card's serial paths it touches (None: could not be read) — None for the
     whole argument is a project with no serial paths, and the decision is #1163's exactly;
-    `serial_cause` says why a card's could not be read; `serial_refused` is the sentence a manifest
-    whose serial list was refused carries."""
+    `serial_cause` is, for a card whose could not be read, `(which read, what it answered)`;
+    `serial_refused` is `[cause, entry]` of a manifest whose serial list was refused."""
     ahead = [str(r) for r in running if r not in (None, "")]
     runs = {_bare(r) for r in ahead}
     waits_on = {_bare(k): {_bare(d) for d in v} for k, v in (depends_on or {}).items()}
@@ -138,7 +146,8 @@ def decide(order: Sequence[str], running: Sequence[str],
         # THE SERIAL PATHS FIRST, against every card ahead: the sentence names the path
         for other in ahead:
             if serial_refused:
-                hold = Hold(behind=other, area=SERIAL_REFUSED, detail=serial_refused)
+                hold = Hold(behind=other, area=SERIAL_REFUSED, cause=str(serial_refused[0]),
+                            detail=str(serial_refused[1]) if len(serial_refused) > 1 else "")
             elif serials is not None:
                 hold = _serial_hold(ref, other, serials, serial_cause or {})
             if hold is not None:

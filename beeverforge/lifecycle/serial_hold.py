@@ -49,19 +49,34 @@ def _write(project, card: str, event, *, why: str, facts: dict, tracker) -> bool
     return moved.recorded
 
 
-def record_held(project, card: str, hold, *, said: str = "", tracker=None) -> bool:
-    """Record that `card` waits behind `hold.behind` on a serial path, and say whether it is on the
-    record. A wait already recorded as the same one is not recorded again."""
-    from beeverforge.lifecycle.table import CardEvent
+#: The facts that say which wait it is. `detail` is not among them for a read that failed: what a
+#: forge answered changes from one scan to the next (a timeout, then a 502) while the wait is one.
+_THE_WAIT = ("behind", "cause", "path", "reason", "unread")
+
+
+def _facts(hold) -> dict:
     from beeverforge.runtime.overlap import SERIAL
 
-    facts = {"behind": str(hold.behind), "cause": str(hold.area),
-             "path": str(hold.detail) if hold.area == SERIAL else "",
-             "detail": str(hold.detail)}
+    return {"behind": str(hold.behind), "cause": str(hold.area),
+            "path": str(hold.detail) if hold.area == SERIAL else "",
+            "reason": str(getattr(hold, "cause", "") or ""),
+            "unread": str(getattr(hold, "unread", "") or ""),
+            "detail": str(hold.detail)}
+
+
+def record_held(project, card: str, hold, *, said: str = "", tracker=None) -> bool:
+    """Record that `card` waits behind `hold.behind` on a serial path, and say whether it is on the
+    record. A wait already recorded as the same one is not recorded again. The facts name the card
+    it waits behind and the path (`behind`, `path`), the kind of hold (`cause`), which read failed
+    or why the list was refused (`reason`), and the path, the entry or what the failing read
+    answered (`detail`)."""
+    from beeverforge.lifecycle.table import CardEvent
+
+    facts = _facts(hold)
     try:
         last = _latest(project, card, tracker)
         if (last is not None and last.event == CardEvent.HELD_BEHIND.value
-                and all(last.facts.get(k) == v for k, v in facts.items())):
+                and all(last.facts.get(k, "") == facts[k] for k in _THE_WAIT)):
             return True
         return _write(project, card, CardEvent.HELD_BEHIND, why=said, facts=facts, tracker=tracker)
     except Exception as exc:
@@ -79,7 +94,7 @@ def record_lifted(project, card: str, *, tracker=None) -> bool:
         last = _latest(project, card, tracker)
         if last is None or last.event != CardEvent.HELD_BEHIND.value:
             return False
-        facts = {k: last.facts.get(k, "") for k in ("behind", "cause", "path", "detail")}
+        facts = {k: last.facts.get(k, "") for k in (*_THE_WAIT, "detail")}
         return _write(project, card, CardEvent.HOLD_LIFTED, why=LIFTED_WHY, facts=facts,
                       tracker=tracker)
     except Exception as exc:

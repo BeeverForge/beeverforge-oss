@@ -1225,22 +1225,22 @@ async def _the_area_map_in_its_budget(project) -> dict[str, list[str]] | None:
         return None
 
 
-def _the_serial_paths_of(project) -> tuple[list[str], str] | None:
-    """The project's serial paths and the sentence its manifest refused them with (#1323), read the
-    way `_the_area_map_of` reads the area map. None when the manifest could not be read: the scan
-    then holds a card for the areas alone, as it did before there were serial paths."""
+def _the_serial_paths_of(project) -> tuple[list[str], list[str]] | None:
+    """The project's serial paths and, when its manifest refused them, `[cause, entry]` (#1323),
+    read the way `_the_area_map_of` reads the area map. None when the manifest could not be read:
+    the scan then holds a card for the areas alone, as it did before there were serial paths."""
     try:
         from beeverforge.loader import load_manifest
 
         manifest = load_manifest(project)
-        return list(manifest.serial_paths), str(manifest.serial_paths_problem or "")
+        return list(manifest.serial_paths), list(manifest.serial_paths_refused)
     except Exception as exc:
         activity.logger.info("no serial paths read for %s (%s)", getattr(project, "name", "?"),
                              str(exc)[:120])
         return None
 
 
-async def _the_serial_paths_in_its_budget(project) -> tuple[list[str], str] | None:
+async def _the_serial_paths_in_its_budget(project) -> tuple[list[str], list[str]] | None:
     """`_the_serial_paths_of`, off the event loop and bounded: not read in its budget, not read."""
     try:
         return await asyncio.wait_for(asyncio.to_thread(_the_serial_paths_of, project),
@@ -1253,9 +1253,10 @@ async def _the_serial_paths_in_its_budget(project) -> tuple[list[str], str] | No
 
 async def _what_each_card_touches_on_a_serial_path(
         project, globs: list[str], area_map, admitted: list[str], running: list[str],
-        cards: dict[str, object]) -> tuple[dict[str, list[str] | None], dict[str, str]]:
+        cards: dict[str, object]) -> tuple[dict[str, list[str] | None], dict[str, tuple[str, str]]]:
     """`(serials, causes)` (#1323): for each waiting card and each running one, the serial paths it
-    touches, or None with the cause when that could not be read.
+    touches — or None, and in `causes` which read failed (`overlap.UNREAD_CAUSES`) and what it
+    answered, when that could not be read.
 
     THE PLATFORM READS: the cards (the board, already read by this scan or by `get_ticket`) and,
     for each RUNNING card, its pull request's own files (`pr_for_head`, `changed_files`, each
@@ -1267,41 +1268,44 @@ async def _what_each_card_touches_on_a_serial_path(
     from beeverforge.namespace import job_branch
 
     serials: dict[str, list[str] | None] = {}
-    causes: dict[str, str] = {}
+    causes: dict[str, tuple[str, str]] = {}
     for ref in admitted:
         if cards.get(ref) is None:
-            serials[ref], causes[ref] = None, "the card could not be read"
+            serials[ref], causes[ref] = None, ("card", "")
         else:
             serials[ref] = _areas.serial_touched(cards[ref], area_map, globs)
-    forge, forge_cause = None, ""
+    forge, unreached = None, ""
     if running:
         try:
             forge = _forge_for(project)
-        except Exception as exc:
-            forge_cause = f"the forge could not be reached ({str(exc)[:100]})"
+        except Exception as exc:  # noqa: BLE001 — an unreached forge holds, never guesses
+            unreached = str(exc)[:120] or type(exc).__name__
     for ref in running:
         card = cards.get(ref)
         if card is None:
-            serials[ref], causes[ref] = None, "the card could not be read"
+            serials[ref], causes[ref] = None, ("card", "")
             continue
-        files: list[str] = []
+        step = "forge"
         try:
             if forge is None:
-                raise RuntimeError(forge_cause)
+                raise RuntimeError(unreached)
+            files: list[str] = []
             pr = await asyncio.wait_for(
                 asyncio.to_thread(forge.pr_for_head, job_branch(ref.lstrip("#"))), timeout=30)
             if pr and callable(getattr(forge, "changed_files", None)):
+                step = "files"
                 changed = await asyncio.wait_for(
                     asyncio.to_thread(changed_files_of, forge, pr=str(pr)), timeout=60)
                 if changed is None:
-                    raise RuntimeError("the files of its pull request could not be read")
+                    raise RuntimeError(f"no list of the files of {pr}")
                 files = [c.path for c in changed]
             serials[ref] = _areas.serial_touched(card, area_map, globs, files=files)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — an unread card is held on, never guessed at
+            answered = str(exc)[:120] or type(exc).__name__
             activity.logger.warning("BEEVERFORGE_SERIAL_UNREAD #%s: what it touches could not be "
-                                    "read (%s) — a card that touches a serial path waits",
-                                    ref.lstrip("#"), str(exc)[:120])
-            serials[ref], causes[ref] = None, str(exc)[:120] or type(exc).__name__
+                                    "read (%s: %s) — a card that touches a serial path waits",
+                                    ref.lstrip("#"), step, answered)
+            serials[ref], causes[ref] = None, (step, answered)
     return serials, causes
 
 
@@ -1316,7 +1320,8 @@ def _record_the_serial_waits(project, tracker, admitted: list[str], held: dict) 
         hold = held.get(ref)
         if hold is not None and hold.area in overlap.SERIAL_KINDS:
             said = lanes.said_overlaps(project.name, ref, hold.behind, hold.area,
-                                       unread=hold.unread, detail=hold.detail, language=language)
+                                       unread=hold.unread, detail=hold.detail, cause=hold.cause,
+                                       language=language)
             serial_hold.record_held(project, ref, hold, said=said, tracker=tracker)
         else:
             serial_hold.record_lifted(project, ref, tracker=tracker)
@@ -7475,14 +7480,15 @@ async def not_beside_an_overlapping_card(project, lane: int, running: list, admi
     depends = {ref: card_waits(read.get(ref)) for ref in admitted}
     if serial is _READ_THE_MAP:
         serial = await _the_serial_paths_in_its_budget(project)
-    globs, refused = serial if serial is not None else ([], "")
-    serials, causes = None, {}
+    globs, refused = serial if serial is not None else ([], [])
+    serials: dict[str, list[str] | None] | None = None
+    causes: dict[str, tuple[str, str]] = {}
     if globs and not refused:
         serials, causes = await _what_each_card_touches_on_a_serial_path(
             project, globs, area_map if isinstance(area_map, dict) else {}, admitted,
             theirs, cards)
     kept, held = overlap.decide(admitted, theirs, found, depends_on=depends, serials=serials,
-                                serial_cause=causes, serial_refused=refused)
+                                serial_cause=causes, serial_refused=refused or None)
     if globs or refused:
         await asyncio.to_thread(_record_the_serial_waits, project, tracker, admitted, held)
     for ref, hold in held.items():
