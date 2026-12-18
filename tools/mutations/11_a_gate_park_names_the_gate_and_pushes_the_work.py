@@ -385,6 +385,6 @@ MUTATIONS = [
     # ── claim 10: Resume ──────────────────────────────────────────────────────────────────────
     ("a Resume prepares from the base, so it continues nothing",
      MACHINE,
-     "                checkout_existing=resuming,\n",
+     "                checkout_existing=from_the_branch,\n",
      "                checkout_existing=False,\n"),
 ]
