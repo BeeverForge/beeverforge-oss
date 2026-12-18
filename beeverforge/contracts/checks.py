@@ -101,6 +101,15 @@ NOTHING_RAN, ADVISORY = "none", "advisory"
 
 #: Why a person is asked.
 NO_EVIDENCE = "no-evidence"
+#: …a declared check's findings are of a head the pull request has left: the review of the head a
+#: repair just pushed is still to come, and the watch waits for it (#1206).
+STALE = "stale-findings"
+#: …a declared check ended with a verdict that has no findings ("Inconclusive", "Review
+#: unavailable"): it is re-run once, and then a person is asked (#1206).
+INCONCLUSIVE = "inconclusive"
+#: THE CLAUSE A FORGE SAYS WHEN THE COMMENT IT FOUND NAMES AN OLDER HEAD — written once, here,
+#: because the table tells that cause from every other by it (`_findings_of`).
+OLDER_HEAD = "names an older commit than the pull request's head"
 
 #: THE FIRST LINE OF THE EVIDENCE OF A CHECK THAT DECLARES WHERE ITS FINDINGS LIVE. The platform
 #: writes it, ahead of the findings, so the repair pass is told it is acting on a review's
@@ -137,6 +146,12 @@ class Check(BaseModel):
     #: For a check that declared where its findings live and gave none: why, in a clause a person
     #: can act on ("no comment starts with its marker"). "" for every other check.
     cause: str = ""
+    #: The project declared where this check's findings live (#1205): the row says so.
+    declared: bool = False
+    #: A declared check whose status says it ended without a verdict (`checks.<name>.inconclusive`).
+    inconclusive: bool = False
+    #: A declared check whose findings are of an older head than the pull request's.
+    stale: bool = False
 
     @property
     def failing(self) -> bool:
@@ -166,6 +181,8 @@ def from_row(row: object) -> Check | None:
         evidence=str(row.get("evidence") or ""),
         url=str(row.get("url") or ""),
         remedy=str(row.get("remedy") or ""),
+        declared=row.get("declared") is True,
+        inconclusive=row.get("inconclusive") is True,
     )
 
 
@@ -195,6 +212,12 @@ class CiDecision(BaseModel):
     #: `MOST_EVIDENCE_CHARS`): `checks` still names every one.
     #: Empty on every decision recorded before it, which then parks with its first line alone.
     failing: list[Check] = Field(default_factory=list)
+    #: THE DECLARED CHECKS A PERSON IS ASKED ABOUT (#1206): their findings are in the comment the
+    #: project declared, so the tech lead's take on the park is never to skip them.
+    declared: list[str] = Field(default_factory=list)
+    #: The head the pull request had when `why` is `stale-findings`, so the watch can tell a head
+    #: that moved from one still waiting for its review. "" otherwise, and in every older history.
+    head: str = ""
     #: THE BLOCKING CHECKS FAILING BESIDE THEM THAT NO REPAIR IS ABOUT: one with no log (a status
     #: another app posted, red beside a failed build) or one a person settles. A park names EACH
     #: failing check, not only the ones a repair could read, so these travel too — their name, link
@@ -263,6 +286,17 @@ def for_the_history(decision: CiDecision) -> CiDecision:
     return decision.model_copy(update={"evidence": kept})
 
 
+def _kept(evidence: str) -> str:
+    """What the history and the park's note keep of one check's evidence: a log keeps the lines
+    that say why, and a review's findings keep their FIRST lines — a review is read from the top,
+    and the cut a log gets would keep only its closing lines (#1206)."""
+    if not carries_findings(evidence):
+        return bounded_evidence(evidence)
+    if len(evidence) <= MOST_EVIDENCE_CHARS:
+        return evidence
+    return evidence[:MOST_EVIDENCE_CHARS].rsplit("\n", 1)[0]
+
+
 def _names(checks: list[Check]) -> str:
     return ", ".join(f"'{c.name}'" for c in checks)
 
@@ -300,7 +334,7 @@ def decide(checks: list[Check]) -> CiDecision:
             unrepaired=unrepaired,
             evidence="\n\n".join(dict.fromkeys(c.evidence.strip() for c in fixable)),
             advisory=advisory,
-            failing=[c.model_copy(update={"evidence": bounded_evidence(c.evidence)})
+            failing=[c.model_copy(update={"evidence": _kept(c.evidence)})
                      for c in fixable[:MOST_KEPT]])
 
     process = [c for c in failing if c.kind == PROCESS]
@@ -315,6 +349,11 @@ def decide(checks: list[Check]) -> CiDecision:
     explained = [c for c in blind if c.cause]
     blind = [c for c in blind if not c.cause]
     for c in explained:
+        if c.inconclusive:
+            said.append(f"'{c.name}' ended without a verdict ({c.cause}), so there are no "
+                        f"findings to repair. Read it on the forge"
+                        + (f" ({c.url})" if c.url else "") + " and run it again.")
+            continue
         said.append(f"'{c.name}' is failing and its findings are not readable: {c.cause}. "
                     f"Read it on the forge" + (f" ({c.url})" if c.url else "")
                     + " and fix or re-run what is behind it.")
@@ -326,9 +365,21 @@ def decide(checks: list[Check]) -> CiDecision:
             f"pass could act on — read {'it' if len(blind) == 1 else 'them'} on the forge"
             + (f" ({where})" if where else "") + " and fix or re-run what is behind "
             f"{'it' if len(blind) == 1 else 'them'}.")
+    # WHY, WHEN THE ONLY CHECKS LEFT ARE DECLARED ONES WITH ONE CAUSE (#1206): a verdict with no
+    # findings is re-run, and findings of a head that is gone are waited for. Anything else — a
+    # build with no log beside them, a missing comment — is the old ask.
+    why = NO_EVIDENCE
+    if process:
+        why = PROCESS
+    elif explained and not blind:
+        if all(c.inconclusive for c in explained):
+            why = INCONCLUSIVE
+        elif all(c.stale for c in explained):
+            why = STALE
     return CiDecision(
-        verdict="failure", action=ASK, checks=[c.name for c in failing],
-        why=PROCESS if process else NO_EVIDENCE, note=" ".join(said), advisory=advisory)
+        verdict="failure", action=ASK, checks=[c.name for c in failing], why=why,
+        note=" ".join(said), advisory=advisory,
+        declared=[c.name for c in failing if c.declared])
 
 
 def declares_no_checks(forge: object) -> bool:
@@ -374,7 +425,14 @@ def read(forge: object, pr: str) -> list[Check]:
     ordinary = [c for c in blind if c.name not in declared]
     for c in blind:
         if c.name in declared:
+            c.declared = True
+            if c.inconclusive:
+                # A VERDICT WITH NO FINDINGS: its comment, if any, requested no change, so none is
+                # read and none is handed to an agent
+                c.cause = "its status says the review did not reach a verdict"
+                continue
             c.evidence, c.cause = _findings_of(forge, pr, c.name)
+            c.stale = OLDER_HEAD in c.cause
     if ordinary:
         logs = str(forge.failed_ci_logs(pr=pr) or "")
         for c in ordinary:

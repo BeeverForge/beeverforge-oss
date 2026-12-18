@@ -328,6 +328,14 @@ THE_NAMED_CHECK_PASSED = "passed"
 HELD_WHATEVER_A_CHECK_SAYS = "held"
 
 
+class RerunCheckInput(BaseModel):
+    """Run a declared check of a pull request again (`rerun_declared_check`, #1206)."""
+
+    project: str
+    pr_url: str
+    name: str
+
+
 class MergeCheckInput(BaseModel):
     project: str
     pr_url: str
@@ -1264,6 +1272,10 @@ class CoordinatorItem(BaseModel):
     context: str = ""
     options: list[dict] = []  # [{key,label,consequence,recommended}]
     note: str = ""
+    #: The declared checks (`checks:` in the manifest) the park is about, whose findings are in the
+    #: comment the project declared for them (#1206). Empty for every other park, and on every
+    #: item recorded before it.
+    declared_checks: list[str] = []
 
 
 class CoordinatorSayInput(BaseModel):

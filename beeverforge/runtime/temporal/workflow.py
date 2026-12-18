@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-from collections.abc import Coroutine, Mapping
+from collections.abc import Coroutine, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from types import MappingProxyType
 from typing import Any
@@ -50,9 +50,11 @@ with workflow.unsafe.imports_passed_through():
     )
     from beeverforge.contracts.checks import (
         ASK,
+        INCONCLUSIVE,
         NOTHING_RAN,
         PROCESS,
         REPAIR,
+        STALE,
         CiDecision,
         advisory_note,
         nothing_ran_note,
@@ -154,6 +156,7 @@ with workflow.unsafe.imports_passed_through():
         release_claim,
         release_prod,
         repair_ci,
+        rerun_declared_check,
         review_pr,
         run_contents,
         run_job,
@@ -225,6 +228,7 @@ with workflow.unsafe.imports_passed_through():
         ReadyForYouInput,
         ReleaseInput,
         ReReviewSaidInput,
+        RerunCheckInput,
         ReviewLoopInput,
         ReviewPassInput,
         RunContentsInput,
@@ -374,6 +378,11 @@ _DEAF_WHILE_RED = (
     "failing, so none can reach it right now — merge or close the pull request on the forge "
     "itself, or answer once the checks stop failing")
 _CI_REPAIR_MAX = 2
+#: HOW LONG THE WATCH WAITS FOR A DECLARED REVIEW CHECK TO SPEAK ABOUT A HEAD (#1206): for the
+#: comment to name the head a repair pushed, or for a re-run to give a verdict. A review queues
+#: behind others and reads a whole diff, so this is longer than a build; past it a person is asked,
+#: with the reason. Restarted when the pull request's head moves.
+_FINDINGS_WAIT = timedelta(minutes=45)
 #: How long the merge watch waits for a first check to report before it says that nothing ran
 #: (#184). A pull request a second old has had no time to be looked at — GitHub registers its
 #: workflows' checks within a minute or so of the push — so silence is waited on first; past this
@@ -2438,6 +2447,7 @@ class JobWorkflow:
     async def _wait_operator(
         self, kind: str, result: RunResult, timeout: timedelta, default: str,
         hears: Mapping[str, object] = _HEARS_NOTHING, acting: dict | None = None,
+        declared: Sequence[str] = (),
     ) -> tuple[str, str | None, bool]:
         """Park the job — hold the floor, burn no compute — exposing the reason (and, when the
         stage asked a question, its OPTIONS) to every channel via `awaiting_action`, and return
@@ -2530,7 +2540,8 @@ class JobWorkflow:
                         job_id=workflow.info().workflow_id, kind=result.decision.stage,
                         question=result.decision.question, context=result.decision.context,
                         options=[o.model_dump() for o in result.decision.options],
-                        note=result.note or ""),
+                        note=result.note or "",
+                        declared_checks=list(declared)),
                     start_to_close_timeout=timedelta(minutes=1), retry_policy=_ONCE)
             except Exception:  # noqa: BLE001 — advice is additive; never block the park
                 workflow.logger.warning(
@@ -3017,6 +3028,24 @@ class JobWorkflow:
             await workflow.sleep(_CI_POLL if elapsed < _CI_FAST_WINDOW else _CI_SLOW_POLL)
         return "timeout"
 
+    async def _run_the_review_again(self, params: JobParams, pr_url: str,
+                                    asked: CiDecision) -> str:
+        """Run again the declared checks the table found without a verdict (#1206): `""` when the
+        forge took every order, else the sentence saying why not, for the person who is asked.
+        One attempt: a failure is the answer, said, not retried into a second dispatch."""
+        said: list[str] = []
+        for name in asked.declared or asked.checks:
+            try:
+                why = await workflow.execute_activity(
+                    rerun_declared_check,
+                    RerunCheckInput(project=params.project, pr_url=pr_url, name=name),
+                    start_to_close_timeout=timedelta(minutes=2), retry_policy=_ONCE)
+            except Exception as exc:  # said: the person asked is told why it was not re-run
+                why = f"'{name}' could not be re-run ({str(exc)[:120]})"
+            if why:
+                said.append(why)
+        return "; ".join(said)
+
     async def _decide_merge(
         self, params: JobParams, result: RunResult, kind: str, *,
         asked: CiDecision | None = None, heard: bool = False,
@@ -3119,8 +3148,10 @@ class JobWorkflow:
                 tl_voice.say(tl_voice.NARRATION, "park.decision", params.language,
                              issue=params.issue, question=dr.question, note=note, keys=keys),
                 "needs_action")
-        return await self._wait_operator("impediment", parked, timedelta(days=3650), "skip",
-                                         hears=self._hears_adjust(params, result, heard))
+        return await self._wait_operator(
+            "impediment", parked, timedelta(days=3650), "skip",
+            hears=self._hears_adjust(params, result, heard),
+            declared=tuple(asked.declared) if kind == "check" and asked else ())
 
     def _hears_adjust(self, params: JobParams, result: RunResult,
                       heard: bool) -> Mapping[str, object]:
@@ -3230,6 +3261,10 @@ class JobWorkflow:
         pause_resumes = 0
         rebases = 0  # times we've auto-updated a BEHIND PR (bounded by _REBASE_MAX)
         quiet_since = None  # since when no check has reported on the PR (#184), or None
+        # A DECLARED REVIEW CHECK WAITED ON (#1206): the head whose review is awaited and since
+        # when; when a re-run was ordered and what the forge said of it. State, not commands.
+        waiting_head, waiting_since = "", None
+        rerun_at, rerun_said = None, ""
         while workflow.now() < deadline:
             self._watch_the_ending(params, pr_url)
             status = await self._or_it_ended(self._pr_status(params, pr_url))
@@ -3360,6 +3395,35 @@ class JobWorkflow:
                 # ASKED, with the check's name and its remedy, the way a pull request that will
                 # not merge is: inside the watch, so the answer goes back to reading the checks
                 # and not through an agent pass. No agent runs and no repair attempt is spent.
+                if asked.why in (STALE, INCONCLUSIVE) and (
+                        asked.why == INCONCLUSIVE or attempts > 0) and workflow.patched(
+                            "a-review-check-is-waited-for-and-re-run"):
+                    if asked.why == STALE:
+                        # THE REVIEW OF THE HEAD A REPAIR PUSHED IS STILL TO COME (#1206): its
+                        # status is red and its comment still names the old head, whose verdict
+                        # is no evidence. Waited for, bounded, and restarted by a head that moves.
+                        if waiting_since is None or asked.head != waiting_head:
+                            waiting_head, waiting_since = asked.head, workflow.now()
+                        waited = workflow.now() - waiting_since < _FINDINGS_WAIT
+                        said_now = "waiting for the review of the head the repair pass pushed"
+                    else:
+                        # A VERDICT WITH NO FINDINGS IS RUN AGAIN ONCE, NEVER REPAIRED (#1206)
+                        if rerun_at is None:
+                            rerun_said = await self._run_the_review_again(params, pr_url, asked)
+                            rerun_at = workflow.now()
+                        waited = (not rerun_said
+                                  and workflow.now() - rerun_at < _FINDINGS_WAIT)
+                        said_now = "the review was run again — waiting for its verdict"
+                        asked = asked.model_copy(update={"note": (
+                            f"{asked.note} " + (
+                                f"The factory ran it again and could not: {rerun_said}."
+                                if rerun_said else
+                                "The factory ran it again once and it still has no verdict."))})
+                    if waited:
+                        self._merge_wait = {"pr_url": pr_url, "auto": bool(result.auto_merge),
+                                            "note": f"{said_now} ({', '.join(asked.checks)})"}
+                        await self._rest(_CI_POLL, heard)
+                        continue
                 act, choice, by_a_person = await self._decide_merge(
                     params, result, "check", asked=asked, heard=heard)
                 if act == "skip" or choice == "skip":
@@ -3385,6 +3449,7 @@ class JobWorkflow:
                         hold_cause=CAUSE_CODE,
                     )
                 attempts += 1
+                rerun_at, rerun_said = None, ""  # a new head's review is run again on its own
                 # THE REVIEWER READ THE OLD DIFF (#153) — a repair pass rewrites the pull request,
                 # so the verdict stops describing it the moment this activity pushes.
                 self._the_reviewed_code_is_gone(

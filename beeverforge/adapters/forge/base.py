@@ -969,6 +969,27 @@ def rerun_failed_of(forge: object, pr: str) -> Reran | RerunRefused | None:
     return Reran(names, left=left)
 
 
+def rerun_check_of(forge: object, pr: str, name: str) -> Reran | RerunRefused | None:
+    """Run the declared check `name` of `pr` again (#1206): the names re-run, why the forge
+    refused, or `None` when the row can re-run nothing. `rerun_check` when the row has it, else
+    `rerun_failed_of`'s answer. Every answer is `rerun_failed_of`'s: a refusal is a value, never
+    an exception, and an answer that is not a list of names is a refusal."""
+    ask = getattr(forge, "rerun_check", None)
+    if not callable(ask):
+        return rerun_failed_of(forge, pr)
+    try:
+        names = ask(pr=pr, name=name)
+    except RerunRefused as said:
+        return said
+    except Exception as exc:  # a re-run that raised is a refusal, not "nothing"
+        return RerunRefused(f"{display_name(forge)} could not re-run '{name}' "
+                            f"({str(exc)[:300]})")
+    if not isinstance(names, list) or not all(isinstance(n, str) for n in names):
+        return RerunRefused(f"{display_name(forge)} answered something that is not a list of "
+                            "re-run checks")
+    return Reran(names)
+
+
 def description_ceiling(forge: object) -> tuple[int, Callable[[str], int]] | None:
     """The longest description `forge` accepts, and how it counts — or None: no declared limit.
 

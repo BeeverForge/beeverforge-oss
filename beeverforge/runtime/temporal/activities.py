@@ -37,12 +37,18 @@ from temporalio.exceptions import ApplicationError, ApplicationErrorCategory
 from beeverforge import gitpin
 from beeverforge.adapters.board.columns import CANONICAL_COLUMNS
 from beeverforge.adapters.channel.registry import channel_destination
-from beeverforge.adapters.forge.base import force_merge_at
+from beeverforge.adapters.forge.base import (
+    RerunRefused,
+    force_merge_at,
+    head_sha_of,
+    rerun_check_of,
+)
 from beeverforge.adapters.sandbox.registry import installed_box_traits, remote_box
 from beeverforge.adapters.sandbox.stopping import Stop
 from beeverforge.contracts import JobState, RunResult
 from beeverforge.contracts.checks import (
     NOTHING_RAN,
+    STALE,
     CiDecision,
     carries_findings,
     decide,
@@ -122,6 +128,7 @@ from beeverforge.runtime.temporal.io import (
     ReleaseInput,
     ReportInput,
     ReReviewSaidInput,
+    RerunCheckInput,
     ReviewLoopInput,
     ReviewPassInput,
     RunContentsInput,
@@ -4958,9 +4965,44 @@ async def read_ci_checks(inp: MergeCheckInput) -> CiDecision:
         # and does not wait on — or hand to a person — a reading that is the forge's whole answer
         if made.verdict == NOTHING_RAN and declares_no_checks(forge):
             return made.model_copy(update={"nothing_expected": True})
+        if made.why == STALE:
+            # THE HEAD A REVIEW IS WAITED FOR ON (#1206), so the watch tells a head that moved from
+            # one that is only slow. Read only for this decision: no other pays the extra read.
+            return made.model_copy(update={"head": head_sha_of(forge, inp.pr_url)})
         return made
 
     return await asyncio.to_thread(decided)
+
+
+@activity.defn
+async def rerun_declared_check(inp: RerunCheckInput) -> str:
+    """Run a declared check of the pull request again (#1206): `""` when the forge took the order,
+    else ONE SENTENCE saying why not, in the forge's words — the merge watch asks a person with it.
+
+    NEVER RAISES: a refusal is the answer this activity exists to give, and an unreadable manifest
+    or a forge that cannot re-run anything is said as what it is. Side effect, so asked once (the
+    workflow runs it with one attempt): a second dispatch of a review is harmless but pointless."""
+
+    def ask() -> str:
+        from beeverforge.runtime.failure_evidence import scrubbed
+
+        try:
+            forge = _forge_reading_declared_checks(ProjectRegistry().get(inp.project), inp.pr_url)
+            reran = rerun_check_of(forge, inp.pr_url, inp.name)
+        except Exception as exc:  # said: the watch asks a person, who is told why
+            activity.logger.warning("could not re-run '%s' on %s (%s)", inp.name, inp.pr_url,
+                                    str(exc)[:160])
+            return f"'{inp.name}' could not be re-run ({scrubbed(str(exc))[:160]})"
+        if reran is None:
+            return f"this forge has no re-run for '{inp.name}'"
+        if isinstance(reran, RerunRefused):
+            return f"the forge refused to re-run '{inp.name}': {scrubbed(str(reran))[:240]}"
+        if not reran:
+            return (f"the project declared no re-run for '{inp.name}' (`rerun_workflow`) and the "
+                    "forge has no failed job of it to re-run")
+        return ""
+
+    return await asyncio.to_thread(ask)
 
 
 @activity.defn
@@ -7593,6 +7635,37 @@ async def start_jobs(inp: StartJobsInput) -> list[str]:
 
 
 # --- the project's tech-lead coordinator (v0: advisory) --------------------------------
+def _declared_findings_brief(names: list[str]) -> str:
+    """What the tech lead is told about a park for a check whose findings the project declared
+    (#1206): where they are, and that dropping the work is not the take. Platform words, apart from
+    the park's own text, which stays data."""
+    named = ", ".join(f"'{n}'" for n in names)
+    return (f"THE CHECK(S) {named} PUBLISH THEIR FINDINGS in the declared comment of the pull "
+            "request (the one the project declared for them in `checks:` of its manifest), not in "
+            "a build log: a person reads that comment, and the factory repairs from it. Never "
+            "recommend `skip` for this park: "
+            "it would drop work whose review already says what to change. Recommend the option "
+            "that re-reads the checks once the person has dealt with the check, and say where "
+            "the findings are.\n\n")
+
+
+def _never_skip_findings(advice, item: CoordinatorItem):
+    """THE RULE IN CODE, NOT ONLY IN THE BRIEF (#1206): a take that recommends `skip` for a park
+    about a declared check is changed to the option the platform marked recommended, and says so
+    in its watch-outs. A model's reading of a brief is not a gate."""
+    if advice.recommend.strip().lower() != "skip":
+        return advice
+    keep = next((str(o.get("key")) for o in item.options if o.get("recommended")), "") or next(
+        (str(o.get("key")) for o in item.options if str(o.get("key")).lower() != "skip"), "")
+    if not keep:
+        return advice
+    named = ", ".join(f"'{n}'" for n in item.declared_checks)
+    said = (f"`skip` would drop work: the findings of {named} are in the comment the project "
+            f"declared for it, so `{keep}` is recommended instead.")
+    return advice.model_copy(update={
+        "recommend": keep, "watch_outs": f"{said} {advice.watch_outs}".strip()[:400]})
+
+
 def _do_coordinate(item: CoordinatorItem) -> dict:
     """Reason as the project's tech lead over a parked decision and return a humanized briefing
     + a recommended option. v0 is ADVISORY — it never acts; a human still decides. Also posts
@@ -7618,7 +7691,8 @@ def _do_coordinate(item: CoordinatorItem) -> dict:
         f"Question to the human: {item.question}\n\n"
         + (f"Context: {item.context}\n\n" if item.context else "")
         + f"Options offered:\n{opts}\n\n"
-        "Give your tech-lead briefing as the json block (summary, recommend <one option key>, "
+        + (_declared_findings_brief(item.declared_checks) if item.declared_checks else "")
+        + "Give your tech-lead briefing as the json block (summary, recommend <one option key>, "
         "rationale, watch_outs)."
     )
     tmp = Path(tempfile.mkdtemp(prefix="beeverforge-coordinator-"))
@@ -7637,6 +7711,8 @@ def _do_coordinate(item: CoordinatorItem) -> dict:
         # `tmp` is the sandbox root for the advise call and is dead the moment it returns. Without
         # this the worker — which never restarts — kept one directory per PARKED DECISION forever.
         shutil.rmtree(tmp, ignore_errors=True)
+    if advice is not None and item.declared_checks:
+        advice = _never_skip_findings(advice, item)
     if advice is None:
         logs.announce(activity.logger, f"BEEVERFORGE_COORDINATOR: no parseable advice for "
                                        f"{item.project}#{item.issue}", logging.WARNING)

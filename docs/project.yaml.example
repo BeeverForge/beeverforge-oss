@@ -116,11 +116,18 @@ validate:
 # otherwise a person is asked, with the cause. `author` is required: anybody can comment on a pull
 # request, and the findings are what the repair agent is told to change. Accepted `findings`:
 # `comment` (GitHub).
+# After a repair pushes, the watch waits (up to 45 minutes) for the comment to name the new head.
+# `inconclusive` lists the status descriptions that mean the review reached NO verdict: it is
+# re-run once, with `rerun_workflow` dispatched (`gh workflow run <file> -f <rerun_input>=<pr>`,
+# `rerun_input` is `pr` unless said) or, with none, the forge's own re-run, and then a person is
+# asked with the reason. No agent runs for a verdict with no findings.
 # checks:
 #   opus/semantic-review:
 #     findings: comment
 #     marker: "<!-- beeverforge-opus-semantic-review -->"
 #     author: github-actions
+#     inconclusive: [Inconclusive, Review unavailable]
+#     rerun_workflow: opus-semantic-review.yml
 
 # ── Preview: the product, assembled for a change, before its PR merges (ADR-0050) ──
 # Default: none — no preview of this project, and nothing changes. Declared, a card whose pull

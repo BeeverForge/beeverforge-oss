@@ -56,6 +56,7 @@ from beeverforge.adapters.github_cli import (
     refused,
 )
 from beeverforge.adapters.rate_limit import rate_limited, redact
+from beeverforge.contracts.checks import OLDER_HEAD
 
 log = logging.getLogger("beeverforge.forge.github")
 
@@ -1267,7 +1268,7 @@ class GitHubForge(ForgeAdapter):
         RAISES WHEN THE ANSWER COULD NOT BE READ, where it used to answer `[]`: an unreadable gate
         is not "no checks" now that a decision is made from these rows. The panel's reader
         already degrades an exception to "no checks shown"."""
-        rows = self._checks_json(pr, "name,bucket,state,link,workflow", required=False)
+        rows = self._checks_json(pr, "name,bucket,state,link,workflow,description", required=False)
         if not rows:
             return []
         required = {r.get("name") for r in self._checks_json(pr, "name", required=True)}
@@ -1278,11 +1279,17 @@ class GitHubForge(ForgeAdapter):
              "url": str(r.get("link") or "")}
             for r in rows
         ]
+        said = {r.get("name"): str(r.get("description") or "").strip().lower() for r in rows}
         for row in out:
-            if row["name"] in self.declared_checks:
+            declared = self.declared_checks.get(row["name"])
+            if declared is not None:
                 # A DECLARED CHECK'S FINDINGS ARE A COMMENT: it is about the code, and its link is
                 # not a run to read a log from or to re-run (`_failing_runs`)
                 row["kind"], row["declared"] = "code", True
+                # …AND ITS STATUS SAYS WHEN THE REVIEW REACHED NO VERDICT (#1206): the project's
+                # own words for it, matched on the status's description
+                words = {str(w).strip().lower() for w in getattr(declared, "inconclusive", [])}
+                row["inconclusive"] = bool(said.get(row["name"])) and said[row["name"]] in words
         return out
 
     _MARKED_COMMIT = re.compile(r"Commit:\s*`?([0-9a-f]{12,40})", re.IGNORECASE)
@@ -1345,8 +1352,8 @@ class GitHubForge(ForgeAdapter):
             return "", (f"the comment that starts with '{marker}' names no commit (`Commit: "
                         f"<sha>`), so it cannot be told to be about the pull request's head "
                         f"({head[:12]})")
-        return "", (f"the comment that starts with '{marker}' names an older commit than the "
-                    f"pull request's head ({head[:12]})")
+        return "", (f"the comment that starts with '{marker}' {OLDER_HEAD} "
+                    f"({head[:12]})")
 
     def pr_head_sha(self, *, pr: str) -> str:
         """The SHA of the pull request's HEAD commit (#1200, `forge/base.py::head_sha_of`), or ""
@@ -1623,6 +1630,34 @@ class GitHubForge(ForgeAdapter):
                 [f"gh run rerun refused {'; '.join(refusals)}"] if refusals else [])
             raise RerunRefused(f"{'; '.join(said)}{done}")
         return Reran(rerun, left=left)
+
+    def rerun_check(self, *, pr: str, name: str) -> Reran:
+        """Run a declared check again (#1206): the workflow the project declared for it,
+        dispatched with the pull request's number — `gh workflow run <file> --repo <repo> -f
+        <input>=<n>` — or, when none is declared, the forge's re-run of failed jobs.
+
+        A DECLARED CHECK IS NOT A RUN `rerun_failed` CAN FIND (its status links to the Actions run
+        of a workflow that is not the pull request's own), so without a declared workflow the
+        answer is that nothing could be re-run: `[]`, which the caller says as what it is.
+
+        RAISES `RerunRefused` in the forge's words when `gh` refuses (an App without `Actions:
+        write`, a workflow without `workflow_dispatch`)."""
+        from beeverforge.adapters.forge.base import RerunRefused
+
+        declared = self.declared_checks.get(name)
+        workflow = str(getattr(declared, "rerun_workflow", "") or "")
+        if not workflow:
+            return self.rerun_failed(pr=pr)
+        field = str(getattr(declared, "rerun_input", "") or "pr")
+        number = pr.rstrip("/").rsplit("/", 1)[-1]
+        if not number.isdigit():
+            raise RerunRefused(f"{pr} names no pull request number to give '{workflow}'")
+        got = self._gh(["workflow", "run", workflow, "--repo", self._repo_of_pr(pr),
+                        "-f", f"{field}={number}"])
+        if got.returncode != 0:
+            said = _redact(got.stderr or "").strip().removeprefix("gh: ")[-200:]
+            raise RerunRefused(f"gh workflow run {workflow} refused: {said or 'no reason given'}")
+        return Reran([name])
 
     def merge_commit_sha(self, *, pr: str) -> str | None:
         import json as _json
