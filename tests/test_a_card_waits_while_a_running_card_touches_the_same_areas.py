@@ -381,3 +381,65 @@ def test_a_real_two_lane_project_with_the_hold_off_starts_in_board_order():
 
     assert run.started[0] == [first, second]
     assert run.holds[0] == {}
+
+
+# ── the panel's "Scan TO-DO now": the same hold at the other door that starts from the queue ────
+
+def _the_button(monkeypatch, running_ids: list[str]):
+    """The panel's scan over the same board: the engine double lists `running_ids` and records
+    what the button starts. The door before the lane is answered yes for every card, so what the
+    button leaves is the hold's alone."""
+    from beeverforge.runtime import ready
+    from tests.test_the_action_layer import _AsyncReturns, _FakeTemporalClient
+
+    client = _FakeTemporalClient(running=running_ids)
+    monkeypatch.setattr("beeverforge.runtime.temporal.view.connect",
+                        lambda: _AsyncReturns(client))
+    monkeypatch.setattr("beeverforge.factory.resolve_box_image",
+                        lambda *_a, **_kw: "beeverforge-python")
+    monkeypatch.setenv("BEEVERFORGE_SANDBOX", "container")
+    monkeypatch.setattr(ready, "before_the_lane", lambda *_a, **_kw: SimpleNamespace(ok=True))
+    return client
+
+
+def _press(by=None):
+    from beeverforge import actions
+
+    return asyncio.run(actions.perform("scan", by=by or actions.SYSTEM, project="shop"))
+
+
+def test_the_scan_button_holds_the_card_beside_the_running_card_and_starts_the_disjoint_one(
+        monkeypatch, tmp_path):
+    refs = _a_board(monkeypatch, tmp_path, running={"X": "a"}, in_todo={"Y": "a", "Z": "b"})
+    engine = _the_button(monkeypatch, [f"beeverforge-shop-{refs['X']}"])
+
+    out = _press()
+
+    assert out.ok, out.message
+    assert [wf for wf, _ in engine.launched] == [f"beeverforge-shop-{refs['Z']}"]
+    assert refs["Y"] in out.data["skipped"]
+    assert lanes.said_overlaps("shop", refs["Y"], refs["X"], "a", language="en") in out.message
+
+
+def test_the_scan_button_holds_a_running_card_still_in_todo_against_an_earlier_card(
+        monkeypatch, tmp_path):
+    refs = _a_board(monkeypatch, tmp_path, running={"R": "a"}, in_todo={"A": "a"},
+                    dragged_back=("R",))
+    engine = _the_button(monkeypatch, [f"beeverforge-shop-{refs['R']}"])
+
+    out = _press()
+
+    assert out.ok, out.message
+    assert engine.launched == []
+    assert refs["A"] in out.data["skipped"]
+
+
+def test_the_scan_button_with_the_setting_off_starts_in_board_order(monkeypatch, tmp_path):
+    refs = _a_board(monkeypatch, tmp_path, running={"X": "a"}, in_todo={"Y": "a", "Z": "b"},
+                    hold_overlap=False)
+    engine = _the_button(monkeypatch, [f"beeverforge-shop-{refs['X']}"])
+
+    out = _press()
+
+    assert out.ok, out.message
+    assert [wf for wf, _ in engine.launched] == [f"beeverforge-shop-{refs['Y']}"]
