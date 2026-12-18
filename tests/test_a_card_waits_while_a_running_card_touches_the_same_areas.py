@@ -118,6 +118,34 @@ def test_the_urgent_card_that_does_not_overlap_goes_first_and_holds_the_one_that
     assert held["plain"].behind == "urgent"
 
 
+# ── a card's areas, as the scan holds it ────────────────────────────────────────────────────────
+
+MAP = {"api": ["api/**"], "web": ["web/**"]}
+
+
+def _a_card(raw: str, objective: str = "Change web/page.tsx"):
+    return SimpleNamespace(raw=raw, objective=objective, acceptance_criteria=[])
+
+
+def test_a_persons_areas_win_over_what_the_text_names():
+    assert areas.of_card(_a_card("---\nareas: [api]\n---\nx"), MAP) == ["api"]
+
+
+def test_the_sizers_record_wins_over_what_the_text_names():
+    raw = areas.with_record("x", areas.Found(["api"], "sizer"))
+
+    assert areas.of_card(_a_card(raw), MAP) == ["api"]
+
+
+def test_a_card_with_no_record_is_read_against_the_map():
+    assert areas.of_card(_a_card("x"), MAP) == ["web"]
+
+
+def test_with_no_map_known_the_record_on_the_card_is_all_there_is():
+    assert areas.of_card(_a_card("x"), None) == [U]
+    assert areas.of_card(_a_card("---\nareas: [api]\n---\nx"), None) == ["api"]
+
+
 # ── the setting ─────────────────────────────────────────────────────────────────────────────────
 
 def test_the_hold_is_on_by_default_when_the_lane_is_more_than_one():
