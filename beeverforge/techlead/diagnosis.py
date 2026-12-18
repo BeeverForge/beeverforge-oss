@@ -131,6 +131,27 @@ def _branch_of(tmp: Path) -> str:
     return (getattr(done, "stdout", "") or "").strip()
 
 
+def with_the_whole_cause(note: str, failure: str | None) -> str:
+    """`note` followed by the whole text of the error a job failed with (`RunResult.failure`), the
+    credentials in it withheld, for the diagnosis to read as its raw failure.
+
+    `note` is the short sentence a person is shown and cuts the error at its front, and a tool puts
+    the reason LAST (git's list of ignored paths, a compiler's final error): the end is what the
+    diagnosis needs. The text was written by a workflow, which cannot scrub, and a tool that failed
+    quotes its own command line, so it is scrubbed here, the note too (it is the front of the same
+    error). `note` alone when the park has no failure text; `failure` None says it could not be
+    read, so the diagnosis is told and never reads an absent text as an empty one."""
+    from beeverforge.runtime.failure_evidence import scrubbed
+
+    note = scrubbed(note) if note else note
+    if failure is None:
+        return f"{note}\n\n(The whole text of the failure could not be read.)"
+    whole = str(failure).strip()
+    if not whole:
+        return note
+    return f"{note}\n\nThe whole text of the error, its end kept:\n{scrubbed(whole)}"
+
+
 def _situation(project, *, issue: str, state: str, note: str, tracker=None,
                ci_log: str = "") -> str:
     """Everything the tech-lead is told before it opens a file."""

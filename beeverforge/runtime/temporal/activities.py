@@ -37,6 +37,7 @@ from temporalio.exceptions import ApplicationError, ApplicationErrorCategory
 from beeverforge import gitpin
 from beeverforge.adapters.board.columns import CANONICAL_COLUMNS
 from beeverforge.adapters.channel.registry import channel_destination
+from beeverforge.adapters.forge.base import force_merge_at
 from beeverforge.adapters.sandbox.registry import installed_box_traits, remote_box
 from beeverforge.adapters.sandbox.stopping import Stop
 from beeverforge.contracts import JobState, RunResult
@@ -66,7 +67,10 @@ from beeverforge.registry import ProjectRegistry
 from beeverforge.runtime.card_repo import _checkout_key, _ref_repo, _runner_view
 from beeverforge.runtime.repairable import changed_paths, log_names_the_change, what_to_repair
 from beeverforge.runtime.temporal.io import (
+    HELD_WHATEVER_A_CHECK_SAYS,
     REVIEW_THREAD,
+    SETTLED_BY_THE_NAMED_CHECK,
+    THE_NAMED_CHECK_PASSED,
     AdjustedInput,
     AdjustInput,
     AskInput,
@@ -129,6 +133,7 @@ from beeverforge.runtime.temporal.io import (
     TurnInput,
     TurnProgress,
     WhoActsInput,
+    settled_at,
 )
 from beeverforge.util import yaml_io
 from beeverforge.util.bounded import BoundedDict
@@ -1206,6 +1211,17 @@ def _the_area_map_of(project) -> dict[str, list[str]] | None:
     except Exception as exc:
         activity.logger.info("no area map read for %s (%s)", getattr(project, "name", "?"),
                              str(exc)[:120])
+        return None
+
+
+async def _the_area_map_in_its_budget(project) -> dict[str, list[str]] | None:
+    """`_the_area_map_of`, off the event loop and bounded: a map not read in its budget is a map
+    not known (None), never a wait without end."""
+    try:
+        return await asyncio.wait_for(asyncio.to_thread(_the_area_map_of, project), timeout=60)
+    except Exception as exc:  # noqa: BLE001 — a map not read in its budget is a map not known
+        activity.logger.info("the area map of %s was not read in time (%s)",
+                             getattr(project, "name", "?"), str(exc)[:120])
         return None
 
 
@@ -4359,7 +4375,37 @@ async def pr_mergeable_state(inp: MergeCheckInput) -> str:
     so the merge-watch can KEEP A BEHIND PR FRESH instead of waiting on a merge that never fires
     (busy-main starvation). Worker (gh + creds)."""
     forge = _forge_for(ProjectRegistry().get(inp.project))
-    return await asyncio.to_thread(lambda: forge.mergeable_state(pr=inp.pr_url))
+    state = await asyncio.to_thread(lambda: forge.mergeable_state(pr=inp.pr_url))
+    # THE NAMED CHECK, ASKED HERE AND NOT IN AN ACTIVITY OF ITS OWN (#1200). A pull request that
+    # waits on a person is read every poll for up to the merge deadline: a second activity would
+    # add its events to the history of every project, those naming no check included. And the
+    # answer replays as recorded (`clean` in a history from before), where a `patched()` gate
+    # memoises its first answer and never fires for a job already parked.
+    #
+    # IN TWO ASKS, SO THE RESULT RIDES ON ONE: the watch hands a poll no result, only its word that
+    # NOT VERIFIED alone holds it (`may_settle`). The first ask reads the manifest and the head,
+    # neither of which needs the result, and answers `THE_NAMED_CHECK_PASSED` when the check
+    # passed; only then does the watch ask again with the result, for the holds read off it.
+    #
+    # ONLY ON THE FORGE'S `clean`, NEVER ON `unstable`: GitHub calls a pull request unstable when
+    # its required checks passed and one it does not require is pending or red. The named check
+    # stands for the factory's own review, not for every other check on the head, and on a
+    # repository that requires few checks (or none) `unstable` is a check nobody has seen land.
+    if not inp.may_settle or state != "clean":
+        return state
+    try:
+        if inp.result is None:
+            passed = await asyncio.to_thread(_the_named_check_passed, inp.project, inp.pr_url)
+            return THE_NAMED_CHECK_PASSED if passed else state
+        said = await asyncio.to_thread(_settled_by_the_named_check, inp.project, inp.pr_url,
+                                       inp.result)
+    except Exception as exc:  # a read that fails settles nothing: the forge's own word stands
+        activity.logger.warning("could not ask the named check on %s (%s)", inp.pr_url,
+                                str(exc)[:160])
+        return state
+    if settled_at(said):
+        return said  # `settled@<sha>`: the head the check passed on, which the merge is pinned to
+    return HELD_WHATEVER_A_CHECK_SAYS if said == "held" else state
 
 
 @activity.defn
@@ -4380,7 +4426,12 @@ async def force_merge_pr(inp: MergeCheckInput) -> bool:
 
     def _do() -> bool:
         try:
-            forge.force_merge(pr=inp.pr_url)
+            if inp.head:
+                # THE MERGE A NAMED CHECK SETTLED, AT THE HEAD IT PASSED ON (#1200): refused, and
+                # read again at the next poll, if a push moved the head since
+                force_merge_at(forge, inp.pr_url, inp.head)
+            else:
+                forge.force_merge(pr=inp.pr_url)
             return True
         except Exception as exc:  # noqa: BLE001 — refusal is an answer; it parks
             activity.logger.warning("admin merge refused for %s (%s) — the PR stays parked",
@@ -4621,6 +4672,72 @@ def _run_review_pass(inp: ReviewPassInput, run_id: str | None = None) -> RunResu
                    **_the_change_env(inp.change), **_the_decided_env(inp.decided_from)},
         journal=journal, timeout=1800, run_id=run_id,
     )
+
+
+def _the_named_check_passed(project_name: str, pr_url: str) -> bool:
+    """Whether the project names a verifying check under `merge_policy: auto` and that check passed
+    on the pull request's head (#1200): the first of `pr_mergeable_state`'s two asks, made with
+    no result. Only True sends the watch back with the result; a failed read is False."""
+    from beeverforge.adapters.forge.base import head_check_of
+    from beeverforge.loader import load_manifest
+
+    project = ProjectRegistry().get(project_name)
+    try:
+        manifest = load_manifest(project)
+    except Exception as exc:  # an unreadable manifest names no check
+        activity.logger.warning("the manifest of %s could not be read to settle %s (%s)",
+                                project_name, pr_url, str(exc)[:160])
+        return False
+    if not manifest.merge_verified_by or manifest.merge_policy != "auto":
+        return False
+    return head_check_of(_forge_for(project), pr_url, manifest.merge_verified_by) == "success"
+
+
+def _settled_by_the_named_check(project_name: str, pr_url: str, result: RunResult) -> str:
+    """One word on whether the project's named verifying check (`merge_verified_by`, #1200)
+    settles this pull request's NOT VERIFIED for the merge (asked by `pr_mergeable_state`):
+
+        settled@<sha>
+                     named, passed on the head commit <sha>, and every other hold of
+                     `should_auto_merge` is clear — the merge may go
+        none         the project names no check (the default): NOT VERIFIED is a person's
+        held         the change is held by something a check cannot settle, or by nothing here
+        pending / failure / absent / unreadable
+                     how the named check stands on the HEAD commit (`head_check_of`)
+
+    A FAILED READ IS NEVER A PASS: the manifest, the profile and the forge are each read under
+    their own guard, and anything unreadable answers a word that is not `settled`."""
+    from beeverforge.adapters.forge.base import head_check_of, head_sha_of
+    from beeverforge.loader import load_manifest
+    from beeverforge.orchestrator.merge_policy import should_auto_merge
+    from beeverforge.policy.profiles import resolve_profile
+
+    project = ProjectRegistry().get(project_name)
+    try:
+        manifest = load_manifest(project)
+    except Exception as exc:  # an unreadable manifest names no check
+        activity.logger.warning("the manifest of %s could not be read to settle %s (%s)",
+                                project_name, pr_url, str(exc)[:160])
+        return "unreadable"
+    named = manifest.merge_verified_by
+    if not named:
+        return "none"
+    # THE HOLDS A CHECK CANNOT SETTLE ARE ASKED FIRST, and the forge not at all if one stands.
+    try:
+        profile = resolve_profile(manifest.profile)
+    except Exception as exc:  # a class that does not resolve is a hold, as in the policy
+        activity.logger.warning("profile %r of %s did not resolve (%s)", manifest.profile,
+                                project_name, str(exc)[:160])
+        return "held"
+    if not should_auto_merge(manifest, result, profile=profile, check_settles=True):
+        return "held"
+    # THE HEAD IS READ ONCE, AND THE CHECK ASKED OF THAT COMMIT: the merge is pinned to it
+    forge = _forge_for(project)
+    head = head_sha_of(forge, pr_url)
+    if not head:
+        return "unreadable"
+    on_the_head = head_check_of(forge, pr_url, named, head=head)
+    return f"{SETTLED_BY_THE_NAMED_CHECK}@{head}" if on_the_head == "success" else on_the_head
 
 
 #: How much of what the first decision read a remote box is handed (K8). Past it nothing is
@@ -6534,16 +6651,17 @@ async def scan_todo(inp: ScanInput) -> list[str]:
 
     # EACH OPEN CARD'S AREAS ARE RECORDED ON IT (#1162), from the card this scan already read: no
     # card is read again, and none is held for want of an area.
-    try:
-        area_map = await asyncio.wait_for(asyncio.to_thread(_the_area_map_of, project), timeout=60)
-    except Exception as exc:  # a map not read in its budget is a map not known
-        activity.logger.info("the area map of %s was not read in time (%s)", inp.project,
-                             str(exc)[:120])
-        area_map = None
+    area_map = await _the_area_map_in_its_budget(project)
     if area_map is not None:
         for ref in open_refs:
             if read.get(ref) is not None:
                 await asyncio.to_thread(_record_the_areas, tracker, read[ref], area_map)
+
+    # A CARD THAT TOUCHES THE SAME AREAS AS ONE RUNNING WAITS, inside the lane's own read of what
+    # runs, so no second question is asked of the engine (#1163)
+    async def beside(running: list, lane: int, ordered: list[str]):
+        return await not_beside_an_overlapping_card(project, lane, running, ordered, read,
+                                                    tracker=tracker, area_map=area_map)
 
     # C-18'S HALF OF THE GATE (2026-08-13). The project-level gate at the top answered for the
     # DEFAULT repository — it runs before the board is read, so no card and therefore no repo is
@@ -6610,7 +6728,7 @@ async def scan_todo(inp: ScanInput) -> list[str]:
     # `admitted`, so the lane keeps the cards `pickup_priority` puts first, as the floor's cut does.
     if priority:
         admitted = _in_pickup_order(open_refs, admitted, labels_of, read, priority)
-    admitted = await _within_the_projects_lane(inp.project, admitted)
+    admitted = await _within_the_projects_lane(inp.project, admitted, beside=beside)
     return await _no_more_than_the_floor_has_free(admitted)
 
 
@@ -7193,7 +7311,68 @@ async def _no_more_than_the_floor_has_free(admitted: list[str]) -> list[str]:
     return admitted[:free]
 
 
-async def _within_the_projects_lane(project_name: str, admitted: list[str]) -> list[str]:
+#: `area_map` not given: `not_beside_an_overlapping_card` reads it itself, and only when it holds
+_READ_THE_MAP = object()
+
+
+async def not_beside_an_overlapping_card(project, lane: int, running: list, admitted: list[str],
+                                         read: dict[str, object], *, tracker,
+                                         area_map=_READ_THE_MAP) -> tuple[list[str], dict]:
+    """`(admitted, holds)`: `admitted` without the cards whose areas overlap a running card's, or
+    an earlier card's of this scan, and for each held card the `Hold` that says behind which card
+    and in which area (#1163). The running cards are those whose jobs hold a place in the lane,
+    parked ones too: a job holds its place until its pull request is merged or closed (ADR-0007),
+    so a held card starts by itself on a later scan.
+
+    THE ONE HOLD AT EVERY DOOR THAT STARTS CARDS FROM THE QUEUE (ADR-0007: no path starts a card
+    beyond its lane): the poller (`scan_todo`, inside `_within_the_projects_lane`'s read of what
+    runs) and the panel's "Scan TO-DO now" (`actions/catalog.py::_scan`, with its own engine
+    client's read) both ask it. The button had its own cut and started a card beside the running
+    card that touched the same area (review of #1163, F2). `area_map` not given is read here, in
+    its budget, and only when the hold is on.
+
+    THE PLATFORM READS: the cards of the column (already read by this scan) and each running card
+    (one `get_ticket`, bounded, off the event loop). A card that cannot be read — the tracker
+    failed or timed out — has no areas: it is `None`, and what that touches is a guess nobody
+    makes, so the waiting card is HELD with a sentence that says so and nothing is parked or
+    moved. With one lane, or the project's `hold_overlap` off, `admitted` is returned as it came."""
+    from beeverforge import areas as _areas
+    from beeverforge.runtime import overlap
+    from beeverforge.runtime.waits import waits_of as card_waits
+
+    if not admitted or not overlap.is_on(project, lane):
+        return admitted, {}
+    if area_map is _READ_THE_MAP:
+        area_map = await _the_area_map_in_its_budget(project)
+    # EVERY RUNNING CARD, those still in the column too: one that sits behind a card overlapping
+    # it must hold that card, not be held behind it (review of #1163, F1)
+    theirs = [str(r) for r in running if r not in (None, "")]
+    found: dict[str, list[str] | None] = {}
+    for ref in admitted:
+        card = read.get(ref)
+        found[ref] = None if card is None else _areas.of_card(card, area_map)
+    for ref in theirs:
+        card = read.get(ref)
+        try:
+            if card is None:
+                card = await asyncio.wait_for(
+                    asyncio.to_thread(tracker.get_ticket, ref.lstrip("#")), timeout=30)
+            found[ref] = _areas.of_card(card, area_map)
+        except Exception as exc:  # noqa: BLE001 — an unread card is held on, never guessed at
+            activity.logger.warning("BEEVERFORGE_OVERLAP_UNREAD #%s: its areas could not be read "
+                                    "(%s) — the cards that would start beside it wait",
+                                    ref.lstrip("#"), str(exc)[:120])
+            found[ref] = None
+    depends = {ref: card_waits(read.get(ref)) for ref in admitted}
+    kept, held = overlap.decide(admitted, theirs, found, depends_on=depends)
+    for ref, hold in held.items():
+        activity.logger.info("BEEVERFORGE_OVERLAP_WAITS #%s waits behind #%s: %s", ref.lstrip("#"),
+                             hold.behind.lstrip("#"), hold.area)
+    return kept, held
+
+
+async def _within_the_projects_lane(project_name: str, admitted: list[str], *,
+                                    beside=None) -> list[str]:
     """`admitted`, cut to what this project's lane has room for, its first cards kept (#473).
 
     HERE, in the activity, for the reason the box gate above is here: a change to the workflow body
@@ -7231,9 +7410,15 @@ async def _within_the_projects_lane(project_name: str, admitted: list[str]) -> l
         name, ref = parse_job_id(wf.id, known_projects=names)
         if name == project_name:
             running.append(ref)
+    # A CARD THAT TOUCHES THE SAME AREAS AS A RUNNING ONE IS HELD BEFORE THE LANE CUTS, so the free
+    # place goes to the next card that does not (#1163). The lane's own waits come after.
+    held: dict = {}
+    if beside is not None:
+        admitted, held = await beside(running, lane, admitted)
     kept, waits = lanes.cut(lane, running, admitted)
+    waits = {**{ref: [hold.behind] for ref, hold in held.items()}, **waits}
     # WHAT WAITS BEHIND WHAT, left for the board (it reads it in the panel's process).
-    lanes.record(project_name, waits)
+    lanes.record(project_name, waits, held)
     if waits:
         activity.logger.info("BEEVERFORGE_PROJECT_LANE %s: %d of %d running; %d of %d TO-DO "
                              "card(s) wait their turn", project_name, len(running), lane,
@@ -7522,7 +7707,8 @@ def _do_diagnose(inp: HoldSyncInput) -> bool:
     # unpacks a repo and a number just to concatenate a vendor's URL shape by hand.
     ref = str(inp.issue).strip()
 
-    ho = diagnosis.diagnose(project, issue=inp.issue, state=inp.state, note=inp.note,
+    ho = diagnosis.diagnose(project, issue=inp.issue, state=inp.state,
+                            note=diagnosis.with_the_whole_cause(inp.note, inp.failure),
                             tracker=tracker, branch=inp.branch,
                             ci_log=_the_failing_log(project, inp))
     if ho is None:
@@ -10893,7 +11079,15 @@ async def techlead_watch(project_name: str) -> str:
                              # this since #140 and the rounds never read it, so a job minutes from
                              # resuming on its own was announced to a client as needing a decision
                              # — while the panel, reading the same payload, said the opposite.
-                             wakes_at=str(state.get("wakes_at") or "")))
+                             wakes_at=str(state.get("wakes_at") or ""),
+                             # THE WHOLE CAUSE of a job that failed past its retries: `note` is
+                             # the short sentence and the reason is at the END of this text. The
+                             # workflow wrote it and cannot scrub (a scrub reads this process's
+                             # secrets, which a replay must not), and a tool that failed quotes
+                             # its own command line, a remote's address with a token in it
+                             # included: so it is scrubbed here, where it is first read outside
+                             # the engine, and whoever reads `Parked.failure` next gets it clean.
+                             failure=_scrubbed_failure(state.get("failure"))))
 
     # THE PRODUCT ROLE'S EVENT, BESIDE THE TECH-LEAD'S ROUND: the round already listed who waits
     # at the merge gate, so asking costs nothing more — and the answer goes to the requester's
@@ -11254,6 +11448,16 @@ def _sig_of(finding, parked: list) -> str:
         if job.ticket == finding.ticket:
             return signature(job.note)
     return signature(finding.detail)
+
+
+def _scrubbed_failure(text) -> str:
+    """A park's whole failure text (`RunResult.failure`) with every credential withheld, or "" when
+    the park carries none. The workflow wrote the text and could not scrub it; this is where it is
+    first read outside the engine."""
+    from beeverforge.runtime.failure_evidence import scrubbed
+
+    whole = str(text or "").strip()
+    return scrubbed(whole) if whole else ""
 
 
 def _idle_minutes(parked: list, running: int) -> float:

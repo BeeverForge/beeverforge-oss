@@ -25,7 +25,7 @@ from collections.abc import Callable
 from contextlib import ExitStack
 from dataclasses import dataclass, field
 from pathlib import Path
-from tempfile import mkdtemp
+from tempfile import TemporaryDirectory, mkdtemp
 from unittest import mock
 
 from beeverforge import namespace
@@ -430,6 +430,124 @@ def run_flow(*, seed_title: str, sizer, seed_body: str = "A big bundle of work."
 
     run.sizer_calls = sizer_adapter.calls
     run.sizer_prompts = sizer_adapter.prompts
+    return run
+
+
+# ── the queue: a lane of two, cards that touch the same areas (#1163) ───────────────────────────
+
+class _AlreadyStartedError(Exception):
+    """What the engine answers a second start of a running job with — matched, as the real
+    `WorkflowAlreadyStartedError` is, by its class name (`start_jobs` reads `AlreadyStarted`)."""
+
+
+class _EngineWithJobs:
+    """The engine, as the poller's tick asks it: the list of running jobs (`available_slots`, the
+    lane's own read) and the start of a job (`start_jobs`). A job it was asked to start runs from
+    then on, and a second start of it is refused as the real engine refuses it."""
+
+    def __init__(self, running: list[str], launched: list[str]) -> None:
+        self.running = running
+        self.launched = launched
+
+    async def list_workflows(self, query: str):
+        for ref in list(self.running):
+            yield type("Job", (), {"id": f"beeverforge-testbed-{ref}"})()
+
+    async def start_workflow(self, workflow_type, params, *, id, task_queue,  # noqa: A002
+                             **_options):
+        if params.issue in self.running:
+            raise _AlreadyStartedError(id)
+        self.launched.append(id)
+        self.running.append(params.issue)
+
+
+@dataclass
+class QueueRun:
+    """What `run_queue` saw, tick by tick: the cards each tick started (what `start_jobs`
+    answered), the jobs the engine was asked to start, the cards the tick left waiting
+    (`lanes.recorded`) and the area each waited on."""
+    tracker: InMemoryTracker
+    started: list[list[str]] = field(default_factory=list)
+    launched: list[list[str]] = field(default_factory=list)
+    waiting: list[dict[str, list[str]]] = field(default_factory=list)
+    holds: list[dict] = field(default_factory=list)
+    #: the number of each card, in the order given
+    refs: list[str] = field(default_factory=list)
+
+
+def run_queue(*, cards: list[tuple[str, str]], lane: int = 2,
+              manifest_extra: str = "areas:\n  api: ['api/**']\n  web: ['web/**']\n",
+              hold_overlap: bool | None = None, scans: int = 3) -> QueueRun:
+    """Drive the REAL poller tick over a real project of `lane` places and a real manifest
+    declaring its areas, with `cards` (title, body) in TO-DO in that order. Each tick is the
+    poller's own sequence of activities (`PollWorkflow.run`): the floor's free slots
+    (`available_slots`), the queue (`scan_todo`: the order, the overlap hold, the lane and the
+    floor), cut to the free slots, then the start (`start_jobs`), which asks the engine for each
+    job. What `start_jobs` answers is what started; its cards leave TO-DO as a job moves them.
+
+    The door before the lane (`ready_to_start`) is not run: it rehearses each card in a box, and
+    the cards here are not what this harness proves. After every tick but the first, the OLDEST
+    running job ends — its change merged, its card closed as delivered, as `FlowRun`'s stub does —
+    so what it held starts at the next tick. Only the forge's answers, the tracker, the engine (its
+    list and its start) and the box's proof are doubles: a durable job runs in a box that bounds
+    it (`durable_refusal`), and such a box is proven before anything is picked up (ADR-0037 D5) —
+    by `beeverforge box prove`, which runs the box and is not what this harness proves."""
+    import os
+
+    from beeverforge.contracts.project import Project, ProviderRef
+    from beeverforge.runtime.temporal import activities as acts
+    from beeverforge.runtime.temporal.io import ScanInput, StartJobsInput
+
+    origin = _tiny_repo(manifest_extra)
+    tracker = InMemoryTracker()
+    run = QueueRun(tracker=tracker)
+    run.refs = [tracker.create(title, body, column="TO-DO").lstrip("#") for title, body in cards]
+    extra = {} if hold_overlap is None else {"hold_overlap": hold_overlap}
+    project = Project(name="testbed", repo_path=str(origin), lane=lane,
+                      tracker=ProviderRef(kind="github", repo="testbed/app"), **extra)
+    running: list[str] = []
+    launched: list[str] = []
+    engine = _EngineWithJobs(running, launched)
+    state = TemporaryDirectory(prefix="beeverforge-queue-state-")
+    env = {"BEEVERFORGE_STATE_DIR": state.name, "BEEVERFORGE_SANDBOX": "container",
+           "BEEVERFORGE_MAX_CONCURRENT_JOBS": "8"}
+
+    from beeverforge.runtime import lanes
+
+    async def tick() -> list[str]:
+        slots = await acts.available_slots()
+        issues = await acts.scan_todo(ScanInput(
+            project="testbed", board_owner="", board_number="", pickup_status="TO-DO"))
+        if slots <= 0 or not issues:
+            return []
+        return await acts.start_jobs(StartJobsInput(project="testbed", issues=issues[:slots],
+                                                    sandbox="container"))
+
+    with ExitStack() as st:
+        st.enter_context(state)
+        st.enter_context(mock.patch.dict(os.environ, env))
+        st.enter_context(mock.patch.object(acts, "_tracker_for", lambda p: tracker))
+        st.enter_context(mock.patch.object(acts.ProjectRegistry, "get",
+                                           lambda self, name: project))
+        st.enter_context(mock.patch.object(acts.ProjectRegistry, "list",
+                                           lambda self: [project]))
+        st.enter_context(mock.patch("beeverforge.adapters.board.build_board",
+                                    lambda *_a, **_kw: tracker))
+        st.enter_context(mock.patch("beeverforge.box_prove.gate_reason",
+                                    lambda *_a, **_kw: None))  # the box is proven
+        st.enter_context(mock.patch.object(acts, "engine_client", lambda: engine))
+        st.enter_context(mock.patch.object(acts, "_forge_for", lambda p: _NoPullRequests()))
+        for n in range(scans):
+            before = len(launched)
+            started = asyncio.run(tick())
+            for ref in started:
+                tracker._tickets[ref]["column"] = "In Progress"  # the job moves its card
+            run.started.append(list(started))
+            run.launched.append(launched[before:])
+            run.waiting.append(lanes.recorded("testbed"))
+            run.holds.append(lanes.recorded_overlaps("testbed"))
+            if n >= 1 and running:
+                tracker.coded(running.pop(0))
     return run
 
 

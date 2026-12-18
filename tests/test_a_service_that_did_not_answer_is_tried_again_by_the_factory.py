@@ -146,11 +146,18 @@ async def merges(inp: MergeCheckInput) -> str:
     return ""
 
 
+@activity.defn(name="tell_the_requester")
+async def tells(inp) -> bool:
+    """Registered so its absence is not logged as a failure next to one that is real: the job is
+    told nothing here, and its telling is best-effort (`workflow._tell_the_requester`)."""
+    return True
+
+
 def _name(fn) -> str:
     return getattr(fn, "__temporal_activity_definition").name
 
 
-OURS = [ran, says, diagnoses, checks, repairs, merges, SEAL_CHECK]
+OURS = [ran, says, diagnoses, checks, repairs, merges, tells, SEAL_CHECK]
 MOCKS = [*(m for m in ended.MOCKS if _name(m) not in {_name(o) for o in OURS}), *OURS]
 
 
@@ -255,17 +262,19 @@ async def test_an_operator_who_resumes_after_the_tries_gives_it_six_more_hours(e
 # ── the same, where the pull request is already open ────────────────────────────────────────────
 
 async def test_a_check_the_forge_did_not_answer_goes_back_to_the_watch_and_not_to_the_builder(env):
+    """THE BUILDER ANSWERS AND THE REPAIR'S READ DOES NOT, BY CONSTRUCTION. This test used to make
+    the forge silent by resetting `S.answers_at` in real time once it saw the builder's run, and
+    the job raced it: on a CI runner the job reached `repair_ci` inside the test's 20 ms poll, the
+    repair read a forge that answered, nothing parked, and the test waited out its 12 s on a park
+    two engine minutes away (seen 2026-12-17 on two unrelated branches; reproduced by holding the
+    test 1 s before the reset). The forge is silent from the start, and the builder's own run is
+    the one answer it gives."""
     W.ci = CiDecision(verdict="failure", action=REPAIR, checks=["build"])
-    S.fails = None
-    S.answers_at = (await env.get_current_time())
+    S.fails = lambda inp: RunResult(ticket_id=inp.issue, state=JobState.PR_OPEN, pr_url=PR)
     async with _worker(env):
         h = await _start(env)
-        await _until(lambda: len(S.inputs) == 1, "the builder's run")
-        S.answers_at = None
-        W.ci = CiDecision(verdict="failure", action=REPAIR, checks=["build"])
-        await _until(lambda: S.repaired >= 1, "the repair that could not read the checks")
-        if S.repaired == 1:
-            await _parked(h, "self_healing")
+        await _parked(h, "self_healing")
+        assert S.repaired == 1, "the repair was not the one that could not read the checks"
         S.answers_at = await env.get_current_time()
         await _hours(env, 1)
         await _gate_open(h)

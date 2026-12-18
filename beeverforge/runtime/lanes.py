@@ -86,6 +86,29 @@ _SAID = {
 }
 
 
+#: What a card held for an overlap of areas says (#1163) — one sentence by cause, `en` and `pt-BR`.
+_SAID_OVERLAP: dict[str, dict[str, str]] = {
+    "overlaps": {
+        "en": "{card} is waiting behind {behind}: both would change {area}, and {project} does "
+              "not start two cards in the same area.",
+        "pt-BR": "{card} está esperando atrás de {behind}: os dois mexeriam em {area}, e "
+                 "{project} não inicia dois cartões na mesma área.",
+    },
+    "overlaps_unknown": {
+        "en": "{card} is waiting behind {behind}: the areas of one of them are not known, so they "
+              "may change the same files.",
+        "pt-BR": "{card} está esperando atrás de {behind}: as áreas de um dos dois não são "
+                 "conhecidas, então podem mexer nos mesmos arquivos.",
+    },
+    "overlaps_unread": {
+        "en": "{card} is waiting behind {behind}: the areas of {unread} could not be read, so it "
+              "is held rather than started on a guess.",
+        "pt-BR": "{card} está esperando atrás de {behind}: as áreas de {unread} não puderam ser "
+                 "lidas, então fica retido em vez de começar por palpite.",
+    },
+}
+
+
 def _lang(language) -> str:
     return "pt-BR" if str(language or "").lower().startswith("pt") else "en"
 
@@ -106,6 +129,19 @@ def said_waits(project: str, lane: int, card, behind: list, *, language=None) ->
     return _SAID["waits"][_lang(language)].format(
         project=project, lane=_cards(lane, language), card=shown(card),
         behind=", ".join(shown(b) for b in behind))
+
+
+def said_overlaps(project: str, card, behind, area: str, *, unread="", language=None) -> str:
+    """One sentence for a card held beside a card that touches the same area (#1163): which card
+    and which area — or that the areas are not known, or that those of `unread` (the card ahead,
+    or the waiting card itself) could not be read."""
+    from beeverforge.areas import UNKNOWN
+    from beeverforge.runtime.overlap import UNREAD
+
+    key = {UNKNOWN: "overlaps_unknown", UNREAD: "overlaps_unread"}.get(area, "overlaps")
+    return _SAID_OVERLAP[key][_lang(language)].format(
+        project=project, card=shown(card), behind=shown(behind), area=area,
+        unread=shown(unread or behind))
 
 
 def said_how_to_go_on(*, language=None) -> str:
@@ -185,14 +221,20 @@ def _record_path(project: str) -> Path:
     return _state_dir() / "lanes" / f"{project}.json"
 
 
-def record(project: str, waits: dict[str, list[str]]) -> None:
+def record(project: str, waits: dict[str, list[str]], overlaps: dict | None = None) -> None:
     """Leave what waits behind what, for the board to read: one small file per project, replaced
-    each pass. Never raises; a board that cannot say it says nothing, and the log says why."""
+    each pass. `overlaps` is, for the waits that are an overlap of areas (#1163), the `Hold` of
+    each card — the board says those in their own sentence. Never raises; a board that cannot say
+    it says nothing, and the log says why."""
     path = _record_path(project)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"at": time.time(), "waits": waits}))
+        tmp.write_text(json.dumps({
+            "at": time.time(), "waits": waits,
+            "overlaps": {str(c): {"behind": str(h.behind), "area": str(h.area),
+                                  "unread": str(getattr(h, "unread", "") or "")}
+                         for c, h in (overlaps or {}).items()}}))
         os.replace(tmp, path)
     except OSError as exc:
         log.warning("the lane of %s could not be recorded for the board (%s)", project, exc)
@@ -212,8 +254,28 @@ def recorded(project: str) -> dict[str, list[str]]:
         if isinstance(waits, dict) else {}
 
 
+def recorded_overlaps(project: str) -> dict:
+    """The `Hold` of each card `record` last left as waiting for an overlap of areas, `{}` when
+    none or when the record cannot be read."""
+    from beeverforge.runtime.overlap import Hold
+
+    try:
+        data = json.loads(_record_path(project).read_text())
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as exc:
+        log.warning("the lane record of %s could not be read (%s)", project, exc)
+        return {}
+    held = data.get("overlaps") if isinstance(data, dict) else None
+    if not isinstance(held, dict):
+        return {}
+    return {str(c): Hold(behind=str(h.get("behind", "")), area=str(h.get("area", "")),
+                         unread=str(h.get("unread", "") or ""))
+            for c, h in held.items() if isinstance(h, dict)}
+
+
 def reading(project: str, lane: int, jobs: list[dict], waits: dict[str, list[str]], *,
-            language=None) -> dict:
+            overlaps: dict | None = None, language=None) -> dict:
     """What the board shows of one project's lane: `lane`, `running` (the count and the cards),
     `waiting` (each card and the cards it waits behind), `parked` (the cards that hold the lane
     while they wait on a person) and `said`, the sentence for each.
@@ -226,8 +288,16 @@ def reading(project: str, lane: int, jobs: list[dict], waits: dict[str, list[str
     cards = [str(j.get("issue")) for j in live if j.get("issue") not in (None, "")]
     parked = [str(j.get("issue")) for j in live if waits_on_a_person(j)
               and j.get("issue") not in (None, "")]
-    waiting = [{"card": card, "behind": behind, "said": said_waits(project, lane, card, behind,
-                                                                   language=language)}
+    overlaps = overlaps or {}
+
+    def said(card, behind) -> str:
+        if card in overlaps:  # an overlap of areas is waiting, and says which card and area
+            hold = overlaps[card]
+            return said_overlaps(project, card, hold.behind, hold.area,
+                                 unread=getattr(hold, "unread", ""), language=language)
+        return said_waits(project, lane, card, behind, language=language)
+
+    waiting = [{"card": card, "behind": behind, "said": said(card, behind)}
                for card, behind in waits.items() if card not in cards]
     return {"lane": lane, "running": len(live), "cards": cards, "waiting": waiting,
             "parked": [{"card": c, "said": said_holds(project, c, language=language)}

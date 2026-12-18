@@ -718,6 +718,16 @@ class GitHubForge(ForgeAdapter):
         if p.returncode != 0:
             raise self._failure(p, f"gh pr merge --admin failed: {_redact(p.stderr)}")
 
+    def force_merge_pinned(self, *, pr: str, head: str) -> None:
+        """`force_merge`, refused by GitHub unless the pull request's head is still `head` (#1200,
+        `forge/base.py::force_merge_at`): `--match-head-commit`, so a push that lands after the
+        named check was read on `head` is not merged on that read. Raises when refused."""
+        p = self._gh(["pr", "merge", pr, "--repo", self.repo, "--squash", "--admin",
+                      "--match-head-commit", head])
+        if p.returncode != 0:
+            raise self._failure(p, f"gh pr merge --admin --match-head-commit failed: "
+                                   f"{_redact(p.stderr)}")
+
     def close_pr(self, *, pr: str, reason: str = "") -> None:
         """`gh pr close` — closes without merging and LEAVES THE BRANCH. Deliberately no
         `--delete-branch`: the work must survive a discard, so the answer is reversible."""
@@ -1337,6 +1347,46 @@ class GitHubForge(ForgeAdapter):
                         f"({head[:12]})")
         return "", (f"the comment that starts with '{marker}' names an older commit than the "
                     f"pull request's head ({head[:12]})")
+
+    def pr_head_sha(self, *, pr: str) -> str:
+        """The SHA of the pull request's HEAD commit (#1200, `forge/base.py::head_sha_of`), or ""
+        when the read failed: `gh pr view --json headRefOid`."""
+        repo = self._repo_of_pr(pr)
+        got = self._gh_read(["pr", "view", pr, "--repo", repo, "--json", "headRefOid",
+                             "-q", ".headRefOid"], "read the head of the pull request")
+        sha = (got.stdout or "").strip() if got is not None and got.returncode == 0 else ""
+        return sha if re.fullmatch(r"[0-9a-fA-F]{7,64}", sha) else ""
+
+    def pr_head_check(self, *, pr: str, check: str, head: str = "") -> str:
+        """How the check named `check` stands on the HEAD commit of `pr` (#1200,
+        `forge/base.py::head_check_of`): success | failure | pending | absent | unreadable.
+
+        THE HEAD, READ FIRST AND ASKED BY SHA, so a pass on an older commit of the branch is
+        `absent` here and never `success`. With `head`, that commit is asked and the pull request
+        is not read again: the caller pins its merge to it. Statuses and check runs are both read,
+        because a project's review may report either; a failed read of any of them is
+        `unreadable`."""
+        repo = self._repo_of_pr(pr)
+        sha = head or self.pr_head_sha(pr=pr)
+        if not re.fullmatch(r"[0-9a-fA-F]{7,64}", sha):
+            return "unreadable"
+        statuses, _ = self._api_read(f"repos/{repo}/commits/{sha}/statuses?per_page=100",
+                                     "read the statuses of the head commit", list)
+        runs, _ = self._api_read(f"repos/{repo}/commits/{sha}/check-runs?per_page=100",
+                                 "read the check runs of the head commit", dict)
+        if not isinstance(statuses, list) or not isinstance(runs, dict):
+            return "unreadable"
+        # NEWEST FIRST: the first status of a context is the one that stands.
+        for row in statuses:
+            if isinstance(row, dict) and row.get("context") == check:
+                return {"success": "success", "pending": "pending"}.get(
+                    str(row.get("state")), "failure")
+        for row in runs.get("check_runs") or []:
+            if isinstance(row, dict) and row.get("name") == check:
+                if row.get("status") != "completed":
+                    return "pending"
+                return "success" if row.get("conclusion") == "success" else "failure"
+        return "absent"
 
     def pr_body(self, *, pr: str, repo: str = "") -> str | None:
         """`gh pr view --json body` — the description, or None when the read failed.

@@ -1336,7 +1336,10 @@ def _scan_project(**tracker_opts):
     from beeverforge.contracts.project import Project, ProviderRef
 
     opts = {"board_owner": "o", "board_number": "1", **tracker_opts}
-    return Project(name="demo", repo_path="/tmp/demo",
+    # NO HOLD FOR AN OVERLAP OF AREAS (#1163): these cards declare no areas, so with a lane above
+    # one each would wait behind the others; the scans here are about the floor, the lane and the
+    # order (`test_a_card_waits_while_a_running_card_touches_the_same_areas.py` has the hold)
+    return Project(name="demo", repo_path="/tmp/demo", hold_overlap=False,
                    tracker=ProviderRef(kind="github", repo="o/demo", options=opts))
 
 
@@ -2155,6 +2158,12 @@ async def test_diagnose_produces_an_analysis_and_publishes_NOTHING(monkeypatch):
         seen.update(project=project.name, issue=issue, state=state, note=note)
         return _HandOff()
 
+    class _Job:  # the job itself, asked for the whole text of its failure: it has none
+        async def query(self, asked):
+            return {"note": "gates failed"}
+
+    monkeypatch.setattr("beeverforge.runtime.temporal.view.job_handle",
+                        lambda client, project, issue: _Job())
     monkeypatch.setattr("beeverforge.techlead.diagnosis.diagnose", _diagnose)
     monkeypatch.setattr("beeverforge.contracts.handoff_to_plain",
                         lambda ho, ref="": f"analysis: {ho.headline}")

@@ -442,7 +442,8 @@ async def test_the_panels_scan_is_seen_by_the_next_list(monkeypatch):
                                           options={"board_owner": "o", "board_number": "1"}),
                       # THE LANE IS WIDE, like the floor below: the engine lists eight running jobs
                       # of this project to be shared, and the lane (default one) would hold the Scan
-                      lane=100)
+                      # — and its cards, which declare no areas, would hold each other (#1163)
+                      lane=100, hold_overlap=False)
     monkeypatch.setattr(ProjectRegistry, "get", lambda self, name: project)
     monkeypatch.setattr(ProjectRegistry, "list", lambda self: [project])
     # THE SCAN READS EACH CARD for what it waits on, as the poller does: no tracker to ask here
@@ -484,7 +485,8 @@ async def test_a_scan_whose_second_start_raised_still_drops_the_list(monkeypatch
                                           options={"board_owner": "o", "board_number": "1"}),
                       # THE LANE IS WIDE, like the floor below: the engine lists eight running jobs
                       # of this project to be shared, and the lane (default one) would hold the Scan
-                      lane=100)
+                      # — and its cards, which declare no areas, would hold each other (#1163)
+                      lane=100, hold_overlap=False)
     monkeypatch.setattr(ProjectRegistry, "get", lambda self, name: project)
     monkeypatch.setattr(ProjectRegistry, "list", lambda self: [project])
     # THE SCAN READS EACH CARD for what it waits on, as the poller does: no tracker to ask here

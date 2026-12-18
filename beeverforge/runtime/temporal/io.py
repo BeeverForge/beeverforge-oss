@@ -7,6 +7,8 @@ Temporal's Pydantic data converter, so they pass through directly.
 
 from __future__ import annotations
 
+import re
+
 from pydantic import BaseModel, Field
 
 from beeverforge.adapters.sandbox.registry import DEFAULT_BOX_IMAGE, BoxTraits, box_traits
@@ -303,9 +305,43 @@ class SplitInput(BaseModel):
     child_criteria_required: bool = False
 
 
+#: What `pr_mergeable_state` answers, in place of `clean`/`unstable`, for a pull request the
+#: project's named check settles for the merge (#1200). The decision rides on an activity the loop
+#: already asks, so a history recorded before it replays the word it recorded.
+SETTLED_BY_THE_NAMED_CHECK = "settled"
+
+
+def settled_at(word: str) -> str:
+    """The head SHA of a `settled@<sha>` answer of `pr_mergeable_state` — the commit the named
+    check passed on, which the merge is pinned to (#1200) — or "" for any other word. A `settled`
+    with no SHA is not settled: a merge it cannot pin is not made."""
+    said, _, sha = word.partition("@")
+    if said != SETTLED_BY_THE_NAMED_CHECK:
+        return ""
+    return sha if re.fullmatch(r"[0-9a-fA-F]{7,64}", sha) else ""
+
+
+#: ...and for a poll handed no result, when the project names a check and it passed on the head:
+#: ask again with the result, which the holds a check cannot settle are read off (#1200).
+THE_NAMED_CHECK_PASSED = "passed"
+#: ...and when the result is held by something a check cannot settle: the watch stops asking.
+HELD_WHATEVER_A_CHECK_SAYS = "held"
+
+
 class MergeCheckInput(BaseModel):
     project: str
     pr_url: str
+    #: The merge watch's word that this job's result is held by NOT VERIFIED alone, which the
+    #: project's named check may settle (`merge_policy.a_check_may_settle`, #1200). False
+    #: elsewhere, and on every poll of a history from before it.
+    may_settle: bool = False
+    #: The job's own result, handed to `pr_mergeable_state` alone, and only on the one ask made
+    #: after it answered `THE_NAMED_CHECK_PASSED` (#1200): a pull request waits on a person for up
+    #: to the merge deadline, read every few minutes, and the history keeps every poll's input.
+    result: RunResult | None = None
+    #: The head commit a merge is pinned to (`force_merge_pr`, #1200): the one the named check
+    #: passed on. A merge with a head is made at that head or not at all. "" elsewhere.
+    head: str = ""
 
 
 class PrEndingInput(BaseModel):
@@ -652,6 +688,31 @@ def breakdown_workflow_id(project: str, number: int) -> str:
     D18, #563). The engine holds one RUNNING execution per id, on every host, and refuses a
     second start while it runs; after it ends, a new start runs again — a retry is allowed."""
     return f"beeverforge-product-breakdown-{project}-{number}"
+
+
+def parse_breakdown_id(wf_id: str) -> tuple[str | None, int | None]:
+    """`(project, requirement)` of a breakdown's execution id (`breakdown_workflow_id`), and
+    OpenFactory 0.7's prefix read the same until 1.0. `(None, None)` for an id of another shape.
+
+    THE REQUIREMENT IS WHAT FOLLOWS THE LAST DASH and the project everything between: a project
+    name may carry dashes, the number never does. The id is spelled here and nowhere else."""
+    from beeverforge.runtime.temporal import FORMER_WORKFLOW_ID_PREFIX
+
+    own = breakdown_workflow_id("", 0)[:-len("-0")]
+    for prefix in (own, FORMER_WORKFLOW_ID_PREFIX + own.removeprefix("beeverforge-")):
+        if wf_id.startswith(prefix):
+            project, _, number = wf_id[len(prefix):].rpartition("-")
+            if project and number.isdigit():
+                return project, int(number)
+    return None, None
+
+
+def breakdown_re_runs() -> int:
+    """How many times a round of the breakdown is run again when its worker went away, as THIS
+    build knows it: the workflow's bound `BREAKDOWN_RE_RUNS` where the workflow runs a round again,
+    and 0 where it does not (a restart then ends the breakdown). Read by name, so what a restart
+    report promises is what the workflow in the same tree does, never more."""
+    return int(globals().get("BREAKDOWN_RE_RUNS", 0))
 
 
 class ProductQueueInput(BaseModel):
@@ -1008,6 +1069,10 @@ class HoldSyncInput(BaseModel):
     #: The card's own branch, for the diagnosis to read the code the pull request holds and not the
     #: main line (#1022). `""` for an input recorded before this field: the base, as before.
     branch: str = ""
+    #: THE WHOLE CAUSE of a job that failed past its retries (`RunResult.failure`), for the
+    #: diagnosis to read after the note, which is the short sentence. `""` for an input recorded
+    #: before this field and for every park that has none.
+    failure: str = ""
     #: WHAT THE BUILDER SAID IT LACKED, part by part (`RunResult.refinement_finding`, as a mapping),
     #: and WHY THE RUN DELIVERED NOTHING (`refinement.cause_of`) — for the end of a run that found
     #: its card needs refinement (`end_for_refinement`), which routes it by that cause and builds

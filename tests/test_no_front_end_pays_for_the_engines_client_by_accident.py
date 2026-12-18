@@ -129,6 +129,10 @@ NAMED: dict[tuple[str, str, str], str] = {
      "beeverforge.runtime.temporal.activities"):
         "the offline harness for the WORKER's own pre-flight and split activities — it is the "
         "engine's code under test, not a front end",
+    ("beeverforge/testing/local_flow.py", "run_queue",
+     "beeverforge.runtime.temporal.activities"):
+        "the offline harness for the WORKER's own queue read (`scan_todo`) — the engine's code "
+        "under test, with the engine's list of running jobs doubled, not a front end",
 }
 
 #: Said by BOTH failures below, because they arrive together and mean one thing: NAMED is keyed by

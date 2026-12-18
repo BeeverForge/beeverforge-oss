@@ -55,8 +55,9 @@ MUTATIONS = [
      "        pass"),
 
     ("…and the reverse: the warning is printed when nothing is running", CLI,
-     '    running = _in_flight(jobs)\n    if not running:\n        typer.echo("in flight: nothing")\n        return',
-     '    running = _in_flight(jobs)\n    if not running:\n        typer.echo("in flight: nothing")'),
+     # RE-PINNED 2026-12-18: the line counts jobs, breakdowns and turns (`counted`)
+     '    if not counted:\n        typer.echo("in flight: nothing")\n        return\n',
+     '    if not counted:\n        typer.echo("in flight: nothing")\n'),
 
     # RE-PINNED 2026-10-20 (#741): the pause's filter moved into the `_poller_hold` row, and the
     # CLI's `_in_flight` now re-filters a list the row already filtered — so cutting the CLI alone

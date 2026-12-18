@@ -166,8 +166,9 @@ MUTATIONS = [
      "            out[\"proven\"].append((i, \"by hand\"))\n", END),
 
     ("the plan does not hold the merge", POLICY,
-     "        if the_plan_holds(result):\n            return False\n",
-     "        if False:\n            return False\n", END),
+     # re-pinned for #1200: a named check that passed may settle what the plan could not verify
+     "        if the_plan_holds(result) and not (check_settles and manifest.merge_verified_by\n",
+     "        if False and not (check_settles and manifest.merge_verified_by\n", END),
 
     ("a reading the older door's review left out passes", POLICY,
      "    return all(i in answered for i in range(len(result.reading_criteria)))\n",

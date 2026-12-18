@@ -2009,7 +2009,14 @@ def _mark_superseded(root: Path, requirements_dir: str, numbers: list[int], *,
             failed.append(n)
             continue
         file, text = found
-        if re.search(r"superseded[-\s]?by", text, re.IGNORECASE):
+        # DECIDED FROM THE STATUS LINE, THE READER'S WAY, NEVER FROM THE WHOLE FILE. This was a
+        # search for the words "superseded by" anywhere in the text, and on 2026-12-17 a
+        # requirement's own "Conflicts raised while drafting" section said another one "is marked
+        # as superseded by" a third: the stamp was skipped without a word, the new file went in
+        # saying `Supersedes: REQ-<old>`, and the old one stayed `proposed` — two live
+        # requirements for one scope, with no act left that could set the status.
+        status, replaced_by, _ = _status_of(text, file.name)
+        if status == SUPERSEDED and replaced_by is not None:
             continue
         if _is_dropped(text):
             # ALREADY OFF THE TABLE, AND FOR A REASON SOMEBODY GAVE. Stamping `superseded-by` over

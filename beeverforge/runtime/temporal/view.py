@@ -33,6 +33,7 @@ import os
 import re
 import time
 from dataclasses import dataclass
+from datetime import UTC
 
 from temporalio.client import Client, WorkflowExecutionStatus
 
@@ -41,7 +42,7 @@ from beeverforge.floor.ladder import answers_offered, need_kind, waits_on_a_pers
 from beeverforge.listeners import ENGINE, ENGINE_UI
 from beeverforge.runtime.temporal import TASK_QUEUE
 from beeverforge.runtime.temporal.deadlines import read_deadline, unreachable_window
-from beeverforge.runtime.temporal.io import JobParams
+from beeverforge.runtime.temporal.io import JobParams, parse_breakdown_id
 
 # `tv.ATTENTION_STATES` and `tv.MERGE_WAIT` are the names every caller uses, so they are named
 # here — and DEFINED in `vocabulary.py`, which the panel's page can import without `temporalio`.
@@ -705,6 +706,13 @@ async def _once_merged(project, issue, state: str, action: dict | None) -> tuple
     return state, action
 
 
+def _without_the_failure(park: dict | None) -> dict | None:
+    """What a parked job answers, without the whole text of the failure behind it."""
+    if not isinstance(park, dict) or "failure" not in park:
+        return park
+    return {name: value for name, value in park.items() if name != "failure"}
+
+
 async def _domain_state(client: Client, wf) -> tuple[str, dict | None, bool]:
     """The job's domain state, any operator ACTION it's parked on, and whether the workflow is
     genuinely LIVE. Running: a single-line park (impediment/rate-limit) surfaces its real state
@@ -718,7 +726,10 @@ async def _domain_state(client: Client, wf) -> tuple[str, dict | None, bool]:
     if true == WorkflowExecutionStatus.RUNNING:
         try:
             handle = client.get_workflow_handle(wf.id, run_id=wf.run_id)
-            act = await handle.query(JobWorkflow.awaiting_action)  # parked (impediment/pause)?
+            # parked (impediment/pause)? Without the whole text of a failure: a person is shown the
+            # note, and what a failing tool printed can quote a credential. Whoever diagnoses from
+            # it asks the job itself and scrubs it (`RunResult.failure`)
+            act = _without_the_failure(await handle.query(JobWorkflow.awaiting_action))
             if act:
                 return (act.get("state") or "on_hold"), act, True
             mw = await handle.query(JobWorkflow.awaiting_merge)  # PR open, in the merge watch?
@@ -1409,6 +1420,93 @@ async def _watching(client: Client) -> list[dict]:
         project, issue, change = parse_watch_id(wf.id, known_projects=known)
         rows.append({"workflow_id": wf.id, "project": project, "issue": issue, "change": change,
                      "since": wf.start_time.isoformat() if wf.start_time else None})
+    return sorted(rows, key=lambda r: r["since"] or "")
+
+
+_BREAKING = 'WorkflowType = "ProductBreakdownWorkflow" AND ExecutionStatus = "Running"'
+_CONVERSING = 'WorkflowType = "ConversationWorkflow" AND ExecutionStatus = "Running"'
+#: The activity a conversation runs a turn as (`conversation.ConversationWorkflow._take`): while one
+#: is pending on the engine, a turn is being answered.
+_A_TURN = "conversation_turn"
+
+
+async def list_breakdowns(client: Client) -> list[dict]:
+    """Every requirement being broken down into cards now, the longest-running first: `project`,
+    `number` (the requirement's), `since` (ISO) and `workflow_id`.
+
+    LISTED, because a breakdown is a workflow of its own (`ProductBreakdownWorkflow`) and no job
+    list counts it: a status that read "nothing in flight" over one was the reason an install
+    restarted the worker under it. RAISES when the engine cannot be asked, bounded like every read
+    here (`_within`): a caller says "unread", never "none"."""
+    if left := unreachable_for():
+        raise _still_silent("the breakdowns", left)
+    return await _within("the breakdowns", _breaking(client))
+
+
+async def _breaking(client: Client) -> list[dict]:
+    rows: list[dict] = []
+    async for wf in client.list_workflows(_BREAKING):
+        project, number = parse_breakdown_id(wf.id)
+        rows.append({"workflow_id": wf.id, "project": project, "number": number,
+                     "since": wf.start_time.isoformat() if wf.start_time else None})
+    return sorted(rows, key=lambda r: r["since"] or "")
+
+
+async def list_turns(client: Client) -> list[dict]:
+    """Every conversation turn being answered now: `workflow_id` (the conversation's), `since`
+    (ISO, when this attempt of the turn started) and `attempt` (1 for the first run; 2 is the
+    run again after a worker went away, and the last the engine gives it).
+
+    A TURN IS AN ACTIVITY PENDING ON ITS CONVERSATION'S WORKFLOW, so each running conversation is
+    DESCRIBED — the engine answers that without a worker — and only one with a pending
+    `conversation_turn` is listed; a conversation waiting for a message, or keeping a message
+    nobody addressed to the role, is not a turn.
+
+    TWO BOUNDS, BECAUSE THEY SAY TWO THINGS. The list of running conversations is one question to
+    the engine, bounded as every read here (`_within`): past it, the engine is remembered as
+    silent. The describes are one call PER CONVERSATION, and a deployment keeps one conversation
+    per person and per thread running for ever: 229 of them took 0.8 s on a quiet machine
+    (measured 2026-12-17), and take seconds on a busy one while the engine answers every call. So
+    they have their own bound (`_TURNS_SECONDS`) and their own refusal: running out of it says the
+    turns are unread, and nothing about the engine — remembered as silence it would make every
+    other read fail fast for a window, and a status command would blind the panel.
+    RAISES when the engine cannot be asked, and when the describes ran out of their time."""
+    if left := unreachable_for():
+        raise _still_silent("the conversation turns", left)
+    ids = await _within("the running conversations", _running_conversations(client))
+    try:
+        return await asyncio.wait_for(_answering(client, ids), _TURNS_SECONDS)
+    except TimeoutError:
+        raise EngineUnreachable(
+            f"the {len(ids)} running conversations were not all described within "
+            f"{_TURNS_SECONDS:.0f}s, so this cannot say whether a turn is being answered") from None
+
+
+#: How many conversations are described together, and how long all of them may take (`list_turns`).
+_DESCRIBED_TOGETHER = 32
+_TURNS_SECONDS = 20.0
+
+
+async def _running_conversations(client: Client) -> list[str]:
+    return [wf.id async for wf in client.list_workflows(_CONVERSING)]
+
+
+async def _answering(client: Client, ids: list[str]) -> list[dict]:
+    gate = asyncio.Semaphore(_DESCRIBED_TOGETHER)
+
+    async def one(wf_id: str) -> dict | None:
+        async with gate:
+            described = await client.get_workflow_handle(wf_id).describe()
+        for pending in described.raw_description.pending_activities:
+            if pending.activity_type.name == _A_TURN:
+                # a Timestamp never set reads as second 0: the attempt has not started yet
+                since = next((t for t in (pending.last_started_time, pending.scheduled_time)
+                              if getattr(t, "seconds", 1)), None)
+                return {"workflow_id": wf_id, "attempt": int(pending.attempt or 1),
+                        "since": since.ToDatetime(tzinfo=UTC).isoformat() if since else None}
+        return None
+
+    rows = [r for r in await asyncio.gather(*(one(i) for i in ids)) if r]
     return sorted(rows, key=lambda r: r["since"] or "")
 
 

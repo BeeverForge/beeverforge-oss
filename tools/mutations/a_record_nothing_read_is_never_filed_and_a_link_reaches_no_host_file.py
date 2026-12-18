@@ -74,12 +74,12 @@ MUTATIONS = [
      "    r\"|zzz12|zzz13|zzz14))\"", CORPUS),
 
     ("a technology's name in prose is a file of the code", DELIVERY,
-     "r\"|`(?:\\./)?([\\w\\-]+\\.[A-Za-z][A-Za-z0-9]{0,6})`\")",
-     "r\"|(?:\\./)?([\\w\\-]+\\.[A-Za-z][A-Za-z0-9]{0,6})\\b\")", CORPUS),
+     "r\"|`(?:\\./)?([\\w\\-]+\\.\" + _ENDING + r\")`\", re.IGNORECASE)",
+     "r\"|(?:\\./)?([\\w\\-]+\\.\" + _ENDING + r\")\\b\", re.IGNORECASE)", CORPUS),
 
     ("a file written in backticks is no sign of code", DELIVERY,
-     "r\"|`(?:\\./)?([\\w\\-]+\\.[A-Za-z][A-Za-z0-9]{0,6})`\")",
-     "r\"|`(?:\\./)?([\\w\\-]+\\.ZZZ)`\")", CORPUS),
+     "r\"|`(?:\\./)?([\\w\\-]+\\.\" + _ENDING + r\")`\", re.IGNORECASE)",
+     "r\"|`(?:\\./)?([\\w\\-]+\\.ZZZ)`\", re.IGNORECASE)", CORPUS),
 
     ("a rejected document earns no repair in a blocking project", MACHINE,
      "               and attempts < self.manifest.review_repair_max_attempts\n"

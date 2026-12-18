@@ -212,6 +212,7 @@ def _local(monkeypatch, tmp_path, cards, url=""):
     _write_manifest(tmp_path, "areas:\n  api: ['beeverforge/api/**']\n")
     registry = ProjectRegistry()
     registry.add(Project(name=ROOM, repo_path=url or str(tmp_path), lane=5,
+                         hold_overlap=False,  # these rows record areas; they hold nothing (#1163)
                          tracker=ProviderRef(kind="local", repo=ROOM, options={})))
     project = registry.get(ROOM)
     LocalBoardSetup().create(project=project, owner="", title=ROOM, token=None)

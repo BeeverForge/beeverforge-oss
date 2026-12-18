@@ -869,3 +869,105 @@ def test_no_repair_is_asked_when_the_project_allows_none(git_bed, context, tmp_p
     result = _a_blocking_runner(repo, agent, _RejectsOnceThenApproves(), tmp_path,
                                 repair_max=0).run("#31")
     assert result.state is JobState.ON_HOLD and agent.repairs == 0
+
+
+# ── a finished document is not dropped as "the agent changed nothing" ─────────────────────────
+
+A_RECORD_AND_CODE_CARD = _card("ADR proposal: keep a week of price history",
+                               "Write the design record for the price history.",
+                               criteria=("The record says how long the history is kept.",),
+                               delivers=BOTH)
+
+
+def test_a_card_of_code_and_a_record_whose_pass_wrote_only_the_record_hands_the_record_back(
+        git_bed, context, tmp_path):
+    """The code path found no code change and called the pass empty, though the record the card
+    asks for was finished in the outbox: the record is delivered as a card of documents."""
+    repo = a_code_repository(git_bed, tmp_path / "repo")
+    agent = _Writes({f"{OUTBOX}/{NEW_RECORD}": RECORD_TEXT})
+    reviewer = _Reviewer()
+    runner = _runner(repo, A_RECORD_AND_CODE_CARD, agent, reviewer, tmp_path)
+
+    result = runner.run("#31")
+
+    assert result.state is JobState.DOCUMENTS_READY, result.note
+    assert result.delivers == DOCUMENTS
+    assert runner._delivers_only_documents(), \
+        "a later pause of this job would still push a branch for a card that has none"
+    assert result.note.startswith("no code was written for this card, only its document"), \
+        result.note
+    assert result.documents == [DeliveredDocument(path=NEW_RECORD, text=RECORD_TEXT)]
+    assert runner.forge.opened is None and not _on_the_origin(repo, result.branch)
+    assert reviewer.read and f"+++ b/{NEW_RECORD}" in reviewer.read[0], \
+        "the review did not read the document that was handed back"
+
+
+def test_a_card_of_code_and_a_record_whose_outbox_is_a_link_is_held_not_called_empty(
+        git_bed, context, tmp_path):
+    """The outbox cannot be carried, read by the real box and the real reader: the card is held with
+    the reason, never reported as a pass that changed nothing."""
+    elsewhere = tmp_path / "another-products-docs"
+    elsewhere.mkdir()
+
+    class _Links(_Writes):
+        def execute(self, *, sandbox, workspace, context):
+            (Path(workspace.path) / OUTBOX).symlink_to(elsewhere, target_is_directory=True)
+            return AgentRunResult(ok=True, summary="wrote it", cost_usd=0.01)
+
+    repo = a_code_repository(git_bed, tmp_path / "repo")
+    result = _runner(repo, A_RECORD_AND_CODE_CARD, _Links({}), _Reviewer(), tmp_path).run("#31")
+
+    assert result.state is JobState.ON_HOLD, result.note
+    assert "link" in result.note and "changed nothing" not in result.note
+    assert not result.documents
+
+
+def test_a_resumed_job_whose_pass_wrote_only_the_record_hands_the_record_back_too(
+        git_bed, context, tmp_path):
+    """The other exit of a pass that left the code as it found it: a job that started from a
+    workspace mended before the builder's turn (`_started_from`) and wrote only the document."""
+    repo = a_code_repository(git_bed, tmp_path / "repo")
+
+    class _Mended(_Writes):
+        def execute(self, *, sandbox, workspace, context):
+            head = subprocess.run(["git", "-C", str(workspace.path), "rev-parse", "HEAD"],
+                                  capture_output=True, text=True, check=True).stdout.strip()
+            self.runner._started_from = head
+            return super().execute(sandbox=sandbox, workspace=workspace, context=context)
+
+    agent = _Mended({f"{OUTBOX}/{NEW_RECORD}": RECORD_TEXT})
+    runner = _runner(repo, A_RECORD_AND_CODE_CARD, agent, _Reviewer(), tmp_path)
+    agent.runner = runner
+
+    result = runner.run("#31")
+
+    assert result.state is JobState.DOCUMENTS_READY, result.note
+    assert [d.path for d in result.documents] == [NEW_RECORD]
+
+
+def test_a_card_of_code_and_a_record_that_wrote_nothing_still_delivered_nothing(
+        git_bed, context, tmp_path):
+    repo = a_code_repository(git_bed, tmp_path / "repo")
+    runner = _runner(repo, A_RECORD_AND_CODE_CARD, _Writes({}), _Reviewer(), tmp_path)
+
+    result = runner.run("#31")
+
+    assert result.state is JobState.NEEDS_REFINEMENT and "changed nothing" in result.note
+    assert result.documents == []
+
+
+def test_a_card_of_code_and_a_record_that_wrote_a_document_nothing_may_file_is_held_not_dropped(
+        git_bed, context, tmp_path):
+    repo = a_code_repository(git_bed, tmp_path / "repo")
+    agent = _Writes({f"{OUTBOX}/requirements/0009-sneaky.md": "text\n"})
+    result = _runner(repo, A_RECORD_AND_CODE_CARD, agent, _Reviewer(), tmp_path).run("#31")
+    assert result.state is JobState.ON_HOLD and "may not be filed" in result.note
+
+
+def test_a_card_of_code_and_a_record_whose_pass_changed_code_still_opens_its_pull_request(
+        git_bed, context, tmp_path):
+    repo = a_code_repository(git_bed, tmp_path / "repo")
+    agent = _Writes({f"{OUTBOX}/{NEW_RECORD}": RECORD_TEXT, "src/history.py": "DAYS = 7\n"})
+    result = _runner(repo, A_RECORD_AND_CODE_CARD, agent, _Reviewer(), tmp_path).run("#31")
+    assert result.state is JobState.PR_OPEN, result.note
+    assert result.delivers == BOTH

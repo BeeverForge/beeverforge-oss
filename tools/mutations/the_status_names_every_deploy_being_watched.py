@@ -27,7 +27,10 @@ MUTATIONS = [
      "_WATCHING = 'WorkflowType = \"DeployWatchWorkflow\" AND ExecutionStatus = \"Running\"'\n",
      "_WATCHING = 'WorkflowType = \"JobWorkflow\" AND ExecutionStatus = \"Running\"'\n"),
     ("a watch is said with no time it started", VIEW,
+     # RE-PINNED 2026-12-18: the breakdowns' listing spells the same line, so the one before it
+     '        rows.append({"workflow_id": wf.id, "project": project, "issue": issue, "change": change,\n'
      '                     "since": wf.start_time.isoformat() if wf.start_time else None})\n',
+     '        rows.append({"workflow_id": wf.id, "project": project, "issue": issue, "change": change,\n'
      '                     "since": None})\n'),
     ("a later change's watch is a card of its own", VIEW,
      "    later = _A_LATER_CHANGE.fullmatch(card)\n",
@@ -44,8 +47,8 @@ MUTATIONS = [
      "        got.watches = await _watches(client)\n",
      "        got.watches = []\n"),
     ("the watches alone reach no engine", READING,
-     '    needs_engine = bool({"jobs", "intake", "watches"} & set(want))\n',
-     '    needs_engine = bool({"jobs", "intake"} & set(want))\n'),
+     '    needs_engine = bool({"jobs", "intake", "watches", "breakdowns", "turns"} & set(want))\n',
+     '    needs_engine = bool({"jobs", "intake", "breakdowns", "turns"} & set(want))\n'),
     ("a list the engine did not give is said as none", READING,
      '        log.warning("floor: could not list the deploy watches (%s)", str(exc)[:160])\n'
      "        return None\n",
@@ -54,8 +57,8 @@ MUTATIONS = [
 
     # 3. the status
     ("the status does not ask for the watches", CLI,
-     '    got = asyncio.run(floor.gather(want=("intake", "jobs", "watches")))\n',
-     '    got = asyncio.run(floor.gather(want=("intake", "jobs")))\n'),
+     '    got = asyncio.run(floor.gather(want=("intake", "jobs", "watches", "breakdowns", "turns")))\n',
+     '    got = asyncio.run(floor.gather(want=("intake", "jobs", "breakdowns", "turns")))\n'),
     ("the watching line is never said", CLI,
      "    _say_watches(watches)\n",
      ""),
@@ -76,8 +79,8 @@ MUTATIONS = [
 
     # 4. the pause
     ("the pause does not read the watches", CATALOG,
-     '    got = await floor.gather(want=("jobs", "watches"))\n',
-     '    got = await floor.gather(want=("jobs",))\n'),
+     '    got = await floor.gather(want=("jobs", "watches", "breakdowns", "turns"))\n',
+     '    got = await floor.gather(want=("jobs", "breakdowns", "turns"))\n'),
     ("the pause does not say them", CATALOG,
      "    elif watches:\n",
      "    elif False:\n"),
@@ -87,9 +90,11 @@ MUTATIONS = [
      "    if False:\n"
      '        said += (". The deploy watches could not be read'),
     ("the pause hands no watch to the command line", CATALOG,
-     "                in_flight=running, watching=watches)\n",
-     "                in_flight=running)\n"),
+     "                in_flight=running, watching=watches, breaking_down=breaking, answering=answering)\n",
+     "                in_flight=running, breaking_down=breaking, answering=answering)\n"),
     ("the pause's command line drops the watches", CLI,
-     '    _say_flight(outcome.data["in_flight"], outcome.data.get("watching"), after_pause=True)\n',
-     '    _say_flight(outcome.data["in_flight"], None, after_pause=True)\n'),
+     '    _say_flight(outcome.data["in_flight"], outcome.data.get("watching"),\n'
+     '                outcome.data.get("breaking_down", _NOT_ASKED),\n',
+     '    _say_flight(outcome.data["in_flight"], None,\n'
+     '                outcome.data.get("breaking_down", _NOT_ASKED),\n'),
 ]

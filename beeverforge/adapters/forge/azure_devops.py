@@ -66,6 +66,8 @@ from beeverforge.adapters.forge.base import (
     ForgeAdapter,
     HeldBy,
     Holder,
+    Reran,
+    RerunRefused,
     ReviewComment,
     ReviewEvent,
     card_of_key,
@@ -368,6 +370,35 @@ def _identity_named(identity) -> str:
     if not isinstance(identity, dict):
         return ""
     return str(identity.get("displayName") or identity.get("uniqueName") or "").strip()
+
+
+# The failed builds `failed_ci_logs` reads, and so the only ones `rerun_failed` asks again.
+_BUILD_LOGS_READ = 2
+
+
+def _red_build_policies(evaluations: list[dict]) -> list[dict]:
+    """The blocking build policies whose latest run failed, in the service's order."""
+    return [ev for ev in evaluations
+            if _policy_blocks(ev) and _policy_kind(ev) == "code"
+            and _POLICY_BUCKET.get(str(ev.get("status") or ""), "pending") == "fail"]
+
+
+def _build_of(ev: dict):
+    return (ev.get("context") or {}).get("buildId")
+
+
+def _split_by_log_read(red: list[dict]) -> tuple[list[dict], list[dict]]:
+    """`red` split into the policies whose build log `failed_ci_logs` reads (the first
+    `_BUILD_LOGS_READ` distinct builds they name; with none naming a build, the first
+    `_BUILD_LOGS_READ` policies, whose builds that read finds on the branch) and the rest."""
+    named = list(dict.fromkeys(b for b in map(_build_of, red) if b))
+    if named:
+        keep = set(named[:_BUILD_LOGS_READ])
+        flags = [_build_of(ev) in keep for ev in red]
+    else:
+        flags = [i < _BUILD_LOGS_READ for i in range(len(red))]
+    pairs = list(zip(red, flags, strict=True))
+    return [ev for ev, f in pairs if f], [ev for ev, f in pairs if not f]
 
 
 class AzureReposForge(ForgeAdapter):
@@ -2098,9 +2129,7 @@ class AzureReposForge(ForgeAdapter):
         `refs/pull/<id>/merge`, which the old read — source branch only — never looked at."""
         try:
             pr_data = self._pr(pr)
-            red = [ev for ev in self._evaluations(pr_data)
-                   if _policy_blocks(ev) and _policy_kind(ev) == "code"
-                   and _POLICY_BUCKET.get(str(ev.get("status") or ""), "pending") == "fail"]
+            red = _red_build_policies(self._evaluations(pr_data))
         except (AzureDevOpsError, ValueError) as exc:
             # Every read below derives from this one, so an unreadable PR would otherwise come out
             # as "CI is fine" — the shape of failure this codebase names as the expensive one.
@@ -2109,8 +2138,8 @@ class AzureReposForge(ForgeAdapter):
         if not red:
             return ""
         client = self._client()
-        named = list(dict.fromkeys(
-            b for b in ((ev.get("context") or {}).get("buildId") for ev in red) if b))
+        read, _unread = _split_by_log_read(red)
+        named = list(dict.fromkeys(b for b in map(_build_of, read) if b))
         failed: list[dict] = [{"id": build_id} for build_id in named]
         if not failed:
             for ref in (f"refs/pull/{pr_data.get('pullRequestId')}/merge",
@@ -2119,7 +2148,7 @@ class AzureReposForge(ForgeAdapter):
                     failed = [b for b in self._builds(branchName=ref, **{"$top": "20"})
                               if self._build_state(b) == "failure"]
         chunks: list[str] = []
-        for build in failed[:2]:  # the newest failing runs
+        for build in failed[:_BUILD_LOGS_READ]:  # the newest failing runs
             build_id = build.get("id")
             try:
                 timeline = client.call("GET", f"build/builds/{build_id}/timeline")
@@ -2143,6 +2172,87 @@ class AzureReposForge(ForgeAdapter):
                     str(line) for line in lines))
         return error_anchored_excerpt(_redact("\n".join(chunks)), max_chars,
                                       heading=lambda line: line.startswith("### "))
+
+    def rerun_failed(self, *, pr: str) -> Reran:
+        """Run the failed blocking builds of this pull request again, by re-queueing their policy
+        evaluations: `PATCH policy/evaluations/{evaluationId}` (Microsoft's "Requeue Policy
+        Evaluation", api-version 7.1-preview.1, preview-only like the list above). Answers the
+        display names of the builds re-queued, and in `left` the red build policies it could not
+        re-queue because their evaluation carried no id, and the ones past the first two builds
+        (see below).
+
+        WHAT WAS WRONG. This row had no way to run a build again, so `rerun_failed_of` answered
+        `None` and the merge watch's two cheaper moves (a re-run before an agent is paid for, and
+        a re-run after a pass that pushed nothing) did nothing here. One test of 1,106 failed by
+        chance, the builder judged it chance twice and pushed nothing, and both repair attempts
+        were spent on the SAME failed build until the card parked for a person.
+
+        ONLY A BLOCKING BUILD POLICY WHOSE LATEST RUN FAILED (`rejected`, or `broken`, which is
+        also red in `_POLICY_BUCKET`). Re-queueing asks the service to start a new build and to
+        cancel one that is running, so a running or queued build is left alone; a green one has
+        nothing to run again; a policy that is not a build (reviewers, linked work items,
+        comments) is a rule about the pull request that a new build cannot change, and its
+        "requeue" does nothing; an optional policy gates nothing. A status policy (`unknown`) is
+        not asked either: whoever posts it is not this service's build. Those are not in `left`:
+        `left` names checks this row WOULD have re-run and could not, which the caller words as
+        "not re-run, left red".
+
+        The request carries no body. Microsoft's page describes the call as updating the record
+        with its status set to `queued`, and gives no request body for it. MEASURED on a live
+        organisation, 2026-12-17 and 18, with the credential that had pushed the branch and opened
+        the pull request: on a pull request whose blocking build was red, the call was accepted,
+        the evaluation read `queued` at once and the new build started seven seconds later. Asked
+        again WHILE that build ran, the service did not refuse: it cancelled the running build and
+        queued another, which is why a running or queued build is left alone above. That one ended
+        green and the policy read `approved`. The answer to the call already carries `queued`. A
+        body of `{}` as JSON is accepted too; an empty body with a form content type is refused
+        ("not supported").
+
+        ONLY THE BUILDS WHOSE LOG WAS READ. `failed_ci_logs` reads the first two failed builds, and
+        the decision to re-run instead of paying an agent rests on those logs naming no changed
+        file; so a third red build, whose log nobody read, is not re-queued but answered in `left`
+        (ADR-0004: no run is re-run whose log the decision did not read). Both methods choose
+        through `_split_by_log_read`, so they cannot drift.
+
+        RAISES `RerunRefused` when the evaluations could not be read, or when the service refused
+        a re-queue (a token without the code-write scope answers 403, a policy removed meanwhile
+        404): in its words, naming the builds, and naming the ones that were re-queued before it.
+        Every build is asked even after one refused, so one refusal does not hide the others."""
+        try:
+            evaluations = self._evaluations(self._pr(pr))
+        except (AzureDevOpsError, ValueError) as exc:
+            raise RerunRefused(f"the policy evaluations of this pull request could not be read "
+                               f"({str(exc)[:160]})") from exc
+        client = self._client()
+        rerun: list[str] = []
+        read, unread = _split_by_log_read(_red_build_policies(evaluations))
+        left: list[str] = [_policy_name(ev) for ev in unread]
+        refusals: list[str] = []
+        for ev in read:
+            name = _policy_name(ev)
+            evaluation_id = str(ev.get("evaluationId") or "").strip()
+            if not evaluation_id:
+                left.append(name)
+                continue
+            try:
+                answer = client.call(
+                    "PATCH", f"policy/evaluations/{urllib.parse.quote(evaluation_id)}",
+                    api_version=POLICY_API_VERSION)
+            except AzureDevOpsError as exc:
+                refusals.append(f"{name}: {_redact(str(exc))[:200]}")
+                continue
+            # THE ANSWER IS THE RECORD AS IT STANDS AFTER THE RE-QUEUE. One that still reads red
+            # means the service took the call and started nothing, and the watch's next read
+            # would meet the OLD red: said in the log, so that is the first thing looked at.
+            if isinstance(answer, dict) and _POLICY_BUCKET.get(
+                    str(answer.get("status") or ""), "pending") == "fail":
+                log.warning("BEEVERFORGE_RERUN_STILL_RED: %s of %s answered the re-queue with the "
+                            "status %r", name, pr, answer.get("status"))
+            rerun.append(name)
+        if refusals:
+            done = f"; re-queued {', '.join(rerun)}" if rerun else ""
+            raise RerunRefused(f"could not re-queue {'; '.join(refusals)}{done}")
+        return Reran(rerun, left=left)
 
     # ---- what the project delivered (#935) ------------------------------------------------------
     #

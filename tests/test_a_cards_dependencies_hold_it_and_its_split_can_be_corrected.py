@@ -135,7 +135,8 @@ def _world(monkeypatch, tmp_path, *, cards, elsewhere=None, running=(), language
                       tracker=ProviderRef(kind="github", repo="acme/api",
                                           options={"board_owner": "acme", "board_number": "1"}),
                       forge=ProviderRef(kind="github", repo="acme/api"),
-                      lane=5)  # wide: these rows are about the order, not about the lane
+                      lane=5,  # wide: these rows are about the order, not about the lane
+                      hold_overlap=False)  # …nor about areas (#1163)
     tickets = {ref: Ticket(id=ref, title=f"Card {ref}", objective="x", repo="acme/api",
                            state="open", depends_on=list(waits),
                            acceptance_criteria=[AcceptanceCriterion(text=c) for c in criteria])

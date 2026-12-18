@@ -360,7 +360,8 @@ def lane_of(project, jobs, *, language: str | None = None) -> dict:
         return {"lane": size, "running": None, "cards": [], "waiting": [], "parked": [],
                 "read": False}
     waits = lanes.recorded(project.name)
-    return {**lanes.reading(project.name, size, jobs, waits, language=language), "read": True}
+    return {**lanes.reading(project.name, size, jobs, waits, language=language,
+                            overlaps=lanes.recorded_overlaps(project.name)), "read": True}
 
 
 def product_board(project, *, jobs=None, tracker=None, token: str | None = None,

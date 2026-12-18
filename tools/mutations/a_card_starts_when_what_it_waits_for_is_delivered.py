@@ -45,8 +45,9 @@ MUTATIONS = [
      "            if why := await asyncio.to_thread(authorised.still_queued, proj, issue, board=board):\n",
      "            if why := \"\":\n"),
     ("the scan button says the cards that only wait are running", CATALOG,
-     "    elif turned_away or not_ready or taken_out or waiting_on_a_card:\n",
-     "    elif turned_away or not_ready:\n"),
+     # re-pinned for #1163: the line now also names the cards held for an overlap of areas
+     "    elif turned_away or not_ready or taken_out or waiting_on_a_card or overlaps:\n",
+     "    elif turned_away or not_ready or overlaps:\n"),
     ("a requirement is authorised as if it were a card", AUTHORISED,
      "    named = {canonical_ref(c): c for c in asked if is_card_ref(c, keys)}\n"
      "    words = _words(project)\n"

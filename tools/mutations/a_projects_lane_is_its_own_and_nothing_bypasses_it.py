@@ -65,7 +65,7 @@ MUTATIONS = [
 
     # 2. the poller's cut
     ("TODAY'S DEFECT: scan_todo answers every admitted card", ACTIVITIES,
-     "    admitted = await _within_the_projects_lane(inp.project, admitted)\n",
+     "    admitted = await _within_the_projects_lane(inp.project, admitted, beside=beside)\n",
      "    pass\n", OLD),
     ("the poller reads the deployment's default and not the project's lane", ACTIVITIES,
      "        lane = lanes.lane_of(ProjectRegistry().get(project_name))\n    except KeyError:\n",
@@ -115,14 +115,14 @@ MUTATIONS = [
      ACTIVITIES,
      "    if priority:\n"
      "        admitted = _in_pickup_order(open_refs, admitted, labels_of, read, priority)\n"
-     "    admitted = await _within_the_projects_lane(inp.project, admitted)\n",
-     "    admitted = await _within_the_projects_lane(inp.project, admitted)\n"
+     "    admitted = await _within_the_projects_lane(inp.project, admitted, beside=beside)\n",
+     "    admitted = await _within_the_projects_lane(inp.project, admitted, beside=beside)\n"
      "    if priority:\n"
      "        admitted = _in_pickup_order(open_refs, admitted, labels_of, read, priority)\n", OLD),
 
     # 3. what waits behind what is left for the board
     ("the poller leaves nothing for the board", ACTIVITIES,
-     "    lanes.record(project_name, waits)\n", "    pass\n"),
+     "    lanes.record(project_name, waits, held)\n", "    pass\n"),
     ("a project with nothing waiting keeps the board saying a card waits", ACTIVITIES,
      "        lanes.record(project_name, {})  # nothing waits: the board must not keep saying it "
      "does\n", "        pass\n"),
@@ -130,8 +130,8 @@ MUTATIONS = [
      "    ahead = [str(r) for r in (*running, *kept) if r]\n",
      "    ahead = [str(r) for r in kept if r]\n"),
     ("the record holds nothing", LANES,
-     '        tmp.write_text(json.dumps({"at": time.time(), "waits": waits}))\n',
-     '        tmp.write_text(json.dumps({"at": time.time(), "waits": {}}))\n'),
+     '            "at": time.time(), "waits": waits,\n',
+     '            "at": time.time(), "waits": {},\n'),
     ("the record is read as empty", LANES,
      '    waits = data.get("waits") if isinstance(data, dict) else None\n',
      "    waits = None\n"),
