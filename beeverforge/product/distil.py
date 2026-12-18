@@ -269,6 +269,8 @@ def spans(project, said, *, distilled: dict[str, str], now: datetime | None = No
             if not fresh:
                 break
             taken = _chunk(fresh, force=bool(catch_up))
+            if not taken:
+                break  # the next line alone is over MAX_CHARS: this conversation waits, as it did
             fresh = fresh[len(taken):]
             span = _span_of(project, where, digest, after, taken, people)
             after = str(taken[-1].ts)

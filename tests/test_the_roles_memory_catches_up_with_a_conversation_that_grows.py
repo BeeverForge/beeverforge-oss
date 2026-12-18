@@ -211,7 +211,7 @@ def test_the_pass_keeps_how_far_behind_the_memory_stands_in_numbers(home, projec
     held = remember.read_lag(project)
     assert held["lines"] > 0 and held["chars"] == held["lines"] * 2000
     assert held["conversations"] == 1 and held["oldest"] > said[0].ts
-    assert set(held) == {"shape", "at", "lines", "chars", "conversations", "oldest"}, (
+    assert set(held) == {"shape", "at", "lines", "chars", "conversations", "oldest", "told"}, (
         "numbers and times: never a line of what was said")
     assert "line 1" not in json.dumps(held)
 
@@ -231,3 +231,61 @@ def test_the_helpers_take_the_prefix_before_the_cutoff_and_the_oldest_lines_that
     big = _conversation(lines=3, chars=distil.MAX_CHARS + 1, newest_minutes_ago=0)
     assert distil._chunk(big) == [] and distil._chunk(big, force=True) == big[:1]
     assert distil._chunk(said) == said, "lines that fit are taken whole"
+
+
+def _two_conversations(first_line_chars: int):
+    """The first conversation (older) begins with a line of `first_line_chars` characters; the
+    second is an ordinary exchange. Both are quiet."""
+    first = _conversation(lines=4, chars=500, newest_minutes_ago=300, where="room-a",
+                          step_minutes=1)
+    first[0] = dataclasses.replace(first[0], text="y" * first_line_chars)
+    second = _conversation(lines=4, chars=500, newest_minutes_ago=200, where="room-b",
+                           step_minutes=1)
+    return first + second
+
+
+def test_a_quiet_conversation_whose_next_line_is_over_a_span_waits_and_the_next_one_is_read(
+        home, project):
+    from beeverforge.product import distil
+
+    said = _two_conversations(distil.MAX_CHARS + 1)
+
+    found = distil.spans(project, said, distilled={}, now=NOW, quiet_hours=0.5)
+
+    assert [s.conversation for s in found] == ["room-b"], (
+        "the blocked conversation waits and the product's other conversations are still read")
+
+
+def test_the_same_line_is_a_span_of_its_own_for_the_memory_pass(home, project):
+    from beeverforge.product import distil, remember
+
+    said = _two_conversations(distil.MAX_CHARS + 1)
+
+    found = distil.spans(project, said, distilled={}, now=NOW, quiet_hours=0.5, catch_up=5)
+
+    assert {s.conversation for s in found} == {"room-a", "room-b"}
+    room_a = [s for s in found if s.conversation == "room-a"]
+    assert room_a and room_a[0].since > said[0].ts, (
+        "the long line is a chunk of its own (no exchange by itself) and the lines after it are read")
+    report = remember.run(project, said=said, rememberer=_Reads(), now=NOW)
+    assert _marks(project)[_digest("room-a")] == said[3].ts and report.read == 2
+
+
+def test_a_chunk_in_the_middle_that_is_not_an_exchange_is_passed_over_and_the_next_is_read(
+        home, project):
+    from beeverforge.product import distil, remember
+
+    # 10 lines of 5,000 characters make a span each of eight lines; the chunk in the middle holds
+    # only the role's lines, so it is no exchange - and the span after it is still read
+    said = _conversation(lines=24, chars=5000, newest_minutes_ago=120, step_minutes=1)
+    for n in range(8, 16):
+        said[n] = dataclasses.replace(said[n], role="agent", actor="")
+    model = _Reads()
+
+    found = distil.spans(project, said, distilled={}, now=NOW, quiet_hours=0.5, catch_up=5)
+    assert len(found) == 2 and found[0].until < found[1].since
+
+    report = remember.run(project, said=said, rememberer=model, now=NOW)
+
+    assert report.read == 2 and _marks(project)[_digest(ROOM)] == said[-1].ts, (
+        "the mark covers the chunk that was no exchange")

@@ -9515,17 +9515,66 @@ def _do_remember_more(inp: KnowledgeRefreshInput) -> dict:
     tick and not in a week. `{"said": the pass's sentence, "more": whether to run it again}`.
     It reads the recall index as the pass before left it - the lines said since are the next tick's.
     A pass that failed is `more: False` and a word: the tick that follows reads again."""
+    from datetime import UTC, datetime, timedelta
+
     from beeverforge.product.index.retrieval import said_of
-    from beeverforge.product.remember import run
+    from beeverforge.product.remember import read_lag, run
 
     try:
         project = ProjectRegistry().get(inp.project)
+        # NOTHING DUE, NOTHING PAID: the pass inside the distillation has just measured the
+        # backlog; when it left no line unread this one does not load the recall index again
+        try:
+            held = read_lag(project) or {}
+        except Exception:  # noqa: BLE001 - an unread record is not 'nothing due'
+            activity.logger.warning("BEEVERFORGE_PRODUCT_REMEMBER_LAG_UNREAD the record of the "
+                                    "memory of %s could not be read; the pass reads", inp.project,
+                                    exc_info=True)
+            held = {}
+        at = _the_moment(held.get("at"))
+        if at is not None and not held.get("lines") and \
+                (datetime.now(UTC) - at) < timedelta(hours=1):
+            return {"said": "memory: nothing due", "more": False}
         report = run(project, said=said_of(project), budget_seconds=DISTIL_PASS_SECONDS)
     except Exception:  # noqa: BLE001 - said, and read again at the next tick
         activity.logger.warning("BEEVERFORGE_PRODUCT_REMEMBER_FAILED the conversations of %s could "
                                 "not be read for the role's memory", inp.project, exc_info=True)
         return {"said": "memory: failed", "more": False}
     return {"said": report.sentence(), "more": bool(report.more)}
+
+
+def _the_moment(ts):
+    from datetime import UTC, datetime
+
+    try:
+        moment = datetime.fromisoformat(str(ts or "").replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return moment if moment.tzinfo else moment.replace(tzinfo=UTC)
+
+
+@activity.defn
+async def tell_the_operators_the_memory_is_behind(inp: KnowledgeRefreshInput) -> None:
+    """THE ROLE'S MEMORY IS A DAY OR MORE BEHIND ITS CONVERSATIONS after the tick has ended its
+    passes: said once to the people who run this deployment, as the code map's being behind is
+    (`tell_the_operators_the_map_is_behind`), in numbers and one moment, never a word anybody said.
+    Once for as long as the backlog lasts (`remember.mark_told`); the record forgets it when the
+    memory has caught up."""
+    from beeverforge.observability import factory_health
+    from beeverforge.product import remember
+    from beeverforge.runtime import ready
+
+    def _tell() -> None:
+        project = ProjectRegistry().get(inp.project)
+        hours = factory_health.thresholds()["product_memory_warn_hours"]
+        record = remember.late(project, warn_hours=hours)
+        if record is None:
+            return
+        remember.mark_told(project)
+        ready.tell_the_operators(project, "", ready.memory_behind_said(
+            project, hours=hours, record=record))
+
+    await asyncio.to_thread(_tell)
 
 
 @activity.defn

@@ -337,13 +337,54 @@ def note_lag(project, found: Behind, *, now: datetime | None = None) -> None:
     try:
         path = lag_path(project)
         path.parent.mkdir(parents=True, exist_ok=True)
+        # THE OPERATORS WERE TOLD (`mark_told`) stays on the record while lines are still unread,
+        # and goes with the backlog: the next one is told again
+        told = ""
+        if found.lines:
+            try:
+                told = str((read_lag(project) or {}).get("told") or "")
+            except Exception:  # noqa: BLE001 - an unreadable old record is told again, never lost
+                log.warning("BEEVERFORGE_PRODUCT_REMEMBER_LAG_UNREAD project=%s - the operators "
+                            "may be told about this backlog once more",
+                            getattr(project, "name", "?"), exc_info=True)
+                told = ""
         filelock.replace_atomically(path, json.dumps({
             "shape": 1, "at": at, "lines": found.lines, "chars": found.chars,
-            "conversations": found.conversations, "oldest": found.oldest}, sort_keys=True))
+            "conversations": found.conversations, "oldest": found.oldest, "told": told},
+            sort_keys=True))
     except Exception as exc:  # noqa: BLE001 - the pass is not its record
         log.warning("BEEVERFORGE_PRODUCT_REMEMBER_LAG_UNRECORDED project=%s (%s: %s) - the health "
                     "answer does not see how far behind the memory is until a write succeeds",
                     getattr(project, "name", "?"), type(exc).__name__, str(exc)[:160])
+
+
+def late(project, *, warn_hours: float) -> dict | None:
+    """The record `note_lag` keeps when it says the memory is `warn_hours` or more behind (the
+    oldest unread line is that old) and the operators were not told yet for this backlog - else
+    None. Numbers and times only."""
+    if not warn_hours:
+        return None
+    held = read_lag(project)
+    if not held or not held.get("lines") or not held.get("oldest") or held.get("told"):
+        return None
+    from beeverforge.product import distil
+
+    oldest = distil._when(held["oldest"])
+    if oldest is None or (datetime.now(UTC) - oldest).total_seconds() < 3600 * warn_hours:
+        return None
+    return held
+
+
+def mark_told(project) -> None:
+    """Keep that the operators were told about this backlog, so the next tick does not say it
+    again; `note_lag` drops it when the memory has caught up."""
+    from beeverforge.util import filelock
+
+    held = read_lag(project)
+    if not held:
+        return
+    held["told"] = datetime.now(UTC).isoformat()
+    filelock.replace_atomically(lag_path(project), json.dumps(held, sort_keys=True))
 
 
 def read_lag(project) -> dict | None:
@@ -428,5 +469,5 @@ def run(project, *, said, rememberer: Rememberer | None = None, now: datetime | 
 
 
 __all__ = ["LAG_FILE", "MAX_ITEMS", "PER_PASS", "QUIET_MINUTES", "Behind", "ModelRememberer",
-           "Remembered", "Report", "Rememberer", "Seen", "behind", "lag_path", "note_lag", "prompt",
-           "read_lag", "run"]
+           "Remembered", "Report", "Rememberer", "Seen", "behind", "lag_path", "late", "mark_told",
+           "note_lag", "prompt", "read_lag", "run"]

@@ -10,7 +10,10 @@ THE CLAIMS, each held by the test file named on its row:
      never failing the tick.
   3. **The search before a turn finds what the prompt no longer holds**: only the lines the prompt
      carries word for word are left out.
-  4. **The health answer says when the memory is a day behind**, in numbers.
+  4. **The health answer says when the memory is a day behind**, in numbers, and the operators are
+     told once by a notice while it lasts.
+  5. **The distillation into the context repository is as it was**: a conversation whose next line
+     is over a span waits and the next conversation is read.
 """
 
 MEMORY = "tests/test_the_roles_memory_catches_up_with_a_conversation_that_grows.py"
@@ -23,6 +26,7 @@ TEST = MEMORY
 DISTIL = "beeverforge/product/distil.py"
 REMEMBER = "beeverforge/product/remember.py"
 WORKFLOW = "beeverforge/runtime/temporal/workflow.py"
+READY = "beeverforge/runtime/ready.py"
 ACTIVITIES = "beeverforge/runtime/temporal/activities.py"
 HEALTH_PY = "beeverforge/observability/factory_health.py"
 
@@ -94,4 +98,49 @@ MUTATIONS = [
     ("a memory that is days behind is said as up to date", HEALTH_PY,
      "    lag = _age(source.get(\"oldest\"), now) if source.get(\"oldest\") else 0.0\n",
      "    lag = 0.0\n", HEALTH),
+
+    ("a quiet conversation whose next line is over a span stops the product's distillation", DISTIL,
+     "            if not taken:\n                break  #",
+     "            if False:\n                break  #", MEMORY),
+
+    # ── 5. the operators are told ────────────────────────────────────────────────────────────
+    ("the operators are told at every tick while the memory is behind", REMEMBER,
+     "or not held.get(\"oldest\") or held.get(\"told\"):",
+     "or not held.get(\"oldest\"):", TICK),
+
+    ("the operators are told although the memory is less than a day behind", REMEMBER,
+     ").total_seconds() < 3600 * warn_hours:",
+     ").total_seconds() < 0:", TICK),
+
+    ("the operators' notice is not kept as said", ACTIVITIES,
+     "        remember.mark_told(project)\n", "", TICK),
+
+    ("the record forgets that the operators were told at every pass", REMEMBER,
+     "                told = str((read_lag(project) or {}).get(\"told\") or \"\")",
+     "                told = \"\"", TICK),
+
+    ("the record keeps that the operators were told after the memory caught up", REMEMBER,
+     "        if found.lines:\n            try:\n                told",
+     "        if True:\n            try:\n                told", TICK),
+
+    ("the tick never tells the operators", WORKFLOW,
+     "        if workflow.patched(_THE_OPERATORS_HEAR_THE_MEMORY):\n",
+     "        if False:\n", TICK),
+
+    ("the tick tells the operators on a history recorded before the notice", WORKFLOW,
+     "        if workflow.patched(_THE_OPERATORS_HEAR_THE_MEMORY):\n",
+     "        if True:\n", TICK),
+
+    ("a pass with nothing due loads the recall index again", ACTIVITIES,
+     "        if at is not None and not held.get(\"lines\") and \\\n",
+     "        if False and \\\n", TICK),
+
+    ("the notice has no word in the language of the project", READY,
+     "    return words[\"memory_behind\"].format(",
+     "    return _words(\"en\")[\"memory_behind\"].format(", TICK),
+
+    # ── 6. the moment of a line is one string ────────────────────────────────────────────────
+    ("the index keeps the moment of a turn in another form than the transcript's", "beeverforge/product/index/items.py",
+     "                extra={\"ts\": str(said.ts)})",
+     "                extra={\"ts\": str(said.ts)[:19]})", SEARCH),
 ]

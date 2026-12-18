@@ -118,6 +118,7 @@ from beeverforge.runtime.temporal.activities import (
     techlead_ask,
     techlead_watch,
     tell_the_operators_the_map_is_behind,
+    tell_the_operators_the_memory_is_behind,
     tell_the_requester,
     tell_the_requester_it_merged,
     the_claim_id,
@@ -243,6 +244,7 @@ WORKER_ACTIVITIES = [
     # #269 — the product's documents, read on the knowledge refresh's own tick, and its quiet
     # conversations distilled just before them (slice 3)
     ingest_documents, distil_conversations, remember_conversations,
+    tell_the_operators_the_memory_is_behind,
     # #1004 — a product's knowledge brought up to date when somebody asks, not only on the tick
     refresh_product_knowledge,
     # #237 — one project's box proven when somebody asks through the `box_prove` row

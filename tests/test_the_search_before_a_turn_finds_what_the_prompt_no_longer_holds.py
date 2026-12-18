@@ -144,3 +144,31 @@ def test_the_engine_tells_the_module_where_the_prompts_conversation_starts(books
     module = ProductModule.__new__(ProductModule)
     module.holding_from(ex.held_from)
     assert module._held_from == ex.held_from
+
+
+def test_a_turns_moment_is_the_same_string_in_the_transcript_and_in_the_recall_index(
+        books, tmp_path):
+    """The search compares `held_from` (the prompt's turn, from the transcript row's `ts`) with the
+    index item's `extra.ts` (the same row, through the recall index and `from_turn`) as strings:
+    they are one string for one row, with microseconds and without."""
+    from beeverforge.memory import transcript
+    from beeverforge.memory.recall import refresh
+    from beeverforge.product.index.items import from_turn
+    from beeverforge.product.index.retrieval import said_of
+
+    base = datetime.now(UTC).replace(microsecond=0) - timedelta(hours=1)
+    moments = [base.isoformat(), (base + timedelta(seconds=1, microseconds=250000)).isoformat(),
+               (base + timedelta(seconds=2)).isoformat().replace("+00:00", "Z")]
+    for n, at in enumerate(moments):
+        assert transcript.record(books, thread="person:ana", role="person" if n % 2 == 0
+                                 else "agent", text=f"line {n}", at=at, actor="ana")
+    turns = transcript.of_conversation(books, "person:ana")
+
+    from beeverforge.paths import project_memory_dir
+
+    refresh(books.name, project_memory_dir(books), partition=transcript.partition(books))
+    items = [from_turn(s, product="p") for s in said_of(books)]
+
+    assert len(turns) == 3 and len(items) == 3
+    assert sorted(t.ts for t in turns) == sorted(i.extra["ts"] for i in items), (
+        "one row, one string, in the prompt's turn and in the index")

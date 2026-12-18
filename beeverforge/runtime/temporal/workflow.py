@@ -166,6 +166,7 @@ with workflow.unsafe.imports_passed_through():
         techlead_ask,
         techlead_watch,
         tell_the_operators_the_map_is_behind,
+        tell_the_operators_the_memory_is_behind,
         tell_the_requester,
         tell_the_requester_it_merged,
         the_claim_id,
@@ -547,6 +548,8 @@ _A_FAILED_REFRESH_IS_TRIED_AGAIN = "a-failed-refresh-is-tried-again"
 
 #: The marker under which the role's memory is read again while it is behind.
 _THE_MEMORY_CATCHES_UP = "the-memory-catches-up"
+#: The marker under which the operators are told, once, that the memory is a day behind.
+_THE_OPERATORS_HEAR_THE_MEMORY = "the-operators-hear-the-memory-is-behind"
 #: How many further passes of the memory one tick runs, and how long they may take together (the
 #: schedule's ceiling holds both beside the map and the documents). A pass reads at most
 #: `remember.PER_PASS` spans of 40,000 characters; eight more are 1.8 million characters a tick.
@@ -1429,6 +1432,19 @@ class KnowledgeRefreshWorkflow:
         if workflow.patched(_THE_MEMORY_CATCHES_UP):
             workflow.logger.info("memory of %s: %s", project_name,
                                  await self._the_memory_catches_up(project_name))
+        if workflow.patched(_THE_OPERATORS_HEAR_THE_MEMORY):
+            try:
+                await workflow.execute_activity(
+                    tell_the_operators_the_memory_is_behind,
+                    KnowledgeRefreshInput(project=project_name),
+                    start_to_close_timeout=timedelta(minutes=2),
+                    retry_policy=_ONCE,
+                )
+            except ActivityError as exc:
+                if is_cancelled_exception(exc):
+                    raise
+                workflow.logger.warning("the operators of %s were not told its memory is behind "
+                                        "(%s)", project_name, describe(exc))
         return (f"{refreshed}; " + (f"conversations: {distilled}; " if distilled else "")
                 + f"documents: {documents}")
 

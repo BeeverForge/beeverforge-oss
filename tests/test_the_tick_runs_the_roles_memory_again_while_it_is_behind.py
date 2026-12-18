@@ -8,6 +8,7 @@ project has its own tick, so one backlog holds nobody else's.
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 
 import pytest
@@ -51,7 +52,11 @@ def _stand_ins(more_for):
             raise RuntimeError("the pass fell over")
         return {"said": "read", "more": calls[inp.project] <= more_for}
 
-    return [refresh, distil, documents, remember]
+    @activity.defn(name="tell_the_operators_the_memory_is_behind")
+    async def tell(inp: KnowledgeRefreshInput) -> None:
+        RAN.append(f"told:{inp.project}")
+
+    return [refresh, distil, documents, remember, tell]
 
 
 async def _tick(env, activities, project="acme"):
@@ -76,8 +81,9 @@ async def test_the_memory_is_run_again_while_it_says_lines_are_left_and_then_sto
     finally:
         await env.shutdown()
 
-    assert RAN == ["documents:acme"] + ["memory:acme"] * 4, (
-        "after the documents: three passes that said more, and the one that said no")
+    assert RAN == ["documents:acme"] + ["memory:acme"] * 4 + ["told:acme"], (
+        "after the documents: three passes that said more, the one that said no, and then the "
+        "operators' notice, asked once for the tick")
 
 
 async def test_a_backlog_that_never_ends_is_bounded_by_the_count():
@@ -107,7 +113,9 @@ async def test_a_history_recorded_before_the_loop_still_replays(monkeypatch):
     real = wf.workflow.patched
 
     def before_the_loop(marker):
-        return False if marker == wf._THE_MEMORY_CATCHES_UP else real(marker)
+        if marker in (wf._THE_MEMORY_CATCHES_UP, wf._THE_OPERATORS_HEAR_THE_MEMORY):
+            return False
+        return real(marker)
 
     RAN.clear()
     env = await _env()
@@ -117,7 +125,8 @@ async def test_a_history_recorded_before_the_loop_still_replays(monkeypatch):
         monkeypatch.setattr(wf.workflow, "patched", real)
     finally:
         await env.shutdown()
-    assert "memory:acme" not in RAN, "the recording is not of a tick from before"
+    assert "memory:acme" not in RAN and "told:acme" not in RAN, (
+        "the recording is not of a tick from before")
 
     await Replayer(workflows=[KnowledgeRefreshWorkflow],
                    data_converter=pydantic_data_converter).replay_workflow(old)
@@ -152,3 +161,115 @@ def test_the_activity_says_more_only_when_the_pass_did_and_a_failed_pass_says_no
     monkeypatch.setattr("beeverforge.product.remember.run", broken)
     assert acts._do_remember_more(KnowledgeRefreshInput(project="acme")) == {
         "said": "memory: failed", "more": False}
+
+
+def _project_with_a_record(tmp_path, monkeypatch, *, lines: int, oldest_hours: float,
+                           told: str = ""):
+    """A product whose memory pass wrote its record (`remember.note_lag`) now."""
+    import json
+    from datetime import UTC, datetime, timedelta
+    from types import SimpleNamespace
+
+    from beeverforge.product import remember
+    from beeverforge.runtime.temporal import activities as acts
+
+    monkeypatch.setenv("BEEVERFORGE_STATE_DIR", str(tmp_path / "state"))
+    project = SimpleNamespace(name="acme", language="en",
+                              product=SimpleNamespace(enabled=True, docs_repo="acme/docs"))
+    monkeypatch.setattr(acts, "ProjectRegistry", lambda: SimpleNamespace(get=lambda name: project))
+    now = datetime.now(UTC)
+    path = remember.lag_path(project)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({
+        "shape": 1, "at": now.isoformat(), "lines": lines, "chars": lines * 100,
+        "conversations": 1 if lines else 0,
+        "oldest": (now - timedelta(hours=oldest_hours)).isoformat() if lines else "",
+        "told": told}))
+    return project
+
+
+def test_the_operators_are_told_once_while_the_memory_is_a_day_behind_and_again_after_it_caught_up(
+        tmp_path, monkeypatch):
+    from beeverforge.product import remember
+    from beeverforge.runtime import ready
+    from beeverforge.runtime.temporal import activities as acts
+
+    said: list[str] = []
+    monkeypatch.setattr(ready, "tell_the_operators",
+                        lambda project, card, sentence: said.append(sentence) or True)
+    project = _project_with_a_record(tmp_path, monkeypatch, lines=40, oldest_hours=30)
+    tell = KnowledgeRefreshInput(project="acme")
+
+    asyncio.run(acts.tell_the_operators_the_memory_is_behind(tell))
+    asyncio.run(acts.tell_the_operators_the_memory_is_behind(tell))
+
+    assert len(said) == 1, "once while the backlog lasts, not at every tick"
+    assert "40 lines" in said[0] and "4000 characters" in said[0] and "acme" in said[0]
+    # the next pass measures the same backlog: still told, still not repeated
+    from datetime import UTC, datetime, timedelta
+    behind = remember.Behind(lines=30, chars=3000, conversations=1,
+                             oldest=(datetime.now(UTC) - timedelta(hours=29)).isoformat())
+    remember.note_lag(project, behind)
+    asyncio.run(acts.tell_the_operators_the_memory_is_behind(tell))
+    assert len(said) == 1
+    # caught up: the record forgets it, and a later backlog is told again
+    remember.note_lag(project, remember.Behind())
+    asyncio.run(acts.tell_the_operators_the_memory_is_behind(tell))
+    assert len(said) == 1, "nothing is said when the memory is up to date"
+    remember.note_lag(project, behind)
+    asyncio.run(acts.tell_the_operators_the_memory_is_behind(tell))
+    assert len(said) == 2
+
+
+def test_nothing_is_said_while_the_memory_is_less_than_a_day_behind(tmp_path, monkeypatch):
+    from beeverforge.runtime import ready
+    from beeverforge.runtime.temporal import activities as acts
+
+    said: list[str] = []
+    monkeypatch.setattr(ready, "tell_the_operators",
+                        lambda project, card, sentence: said.append(sentence) or True)
+    _project_with_a_record(tmp_path, monkeypatch, lines=40, oldest_hours=5)
+
+    asyncio.run(acts.tell_the_operators_the_memory_is_behind(KnowledgeRefreshInput(project="acme")))
+
+    assert said == []
+
+
+def test_the_notice_carries_numbers_and_a_moment_and_no_word_said_in_every_language(
+        tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from beeverforge.runtime import ready
+
+    record = {"lines": 7, "chars": 900, "conversations": 2, "oldest": "2026-12-01T10:00:00+00:00",
+              "secret": "a word somebody said"}
+    for language in ("en", "pt-BR", "pt-PT"):
+        text = ready.memory_behind_said(SimpleNamespace(name="acme", language=language),
+                                        hours=24, record=record)
+        assert "7" in text and "900" in text and "2026-12-01T10:00:00+00:00" in text
+        assert "somebody said" not in text
+    assert ready.memory_behind_said(SimpleNamespace(name="acme", language="pt-BR"), hours=24,
+                                    record=record) != ready.memory_behind_said(
+        SimpleNamespace(name="acme", language="en"), hours=24, record=record)
+
+
+def test_a_pass_with_nothing_due_pays_nothing(tmp_path, monkeypatch):
+    from beeverforge.product import remember
+    from beeverforge.runtime.temporal import activities as acts
+
+    _project_with_a_record(tmp_path, monkeypatch, lines=0, oldest_hours=0)
+    called = []
+    monkeypatch.setattr(remember, "run", lambda *a, **k: called.append(1))
+    monkeypatch.setattr("beeverforge.product.index.retrieval.said_of",
+                        lambda p: called.append("recall index loaded") or [])
+
+    assert acts._do_remember_more(KnowledgeRefreshInput(project="acme")) == {
+        "said": "memory: nothing due", "more": False}
+    assert called == []
+
+
+def test_the_worker_registers_the_notice():
+    from beeverforge.runtime.temporal.activities import tell_the_operators_the_memory_is_behind
+    from beeverforge.runtime.temporal.worker import WORKER_ACTIVITIES
+
+    assert tell_the_operators_the_memory_is_behind in WORKER_ACTIVITIES
