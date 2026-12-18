@@ -41,9 +41,9 @@ from beeverforge.adapters.sandbox.registry import installed_box_traits, remote_b
 from beeverforge.adapters.sandbox.stopping import Stop
 from beeverforge.contracts import JobState, RunResult
 from beeverforge.contracts.checks import (
-    FINDINGS_HEADING,
     NOTHING_RAN,
     CiDecision,
+    carries_findings,
     decide,
     declares_no_checks,
     for_the_history,
@@ -5068,7 +5068,7 @@ def _run_ci_repair(inp: CiRepairInput, run_id: str | None = None,
         # A THIRD MOVE, BETWEEN THE HOLD AND THE AGENT (#756): a log that names no changed file
         # is re-run first. Asked only here, after the gate, so an empty log never reaches it.
         # A REVIEW'S FINDINGS NAME WHAT TO CHANGE: re-running the review would fix nothing
-        if not evidence.startswith(FINDINGS_HEADING):
+        if not carries_findings(evidence):
             rerun = _rerun_what_the_change_does_not_touch(project, inp, repo, evidence)
             if rerun is not None:
                 return rerun

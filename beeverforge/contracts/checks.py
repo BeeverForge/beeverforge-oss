@@ -108,6 +108,14 @@ NO_EVIDENCE = "no-evidence"
 FINDINGS_HEADING = "Findings published by the required check"
 
 
+def carries_findings(evidence: str) -> bool:
+    """Whether `evidence` holds a declared check's findings ANYWHERE, not only first: with a build
+    log and the declared check both failing, `decide` joins the evidence in the forge's row order
+    and the build's log can come first (#1205's review). A line that starts with
+    `FINDINGS_HEADING` is the platform's own, written by `_findings_of`."""
+    return any(line.startswith(FINDINGS_HEADING) for line in evidence.splitlines())
+
+
 class Check(BaseModel):
     """One check on a pull request, as its forge's row describes it."""
 
