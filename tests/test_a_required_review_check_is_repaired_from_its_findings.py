@@ -44,8 +44,10 @@ from beeverforge.testing.local_flow import (
 from tests import test_a_failing_check_is_read_for_what_it_is as base
 from tests import the_git_bed
 from tests.test_the_repair_brief_states_the_failure_it_was_given import (
+    INPUT,
     _an_open_pull_request,
     _machine,
+    on_the_worker,  # noqa: F401 — the fixture: the worker's repair with its seams replaced
 )
 
 NAME = "opus/semantic-review"
@@ -495,3 +497,43 @@ def test_repair_ci_gives_the_executor_the_findings_and_the_review_rule(repo, tmp
     assert "review.md" in brief and "failing test first" in brief
     assert "reviewed it on GitHub and requested changes" in brief
     assert "make it pass" not in brief, "a review's findings were announced as a build log"
+
+
+# ═══ a review's findings beside a build log (#1205's review, finding 3) ════════════════════════
+
+BUILD_LOG = "FAILED tests/test_export.py::test_it - AssertionError: 3 != 4"
+
+
+def _mixed() -> str:
+    """What `decide` hands over when a build with a log and the declared check both fail: every
+    fixable check's evidence joined in the forge's row order, the build's first."""
+    return f"{BUILD_LOG}\n\n{FINDINGS_HEADING} '{NAME}':\n\n{_review()}"
+
+
+def test_findings_behind_a_build_log_still_carry_the_review_rule(repo, tmp_path):
+    _an_open_pull_request(repo)
+    runner, agent, _ = _machine(repo, tmp_path, forge_name="GitHub")
+
+    runner.repair_ci("#9", _mixed(), pr_url="https://x/pr/9")
+
+    (brief,) = agent.briefs
+    assert BUILD_LOG in brief and "`app.add` returns the wrong sum" in brief
+    assert "review.md" in brief and "failing test first" in brief, (
+        "the findings were handed over under the build log's brief")
+
+
+def test_findings_behind_a_build_log_are_not_re_run_instead_of_repaired(on_the_worker,  # noqa: F811
+                                                                         monkeypatch):
+    reran: list[str] = []
+
+    def rerun(_project, _inp, _repo, evidence):
+        reran.append(evidence)
+        return RunResult(ticket_id="12", state=JobState.PR_OPEN, note="re-ran")
+
+    monkeypatch.setattr(acts, "_nothing_to_repair", lambda _p, _i: (None, _mixed()))
+    monkeypatch.setattr(acts, "_rerun_what_the_change_does_not_touch", rerun)
+
+    acts._run_ci_repair(INPUT)  # noqa: SLF001 — the activity's own body
+
+    assert reran == [], "a review's findings were answered with a re-run of the failed jobs"
+    assert on_the_worker == [{"log": _mixed(), "human": False}]
