@@ -21,6 +21,7 @@ environment. The container box runs its commands through a stand-in `docker`
 
 from __future__ import annotations
 
+import hashlib
 import http.server
 import os
 import subprocess
@@ -494,3 +495,31 @@ def test_a_shallow_clone_is_rebased_and_one_that_lost_its_boundary_says_so(tmp_p
         return
     assert box.rebase_onto_base(workspace=ws, base="main", remote_url=str(forge)) == "rebased"
     assert _git(Path(ws.path), "rev-parse", "HEAD~1") == moved
+
+
+def test_a_partial_clone_is_rebased_over_a_version_it_never_received(tmp_path, git_bed):
+    """`git clone --filter=blob:none`: the forge sends the base's file as a difference from the
+    version both branches started from, which this clone was never sent."""
+    side = the_git_bed.a_hosted_door(git_bed, tmp_path / "side")
+    forge, seed, partial = side / "forge.git", side / "seed", tmp_path / "partial"
+    lines = [hashlib.sha256(bytes([n])).hexdigest() + "\n" for n in range(200)]
+    _git(seed, "switch", "-q", "main")
+    _commit(seed, {"long.txt": "".join(lines)}, "a long file")
+    _git(seed, "switch", "-q", "-c", BRANCH)
+    _commit(seed, {"long.txt": "".join([*lines[:-1], "the job's\n"])}, "the job's work")
+    _git(seed, "push", "-q", str(forge), "main", BRANCH)
+    for key in ("uploadpack.allowFilter", "uploadpack.allowAnySHA1InWant"):
+        _git(forge, "config", key, "true")
+    subprocess.run(["git", "clone", "-q", "--filter=blob:none", "--no-checkout", forge.as_uri(),
+                    str(partial)], check=True, capture_output=True)
+    box = WorktreeSandbox(root=tmp_path / "boxes")
+    ws = box.prepare(repo_path=partial, base_branch="main", branch=BRANCH, checkout_existing=True)
+    _git(seed, "switch", "-q", "main")
+    moved = _commit(seed, {"long.txt": "".join(["the base's\n", *lines[1:]])}, "the base's")
+    _git(seed, "push", "-q", str(forge), "main")
+
+    assert box.rebase_onto_base(workspace=ws, base="main",
+                                remote_url=forge.as_uri()) == "rebased"
+    assert _git(Path(ws.path), "rev-parse", "HEAD~1") == moved
+    assert (Path(ws.path) / "long.txt").read_text().splitlines(keepends=True) == [
+        "the base's\n", *lines[1:-1], "the job's\n"]

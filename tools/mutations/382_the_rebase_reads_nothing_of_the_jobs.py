@@ -127,8 +127,11 @@ MUTATIONS = [
      "            env = gitcredential.cleared_for(target, env)", "            pass",
      _t("test_a_helper_the_deployment_set_is_not_asked_for_the_forges_credential")),
 
-    # ── 7. a shallow clone ─────────────────────────────────────────────────────────────────────
+    # ── 7. a clone made short ──────────────────────────────────────────────────────────────────
     ("a shallow clone's history is walked past its end", FETCH,
      "        _where_its_history_ends(git_dir, own)\n", "",
      _t("test_a_shallow_clone_is_rebased_and_one_that_lost_its_boundary_says_so")),
+    ("a partial clone's missing version is asked of nobody", FETCH,
+     '    for key, value in (("url", target), ("promisor", "true")):', "    for key, value in ():",
+     _t("test_a_partial_clone_is_rebased_over_a_version_it_never_received")),
 ]

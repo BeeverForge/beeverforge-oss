@@ -69,6 +69,7 @@ def rebase_in_the_hosts_own_repository(*, git_dir: Path, branch: str, base: str,
         _where_its_history_ends(git_dir, own)
         if ambient_env is None:  # the platform's credential is asked of no helper (#744)
             env = gitcredential.cleared_for(target, env)
+        _where_its_missing_objects_are(git_dir, own, target, run=run, redact=redact, env=env)
         _fetch(own, target, f"+refs/heads/{base}:{_BASE}", run=run, redact=redact, env=env,
                what=f"fetching {base!r} to rebase onto it failed")
         scratch = own.parent
@@ -167,6 +168,23 @@ def _where_its_history_ends(git_dir: Path, own: Path) -> None:
     names = (_read_as_data(git_dir / "shallow", ref="shallow", git_dir=git_dir) or "").split()
     if names and all(_OBJECT_NAME.fullmatch(name) for name in names):
         (own / "shallow").write_text("".join(f"{name}\n" for name in names))
+
+
+def _where_its_missing_objects_are(git_dir: Path, own: Path, target: str, *, run: Runner,
+                                   redact: Callable[[str], str], env: Mapping[str, str]) -> None:
+    """Tell the host's repository where to ask for what a PARTIAL clone left out (a person's `git
+    clone --filter`, known by the `.promisor` file beside its pack). The forge sends a changed file
+    as a difference from the version the clone's commits name, and a partial clone may never have
+    received that version: the fetch then ended in "unresolved deltas left after unpacking" (git
+    2.50.1). Git asks the remote named here for it, as it would in the clone itself."""
+    if not any((git_dir / "objects" / "pack").glob("*.promisor")):
+        return
+    for key, value in (("url", target), ("promisor", "true")):
+        rc, out = run(["git", *_HOOKLESS, "-C", str(own), "config", f"remote.forge.{key}", value],
+                      env=env)
+        if rc != 0:
+            raise RuntimeError(f"rebase failed: could not prepare the host's own repository for a "
+                               f"partial clone: {redact(out).strip()[:300]}")
 
 
 def _fetch(own: Path, target: str, refspec: str, *, run: Runner, redact: Callable[[str], str],
