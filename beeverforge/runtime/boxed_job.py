@@ -397,6 +397,7 @@ def run_ci_repair(cfg: BoxConfig, *, workdir: Path, token: str | None, human: bo
     from beeverforge.factory import build_runner
     from beeverforge.observability.registry import journal_for
     from beeverforge.paths import events_file
+    from beeverforge.review import threads
     from beeverforge.runtime.repairable import what_to_repair
 
     project = _register(cfg, workdir, token)
@@ -415,6 +416,9 @@ def run_ci_repair(cfg: BoxConfig, *, workdir: Path, token: str | None, human: bo
         if held is not None:
             print("BEEVERFORGE_PHASE: ci-repair (nothing to repair)", flush=True)
             return held
+        # the open review threads, as the worker puts them beside a local box's log (#1271)
+        handed = threads.beside(ci_log, lambda: build_forge(project, token=token), pr)
+        ci_log = handed.words
     print(f"BEEVERFORGE_PHASE: {'adjust' if human else 'ci-repair'}", flush=True)
     return build_runner(
         project, cfg.issue, sandbox="worktree", image="", review=cfg.review, events=events,

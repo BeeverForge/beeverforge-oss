@@ -1419,7 +1419,7 @@ class GitHubForge(ForgeAdapter):
     _COMMENTS_QUERY = (
         "query($owner: String!, $name: String!, $number: Int!) {"
         " repository(owner: $owner, name: $name) { pullRequest(number: $number) {"
-        " reviewThreads(first: 100) { nodes { isResolved path line"
+        " reviewThreads(first: 100) { nodes { id isResolved path line"
         " comments(first: 50) { nodes { author { login } body url viewerDidAuthor } } } }"
         " reviews(last: 100) { nodes { author { login } body state url viewerDidAuthor } }"
         " } } }")
@@ -1466,7 +1466,8 @@ class GitHubForge(ForgeAdapter):
                 out.append(ReviewComment(
                     author=str((c.get("author") or {}).get("login") or "someone"),
                     body=str(c["body"]), path=str(thread.get("path") or ""),
-                    line=int(thread.get("line") or 0), url=str(c.get("url") or "")))
+                    line=int(thread.get("line") or 0), url=str(c.get("url") or ""),
+                    thread=str(thread.get("id") or "")))
         standing: dict[str, dict] = {}
         for r in reviews:  # oldest first: a person's later review replaces their earlier one
             who = str((r.get("author") or {}).get("login") or "")

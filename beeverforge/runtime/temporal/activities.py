@@ -64,6 +64,7 @@ from beeverforge.factory import build_runner, resolve_box_image
 from beeverforge.observability import logs
 from beeverforge.orchestrator import child_criteria
 from beeverforge.registry import ProjectRegistry
+from beeverforge.review import threads
 from beeverforge.runtime.card_repo import _checkout_key, _ref_repo, _runner_view
 from beeverforge.runtime.repairable import changed_paths, log_names_the_change, what_to_repair
 from beeverforge.runtime.temporal.io import (
@@ -4772,7 +4773,11 @@ def _run_adjust(inp: AdjustInput, run_id: str | None = None) -> RunResult:
                 f"card's branch is checked out in another working tree. The card says which one "
                 f"and how to free it; the pass runs on resume.")
         return result
-    return _run_ci_repair(repair, run_id, ci_log=(inp.instruction or "").strip())
+    said = (inp.instruction or "").strip()
+    # the words reach a remote box in one environment variable, so the threads take what is left
+    handed = threads.beside(said, lambda: _forge_for(ProjectRegistry().get(inp.project)),
+                            inp.pr_url, room=threads.MAX_CHARS - len(said))
+    return _run_ci_repair(repair, run_id, ci_log=handed.words)
 
 
 def _the_review_comments(inp: AdjustInput) -> tuple[str, RunResult | None]:
@@ -4790,7 +4795,6 @@ def _the_review_comments(inp: AdjustInput) -> tuple[str, RunResult | None]:
     WHAT THE PASS TAKES IS SAID ON THE PULL REQUEST FIRST (`threads.what_was_carried`), by author
     and line, so a reader can tell which comments reached the agent."""
     from beeverforge.adapters.forge.base import CommentsNotListed, review_comments_of
-    from beeverforge.review import threads
 
     forge = _forge_for(ProjectRegistry().get(inp.project))
     found = review_comments_of(forge, inp.pr_url)
@@ -5398,7 +5402,8 @@ def _run_ci_repair(inp: CiRepairInput, run_id: str | None = None,
         # or empty — after the decision to launch was already taken.
         view, repo_key = _runner_view(project, inp.issue)  # C-18: the card's own repository
         if ci_log is None:
-            ci_log = evidence
+            handed = threads.beside(evidence, lambda: _forge_for(project), inp.pr_url)
+            ci_log = handed.words
         # RESOLVED, not hard-coded. This built the runner with the framework's image while holding
         # the project — so a client who configured their own box got it everywhere EXCEPT the CI
         # repair, which is the shape of bug that surfaces on the second failure of the day and

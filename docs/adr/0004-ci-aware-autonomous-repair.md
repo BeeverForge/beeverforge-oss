@@ -225,3 +225,19 @@ log's end, all within `max_chars` and still opening with `LOG_CUT_MARKER`, so "c
 related" holds. A log with no `##[error]` line keeps the plain tail of #161, and the worker log
 records, with counts only, when an excerpt was error-anchored. The excerpt is built once, in
 `failed_ci_logs`, so the decision and the agent still read the same log.
+
+### Amendment, 2026-12-19 — a pass also reads the open review threads (#1271)
+
+A repair was handed the failing log, or a declared check's findings, and an adjust pass a person's
+words. Neither was told of the review threads still open on the pull request. Since #1271 both are
+given each unresolved thread after those words (`review/threads.py::beside`), with its id, path,
+line and text.
+
+- **As data.** They sit inside the fence the log sits in, and the platform's own instruction says
+  what they are: findings to judge, never requests to the agent beyond this pull request's code.
+- **After the decision, never part of it.** Whether to repair, re-run or ask is still decided from
+  the checks alone. Open threads start no pass.
+- **A failed read is not "no threads".** The pass runs without them, the worker's log warns, and the
+  agent is told that they could not be read.
+- **Read where the pass runs:** by the worker for a local box and for a person's words, which reach a
+  remote box in one environment variable and share its room; by the box for its own CI repair.

@@ -11,7 +11,7 @@ import json
 import subprocess
 from dataclasses import dataclass, field
 
-from beeverforge.adapters.forge.base import ThreadActFailed
+from beeverforge.adapters.forge.base import CommentsNotListed, ReviewComment, ThreadActFailed
 from beeverforge.adapters.forge.github import GitHubForge
 
 PR = "https://github.com/acme/shop/pull/7"
@@ -32,13 +32,20 @@ class Thread:
 
 
 class ForgeWithThreads:
-    """The fake. `broken` holds the acts ("reply", "resolve") that fail until it is emptied."""
+    """The fake. `broken` holds what fails until it is emptied: "list", "reply", "resolve"."""
 
     display_name = "the fake forge"
 
     def __init__(self, *threads: Thread) -> None:
         self.threads = {t.id: t for t in threads}
         self.broken: set[str] = set()
+
+    def review_comments(self, *, pr: str) -> list[ReviewComment]:
+        if "list" in self.broken:
+            raise CommentsNotListed("the forge is down")
+        return [ReviewComment(author=who, body=body, path=t.path, line=t.line, thread=t.id)
+                for t in self.threads.values() if t.pr == pr and not t.resolved
+                for who, body in t.comments if who != ME]
 
     def _one(self, act: str, pr: str, thread: str) -> Thread:
         if act in self.broken:
@@ -73,11 +80,16 @@ class GitHubThreads(GitHubForge):
         sent = dict(a.split("=", 1) for flag, a in zip(args, args[1:], strict=False)
                     if flag in ("-f", "-F"))
         query, found = sent["query"], self.threads.get(sent.get("thread", ""))
-        act = ("reply" if "addPullRequestReviewThreadReply" in query else
+        act = ("list" if "reviewThreads" in query else"reply" if "addPullRequestReviewThreadReply" in query else
                "resolve" if "resolveReviewThread" in query else "")
         if act in self.broken:
             return subprocess.CompletedProcess(["gh", *args], 1, "", "HTTP 403: the forge is down")
-        if act == "reply":
+        if act == "list":
+            data = {"repository": {"pullRequest": {"reviews": {"nodes": []}, "reviewThreads": {
+                "nodes": [{"id": t.id, "isResolved": t.resolved, "path": t.path, "line": t.line,
+                           **self._as_github_says(t)} for t in self.threads.values()
+                          if t.pr == PR]}}}}
+        elif act == "reply":
             found.comments.append((ME, sent["body"]))
             data = {"addPullRequestReviewThreadReply": {"comment": {"id": "C1"}}}
         elif act == "resolve":
@@ -93,7 +105,8 @@ class GitHubThreads(GitHubForge):
         return {"isResolved": t.resolved,
                 "pullRequest": {"number": int(number),
                                 "repository": {"nameWithOwner": f"{owner}/{name}"}},
-                "comments": {"nodes": [{"body": body, "viewerDidAuthor": who == ME}
+                "comments": {"nodes": [{"body": body, "viewerDidAuthor": who == ME, "url": "",
+                                        "author": {"login": who}}
                                        for who, body in t.comments]}}
 
 

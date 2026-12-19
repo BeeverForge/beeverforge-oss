@@ -855,13 +855,16 @@ class ReviewComment:
     """One thing a person wrote on a pull request that still stands (#330).
 
     `path` and `line` are where it was written, or `""` and `0` for a comment on the whole pull
-    request. `url` is where a reader can find it on the forge."""
+    request. `url` is where a reader can find it on the forge. `thread` is the forge's id of the
+    review thread it was written in (#1271), which `reply_to_thread_of` and `resolve_thread_of`
+    act on, or `""` for a comment in no thread."""
 
     author: str
     body: str
     path: str = ""
     line: int = 0
     url: str = ""
+    thread: str = ""
 
 
 class CommentsNotListed(RuntimeError):
