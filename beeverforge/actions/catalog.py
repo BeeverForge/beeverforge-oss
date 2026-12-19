@@ -2069,8 +2069,15 @@ def _who_approves(by: Actor, allowed: list[str], *, approver: str, password: str
     caller who is not one (a signed-in person whose id is not on the list is refused even with a
     valid approver-store login: it is another person's, and cannot be told from a borrowed one).
     The name-and-password path is the break-glass of a caller who is NOT signed in as a person
-    (the CLI, a script on a shared token), and says so. It names nobody to ask, so the step-up
-    window does not apply to it: that is the break-glass's purpose, and the release note says so."""
+    (the CLI, a script on a shared token), and says so.
+
+    A WINDOW CLOSES THE BREAK-GLASS. The first pass let it skip the window because it names
+    nobody a provider could step up; a configured window was then bypassed with a store password
+    (review of the first pass, finding 3). A window is the deployment saying that a typed password
+    is not proof enough and that the identity provider must be asked; the store's password is
+    exactly such a typed password, and no provider can be asked about a store login. So with a
+    window the path is refused, by name, BEFORE the store is asked: a refusal that checked the
+    password first would tell a right one from a wrong one."""
     named = getattr(by, "subject", None)
     subject = named if named is not None and named.known else None
     if subject is not None:
@@ -2085,6 +2092,18 @@ def _who_approves(by: Actor, allowed: list[str], *, approver: str, password: str
         return "", False, refused(
             DENIED, "a production release is approved by a named person — sign in with your own "
                     "credential and hold the approver role")
+    window = _step_up_window()
+    if isinstance(window, str):
+        return "", False, refused(UNAVAILABLE, window)
+    if window:
+        log.warning("BEEVERFORGE_APPROVAL_STEP_UP_REQUIRED a production approval by name and "
+                    "password was refused: %s=%d asks for a step-up, which only a signed-in "
+                    "person can make", STEP_UP_WINDOW_ENV, window)
+        return "", False, refused(
+            DENIED, f"this deployment asks whoever approves production to have proved who they "
+                    f"are within the last {window} seconds ({STEP_UP_WINDOW_ENV}), and a name "
+                    f"and a password from the approver store cannot be asked that — sign in with "
+                    f"your own credential and approve as yourself")
     from beeverforge.approvals import verify_approver
 
     if not verify_approver(approver, password, allowed):
