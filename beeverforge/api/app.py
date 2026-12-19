@@ -4788,13 +4788,14 @@ async def _form_fields(request: Request) -> dict[str, str]:
 @app.get(_sso.LOGIN_PATH)
 def auth_login(request: Request, next: str = "/", step_up: bool = False):
     """Sign in. With `step_up=1`, the identity provider is asked to authenticate the person again
-    unless they did so within the deployment's step-up window, which a production approval
-    needs when the deployment sets one."""
+    unless they did so within the deployment's step-up window (five minutes unless the deployment
+    sets another, or `0` for none), which a production approval needs."""
     # THE STEP-UP LOGIN a production approval names (`actions/catalog.py::_how_to_step_up`): it
     # asks the issuer for `max_age` equal to the window, so the id_token it leaves carries a fresh
     # `auth_time`. Without it, `begin_login` could carry `max_age` and no route would pass it, so
     # the panel would never ask the issuer to re-authenticate. The local row's form has nothing
-    # to ask: its step-up is the password sent with the approval.
+    # to ask: its step-up is the password sent with the approval (as `proof`, or in the approval
+    # dialog under the person's own name).
     from beeverforge.observability.query import StoreUnreadable
 
     provider = _login_provider()
@@ -4814,7 +4815,8 @@ def auth_login(request: Request, next: str = "/", step_up: bool = False):
         if isinstance(window, str):
             return PlainTextResponse(f"login unavailable: {window}", status_code=503)
         if window:
-            # only when there is one to ask: a provider added outside the core may not take it
+            # only when there is one to ask (`0` turns the step-up off): a provider added outside
+            # the core may not take it
             asked["max_age"] = window
     began = provider.begin_login(callback_url=_callback_url(request, provider), next_path=next,
                                  **asked)

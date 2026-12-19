@@ -1,11 +1,13 @@
-"""Production is approved by the person signed in, after a step-up when the deployment sets a
-window — each guard broken once.
+"""Production is approved by the person signed in, after a step-up within the deployment's window
+(five minutes unless it sets another) — each guard broken once.
 
 Run:  .venv/bin/python tools/mutate.py tools/mutations/1231_production_is_approved_by_the_person_signed_in.py
 
 The rows: a signed-in person is the approver and must hold the role; the deprecated name and
-password are answered, never decisive for a signed-in person, and closed by a window; the window
-is read or refused by name, never guessed; the step-up is asked through the port, of the right
+password are answered and never name the approver, the dialog's password is the person's own
+step-up under their own name and nobody else's, and the old way with nobody signed in is release
+1's exception whatever the window; the window is five minutes unless set, `0` turns it off, and
+a value that is not one is refused by name, never guessed; the step-up is asked through the port, of the right
 proof, and held to its window again when the release is sent; the panel's step-up login asks the
 issuer for `max_age`; what a person presented reaches no log line; and an approval the old way
 is recorded and logged as one, `via=approvers-store`, while a signed-in one is the person alone.
@@ -44,32 +46,30 @@ MUTATIONS = [
 
     # ── the deprecated name and password ────────────────────────────────────────────────────
     ("a signed-in person's client's name and password vanish in silence", CATALOG,
-     'notice=_not_used(subject.id) if sent else "")', 'notice="")'),
+     '    notice = _read_as_step_up(subject.id) if typed else _not_used(subject.id) if sent else ""\n',
+     '    notice = _read_as_step_up(subject.id) if typed else ""\n'),
+
+    ("with the step-up off, they vanish in silence", CATALOG,
+     '        return _Approval(subject.id, _not_used(subject.id) if sent else "")\n',
+     '        return _Approval(subject.id, "")\n'),
 
     ("the deprecation line is not written for them", CATALOG,
-     "        if sent:\n            log.warning(", "        if False:\n            log.warning("),
+     "    elif sent:\n        log.warning(", "    elif False:\n        log.warning("),
 
     ("a refusal does not answer the words that were sent", CATALOG,
      '"not approve for somebody signed in as somebody else" if sent else "")',
      '"not approve for somebody signed in as somebody else" if False else "")'),
 
-    ("the name-and-password path skips a configured window", CATALOG,
-     '    if window:\n        log.warning("BEEVERFORGE_APPROVAL_STEP_UP_REQUIRED',
-     '    if False:\n        log.warning("BEEVERFORGE_APPROVAL_STEP_UP_REQUIRED'),
+    ("the old way is refused under a window, as it was before ADR-0057 D5 was followed", CATALOG,
+     "        return refused(UNAVAILABLE, window)\n    from beeverforge.approvals import verify_approver\n",
+     "        return refused(UNAVAILABLE, window)\n"
+     "    if window:\n        return refused(DENIED, \"a window refuses the old way\")\n"
+     "    from beeverforge.approvals import verify_approver\n"),
 
-    ("the store is asked before the window refuses, so the answer tells a right "
-     "password from a wrong one", CATALOG,
-     '    if window:\n        log.warning("BEEVERFORGE_APPROVAL_STEP_UP_REQUIRED',
-     "    from beeverforge.approvals import verify_approver as _first\n"
-     "    if not _first(approver, password, allowed):\n"
-     "        return _approval_denied(approver)\n"
-     '    if window:\n        log.warning("BEEVERFORGE_APPROVAL_STEP_UP_REQUIRED'),
-
-    ("a window that cannot be read leaves the name-and-password path open", CATALOG,
+    ("a window that cannot be read leaves the old way open", CATALOG,
      "    if isinstance(window, str):\n        return refused(UNAVAILABLE, window)\n"
-     '    if window:\n        log.warning("BEEVERFORGE_APPROVAL_STEP_UP_REQUIRED',
-     "    if isinstance(window, str):\n        window = 0\n"
-     '    if window:\n        log.warning("BEEVERFORGE_APPROVAL_STEP_UP_REQUIRED'),
+     "    from beeverforge.approvals import verify_approver\n",
+     "    from beeverforge.approvals import verify_approver\n"),
 
     # ── the window ──────────────────────────────────────────────────────────────────────────
     ("a word in the window is read as no step-up", CATALOG,
@@ -89,12 +89,12 @@ MUTATIONS = [
      "        return refused(UNAVAILABLE, f\"production needs a step-up"),
 
     ("a redirect provider is handed only what was typed, never the id_token it reads", CATALOG,
-     '    presented = proof or (by.credential if _signs_in_by_redirect(provider) else "")\n',
-     "    presented = proof\n"),
+     '    presented = proof or typed or (by.credential if redirect else "")\n',
+     "    presented = proof or typed\n"),
 
     ("a session token is offered to the local row as its password", CATALOG,
-     '    presented = proof or (by.credential if _signs_in_by_redirect(provider) else "")\n',
-     "    presented = proof or by.credential\n"),
+     '    presented = proof or typed or (by.credential if redirect else "")\n',
+     "    presented = proof or typed or by.credential\n"),
 
     ("each provider's refusal names the other's remedy", CATALOG,
      "    if _signs_in_by_redirect(provider):\n        return (f\"sign in again at",

@@ -4272,7 +4272,7 @@
     "/auth/login": {
       "get": {
         "summary": "Auth Login",
-        "description": "Sign in. With `step_up=1`, the identity provider is asked to authenticate the person again\nunless they did so within the deployment's step-up window, which a production approval\nneeds when the deployment sets one.",
+        "description": "Sign in. With `step_up=1`, the identity provider is asked to authenticate the person again\nunless they did so within the deployment's step-up window (five minutes unless the deployment\nsets another, or `0` for none), which a production approval needs.",
         "operationId": "auth_login_auth_login_get",
         "parameters": [
           {
