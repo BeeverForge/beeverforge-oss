@@ -19,7 +19,7 @@ CACHE = "beeverforge/runtime/repo_cache.py"
 DEMAND = "beeverforge/preview/demand.py"
 PREVIEW = "beeverforge/adapters/preview/compose.py"
 PIPELINE = "beeverforge/knowledge/pipeline.py"
-WORKTREE = "beeverforge/adapters/sandbox/worktree.py"
+FETCH = "beeverforge/adapters/sandbox/host_fetch.py"
 
 MUTATIONS = [
     # 1. the pin itself
@@ -53,17 +53,10 @@ MUTATIONS = [
      '                                               f"refs/heads/{branch}"]),',
      '            return subprocess.run(["git", "ls-remote", "--heads", *served, "--", remote,\n'
      '                                   f"refs/heads/{branch}"],'),
-    ("the review workspace's fetch reads the machine's transports again", WORKTREE,
-     # RE-PINNED (#91): the review's fetch now runs under the cache key's lock, one indent deeper
-     '                rc, said = _run(gitpin.argv(["-C", str(repo_path), "fetch", "--",\n'
-     '                                             remote_url or "origin",\n'
-     # RE-PINNED (#744): the fetch carries the cleared credential helper as its env
-     '                                             f"+{branch}:refs/remotes/origin/{branch}"]),\n'
-     '                                timeout=180, env=gitcredential.forge_env(remote_url))',
-     '                rc, said = _run(["git", "-C", str(repo_path), "fetch", "--",\n'
-     '                                  remote_url or "origin",\n'
-     '                                  f"+{branch}:refs/remotes/origin/{branch}"], timeout=180,\n'
-     '                                env=gitcredential.forge_env(remote_url))',
+    ("the review workspace's fetch reads the machine's transports again", FETCH,
+     # RE-PINNED 2026-12-19 (#400): the worktree box's fetches are one, in the host's repository
+     '            rc, out = run(gitpin.argv([\n                *_HOOKLESS, "-c", "gc.auto=0"',
+     '            rc, out = run(list([\n                "git", *_HOOKLESS, "-c", "gc.auto=0"',
      TEST + "::test_the_review_workspaces_fetch_never_runs_an_ext_remote"),
 
     # 3. the guard and subcommand

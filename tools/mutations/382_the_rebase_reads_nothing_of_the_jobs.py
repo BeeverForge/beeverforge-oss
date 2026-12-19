@@ -141,7 +141,8 @@ MUTATIONS = [
 
     # ── 7. a clone made short ──────────────────────────────────────────────────────────────────
     ("a shallow clone's history is walked past its end", FETCH,
-     "        _where_its_history_ends(git_dir, own)\n", "",
+     "        _where_its_history_ends(git_dir, own)\n        env = _reaching(target, env,",
+     "        env = _reaching(target, env,",
      _t("test_a_shallow_clone_is_rebased_and_one_that_lost_its_boundary_says_so")),
     ("a partial clone's missing version is asked of nobody", FETCH,
      '        for key, value in (("url", target), ("promisor", "true")):',

@@ -206,8 +206,8 @@ MUTATIONS = [
      "    with gitowner.upload_pack('') as served:"),
     # RE-PINNED 2026-12-19 (#382): the rebase's fetch left the box for the host's own repository
     ("the rebase before a merge is served as root", FETCH,
-     "    with gitowner.upload_pack(target) as served:",
-     "    with gitowner.upload_pack('') as served:"),
+     "    with gitowner.upload_pack(target) as served:\n        rc, out = run(gitpin.argv([*_HOOK",
+     "    with gitowner.upload_pack('') as served:\n        rc, out = run(gitpin.argv([*_HOOK"),
     ("the rebase's refusal does not lead with git's words", FETCH,
      '        raise gitowner.Refused(words, detail=f"{what} ({rc})")',
      '        raise gitowner.Refused(f"{what} ({rc})", words)'),

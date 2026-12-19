@@ -111,6 +111,14 @@ interesting surface is well-defined:
   file kept in Git LFS is written by one: it runs where the job's own commands run, with the
   environment they have.
 
+  **Before a job, on the worktree box** (#400): the box works in the repository cache's checkout, or
+  in a person's clone, whose git configuration every earlier job on it could write. The branch a
+  job continues and the base it starts from are fetched in a repository of the host's own, through
+  the same two doors, and only their objects go into that repository. Every other git call the box
+  makes there (the worktree's add, reset and removal, the diff) runs in the workload's scrubbed
+  environment with hooks off. A filter or a `core.fsmonitor` program named there can still run
+  then, as Git LFS does, with nothing the job's own commands do not already hold.
+
   The **worker image run as one container** (`beeverforge worker --with-panel`) starts the panel
   from the worker's own environment, so the panel's HTTP process holds the worker's credentials —
   the GitHub App key, the model credential — by design: the two run as one user in one container,

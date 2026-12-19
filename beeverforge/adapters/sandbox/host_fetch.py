@@ -1,4 +1,5 @@
-"""The host's rebase before a merge, from a git directory the host owns (#382, #400).
+"""What the host fetches for a job, and its rebase before a merge, from a git directory the host
+owns (#382, #400).
 
 THE REBASE READ THE JOB'S CONFIGURATION WITH THE FORGE'S CREDENTIAL IN HAND. It ran `fetch` and
 then `rebase` in the repository the job works in, after the job ran. A job can write that
@@ -26,12 +27,20 @@ TWO HALVES, EACH WHERE ITS CONFIGURATION BELONGS:
 
 THE HOST THEN READS THE BRANCH BACK, as data, and refuses a branch that is not at the commit it
 replayed: what is validated and pushed next is that commit or nothing.
+
+A FETCH BEFORE THE JOB GOES THE SAME WAY (`bring_a_branch_in`). The worktree box works in the
+repository cache's served checkout, or a person's clone, which every job before this one could
+write, so the branch or the base a new job starts from was asked for through whatever an earlier
+job had left in that configuration. The objects go straight into that repository, and the caller
+is told the commit.
 """
 
 from __future__ import annotations
 
 import shlex
-from collections.abc import Callable, Iterator, Mapping
+import shutil
+import tempfile
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -118,6 +127,57 @@ def rebase_in_the_hosts_own_repository(*, git_dir: Path, branch: str, base: str,
                 f"{git_dir}: {redact(out).strip()[:300]} — check that the host can write there "
                 "and the disk has space")
         return "rebased", replayed
+
+
+def bring_a_branch_in(branch: str, *, git_dir: Path, have: Iterable[str], target: str, run: Runner,
+                      redact: Callable[[str], str],
+                      ambient_env: Mapping[str, str] | None = None) -> tuple[str, str]:
+    """`branch` as `target` holds it now, its objects written into the repository whose common git
+    directory is `git_dir` and no ref of it moved: `(the commit, "")`, or `("", git's own words)`
+    when it could not be read.
+
+    `have` is the commits that repository is known to hold (an empty one is passed over), so only
+    what it lacks is sent. `target` and `ambient_env` are the push's door (`host_push`).
+
+    NO MAINTENANCE STARTS OVER BORROWED OBJECTS. The host's repository names four refs at most, and
+    a `gc` a fetch starts by itself would take every other object of that directory for garbage."""
+    try:
+        scratch = Path(tempfile.mkdtemp(prefix="beeverforge-fetch-"))
+    except OSError as exc:
+        raise RuntimeError(
+            f"could not make a directory for the host's own repository to fetch {branch!r} into: "
+            f"{exc} — check that the host's temporary directory is writable and has space") from exc
+    try:
+        own = scratch / "repo.git"
+        env = _reaching(target, (dict(ambient_env) if ambient_env is not None
+                                 else _own_configuration_only(scratch)),
+                        git_dir=git_dir, ambient_env=ambient_env)
+        # refs as files whatever the configuration prefers: they are written and read as data below
+        rc, out = run(gitpin.argv([*_HOOKLESS, "init", "--bare", "-q", str(own)]),
+                      env={**env, "GIT_DEFAULT_REF_FORMAT": "files"})
+        if rc != 0:
+            raise RuntimeError(
+                f"could not make the host's own repository to fetch {branch!r} into (git init "
+                f"exited {rc}): {redact(out).strip()[:300]} — check that the host's temporary "
+                "directory is writable and has space")
+        _where_its_history_ends(git_dir, own)
+        known = own / "refs" / "beeverforge" / "have"
+        known.mkdir(parents=True)
+        for n, commit in enumerate(c for c in have if c):
+            (known / str(n)).write_text(f"{commit}\n")
+        with gitowner.upload_pack(target) as served:
+            rc, out = run(gitpin.argv([
+                *_HOOKLESS, "-c", "gc.auto=0", "-c", "maintenance.auto=false",
+                # one pack, never loose files: a directory made for one is this process's alone
+                "-c", "fetch.unpackLimit=1", "-c", "core.alternateRefsCommand=true",
+                "-C", str(own), "fetch", "-q", "--no-tags", *served, "--", target,
+                f"+refs/heads/{branch}:{_BASE}"]), timeout=180,
+                env={**env, "GIT_OBJECT_DIRECTORY": str(git_dir / "objects")})
+        if rc != 0:
+            return "", out
+        return (own / _BASE).read_text().strip(), ""
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
 
 
 def bring_the_workspace_to(commit: str, *, sandbox: SandboxAdapter, workspace: Workspace,
