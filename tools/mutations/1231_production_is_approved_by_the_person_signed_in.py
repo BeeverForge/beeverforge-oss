@@ -7,7 +7,8 @@ The rows: a signed-in person is the approver and must hold the role; the depreca
 password are answered, never decisive for a signed-in person, and closed by a window; the window
 is read or refused by name, never guessed; the step-up is asked through the port, of the right
 proof, and held to its window again when the release is sent; the panel's step-up login asks the
-issuer for `max_age`; and what a person presented reaches no log line.
+issuer for `max_age`; what a person presented reaches no log line; and an approval the old way
+is recorded and logged as one, `via=approvers-store`, while a signed-in one is the person alone.
 
 One cut is left out on purpose, because the code fails closed without it and no test can tell
 the two apart: dropping `answer.at_time(...)` where the step-up is asked. A satisfied answer older
@@ -144,4 +145,45 @@ MUTATIONS = [
     ("the audit line digests a proof instead of masking it", ACTIONS,
      '_SECRET = frozenset({"password", "proof", "token", "secret", "key", "credential"})',
      '_SECRET = frozenset({"password", "token", "secret", "key", "credential"})'),
+
+    # ── the old way is recorded as the old way (ADR-0057 D5, release 1) ──────────────────────
+    ("an approval the old way is recorded as a person who signed in", CATALOG,
+     '        return f"{self.approver} (via {self.via})" if self.via else self.approver\n',
+     "        return self.approver\n"),
+
+    ("a signed-in person is recorded as the approver store's", CATALOG,
+     '        return f"{self.approver} (via {self.via})" if self.via else self.approver\n',
+     '        return f"{self.approver} (via {self.via or APPROVERS_STORE})"\n'),
+
+    ("the name-and-password path does not say it was the old way", CATALOG,
+     "    return _Approval(approver, _DEPRECATED_NOTE, via=APPROVERS_STORE)\n",
+     "    return _Approval(approver, _DEPRECATED_NOTE)\n"),
+
+    ("approve_prod signals the login alone", CATALOG,
+     "    approver, notice = who.recorded, who.notice\n    client, bad = await _connected()",
+     "    approver, notice = who.approver, who.notice\n    client, bad = await _connected()"),
+
+    ("promote releases under the login alone", CATALOG,
+     "    approver, notice = who.recorded, who.notice\n    # EACH AXIS ASKS ITS OWN",
+     "    approver, notice = who.approver, who.notice\n    # EACH AXIS ASKS ITS OWN"),
+
+    ("the card's record leaves out how the approver was established", CATALOG,
+     '"approver": approver, **who.facts, "note": ""}', '"approver": approver, "note": ""}'),
+
+    ("the answer leaves out how the approver was established", CATALOG,
+     "approver=approver, signaled=True,\n        **who.facts, **(",
+     "approver=approver, signaled=True,\n        **("),
+
+    ("the audit line names the approver that was typed, not the one recorded", ACTIONS,
+     '        out["approved_by"] = str(outcome.data.get("approver") or "")\n',
+     '        out["approved_by"] = str(params.get("approver") or "")\n'),
+
+    ("the audit line leaves out `via`", ACTIONS,
+     '            out["via"] = str(outcome.data["via"])\n', "            pass\n"),
+
+    ("the deprecation line does not say `via=approvers-store`", CATALOG,
+     '"%s production approval by %s via=%s: a name', '"%s production approval by %s (%s): a name'),
+
+    ("the deprecation line names no remedy", CATALOG,
+     "approver, APPROVERS_STORE, _SIGN_IN_INSTEAD)", 'approver, APPROVERS_STORE, "deprecated")'),
 ]
