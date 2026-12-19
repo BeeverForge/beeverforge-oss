@@ -2,6 +2,8 @@
 
 - **Status:** Proposed (design only — no code changes with this ADR; a maintainer accepts it in review)
 - **Note (2026-11-06, #1):** D1 has since been implemented as `policy/authz.py::may`; the rest is not built yet.
+- **Note (2026-12-19, #204):** of D3, `people invite --by` is gone: the option is refused and the CLI
+  vouches as its shell login.
 - **Date:** 2026-10-13
 - **Implements:** #690. Finishes C-26 (#55), which moved *who is asking* into the core and left
   *may they* half-moved.
@@ -378,8 +380,8 @@ each with its remedy, and none is silent; the last looks like one and is not:
   whoever owns the host, or through the identity provider's group map"*. The store's
   `beeverforge approver add` (`cli.py::approver_add`) keeps writing logins through D5 release 1;
   it is a host owner's verb, so the barrier is the same.
-- *`beeverforge people invite --by`* (`cli.py::people_invite`): today it vouches as whatever name it is given; from D1 the
-  option is gone and the CLI vouches as its shell login. The remedy, named in the error: run the
+- *`beeverforge people invite --by`* (`cli.py::people_invite`): it vouched as whatever name it was given; the option is
+  gone and refused, and the CLI vouches as its shell login. The remedy, named in the error: run the
   command as the person who vouches.
 - *The CLI letting a preview run its change's own shape* (`preview_own_shape`): passed today by
   `_a_product_admin`'s CLI exception; from D1 it needs `product-owner`, so the shell login needs a

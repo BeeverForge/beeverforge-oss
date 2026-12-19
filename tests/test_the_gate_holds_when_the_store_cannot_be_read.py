@@ -356,7 +356,7 @@ def test_the_shell_says_unreadable_and_not_nobody_yet(broken):
     assert listed.exit_code == 1, listed.output
     assert "cannot be read" in listed.output and "nobody is registered" not in listed.output
 
-    invited = CliRunner().invoke(cli, ["people", "invite", ANA, "--by", "roberto"])
+    invited = CliRunner().invoke(cli, ["people", "invite", ANA])
     assert invited.exit_code == 1, invited.output
     assert "cannot be read" in invited.output and "/auth/register" not in invited.output
 
