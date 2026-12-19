@@ -81,7 +81,7 @@ MUTATIONS = [
      "        text = _PEM_BLOCK.sub(WITHHELD_CREDENTIAL, text)\n",
      "        text = text\n", "tests/test_a_private_key_is_withheld_wherever_credentials_are.py"),
     ("a key whose begin was cut away is not withheld up to its end line", MODEL,
-     "        text = _PEM_TAIL.sub(WITHHELD_CREDENTIAL, text)\n",
+     "        text = _PEM_TAIL.sub(_key_tail_withheld, text)\n",
      "        text = text\n", "tests/test_a_private_key_is_withheld_wherever_credentials_are.py"),
     ("a run of base64 lines is not withheld", MODEL,
      '    text = _BASE64_LINES.sub(WITHHELD_CREDENTIAL + "\\n", text)\n',

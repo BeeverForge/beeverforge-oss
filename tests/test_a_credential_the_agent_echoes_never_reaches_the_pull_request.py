@@ -50,6 +50,7 @@ from beeverforge.contracts.run import AGENT_PASS_WORDS_MAX
 from beeverforge.orchestrator import machine
 from beeverforge.product import model
 from beeverforge.product.model import WITHHELD_CREDENTIAL
+from tests.linear_growth import linear
 
 repo = spine.repo
 
@@ -111,6 +112,8 @@ LONG_SIGNED_HEADERS = "host;" + ";".join(f"x-amz-meta-q{i}" for i in range(90))
 #: A Digest `uri=` longer than 1,000 characters with a comma inside its quotes (#198): a pair
 #: scan that read the comma as a separator would lose its place.
 LONG_URI = "/x?" + "q" * 750 + "," + "q" * 750
+#: The end of a private key whose BEGIN line was cut away, as a log's tail shows it.
+KEY_END = "-----END " + "PRIVATE KEY-----"
 
 
 @pytest.fixture(autouse=True)
@@ -155,6 +158,24 @@ def test_a_github_token_in_the_agents_message_is_withheld_and_the_body_says_so(
     its `_`, so the source read `ghp\\_q7…` and GitHub rendered the whole token."""
     said = f"{SENTINEL}: pushed with GH_TOKEN={token} and the remote accepted it"
     _assert_withheld_and_said(_opened(repo, tmp_path, _Says(said)), token)
+
+
+@pytest.mark.parametrize("token", [GITHUB_TOKEN, GITHUB_PAT, "glpat-" + BARE_BEARER,
+                                   "xoxb-" + BARE_BEARER], ids=["ghp", "github_pat", "glpat", "xoxb"])
+@pytest.mark.parametrize("before", ["xxxx", "GH_", "v2"])
+def test_a_token_glued_to_the_word_before_it_is_withheld(before: str, token: str):
+    """#444: the shapes opened at a word's start, so `xxxxghp_…` was quoted whole. The word stays."""
+    assert model.scrub_credentials(f"it printed {before}{token} twice") == (
+        f"it printed {before}{WITHHELD_CREDENTIAL} twice")
+
+
+@pytest.mark.parametrize("word", [
+    "highs_20261219T101500Z", "weighs_calculateTotalWeightOf2Items", "task-0123456789abcdefgh",
+    "risk-assessment-for-2026-q3", "MAKIA0123456789ABCDEF", "the ghp_ and glpat- prefixes",
+])
+def test_a_word_that_holds_a_prefix_is_no_token(word: str):
+    """#444: what a prefix read anywhere would have withheld."""
+    assert model.scrub_credentials(f"renamed {word} here") == f"renamed {word} here"
 
 
 # ── criterion 1: the value of an Authorization header ───────────────────────────────────────────
@@ -227,8 +248,17 @@ def test_the_value_of_an_authorization_header_in_the_agents_message_is_withheld_
      f"Credential=AKIDEXAMPLE/20261021/us-east-1/s3/aws4_request, "
      f"SignedHeaders={LONG_SIGNED_HEADERS}, Signature={AWS_SIGNATURE}", AWS_SIGNATURE,
      "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20261021/us-east-1/s3/aws4_request"),
+    # #444: the same headers with blanks, not commas, between their parameters
+    (f'{SENTINEL}: it sent Authorization: Digest username="ann" realm="the api" nonce=q7nonce '
+     f'uri="/x" response="{DIGEST_RESPONSE}" qop=auth', DIGEST_RESPONSE,
+     'Digest username="ann" realm="the api" nonce=q7nonce'),
+    (f"{SENTINEL}: it sent Authorization: AWS4-HMAC-SHA256 "
+     f"Credential=AKIDEXAMPLE/20261021/us-east-1/s3/aws4_request SignedHeaders=host;x-amz-date "
+     f"Signature={AWS_SIGNATURE}", AWS_SIGNATURE,
+     "Credential=AKIDEXAMPLE/20261021/us-east-1/s3/aws4_request SignedHeaders=host;x-amz-date"),
 ], ids=["digest", "aws4-hmac-sha256", "digest-lowercase", "aws4-signedheaders-first",
-        "digest-sha256", "presigned-url", "digest-past-1000", "aws4-past-1000"])
+        "digest-sha256", "presigned-url", "digest-past-1000", "aws4-past-1000",
+        "digest-no-commas", "aws4-no-commas"])
 def test_a_signed_header_withholds_its_secret_parameter_and_keeps_the_rest(
         repo: Path, tmp_path: Path, said: str, secret: str, kept: str):
     """Review on 5fe330d2, decision 3: a `Digest` or SigV4 header is a parameter list. At d892b0a3
@@ -257,6 +287,45 @@ def test_a_signed_headers_parameter_list_is_read_pair_by_pair_not_scanned():
     assert len(header) > 1000, "the header is within the old bound — wrong case"
     found = model._SIGNED_PARAMETER.search(header)
     assert found is not None and found.span() == (0, len(header) - len('"')), found
+
+
+@pytest.mark.parametrize("said", [
+    f'the Digest scheme signs it and response="{DIGEST_RESPONSE}" is echoed',
+    f'Digest of the body, then response="{DIGEST_RESPONSE}"',
+    f'Digest username="ann" was refused response="{DIGEST_RESPONSE}"',
+])
+def test_a_response_after_a_word_that_is_no_parameter_stays(said: str):
+    """#444: without commas a list is still read pair by pair, so prose between `Digest` and a
+    `response=` ends it."""
+    assert model.scrub_credentials(said) == said
+
+
+# ── in time linear in the text (#446) ───────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("before, piece", [
+    ("", "some-words-"),
+    ("", "token-"),
+    (KEY_END + " ", "word\n"),
+    (KEY_END + " ", "q"),
+    ("Digest ", "a=Digest "),
+    ("Digest ", "a=b "),
+    ("Digest a=", " "),
+], ids=["hyphenated-words", "hyphenated-secret-words", "lines-beside-a-key", "a-run-beside-a-key",
+        "digest-as-a-value", "pairs-with-no-comma", "blanks-after-an-equals"])
+def test_a_long_text_is_searched_in_time_linear_in_its_size(before: str, piece: str):
+    """#446: 200 KB of hyphenated words took 12 s, each word read to the end of the line for a
+    `://`. Every place agent text is quoted runs through this, so a long line stalled the publish
+    step. Beside one `PRIVATE KEY-----`, 16 KB of words took 2.6 s. The others are the shapes a
+    parameter list read twice would take. A ratio, never seconds (`tests/linear_growth.py`)."""
+    linear(model.scrub_credentials, lambda n: before + piece * (n // len(piece)), 4_000)
+    linear(model.scrub_credentials, lambda n: before + piece * (n // len(piece)), 50_000)
+
+
+def test_a_key_whose_begin_was_cut_away_is_withheld_after_other_lines():
+    """The run before an END line is taken whole, and one that no END line follows is kept."""
+    body = "\n".join([KEY_BODY] * 2)
+    assert model.scrub_credentials(f"one two\nthree.\n{body}\n{KEY_END}\nfour\n") == (
+        f"one two\nthree.\n{WITHHELD_CREDENTIAL}\nfour\n")
 
 
 # ── criterion 1: a value under a secret-named name (#198) ───────────────────────────────────────
@@ -331,18 +400,20 @@ def test_a_secret_named_value_is_withheld_whole_through_its_escapes_and_code_spa
             f"part of the value was shown, {piece!r}: {quote}")
 
 
-def test_a_secret_named_name_is_read_from_where_a_name_starts_and_within_its_bound():
-    """#198: the name around the secret word is read from where a name can start, at most 64
-    characters on each side, so a long hyphenated line is read once, not from every character
-    of it. Compared by span, never by clock: a name within the bound is matched from its first
-    character; one past it is not matched at all — not from its start, and not from a later
-    character of it either."""
-    within = "q-" * 30 + "TOKEN"
-    found = model._SECRET_NAMED_VALUE.search(f"{within}={OPAQUE}")
-    assert found is not None and found.span(1) == (0, len(within)), found
-
-    beyond = "q-" * 40 + "TOKEN"
-    assert model._SECRET_NAMED_VALUE.search(f"{beyond}={OPAQUE}") is None
+@pytest.mark.parametrize("name", ["q-" * 40 + "TOKEN", "TOKEN" + "-q" * 40, "Q_" * 60 + "TOKEN" + "_Q" * 60],
+                         ids=["before", "after", "both"])
+def test_a_secret_named_name_is_read_whole_and_only_from_where_it_starts(name: str):
+    """#198 read at most 64 characters on each side of the secret word, so that a long hyphenated
+    line is read once and not from every character of it, and a longer name's value was quoted.
+    #444: the name is read whole, whatever its length, and still from its first character only.
+    Compared by span, never by clock."""
+    said = f"{name}={OPAQUE}"
+    found = model._SECRET_NAMED_VALUE.search(said)
+    assert found is not None and found.span(1) == (0, len(name)), found
+    assert not any(model._SECRET_NAMED_VALUE.match(said, at) for at in range(1, len(name)))
+    assert model.scrub_credentials(said) == f"{name}={WITHHELD_CREDENTIAL}"
+    unmarked = f"{name}=required"
+    assert model.scrub_credentials(unmarked) == unmarked
 
 
 # ── criterion 1: the password of a URL ──────────────────────────────────────────────────────────
@@ -355,7 +426,11 @@ def test_a_secret_named_name_is_read_from_where_a_name_starts_and_within_its_bou
     # it, or GitLab's CI user whose job token no vendor prefix matches, is withheld
     (f"{SENTINEL}: cloned ssh://git:{DB_PASSWORD}@github.com/o/r.git", DB_PASSWORD),
     (f"{SENTINEL}: CI cloned https://gitlab-ci-token:{OPAQUE}@gitlab.example.test/o/r.git", OPAQUE),
-], ids=["postgres", "clone-url", "markdown-link", "git-with-password", "gitlab-ci-token"])
+    # #446: the scheme is read from where its run starts, so text written against it hides nothing
+    (f"{SENTINEL}: it printed {'some-words-' * 10}https://u:{OPAQUE}@host/x", OPAQUE),
+    (f"{SENTINEL}: it printed url_https://u:{OPAQUE}@host/x", OPAQUE),
+], ids=["postgres", "clone-url", "markdown-link", "git-with-password", "gitlab-ci-token",
+        "a-long-run-before-the-scheme", "an-underscore-before-the-scheme"])
 def test_the_password_of_a_url_in_the_agents_message_is_withheld_and_the_body_says_so(
         repo: Path, tmp_path: Path, said: str, secret: str):
     """At 620bb577 the password was quoted; `scrub_credentials` would have dropped it with nothing
