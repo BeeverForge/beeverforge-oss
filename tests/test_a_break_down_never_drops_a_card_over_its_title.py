@@ -74,13 +74,31 @@ def _notices_kept_here(monkeypatch):
     notice._reset_for_tests()
 
 
-def _notice() -> str:
-    """What the operators read: the newest notice in the project's inbox."""
+def _newest() -> tuple[str, str]:
+    """The newest notice in the project's inbox: what the operators read, and the notice's id."""
     from beeverforge.memory import messages
+    from beeverforge.ops import notice
 
-    told = [m.text for m, _closed in messages.asked("books") if m.token.startswith("notice:")]
+    told = [(m.text, notice.id_of(m.token)) for m, _closed in messages.asked("books")
+            if m.token.startswith("notice:")]
     assert told, "the operators were not told"
     return told[-1]
+
+
+def _notice() -> str:
+    """What the operators read: the newest notice in the project's inbox."""
+    return _newest()[0]
+
+
+def _words() -> str:
+    """THE NOTICE'S WORDS, WITHOUT ITS ID (#1337). The id is a hash of the project, the day and
+    the defect (`notice.token_of`), so about one day in thirty it holds the two digits of
+    `TITLE_LIMIT` — on 2026-12-19 it was `N-43b42800cd` — and a check that the notice never
+    states the limit, made over the whole text, failed on every branch that day. What a person
+    is told is the words; the id says nothing of a length."""
+    text, its_id = _newest()
+    assert its_id in text, text
+    return text.replace(its_id, "")
 
 
 def _redrafts(*answers):
@@ -263,9 +281,29 @@ def test_a_front_over_the_limit_with_other_gaps_is_refused_for_those_alone(
     assert "nada diz quando o trabalho estará pronto" not in result.detail, result.detail
     told = _notice()
     assert LONG in told and "nada diz quando o trabalho estará pronto" in told, told
-    assert "caracteres" not in told and str(TITLE_LIMIT) not in told, told
+    assert "caracteres" not in told and str(TITLE_LIMIT) not in _words(), told
     assert "caracteres" not in result.detail and "limite" not in result.detail
     assert tracker.created == []
+
+
+def test_the_limit_is_looked_for_in_the_notices_words_on_a_day_its_id_holds_it(
+        tmp_path, monkeypatch):
+    """#1337. THE DAY THE SUITE WENT RED BY ITSELF, PINNED: the notice's id is the one of
+    2026-12-19, which holds the limit's own digits. The notice still never states the limit, and
+    the check still reads every word of it."""
+    from beeverforge.ops import notice
+
+    held = f"43b42{TITLE_LIMIT}0cd"
+    monkeypatch.setattr(notice, "token_of",
+                        lambda name, *, day, **_same: f"{notice.TOKEN}{day}:{held}")
+    undone = {**FRONT, "acceptance_criteria": []}
+
+    _break_down(tmp_path, monkeypatch, [undone], None)
+
+    told, its_id = _newest()
+    assert its_id == f"N-{held}" and str(TITLE_LIMIT) in its_id
+    assert its_id in told and LONG in told, told
+    assert str(TITLE_LIMIT) not in _words(), told
 
 
 def test_a_part_with_a_title_over_the_limit_and_one_gap_is_never_refused_for_the_length(
