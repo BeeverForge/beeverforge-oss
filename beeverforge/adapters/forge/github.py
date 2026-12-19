@@ -1680,7 +1680,7 @@ class GitHubForge(ForgeAdapter):
             raise RerunRefused(f"the checks of this pull request could not be read "
                                f"({str(exc)[:160]})") from exc
         link = next((str(r.get("url") or "") for r in rows if r.get("name") == name), "")
-        named = _ACTIONS_RUN.match(link)
+        named = _ACTIONS_RUN.match(github_host.path_here(link))
         if not named or named.group(1).lower() != repo.lower():
             return Reran()
         rid = named.group(2)

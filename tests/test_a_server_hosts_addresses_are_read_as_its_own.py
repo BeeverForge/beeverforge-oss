@@ -70,6 +70,14 @@ def test_a_red_runs_log_is_read_and_its_jobs_run_again(monkeypatch, host):
     assert ["run", "rerun", "11", "--failed", "--repo", "acme/shop"] in forge.calls
 
 
+def test_a_review_check_is_run_again_through_the_run_its_status_links_to(monkeypatch, host):
+    pr = f"https://{host}/acme/shop/pull/2"
+    forge = _forge(monkeypatch, f"https://{host}/acme/shop/actions/runs/11")
+
+    assert list(forge.rerun_check(pr=pr, name="build")) == ["build"]
+    assert ["run", "rerun", "11", "--repo", "acme/shop"] in forge.calls
+
+
 def test_a_run_on_another_host_is_neither_read_nor_run_again(monkeypatch, host):
     """Its number is a run of this host's too, and not the one that failed."""
     pr = f"https://{host}/acme/shop/pull/2"
@@ -77,6 +85,7 @@ def test_a_run_on_another_host_is_neither_read_nor_run_again(monkeypatch, host):
 
     assert forge.failed_ci_logs(pr=pr) == ""
     assert list(forge.rerun_failed(pr=pr)) == []
+    assert list(forge.rerun_check(pr=pr, name="build")) == []
     assert not [c for c in forge.calls if c[0] == "run"]
 
 

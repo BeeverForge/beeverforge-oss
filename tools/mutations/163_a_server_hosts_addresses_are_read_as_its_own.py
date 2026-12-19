@@ -20,6 +20,8 @@ MUTATIONS = [
     ("a run's link is matched with its host still on it, so no run is ever found", FORGE,
      '_ACTIONS_RUN.match(github_host.path_here(str(row.get("url") or "")))',
      '_ACTIONS_RUN.match(str(row.get("url") or ""))'),
+    ("a review check's run is matched with its host still on it, so it is never run again", FORGE,
+     "_ACTIONS_RUN.match(github_host.path_here(link))", "_ACTIONS_RUN.match(link)"),
     ("a Server's pull request is read as the default repository's", FORGE,
      '        named = re.match(r"(?:https?://)?[^/\\s]+/([^/]+/[^/]+)/pull/", pr)\n',
      '        named = re.match(r"(?:https?://)?github\\.com/([^/]+/[^/]+)/pull/", pr)\n'),
