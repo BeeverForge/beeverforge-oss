@@ -364,7 +364,10 @@ def run_flow(*, seed_title: str, sizer, seed_body: str = "A big bundle of work."
     import beeverforge.factory as factory_mod
     from beeverforge.adapters.forge import registry as forge_registry
 
-    project = Project(name="testbed", repo_path="/work/testbed",
+    # REGISTERED BY THE PATH OF ITS CHECKOUT, as a local project is: the pre-flight reads its own
+    # cached clone, and the split reads the project's policy (`split_to_todo`, the switch of the
+    # unmeetable-criteria check) from the manifest at this path, as it does on a deployment
+    project = Project(name="testbed", repo_path=str(origin),
                       tracker=ProviderRef(kind="github", repo="testbed/app"))
     with ExitStack() as st:
         st.enter_context(mock.patch.object(acts, "_tracker_for", lambda p: tracker))

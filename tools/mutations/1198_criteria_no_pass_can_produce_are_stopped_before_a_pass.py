@@ -6,7 +6,10 @@ THE CLAIMS:
      check is held before sizing, naming the criterion and asking for a test CI runs.
   2. A split child whose criterion asks for the same is refused before any child is created.
   3. The shapes are refused wherever they appear; a criterion a pass can prove is not touched.
-  4. The manifest switch skips the check and nothing else.
+  4. The manifest switch skips the check and nothing else, in the pre-flight and in the split.
+  5. A lane or a deployment merely named, a thing said not to be needed, and what the factory
+     itself does are not refused.
+  6. The sentence quotes the criterion and numbers it within its own list.
 """
 
 TEST = "tests/test_criteria_no_pass_can_produce_are_stopped_before_a_pass.py"
@@ -31,4 +34,54 @@ MUTATIONS = [
     ("the manifest switch does not turn the check off", ACTIVITIES,
      "    if getattr(manifest.preflight, \"unmeetable_criteria\", \"on\") != \"off\":\n",
      "    if True:\n"),
+
+    ("the split does not read the switch", ACTIVITIES,
+     "        check_unmeetable = getattr(getattr(manifest, \"preflight\", None),\n"
+     "                                   \"unmeetable_criteria\", \"on\") != \"off\"\n",
+     "        check_unmeetable = True\n"),
+
+    ("any mention of a live deployment is a live run again", UNMEETABLE,
+     "    _run_on(_LIVE),\n", "    re.compile(_LIVE, re.IGNORECASE),\n"),
+
+    ("a real instance of something a test starts is a live instance", UNMEETABLE,
+     "instances?(?![\\s-]+of\\b))\")\n", "instances?)\")\n"),
+
+    ("the local factory a test drives is a live run", UNMEETABLE,
+     "            or (_asks(_LOCAL_RUN, text) and not _A_TEST.search(text))):\n",
+     "            or _asks(_LOCAL_RUN, text)):\n"),
+
+    ("what is said not to be needed is asked for", UNMEETABLE,
+     "        if not any(_NEGATION.search(text[:position]) for position in at):\n",
+     "        if True:\n"),
+
+    ("a child's n/a entry is judged as a criterion", UNMEETABLE,
+     "    if _NOT_APPLICABLE.match(text):\n", "    if False:\n"),
+
+    ("what the factory reports on a card is a result a person records", UNMEETABLE,
+     "_RESULT = r\"(?:result|results|measurement|measurements|timings|evidence|numbers)\"\n",
+     "_RESULT = r\"\\w+\"\n"),
+
+    ("what the product does when a person confirms is a person's check", UNMEETABLE,
+     "        if not _CONDITION.search(before) and not _NEGATION.search(before):\n",
+     "        if not _NEGATION.search(before):\n"),
+
+    ("a child's entries are numbered across its lists", ACTIVITIES,
+     "            for number, text in enumerate((t for t in said_texts(child.get(key))"
+     " if t), 1):\n",
+     "            for number, text in enumerate((t for k in (\"criteria\", key)\n"
+     "                                           for t in said_texts(child.get(k)) if t), 1):\n"),
+
+    ("a card already verified is judged again for its criteria", ACTIVITIES,
+     "        if had.ready:\n"
+     "            _pf_emit(events, inp.project, inp.issue, \"note\",\n"
+     "                     f\"verified before ",
+     "        if had.ready and not _unmeetable_criterion(ticket):\n"
+     "            _pf_emit(events, inp.project, inp.issue, \"note\",\n"
+     "                     f\"verified before ",
+     "tests/test_a_card_is_rehearsed_before_the_lane.py::"
+     "test_a_recorded_ready_verdict_is_not_judged_again_for_a_criterion_no_pass_can_produce"),
+
+    ("the criterion is not quoted", UNMEETABLE,
+     "a test CI runs (stories.md). It reads: \\\"{words}\\\"\")\n",
+     "a test CI runs (stories.md)\")\n"),
 ]

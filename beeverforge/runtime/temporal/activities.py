@@ -1637,9 +1637,10 @@ def _unmeetable_criterion(ticket) -> str | None:
     from beeverforge.orchestrator.unmeetable import said, unmeetable
 
     for number, criterion in enumerate(getattr(ticket, "acceptance_criteria", None) or [], 1):
-        why = unmeetable(getattr(criterion, "text", criterion))
+        text = getattr(criterion, "text", criterion)
+        why = unmeetable(text)
         if why:
-            return said(number, why)
+            return said(number, why, text)
     return None
 
 
@@ -1661,13 +1662,13 @@ def _unmeetable_child(children: list) -> str:
         if not isinstance(child, dict):
             continue
         title = str(child.get("title") or f"child {i + 1}").strip()[:80]
-        texts: list[str] = []
         for key in ("criteria", "upgrade", "failure_paths", "real_conditions", "leftovers"):
-            texts += [text for text in said_texts(child.get(key)) if text]
-        for number, text in enumerate(texts, 1):
-            why = unmeetable(text)
-            if why:
-                return f"{title!r} — {said(number, why)}"
+            # numbered within its own list, so the number names an entry a person can find
+            what = "criterion" if key == "criteria" else f"`{key}` entry"
+            for number, text in enumerate((t for t in said_texts(child.get(key)) if t), 1):
+                why = unmeetable(text)
+                if why:
+                    return f"{title!r} — {said(number, why, text, what=what)}"
     return ""
 
 

@@ -367,9 +367,12 @@ post_merge_deploy:
 > `code_check: false` keeps the call from exploring the checkout, and the platform still verifies
 > every citation against it. A pre-flight that cannot run starts nothing where the door is a
 > `gate`, and starts the card unjudged where it stands in shadow (its default). A criterion that
-> asks for a live lane, a manual run, a result recorded in the PR or card, or a person's check is
-> held before sizing or splitting even in shadow, naming the criterion and asking for a test CI
-> runs; `preflight.unmeetable_criteria: off` skips that check (default `on`). The in-run plan gate
+> asks for a run on a live or real lane, factory, deployment or instance, a manual run, a result
+> recorded in the pull request description (or a run's result recorded on the card), or a person's
+> check is held before sizing or splitting even in shadow, naming the criterion, quoting it and
+> asking for a test CI runs; a criterion that only mentions a lane or says it is not needed ("n/a
+> because ...") is not held. The check is part of the pre-flight: `preflight.enabled: false` skips
+> it with the rest, and `preflight.unmeetable_criteria: off` skips only this check (default `on`). The in-run plan gate
 > remains as a second net during the transition. Effort is governed by the TICKET-wide `effort_budget_turns` (default
 > **400**, cumulative across executor + repairs + recoveries + resumes); a stop mid-work
 > triggers the autonomous recovery ladder (`recovery_max_attempts`, default **2**:
