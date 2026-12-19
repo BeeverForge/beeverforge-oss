@@ -31,7 +31,7 @@ from beeverforge.contracts import (
 )
 from beeverforge.observability import InMemoryEventSink
 from beeverforge.product.model import WITHHELD_CREDENTIAL
-from beeverforge.techlead.classify import CODE
+from beeverforge.techlead.classify import CODE, PROJECT, REQUIREMENT, classify
 
 # each compares a red gate with the base, in a checkout two workers would share (tests/conftest.py)
 pytestmark = pytest.mark.usefixtures("a_temp_directory_of_its_own")
@@ -144,7 +144,7 @@ def test_one_pass_and_no_more_then_the_job_parks(repo, tmp_path, broke, job):
 
     assert len(agent.gate_briefs) == 1, "one pass, never a loop"
     assert result.state is JobState.ON_HOLD and runner.forge.opened is None
-    assert "repair pass was made" in result.note, result.note
+    assert "One repair pass was made from what the gate printed" in result.note, result.note
 
 
 @both
@@ -193,6 +193,21 @@ def test_past_the_first_few_tests_the_note_counts_the_rest(repo, tmp_path):
 
 
 # ── the journal keeps what the gate said, bounded, with credentials withheld ─────────────────────
+
+def test_the_event_names_so_many_tests_and_counts_them_all(repo, tmp_path):
+    from beeverforge.orchestrator.machine import GATE_EVENT_TESTS
+
+    failing = GATE_EVENT_TESTS + 7
+    many = ("import pytest\nfrom feature import VALUE\n\n\n"
+            f"@pytest.mark.parametrize('n', range({failing}))\n"
+            "def test_the_value(n):\n    assert VALUE == 42\n")
+    _, _, events, _ = _run(repo, tmp_path, _suppressed(mends=(), tests=many))
+
+    for red in _red(events):
+        assert red["failing_tests"] == [f"tests/test_feature.py::test_the_value[{n}]"
+                                        for n in range(GATE_EVENT_TESTS)], red["failing_tests"]
+        assert red["failing_count"] == failing, red["failing_count"]
+
 
 def test_the_event_of_a_red_gate_keeps_its_tests_and_a_bounded_tail(repo, tmp_path):
     from beeverforge.orchestrator.machine import GATE_EVENT_TAIL_CHARS
@@ -250,7 +265,13 @@ def test_the_proof_repairs_park_names_its_gate_too(repo, tmp_path):
     assert "tests/test_refunds.py::test_posts" in result.note
 
 
-def test_an_adjust_pass_held_on_a_red_gate_names_the_test(repo, tmp_path):
+#: A gate whose last line is a service's. A park that read it as its own cause would wait for that
+#: service to answer, and run again with nobody called.
+OUTAGE = f"{PYTEST} || {{ echo '503 Service Unavailable'; exit 1; }}"
+
+
+def _adjusted(repo, tmp_path, *, security="true", **manifest):
+    """An adjust pass a person asked for, whose work leaves the gate red."""
     from test_a_pass_that_changed_nothing import _pr_branch
 
     class _Breaks(_BreaksIt):
@@ -259,13 +280,53 @@ def test_an_adjust_pass_held_on_a_red_gate_names_the_test(repo, tmp_path):
             return AgentRunResult(ok=True, summary="adjusted", cost_usd=0.02)
 
     _pr_branch(repo, "beeverforge/9")
-    runner = spine._runner(repo, spine.FakeTracker(_ticket()),
-                           Manifest(validate={"test": PYTEST, "security": "true"}), tmp_path,
-                           agent=_Breaks(first=WRONG))
-    result = runner.repair_ci("#9", "please change it", "https://forge/pr/1", human=True)
+    runner = spine._runner(
+        repo, spine.FakeTracker(_ticket()),
+        Manifest(validate={"test": OUTAGE, "security": security}, **manifest), tmp_path,
+        agent=_Breaks(first=WRONG))
+    return runner.repair_ci("#9", "please change it", "https://forge/pr/1", human=True)
+
+
+def _read_by_the_job(result) -> str:
+    """The cause the job acts on, read from the park as the workflow reads it."""
+    return classify(result.note, state=result.state.value, cause=result.hold_cause).cause
+
+
+def test_an_adjust_pass_held_on_a_red_gate_names_the_test_and_its_own_cause(repo, tmp_path):
+    result = _adjusted(repo, tmp_path)
 
     assert result.state is JobState.ON_HOLD and "Nothing was pushed" in result.note.split("\n")[0]
     assert "tests/test_feature.py::test_the_value" in result.note, result.note
+    assert "503 Service Unavailable" in result.note, "the gate did not print it?"
+    assert _read_by_the_job(result) == CODE, "what the project printed steered the verdict"
+
+
+@pytest.mark.parametrize(("more", "opens", "cause"), [
+    ({"max_cost_usd": 0.01}, "cost ceiling reached", REQUIREMENT),
+    ({"security": "no-such-scanner"}, "a gate could not run", PROJECT),
+], ids=["the cost ceiling", "a gate that could not run"])
+def test_an_adjust_pass_held_for_something_else_keeps_that_cause(repo, tmp_path, more, opens,
+                                                                 cause):
+    """Beside a gate that failed and printed: the sentence the park opens with says what it is."""
+    result = _adjusted(repo, tmp_path, **more)
+
+    assert result.note.startswith(opens) and "503 Service Unavailable" in result.note, result.note
+    assert _read_by_the_job(result) == cause, result.hold_cause
+
+
+def test_the_park_at_the_cost_ceiling_names_its_gate_too(repo, tmp_path):
+    """The build's own repairs ran out of money with the gate still red: the park said the price and
+    not the gate."""
+    agent = _BreaksIt(first=WRONG, mends=())
+    # the first pass costs 0.01 and its one gate repair 0.02
+    result, runner, _, _ = _run(repo, tmp_path, (agent, None, {}), gate=OUTAGE, max_cost_usd=0.025)
+
+    said = [c for c in runner.tracker.comments if "cost ceiling" in c][-1]
+    for surface in (result.note, said):
+        assert "`test` exited 1" in surface, surface
+        assert "tests/test_feature.py::test_the_value" in surface, surface
+    assert result.note.startswith("cost ceiling reached"), result.note
+    assert _read_by_the_job(result) == REQUIREMENT, "what the project printed steered the verdict"
 
 
 # ── the upgrade ──────────────────────────────────────────────────────────────────────────────────
@@ -273,13 +334,16 @@ def test_an_adjust_pass_held_on_a_red_gate_names_the_test(repo, tmp_path):
 @pytest.mark.parametrize("note", ["review-repair 1 broke a gate",
                                   "suppression-repair 1 broke a gate (coverage?) — needs a human"])
 def test_a_job_the_previous_version_parked_is_resumed_as_before(repo, tmp_path, note):
-    """Its recorded result has the old words, no declared cause and no handle: it reads, and the
-    resume it asks for runs the job to its pull request."""
+    """Its recorded result has the old words, no declared cause and the turns it had spent. NO
+    HANDLE: that version parked here without pushing the work, so none was ever recorded, and the
+    resume builds the card again. It reads, the job goes to its pull request, and its turns go on
+    from where they were."""
     parked = RunResult.model_validate_json(RunResult(
-        ticket_id="#9", state=JobState.ON_HOLD, note=note).model_dump_json(
+        ticket_id="#9", state=JobState.ON_HOLD, note=note, spent_turns=7).model_dump_json(
             exclude={"hold_cause", "resume_handle"}))
 
     result, runner, _, _ = _run(repo, tmp_path, _reviewed(), handed={
         "resume_handle": parked.resume_handle, "spent_turns": parked.spent_turns})
 
     assert result.state is JobState.PR_OPEN and runner.forge.opened, result.note
+    assert result.spent_turns >= 7, "the turns the parked attempt spent were forgotten"
