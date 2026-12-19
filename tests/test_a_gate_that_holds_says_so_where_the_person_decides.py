@@ -358,6 +358,10 @@ _TRIPS: dict[str, tuple[dict, dict, str]] = {
                                "knowledge_question": "this change touches 1 file(s) nothing "
                                                      "describes (`app.py`)"},
                               {"okf_gate": "enforce"}, "knowledge gate: **dark** (`enforce`"),
+    "knowledge_unreadable":  ({"knowledge_unreadable": True,
+                               "knowledge_note": "could not run — git diff refused; nothing "
+                                                 "was judged"},
+                              {"okf_gate": "enforce"}, "knowledge gate: could not run"),
     # ADR-0050 D9, added with the gate: the operator requires a look at a preview before a merge
     "preview_required":      ({"preview_required": True}, {}, "look at a preview"),
     # proof at the source: the plan fixed at the start holds the merge for what it says
