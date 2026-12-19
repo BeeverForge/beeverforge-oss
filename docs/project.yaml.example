@@ -19,6 +19,12 @@ merge_policy: human
 #   # that commit passed), pinned to that commit; a pass on an older commit does not count. A rejected
 #   # blocking review, a hard suppression, a protected path or a high-risk component still go to a
 #   # person. Omit it and NOT VERIFIED always goes to a person.
+# resolve_review_threads: { bots: true, people: false }
+#   # Whose review threads the factory resolves after a pass it ran has answered them, each with a
+#   # one-line reply (the commit that fixed it, or why it does not apply). `bots` is on, so a
+#   # repository that requires resolved conversations does not hold a ready PR on an automated
+#   # reviewer's note. `people` is off: their threads get the reply and stay theirs to close. Turned
+#   # on, only a person's thread that the pass FIXED is resolved. One still open never is.
 
 # ── ADR-0014 knobs (safe defaults shown — omit to accept them) ───────────────
 # planner_stage: false   # false = SINGLE agent (investigate+plan+implement in one pass). Set

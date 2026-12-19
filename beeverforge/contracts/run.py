@@ -14,6 +14,7 @@ from beeverforge.contracts.decision import DecisionRequest
 from beeverforge.contracts.manifest import PostMergeDeploy
 from beeverforge.contracts.refinement import RefinementFinding
 from beeverforge.contracts.review import ReviewResult
+from beeverforge.contracts.review_threads import ThreadAnswer
 from beeverforge.contracts.state import JobState
 
 
@@ -534,6 +535,10 @@ class RunResult(BaseModel):
     pr_notes: str | None = None
     pr_notes_chars: int = 0
     agent_passes: list[PassAccount] = Field(default_factory=list)
+    #: WHAT BECAME OF EACH REVIEW THREAD A PUSHING PASS WAS GIVEN (#1273): the merge watch leaves
+    #: the replies and resolves what may be resolved. Empty for a pass that was given none or
+    #: pushed nothing, and on every result from before it, so an old history answers no thread.
+    threads: list[ThreadAnswer] = Field(default_factory=list)
     #: THE WORKSPACE'S REPAIR BEFORE ANY WORK BEGAN, when there was one (`SetupRepair`): what
     #: failed, what it changed, its commit — said in the pull request's body and on the card's
     #: record. None for a run that needed none, and for a result written before it.

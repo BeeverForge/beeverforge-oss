@@ -1420,7 +1420,8 @@ class GitHubForge(ForgeAdapter):
         "query($owner: String!, $name: String!, $number: Int!) {"
         " repository(owner: $owner, name: $name) { pullRequest(number: $number) {"
         " reviewThreads(first: 100) { nodes { id isResolved path line"
-        " comments(first: 50) { nodes { author { login } body url viewerDidAuthor } } } }"
+        " comments(first: 50) { totalCount nodes { author { __typename login } body url"
+        " viewerDidAuthor } } } }"
         " reviews(last: 100) { nodes { author { login } body state url viewerDidAuthor } }"
         " } } }")
 
@@ -1460,14 +1461,18 @@ class GitHubForge(ForgeAdapter):
         for thread in threads:
             if thread.get("isResolved"):
                 continue
-            for c in (thread.get("comments") or {}).get("nodes") or []:
+            said = (thread.get("comments") or {}).get("nodes") or []
+            # a thread longer than what was read may hold a person's words further on (#1273)
+            whole = int((thread.get("comments") or {}).get("totalCount") or 0) <= len(said)
+            for c in said:
                 if c.get("viewerDidAuthor") or not str(c.get("body") or "").strip():
                     continue
                 out.append(ReviewComment(
                     author=str((c.get("author") or {}).get("login") or "someone"),
                     body=str(c["body"]), path=str(thread.get("path") or ""),
                     line=int(thread.get("line") or 0), url=str(c.get("url") or ""),
-                    thread=str(thread.get("id") or "")))
+                    thread=str(thread.get("id") or ""),
+                    bot=whole and (c.get("author") or {}).get("__typename") == "Bot"))
         standing: dict[str, dict] = {}
         for r in reviews:  # oldest first: a person's later review replaces their earlier one
             who = str((r.get("author") or {}).get("login") or "")

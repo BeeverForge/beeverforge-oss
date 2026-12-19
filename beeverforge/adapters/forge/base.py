@@ -857,7 +857,8 @@ class ReviewComment:
     `path` and `line` are where it was written, or `""` and `0` for a comment on the whole pull
     request. `url` is where a reader can find it on the forge. `thread` is the forge's id of the
     review thread it was written in (#1271), which `reply_to_thread_of` and `resolve_thread_of`
-    act on, or `""` for a comment in no thread."""
+    act on, or `""` for a comment in no thread. `bot` is True only where the forge says a program
+    wrote it (#1273): a row that cannot tell leaves it a person's."""
 
     author: str
     body: str
@@ -865,6 +866,7 @@ class ReviewComment:
     line: int = 0
     url: str = ""
     thread: str = ""
+    bot: bool = False
 
 
 class CommentsNotListed(RuntimeError):

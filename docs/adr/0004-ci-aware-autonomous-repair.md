@@ -241,3 +241,21 @@ line and text.
   agent is told that they could not be read.
 - **Read where the pass runs:** by the worker for a local box and for a person's words, which reach a
   remote box in one environment variable and share its room; by the box for its own CI repair.
+
+### Amendment, 2026-12-19 — a pass answers the review threads it was given (#1273)
+
+A repository that requires every conversation to be resolved held a ready change on one automated
+reviewer's note, because nothing here ever resolved a thread. Since #1273 a pass that pushes says in
+its last message what became of each thread it was given, and the merge watch acts on it.
+
+- **The agent claims, the platform decides.** The agent says `fixed` or `not_applicable` for a thread
+  it was given, and no other. The commit in the reply is the one the platform pushed, and whether the
+  thread may be resolved is the manifest's `resolve_review_threads`: on for bots, off for people, and
+  then only for a thread the pass fixed (`contracts/review_threads.py`).
+- **A reply, then the resolve** (`review/threads.py::answer`). No thread is resolved without its
+  reply. One that somebody wrote on since the pass read it is left for the next pass.
+- **A step of its own, kept until it is done.** The answers are in the pass's recorded result, and
+  what the forge refused is asked again at each poll. A reply already there is not written twice, so
+  the step can be run again whole.
+- **A thread a person reads is theirs.** A thread counts as a bot's only when the forge says that a
+  program wrote every comment in it. A forge that cannot say leaves it a person's.
