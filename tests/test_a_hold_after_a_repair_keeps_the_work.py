@@ -26,7 +26,6 @@ from beeverforge.contracts import (
     ReviewResult,
     Ticket,
 )
-from beeverforge.orchestrator.machine import _where_the_work_is
 from beeverforge.techlead.classify import REQUIREMENT, classify
 
 repo = spine.repo
@@ -180,6 +179,14 @@ def _an_open_pull_request(repo, tmp_path, then, *, forge=None):
     return runner, tracker, box, forge
 
 
+def _is_still_the_stop_it_was(result) -> bool:
+    """The CI repair's hold declares no cause, so its whole note is read for one: where the work is
+    must not decide it."""
+    bare = classify(result.note.splitlines()[0])
+    read = classify(result.note)
+    return (read.cause, read.detail) == (bare.cause, bare.detail)
+
+
 STOPS = [({"ok": False, "summary": "turn cap"}, "ci-repair agent stopped"),
          ({"ok": False, "pause_reason": "auth"}, "agent auth failed")]
 stops = pytest.mark.parametrize(("stopped", "starts"), STOPS, ids=["stopped", "credential"])
@@ -198,6 +205,7 @@ def test_a_ci_repair_that_stopped_pushes_its_work_with_the_armed_merge_withdrawn
     assert box.published == [BRANCH] and _on_the_forge(tmp_path, "partial.txt")
     assert forge.auto_merge_disabled, "an unfinished pass was pushed under an armed merge"
     assert result.resume_handle == "s-2" and result.code_changed is True
+    assert _is_still_the_stop_it_was(result), result.note
     assert any(ON_THE_BRANCH in c for c in tracker.comments), tracker.comments
 
 
@@ -216,6 +224,7 @@ def test_with_the_merge_still_armed_nothing_is_pushed_and_the_card_says_so(
 
     assert result.state is JobState.ON_HOLD and result.note.startswith(starts), result.note
     assert box.published == [] and not _on_the_forge(tmp_path, "partial.txt")
+    assert result.code_changed is False and _is_still_the_stop_it_was(result), result.note
     assert any("Nothing was pushed: the pull request's automatic merge could not be withdrawn" in c
                for c in tracker.comments), tracker.comments
 
@@ -242,16 +251,3 @@ def test_a_pass_a_person_asked_for_never_rewrites_the_pull_request_unfinished(
 
     assert result.state is JobState.ON_HOLD and result.note.startswith(starts), result.note
     assert box.published == [] and not forge.auto_merge_disabled
-
-
-# ── the sentence decides nothing ─────────────────────────────────────────────────────────────────
-
-@pytest.mark.parametrize("outcome", ["pushed", "nothing-written", "not-committed",
-                                     "lease-refused", "push-failed"])
-@pytest.mark.parametrize("note", ["ci-repair agent stopped: turn cap",
-                                  "ci-repair agent stopped: it gave up"])
-def test_where_the_work_is_does_not_change_what_kind_of_stop_it_is(outcome, note):
-    """The CI repair's hold declares no cause, so its whole note is read for one."""
-    said = classify(f"{note}\n\n{_where_the_work_is(BRANCH, outcome, by_hand='')}")
-
-    assert (said.cause, said.detail) == (classify(note).cause, classify(note).detail)

@@ -84,11 +84,10 @@ MUTATIONS = [
 
     ("CI repair is asked whether it paused before it is counted — only the order guard sees it",
      MACHINE,
+     # RE-PINNED 2026-12-19 (#449): the work of a pass that stopped is kept between the two
      "            self._count(rep, \"ci_repair\")\n"
-     "            if rep.pause_reason:\n"
-     "                return as_left(self._paused(ticket, rep.pause_reason, rep.retry_at, "
-     "branch=branch,\n"
-     "                                            ws=ws, resume_handle=rep.resume_handle))\n",
+     "            # WHAT A STOPPED PASS WROTE IS KEPT (#449). A usage limit keeps its own "
+     "(`_paused`)\n",
      "            if rep.pause_reason:\n"
      "                return as_left(self._paused(ticket, rep.pause_reason, rep.retry_at, "
      "branch=branch,\n"
