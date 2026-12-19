@@ -100,3 +100,70 @@ def test_the_doctor_sizing_survives_a_non_utf8_document(tmp_path: Path):
     measured = inlined_document_bytes(manifest, tmp_path)
 
     assert measured["docs.constraints"] == 35
+
+
+def test_a_non_utf8_profile_replacement_is_traced_unreadable_and_the_original_kept(
+        tmp_path: Path, monkeypatch, caplog):
+    """A replacement exists but cannot be decoded: the original is kept and the replacement named
+    UNREADABLE — never reported as "not in the checkout"."""
+    from beeverforge.orchestrator.context import REPLACED, UNREADABLE
+    from beeverforge.policy.profiles import Profile, ResolvedProfile
+
+    operator = tmp_path / "operator"
+    operator.mkdir()
+    (operator / "style.md").write_text("CENTRAL STYLE", encoding="utf-8")
+    monkeypatch.setenv("BEEVERFORGE_GUIDELINES_DIR", str(operator))
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "ours.md").write_bytes(b"# Caf\xe9\n")
+    profile = ResolvedProfile([Profile.model_validate(
+        {"name": "p", "guidelines": {"replace": {"style.md": "docs/ours.md"}}})])
+    trace: list[context.Traced] = []
+
+    with caplog.at_level("WARNING"):
+        ctx = build_context(Manifest(), tmp_path, _ticket(), profile=profile, trace=trace)
+
+    assert any("CENTRAL STYLE" in text for text in ctx.document_texts())
+    rows = [(t.layer, t.name, t.fate, t.detail) for t in trace]
+    assert not any(t.layer == "operator" and t.fate == REPLACED for t in trace)
+    unreadable = [t for t in trace if t.fate == UNREADABLE and "docs/ours.md" in t.name]
+    assert unreadable and "not UTF-8" in unreadable[0].detail
+    assert "save it as UTF-8" in unreadable[0].detail
+    assert not any("not in the checkout" in detail or "no such file" in detail
+                   for *_, detail in rows)
+    assert not any("no such file exists" in r.getMessage() for r in caplog.records)
+    named = [r.getMessage() for r in caplog.records if "docs/ours.md" in r.getMessage()]
+    assert named and "not UTF-8" in named[0] and "save it as UTF-8" in named[0]
+
+
+def test_a_non_utf8_operator_guideline_is_dropped_named_and_logged(tmp_path: Path, monkeypatch,
+                                                                     caplog):
+    from beeverforge.orchestrator import operator_guidelines
+    from beeverforge.orchestrator.context import UNREADABLE
+
+    operator = tmp_path / "operator"
+    operator.mkdir()
+    (operator / "central.md").write_bytes(b"# Caf\xe9\n")
+    monkeypatch.setenv(operator_guidelines.ENV_VAR, str(operator))
+    trace: list[context.Traced] = []
+
+    with caplog.at_level("WARNING"):
+        ctx = build_context(Manifest(), tmp_path, _ticket(), trace=trace)
+
+    assert not any("Caf" in text for text in ctx.document_texts())
+    dropped = [t for t in trace if t.name == "central.md"]
+    assert dropped and dropped[0].fate == UNREADABLE
+    assert "not UTF-8" in dropped[0].detail and "save it as UTF-8" in dropped[0].detail
+    assert any("central.md" in r.getMessage() and "not UTF-8" in r.getMessage()
+               for r in caplog.records)
+
+
+def test_the_doctor_sizing_survives_a_non_utf8_guideline(tmp_path: Path):
+    from beeverforge.orchestrator.context import inlined_document_bytes
+
+    (tmp_path / "rules").mkdir()
+    (tmp_path / "rules" / "latin.md").write_bytes(b"caf\xe9")
+    manifest = Manifest(docs={"guidelines": ["rules/latin.md"]})
+
+    measured = inlined_document_bytes(manifest, tmp_path)
+
+    assert measured["docs.guidelines"] == 0

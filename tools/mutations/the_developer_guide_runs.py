@@ -92,8 +92,8 @@ MUTATIONS = [
 
     ("a framework file kept because its replacement is missing loses why it was kept",
      CONTEXT,
-     '            out.append(_kept(trace, layer, p.name, original, detail=substitute or ""))',
-     '            out.append(_kept(trace, layer, p.name, original, detail=""))'),
+     '                             detail="" if unreadable_replacement else (substitute or "")))',
+     '                             detail=""))'),
 
     # ── the role prompt's one layer ──────────────────────────────────────────────────────────────
     ("the role prompt's source stops finding the shipped file, so a shipped role reads as missing",

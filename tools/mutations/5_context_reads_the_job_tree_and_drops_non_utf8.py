@@ -49,6 +49,11 @@ MUTATIONS = [
      "                                    layer=named_by)\n",
      "            read = _read(doc, source=named_by, name=g, open_at=g)\n",
      UTF8_TEST),
+    ("a non-UTF-8 replacement is traced as missing instead of unreadable", CONTEXT,
+     "                    _dropped(trace, layer, substitute, UNREADABLE, _not_utf8(substitute, "
+     "exc))\n",
+     "                    _dropped(trace, layer, substitute, MISSING, substitute)\n",
+     UTF8_TEST),
     ("the doctor's sizing reads a non-UTF-8 constraint and crashes", CONTEXT,
      "            constraints.append(p.read_text(encoding=\"utf-8-sig\")[:_MAX_DOC_CHARS])\n"
      "        except UnicodeDecodeError:\n",

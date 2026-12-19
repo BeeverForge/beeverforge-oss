@@ -6728,7 +6728,9 @@ class JobRunner:
                             # its design records as lent, and what the card delivers into its
                             # context repository (T7); None for neither
                             records=getattr(self, "_lent_records", None),
-                            delivery=self._delivery_for_the_brief())
+                            delivery=self._delivery_for_the_brief(),
+                            size_rule_fallback=(self.repo_path
+                                                if str(tree) != str(self.repo_path) else None))
         # WHICH TEST PROVES EACH CRITERION IS ASKED OF EVERY PASS of a job that names them
         ctx.name_the_tests = bool(getattr(self, "_names_tests", False))
         if not hasattr(self, "_knowledge_map"):

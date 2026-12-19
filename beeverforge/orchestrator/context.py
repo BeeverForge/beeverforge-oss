@@ -352,6 +352,7 @@ def _resolve_tier(docs: list[Path], profile: ResolvedProfile | None,
             _dropped(trace, layer, p.name, WAIVED, chain)
             continue
         substitute = replaced.get(p.name)
+        unreadable_replacement = False
         if substitute is not None:
             doc = _inside(repo_path, substitute)
             if doc is not None and doc.is_file():
@@ -359,25 +360,30 @@ def _resolve_tier(docs: list[Path], profile: ResolvedProfile | None,
                 try:
                     replacement = _read(doc, source=layer, name=p.name, open_at=at)
                 except UnicodeDecodeError as exc:
+                    unreadable_replacement = True
                     _log.warning("%s — the %s %s is used instead; check the format.",
                                  _not_utf8(substitute, exc), source, p.name)
+                    _dropped(trace, layer, substitute, UNREADABLE, _not_utf8(substitute, exc))
                 else:
                     out.append(_kept(trace, layer, p.name, replacement, fate=REPLACED,
                                      detail=substitute))
                     continue
-            # THE ORIGINAL FILE STAYS. A replacement that is not there must not subtract: the
-            # project asked for a different rule, not for no rule, and honouring half of that
-            # would silently drop a standard on a bad path.
-            _log.warning(
-                "profile %s replaces %r with %r and no such file exists in the checkout — the "
-                "%s %s is used instead; check the path.",
-                " → ".join(profile.names), p.name, substitute, source, p.name)
+            if not unreadable_replacement:
+                # THE ORIGINAL FILE STAYS. A replacement that is not there must not subtract: the
+                # project asked for a different rule, not for no rule, and honouring half of that
+                # would silently drop a standard on a bad path.
+                _log.warning(
+                    "profile %s replaces %r with %r and no such file exists in the checkout — the "
+                    "%s %s is used instead; check the path.",
+                    " → ".join(profile.names), p.name, substitute, source, p.name)
         # `detail` ON A KEPT FILE is the replacement a profile named and the checkout lacks — the
-        # trace says why the original is still there, as the warning above does
+        # trace says why the original is still there, as the warning above does. An unreadable
+        # replacement has already been traced UNREADABLE: the original is simply kept.
         original = _read_or_dropped(p, source=layer, name=p.name, open_at=open_at(p),
                                     trace=trace, layer=layer)
         if original is not None:
-            out.append(_kept(trace, layer, p.name, original, detail=substitute or ""))
+            out.append(_kept(trace, layer, p.name, original,
+                             detail="" if unreadable_replacement else (substitute or "")))
     return out
 
 
@@ -755,7 +761,7 @@ def build_context(
     profile: ResolvedProfile | None = None, reference_root: str | None = None,
     trace: list[Traced] | None = None, operator_root: str | None = None,
     product: ProductInReach | None = None, records=None,
-    delivery: DocumentsDelivery | None = None,
+    delivery: DocumentsDelivery | None = None, size_rule_fallback: Path | None = None,
 ) -> AgentContext:
     """The context a pass carries. `trace`, when given, receives one `Traced` per document the
     cascade considered, in the order the brief inlines them — the constraints, then every
@@ -908,6 +914,11 @@ def build_context(
     # THE PROJECT'S SIZE RULE (#1146) is binding on whoever sizes or plans. One that cannot be read
     # is said, and the pass runs without it: a rule nobody can read must not stop a card.
     read = read_size_rule(manifest, repo_path)
+    if (read.problem and size_rule_fallback is not None
+            and "names no file in the checkout" in read.problem):
+        fallback = read_size_rule(manifest, size_rule_fallback)
+        if fallback.rule is not None:
+            read = fallback
     if read.problem:
         _log.warning("%s — the agent runs WITHOUT the project's size rule.", read.problem)
         _dropped(trace, SIZE_RULE_LAYER, manifest.docs.size_rule or "", MISSING)
