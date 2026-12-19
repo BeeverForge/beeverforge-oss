@@ -104,6 +104,8 @@ MUTATIONS = [
     ("a change that is not committed is carried over a rebase", FETCH,
      "{changed} --quiet HEAD --", "true",
      _t("test_a_change_that_is_not_committed_refuses_the_rebase_by_name")),
+    # `--no-ext-diff` has no row: git 2.43 asks no program for `--quiet`, so the cut would survive
+    # there. Cut by hand on git 2.50.1 (2026-12-19), both cases of that test fail on both boxes.
     ("an untracked file is overwritten by the base's", FETCH,
      "reset -q --keep", "reset -q --hard",
      _t("test_a_file_git_does_not_track_is_never_overwritten")),

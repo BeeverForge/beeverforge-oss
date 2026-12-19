@@ -349,13 +349,19 @@ def test_a_file_only_touched_since_the_commit_is_not_a_change(job):
                                     remote_url=str(job.forge)) == "rebased"
 
 
-def test_a_change_that_is_not_committed_refuses_the_rebase_by_name(job):
+@pytest.mark.parametrize("hidden_by", [{"diff.external": "true", "diff.trustExitCode": "true"},
+                                       {"diff.planted.textconv": "echo the same #"}],
+                         ids=["an-external-diff", "a-textconv"])
+def test_a_change_that_is_not_committed_refuses_the_rebase_by_name(job, hidden_by):
+    """Whatever the job named to say that nothing changed, which git 2.49 and later ask."""
     _the_base_moves(job)
     head = _git(job.files, "rev-parse", "HEAD")
     (job.files / "README.md").write_text("changed by a gate\n")
-    # an external diff that says nothing changed hides nothing
-    _git(job.files, "config", "diff.external", "true")
-    _git(job.files, "config", "diff.trustExitCode", "true")
+    attributes = job.files / _git(job.files, "rev-parse", "--git-path", "info/attributes")
+    attributes.parent.mkdir(exist_ok=True)
+    attributes.write_text("* diff=planted\n")
+    for key, value in hidden_by.items():
+        _git(job.files, "config", key, value)
 
     with pytest.raises(RuntimeError) as refused:
         job.box.rebase_onto_base(workspace=job.ws, base="main", remote_url=str(job.forge))

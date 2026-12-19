@@ -129,9 +129,11 @@ def bring_the_workspace_to(commit: str, *, sandbox: SandboxAdapter, workspace: W
     `--keep` is the reset that refuses to overwrite a file rather than lose it. It judges a file by
     the times the index recorded, and the `diff` before it refreshes those, so a file a gate only
     touched is no change. `core.fsmonitor=` (empty) is off on every git: before 2.36 a `false`
-    there is the name of a program."""
+    there is the name of a program. `--no-ext-diff` because a program the job named, an external
+    diff or a textconv, answered "nothing changed" for that `diff` (git 2.49.1 and 2.50.1; 2.43.0
+    and older ask neither for `--quiet`)."""
     git = "git -c core.hooksPath=/dev/null -c core.fsmonitor="
-    changed = f"{git} diff --ignore-submodules"
+    changed = f"{git} diff --no-ext-diff --ignore-submodules"
     rc, out = sandbox.run(
         workspace=workspace, timeout=_MOVE_TIMEOUT,
         command=(f"{changed} --quiet HEAD -- || {{ "
