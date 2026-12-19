@@ -2045,8 +2045,9 @@ REFUSED_CONNECTS = 10
 
 #: The bound each of `test_a_connect_refused_once_the_socket_took_it_keeps_no_runtime_alive`'s
 #: connects runs under, in place of the engine's 3 s read deadline (#392). `closing` closes each
-#: connection on the test's own loop; a refusal passing 10 s is dumped by the case's watchdog
-#: (closing server state, `ss -tnoip`, thread dump) so a hang says what it waited on.
+#: connection on the test's own loop. A connect still waiting after `REFUSED_CONNECT_WATCHDOG_S`
+#: is only RECORDED (`_watched`), never failed for: what it waited on is dumped, and the bound is
+#: the one the case always had.
 REFUSED_CONNECT_WITHIN_S = 30.0
 REFUSED_CONNECT_WATCHDOG_S = 10.0
 
@@ -2077,6 +2078,74 @@ def _diagnose_slow_refusal(address, seconds: float) -> str:
     state = (address.snapshot() if hasattr(address, "snapshot") else f"address={address}")
     return (f"a refused connect passed {seconds:g}s without a refusal\n{state}\n"
             f"{_socket_table(port)}\nthreads:\n{_thread_dump()}")
+
+
+@contextlib.contextmanager
+def _watched(address, seconds: float):
+    """THE #425 WATCHDOG: a connect that is still waiting after `seconds` writes what it waits on
+    to stderr — the closing server's state, `ss -tnoip` for the port and every thread's stack —
+    and yields the event that says it did.
+
+    WRITTEN WHEN IT IS TAKEN, not kept for the end: the hang this was added for ends in the
+    connect's own `TimeoutError`, which leaves the case before anything kept could be reported,
+    and pytest shows what a failed case wrote to stderr. And it only RECORDS: a refusal that
+    arrives after `seconds` and within the bound passes, as it always did."""
+    stop, fired = threading.Event(), threading.Event()
+
+    def _watch() -> None:
+        if not stop.wait(seconds):
+            print(_diagnose_slow_refusal(address, seconds), file=sys.stderr, flush=True)
+            fired.set()
+
+    watcher = threading.Thread(target=_watch, name="closing-watchdog", daemon=True)
+    watcher.start()
+    try:
+        yield fired
+    finally:
+        stop.set()
+        # the dump may be on its way (`ss` is given 2 s): wait for it, so a case that ends now
+        # does not end before what it was waiting on is said
+        watcher.join(10)
+
+
+async def test_a_watchdog_says_what_a_connect_waits_on_when_it_waits_out_its_bound(
+        closing, capsys):
+    """#425, review F1: the dump is on stderr when the connect raises, not kept for after it."""
+    with pytest.raises(TimeoutError):
+        with _watched(closing, 0.05) as fired:
+            assert await asyncio.to_thread(fired.wait, 30), "the watchdog never said anything"
+            raise TimeoutError("the durable engine did not take a connection within 30s")
+
+    said = capsys.readouterr().err
+    assert "a refused connect passed 0.05s without a refusal" in said, said
+    assert "closing server: serving=True" in said and "accepted=0" in said, said
+    assert "ss -tnoip" in said and "threads:" in said and "closing-watchdog" in said, said
+
+
+async def test_a_watchdog_that_did_not_fire_says_nothing_and_a_late_refusal_still_passes(
+        closing, capsys):
+    """#425, review F2: it records, it does not fail. A connect refused in time writes nothing; one
+    refused after the watchdog fired and inside the bound is a pass, as before."""
+    with _watched(closing, 30) as fired:
+        await asyncio.sleep(0.05)
+    assert not fired.is_set() and capsys.readouterr().err == ""
+
+    with _watched(closing, 0.05) as fired:
+        assert await asyncio.to_thread(fired.wait, 30), "the watchdog never said anything"
+    # the connect was refused only now, after the dump: the case passes
+
+
+def test_only_async_tests_ask_for_the_closing_server():
+    """#425, review Q1: `closing` is served by the loop its test runs on, and closes a connection
+    only while that loop runs. A synchronous test that took it would hold connections nobody
+    closes."""
+    tree = ast.parse(Path(__file__).read_text(encoding="utf-8"))
+    asking = [node for node in ast.walk(tree)
+              if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+              and "closing" in [arg.arg for arg in node.args.args]]
+
+    assert len(asking) >= 3, "the scan finds the tests that ask for `closing`"
+    assert [node.name for node in asking if isinstance(node, ast.FunctionDef)] == []
 
 #: The doors a process connects to its engine through, each asked as its callers ask it: the one
 #: client's own (`connection.connect` — the worker's tools, a release, a preview's stop), a worker's
@@ -2326,22 +2395,8 @@ async def test_a_connect_refused_once_the_socket_took_it_keeps_no_runtime_alive(
     costs = _Costs(monkeypatch)
 
     async def _refused() -> None:
-        stop, notes = threading.Event(), []
-
-        def _watch() -> None:
-            if not stop.wait(REFUSED_CONNECT_WATCHDOG_S):
-                notes.append(_diagnose_slow_refusal(closing, REFUSED_CONNECT_WATCHDOG_S))
-
-        watcher = threading.Thread(target=_watch, name="closing-watchdog", daemon=True)
-        watcher.start()
-        try:
-            with pytest.raises(RuntimeError):
-                await connection.connect(within=REFUSED_CONNECT_WITHIN_S)
-        finally:
-            stop.set()
-            watcher.join(2)
-        if notes:
-            pytest.fail(notes[0])
+        with _watched(closing, REFUSED_CONNECT_WATCHDOG_S), pytest.raises(RuntimeError):
+            await connection.connect(within=REFUSED_CONNECT_WITHIN_S)
         _end_the_rest()
 
     await _refused()
