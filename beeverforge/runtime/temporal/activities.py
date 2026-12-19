@@ -1632,6 +1632,45 @@ _REFS_LOOKED_UP = 8
 _WORDS_READ = 30
 
 
+def _unmeetable_criterion(ticket) -> str | None:
+    """The sentence for the first criterion of `ticket` no pass can produce; None when all can."""
+    from beeverforge.orchestrator.unmeetable import said, unmeetable
+
+    for number, criterion in enumerate(getattr(ticket, "acceptance_criteria", None) or [], 1):
+        why = unmeetable(getattr(criterion, "text", criterion))
+        if why:
+            return said(number, why)
+    return None
+
+
+def _unmeetable_child(children: list) -> str:
+    """Why a split child asks for what no pass can produce, naming it; "" when all can be met."""
+    from beeverforge.orchestrator.unmeetable import said, unmeetable
+
+    def said_texts(value):
+        if isinstance(value, str):
+            for line in value.splitlines():
+                yield line.strip()
+        elif isinstance(value, (list, tuple)):
+            for entry in value:
+                yield str(entry)
+        elif value is not None:
+            yield str(value)
+
+    for i, child in enumerate(children):
+        if not isinstance(child, dict):
+            continue
+        title = str(child.get("title") or f"child {i + 1}").strip()[:80]
+        texts: list[str] = []
+        for key in ("criteria", "upgrade", "failure_paths", "real_conditions", "leftovers"):
+            texts += [text for text in said_texts(child.get(key)) if text]
+        for number, text in enumerate(texts, 1):
+            why = unmeetable(text)
+            if why:
+                return f"{title!r} — {said(number, why)}"
+    return ""
+
+
 def _do_preflight(inp: PreflightInput) -> PreflightVerdict:
     """THE PRE-FLIGHT, BEFORE THE LANE (ready-before-the-lane): every start door asks it before a
     job exists (`runtime/ready.py::before_the_lane`), and a card it does not verify never takes a
@@ -1905,6 +1944,19 @@ def _do_preflight(inp: PreflightInput) -> PreflightVerdict:
             _route_not_ready(project, tracker, ticket, missing, had.said, _lang, reach.commits)
         return PreflightVerdict(verdict="not_ready", reasons=had.said, kind=had.kind,
                                 cause=had.cause, missing=list(had.missing))
+
+    # ── 2b. A CRITERION NO PASS CAN PRODUCE: STOP IT BEFORE IT IS SIZED ────────────────────────
+    # Holds even in shadow: the card's own words ask for a result no run can produce, so every
+    # pass would end held. Already-ready cards answered in step 2, and are not judged again.
+    if getattr(manifest.preflight, "unmeetable_criteria", "on") != "off":
+        why = _unmeetable_criterion(ticket)
+        if why:
+            activity.logger.warning("BEEVERFORGE_UNMEETABLE_CRITERION %s %s — %s",
+                                    inp.project, ticket.id, why)
+            _pf_emit(events, inp.project, inp.issue, "note", f"not ready — {why}",
+                     verdict="not_ready")
+            _return_unready(project, tracker, ticket, why, _lang, ask=False)
+            return PreflightVerdict(verdict="not_ready", reasons=why)
 
     # ── 3. THE CONTRACT: deterministic, before any model ──────────────────────────────────────
     found: dict = {}
@@ -3109,6 +3161,13 @@ def _split_refused(why: str) -> ApplicationError:
                             non_retryable=True)
 
 
+def _refuse_a_split(events, project_name: str, issue: str, parent_ref: str, refused: str) -> None:
+    """Refuse a proposed split before anything is written, naming why, and stop the activity."""
+    activity.logger.warning("BEEVERFORGE_SPLIT_REFUSED %s — %s", parent_ref, refused[:300])
+    _pf_emit(events, project_name, issue, "note", f"split refused: {refused[:300]}")
+    raise _split_refused(refused)
+
+
 def _do_split(inp: SplitInput) -> str:
     """Create the children, LINK them to the parent natively, and close it. IDEMPOTENT on two
     levels: (1) DECISION — if the tracker already records native children for this parent, the
@@ -3138,7 +3197,9 @@ def _do_split(inp: SplitInput) -> str:
     events = journal_for(None, live=True)  # live split feed → panel (same card as the sizing)
     try:
         from beeverforge.loader import load_manifest  # local: the tests' patch seam
-        to_todo = load_manifest(project).split_to_todo
+        manifest = load_manifest(project)
+        to_todo = manifest.split_to_todo
+        check_unmeetable = getattr(manifest.preflight, "unmeetable_criteria", "on") != "off"
     except Exception as exc:  # noqa: BLE001 — config trouble → the safe default (autonomous flow)
         # THIS DEFAULT SPENDS MONEY: the children go straight to TO-DO and the poller picks them
         # up, on a project that may have asked for Backlog. Autonomy is the right default, and a
@@ -3147,6 +3208,7 @@ def _do_split(inp: SplitInput) -> str:
             "could not read %s's split policy (%s) — sending the children straight to TO-DO",
             inp.project, str(exc)[:120])
         to_todo = True
+        check_unmeetable = True
     parent_ref = f"#{inp.issue.lstrip('#')}"
     n = len(inp.children)
 
@@ -3190,6 +3252,10 @@ def _do_split(inp: SplitInput) -> str:
     # BEFORE anything is written, so a refusal leaves nothing half-made: the workflow parks the
     # card with this sentence, and a retry finds the same thing to refuse (non-retryable).
     children = list(inp.children)
+    if check_unmeetable:
+        refused = _unmeetable_child(children)
+        if refused:
+            _refuse_a_split(events, inp.project, inp.issue, parent_ref, refused)
     if inp.child_criteria_required:
         refused = child_criteria.refusal(children)
         if refused:

@@ -192,6 +192,18 @@ class PreflightConfig(BaseModel):
     #: `false` by default because a default that changes behaviour for a manifest that does not
     #: mention it is a schema bump (the compatibility rule below), and this one is not worth one.
     gather: bool = False
+    #: Criteria that ask for something no pass can produce (a live lane, a manual run, a result
+    #: recorded in the PR/card, a person's check) are stopped before the card is sized or split,
+    #: with a sentence saying to write a test CI runs. `off` skips that check and nothing else.
+    unmeetable_criteria: Literal["on", "off"] = "on"
+
+    @field_validator("unmeetable_criteria", mode="before")
+    @classmethod
+    def _unmeetable_criteria_in_yaml_spelling(cls, value):
+        # YAML 1.1 reads bare `on`/`off` as booleans; both spellings mean what they say.
+        if isinstance(value, bool):
+            return "on" if value else "off"
+        return value.strip().lower() if isinstance(value, str) else value
 
 
 class PreviewConfig(BaseModel):

@@ -366,7 +366,10 @@ post_merge_deploy:
 > product owner. `enabled: false` admits cards without that call (recorded as not rehearsed);
 > `code_check: false` keeps the call from exploring the checkout, and the platform still verifies
 > every citation against it. A pre-flight that cannot run starts nothing where the door is a
-> `gate`, and starts the card unjudged where it stands in shadow (its default). The in-run plan gate
+> `gate`, and starts the card unjudged where it stands in shadow (its default). A criterion that
+> asks for a live lane, a manual run, a result recorded in the PR or card, or a person's check is
+> held before sizing or splitting even in shadow, naming the criterion and asking for a test CI
+> runs; `preflight.unmeetable_criteria: off` skips that check (default `on`). The in-run plan gate
 > remains as a second net during the transition. Effort is governed by the TICKET-wide `effort_budget_turns` (default
 > **400**, cumulative across executor + repairs + recoveries + resumes); a stop mid-work
 > triggers the autonomous recovery ladder (`recovery_max_attempts`, default **2**:

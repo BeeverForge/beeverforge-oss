@@ -1524,3 +1524,23 @@ async def test_the_poller_starts_only_what_its_door_verified(env):
 
     assert asked == [["11", "12"]], "asked before any job of them exists"
     assert started == [["12"]] and result == {"acme": ["12"]}
+
+
+def test_a_recorded_ready_verdict_is_not_judged_again_for_a_criterion_no_pass_can_produce(world):
+    from beeverforge.runtime import endings, ready
+
+    ref = queued(world, "Export the totals",
+                 ("The export matches one run on a live factory lane.",))
+    ticket = _tracker(world).get_ticket(ref)
+    commits = ready.commits_now(world.project, ticket)
+    assert commits and commits.get("code"), "the fixture's code head must be readable"
+    ready.record(world.project, ready.Verdict(
+        card=str(ticket.id), digest=endings.digest(ticket), ready=True,
+        kind=ready.REHEARSED, code_commit=commits["code"],
+        context_commit=str(commits.get("context") or "")))
+
+    out = door(world, ref)
+
+    assert out.ok, out.said
+    assert world.model.prompts == [], "an already-ready card is not judged again"
+    assert _column(world, ref) != "backlog", "and it is not sent back for refinement"

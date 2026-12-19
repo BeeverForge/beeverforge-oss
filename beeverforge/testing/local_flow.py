@@ -66,7 +66,12 @@ class InMemoryTracker:
         # writes its children's decided waits there (#1025), and a card read without them is asked
         # about its siblings again — a re-sized child (#1147) would be held on a question the split
         # already answered.
-        from beeverforge.adapters.tracker.parse import _depends_on, _waits_decided, front_matter_of
+        from beeverforge.adapters.tracker.parse import (
+            _depends_on,
+            _waits_decided,
+            front_matter_of,
+            parse_ticket_body,
+        )
 
         #
         # …AND HOW A CLOSED CARD WAS CLOSED, as a real row says it (`state`, `state_reason`): a
@@ -74,9 +79,12 @@ class InMemoryTracker:
         t = self._tickets[self._bare(ref)]
         fm = front_matter_of(t["body"] or "")
         closed_as = ("" if t["open"] else "completed" if t.get("delivered") else "not_planned")
+        parsed = parse_ticket_body(id=f"#{self._bare(ref)}", title=t["title"],
+                                   body=t["body"] or "", repo="testbed/app")
         return Ticket(id=f"#{self._bare(ref)}", title=t["title"], repo="testbed/app",
                       objective=t["body"] or "x",
-                      acceptance_criteria=[AcceptanceCriterion(text="c")],
+                      acceptance_criteria=parsed.acceptance_criteria
+                      or [AcceptanceCriterion(text="c")],
                       labels=list(t.get("labels") or []), raw=t["body"],
                       depends_on=_depends_on(fm, f"#{self._bare(ref)}"),
                       waits_decided=_waits_decided(fm),
