@@ -429,8 +429,9 @@ MUTATIONS = [
     ("the worker does not register the documents activity",
      "beeverforge/runtime/temporal/worker.py",
      # re-pinned 2026-09-24: registered beside the distillation's activity (#269 slice 3)
-     "    ingest_documents, distil_conversations,\n",
-     "    distil_conversations,\n",
+     # re-pinned 2026-12-18: and the memory's, which the tick runs again while it is behind
+     "    ingest_documents, distil_conversations, remember_conversations,\n",
+     "    distil_conversations, remember_conversations,\n",
      EVENTS),
 
     # re-pinned 2026-10-21: the scheduled pass's body moved to `product/refresh.py` (#1004), which

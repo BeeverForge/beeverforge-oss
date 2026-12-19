@@ -321,6 +321,54 @@ class Gate(BaseModel):
 CI_THAT_READS_NO_DEPLOY = "ci_that_reads_no_deploy"
 
 
+#: Where a required check's findings live, as the manifest may declare it: a PR comment.
+FINDINGS_PLACES = ("comment",)
+
+
+class CheckDecl(BaseModel):
+    """WHERE A REQUIRED CHECK'S FINDINGS LIVE — the project says so, the core names no workflow.
+
+    A check that reviews the pull request and requests changes publishes a status (red) and puts
+    its report elsewhere. `findings: comment` says the report is a PR comment whose body starts
+    with `marker` and that `author` wrote; the merge watch then repairs from it like a red build
+    instead of parking.
+
+    `author` IS REQUIRED, because the findings become an agent's work order and anybody who can
+    open the pull request can comment on it: a stranger's comment that copies the marker and the
+    head commit would otherwise say what the factory changes (#1205's review)."""
+
+    model_config = _STRICT
+
+    findings: str
+    marker: str = ""
+    #: The login whose comment counts, as the forge names it (how a forge spells a bot's login is
+    #: the forge row's to read: `adapters/forge/github.py::_same_login`).
+    author: str = ""
+
+    @field_validator("findings", mode="before")
+    @classmethod
+    def _findings_is_known(cls, v: object) -> object:
+        if v not in FINDINGS_PLACES:
+            accepted = ", ".join(f"`{p}`" for p in FINDINGS_PLACES)
+            raise ValueError(
+                f"`checks.<name>.findings` is {v!r}, which this build does not know — "
+                f"accepted: {accepted}.")
+        return v
+
+    @model_validator(mode="after")
+    def _a_comment_has_a_marker(self) -> CheckDecl:
+        if self.findings == "comment" and not self.marker.strip():
+            raise ValueError(
+                "`checks.<name>.findings: comment` needs a `marker` — the text the comment's "
+                "body starts with — or any comment would be taken for the check's findings.")
+        if self.findings == "comment" and not self.author.strip():
+            raise ValueError(
+                "`checks.<name>.author` is missing — the login that publishes the check's comment "
+                "— or anybody who can comment on the pull request could write the findings an "
+                "agent acts on.")
+        return self
+
+
 class Manifest(BaseModel):
     model_config = _STRICT_BY_NAME
 
@@ -372,6 +420,10 @@ class Manifest(BaseModel):
     # may tighten it; `floor.yaml` states the reason about its own gates and it holds here word for
     # word — an off switch for the floor is the first thing that gets set.
     protected_paths: list[str] = Field(default_factory=list)
+
+    # WHERE A REQUIRED CHECK'S FINDINGS LIVE, by the check's name (`CheckDecl`). Absent → no check
+    # is read for findings, and every decision on the checks is what it was.
+    checks: dict[str, CheckDecl] = Field(default_factory=dict)
 
     # HOW TO ASSEMBLE THE PRODUCT FOR A PREVIEW BEFORE THE MERGE (ADR-0050; `PreviewConfig`).
     # Absent → no preview of this project, and nothing else changes.
@@ -549,6 +601,42 @@ class Manifest(BaseModel):
             logging.getLogger("beeverforge.manifest").warning("BEEVERFORGE_AREAS_REFUSED %s",
                                                               problem)
         return {**data, "areas": read, **({"areas_problem": problem} if problem else {})}
+
+    #: SERIAL PATHS (#1323): path globs (`migrations/**`) where two cards never run together — a
+    #: migration chain, a composition root. Empty (the default) is the hold of #1163 as it was. A
+    #: list that is malformed is NOT a load error and NOT empty: it is read as no paths and
+    #: `serial_paths_refused` is `[cause, entry]` naming the bad glob (`areas.SERIAL_REFUSED`),
+    #: which the scan reads as a list it cannot trust (no card starts beside another) and says in
+    #: the project's language; `serial_paths_problem` is the same in the loader's one sentence.
+    serial_paths: list[str] = Field(default_factory=list)
+    serial_paths_refused: list[str] = Field(default_factory=list)
+
+    @property
+    def serial_paths_problem(self) -> str:
+        """The refused list in one English sentence, as the loader logs it; "" when it is fine."""
+        from beeverforge.areas import serial_problem
+
+        return serial_problem(self.serial_paths_refused)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _a_malformed_serial_list_is_refused_and_no_card_starts_beside_another(cls, data):
+        if not isinstance(data, dict):
+            return data
+        # `serial_paths_refused` IS THE LOADER'S WORDS, never a manifest's (nor the sentence's
+        # name, which is no field)
+        data = {k: v for k, v in data.items()
+                if k not in ("serial_paths_refused", "serial_paths_problem")}
+        if "serial_paths" not in data:
+            return data
+        from beeverforge.areas import read_serial_paths, serial_problem
+
+        read, refused = read_serial_paths(data.get("serial_paths"))
+        if refused:
+            logging.getLogger("beeverforge.manifest").warning("BEEVERFORGE_SERIAL_PATHS_REFUSED %s",
+                                                              serial_problem(refused))
+        return {**data, "serial_paths": read,
+                **({"serial_paths_refused": refused} if refused else {})}
 
     # ADR-0013: pre-Fargate sizing gate + effort governance + autonomous recovery.
     preflight: PreflightConfig = Field(default_factory=PreflightConfig)

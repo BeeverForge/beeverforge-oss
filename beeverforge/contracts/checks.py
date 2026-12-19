@@ -74,6 +74,7 @@ from __future__ import annotations
 
 import logging
 from datetime import timedelta
+from typing import Any
 
 from pydantic import BaseModel, Field
 
@@ -101,6 +102,20 @@ NOTHING_RAN, ADVISORY = "none", "advisory"
 #: Why a person is asked.
 NO_EVIDENCE = "no-evidence"
 
+#: THE FIRST LINE OF THE EVIDENCE OF A CHECK THAT DECLARES WHERE ITS FINDINGS LIVE. The platform
+#: writes it, ahead of the findings, so the repair pass is told it is acting on a review's
+#: findings and not on a build log (`orchestrator/machine.py::repair_ci`), and so the re-run that
+#: stands in for an agent when a log names no changed file is not taken for a review.
+FINDINGS_HEADING = "Findings published by the required check"
+
+
+def carries_findings(evidence: str) -> bool:
+    """Whether `evidence` holds a declared check's findings ANYWHERE, not only first: with a build
+    log and the declared check both failing, `decide` joins the evidence in the forge's row order
+    and the build's log can come first (#1205's review). A line that starts with
+    `FINDINGS_HEADING` is the platform's own, written by `_findings_of`."""
+    return any(line.startswith(FINDINGS_HEADING) for line in evidence.splitlines())
+
 
 class Check(BaseModel):
     """One check on a pull request, as its forge's row describes it."""
@@ -119,6 +134,9 @@ class Check(BaseModel):
     url: str = ""
     #: For a check a person settles: what they do, in the vendor's words. "" when the row has none.
     remedy: str = ""
+    #: For a check that declared where its findings live and gave none: why, in a clause a person
+    #: can act on ("no comment starts with its marker"). "" for every other check.
+    cause: str = ""
 
     @property
     def failing(self) -> bool:
@@ -192,6 +210,12 @@ MOST_KEPT = 6
 #: kept check is for is the park note (`runtime/ci_park.py`): the check, the STEP of the log's
 #: first error and four lines that say why. A few kilobytes keep all of that.
 MOST_EVIDENCE_CHARS = 4096
+#: THE MOST OF A DECLARED CHECK'S FINDINGS THE REPAIR PASS IS HANDED, through the same
+#: `bounded_evidence`. A review is read from the top, and the cut keeps a long text's last lines:
+#: under `MOST_EVIDENCE_CHARS` the review this check published on #1205's own pull request (7,830
+#: characters, 2026-12-18) reached the agent as its eight closing lines. This bound holds a review
+#: of that length whole; the history keeps only the kept check's excerpt either way (`failing`).
+MOST_FINDINGS_CHARS = 16_000
 #: What survives of a log, in lines: the heading of the step the first error is in, the lines
 #: before that error (the note shows them when the errors are few), the first errors, or the log's
 #: last lines when it has no error line. Each line is cut: a minified bundle is one line.
@@ -288,6 +312,12 @@ def decide(checks: list[Check]) -> CiDecision:
             f"{_names(process)} must pass before this pull request can merge, and no change to "
             f"the code settles {'it' if len(process) == 1 else 'them'} — a person does, on the "
             f"forge" + (f": {' '.join(remedies)}" if remedies else "."))
+    explained = [c for c in blind if c.cause]
+    blind = [c for c in blind if not c.cause]
+    for c in explained:
+        said.append(f"'{c.name}' is failing and its findings are not readable: {c.cause}. "
+                    f"Read it on the forge" + (f" ({c.url})" if c.url else "")
+                    + " and fix or re-run what is behind it.")
     if blind:
         where = next((c.url for c in blind if c.url), "")
         said.append(
@@ -340,11 +370,61 @@ def read(forge: object, pr: str) -> list[Check]:
     blind = [c for c in checks
              if c.blocking and c.failing and not c.evidence.strip()
              and (c.kind == CODE if typed else c.kind != PROCESS)]
-    if blind:
+    declared = declared_checks(forge)
+    ordinary = [c for c in blind if c.name not in declared]
+    for c in blind:
+        if c.name in declared:
+            c.evidence, c.cause = _findings_of(forge, pr, c.name)
+    if ordinary:
         logs = str(forge.failed_ci_logs(pr=pr) or "")
-        for c in blind:
+        for c in ordinary:
             c.evidence = logs
     return checks
+
+
+def declared_checks(forge: object) -> dict:
+    """The checks the project declared a place for the findings of, `{name: CheckDecl}`. A dict
+    and nothing else counts: a `MagicMock` answers every attribute, and a test double is not a
+    declaration."""
+    got = getattr(forge, "declared_checks", None)
+    return got if isinstance(got, dict) else {}
+
+
+def tell_declared_checks(forge: Any, manifest: object) -> Any:
+    """`forge`, told which checks `manifest` declared a place for the findings of — the one door
+    both readers of the checks go through, the worker's (`read_ci_checks`, the repair gate) and
+    the remote box's (`boxed_job.run_ci_repair`), which builds a forge of its own.
+
+    ONLY A FORGE THAT CAN READ FINDINGS (`check_findings_why`) IS TOLD, and only when the manifest
+    declares one: every other forge, and every project with no `checks:`, is handed back exactly
+    as it came, so its decisions are what they were."""
+    if not callable(getattr(type(forge), "check_findings_why", None)):
+        return forge
+    declared = {name: d for name, d in (getattr(manifest, "checks", None) or {}).items()
+                if getattr(d, "findings", "") == "comment"}
+    if declared:
+        forge.declared_checks = declared
+    return forge
+
+
+def _findings_of(forge: object, pr: str, name: str) -> tuple[str, str]:
+    """`(the findings, "")` of a declared check, or `("", why there are none)`.
+
+    A forge that cannot read them answers `""` with no cause (Azure DevOps, the local forge), and
+    the decision stays an ask. A forge READ THAT FAILS is not "no findings": it is said as what
+    it is, so the card names the cause."""
+    reader = getattr(forge, "check_findings_why", None)
+    if not callable(reader):
+        return "", ""
+    try:
+        text, why = reader(pr=pr, name=name)
+    except Exception as exc:  # any failed read is the same answer: no findings
+        log.warning("could not read the findings of '%s' on %s (%s)", name, pr, str(exc)[:160])
+        return "", f"the forge could not be read for its findings ({str(exc)[:120]})"
+    text = bounded_evidence(str(text or ""), limit=MOST_FINDINGS_CHARS)
+    if not text.strip():
+        return "", str(why or "")
+    return f"{FINDINGS_HEADING} '{name}':\n\n{text}", ""
 
 
 def _from_the_aggregate(forge: object, pr: str) -> list[Check]:

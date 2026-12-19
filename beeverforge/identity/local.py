@@ -61,18 +61,12 @@ from __future__ import annotations
 
 import hmac
 import logging
+import time
 from collections.abc import Collection, Mapping
 
 from beeverforge import former_names
-from beeverforge.identity.base import (
-    FRESH,
-    LOGIN_PATH,
-    NEEDED,
-    UNAVAILABLE,
-    UNKNOWN,
-    StepUp,
-    Subject,
-)
+from beeverforge.approvals import _password_matches, hash_password
+from beeverforge.identity.base import LOGIN_PATH, SATISFIED, UNKNOWN, StepUp, Subject, refused
 from beeverforge.login_names import (
     BOARD_PEOPLE_ENV,
     BOARD_SHARED_ENV,
@@ -121,7 +115,8 @@ BOARD_GROUP = "floor"
 class LocalIdentity:
     """Credentials this deployment configured for itself, with no provider anywhere."""
 
-    def __init__(self, *, env: dict[str, str] | None = None, store=None) -> None:
+    def __init__(self, *, env: dict[str, str] | None = None, store=None, now=None) -> None:
+        self._now = now or time.time
         #: Read at construction, not per call: a provider whose answers change between two
         #: requests of the same session is a provider that can grant and revoke silently.
         #:
@@ -151,6 +146,28 @@ class LocalIdentity:
         #: read once, above), and a store that times out costs the request one timeout, not one
         #: per question.
         self._unreadable = ""
+
+    def step_up(self, subject: Subject, *, within: int, proof: str = "") -> StepUp:
+        """Ask the person for their password again, against the people store.
+
+        `proof` is the password. NO SIDE EFFECT (no session is opened), so asking twice is safe.
+        An unknown person and a wrong password get the same answer and cost the same time. The
+        password is compared by the store's own salted comparison and is never logged. NEVER
+        RAISES: a store that cannot answer is a refusal, not an approval."""
+        try:
+            person = self.people().snapshot().people.get(str(subject.id or "").strip())
+            attempt = str(proof or "")
+            if person is None or not person.password_hash or not attempt:
+                hash_password("x")  # burn the time a real check would, so these are not told apart
+                return refused("the password was not accepted", within=within)
+            if not _password_matches(attempt, person.password_hash):
+                return refused("the password was not accepted", within=within)
+            return StepUp(SATISFIED, "", int(self._now()), within)
+        except Exception as exc:
+            log.warning("the local identity provider could not re-check a person (%s)",
+                        type(exc).__name__)
+            return refused("the people store could not be read, so the password was not checked",
+                           within=within)
 
     def people(self):
         """The registered-people store this provider answers from."""
@@ -273,27 +290,6 @@ class LocalIdentity:
         except Exception as exc:  # noqa: BLE001 — an identity provider never takes the door down
             log.warning("the local identity provider could not read a credential (%s)", exc)
             return None
-
-    def step_up(self, subject: Subject, *, credential: str, within: int, proof: str = "") -> StepUp:
-        """Whether `subject` can type their OWN password now — the one in the people store, the one
-        that signed them in, not a second one. `within` and `credential` are not used: this
-        provider keeps no sign-in time, so it asks again every time. A person with no password of
-        their own (a deployment's token row) cannot step up, which is `unavailable`, not
-        `needed`: nothing they type would ever satisfy it."""
-        from beeverforge.approvals import _password_matches
-
-        try:
-            person = self._readable().snapshot().people.get(str(subject.id or ""))
-        except Exception as exc:
-            log.warning("the local identity provider could not read the people store (%s)", exc)
-            return StepUp(UNAVAILABLE, "the people store could not be read, so nobody's password "
-                                       "can be checked")
-        if person is None or not person.password_hash:
-            return StepUp(UNAVAILABLE, f"{subject.id or 'this caller'} has no password of their "
-                                       f"own in this deployment's people store")
-        if proof and _password_matches(str(proof), person.password_hash):
-            return StepUp(FRESH)
-        return StepUp(NEEDED, "type your own password again to approve")
 
     def _session_of(self, token: str):
         """The registered person holding this session, or None — and None with `unavailable()`

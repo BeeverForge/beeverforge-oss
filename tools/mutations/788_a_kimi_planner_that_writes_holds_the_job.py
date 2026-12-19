@@ -158,14 +158,14 @@ _WARNING = '                                   f"only read: {paths}", role="plan
 # From `_run_setup` down to the before-mark, verbatim: H6 moves the mark above setup, and a cut is
 # one replacement, so the anchor carries the lines between them.
 _SETUP_TO_BEFORE = (
-    '                self._run_setup(ticket, ws, at_base=not resuming)\n'
+    '                self._run_setup(ticket, ws, at_base=not from_the_branch)\n'
     '            except SetupFailed as exc:\n'
     # re-pinned 2026-12-13: the builder has one pass on a workspace it cannot prepare
     "                # THE REPOSITORY'S OWN FILES ARE THE BUILDER'S TO MEND, ONCE; anything else — "
     "and a\n"
     "                # turn that did not mend it — is the operators'\n"
     '                stopped = self._the_builder_mends_the_workspace(ticket, ws, branch, exc,\n'
-    '                                                                at_base=not resuming)\n'
+    '                                                                at_base=not from_the_branch)\n'
     '                if stopped is not None:\n'
     '                    return stopped\n'
     '\n'
@@ -193,6 +193,9 @@ _SETUP_TO_BEFORE = (
     # re-pinned 2026-12-11: what lifted the card's hold now reaches the context too (K7)
     "            ctx.said_since = _said_since(self._said_since)  # what lifted the card's hold "
     '(K7)\n'
+    # re-pinned 2026-12-18: a person's commits on the branch reach the context too
+    '            ctx.a_mend = mend.lines() if mend is not None else []  # a person\'s commits to '
+    'keep\n'
     '\n'
     '            # PLAN → the planner investigates (read-only) and drafts a testable plan. '
     'Optional:\n'

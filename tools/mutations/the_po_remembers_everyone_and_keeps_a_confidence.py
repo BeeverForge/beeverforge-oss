@@ -204,8 +204,8 @@ MUTATIONS = [
      "    origin = people.PRIVATE if private else people.ROOM", "    origin = people.ROOM"),
 
     ("a reading that failed is marked read", REMEMBER,
-     "                report.unread.append(span.digest)\n                continue\n        if reading is not None",
-     "                report.unread.append(span.digest)\n        if reading is not None"),
+     "                    break\n                continue\n        if reading is not None",
+     "                    break\n        if reading is not None"),
 
     ("the scheduled tick does not read for memory", ACTIVITIES,
      '    return f"{report.sentence()}; {_remember_conversations(project)}"',

@@ -6,7 +6,10 @@
         [--only <ref,ref>] [--shard <i>/<n>] [--json]
 
 WHAT IT DOES. For every card of `--cards` — a list of `{ref, title, state, outcome, body, criteria,
-comments: [{at, author, body}]}` — it runs sections 2 and 3 of the design with NO RUN and NO WRITE:
+comments: [{at, author, body}], delivered: [refs]}` (`delivered`, optional: the cards the board
+showed delivered WHEN THE CARD WAS JUDGED, so a wait on one of them is judged as the door judges
+it then; without it, the replay knows nothing of the board) — it runs the two steps the
+door takes, with NO RUN and NO WRITE:
 the card's contract (`product/contract.py::validate`, deterministic) against the trees a run of it
 would have, and, when the contract is incomplete, the rehearsal (`runtime/rehearsal.py::ask`, the
 one pre-flight model call, read only) whose plan the platform then verifies (`rehearsal.verify`).
@@ -83,12 +86,14 @@ class Outcome:
     pasted: int = 0
     planned: int = 0
     note: str = ""
+    #: the details the rehearsal left to the builder: what the door did NOT hold the card for
+    notes: list[str] = field(default_factory=list)
 
     def as_dict(self) -> dict:
         return {"ref": self.ref, "title": self.title, "expected": self.expected,
                 "verdict": self.verdict, "cause": self.cause, "kind": self.kind,
                 "missing": self.missing, "pasted": self.pasted, "planned": self.planned,
-                "note": self.note}
+                "note": self.note, "notes": self.notes}
 
 
 # ── the inputs ──────────────────────────────────────────────────────────────────────────────────
@@ -131,8 +136,27 @@ def expected_of(ref: str, labels: dict) -> str:
 
 # ── the trees ───────────────────────────────────────────────────────────────────────────────────
 
-def offline_reach(code: Path, context: Path | None, ticket):
-    """The builder's reach over two directories: the code tree and the product's documents."""
+def _listed(root: Path) -> list[str]:
+    """Every file under `root`, by its path from it — what a door looks a named material up in."""
+    return sorted(p.relative_to(root).as_posix() for p in root.rglob("*")
+                  if p.is_file() and ".git" not in p.relative_to(root).parts)
+
+
+def as_it_was(delivered) -> object:
+    """`Reach.delivered` as the board stood WHEN THE CARD WAS JUDGED: the cards a card of `--cards`
+    lists under `delivered` were delivered then, and every other card was not. None when the card
+    lists nothing: the replay then knows nothing of the board, and judges as before."""
+    if not isinstance(delivered, list):
+        return None
+    from beeverforge.product.readiness import ref_key
+
+    done = {ref_key(_ref(d)) for d in delivered}
+    return lambda card: ref_key(card) in done
+
+
+def offline_reach(code: Path, context: Path | None, ticket, delivered=None):
+    """The builder's reach over two directories: the code tree and the product's documents.
+    `delivered`: the cards delivered when the card was judged (`as_it_was`)."""
     from beeverforge.product import contract, readiness
     from beeverforge.runtime import product_material
 
@@ -164,7 +188,9 @@ def offline_reach(code: Path, context: Path | None, ticket):
         context_commit="offline" if context is not None else "",
         context_repo="offline" if context is not None else "",
         requirement=requirement, gates=tuple(_offline_gates(code)),
-        docs_folders=readiness.DOCS_FOLDERS)
+        docs_folders=readiness.DOCS_FOLDERS, delivered=as_it_was(delivered),
+        code_files=lambda: _listed(code),
+        context_files=(lambda: _listed(context)) if context is not None else None)
 
 
 def _offline_gates(code: Path) -> list[str]:
@@ -219,15 +245,21 @@ def judge(ticket, reach, *, answer: str | None, ask=None) -> Outcome:
                        if verdict.verdict == "split" else list(verdict.questions)
                        or [verdict.reasons])
         return out
-    if any(w.get("waits") for w in verdict.waits):
+    # A WAIT ON A CARD ALREADY DELIVERED HOLDS NOTHING: the door asks the judge only about cards
+    # open on the board (`_waits_to_judge`), and the pickup lets a card by once what it waits for
+    # is delivered
+    waited = [w for w in verdict.waits if w.get("waits")
+              and not contract.delivered(reach, str(w.get("card") or ""))]
+    if waited:
         out.verdict, out.cause = REFUSE, "wait"
-        out.missing = [f"the delivery of {w['card']} first" for w in verdict.waits
-                       if w.get("waits")]
+        out.missing = [f"the delivery of {w['card']} first" for w in waited]
         return out
     plan = rehearsal.parse({"plan": verdict.steps if verdict.planned else None,
                             "missing": verdict.missing if verdict.planned else None})
     checked = rehearsal.verify(plan, ticket, reach)
     out.planned = len(checked.steps)
+    out.notes = [f"criterion {n.criterion}: {n.text}" if n.criterion else n.text
+                 for n in checked.notes]
     if not checked.ok:
         # as the door routes it: by what the card needs, else by the rehearsal's own failures
         out.verdict, out.cause = REFUSE, contract.cause_of(checked.routed)
@@ -275,6 +307,9 @@ class _Deployment:
         if commit:
             checkout = _at_commit(checkout, commit)
         reach = acts._the_builders_reach(self.project, ticket, manifest, checkout)
+        if isinstance(raw.get("delivered"), list):
+            # THE BOARD AS IT WAS when the card was judged, not as it is at the replay
+            reach = type(reach)(**{**reach.__dict__, "delivered": as_it_was(raw["delivered"])})
         if raw.get("context_commit") and reach.context_at is not None:
             pinned = str(raw["context_commit"]).strip()
             reach = type(reach)(**{**reach.__dict__, "context": lambda p: reach.context_at(
@@ -343,7 +378,8 @@ def evaluate(cards: list[dict], labels: dict, *, project: str = "", code: str = 
                 # thrown away, behind the back of whoever asked for a replay "without the model"
                 ask = None
         else:
-            reach = offline_reach(Path(code), Path(context) if context else None, ticket)
+            reach = offline_reach(Path(code), Path(context) if context else None, ticket,
+                                  delivered=raw.get("delivered"))
             ask = None
 
         def asked(ask=ask, ref=ticket.id) -> str:
@@ -387,6 +423,8 @@ def _printed(report: dict) -> str:
         lines.append(head)
         for item in r["missing"]:
             lines.append(f"          - {item[:300]}")
+        for item in r.get("notes") or ():
+            lines.append(f"          note: {item[:300]}")
         if r["pasted"]:
             lines.append(f"          ({r['pasted']} pasted in its thread: the door would file it)")
         if r["note"]:

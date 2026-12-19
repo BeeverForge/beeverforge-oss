@@ -329,6 +329,8 @@ _CACHES = {
     # what one commit of a context repository holds, as the start check asks it; a commit's tree
     # never changes, and an evicted entry is listed once more
     ("beeverforge/runtime/product_material.py", "_REACH"): "BoundedDict(16)",
+    # …and the same commit's files by path, for material a card names without one; as small
+    ("beeverforge/runtime/product_material.py", "_FILES"): "BoundedDict(16)",
     # ready-before-the-lane — the newest verdict of each card, per process (the store is the
     # record; an evicted card is read from it again, or rehearsed again where it keeps none), the
     # one line about a store that cannot keep them, the doors in a row a rehearsal could not run

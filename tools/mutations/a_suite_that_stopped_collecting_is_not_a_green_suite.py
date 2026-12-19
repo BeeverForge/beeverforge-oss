@@ -116,7 +116,7 @@ MUTATIONS = [
      "base commit, so a RESUMED attempt censuses a checkout already carrying the agent's partial "
      "work — `after >= before` for the rest of the job, and pausing and resuming defeats the gate",
      "beeverforge/orchestrator/machine.py",
-     "                self._run_setup(ticket, ws, at_base=not resuming)",
+     "                self._run_setup(ticket, ws, at_base=not from_the_branch)",
      "                self._run_setup(ticket, ws, at_base=True)"),
 
     ("the CI-repair pass never censuses what it produced, so a repair told to make a failing CI "

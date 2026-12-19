@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import subprocess
+import zlib
 from collections.abc import Callable
 from contextlib import ExitStack
 from dataclasses import dataclass, field
@@ -293,6 +294,17 @@ def _tiny_repo(manifest_extra: str = "", files: dict[str, str] | None = None) ->
     return d
 
 
+def _the_waits_written(refs: list[str]) -> dict[str, list[tuple[str, dict]]]:
+    """For each card of `refs`, the `held_behind` and `hold_lifted` rows its record holds, read
+    from the store the harness runs on (the ones of #1323)."""
+    from beeverforge.lifecycle import record as card_record
+
+    sink = card_record.keyed_sink()
+    ours = {"held_behind", "hold_lifted"}
+    return {ref: [(r.event, dict(r.facts)) for r in card_record.read(sink, "testbed", ref).rows
+                  if r.event in ours] for ref in refs}
+
+
 class _NoPullRequests:
     """The forge as this harness has it: no card ever opened a pull request."""
 
@@ -472,11 +484,15 @@ class QueueRun:
     holds: list[dict] = field(default_factory=list)
     #: the number of each card, in the order given
     refs: list[str] = field(default_factory=list)
+    #: with `record=True`, after each tick: for each card, the facts of its `held_behind` and
+    #: `hold_lifted` rows as `(event, facts)`, read from the deployment's real metrics store
+    waits: list[dict[str, list[tuple[str, dict]]]] = field(default_factory=list)
 
 
 def run_queue(*, cards: list[tuple[str, str]], lane: int = 2,
               manifest_extra: str = "areas:\n  api: ['api/**']\n  web: ['web/**']\n",
-              hold_overlap: bool | None = None, scans: int = 3) -> QueueRun:
+              hold_overlap: bool | None = None, scans: int = 3,
+              record: bool = False) -> QueueRun:
     """Drive the REAL poller tick over a real project of `lane` places and a real manifest
     declaring its areas, with `cards` (title, body) in TO-DO in that order. Each tick is the
     poller's own sequence of activities (`PollWorkflow.run`): the floor's free slots
@@ -490,7 +506,11 @@ def run_queue(*, cards: list[tuple[str, str]], lane: int = 2,
     so what it held starts at the next tick. Only the forge's answers, the tracker, the engine (its
     list and its start) and the box's proof are doubles: a durable job runs in a box that bounds
     it (`durable_refusal`), and such a box is proven before anything is picked up (ADR-0037 D5) —
-    by `beeverforge box prove`, which runs the box and is not what this harness proves."""
+    by `beeverforge box prove`, which runs the box and is not what this harness proves.
+
+    `record=True` keeps the cards' record in a real store (sqlite, in the harness's state dir) and
+    reads, after each tick, the waits written on it (`QueueRun.waits`) — the serial paths' proof
+    (#1323): the second card waits, and starts after the first merges."""
     import os
 
     from beeverforge.contracts.project import Project, ProviderRef
@@ -510,6 +530,9 @@ def run_queue(*, cards: list[tuple[str, str]], lane: int = 2,
     state = TemporaryDirectory(prefix="beeverforge-queue-state-")
     env = {"BEEVERFORGE_STATE_DIR": state.name, "BEEVERFORGE_SANDBOX": "container",
            "BEEVERFORGE_MAX_CONCURRENT_JOBS": "8"}
+    if record:
+        env["BEEVERFORGE_METRICS_SINK"] = "sqlite"
+        env["BEEVERFORGE_METRICS_DB"] = str(Path(state.name) / "metrics.db")
 
     from beeverforge.runtime import lanes
 
@@ -545,6 +568,140 @@ def run_queue(*, cards: list[tuple[str, str]], lane: int = 2,
             run.launched.append(launched[before:])
             run.waiting.append(lanes.recorded("testbed"))
             run.holds.append(lanes.recorded_overlaps("testbed"))
+            if record:
+                run.waits.append(_the_waits_written(run.refs))
             if n >= 1 and running:
                 tracker.coded(running.pop(0))
     return run
+
+
+# ── the merge watch's forge: a `gh` stand-in, and its CI running a real gate on every push ───────
+
+#: WHAT REAL `gh` ANSWERS, recorded from gh 2.102.0 on 2026-12-18: the fields `gh pr checks
+#: --json` accepts (its "Available fields"), and the keys of one entry of `gh pr view --json
+#: comments`. A comment carries no `updatedAt`: an edit in place keeps its `createdAt`. The fake
+#: answers these and refuses any other field, as `gh` does; `tests/test_a_required_review_check_
+#: is_repaired_from_its_findings.py` holds it to a recorded answer.
+GH_CHECK_FIELDS = frozenset({"bucket", "completedAt", "description", "event", "link", "name",
+                             "startedAt", "state", "workflow"})
+GH_COMMENT_FIELDS = frozenset({"author", "authorAssociation", "body", "createdAt", "id",
+                               "includesCreatedEdit", "isMinimized", "minimizedReason",
+                               "reactionGroups", "url", "viewerDidAuthor"})
+#: The `gh pr view --json` fields the fake answers (real `gh` accepts more; none is read here).
+GH_VIEW_FIELDS = frozenset({"headRefOid", "headRefName", "comments"})
+
+
+def _asked(args: list[str]) -> list[str]:
+    return args[args.index("--json") + 1].split(",") if "--json" in args else []
+
+
+class FakeGh:
+    """The `gh` CLI as `GitHubForge._gh` meets it, for the reads the merge watch makes: the pull
+    request's checks (`--required` or not) and its head commit with its comments, each answered
+    with exactly the `--json` fields asked. State is plain attributes a test moves — a push moves
+    `head`, a review rewrites `comments` and `checks` — or `on_read`, called before every answer,
+    moves for it (`ChecksOnPush`). `calls` is every argument list, so a test can count the reads."""
+
+    def __init__(self, *, head: str, required: tuple[str, ...] = ()) -> None:
+        self.head = head
+        self.required = set(required)
+        self.checks: list[dict] = []
+        self.comments: list[dict] = []
+        self.calls: list[list[str]] = []
+        self.unreadable = ""  # a sentence: every read then fails with it
+        self.on_read: Callable[[], None] | None = None
+
+    def set_check(self, name: str, bucket: str, *, workflow: str = "") -> None:
+        run = zlib.crc32(name.encode()) % 10**6
+        state = {"pass": "SUCCESS", "fail": "FAILURE", "pending": "PENDING"}.get(bucket,
+                                                                               bucket.upper())
+        row = {"name": name, "bucket": bucket, "state": state, "description": "",
+               "event": "" if not workflow else "pull_request",
+               # vendor-url-ok: the shape `gh pr checks` answers, which this fake stands in for
+               "link": f"https://github.com/testbed/app/actions/runs/{run}",
+               "workflow": workflow, "startedAt": "2026-12-17T10:00:00Z",
+               "completedAt": "2026-12-17T10:05:00Z"}
+        self.checks = [c for c in self.checks if c["name"] != name] + [row]
+
+    def comment(self, body: str, *, login: str = "github-actions") -> None:
+        n = len(self.comments)
+        self.comments.append({
+            "author": {"login": login}, "authorAssociation": "NONE", "body": body,
+            "createdAt": f"2026-12-17T10:{n:02d}:00Z", "id": f"IC_fake{n}",
+            "includesCreatedEdit": False, "isMinimized": False, "minimizedReason": "",
+            "reactionGroups": [],
+            # vendor-url-ok: the shape `gh pr view --json comments` answers
+            "url": f"https://github.com/testbed/app/pull/1#issuecomment-{n}",
+            "viewerDidAuthor": False})
+
+    def __call__(self, args: list[str], timeout: int = 120) -> subprocess.CompletedProcess[str]:
+        self.calls.append(list(args))
+        if self.on_read is not None:
+            self.on_read()
+        done = subprocess.CompletedProcess(args, 0, "", "")
+        if self.unreadable:
+            done.returncode, done.stderr = 1, self.unreadable
+            return done
+        import json
+
+        fields = _asked(args)
+        known = GH_CHECK_FIELDS if args[:2] == ["pr", "checks"] else GH_VIEW_FIELDS
+        unknown = [f for f in fields if f not in known]
+        if unknown:
+            done.returncode, done.stderr = 1, f'Unknown JSON field: "{unknown[0]}"'
+            return done
+        if args[:2] == ["pr", "checks"]:
+            rows = [c for c in self.checks
+                    if "--required" not in args or c["name"] in self.required]
+            if not rows:
+                done.returncode, done.stderr = 1, "no checks reported"
+            else:
+                done.stdout = json.dumps([{f: c[f] for f in fields} for c in rows])
+        elif args[:2] == ["pr", "view"]:
+            view = {"headRefOid": self.head, "headRefName": "beeverforge/12",
+                    "comments": self.comments}
+            done.stdout = json.dumps({f: view[f] for f in fields})
+        return done
+
+
+def run_the_gate(root: Path, gate: str) -> int:
+    """The gate command, really run in `root` as a subprocess: its exit code."""
+    import shlex
+
+    return subprocess.run(shlex.split(gate), cwd=root, capture_output=True).returncode
+
+
+class ChecksOnPush:
+    """THE FORGE'S CI FOR ONE BRANCH, as `FakeGh.on_read`: before every read it looks at the
+    branch's tip on `origin` (a real bare repository), and on a tip it has not seen it extracts
+    that head's tree, runs `gate` in it as a subprocess, sets `check` to pass or fail, and
+    publishes `review(sha, passed)` as the check's comment. `runs` is every `(head, passed)` it
+    ran, in order."""
+
+    def __init__(self, gh: FakeGh, *, origin: Path, branch: str, check: str, gate: str,
+                 review: Callable[[str, bool], str]) -> None:
+        self.gh, self.origin, self.branch = gh, Path(origin), branch
+        self.check, self.gate, self.review = check, gate, review
+        self.runs: list[tuple[str, bool]] = []
+
+    def __call__(self) -> None:
+        tip = subprocess.run(["git", "--git-dir", str(self.origin), "rev-parse", "--verify", "-q",
+                              f"refs/heads/{self.branch}"], capture_output=True, text=True
+                             ).stdout.strip()
+        if not tip or tip == self.gh.head:
+            return
+        # THE HEAD'S TREE, NOT A CLONE: `git archive` reads the bare repository's own objects and
+        # reaches no remote, so the gate runs on exactly the files the tip holds
+        tree = subprocess.run(["git", "--git-dir", str(self.origin), "archive", "--format=tar",
+                               tip], check=True, capture_output=True).stdout
+        with TemporaryDirectory(prefix="checks-on-push-") as where:
+            import io
+            import tarfile
+
+            with tarfile.open(fileobj=io.BytesIO(tree)) as tar:
+                tar.extractall(where, filter="data")
+            passed = run_the_gate(Path(where), self.gate) == 0
+        self.gh.head = tip
+        self.gh.set_check(self.check, "pass" if passed else "fail")
+        self.gh.comment(self.review(tip, passed))
+        self.runs.append((tip, passed))

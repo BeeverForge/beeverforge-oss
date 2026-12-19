@@ -368,7 +368,7 @@ def test_the_costs_read_and_the_operators_view_show_both_counters(store):
     floor = state(FloorInputs(projects=rows, jobs=[]))
     assert floor.per_project["acme"]["readiness"] == {
         "escaped": 1, "false_holds": 1, "held": 0, "would_have_held": 0, "caught": 0,
-        "plans_recorded": 0, "plans_compared": 0, "plans_matched": 0,
+        "ended_unsaid": 0, "plans_recorded": 0, "plans_compared": 0, "plans_matched": 0,
         "door": "gate", "rows": mine["readiness"]["rows"][:10]}
 
 

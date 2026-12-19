@@ -161,6 +161,12 @@ CASES = [
     ("index failed last", lambda: fh.context_index_check({"refreshed_at": ago(hours=2),
                                                           "outcome": "failed"}, T, NOW), fh.WARN),
     ("index never", lambda: fh.context_index_check({"refreshed_at": None}, T, NOW), fh.UNKNOWN),
+    ("the memory is up to date", lambda: fh.product_memory_check(
+        {"at": NOW.isoformat(), "lines": 0, "chars": 0, "conversations": 0, "oldest": ""}, T, NOW),
+     fh.OK),
+    ("no product, no memory", lambda: fh.product_memory_check(None, T, NOW), fh.OK),
+    ("the memory was never measured", lambda: fh.product_memory_check({}, T, NOW), fh.UNKNOWN),
+    ("the memory record unread", lambda: fh.product_memory_check(fh.BROKEN, T, NOW), fh.UNKNOWN),
     ("board reads", lambda: fh.board_check({"board": True, "columns": 5}), fh.OK),
     ("no board", lambda: fh.board_check({"board": False}), fh.OK),
     ("board refused", lambda: fh.board_check({"board": True, "columns": None}), fh.FAIL),
@@ -749,6 +755,7 @@ def _stub_sources(monkeypatch, *, projects=(), **over):
         "_read_knowledge_map": lambda _p: {"round": "unchanged", "trusted": True, "behind": 0,
                                            "read_at": datetime.now(UTC).isoformat()},
         "_read_context_index": lambda _p: None,
+        "_read_product_memory": lambda _p: None,
         "_read_board": lambda _p: {"board": True, "columns": 4, "todo": [], "needs_action": []},
         "_read_forge": lambda _p: True,
     }

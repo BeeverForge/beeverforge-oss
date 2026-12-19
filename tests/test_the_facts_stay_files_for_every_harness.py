@@ -66,6 +66,6 @@ def test_the_decision_says_what_would_REVERSE_it():
     inputs can change, and the successor needs to know which measurement to redo."""
     text = DOC.read_text().lower()
 
-    assert "supersede" in text and "registry" in text, (
+    assert "this adr is the thing to supersede" in text and "registry" in text, (
         "nothing says what would make this decision wrong — the next person cannot tell whether "
         "it was reasoned or merely preferred")

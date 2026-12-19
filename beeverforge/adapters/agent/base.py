@@ -202,6 +202,11 @@ class AgentContext(BaseModel):
     #: author may instruct the run (`CardComment.standing`): the instructions bind, in a block of
     #: their own; everything else is context, fenced as DATA. Bounded. Empty on every other run.
     said_since: list[CardComment] = Field(default_factory=list)
+    #: THE COMMITS A PERSON LEFT ON THIS CARD'S BRANCH after the factory's last, one line each
+    #: (`orchestrator/a_persons_mend.py`): the workspace IS the branch as they left it, and the
+    #: builder completes it against the criteria instead of building the card again. The commits'
+    #: words are a stranger's, so the brief fences them as DATA. Empty on every other run.
+    a_mend: list[str] = Field(default_factory=list)
     #: THE OPEN CARDS THIS CARD'S TEXT NAMES, which nobody decided it waits for or not (#1025): the
     #: sizer is asked, in the call it already makes, whether each must be delivered before this
     #: card can be done and proven (`org_defaults/roles/sizer.md`, `waits_section`). Refs as the
@@ -1240,6 +1245,23 @@ def said_since_section(said: list[CardComment], nonce: str) -> list[str]:
     return out
 
 
+def a_mend_section(lines: list[str], nonce: str) -> list[str]:
+    """THE COMMITS A PERSON MADE ON THIS CARD'S BRANCH, which this workspace already holds: they are
+    the card's work as far as they go, to be kept and completed against the criteria — never
+    redone, and never dropped. If they already meet the criteria, the pass changes nothing and the
+    run goes on to its checks with them. Nothing for a run whose branch holds none."""
+    if not lines:
+        return []
+    return ["", f"## A person's commits are already on this branch — {_DATA}", "",
+            "A person mended this card on its branch after the last run ended without delivering. "
+            "Your workspace is the branch as they left it. These commits are their mend of THIS "
+            "card: keep them, read what they did, and complete only what the criteria still ask "
+            "for. Do not build again what they built, and do not undo it. If the branch already "
+            "meets every criterion, change nothing.",
+            "", "### Their commits, oldest first (short id, author's name, subject)",
+            *_fenced(nonce, *(f"- {x}" for x in lines))]
+
+
 def _bounded(said: list[CardComment], nonce: str, limit: int, *, kind: str = _A_DATA) -> list[str]:
     """`said`, fenced as `kind`, oldest first, bounded by `limit`: the newest kept first, each cut
     at `SAID_ONE_MAX_CHARS`, and what was left out or cut said under the block."""
@@ -1456,7 +1478,7 @@ def _brief_nonce(context: AgentContext, failures: str) -> str:
     product = context.product
     lent = (product.requirement_text, product.note, product.unread) if product else ()
     said = [f"{c.author} {c.text}" for c in context.said_since]
-    said += [*context.waits_unread, *context.waits_can_mean]
+    said += [*context.waits_unread, *context.waits_can_mean, *context.a_mend]
     return _marker_nonce([str(v) for v in (t.title, t.objective, t.context, context.knowledge_map,
                                            failures, context.another_pass, *said, *t.in_scope,
                                            *criteria, *t.out_of_scope, t.from_parent,
@@ -1514,6 +1536,7 @@ def _render(context: AgentContext, kept: list[InlinedDocument],
                       "said by the person who asked for it (build this as a new change from the "
                       "base branch)"] + _fenced(nonce, context.another_pass)
     parts += said_since_section(context.said_since, nonce)
+    parts += a_mend_section(context.a_mend, nonce)
     parts += document_section(context.document)
     parts += delivery_section(context.delivery)
     parts += product_section(context.product, nonce)

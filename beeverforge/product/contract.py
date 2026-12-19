@@ -77,12 +77,15 @@ references to the door. PURE: data in, answer out, the same at writing and at st
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 
 from beeverforge.contracts import criteria, refinement
 from beeverforge.product import readiness
+
+log = logging.getLogger("beeverforge.product.contract")
 
 # ── who can supply what is missing ─────────────────────────────────────────────────────────────
 
@@ -102,6 +105,12 @@ CHECK_NOT_EXECUTABLE = "check_not_executable"
 DELIVERABLE_NO_PLACE = "deliverable_no_place"
 WAIT_UNDECIDED = "wait_undecided"
 WAIT_CONTRADICTED = "wait_contradicted"
+#: INPUT MATERIAL THE CARD SAYS WAS SUPPLIED AND NOBODY SUPPLIED: "the supplied LG-07 CSV files",
+#: named by the card, in no place the builder will look (`supplied`). The requester's to supply.
+NEED_NOT_SUPPLIED = "need_not_supplied"
+#: A CRITERION NOTHING CAN PROVE, as the rehearsal found it: no test, no gate, no reading and no
+#: person can show it is met (`runtime/rehearsal.py`, `UNPROVABLE`). The card's content.
+NEED_UNPROVABLE = "need_unprovable"
 
 #: The schemes a reference is written in.
 SCHEMES = ("code", "context", "requirement", "card", "attachment", "body", "comment")
@@ -211,6 +220,25 @@ class Reach:
     #: whether that watch can look inside the run it watches: the project's forge lists what a run
     #: published (`criterion_kinds.looks_inside_the_run`) — None: not known, which judges nothing
     artefacts: bool | None = None
+    #: WHETHER ANOTHER CARD'S DELIVERY IS ALREADY THERE, as every other door answers it
+    #: (`runtime/predecessors.py`: closed as finished, no stage still to come): True delivered,
+    #: False not (open, merged with a stage to come, withdrawn, unknown to the board), None not
+    #: known. A criterion that `needs` another card's delivery has what it needs once that card is
+    #: delivered, WHATEVER THE CARD'S DECISION ABOUT WHAT IT WAITS FOR SAYS. That decision is
+    #: written without the cards already closed — nobody waits for a delivery that is done
+    #: (`activities._waits_to_judge`) — so a resolver that read "not in `depends_on`" as a
+    #: contradiction, and never asked the board, held a card on a delivery made the day before,
+    #: and gave the same stale answer every time it was asked again. None: not asked, which
+    #: judges as before.
+    delivered: Callable[[str], bool | None] | None = None
+    #: THE FILES THE BUILDER WILL HAVE, BY NAME: the code checkout's (`code_files`) and the
+    #: product's documents' at the commit a run is lent (`context_files`, which is where a file
+    #: attached to a requirement is filed), each a callable that lists them once, bounded. Material
+    #: a card names WITHOUT A PATH — "the supplied LG-07 CSV files" — can only be looked for by its
+    #: name (`supplied`). Lazy, because only such a card pays for the listing. None: not listed,
+    #: which judges nothing.
+    code_files: Callable[[], Sequence[str] | None] | None = None
+    context_files: Callable[[], Sequence[str] | None] | None = None
 
     @property
     def commits(self) -> dict:
@@ -396,6 +424,19 @@ def _body_without_comments(card) -> str:
     return raw
 
 
+def delivered(reach: Reach, card: str) -> bool:
+    """Whether `card`'s delivery is already there, as the board answers it (`Reach.delivered`).
+    Only a yes counts: not known (None), a reach that cannot ask, or an answer that broke is NOT
+    delivered, and the need is judged as it was before anybody asked. NEVER RAISES."""
+    if reach.delivered is None or not str(card or "").strip():
+        return False
+    try:
+        return reach.delivered(card) is True
+    except Exception as exc:  # noqa: BLE001 — not known is not delivered: the wait stands; said
+        log.info("BEEVERFORGE_CONTRACT_DELIVERY_NOT_KNOWN card=%s (%s)", card, str(exc)[:160])
+        return False
+
+
 def _decided_waits(card) -> set[str]:
     """The cards `card` waits for — on a card nobody decided for too, whose cards beside the words
     nobody could read (`waits.unread_of`) hold it all the same."""
@@ -462,6 +503,11 @@ def resolve(written: str, card, reach: Reach, *, criterion: int = 0,
         named = ref_key(ref.target)
         if named in _decided_waits(card):
             return Resolved(True, (f"`depends_on` {named}",))
+        if delivered(reach, named):
+            # THE DELIVERY IS THERE: what the criterion needs exists, so there is nothing to wait
+            # for and nothing to decide. Asked of the board, never of the card's text — the
+            # decision written on the card leaves a card already delivered out on purpose
+            return Resolved(True, (f"{named}, delivered",))
         if getattr(card, "waits_decided", None) is None:
             return Resolved(False, ("the card's decision about what it waits for",), Missing(
                 needed=f"the delivery of {named}, and nobody decided whether this card waits "
@@ -714,6 +760,230 @@ def _deliverable_has_a_place(card, reach: Reach) -> Missing | None:
                             f"{', '.join(f'`{f}/`' for f in reach.docs_folders)}.")
 
 
+# ── input material the card says was supplied ──────────────────────────────────────────────────
+#
+# MEASURED IN SHADOW: a card whose criteria worked from the input files of a named test case, "the
+# supplied" CSV files of it (say, "the supplied LG-07 CSV files"), declared a complete contract —
+# every criterion its `needs` and its check — so the door let it by with no
+# model asked. The files were on no card, in no repository and in none of the product's documents;
+# the builder changed nothing, the run was paid for, and the card bounced to its product owner. The
+# contract had resolved every reference the card WROTE, and the one input it relied on was not a
+# reference: it was a phrase. So the contract also reads what the card says it was GIVEN — input
+# material somebody supplied, provided, sent or attached — and looks for it where the builder will:
+# the code checkout, and the product's documents at the commit a run is lent (where a file
+# attached to the requirement is filed).
+#
+# A HOLD ONLY ON EVIDENCE, A SUSPICION OTHERWISE. A pattern over prose refused 14 of 51 delivered
+# cards once (`readiness`): a server criterion with a screen word, a card whose own feature was
+# the thing the pattern looked for. So the phrase alone holds nothing. Material the card NAMES —
+# an identifier of its own, "LG-07", "Q3", "FY2025" — that no file of either tree carries in its
+# name (and of the type the card says, a CSV, a spreadsheet) is missing, with what is missing and
+# who can supply it: the card's requester. Material the card does not name ("the supplied CSV
+# files") cannot be told apart from what the card's own feature receives at run time, so it only
+# makes the contract incomplete: the card is rehearsed, and the rehearsal opens the trees.
+
+#: The words for having been given something, in the languages the cards are written in. Never
+#: "uploaded", "received" or "given": those are what a feature does at run time ("the file uploaded
+#: by the user", "the request received", "given a CSV").
+_SUPPLIED_VERB = (r"(?:supplied|provided|shared|sent|attached|handed\s+over|furnished|"
+                  r"fornecid[oa]s?|enviad[oa]s?|disponibilizad[oa]s?|partilhad[oa]s?|"
+                  r"compartilhad[oa]s?|anexad[oa]s?|entregues?)")
+#: The words for material a card can work from: files, data sets, documents of a kind.
+_MATERIAL_NOUN = (r"(?:files?|csvs?|spreadsheets?|workbooks?|sheets?|data\s?sets?|samples?|"
+                  r"extracts?|exports?|dumps?|fixtures?|documents?|pdfs?|xlsx|xls|json|xml|"
+                  r"templates?|test\s+data|arqui(?:vo|vos)|ficheiros?|planilhas?|folhas?|amostras?|"
+                  r"extratos?|exporta[cç](?:[aã]o|[oõ]es)|modelos?|documentos?|dados)")
+#: Only material spoken of as A PARTICULAR ONE — "the supplied …", "os ficheiros … fornecidos" — is
+#: material somebody was meant to hand over; "a supplied file" is any file, at run time. (The
+#: Portuguese singular "a" is that English "a", so a feminine singular is not read; "o" is.)
+_DEFINITE = r"(?:the|these|those|os|as|o|este|esta|esse|essa|estes|estas|esses|essas)"
+#: A word of the material's name: never a preposition, which would read "as provided IN THE file"
+#: as material called "in the", and never an article — the name of "the totals match THE LG-07
+#: files supplied" starts at the second "the", not the first.
+_WORD = (r"(?!(?:in|on|at|by|to|for|with|into|em|no|na|nos|nas|com|por|para|pelo|pela|"
+         r"the|these|those|os|as|estes|estas|esses|essas|a|an|o|um|uma)\b)[\w\-./]+")
+_GIVEN_BEFORE = re.compile(
+    rf"\b{_DEFINITE}\s+(?P<verb>{_SUPPLIED_VERB})\s+(?P<name>(?:{_WORD}\s+){{0,4}}?)"
+    rf"(?P<noun>{_MATERIAL_NOUN})\b", re.IGNORECASE)
+_GIVEN_AFTER = re.compile(
+    rf"\b{_DEFINITE}\s+(?P<name>(?:{_WORD}\s+){{0,4}}?)(?P<noun>{_MATERIAL_NOUN})"
+    rf"(?P<tail>(?:\s+{_WORD}){{0,3}}?)\s+(?:(?:that|which)\s+(?:were|was|are|is|will\s+be)\s+|"
+    rf"(?:que\s+)?(?:foram|ser[aã]o|s[aã]o)\s+)?(?P<verb>{_SUPPLIED_VERB})\b"
+    # "provided TO the client" is what the card hands OVER — its output, never its input
+    rf"(?!\s+(?:to|para|ao|[aà]|aos|[aà]s)\b)", re.IGNORECASE)
+#: Who supplies it at RUN TIME — the card's own feature receiving it, never material to hand over.
+_AT_RUN_TIME = re.compile(r"\b(?:by|from|pel[oa]s?)\s+(?:the\s+|a\s+|an\s+|o\s+|a\s+)?"
+                          r"(?:users?|callers?|requests?|browsers?|endpoints?|api|forms?|system|"
+                          r"application|app|utilizador(?:es)?|usu[aá]rios?)\b", re.IGNORECASE)
+#: The types a card names, and the extensions a file of that type has.
+_TYPES = {"csv": (".csv",), "pdf": (".pdf",), "json": (".json",), "xml": (".xml",),
+          "xlsx": (".xlsx", ".xls", ".xlsm", ".ods", ".csv"),
+          "xls": (".xlsx", ".xls", ".xlsm", ".ods", ".csv"),
+          "spreadsheet": (".xlsx", ".xls", ".xlsm", ".ods", ".csv"),
+          "workbook": (".xlsx", ".xls", ".xlsm", ".ods"), "planilha": (".xlsx", ".xls", ".ods",
+                                                                     ".csv")}
+#: Words that are a TYPE or the grammar around the name, never its identifier.
+_NOT_A_NAME = frozenset({"csv", "pdf", "json", "xml", "xlsx", "xls", "excel", "of", "for", "from",
+                         "in", "on", "with", "and", "do", "da", "de", "dos", "das", "e", "the",
+                         "os", "as", "o", "a", "files", "file", "ficheiros", "ficheiro"})
+#: AN IDENTIFIER: letters and a digit ("LG-07", "Q3", "FY2025") or a code in capitals ("GL"). A
+#: number alone is a count ("the supplied 12 files") or a year, never a name.
+_IDENTIFIER = re.compile(r"^(?=[\w\-./]*\d)(?=[\w\-./]*[A-Za-z])[\w\-./]{2,}$|^[A-Z]{2,}[\w\-]*$")
+
+
+def _flat(text: str) -> str:
+    """`text` with everything but letters and digits dropped, lower case: "LG-07" and "lg_07"
+    and "data/tc06" all carry `tc06`."""
+    return re.sub(r"[^0-9a-z]+", "", str(text or "").lower())
+
+
+def _identifier(name: str) -> str:
+    """The identifier a card gives the material — the first word of `name` with a digit in it
+    ("LG-07", "Q3", "FY2025") or a code in capitals ("GL") that is no type — or `""`."""
+    for word in str(name or "").split():
+        word = word.strip(".,;:()[]{}\"'`“”‘’")
+        if word.lower() in _NOT_A_NAME or word.lower().rstrip("s") in _TYPES:
+            continue
+        if _IDENTIFIER.match(word) and len(_flat(word)) >= 2:
+            return word
+    return ""
+
+
+def _types_said(phrase: str) -> tuple[str, ...]:
+    """The extensions a file of the type the phrase names has; `()` when it names no type."""
+    out: list[str] = []
+    for word in re.findall(r"[A-Za-z]+", phrase or ""):
+        out += _TYPES.get(word.lower().rstrip("s") if word.lower() not in _TYPES
+                          else word.lower(), ())
+    return tuple(dict.fromkeys(out))
+
+
+def _carries(path: str, identifier: str, types: Sequence[str]) -> bool:
+    """Whether the file `path` carries `identifier` in its name or its folders (letters and digits
+    only, so "LG-07" is found in `data/lg_07/rows.csv`), and is of one of `types` when the card
+    said a type. A short code with no digit ("GL") must be a whole word of the path, or every
+    `global.csv` would carry it."""
+    low = path.lower()
+    if types and not low.endswith(tuple(types)):
+        return False
+    wanted = _flat(identifier)
+    if not wanted:
+        return False
+    if any(c.isdigit() for c in wanted) or len(wanted) >= 4:
+        return wanted in _flat(path)
+    return wanted in re.split(r"[^0-9a-z]+", low)
+
+
+def _quoted_in(text: str, identifier: str) -> bool:
+    """Whether `text` carries the material ITSELF — a fenced block or a table that names it. The
+    builder is handed the card's body and the requirement whole, so material quoted there is
+    material it has."""
+    blocks = re.findall(r"```.*?```", text or "", re.DOTALL)
+    tables = [line for line in (text or "").splitlines() if line.strip().startswith("|")]
+    wanted = _flat(identifier)
+    return bool(wanted) and any(wanted in _flat(b) for b in [*blocks, *tables])
+
+
+@dataclass(frozen=True)
+class Supplied:
+    """What `supplied` found: the material the card names that nobody supplied (`missing`), and
+    the supplied material the door could not look for (`suspected`) — not named, or named and in
+    a tree nobody could list — which only a rehearsal can judge."""
+
+    missing: tuple[Missing, ...] = ()
+    suspected: tuple[str, ...] = ()
+
+
+def _phrases(card) -> list[tuple[int, str, str, tuple[str, ...]]]:
+    """`(criterion, phrase, identifier, types)` for each piece of supplied material the card speaks
+    of — in its criteria (each its own number) and in its objective, context and scope (the card
+    as a whole, 0). `identifier` is `""` for material it does not name."""
+    fields: list[tuple[int, str]] = [
+        (0, str(getattr(card, "objective", "") or "")),
+        (0, str(getattr(card, "context", "") or "")),
+        *((0, str(s or "")) for s in getattr(card, "in_scope", None) or ()),
+        *((n, str(getattr(c, "text", "") or ""))
+          for n, c in enumerate(getattr(card, "acceptance_criteria", None) or [], start=1))]
+    out: list[tuple[int, str, str, tuple[str, ...]]] = []
+    for n, text in fields:
+        for sentence in re.split(r"(?<=[.!?;])\s+|\n", text):
+            for pattern in (_GIVEN_BEFORE, _GIVEN_AFTER):
+                for hit in pattern.finditer(sentence):
+                    after = sentence[hit.end():]
+                    if _AT_RUN_TIME.match(after.lstrip()):
+                        continue        # "supplied by the user": what the feature receives
+                    # THE PHRASE AS THE CARD SAYS IT, whole: "the supplied LG-07 CSV" is matched
+                    # up to its type, and the word after it may be the material ("files")
+                    more = re.match(rf"\s+{_MATERIAL_NOUN}\b", after, re.IGNORECASE)
+                    phrase = " ".join((hit.group(0) + (more.group(0) if more else "")).split())
+                    identifier = _identifier(f"{hit.group('name') or ''} "
+                                             f"{hit.groupdict().get('tail') or ''}")
+                    types = _types_said(phrase)
+                    if all((n, identifier or phrase) != (f[0], f[2] or f[1]) for f in out):
+                        out.append((n, phrase, identifier, types))
+    return out
+
+
+def supplied(card, reach: Reach) -> Supplied:
+    """INPUT MATERIAL THE CARD SAYS IT WAS GIVEN, LOOKED FOR WHERE THE BUILDER WILL LOOK — the
+    code checkout and the product's documents a run is lent (`Reach.code_files`,
+    `Reach.context_files`; a file attached to the requirement is filed there), and the card's
+    body and the requirement, which the builder is handed whole.
+
+    Material the card NAMES and no place holds is MISSING — said with the phrase the card used,
+    the identifier looked for and every place looked, and the card's requester as who can supply
+    it. Material it does not name, or that is named and in a tree nobody could list, is
+    SUSPECTED: never called missing on what nobody could look at, and the card is rehearsed.
+    PURE over the reach; NEVER RAISES."""
+    trees = [(reach.code_files, f"the code repository at {_short(reach.code_commit)}")]
+    if reach.context_repo:
+        trees.append((reach.context_files, f"the product's documents at "
+                                           f"{_short(reach.context_commit)}, where a file "
+                                           f"attached to the requirement is filed"))
+    missing: list[Missing] = []
+    suspected: list[str] = []
+    for n, phrase, identifier, types in _phrases(card):
+        if not identifier:
+            suspected.append(phrase)
+            continue
+        if (_quoted_in(_body_without_comments(card), identifier)
+                or _quoted_in(reach.requirement or "", identifier)):
+            continue
+        looked: list[str] = []
+        there = unknown = False
+        for listing, where in trees:
+            try:
+                files = listing() if listing is not None else None
+            except Exception as exc:  # noqa: BLE001 — a tree nobody could list judges nothing
+                log.info("BEEVERFORGE_CONTRACT_TREE_NOT_LISTED where=%s (%s)", where,
+                         str(exc)[:160])
+                files = None
+            if files is None:
+                unknown = True
+                continue
+            looked.append(where)
+            if any(_carries(str(f), identifier, types) for f in files):
+                there = True
+                break
+        if there:
+            continue
+        if unknown:
+            suspected.append(phrase)        # it may be in the tree nobody could list
+            continue
+        kind = f" ({', '.join(t.lstrip('.') for t in types)})" if types else ""
+        missing.append(Missing(
+            needed=f"“{phrase}”, the input it works from, which nobody supplied: no file the "
+                   f"builder will have carries “{identifier}” in its name{kind}",
+            looked=(*looked, "the card's body", "the requirement"), who=REQUESTER,
+            cause=refinement.CARD_CONTENT, kind=NEED_NOT_SUPPLIED, criterion=n,
+            what=(("phrase", phrase), ("identifier", identifier),
+                  ("types", kind)),
+            proposed=f"Attach the {identifier} material to the requirement in the product's "
+                     f"documents (or commit it under the repository's test data), and cite it on "
+                     f"the card as `context:<path>`."))
+    return Supplied(missing=tuple(missing), suspected=tuple(dict.fromkeys(suspected)))
+
+
 # ── the function ───────────────────────────────────────────────────────────────────────────────
 
 def validate(card, reach: Reach, *, writing: bool = False) -> Contract:
@@ -783,6 +1053,15 @@ def validate(card, reach: Reach, *, writing: bool = False) -> Contract:
                 # AT A DOOR: a check in free words, a test or a document that is not there yet —
                 # not known to be wrong, so the card is rehearsed and its plan names the check
                 complete = False
+    if not writing:
+        # INPUT MATERIAL THE CARD SAYS IT WAS GIVEN (`supplied`): named and nowhere, missing;
+        # spoken of and not looked for, the card is not born ready and is rehearsed. AT A DOOR
+        # ONLY: a writer is drafting from a requirement whose files may be attached tomorrow,
+        # and the floor of a written card must not refuse what nobody has yet been asked for
+        given = supplied(card, reach)
+        missing.extend(given.missing)
+        if given.suspected:
+            complete = False
     placed = _deliverable_has_a_place(card, reach)
     if placed is not None:
         missing.append(placed)
@@ -902,16 +1181,44 @@ UNCLEAR = "unclear"
 TOO_LARGE = "too-large"
 _NEEDS = {
     "en": {
+        NEED_NOT_SUPPLIED: "“{phrase}”, the input it works from, which nobody supplied: no file "
+                           "the builder will have carries “{identifier}” in its name{types}",
         UNCLEAR: "an answer to: {question}",
         TOO_LARGE: "to be split by hand into smaller cards ({titles}): it is too large for one "
                    "run, and the factory could not split it itself ({why})",
     },
     "pt-BR": {
+        NEED_NOT_SUPPLIED: "“{phrase}”, o insumo com que trabalha, que ninguém forneceu: nenhum "
+                           "arquivo que o construtor terá traz “{identifier}” no nome{types}",
         UNCLEAR: "uma resposta a: {question}",
         TOO_LARGE: "ser dividido à mão em cartões menores ({titles}): é grande demais para uma "
                    "execução, e a fábrica não conseguiu dividi-lo sozinha ({why})",
     },
 }
+
+
+#: What the correction PROPOSED for a platform-worded item says, per language, filled with the
+#: item's `what` (the same fields `_NEEDS` has).
+_PROPOSES = {
+    "en": {NEED_NOT_SUPPLIED: "Attach the {identifier} material to the requirement in the "
+                              "product's documents (or commit it under the repository's test "
+                              "data), and cite it on the card as `context:<path>`."},
+    "pt-BR": {NEED_NOT_SUPPLIED: "Anexe o material {identifier} ao requisito nos documentos do "
+                                 "produto (ou faça commit dele nos dados de teste do repositório) "
+                                 "e cite-o no cartão como `context:<caminho>`."},
+}
+
+
+def _proposal(item: Missing, language=None) -> str:
+    """What `item` proposes, in `language` where the platform words it (`_PROPOSES`), else the
+    item's own words."""
+    from beeverforge.product.voice import _pick
+
+    template = _pick(_PROPOSES, language).get(item.kind) if item.what else None
+    try:
+        return template.format(**dict(item.what)) if template else item.proposed
+    except (KeyError, IndexError):
+        return item.proposed
 
 
 def needs_of_its_product_owner(kind: str, language=None, **what: str) -> Missing:
@@ -958,7 +1265,8 @@ def said(item: Missing, language=None) -> str:
         except (KeyError, IndexError):
             return item.needed      # a kind the start check has no sentence for: its text
     words = _words(language)
-    head = (words["criterion"].format(n=item.criterion, needed=item.needed) if item.criterion
+    head = (words["criterion"].format(n=item.criterion, needed=_needed(item, language))
+            if item.criterion
             else words["card"].format(needed=_needed(item, language)))
     looked = words["looked"].format(looked=", ".join(item.looked)) if item.looked else ""
     return head + looked
@@ -987,7 +1295,7 @@ def proposed_wording(missing: Iterable[Missing], card, language=None) -> str:
         where = ""
         if 1 <= item.criterion <= len(criteria):
             where = f"“{_one_line(getattr(criteria[item.criterion - 1], 'text', ''), 120)}” — "
-        line = f"{where}{item.proposed}"
+        line = f"{where}{_proposal(item, language)}"
         if line not in lines:
             lines.append(line)
     if not lines:

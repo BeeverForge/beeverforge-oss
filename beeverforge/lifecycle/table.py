@@ -63,6 +63,8 @@ class CardEvent(StrEnum):
     PROMISED = "promised"
     INSTRUCTED = "instructed"
     AMENDED = "amended"
+    HELD_BEHIND = "held_behind"
+    HOLD_LIFTED = "hold_lifted"
 
 
 class State(StrEnum):
@@ -231,6 +233,12 @@ ALLOWED: dict[CardEvent, frozenset[State]] = {
     CardEvent.AMENDED: frozenset({State.BACKLOG, State.TODO, State.RUNNING,
                                   State.WAITING_ON_A_PERSON, State.MERGED, State.STAGED,
                                   State.DELIVERED, State.CLOSED}),
+    # A CARD IN THE QUEUE WAITS BEHIND ANOTHER ON A SERIAL PATH, AND THE WAIT ENDS (#1323). The
+    # queue holds it, so it is in TO-DO; the hold ends wherever the card is by then — the start
+    # that follows it can have moved it already — but never on a card that is done or gone
+    CardEvent.HELD_BEHIND: frozenset({State.TODO}),
+    CardEvent.HOLD_LIFTED: frozenset({State.BACKLOG, State.TODO, State.RUNNING,
+                                      State.WAITING_ON_A_PERSON}),
     # THE REQUESTER'S LOOP PAST THE PULL REQUEST (#448 slice 6, ADR-0055 amended 2026-10-05), on a
     # card the factory holds. A pass sent back from the merge gate or the last one; a yes recorded
     # against what was tried; the box at a production gate, and the round asking about it; a "not
@@ -269,7 +277,8 @@ WHERE_NO_BOARD_PLACES_IT: frozenset[CardEvent] = frozenset({
     CardEvent.DELIVERED, CardEvent.ADJUSTED, CardEvent.FILED, CardEvent.PROMOTED,
     CardEvent.REORDERED, CardEvent.EDITED, CardEvent.QUESTION_ASKED, CardEvent.REFUSED,
     CardEvent.PR_OPENED, CardEvent.MERGED, CardEvent.PROMISED, CardEvent.PICKED_UP,
-    CardEvent.INSTRUCTED, CardEvent.AMENDED, *READ_FROM_THE_RECORD})
+    CardEvent.INSTRUCTED, CardEvent.AMENDED, CardEvent.HELD_BEHIND, CardEvent.HOLD_LIFTED,
+    *READ_FROM_THE_RECORD})
 
 #: THE EVENTS THAT MOVE NOTHING (#414): what they record is a fact about the card's promises, never
 #: where the card is — no column, no write to the card, no snapshot to forget, and the state after
@@ -281,11 +290,13 @@ WHERE_NO_BOARD_PLACES_IT: frozenset[CardEvent] = frozenset({
 #: THAT BEGAN (`picked_up`): the column of a running card is the box's progress marks' to write, and
 #: a person who drags the card on the vendor's board is judged against where it was last placed.
 #: AND A COMMENT READ AS AN INSTRUCTION (`instructed`): a fact about what lifts a hold, which leaves
-#: the card where it is. AND A SENTENCE OF ITS BODY BROUGHT UP TO DATE (`amended`): the write is the
-#: caller's, the record says who made it and why, and the card stays where it was — delivered,
-#: closed or under a job.
+#: the card where it is. AND A WAIT BEHIND ANOTHER CARD ON A SERIAL PATH, AND ITS END
+#: (`held_behind`, `hold_lifted`, #1323): facts about the queue, never about where the card is. AND
+#: A SENTENCE OF ITS BODY BROUGHT UP TO DATE (`amended`): the write is the caller's, the record
+#: says who made it and why, and the card stays where it was — delivered, closed or under a job.
 MOVES_NOTHING: frozenset[CardEvent] = frozenset({CardEvent.PROMISED, CardEvent.PICKED_UP,
-                                                 CardEvent.INSTRUCTED, CardEvent.AMENDED})
+                                                 CardEvent.INSTRUCTED, CardEvent.AMENDED,
+                                                 CardEvent.HELD_BEHIND, CardEvent.HOLD_LIFTED})
 
 #: THE ROWS THAT STOP AT A FAILED WRITE TO THE CARD — the one exception to "one effect failing
 #: does not stop the next" (`executor.apply`). A question waits only on a card that was parked for
@@ -651,6 +662,11 @@ def _row(event: CardEvent, facts: Mapping[str, object]) -> tuple[Effect, ...]:
         # A COMMENT READ AS AN INSTRUCTION (2026-12-15): the fact is what the start door lifts a
         # hold by (`runtime/endings.py`), and nothing follows it — the card stays where it is, and
         # the Tech Lead's reply under the comment says what came of it
+        return ()
+    if event in (CardEvent.HELD_BEHIND, CardEvent.HOLD_LIFTED):
+        # A WAIT BEHIND ANOTHER CARD ON A SERIAL PATH, AND ITS END (#1323): the facts name the card
+        # and the path, and the card stays in the queue where it is — the board says the wait in
+        # the lane's own sentence, so nothing is written to the card
         return ()
     if event is CardEvent.AMENDED:
         # THE BODY WAS WRITTEN BY THE CALLER (`act`) AND THE RECORD IS THE WHOLE OF THE ROW: no

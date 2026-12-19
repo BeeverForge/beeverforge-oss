@@ -65,29 +65,6 @@ class Subject:
         return bool(self.id) and self.via != ANONYMOUS
 
 
-#: What `step_up` answers (`StepUp.state`): the person proved who they are inside the window, they
-#: must do it again (`how` says how), or this provider cannot ask (`how` says why).
-FRESH = "fresh"
-NEEDED = "needed"
-UNAVAILABLE = "unavailable"
-
-
-@dataclass(frozen=True)
-class StepUp:
-    """Whether a signed-in person has proved who they are RECENTLY ENOUGH for one sensitive act.
-
-    A value, never an exception: the caller turns `needed` and `unavailable` into two different
-    refusals, and an `unavailable` is a refusal too — never a wave-through."""
-
-    state: str
-    #: For `needed`, what the person does; for `unavailable`, why nobody can. One sentence.
-    how: str = ""
-
-    @property
-    def satisfied(self) -> bool:
-        return self.state == FRESH
-
-
 #: The three doors the panel mounts for a provider that has a login (#33) — the OIDC row's
 #: redirect, the local row's form — and the cookie the panel already reads. Named HERE, once,
 #: because the page, the gate's 401 and the routes must agree on the spelling, and because
@@ -109,6 +86,63 @@ SECURE_TOKEN_COOKIE = "__Host-beeverforge_token"
 UNKNOWN = Subject(id="", display="somebody with the panel token", via=ANONYMOUS)
 
 
+#: What a step-up answered. `satisfied` is the only one that lets anything proceed.
+SATISFIED = "satisfied"
+REFUSED = "refused"
+EXPIRED = "expired"
+
+
+@dataclass(frozen=True)
+class StepUp:
+    """The answer to "is this person who they were, right now?" — a result, never an exception.
+
+    `status` is `satisfied`, `refused` (with a `reason`) or `expired` (they proved it, too long
+    ago). `at` is when the person last proved it, epoch seconds; `within` the window asked for.
+    Anything that is not `satisfied` is a no."""
+
+    status: str
+    reason: str = ""
+    at: int = 0
+    within: int = 0
+
+    def holds(self, now: float) -> bool:
+        """Whether this still counts at `now`: satisfied, and not older than its window."""
+        return self.status == SATISFIED and now - self.at <= self.within
+
+    def at_time(self, now: float) -> StepUp:
+        """The same answer seen at `now`: a satisfied one older than its window is `expired`."""
+        if self.status == SATISFIED and not self.holds(now):
+            return StepUp(EXPIRED, f"the last confirmation was more than {self.within} seconds "
+                          "ago — ask for the password again", self.at, self.within)
+        return self
+
+
+def refused(reason: str, *, within: int = 0) -> StepUp:
+    return StepUp(REFUSED, reason, 0, within)
+
+
+def ask_step_up(provider: object, subject: Subject, *, within: int,
+                proof: str = "") -> StepUp | None:
+    """Ask `provider` to step `subject` up, or None when it declares no `step_up` hook.
+
+    NEVER RAISES, and a provider that fails answers `refused` — a failure is never an approval.
+    `None` means ONLY "no hook": a hook that answers anything but a `StepUp` (`None`, `True`, a
+    dict) is refused, because a caller reads `None` as "this provider cannot step up", and a
+    broken provider must not pass for one that never offered (review of #1230, finding 1)."""
+    hook = getattr(provider, "step_up", None)
+    if hook is None:
+        return None
+    try:
+        got = hook(subject, within=within, proof=proof)
+    except Exception as exc:  # a provider's failure is a refusal, never an approval
+        return refused(f"the identity provider could not check ({type(exc).__name__})",
+                       within=within)
+    if not isinstance(got, StepUp):
+        return refused("the identity provider answered something that is not a step-up "
+                       f"({type(got).__name__})", within=within)
+    return got
+
+
 @runtime_checkable
 class IdentityProvider(Protocol):
     """One way of turning a credential into a person.
@@ -124,11 +158,15 @@ class IdentityProvider(Protocol):
                                     then refuses with "cannot check" (503) instead of "you are
                                     nobody" (401). `None` still means what it says everywhere
                                     else; only a non-empty `str` is a declaration;
-      `step_up(subject, *, credential, within, proof="") -> StepUp`
-                                    whether `subject` proved who they are within the last `within`
-                                    seconds, for the acts that ask it (a production approval). A
-                                    row that declares none is `unavailable` to them, and an act
-                                    that needs a step-up and gets that is refused.
+      `step_up(subject, *, within, proof="") -> StepUp`
+                                    re-confirms the person within `within` seconds (absent = the
+                                    provider cannot; see `ask_step_up`). `proof` is what the
+                                    person presents again: the local provider's password, the
+                                    OIDC provider's fresh id_token. It is a parameter because a
+                                    step-up checks something the person hands over NOW, and
+                                    without it that credential has no way to reach the provider;
+                                    `ask_step_up` always passes it, so a hook must accept it.
+                                    Asking has no side effect, so asking twice is safe.
     """
 
     def identify(self, *, credential: str, via: str = "") -> Subject | None:

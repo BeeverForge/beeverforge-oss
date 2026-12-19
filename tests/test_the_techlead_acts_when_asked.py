@@ -270,7 +270,7 @@ class _Forge:
         return self.merged
 
 
-def _recheck_world(monkeypatch, forge, *, deploy=True):
+def _recheck_world(monkeypatch, forge, *, deploy=True, environments=None):
     from types import SimpleNamespace
 
     started: list = []
@@ -279,13 +279,18 @@ def _recheck_world(monkeypatch, forge, *, deploy=True):
         async def start_workflow(self, run, params, **kw):
             started.append((params, kw))
 
+        async def list_workflows(self, query):
+            for _ in ():
+                yield _
+
     async def connected():
         return _Client(), None
 
     watch = SimpleNamespace(workflow="deploy.yml", env="dev", timeout_minutes=30, url="")
     monkeypatch.setattr(catalog, "_forge_and_manifest", lambda project: (
         SimpleNamespace(name="podbeam"),
-        SimpleNamespace(post_merge_deploy=watch if deploy else None, environments=None), forge))
+        SimpleNamespace(post_merge_deploy=watch if deploy else None, environments=environments),
+        forge))
     monkeypatch.setattr(catalog, "_connected", connected)
     return started
 
@@ -308,7 +313,6 @@ async def test_recheck_starts_a_fresh_watch_on_a_merged_card(monkeypatch):
     (_Forge(pr=""), True, "not_found"),
     (_Forge(merged=False), True, "conflict"),
     (_Forge(raises=RuntimeError("rate limited")), True, "unavailable"),
-    (_Forge(), False, INVALID),
 ])
 async def test_recheck_refuses_by_name_and_starts_nothing(monkeypatch, forge, deploy, code):
     started = _recheck_world(monkeypatch, forge, deploy=deploy)
@@ -316,6 +320,18 @@ async def test_recheck_refuses_by_name_and_starts_nothing(monkeypatch, forge, de
     out = await catalog._recheck(project="podbeam", issue="56", by=BY)
 
     assert not out.ok and out.code == code and started == []
+
+
+@pytest.mark.asyncio
+async def test_recheck_of_a_project_with_a_chain_after_the_merge_is_refused_by_name(monkeypatch):
+    """No deploy to watch AND a promotion chain: the merge is not the delivery, so nothing is
+    delivered here and nothing is started (a project with neither has the merge for its delivery:
+    `test_a_card_whose_change_merged_with_no_job_is_finished_by_the_round`)."""
+    started = _recheck_world(monkeypatch, _Forge(), deploy=False, environments={"staging": 1})
+
+    out = await catalog._recheck(project="podbeam", issue="56", by=BY)
+
+    assert not out.ok and out.code == INVALID and started == []
 
 
 # -- the watch round never fails for a queue it cannot read ----------------------------------------
