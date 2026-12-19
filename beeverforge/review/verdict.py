@@ -20,6 +20,9 @@ def _bad(verdict: dict) -> list[dict]:
 #: a phone; the whole map belongs on the card.
 _CRITERIA_SHOWN = 2
 
+#: How much of the reason a criterion could not be judged a gate item carries.
+_UNKNOWN_WHY = 300
+
 
 def criteria(verdict: dict) -> dict:
     """What the reviewer said about each acceptance criterion — `{passed, failed, unknown, unmet}`.
@@ -78,6 +81,18 @@ def criteria(verdict: dict) -> dict:
             "would_verify": would_verify, "by_hand_at": by_hand_at}
 
 
+def _unjudged(verdict: dict) -> list[tuple[int, dict]]:
+    """`(its number in the card's order, the row)` of each criterion neither passed nor failed."""
+    return [(at, c) for at, c in enumerate(
+        (c for c in (verdict.get("acceptance") or []) if isinstance(c, dict)), start=1)
+        if str(c.get("status") or "unknown").lower() not in ("passed", "failed")]
+
+
+def _said(check: dict) -> str:
+    """The reason a criterion was not passed, on one line and bounded."""
+    return " ".join(str(check.get("evidence") or "").split())[:_UNKNOWN_WHY]
+
+
 def _criteria_points(verdict: dict) -> list[str]:
     """The criteria clauses a gate shows, unmet ones first — or `[]` when there is no map."""
     tally = criteria(verdict)
@@ -87,6 +102,16 @@ def _criteria_points(verdict: dict) -> list[str]:
            for c in tally["unmet"][:_CRITERIA_SHOWN]]
     if len(tally["unmet"]) > _CRITERIA_SHOWN:
         out.append(f"…and {len(tally['unmet']) - _CRITERIA_SHOWN} more unmet")
+    # EACH CRITERION THE REVIEW COULD NOT JUDGE IS NAMED, with the reason the platform wrote when
+    # it set it: "7 passed, 1 unknown" left a person, the product owner and the tech lead to
+    # answer generically about a hold none of them could diagnose.
+    unknown = _unjudged(verdict)
+    for at, c in unknown[:_CRITERIA_SHOWN]:
+        why = _said(c)
+        out.append(f"criterion {at} could not be judged: {str(c.get('criterion') or '?')[:80]}"
+                   + (f" — {why}" if why else ""))
+    if len(unknown) > _CRITERIA_SHOWN:
+        out.append(f"…and {len(unknown) - _CRITERIA_SHOWN} more that could not be judged")
     counted = ", ".join(f"{tally[k]} {k}" for k in ("passed", "failed", "unknown") if tally[k])
     out.append(f"acceptance criteria: {counted}")
     # A CONTRADICTION IS WORTH SAYING OUT LOUD rather than hiding behind whichever half the
@@ -129,6 +154,11 @@ def line(verdict: dict, *, unread: bool = False) -> str:
         if tally["unmet"]:
             clause += " — not met: " + "; ".join(
                 str(c.get("criterion") or "?")[:120] for c in tally["unmet"][:2])
+        # AND WHICH ONES COULD NOT BE JUDGED, with the platform's reason when it set one
+        clause += "".join(
+            f" — criterion {at} could not be judged"
+            + (f" ({_said(c)})" if c.get("evidence") else "")
+            for at, c in _unjudged(verdict)[:_CRITERIA_SHOWN])
         parts.append(clause)
     gates = [g for g in (verdict.get("gates") or []) if isinstance(g, dict)]
     if not gates and verdict.get("gates_note"):
@@ -349,7 +379,12 @@ def of_result(result) -> dict | None:
         "acceptance": [{"criterion": (c.criterion or "")[:200], "status": c.status,
                         "executed_by": getattr(c, "executed_by", None) or "",
                         "proof": getattr(c, "proof", None) or "",
-                        "would_verify": (getattr(c, "would_verify", None) or "")[:160]}
+                        "would_verify": (getattr(c, "would_verify", None) or "")[:160],
+                        # THE REASON A CRITERION WAS NOT PASSED (the platform writes it when it
+                        # holds one for a document nobody could read): without it the hold says
+                        # "1 unknown" and nobody can say which, or why. Bounded, and only here.
+                        **({"evidence": (getattr(c, "evidence", None) or "")[:300]}
+                           if c.status != "passed" else {})}
                        for c in (getattr(review, "acceptance", None) or [])[:12]],
         "evidence_checked": bool(getattr(review, "evidence_checked", False)),
     }
