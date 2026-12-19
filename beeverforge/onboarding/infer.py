@@ -2205,9 +2205,14 @@ def _beside(rel: str, named: str) -> str:
         os.path.join(os.path.dirname(rel), named.replace("\\", "/")))).as_posix()
 
 
+#: A solution, a solution filter or a project, as a command names one.
+_DOTNET_FILE = re.compile(r"\.(?:slnx?|slnf|[a-z]*proj)\b", re.IGNORECASE)
+
+
 def _runs_for(command: str, area: str, targets: dict[str, str]) -> bool:
     """Whether a command of the whole repository is this .NET area's too: it runs `dotnet`, on the
-    area's target, on the area, or on no .NET area by name."""
+    area's target, on the area, or on nothing by name. A solution or a project in no area (a
+    `build/Api.slnf`) is something by name: what it leaves out, nobody here knows."""
     if not _DOTNET_VERB.search(command):
         return False
     paths = command.replace("\\", "/")
@@ -2215,7 +2220,8 @@ def _runs_for(command: str, area: str, targets: dict[str, str]) -> bool:
     def names(path: str) -> bool:
         return bool(path) and re.search(rf"(?<![\w./-])(?:\./)?{re.escape(path)}(?![\w.-])",
                                         paths) is not None
-    return names(targets[area]) or names(area) or not any(names(other) for other in targets)
+    return names(targets[area]) or names(area) or not (
+        _DOTNET_FILE.search(paths) or any(names(other) for other in targets))
 
 
 def _dotnet_gates_at(area: str, targets: dict[str, str], team: dict[str, str]) -> dict[str, str]:

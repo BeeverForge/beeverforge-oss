@@ -9,6 +9,7 @@ policy are Microsoft's documentation's (`dotnet test` with VSTest, "Run selected
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import subprocess
@@ -151,6 +152,23 @@ def test_another_stack_s_command_is_not_the_dotnet_area_s(repo, files, others):
     assert gates["lint"] == "dotnet format backend/Shop.sln --verify-no-changes"
 
 
+@pytest.mark.parametrize("command, stands", [
+    ("dotnet test build/Api.slnf", False), ("dotnet test build/dirs.proj", False),
+    ("dotnet test", True), ("dotnet test --filter Category=Unit", True)])
+def test_a_command_on_a_solution_in_no_area_is_not_every_area_s(repo, command, stands):
+    """A filter of the API's tests took the role from `billing/` too: a change there ran the API's
+    tests, and passed."""
+    manifest = _proposed(repo({
+        **WEB, "api/Api.csproj": "<Project/>\n", "billing/Billing.csproj": "<Project/>\n",
+        "build/Api.slnf": "{}\n", "build/dirs.proj": "<Project/>\n",
+        "azure-pipelines.yml": f"pr: [main]\nsteps:\n- script: {command}\n"}))
+    assert manifest.validation["test"] == command, manifest.validation
+
+    ran = applicable_validations(["billing"], manifest)["test"]
+
+    assert ran == command if stands else "dotnet test billing/Billing.csproj --filter" in ran, ran
+
+
 def test_a_command_onboarding_guessed_does_not_stand_for_the_preset_s(repo):
     """With nothing in the repository that says how the tests run, the whole repository's command
     is this module's guess: it has no filter, and it took the preset's place."""
@@ -218,6 +236,24 @@ def test_a_solution_at_the_root_needs_no_gate_of_its_own():
     proposal, _ = _components_proposal(stacks, dotnet_targets={"backend": "Shop.slnx"})
 
     assert proposal.value["backend"] == {"path": "backend/**", "stack": "dotnet"}
+
+
+def test_env_apply_writes_the_gates_of_a_component(repo, tmp_path, monkeypatch):
+    """`env apply` writes field by field, and each gate of a component is a field of its own."""
+    from beeverforge.actions.base import Actor
+    from beeverforge.actions.catalog import _env_apply_impl
+
+    monkeypatch.setenv("BEEVERFORGE_REGISTRY", str(tmp_path / "registry.yaml"))
+    root = repo(POLYGLOT)
+
+    out = asyncio.run(_env_apply_impl(project=str(root), by=Actor(id="tester", via="test"),
+                                      yes=True, accept=["all"]))
+
+    assert out.ok, out.message
+    written = Manifest.model_validate(
+        yaml_io.load((root / ".beeverforge/project.yaml").read_text()))
+    assert written.components["backend"].validation == _proposed(
+        root).components["backend"].validation != {}
 
 
 def test_the_proposal_shown_is_the_proposal_made(repo):

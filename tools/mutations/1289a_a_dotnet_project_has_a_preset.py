@@ -2,9 +2,9 @@
 
 Run:  .venv/bin/python tools/mutate.py tools/mutations/1289a_a_dotnet_project_has_a_preset.py
 
-Rows 1-6 are what the preset hands the SDK. Rows 7-17 are the proposal: the solution named in the
+Rows 1-6 are what the preset hands the SDK. Rows 7-19 are the proposal: the solution named in the
 gates, each area's own, only when it is not at the root, never over the `dotnet` command the team
-runs for that area and always over another stack's. Rows 18-19 are the page and the fields.
+runs for that area and always over another stack's. Rows 20-21 are the page and the fields.
 """
 
 TEST = "tests/test_a_dotnet_project_has_a_preset.py"
@@ -20,6 +20,7 @@ AIMED = TEST + ("::test_a_dotnet_area_is_declared"
 SHOWN = TEST + "::test_the_proposal_shown_is_the_proposal_made"
 OTHERS = TEST + "::test_another_stack_s_command_is_not_the_dotnet_area_s"
 EACH = TEST + "::test_each_dotnet_area_names_its_own_solution_or_project"
+NO_AREA = TEST + "::test_a_command_on_a_solution_in_no_area_is_not_every_area_s"
 HOLDS = TEST + "::test_an_area_is_checked_by_the_solution_that_holds_its_projects"
 ELSEWHERE = TEST + "::test_an_area_whose_tests_are_elsewhere_is_asked_about_and_not_guessed"
 
@@ -50,8 +51,13 @@ MUTATIONS = [
      " and field.known and field.value not in guessed})\n", " and field.known})\n",
      TEST + "::test_a_command_onboarding_guessed_does_not_stand_for_the_preset_s"),
     ("the team's command for one area is every area's", INFER,
-     "    return names(targets[area]) or names(area) or not any(",
-     "    return True or not any(", EACH),
+     "    return names(targets[area]) or names(area) or not (\n",
+     "    return True or not (\n", EACH),
+    ("a solution in no area is every area's", INFER,
+     "        _DOTNET_FILE.search(paths) or any(", "        any(", NO_AREA),
+    ("a command that names nothing is no area's", INFER,
+     "    return names(targets[area]) or names(area) or not (\n",
+     "    return names(targets[area]) or names(area) or not (True or\n", NO_AREA),
     ("every area names the repository's first solution", INFER,
      "    found: dict[str, str] = {}\n    for area in areas:\n        inside = f\"{area}/\"\n",
      "    if solutions:\n        return dict.fromkeys(areas, solutions[0])\n"
