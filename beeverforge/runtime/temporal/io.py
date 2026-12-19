@@ -374,6 +374,10 @@ class CiRepairInput(BaseModel):
     # a SECOND attempt launches a fresh task instead of reconciling the FIRST attempt's stale
     # (still-STOPPED, ≤1h in ECS) result — otherwise the repair cap of 2 collapses to 1.
     attempt: int = 0
+    #: how many steps of the job were done again because their worker went away (#1125), folded in
+    #: beside `attempt`: the pass done again is the same attempt, and must not be answered with the
+    #: stopped task of the first. 0 for a history from before it, which names its tasks as it did.
+    done_again: int = 0
     #: which change of the card the pull request is (#448 slice 4) — it names the branch
     change: int = 0
 
@@ -416,6 +420,8 @@ class AdjustInput(BaseModel):
     #: same reason `CiRepairInput.attempt` is — otherwise a second pass reconciles the first's
     #: stale result and the cap of 2 collapses to 1.
     attempt: int = 1
+    #: `CiRepairInput.done_again`, for the same reason
+    done_again: int = 0
     #: what the human asked for, verbatim and already bounded by the caller.
     instruction: str = ""
     #: where the pass's words come from (#330): `""`, a person's own instruction above; or
@@ -448,6 +454,8 @@ class ReviewPassInput(BaseModel):
     #: which re-review this is (1-based), folded into the launcher's idempotency scope — without
     #: it a second ask would reconcile the first one's stale STOPPED task and return its verdict.
     attempt: int = 1
+    #: `CiRepairInput.done_again`, for the same reason
+    done_again: int = 0
     #: which change of the card the pull request is (#448 slice 4) — it names the branch
     change: int = 0
     #: WHAT THE FIRST MERGE DECISION READ (`RunResult.decision_inputs`, K8 of the call of

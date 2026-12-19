@@ -4724,6 +4724,14 @@ async def close_pr(inp: MergeCheckInput) -> bool:
     return await asyncio.to_thread(_do)
 
 
+def _the_pass_is_called(kind: str, inp: CiRepairInput | AdjustInput | ReviewPassInput) -> str:
+    """The name a launcher knows a pass over the pull request by: the job, the kind of pass, which
+    one it is, and after a worker went away (#1125) which time, so that the pass done again is not
+    answered with the stopped task of the one that was lost."""
+    name = f"{activity.info().workflow_run_id}-{kind}{inp.attempt}"
+    return f"{name}-w{inp.done_again}" if inp.done_again else name
+
+
 @activity.defn
 async def adjust_pr(inp: AdjustInput) -> RunResult:
     """One repair pass against a HUMAN's own words, on the same branch and the same PR (#68).
@@ -4732,7 +4740,7 @@ async def adjust_pr(inp: AdjustInput) -> RunResult:
     one agent pass, commits and pushes — with the person's sentence in the prose slot instead of a
     CI log. Same per-attempt idempotency scoping, and for the same reason: a genuine second pass
     must launch a fresh task rather than reconcile the first one's stale STOPPED result."""
-    run_id = f"{activity.info().workflow_run_id}-a{inp.attempt}"
+    run_id = _the_pass_is_called("a", inp)
     applied = _this_activitys_event("handed-back")
     return await _heartbeat_while(
         lambda: _the_worker_applies(inp.project, inp.issue, applied, _run_adjust(inp, run_id)),
@@ -4826,7 +4834,7 @@ async def review_pr(inp: ReviewPassInput) -> RunResult:
     Same machinery, same box, one difference that matters everywhere: it writes nothing. So it
     needs no `instruction` slot, cannot conflict with a repair on the same PR (its own variant and
     idempotency suffix), and the verdict it brings back REPLACES the one the gate was showing."""
-    run_id = f"{activity.info().workflow_run_id}-v{inp.attempt}"
+    run_id = _the_pass_is_called("v", inp)
     applied = _this_activitys_event("handed-back")
     return await _heartbeat_while(
         lambda: _the_worker_applies(inp.project, inp.issue, applied,
@@ -5172,7 +5180,7 @@ async def repair_ci(inp: CiRepairInput) -> RunResult:
     far longer than the 2-min CI poll). Suffixing the run_id with the attempt makes Temporal
     RETRIES of one attempt still converge (same attempt → same suffix) while a NEW attempt
     reads as a distinct run and runs fresh."""
-    run_id = f"{activity.info().workflow_run_id}-r{inp.attempt}"
+    run_id = _the_pass_is_called("r", inp)
     await asyncio.to_thread(_the_checks_went_red, inp)
     applied = _this_activitys_event("handed-back")
     return await _heartbeat_while(

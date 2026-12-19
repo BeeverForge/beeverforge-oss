@@ -2,7 +2,8 @@
 
 Every install restarts the worker, and the card whose run it held parked as if it had failed.
 
-  1. The step that lost its worker is done again: the run as it was, or the open pull request.
+  1. The step that lost its worker is done again: the run as it was, or the open pull request with
+     the bounds it had and what a person had asked for.
   2. The second such end in a row parks and names the cause. Two that are not in a row do not.
   3. Everything else parks as it did, and a job in flight when this is installed replays.
 """
@@ -10,6 +11,7 @@ Every install restarts the worker, and the card whose run it held parked as if i
 TEST = "tests/test_a_job_goes_on_when_its_worker_goes.py"
 
 W = "beeverforge/runtime/temporal/workflow.py"
+ACTS = "beeverforge/runtime/temporal/activities.py"
 
 MUTATIONS = [
     # ── 1: the step again ─────────────────────────────────────────────────────────────────────
@@ -23,7 +25,7 @@ MUTATIONS = [
      "                        resume_into_merge, result = watched, None\n",
      "                        resume_into_merge, result = None, None\n"),
     ("what a person asked for goes with the worker", W,
-     "                        self._act_again_on_what_was_in_hand()\n", ""),
+     "            self._held_pass, self._review_passes, self._adjust_passes = self._in_hand\n", ""),
     ("a pass that was lost is counted as made", W,
      "self._held_pass, self._review_passes, self._adjust_passes = self._in_hand\n",
      "self._held_pass = self._in_hand[0]\n"),
@@ -33,12 +35,28 @@ MUTATIONS = [
      "                    step = \"run\"\n",
      "                    step, kept = \"run\", resume_handle\n"
      "                    resume_handle = None if lost_in_a_row else kept\n"),
+    ("an answer whose watch has ended is acted on again", W,
+     "            self._in_hand = self._bounds = None     # an",
+     "            self._bounds = None     # an"),
+    ("a watch that goes on has its repairs again", W,
+     "            deadline, attempts, pause_resumes, rebases = self._bounds_kept\n",
+     "            deadline = self._bounds_kept[0]\n"),
+    ("a watch that goes on starts its deadline again", W,
+     "            deadline, attempts, pause_resumes, rebases = self._bounds_kept\n",
+     "            _, attempts, pause_resumes, rebases = self._bounds_kept\n"),
+    ("the pass done again says it is the first", W,
+     "        self._done_again += 1\n", ""),
+    ("a launcher answers the pass done again with the task that was lost", ACTS,
+     '    return f"{name}-w{inp.done_again}" if inp.done_again else name\n', "    return name\n"),
 
     # ── 2: in a row ───────────────────────────────────────────────────────────────────────────
     ("it goes on for ever", W,
      "                    if lost_in_a_row == 1:\n", "                    if lost_in_a_row:\n"),
     ("a run that finished between does not count", W,
      '                    step, lost_in_a_row = "", 0\n', '                    step = ""\n'),
+    ("a watch that ended by itself does not count", W,
+     'trying the merge again"))\n                    lost_in_a_row = 0\n',
+     'trying the merge again"))\n'),
     ("a watch of days is the same row", W,
      "workflow.now() - began > _A_WATCH_THAT_HELD:\n", "False:\n"),
     ("the park after the second reads as a failure of the job", W,

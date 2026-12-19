@@ -129,9 +129,9 @@ credential never loses work:
   your laptop.
 - **A restarted worker.** An install ends the run the worker had in hand. The job goes on by
   itself: the run starts again with the session and the decision it had, and a job that was
-  watching its open pull request goes back to it without running the builder. Twice in a row,
-  with no run finished between, the card parks and names the cause (`BEEVERFORGE_JOB_GOES_ON` in
-  the worker's log is the first of the two).
+  watching its open pull request goes back to it without running the builder, with the repairs it
+  had left and the same deadline. Twice in a row, with nothing finished between, the card parks
+  and names the cause (`BEEVERFORGE_JOB_GOES_ON` in the worker's log is the first of the two).
 - **Zero cost while waiting.** A paused/waiting job has **no box running** — it's
   just a timer. You pay nothing for a job that's blocked on a rate limit or an approval.
 - **Idempotent side-effects.** Re-running an issue reuses the same workflow id, the same

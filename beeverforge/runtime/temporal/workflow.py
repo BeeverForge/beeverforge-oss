@@ -1958,9 +1958,16 @@ class JobWorkflow:
         # marker `a-tree-in-the-way-holds-the-pass`, so a history from before it never has one,
         # and consuming it needs no marker of its own.
         self._held_pass: dict | None = None
-        # THE ANSWER THE WATCH IS ACTING ON, with the passes counted before it (#1125): a worker
-        # that goes away in the middle of what a person asked for must not take the asking with it
+        # WHAT A STEP DONE AGAIN TAKES UP (#1125, `_take_up_what_was_in_hand`). The answer the watch
+        # is acting on, with the passes counted before it: a worker that goes away in the middle of
+        # what a person asked for must not take the asking with it. The bounds of the watch (until
+        # when, and the repairs, pauses and rebases spent) as its last look found them: with an
+        # install a day, a watch that started them again would never reach one. And how many steps
+        # were done again, which tells a launcher the second of one pass from the first.
         self._in_hand: tuple[dict, int, int] | None = None
+        self._bounds: tuple[datetime, int, int, int] | None = None
+        self._bounds_kept: tuple[datetime, int, int, int] | None = None
+        self._done_again = 0
         #: A MERGE SOMEBODY ORDERED AND THE FORGE DID NOT ANSWER: ordered again when the job tries
         #: again by itself, never by a person's later `resume`
         self._ordered: dict | None = None
@@ -3328,8 +3335,12 @@ class JobWorkflow:
         pause_resumes = 0
         rebases = 0  # times we've auto-updated a BEHIND PR (bounded by _REBASE_MAX)
         quiet_since = None  # since when no check has reported on the PR (#184), or None
+        if self._bounds_kept is not None:  # the same watch, on another worker (#1125)
+            deadline, attempts, pause_resumes, rebases = self._bounds_kept
+            self._bounds_kept = None
         while workflow.now() < deadline:
             self._in_hand = None  # whatever was asked for was acted on
+            self._bounds = (deadline, attempts, pause_resumes, rebases)
             self._watch_the_ending(params, pr_url)
             status = await self._or_it_ended(self._pr_status(params, pr_url))
             if status == "merged":
@@ -3502,6 +3513,7 @@ class JobWorkflow:
                     CiRepairInput(
                         project=params.project, issue=params.issue,
                         pr_url=pr_url, sandbox=params.sandbox, attempt=attempts,
+                        done_again=self._done_again,
                         change=params.change,  # #448 slice 4: the branch of this change
                     ),
                     start_to_close_timeout=timedelta(seconds=ACTIVITY_CEILING),
@@ -4000,6 +4012,7 @@ class JobWorkflow:
                 ReviewPassInput(project=params.project, issue=params.issue, pr_url=pr_url,
                                 sandbox=params.sandbox, attempt=self._review_passes,
                                 change=params.change,
+                                done_again=self._done_again,
                                 # what the first decision read, so the merge is asked again (K8)
                                 decided_from=result.decision_inputs() if decides else None),
                 start_to_close_timeout=timedelta(seconds=ACTIVITY_CEILING),
@@ -4045,6 +4058,7 @@ class JobWorkflow:
             adjust_pr,
             AdjustInput(project=params.project, issue=params.issue, pr_url=pr_url,
                         sandbox=params.sandbox, attempt=self._adjust_passes,
+                        done_again=self._done_again,
                         instruction=("" if threads else
                                      str(gate.get("instruction") or "")[:_ADJUST_CHARS]),
                         source=REVIEW_THREAD if threads else "", by=who,
@@ -4268,9 +4282,12 @@ class JobWorkflow:
         self._refused_merge = result
         return True
 
-    def _act_again_on_what_was_in_hand(self) -> None:
+    def _take_up_what_was_in_hand(self) -> None:
         """A worker that went away took a person's pass with it, not the asking (#1125): the next
-        look runs it again, as it does one a working tree held, and it is counted once."""
+        look runs it again, as it does one a working tree held, and it is counted once. The watch
+        it goes back to keeps the bounds it had."""
+        self._done_again += 1
+        self._bounds_kept, self._bounds = self._bounds, None
         if self._in_hand is not None:
             self._held_pass, self._review_passes, self._adjust_passes = self._in_hand
             self._in_hand = None
@@ -5017,6 +5034,7 @@ class JobWorkflow:
             began = workflow.now()      # what the run cost in time, for whoever runs it again
             # the step this pass of the loop is at: the run, or the pull request it watches
             step, watched = "", None
+            self._in_hand = self._bounds = None     # an earlier watch's are nothing to this step
             try:
                 if self._unfiled is not None and resume_into_filing:
                     # FILE AGAIN, NOT THE AGENT (T7): the documents are written and reviewed, and
@@ -5034,6 +5052,7 @@ class JobWorkflow:
                         params, pr_again,
                         note=("the worker was restarted — watching the pull request again"
                               if lost_in_a_row else "resumed — trying the merge again"))
+                    lost_in_a_row = 0
                 elif result is None and pre_pending:
                     pre_pending = False
                     result = await self._preflight(params)
@@ -5126,7 +5145,7 @@ class JobWorkflow:
                             "%s", params.issue, describe(exc, limit=150),
                             "the run" if step else "the open pull request")
                         attempt += 1 if step else 0  # a launcher starts this one, not the last
-                        self._act_again_on_what_was_in_hand()
+                        self._take_up_what_was_in_hand()
                         resume_into_merge, result = watched, None
                         continue
                 # `str(exc)` is `describe`'s fallback, not its first move: an exception raised
