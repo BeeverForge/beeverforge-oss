@@ -610,9 +610,10 @@ class ProductAskInput(BaseModel):
     THAT CHECK PASSES ON THE PANEL. Measured in the running container rather than read off the
     docstring: `docker-compose.yml` builds the panel from `docker/worker.Dockerfile`, which ends
     in `npm install -g @anthropic-ai/claude-code`, so `claude` is at `/usr/local/bin/claude` on
-    exactly the process the guard was written to stop. What the panel has not got is the
-    CREDENTIAL (`CLAUDE_CODE_OAUTH_TOKEN` is unset there, by design) and the docker socket —
-    neither of which was being measured. So the guard would have waved the request through to an
+    exactly the process the guard was written to stop. What the panel has not got is the docker
+    socket and, on a cloud deployment, the CREDENTIAL (`CLAUDE_CODE_OAUTH_TOKEN` is unset there, by
+    design; on compose it holds the row of `.env.compose`, #409) — neither of which was being
+    measured. So the guard would have waved the request through to an
     unauthenticated agent and returned its "Not logged in · Please run /login" as the product
     role's own answer, which is the LATEST-48 defect verbatim, in a new capability.
 

@@ -576,6 +576,12 @@ services:
     # Same rule as the worker: every row of .env.compose reaches the panel — the per-person
     # token lists (BEEVERFORGE_PANEL_TOKENS / BEEVERFORGE_PRODUCT_TOKENS) were documented and
     # arrived at nothing, so "who approved that release" could never have an answer on compose.
+    #
+    # THE GITHUB APP KEY AND THE MODEL CREDENTIAL INCLUDED, BECAUSE THIS PROCESS USES BOTH (#409).
+    # Where a GitHub App is the forge credential, the pull request page, the board and the promote
+    # dialog mint their token here; and a document filed from the panel is read here, by the model.
+    # So neither is blanked below, where `NAME: ""` would win over the file.
+    # `tests/test_the_panel_container_is_handed_what_it_uses.py` runs both.
     env_file:
       - path: .env.compose
         required: false
