@@ -535,6 +535,8 @@ LINE_LEVELS = {
      "BEEVERFORGE_TOKEN: token '"): NEVER_SILENT,
     ("beeverforge/adapters/agent/claude_code.py", "ClaudeCodeAdapter._invoke",
      "BEEVERFORGE_FOUNDRY_TOKEN: the "): NEVER_SILENT,
+    ("beeverforge/adapters/agent/claude_code.py", "ClaudeCodeAdapter._invoke",
+     "BEEVERFORGE_NO_RESULT_EVENT: the "): NEVER_SILENT,
     ("beeverforge/adapters/agent/claude_code.py", "ClaudeCodeAdapter._resume_session_for",
      "BEEVERFORGE_RESUME: restored state lacks session "): NEVER_SILENT,
     ("beeverforge/adapters/agent/claude_code.py", "ClaudeCodeAdapter._resume_session_for",
