@@ -12,7 +12,8 @@ They don't differ in anything else. Every one of them is the same operation:
 So that is the primitive — `ask()` — and each harness implements it once, in whatever way that CLI
 makes read-only real:
 
-    claude   `--tools Read,Grep,Glob` + an explicit deny of the mutating set
+    claude   `--tools Read,Grep,Glob` is the full guard; `--disallowedTools` is a partial belt
+             naming only the older mutating set, not every tool a current CLI offers
     codex    `-s read-only` (a sandbox POLICY: it cannot edit, it is not merely told not to)
     opencode a profile that removes `edit`, `write`, `bash` and `task` from the model's tool list
     kimi     instruction only (no mode reachable beside `-p`, #362 — weakest; `--agent-file` with
