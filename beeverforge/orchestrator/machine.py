@@ -4885,8 +4885,9 @@ class JobRunner:
             spent += fix.cost_usd or 0.0
             self._count(fix, "repair")
             if fix.pause_reason:
-                return validations, self._paused(ticket, fix.pause_reason, fix.retry_at,
-                                                 branch=branch), fixes, ()
+                return validations, self._paused(
+                    ticket, fix.pause_reason, fix.retry_at, branch=branch,
+                    kept=(None, _THE_PULL_REQUEST_IS_AS_IT_WAS)), fixes, ()
             self._commit(ws, ticket)
             fixes.append(PassAccount(kind=f"adjust gate repair {attempts}",
                                      words=_pass_words(fix), head=self._head(ws)))
@@ -6884,7 +6885,8 @@ class JobRunner:
         back to `tip`, the commit the pull request has, first; one that cannot is not pushed."""
         kept = bool(tip) and merge_conflict.put_back(self.sandbox, ws, tip)
         paused = self._paused(ticket, rep.pause_reason, rep.retry_at, branch=branch,
-                              ws=ws if kept else None, resume_handle=rep.resume_handle)
+                              ws=ws if kept else None, resume_handle=rep.resume_handle,
+                              kept=(None, _THE_PULL_REQUEST_IS_AS_IT_WAS))
         paused.pr_url = pr
         return paused
 
