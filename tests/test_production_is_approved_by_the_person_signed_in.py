@@ -234,7 +234,7 @@ async def test_the_deprecated_path_still_works_says_so_and_is_idempotent(
     first = await _approve(actions.SYSTEM, approver="ana@acme.example", password="ana-secret")
     assert first.ok and first.data["deprecated"] is True
     assert "deprecated" in first.message
-    assert "BEEVERFORGE_APPROVER_PASSWORD_DEPRECATED" in caplog.text
+    assert "BEEVERFORGE_APPROVERS_DEPRECATED" in caplog.text
     assert "ana-secret" not in caplog.text
 
     # the workflow is no longer parked at its gate: a repeat changes nothing and says so
@@ -289,6 +289,45 @@ def _checks(monkeypatch) -> list[tuple]:
 
     monkeypatch.setattr(approvals, "verify_approver", verify)
     return asked
+
+
+async def test_a_signed_in_approvers_old_client_is_told_the_name_and_password_were_not_used(
+        signals, releases, monkeypatch, tmp_path, caplog):
+    """Finding 2 of the review: a panel client from before this release, signed in, still sends a
+    name and a password. For a signed-in person those words never decide anything, whatever they
+    are — their own, a wrong one, somebody else's: the approval is the person's, by their role,
+    as without them. What was inconsistent is that the words vanished in silence where the same
+    client on a shared token is told the path is deprecated. Both rows now say, in the answer and
+    in the log, that the words were sent, were not used, and are deprecated."""
+    _file_store(monkeypatch, tmp_path, **{"bruno@acme.example": "bruno-store-pw"})
+    monkeypatch.setenv("BEEVERFORGE_PROD_APPROVERS", "ana@acme.example,bruno@acme.example")
+    caplog.set_level(logging.DEBUG)
+
+    wrong = await _approve(_person(), approver="ana@acme.example", password="a-typo-of-ana")
+    borrowed = await _approve(_person(), approver="bruno@acme.example", password="bruno-store-pw")
+    name_only = await _approve(_person(), approver="ana@acme.example")
+    promoted = await _promote(_person(), approver="ana@acme.example", password="a-typo-of-ana")
+
+    for out in (wrong, borrowed, name_only, promoted):
+        assert out.ok, out
+        assert out.data["deprecated"] is True
+        assert "were not used" in out.message and "ana@acme.example" in out.message
+    assert [s["approver"] for s in signals] == ["ana@acme.example"] * 3
+    assert releases[-1]["approver"] == "ana@acme.example"
+    assert caplog.text.count("BEEVERFORGE_APPROVERS_DEPRECATED") == 4
+    assert "a-typo-of-ana" not in caplog.text and "bruno-store-pw" not in caplog.text
+
+
+async def test_a_signed_in_caller_without_the_role_is_told_why_anothers_password_does_not_help(
+        signals, monkeypatch, tmp_path):
+    _file_store(monkeypatch, tmp_path, **{"ana@acme.example": "ana-store-pw"})
+
+    out = await _approve(_person("carla@acme.example"), approver="ana@acme.example",
+                         password="ana-store-pw")
+
+    assert out.code == actions.DENIED and signals == []
+    assert "carla@acme.example" in out.message and "not an approver" in out.message
+    assert "were not used" in out.message, "the words she sent are answered, not ignored"
 
 
 async def test_with_a_window_the_name_and_password_path_is_refused_by_name_and_checks_nothing(
