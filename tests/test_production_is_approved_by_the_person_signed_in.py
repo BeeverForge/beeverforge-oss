@@ -309,14 +309,32 @@ def test_the_credential_a_person_presented_is_never_printed():
     assert "eyJ.secret.token" not in repr(by) and "eyJ.secret.token" not in str(by)
 
 
-def test_a_malformed_window_asks_for_five_minutes_and_names_its_own_variable(monkeypatch, caplog):
+@pytest.mark.parametrize("bad", ["five", "-5", "5m", "3.5"])
+async def test_a_window_that_is_not_whole_seconds_refuses_the_approval_by_name(
+        signals, monkeypatch, caplog, bad):
+    """Never a guess (review of the first pass): it fell back to 300 on a word, and read `-5` as
+    `0`, which is no step-up at all. The refusal names the variable, the value and the remedy, and
+    the log tag is the variable's own name."""
     from beeverforge.actions import catalog
 
-    monkeypatch.setenv(WINDOW_ENV, "five")
-    caplog.set_level(logging.ERROR)
+    monkeypatch.setenv(WINDOW_ENV, bad)
+    caplog.set_level(logging.ERROR, logger="beeverforge.actions")
 
-    assert catalog._step_up_window() == 300
-    assert WINDOW_ENV in caplog.text
+    out = await _approve(_person())
+
+    assert out.code == actions.UNAVAILABLE and signals == []
+    assert catalog.STEP_UP_WINDOW_ENV == WINDOW_ENV
+    assert WINDOW_ENV in out.message and repr(bad) in out.message and "0" in out.message
+    assert f"{WINDOW_ENV}_UNREADABLE" in caplog.text
+
+
+@pytest.mark.parametrize("none", ["", "0", " 0 "])
+async def test_no_window_or_a_window_of_zero_asks_for_no_step_up(signals, monkeypatch, none):
+    monkeypatch.setenv(WINDOW_ENV, none)
+
+    out = await _approve(_person())
+
+    assert out.ok and len(signals) == 1
 
 
 # ── promote ─────────────────────────────────────────────────────────────────────────────────────
