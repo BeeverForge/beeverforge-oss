@@ -12851,14 +12851,23 @@ async def _project_remove(*, project: str, by: Actor) -> Outcome:
     ITS SCHEDULED ROUNDS GO WITH IT (#695): they stayed on the engine, and each logged an error
     every hour for a project nobody held. After the registry and not before it, so a worker that
     boots in between schedules nothing again. The registry write is the removal and it stands; an
-    engine that could not be asked is said, with how the rounds end."""
+    engine that could not be asked is said, with how the rounds end. So is an install without the
+    engine's library, which is why its import is below the write."""
     from beeverforge.registry import ProjectRegistry
-    from beeverforge.runtime.temporal import schedule
 
     try:
         ProjectRegistry().remove(project)
     except KeyError:
         return _no_such_project(project, so="nothing was removed")
+    try:
+        from beeverforge.runtime.temporal import schedule
+    except ImportError as exc:
+        from beeverforge.runtime.host import why_the_engine_cannot_be_read
+
+        log.warning("removed %s, and its rounds could not be deleted (%s)", project, exc)
+        return done(f"removed {project!r} — its scheduled rounds, if an engine has them, were not "
+                    f"deleted: they delete themselves the next time they run. "
+                    f"{why_the_engine_cannot_be_read(exc)}", project=project)
     try:
         await schedule.retire_removed_rounds(project)
     except Exception as exc:  # the removal stands; a round that fires for nobody ends itself

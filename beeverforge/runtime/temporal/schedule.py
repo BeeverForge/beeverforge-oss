@@ -632,21 +632,17 @@ async def retire_the_rounds_of_a_project_not_held(project_name: str) -> bool:
     (`retire_orphan_schedules`), but only at the next deploy, and never on a deployment whose
     registry lists nothing, which is what removing the only project leaves.
 
-    ONLY A REGISTRY THAT WAS READ IS EVIDENCE. `ProjectRegistry.get` raises the same `KeyError`
-    for a file that is not there, and a worker whose volume was not mounted would delete the rounds
-    of every project it has. So a file that is missing, blank or unreadable, or an entry that does
-    not build, answers False: the round goes on and says it in its own words, as it did."""
+    ONLY A REGISTRY THAT SAYS SO IS EVIDENCE (`ProjectRegistry.holds`): a worker whose volume was
+    not mounted would delete the rounds of every project it has. So a file that is missing, blank or
+    unreadable, or an entry that does not build, answers False: the round goes on and says it in its
+    own words, as it did."""
     from beeverforge.registry import ProjectRegistry
 
-    registry = ProjectRegistry()
     try:
-        registry.get(project_name)
-        return False
-    except KeyError:
-        if not registry.path.is_file() or not registry.path.stat().st_size:
+        if ProjectRegistry().holds(project_name) is not False:
             return False
     except Exception as exc:  # unknown is never "gone": the round goes on and reads it again
-        # THE KIND AND NOT THE WORDS: an entry that does not build is quoted with its values
+        # THE KIND AND NOT THE WORDS: YAML quotes the line it stopped at
         log.warning("could not read whether project %r is still registered (%s) — its rounds are "
                     "kept", project_name, type(exc).__name__)
         return False

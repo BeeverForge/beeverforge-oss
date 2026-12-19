@@ -9,8 +9,8 @@ TWO DOORS. The removal deletes them, and says so in one sentence when the engine
 and a round that fires for a project this deployment does not hold deletes the project's rounds
 itself, which is what ends the ones that earlier removals left.
 
-WHAT IS NEVER EVIDENCE THAT A PROJECT IS GONE: a registry file that is missing, blank or unreadable,
-or an entry that does not build. A worker whose volume was not mounted would delete every round of
+WHAT IS NEVER EVIDENCE THAT A PROJECT IS GONE: a registry file that is missing, blank, only comments
+or unreadable, or an entry that does not build. A worker whose volume was not mounted would delete every round of
 every project.
 
 The engine is faked: a client that records the schedules it holds. No server, and nothing here waits
@@ -226,18 +226,25 @@ def test_the_last_projects_round_deletes_itself_too(name, orphaned):
     assert _four(PROJECT).isdisjoint(orphaned.existing)
 
 
-@pytest.mark.parametrize("held", ["missing", "blank", "unreadable", "an entry that does not build"])
+#: What the file holds when it cannot say that a project is gone.
+CANNOT_SAY = {
+    "missing": None, "blank": "", "blank lines": "\n  \n", "only comments": "# put yours here\n",
+    "no list of projects": "other: 1\n", "a list with nothing in it": "projects:\n",
+    "unreadable": "projects: [unclosed",
+    "an entry that does not build": f"projects:\n  {PROJECT}:\n    name: 7\n",
+}
+
+
+@pytest.mark.parametrize("held", CANNOT_SAY)
 @pytest.mark.parametrize("name", sorted(ROUNDS))
 def test_a_registry_that_cannot_say_deletes_nothing(name, held, orphaned, caplog):
     from beeverforge.registry import ProjectRegistry
 
     path = ProjectRegistry().path
-    if held == "missing":
+    if CANNOT_SAY[held] is None:
         path.unlink()
     else:
-        path.write_text({"blank": "", "unreadable": "projects: [unclosed",
-                         "an entry that does not build": f"projects:\n  {PROJECT}:\n    name: 7\n"
-                         }[held])
+        path.write_text(CANNOT_SAY[held])
     before = set(orphaned.existing)
     try:
         _fire(name)
@@ -245,8 +252,9 @@ def test_a_registry_that_cannot_say_deletes_nothing(name, held, orphaned, caplog
         pass
     assert orphaned.existing == before
     kept = [r.getMessage() for r in caplog.records if "its rounds are kept" in r.getMessage()]
-    # a file that is not there, or says nothing, is read: only what could not be read is said here
-    assert len(kept) == (held in ("unreadable", "an entry that does not build")), kept
+    # a file that says nothing is read, and an entry that does not build is there: only what could
+    # not be read is said here
+    assert len(kept) == (held == "unreadable"), kept
     assert all(PROJECT in line for line in kept)
 
 

@@ -4,13 +4,16 @@ Run:  .venv/bin/python tools/mutate.py \
           tools/mutations/695_a_removed_projects_rounds_are_deleted.py
 
 Three claims (#695). THE REMOVAL deletes the four schedules, and when the engine does not answer it
-still removes the project and says what was left and how it ends. A ROUND THAT FIRES FOR NOBODY
-deletes them itself and logs one line. NOTHING BUT A REGISTRY THAT WAS READ is evidence that a
-project is gone: a missing, blank or unreadable file deletes nothing.
+still removes the project and says what was left and how it ends, and so does an install without
+the engine's library. A ROUND THAT FIRES FOR NOBODY deletes them itself and logs one line. NOTHING
+BUT A REGISTRY THAT SAYS SO is evidence that a project is gone: a missing, blank or unreadable file
+deletes nothing.
 """
 
 TEST = "tests/test_a_removed_projects_rounds_are_deleted.py"
+NO_LIBRARY = "tests/test_no_front_end_pays_for_the_engines_client_by_accident.py"
 SCHED = "beeverforge/runtime/temporal/schedule.py"
+REGISTRY = "beeverforge/registry.py"
 CATALOG = "beeverforge/actions/catalog.py"
 ACTIVITIES = "beeverforge/runtime/temporal/activities.py"
 WORKFLOW = "beeverforge/runtime/temporal/workflow.py"
@@ -42,6 +45,18 @@ MUTATIONS = [
      "raise TimeoutError(str(exc) or f\"it did not answer within {bound:g}s\") from exc",
      "raise TimeoutError(str(exc)) from exc"),
 
+    ("an install without the engine's library removes nothing", CATALOG,
+     "    from beeverforge.registry import ProjectRegistry\n\n"
+     "    try:\n        ProjectRegistry().remove(project)\n",
+     "    from beeverforge.registry import ProjectRegistry\n"
+     "    from beeverforge.runtime.temporal import schedule\n\n"
+     "    try:\n        ProjectRegistry().remove(project)\n", NO_LIBRARY),
+    ("what such an install could not do is not said", CATALOG,
+     "                    f\"deleted: they delete themselves the next time they run. \"\n"
+     "                    f\"{why_the_engine_cannot_be_read(exc)}\", project=project)\n",
+     "                    f\"deleted: they delete themselves the next time they run. \",\n"
+     "                    project=project)\n", NO_LIBRARY),
+
     # ── the round that fires for nobody ───────────────────────────────────────────────────────
     ("the tech lead's watch does not end itself", ACTIVITIES,
      "    reads on the hour that matters.\"\"\"\n"
@@ -69,16 +84,20 @@ MUTATIONS = [
      "    except KeyError as exc:  # the engine keeps them, so"),
 
     # ── what is no evidence ───────────────────────────────────────────────────────────────────
-    ("a registry file that is not there deletes every round", SCHED,
-     "        if not registry.path.is_file() or not registry.path.stat().st_size:\n",
-     "        if registry.path.is_file() and not registry.path.stat().st_size:\n"),
-    ("a blank registry file deletes every round", SCHED,
-     "        if not registry.path.is_file() or not registry.path.stat().st_size:\n",
-     "        if not registry.path.is_file():\n"),
+    ("a registry file that does not say deletes every round", SCHED,
+     "        if ProjectRegistry().holds(project_name) is not False:\n",
+     "        if ProjectRegistry().holds(project_name):\n"),
+    ("a file with no list of projects says that a project is gone", REGISTRY,
+     "        return name in listed if isinstance(listed, dict) else None\n",
+     "        return name in (listed or {})\n"),
+    ("only a file with no text is taken for blank", REGISTRY,
+     "        return name in listed if isinstance(listed, dict) else None\n",
+     "        if not self.path.exists() or not self.path.stat().st_size:\n"
+     "            return None\n        return name in (listed or {})\n"),
     ("a registry that cannot be read deletes every round", SCHED,
      "\"kept\", project_name, type(exc).__name__)\n        return False\n",
      "\"kept\", project_name, type(exc).__name__)\n"),
     ("a registry that cannot be read is said with no word", SCHED,
-     "        log.warning(\"could not read whether project %r is still registered (%s) — its rounds "
-     "are \"\n                    \"kept\", project_name, type(exc).__name__)\n", ""),
+     "        log.warning(\"could not read whether project %r is still registered (%s) — its "
+     "rounds are \"\n                    \"kept\", project_name, type(exc).__name__)\n", ""),
 ]
