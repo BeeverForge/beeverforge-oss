@@ -2280,7 +2280,9 @@ def onboard_cmd(
                                      help="Another repository of this product, owner/name "
                                           "(repeatable). The registry's own repo is always "
                                           "included"),
-    sandbox: str = typer.Option("container", help="Which box proves each repository"),
+    sandbox: str = typer.Option(None, help="Which box proves each repository (default: the one "
+                                           "this deployment runs — BEEVERFORGE_SANDBOX, else the "
+                                           "container)"),
     skip_context: bool = typer.Option(False, "--skip-context",
                                       help="Only the source repositories — leave the context "
                                            "repository and the backfill for later (§9)"),
@@ -2326,8 +2328,9 @@ def onboard_cmd(
     # process, and tells this terminal each line as it goes; what stays here is the summary of the
     # document it answers, and the handover
     with onboard.in_this_shell(_stage):
-        outcome = _perform("onboard", project=name, sources=list(source or []), sandbox=sandbox,
-                           with_preview=with_preview, skip_context=skip_context)
+        outcome = _perform("onboard", project=name, sources=list(source or []),
+                           sandbox=_box_kind(sandbox), with_preview=with_preview,
+                           skip_context=skip_context)
     if not outcome.ok:
         typer.echo(f"✗ {outcome.message}")
         raise typer.Exit(2 if outcome.code in (INVALID, NOT_FOUND) else 1)
