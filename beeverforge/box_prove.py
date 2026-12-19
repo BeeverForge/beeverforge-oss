@@ -47,7 +47,7 @@ import threading
 from collections.abc import Callable
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from datetime import timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -335,6 +335,12 @@ class Proof:
     #: `setup:` depends on has changed. Empty = the image does not carry one (a client's own
     #: toolbox image), and then the digest is the only thing there is to compare.
     toolchain: str = ""
+    #: THE HARNESS VERSIONS THE PROOF CHECKED: on a box that runs no image, the machine's harness
+    #: line (the same fact as `toolchain`); on a box that runs an image, the toolbox's recorded
+    #: harness packages (`runtime.toolbox.versions`). A moved harness re-checks only the harness
+    #: stations instead of expiring the whole proof (#497). Empty = not recorded (an older proof
+    #: or a toolbox with no package versions), and then today's comparison stands.
+    harness: str = ""
     #: None means "not recorded" (written before findings were persisted). Distinguishable from []
     #: (proven with zero findings recorded).
     findings: list[Finding] | None = field(default_factory=list)
@@ -838,6 +844,267 @@ def _setup_station(setup: list[str], image: str, run: Callable[..., tuple[int, s
     return Finding("setup", True, f"{len(setup)} command(s)")
 
 
+#: The checks a harness-only re-check runs (and keeps old results for the rest).
+_HARNESS_CHECKS = frozenset({"harness", "harness auth", "harness answer", "network"})
+
+
+def harness_version(stamp: object) -> str:
+    """The toolbox's recorded harness package versions, or "" when none can be read."""
+    from beeverforge.runtime.toolbox import versions
+
+    return versions(stamp) if isinstance(stamp, dict) else ""
+
+
+def _one_harness_line(text: str) -> str:
+    """A harness version line made one line for a log/hold sentence; never empty."""
+    return " · ".join((text or "").splitlines()) or "unreadable"
+
+
+def recheck_harness(proof: Proof, p: Probes, *, at: str | None = None) -> Proof | None:
+    """Re-run ONLY the harness stations of a proof (`harness`, `harness auth`, `harness answer`,
+    `network`) after a harness-only change (#497), preserving every finding the box, setup,
+    validate and component-gate stations recorded.
+
+    Returns the refreshed proof (ok=True when every harness station passes; ok=False carrying the
+    failing station's finding and remedy when one fails), or None when the re-check cannot run —
+    the box cannot start or a probe it needs cannot be read. None is never a fabricated pass."""
+    try:
+        if p.box_start_error() or p.box_start_exception() is not None:
+            return None
+    except Exception as exc:  # noqa: BLE001 — cannot say is not a pass
+        log.info("could not ask whether the box for the harness re-check starts (%s)",
+                 str(exc)[:120])
+        return None
+    try:
+        new_harness = (harness_version(p.toolbox_stamp()) if proof.image
+                       else (p.machine_stamp() or "").strip())
+    except Exception as exc:  # noqa: BLE001 — unreadable harness version is not a verdict
+        log.info("could not read the harness version while re-checking %s (%s)",
+                 proof.project, str(exc)[:120])
+        return None
+    if not new_harness:
+        return None
+    updated = Proof(**{f.name: getattr(proof, f.name) for f in fields(Proof)})
+    kept = [f for f in (proof.findings or []) if f.check not in _HARNESS_CHECKS]
+    updated.findings = kept
+    try:
+        route = _harness_and_auth_findings(updated, p)
+        _network_finding(updated, p, route)
+    except Exception as exc:  # noqa: BLE001 — a probe that failed to run did not pass
+        log.info("the harness re-check of %s could not run (%s) — leaving today's answer",
+                 proof.project, str(exc)[:160])
+        return None
+    started = any(f.check == "harness" and not f.ok
+                  and "the box could not be started" in f.message
+                  for f in updated.findings if f not in kept)
+    if started:
+        return None
+    updated.ok = not updated.failures()
+    updated.at = at or _now()
+    old_harness = proof.harness if proof.image else proof.toolchain
+    if proof.image:
+        updated.harness = new_harness
+    else:
+        updated.toolchain = new_harness
+        updated.harness = new_harness
+    if updated.ok:
+        log.info("the harness of %s changed (%s → %s) — only its stations were re-checked and "
+                 "passed", proof.project, _one_harness_line(old_harness),
+                 _one_harness_line(new_harness))
+    return updated
+
+
+#: Names callers may use for the harness-only re-check.
+prove_harness = recheck_harness
+recheck_the_harness = recheck_harness
+
+
+def _harness_and_auth_findings(proof: Proof, p: Probes):
+    """Append the `harness`, `harness auth` and `harness answer` findings; return the route."""
+    # ── the harness: present, and reachable ─────────────────────────────────────────────────────
+    name = p.harness_name()
+    rc, out = p.run_in_box(f"{name} --version")
+    if rc != 0:
+        proof.findings.append(Finding(
+            "harness", False, f"`{name} --version` exited {rc} inside the box\n{_tail(out)}",
+            # THE REMEDY IS ABOUT THE BOX THIS IS (ADR-0049 D9). A container box gets the harness
+            # from the toolbox volume, and "check the mount" is the right sentence there. A box
+            # that runs no image gets it from this machine's PATH, where a mount is not a thing
+            # that exists — sending somebody to check one is sending them to look at nothing.
+            ("the toolbox is mounted read-only at /opt/beeverforge-toolbox; check the box's "
+             "mount and that the entry is executable") if p.honours_image else
+            (f"this box runs your commands on this machine, so `{name}` has to be on YOUR PATH "
+             f"and signed in — install it the way you normally would, run `{name} --version` "
+             f"yourself, and re-run this"),
+        ))
+    else:
+        proof.findings.append(Finding("harness", True, f"{name} {out.strip()[:40]}"))
+
+    # ── the auth route: does the harness's credential actually ARRIVE inside the box ─────────────
+    #
+    # A worker that holds `ANTHROPIC_BASE_URL` while `box.env` does not carry it is invisible from
+    # the worker's own environment — the route looks configured and the box runs without it. This
+    # is the only place that difference can be seen, and it costs nothing to look.
+    route = p.auth_route()
+    worker = p.worker_env()
+    present = p.env_in_box(_route_names(route) + _withheld_set_on(worker, route))
+    missing = route.missing(present) if present is not None else []
+    # A PROVIDER SWITCH IS NOT A TOKEN VARIABLE (#472). The route is read from this machine's
+    # environment, and a box that runs no image hands the harness a switch only when the project's
+    # `box.env` names it (`worktree._scrubbed_env`). So the route can be one the box does not
+    # take, and the login sentence below is false of a switch: one IS set, and the harness in the
+    # box does not use it. Measured through the real worktree box on 2026-12-02, with
+    # `CLAUDE_CODE_USE_BEDROCK=1` on the machine and an empty `box.env`: the station passed with
+    # "no CLAUDE_CODE_USE_BEDROCK inside the box, and this box needs none".
+    withheld = (([], []) if p.honours_image or present is None
+                else _withheld_not_in(route, present, worker))
+    needed, others = withheld
+    if present is None:
+        proof.findings.append(Finding(
+            "harness auth", True, f"the {route.name} route was not checked inside this box"))
+    elif _token_not_handed(route, present):
+        # THE PROJECT CHOSE AN IDENTITY AND THE BOX HOLDS NO TOKEN OF IT (#1236): the worker mints
+        # the value when it hands the box its environment, so an empty box means nothing answered.
+        # Said here, with its cause: the harness would run with no credential at all and answer
+        # with a sentence about a deployment name.
+        proof.findings.append(Finding(
+            "harness auth", False,
+            f"the project names {_TOKEN} in `box.env`, so the worker mints an Entra ID token for "
+            f"the box, and the box holds none: neither the identity this machine was given nor an "
+            f"`az` login answered for it",
+            _MINT_REMEDY))
+    elif needed or others:
+        # SAID, AND NOT A FAILURE, BECAUSE THE PROOF CANNOT TELL WHOSE SWITCH IT IS. On a person's
+        # own machine it is theirs, and their jobs leave the route they chose. On a machine that
+        # serves several projects it is another project's, this project is right not to name it,
+        # and a failure here would refuse its pickup: the case the scrub was changed for. So both
+        # readings are given, and the station below asks the harness itself.
+        said, remedy = _withheld_sentences(route, needed, others)
+        proof.findings.append(Finding(
+            "harness auth", False, said, remedy, advisory=True))
+    elif missing and not p.honours_image:
+        # THE LOGIN IS THE CREDENTIAL WHERE THE BOX RUNS NO IMAGE (ADR-0049 D9, and the same
+        # reading `doctor` was taught in slice 4d). A token variable exists because a CLI has to
+        # authenticate INSIDE a container with no human at a browser; this box runs the harness on
+        # this machine, as the person who started it, with the login they already use — so
+        # demanding the variable here refuses a proof on a deployment where nothing is wrong. It
+        # was measured end to end: `claude --version` answered from inside the box, the endpoint
+        # answered, and the proof failed anyway for a variable nothing would have read.
+        proof.findings.append(Finding(
+            "harness auth", True,
+            f"no {' or '.join(missing)} inside the box, and this box needs none: the harness "
+            f"signs in with the login on this machine — a variable is what an isolating box "
+            f"needs, and if one IS set the harness uses it"))
+    elif missing:
+        proof.findings.append(Finding(
+            "harness auth", False,
+            f"the {route.name} route is missing {', '.join(missing)} INSIDE the box",
+            route.remedy or "name the variable in the project's `box.env` — the registry names "
+                            "variables, the worker holds their values",
+        ))
+    else:
+        proof.findings.append(Finding(
+            "harness auth", True, f"the {route.name} route is complete{_credential_said(route)}"))
+
+    # ── and does the harness actually ANSWER ─────────────────────────────────────────────────────
+    #
+    # ON EVERY BOX, because a credential's presence is not its acceptance. Where the box runs no
+    # image the credential is a session in somebody's home directory, which no variable reveals
+    # and `--version` does not touch. Where it runs one, the variable arrives and the harness can
+    # still refuse it: measured in #740, harness 2.1.309 in the image rejected a `claude
+    # setup-token` token under an organisation requirement from its own settings, the proof said
+    # "the anthropic route is complete", and the first job parked as `agent auth failed`. One
+    # word, the cheapest call this platform makes, against the pass it saves. A container route
+    # already shown missing is not asked: that finding names the cause, and there is nothing to ask
+    # with.
+    if _asks_the_harness(p, missing):
+        asked = p.harness_answers()
+        if asked is None:
+            proof.findings.append(Finding(
+                "harness answer", True,
+                "not asked — this harness has no read-only primitive to ask with"))
+        elif asked[0]:
+            proof.findings.append(Finding(
+                "harness answer", True,
+                f"the harness answered from inside the box"
+                f"{f' — {asked[1]}' if asked[1] else ''}"))
+        elif asked[2] == "auth":
+            # THE ONE CAUSE THAT IS ABOUT THIS DEPLOYMENT, and the only one where the next
+            # sentence is true.
+            sign_in = _answer_auth_remedy(p, route, asked[1])
+            if needed:
+                # THE SWITCH BEFORE THE LOGIN (#472). Where this machine's own harness answers
+                # through the switch, "run it yourself and sign in" sends the person to a login
+                # that is not what is missing: run by hand it answers, and the box still does not.
+                # Only what the route needs: a variable only the worker sets is not why the
+                # harness here takes another route (review of CORE!990).
+                need = _all_of(needed)
+                sign_in = (f"this box does not hold {need}, which the {route.name} route this "
+                           f"machine selects needs, so the harness here does not take that route. "
+                           f"If `{p.harness_name()}` answers you on this machine through it, name "
+                           f"{need} in the project's `box.env` and re-run this. Otherwise: "
+                           f"{sign_in}")
+            proof.findings.append(Finding(
+                "harness answer", False,
+                f"the harness did not answer: {_tail(asked[1])}", sign_in))
+        else:
+            # A VENDOR CONDITION IS NOT A VERDICT ON THIS BOX, and must not overwrite a proof that
+            # was green (review of #109). ADVISORY is this module's own word for exactly that: the
+            # finding is recorded, it renders as a warning, `advisories()` returns it — and
+            # `failures()` does not, so `proof.ok` stands and no card is held for something
+            # nobody here can fix. A rate limit even resumes by itself: `AgentRunResult` carries
+            # `retry_at` and the durable path waits on it.
+            proof.findings.append(Finding(
+                "harness answer", False,
+                f"the harness could not be asked: {_tail(asked[1])}"
+                + (" — that is a limit at the vendor, not a fault in this box"
+                   if asked[2] == "rate_limit" else " — that is the vendor or the network, not "
+                                                     "this box"),
+                ("wait for the window to reset and re-run this if you want the answer; a card "
+                 "picked up now would pause on the same limit and resume by itself"
+                 if asked[2] == "rate_limit" else
+                 "re-run this when the harness answers again; nothing about this box changed, "
+                 "and everything else here was proven"),
+                advisory=True))
+
+    return route
+
+
+def _network_finding(proof: Proof, p: Probes, route) -> None:
+    """Append the `network` finding for `route`."""
+    # ── and can the box REACH it ─────────────────────────────────────────────────────────────────
+    if not route.endpoint:
+        # An honest gap, said out loud rather than probed against a guessed host: a wrong guess
+        # here REFUSES pickup for a deployment that works, which is the same damage as the bug
+        # this replaced, wearing a helmet.
+        proof.findings.append(Finding(
+            "network", True,
+            f"not proven — no endpoint known for the {route.name} route"
+            + (f" ({', '.join(route.unresolved)} is unset)" if route.unresolved else ""),
+        ))
+    else:
+        reachable, detail = p.harness_reachable()
+        if not reachable:
+            proof.findings.append(Finding(
+                "network", False,
+                f"the {route.name} endpoint {route.endpoint} is not reachable from inside the "
+                f"box: {detail}",
+                "`--version` opens no connection, so a proxy, an intercepting CA or an egress "
+                "policy passes a smoke test and kills the first real agent call. Set the box's "
+                "network (`box.network`) and make sure your image trusts your CA",
+            ))
+        else:
+            # SAY WHAT IT WAS PROVEN WITH. "api.anthropic.com answers" reads as "the agent can
+            # talk to the API", and it is not that claim: the probe is `curl`, on the system trust
+            # store, and the harness is a different runtime with a different one. On the
+            # deployment where #122 shipped this line was green while no agent call could
+            # complete, and three people read it as proof that the network was fine.
+            proof.findings.append(Finding(
+                "network", True,
+                f"{route.endpoint} answers ({route.name}) — to curl, from inside the box; the "
+                f"harness has its own runtime and is not proven to connect by this"))
+
+
 def prove(project: str, image: str, p: Probes, *,
           on_stage: Callable[[str, str], None] | None = None) -> Proof:
     """Prove this box can build and test this project. No agent is given work: the harness is
@@ -946,6 +1213,7 @@ def prove(project: str, image: str, p: Probes, *,
         proof.image = ""
         proof.digest = ""
         proof.toolchain = (p.machine_stamp() or "").strip()
+        proof.harness = proof.toolchain
         proof.findings.append(Finding(
             "image", True,
             f"this box runs no image — the proof is about THIS MACHINE"
@@ -977,6 +1245,7 @@ def prove(project: str, image: str, p: Probes, *,
 
         # ── can the toolbox even run in it ───────────────────────────────────────────────────────
         stamp = p.toolbox_stamp()
+        proof.harness = harness_version(stamp)
         variant = stamp.get("variant") or ""
         proof.toolbox = variant
         img_os, img_arch, img_libc = p.image_platform(image)
@@ -1188,151 +1457,7 @@ def prove(project: str, image: str, p: Probes, *,
         f"{len(per_component)} per-component gate(s) can run in this box"
         if per_component else "none declared beyond the repo-wide gates"))
 
-    # ── the harness: present, and reachable ─────────────────────────────────────────────────────
-    name = p.harness_name()
-    rc, out = p.run_in_box(f"{name} --version")
-    if rc != 0:
-        proof.findings.append(Finding(
-            "harness", False, f"`{name} --version` exited {rc} inside the box\n{_tail(out)}",
-            # THE REMEDY IS ABOUT THE BOX THIS IS (ADR-0049 D9). A container box gets the harness
-            # from the toolbox volume, and "check the mount" is the right sentence there. A box
-            # that runs no image gets it from this machine's PATH, where a mount is not a thing
-            # that exists — sending somebody to check one is sending them to look at nothing.
-            ("the toolbox is mounted read-only at /opt/beeverforge-toolbox; check the box's "
-             "mount and that the entry is executable") if p.honours_image else
-            (f"this box runs your commands on this machine, so `{name}` has to be on YOUR PATH "
-             f"and signed in — install it the way you normally would, run `{name} --version` "
-             f"yourself, and re-run this"),
-        ))
-    else:
-        proof.findings.append(Finding("harness", True, f"{name} {out.strip()[:40]}"))
-
-    # ── the auth route: does the harness's credential actually ARRIVE inside the box ─────────────
-    #
-    # A worker that holds `ANTHROPIC_BASE_URL` while `box.env` does not carry it is invisible from
-    # the worker's own environment — the route looks configured and the box runs without it. This
-    # is the only place that difference can be seen, and it costs nothing to look.
-    route = p.auth_route()
-    worker = p.worker_env()
-    present = p.env_in_box(_route_names(route) + _withheld_set_on(worker, route))
-    missing = route.missing(present) if present is not None else []
-    # A PROVIDER SWITCH IS NOT A TOKEN VARIABLE (#472). The route is read from this machine's
-    # environment, and a box that runs no image hands the harness a switch only when the project's
-    # `box.env` names it (`worktree._scrubbed_env`). So the route can be one the box does not
-    # take, and the login sentence below is false of a switch: one IS set, and the harness in the
-    # box does not use it. Measured through the real worktree box on 2026-12-02, with
-    # `CLAUDE_CODE_USE_BEDROCK=1` on the machine and an empty `box.env`: the station passed with
-    # "no CLAUDE_CODE_USE_BEDROCK inside the box, and this box needs none".
-    withheld = (([], []) if p.honours_image or present is None
-                else _withheld_not_in(route, present, worker))
-    needed, others = withheld
-    if present is None:
-        proof.findings.append(Finding(
-            "harness auth", True, f"the {route.name} route was not checked inside this box"))
-    elif _token_not_handed(route, present):
-        # THE PROJECT CHOSE AN IDENTITY AND THE BOX HOLDS NO TOKEN OF IT (#1236): the worker mints
-        # the value when it hands the box its environment, so an empty box means nothing answered.
-        # Said here, with its cause: the harness would run with no credential at all and answer
-        # with a sentence about a deployment name.
-        proof.findings.append(Finding(
-            "harness auth", False,
-            f"the project names {_TOKEN} in `box.env`, so the worker mints an Entra ID token for "
-            f"the box, and the box holds none: neither the identity this machine was given nor an "
-            f"`az` login answered for it",
-            _MINT_REMEDY))
-    elif needed or others:
-        # SAID, AND NOT A FAILURE, BECAUSE THE PROOF CANNOT TELL WHOSE SWITCH IT IS. On a person's
-        # own machine it is theirs, and their jobs leave the route they chose. On a machine that
-        # serves several projects it is another project's, this project is right not to name it,
-        # and a failure here would refuse its pickup: the case the scrub was changed for. So both
-        # readings are given, and the station below asks the harness itself.
-        said, remedy = _withheld_sentences(route, needed, others)
-        proof.findings.append(Finding(
-            "harness auth", False, said, remedy, advisory=True))
-    elif missing and not p.honours_image:
-        # THE LOGIN IS THE CREDENTIAL WHERE THE BOX RUNS NO IMAGE (ADR-0049 D9, and the same
-        # reading `doctor` was taught in slice 4d). A token variable exists because a CLI has to
-        # authenticate INSIDE a container with no human at a browser; this box runs the harness on
-        # this machine, as the person who started it, with the login they already use — so
-        # demanding the variable here refuses a proof on a deployment where nothing is wrong. It
-        # was measured end to end: `claude --version` answered from inside the box, the endpoint
-        # answered, and the proof failed anyway for a variable nothing would have read.
-        proof.findings.append(Finding(
-            "harness auth", True,
-            f"no {' or '.join(missing)} inside the box, and this box needs none: the harness "
-            f"signs in with the login on this machine — a variable is what an isolating box "
-            f"needs, and if one IS set the harness uses it"))
-    elif missing:
-        proof.findings.append(Finding(
-            "harness auth", False,
-            f"the {route.name} route is missing {', '.join(missing)} INSIDE the box",
-            route.remedy or "name the variable in the project's `box.env` — the registry names "
-                            "variables, the worker holds their values",
-        ))
-    else:
-        proof.findings.append(Finding(
-            "harness auth", True, f"the {route.name} route is complete{_credential_said(route)}"))
-
-    # ── and does the harness actually ANSWER ─────────────────────────────────────────────────────
-    #
-    # ON EVERY BOX, because a credential's presence is not its acceptance. Where the box runs no
-    # image the credential is a session in somebody's home directory, which no variable reveals
-    # and `--version` does not touch. Where it runs one, the variable arrives and the harness can
-    # still refuse it: measured in #740, harness 2.1.309 in the image rejected a `claude
-    # setup-token` token under an organisation requirement from its own settings, the proof said
-    # "the anthropic route is complete", and the first job parked as `agent auth failed`. One
-    # word, the cheapest call this platform makes, against the pass it saves. A container route
-    # already shown missing is not asked: that finding names the cause, and there is nothing to ask
-    # with.
-    if _asks_the_harness(p, missing):
-        asked = p.harness_answers()
-        if asked is None:
-            proof.findings.append(Finding(
-                "harness answer", True,
-                "not asked — this harness has no read-only primitive to ask with"))
-        elif asked[0]:
-            proof.findings.append(Finding(
-                "harness answer", True,
-                f"the harness answered from inside the box"
-                f"{f' — {asked[1]}' if asked[1] else ''}"))
-        elif asked[2] == "auth":
-            # THE ONE CAUSE THAT IS ABOUT THIS DEPLOYMENT, and the only one where the next
-            # sentence is true.
-            sign_in = _answer_auth_remedy(p, route, asked[1])
-            if needed:
-                # THE SWITCH BEFORE THE LOGIN (#472). Where this machine's own harness answers
-                # through the switch, "run it yourself and sign in" sends the person to a login
-                # that is not what is missing: run by hand it answers, and the box still does not.
-                # Only what the route needs: a variable only the worker sets is not why the
-                # harness here takes another route (review of CORE!990).
-                need = _all_of(needed)
-                sign_in = (f"this box does not hold {need}, which the {route.name} route this "
-                           f"machine selects needs, so the harness here does not take that route. "
-                           f"If `{p.harness_name()}` answers you on this machine through it, name "
-                           f"{need} in the project's `box.env` and re-run this. Otherwise: "
-                           f"{sign_in}")
-            proof.findings.append(Finding(
-                "harness answer", False,
-                f"the harness did not answer: {_tail(asked[1])}", sign_in))
-        else:
-            # A VENDOR CONDITION IS NOT A VERDICT ON THIS BOX, and must not overwrite a proof that
-            # was green (review of #109). ADVISORY is this module's own word for exactly that: the
-            # finding is recorded, it renders as a warning, `advisories()` returns it — and
-            # `failures()` does not, so `proof.ok` stands and no card is held for something
-            # nobody here can fix. A rate limit even resumes by itself: `AgentRunResult` carries
-            # `retry_at` and the durable path waits on it.
-            proof.findings.append(Finding(
-                "harness answer", False,
-                f"the harness could not be asked: {_tail(asked[1])}"
-                + (" — that is a limit at the vendor, not a fault in this box"
-                   if asked[2] == "rate_limit" else " — that is the vendor or the network, not "
-                                                     "this box"),
-                ("wait for the window to reset and re-run this if you want the answer; a card "
-                 "picked up now would pause on the same limit and resume by itself"
-                 if asked[2] == "rate_limit" else
-                 "re-run this when the harness answers again; nothing about this box changed, "
-                 "and everything else here was proven"),
-                advisory=True))
+    route = _harness_and_auth_findings(proof, p)
 
     # ── and the OTHER copy: the one the judging passes run, on the worker ─────────────────────────
     #
@@ -1403,37 +1528,7 @@ def prove(project: str, image: str, p: Probes, *,
         for n in unknown:
             log.info("could not count the certificates in %s inside the box", n)
 
-    # ── and can the box REACH it ─────────────────────────────────────────────────────────────────
-    if not route.endpoint:
-        # An honest gap, said out loud rather than probed against a guessed host: a wrong guess
-        # here REFUSES pickup for a deployment that works, which is the same damage as the bug
-        # this replaced, wearing a helmet.
-        proof.findings.append(Finding(
-            "network", True,
-            f"not proven — no endpoint known for the {route.name} route"
-            + (f" ({', '.join(route.unresolved)} is unset)" if route.unresolved else ""),
-        ))
-    else:
-        reachable, detail = p.harness_reachable()
-        if not reachable:
-            proof.findings.append(Finding(
-                "network", False,
-                f"the {route.name} endpoint {route.endpoint} is not reachable from inside the "
-                f"box: {detail}",
-                "`--version` opens no connection, so a proxy, an intercepting CA or an egress "
-                "policy passes a smoke test and kills the first real agent call. Set the box's "
-                "network (`box.network`) and make sure your image trusts your CA",
-            ))
-        else:
-            # SAY WHAT IT WAS PROVEN WITH. "api.anthropic.com answers" reads as "the agent can
-            # talk to the API", and it is not that claim: the probe is `curl`, on the system trust
-            # store, and the harness is a different runtime with a different one. On the
-            # deployment where #122 shipped this line was green while no agent call could
-            # complete, and three people read it as proof that the network was fine.
-            proof.findings.append(Finding(
-                "network", True,
-                f"{route.endpoint} answers ({route.name}) — to curl, from inside the box; the "
-                f"harness has its own runtime and is not proven to connect by this"))
+    _network_finding(proof, p, route)
 
     proof.ok = not proof.failures()
     return proof
@@ -1803,7 +1898,7 @@ def save(proof: Proof, *, root: Path | None = None) -> Path | None:
             "project": proof.project, "image": proof.image, "ok": proof.ok,
             "digest": proof.digest, "toolbox": proof.toolbox,
             "commands_hash": proof.commands_hash, "at": proof.at,
-            "toolchain": proof.toolchain, "stale": proof.stale,
+            "toolchain": proof.toolchain, "harness": proof.harness, "stale": proof.stale,
         }
         if proof.findings is not None:
             doc["findings"] = [f.to_dict() for f in proof.findings]
@@ -1861,7 +1956,8 @@ def load(project: str, *, root: Path | None = None) -> Proof | None:
                  ok=bool(data.get("ok")), digest=data.get("digest", ""),
                  toolbox=data.get("toolbox", ""),
                  commands_hash=data.get("commands_hash", ""), at=data.get("at", ""),
-                 toolchain=data.get("toolchain", ""), findings=findings,
+                 toolchain=data.get("toolchain", ""), harness=data.get("harness", ""),
+                 findings=findings,
                  stale=str(data.get("stale", "") or ""), red_gates=red_gates, red_commit=red_commit,
                  red_image=red_image)
 
@@ -2671,20 +2767,73 @@ class Expired(str):
     manifest not yet merged each need a person, and proving again would measure the same fault."""
 
 
+def _harness_recheck_file(project: str) -> Path:
+    """Where the harness-only re-check records the harness version it was attempted for."""
+    return _proof_dir() / f"{project}.harness-recheck"
+
+
+def _harness_recheck_attempted(proof: Proof, version: str) -> bool:
+    """Whether this new harness version was already re-checked (at most once per version)."""
+    if getattr(proof, "_harness_recheck_version", "") == version:
+        return True
+    try:
+        recorded = json.loads(_harness_recheck_file(proof.project).read_text())
+        return recorded.get("harness") == version
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def _note_harness_recheck(proof: Proof, version: str) -> None:
+    """Record that the harness-only re-check was attempted for `version` — before it runs, so a
+    re-check that cannot start is not retried on every tick."""
+    try:
+        proof._harness_recheck_version = version
+    except Exception:  # noqa: BLE001 — a proof double may refuse attributes; the file still says
+        pass
+    path = _harness_recheck_file(proof.project)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"harness": version}))
+    except OSError as exc:
+        log.info("could not record the harness re-check of %s (%s) — it may be tried again",
+                 proof.project, str(exc)[:120])
+
+
+def _copy_the_proof(proof: Proof, updated: Proof) -> None:
+    """Refresh `proof` IN PLACE from the harness-only re-check's answer."""
+    proof.ok = updated.ok
+    proof.findings = updated.findings
+    proof.at = updated.at
+    proof.toolchain = updated.toolchain
+    proof.harness = updated.harness
+
+
 def _freshness_reason(proof: Proof, *, digest: str, variant: str, commands: str | None,
-                      run_it: str, machine: str = "") -> str | None:
+                      run_it: str, machine: str = "", harness: str = "",
+                      recheck: Callable[[Proof], Proof | None] | None = None) -> str | None:
     """Whether the recorded proof still describes the world, and which fact moved if not.
 
     ITS OWN FUNCTION because it is the whole of D5 and every branch is a judgement somebody has
     to be able to exercise without a docker daemon, a toolbox volume and a client checkout.
+
+    A HARNESS-ONLY CHANGE (#497) is re-checked, not re-proven: when the only fact that moved is
+    the harness (the host proof's `toolchain` line, or the image proof's recorded toolbox harness
+    versions), `recheck` runs only the harness stations; passing refreshes the proof in place,
+    failing expires it naming the station and its remedy. Any other moved fact expires the whole
+    proof, unchanged. With no `recheck` (or one that cannot start a box) this returns today's
+    expiry, never a fabricated pass.
     """
-    # A HOST PROOF PINS THIS MACHINE'S HARNESS, because that is what it was taken against
-    # (ADR-0049 D9): there is no image to compare, and an upgraded CLI is the same shape of change
-    # as a rebuilt one. Empty on either side is "cannot say", which is not a verdict — every other
-    # freshness check below still applies.
-    if machine and proof.toolchain and machine != proof.toolchain:
-        return Expired(f"the harness changed ({proof.toolchain} → {machine}), so the box is no "
-                       f"longer the one that was proven — {run_it}")
+    # WHICH HARNESS FACT MOVED, IF ANY. Empty on either side is "cannot say", which is not a
+    # verdict — every other freshness check below still applies. A host proof pins this machine's
+    # harness in `toolchain` (ADR-0049 D9); an image proof pins the toolbox's harness packages in
+    # `harness`, recorded since #497.
+    harness_moved, old_harness, new_harness = False, "", ""
+    if proof.image:
+        if proof.harness and harness and proof.harness != harness:
+            harness_moved, old_harness, new_harness = True, proof.harness, harness
+    elif proof.toolchain and machine and proof.toolchain != machine:
+        harness_moved, old_harness, new_harness = True, proof.toolchain, machine
+
     # THE TOOLBOX IS AN IMAGE-SIDE FACT, and a proof taken against no image never recorded one
     # (review of #105). Reading the worker's stamp against an empty field made a host proof report
     # a toolbox change on every tick — and `box prove`, the remedy in that very sentence, wrote the
@@ -2720,6 +2869,12 @@ def _freshness_reason(proof: Proof, *, digest: str, variant: str, commands: str 
         return Expired(f"this project's `setup:` or `validate:` changed since the box was proven "
                        f"— {run_it}")
     if proof.digest != digest:
+        # A HARNESS CHANGE TOGETHER WITH ANY OTHER MOVED FACT EXPIRES THE WHOLE PROOF (#497).
+        if harness_moved:
+            return Expired(
+                f"the harness changed ({_one_harness_line(old_harness)} → "
+                f"{_one_harness_line(new_harness)}) and the image {proof.image} changed "
+                f"({proof.digest[:19]}… → {digest[:19]}…) — {run_it}")
         # A REBUILD IS NOT A CHANGE, and on the free deployment it is the common case. A compose
         # install BUILDS its box image, so it has no registry digest and this compares the content
         # id — which moves on every `--build`, including the ones that carry only a new version of
@@ -2745,6 +2900,35 @@ def _freshness_reason(proof: Proof, *, digest: str, variant: str, commands: str 
             return None
         return Expired(f"the image {proof.image} changed ({proof.digest[:19]}… → "
                        f"{digest[:19]}…) — {run_it}")
+    if not harness_moved:
+        return None
+    old_said, new_said = _one_harness_line(old_harness), _one_harness_line(new_harness)
+    today = Expired(f"the harness changed ({old_said} → {new_said}), so the box is no longer "
+                    f"the one that was proven — {run_it}")
+    if recheck is None:
+        return today
+    if _harness_recheck_attempted(proof, new_harness):
+        log.info("the harness of %s already re-checked %s — keeping today's answer",
+                 proof.project, new_said)
+        return today
+    _note_harness_recheck(proof, new_harness)
+    try:
+        updated = recheck(proof)
+    except Exception as exc:  # noqa: BLE001 — cannot run is today's answer, never a pass
+        log.info("the harness re-check of %s could not run (%s) — leaving today's answer",
+                 proof.project, str(exc)[:160])
+        return today
+    if updated is None:
+        log.info("the harness re-check of %s could not start a box — leaving today's answer: %s",
+                 proof.project, today)
+        return today
+    _copy_the_proof(proof, updated)
+    save(proof)
+    if not updated.ok:
+        return Expired(f"{_the_failure_said(proof, run_it)} — the harness changed "
+                       f"({old_said} → {new_said}) and only its stations were re-checked")
+    log.info("the harness of %s changed (%s → %s) — only its stations were re-checked and passed; "
+             "the proof is refreshed in place", proof.project, old_said, new_said)
     return None
 
 
@@ -2827,6 +3011,23 @@ def _the_failure_said(proof: Proof, run_it: str) -> str:
     return f"the last box proof FAILED — {what}{more} — {line(first.remedy) or run_it}"
 
 
+def _recheck_in_a_box(project, view, *, key: str, sandbox: str, proof: Proof) -> Proof | None:
+    """Open the proof's box and run ONLY its harness stations (#497). Never raises: None when
+    the box cannot start, which `_freshness_reason` answers with today's expiry."""
+    from beeverforge.factory import resolve_box_image
+    from beeverforge.runtime.temporal.io import default_sandbox
+
+    kind = (sandbox or "").strip().lower() or default_sandbox()
+    try:
+        image = resolve_box_image(view, explicit=proof.image or None, sandbox=kind)
+        with box_probes(view, image, key=key, sandbox=kind) as probes:
+            return recheck_harness(proof, probes)
+    except Exception as exc:  # noqa: BLE001 — cannot start is today's answer, never a pass
+        log.info("the harness re-check of %s could not run in a box (%s)",
+                 key, str(exc)[:160])
+        return None
+
+
 def gate_reason(project, *, sandbox: str, repo: str = "") -> str | None:
     """Why this project may NOT be picked up, or None when it may (ADR-0037 D5).
 
@@ -2873,6 +3074,7 @@ def gate_reason(project, *, sandbox: str, repo: str = "") -> str | None:
 
     name = getattr(project, "name", "?")
     key = _checkout_key(project, repo) if repo else name
+    view = project
     # THE REASON GOES TO THE LOG AND TO A CHANNEL, so it names the address as the key does: without
     # the credential somebody may have typed in it (#206). The command proves the same box
     said = _without_userinfo(repo)
@@ -2934,14 +3136,19 @@ def gate_reason(project, *, sandbox: str, repo: str = "") -> str | None:
         log.info("could not read %s's manifest for the box gate (%s) — the commands the proof "
                  "recorded are not being compared", key, str(exc)[:160])
         commands = None
-    variant = (tb.read_stamp() or {}).get("variant", "")
+    stamp = tb.read_stamp() or {}
+    variant = stamp.get("variant", "")
     digest = _current_digest(proof.image) or proof.digest
     # ONLY WHERE THERE IS NO IMAGE TO ASK ABOUT. On a container deployment the toolchain line is
     # the image's and this would compare a harness version against it — two different facts under
     # one field name, which is the shape this module keeps paying for.
     machine = _machine_version(project) if not proof.image else ""
-    return _freshness_reason(proof, digest=digest, variant=variant, commands=commands,
-                             run_it=run_it, machine=machine)
+    harness = harness_version(stamp) if proof.image else ""
+    return _freshness_reason(
+        proof, digest=digest, variant=variant, commands=commands, run_it=run_it,
+        machine=machine, harness=harness,
+        recheck=lambda current: _recheck_in_a_box(
+            project, view, key=key, sandbox=sandbox, proof=current))
 
 
 def _announced_file(project: str, root: Path | None = None) -> Path:
@@ -3295,7 +3502,8 @@ def status(project, *, repo: str = "") -> BoxStatus:
         manifest = load_manifest(view)
     current = _hash_commands(list(manifest.setup), gate_commands(manifest.validation),
                              component_gates(manifest))
-    variant = (tb.read_stamp() or {}).get("variant", "")
+    stamp = tb.read_stamp() or {}
+    variant = stamp.get("variant", "")
     live_digest = _current_digest(proof.image) or proof.digest
     if not proof.ok:
         return BoxStatus(name, repo, proof_key, "failed", "the last proof FAILED", command,
@@ -3305,7 +3513,8 @@ def status(project, *, repo: str = "") -> BoxStatus:
     # would have disagreed: `box status` saying EXPIRED about a proof the factory was happily
     # picking cards up on (2026-08-15).
     why = _freshness_reason(proof, digest=live_digest, variant=variant, commands=current,
-                            run_it=f"run `{command}`")
+                            run_it=f"run `{command}`",
+                            harness=harness_version(stamp) if proof.image else "")
     if why is None:
         return BoxStatus(name, repo, proof_key, "valid", "", command, proof)
     return BoxStatus(name, repo, proof_key, "expired", why, command, proof)
