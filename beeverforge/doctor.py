@@ -461,6 +461,10 @@ class Probes:
     #: method: it answered False on every deployment and only a test's lambda ever said True. A
     #: required review is one of these rows — a blocking `process` gate — so it is read from them.
     merge_gates: Callable[[], list[dict] | Exception | None] | None = None
+    #: What the forge's credential may not read of this repository's checks, in the forge row's
+    #: words (`forge/base.py::unread_checks_of`, #963), or "" for nothing: then no line is
+    #: printed. None = an older Probes; the check is skipped.
+    ci_read: Callable[[], str] | None = None
     #: What the forge's VENDOR says to do about its credential — asked with `"when_missing"` or
     #: `"when_refused"`, answered from the vendor's credential row (`plugins.sentence`), `""`
     #: when the row says nothing. A PROBE for `pickup_column`'s reason: only the provider knows,
@@ -616,7 +620,7 @@ class Probes:
 #: the product's reading and search — is asked as for any project.
 NEEDS_THE_CODE = frozenset({"manifest", "guidelines", "quality_floor", "ci_declared", "box_proof",
                             "api_budget", "box_identity", "board_columns", "board_stages",
-                            "board_intake", "merge_gates", "post_merge", "documents",
+                            "board_intake", "merge_gates", "ci_read", "post_merge", "documents",
                             "knowledge_bundle"})
 
 
@@ -740,6 +744,7 @@ def diagnose(probes: Probes) -> Report:
         *_board_stages(probes),
         *_pid_findings(probes),
         *([_guarded("merge_gates", lambda: _merge_gates(probes))] if probes.merge_gates else []),
+        *_ci_read(probes),
         _guarded("post_merge", lambda: _post_merge(probes)),
         _guarded("product_link", lambda: _product(probes)),
         *([_guarded("knowledge_source",
@@ -2727,6 +2732,16 @@ def _post_merge(p: Probes) -> Finding:
     )
 
 
+def _ci_read(p: Probes) -> list[Finding]:
+    """The `ci_read` line (#963), or none when nothing is missing. A pass with a note: cards run,
+    and what they lose is said again in the closing verdict."""
+    said = p.ci_read() if p.ci_read else ""
+    if not said:
+        return []
+    return [Finding("ci_read", True, "the checks of a pull request are read without saying which "
+                    "are this repository's own", note=said)]
+
+
 def _merge_gates(p: Probes) -> Finding:
     """Name the repository's own merge gates that no change to the code settles (#184).
 
@@ -3404,6 +3419,20 @@ def probes_for(project) -> Probes:
         base = getattr(load_manifest_quietly(project), "base_branch", "") or "main"
         return merge_gates_of(build_forge(project, token=forge_token_for(project)), base)
 
+    def _ci_read_probe() -> str:
+        """Asked of the credential the JOBS use, a minting App included: its grants are read with
+        the App's own signature, so nothing is minted to ask."""
+        from beeverforge.adapters.forge.base import unread_checks_of
+        from beeverforge.adapters.forge.registry import build_forge
+        from beeverforge.credentials import forge_token_for
+        from beeverforge.factory import bot_token_provider_for
+
+        token = forge_token_for(project)
+        return unread_checks_of(build_forge(
+            project, token=token,
+            token_provider=None if token else bot_token_provider_for(project, "forge")),
+            _checkout())
+
     def _processes_probe() -> dict[str, tuple[bool, str]]:
         """Does anything answer where the engine, its UI and the panel should be? A TCP connect and
         no more: the question is whether a process is listening, and a health request would spend
@@ -3892,6 +3921,7 @@ def probes_for(project) -> Probes:
         board_stages=_stages,
         pid_counts=pid_counts,
         merge_gates=_merge_gates_probe,
+        ci_read=_ci_read_probe,
         floor_enforced=floor_is_enforced,
         harness_kind=lambda: harness_kind(project, "executor"),
         product_link=lambda: _resolve_link(project),
