@@ -95,6 +95,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import tomllib
 from pathlib import Path
 from typing import Any
@@ -110,7 +111,7 @@ from beeverforge.contracts import Manifest
 # second list here would drift, and the first symptom of the drift would be a proposal that
 # reports a stack found inside a vendored dependency.
 from beeverforge.knowledge.generator import _walk_files
-from beeverforge.policy.presets import available_stacks
+from beeverforge.policy.presets import available_stacks, load_preset
 from beeverforge.util import yaml_io
 
 # --- tiers -------------------------------------------------------------------------------
@@ -2167,16 +2168,31 @@ def _setup_proposal(
     ), []
 
 
-def _components_proposal(stacks: list[StackSighting]) -> tuple[Proposal, list[str]]:
+_DOTNET_VERB = re.compile(r"\bdotnet (?:restore|build|test|format)\b")
+
+
+def _dotnet_gates_at(target: str, declared: set[str]) -> dict[str, str]:
+    """The `dotnet` preset's gates naming `target`, for a solution that is not at the repository's
+    root, where the preset's commands look for one. WITHOUT the roles in `declared`: a component's
+    gate wins over the repository's, and the command the team's own pipeline runs is the better
+    answer."""
+    return {role: _DOTNET_VERB.sub(lambda verb: f"{verb[0]} {shlex.quote(target)}", command)
+            for role, command in load_preset("dotnet")["validate"].items() if role not in declared}
+
+
+def _components_proposal(stacks: list[StackSighting], *, dotnet_target: str = "",
+                         declared: set[str] = frozenset()) -> tuple[Proposal, list[str]]:
     """Components only when the repository is genuinely polyglot — and only when EVERY area can
     be expressed.
 
     A partial component map is worse than none: `Component` is how a diff is mapped back to the
     gates and the risk level that apply to it, so an area with no component silently inherits
     repo-wide treatment while `max_touched_components` counts a repository that is larger than the
-    map says. `available_stacks()` ships four presets (`node`, `python`, `security-oss`,
-    `terraform`) and `Component` requires BOTH `path` and `stack`, so a .NET or SPFx area cannot be
-    declared at all — which is client 2, entirely.
+    map says. `Component` requires BOTH `path` and `stack`, so an area whose stack has no preset
+    (`available_stacks()`) cannot be declared at all.
+
+    `dotnet_target` is the solution or project the .NET commands need, and `declared` the gates
+    already proposed for the whole repository (`_dotnet_gates_at`).
     """
     cannot: list[str] = []
     real = [s for s in stacks if s.stack != "security-oss"]
@@ -2239,7 +2255,7 @@ def _components_proposal(stacks: list[StackSighting]) -> tuple[Proposal, list[st
             cannot,
         )
 
-    components: dict[str, dict[str, str]] = {}
+    components: dict[str, dict[str, str | dict[str, str]]] = {}
     evidence: list[Evidence] = []
     for sighting in sorted(real, key=lambda s: s.stack):
         for root in sighting.roots:
@@ -2265,6 +2281,8 @@ def _components_proposal(stacks: list[StackSighting]) -> tuple[Proposal, list[st
         for directory in top:
             key = re.sub(r"[^a-z0-9_]+", "_", directory.lower()).strip("_") or sighting.stack
             components[key] = {"path": f"{directory}/**", "stack": sighting.stack}
+            if sighting.stack == "dotnet" and "/" in dotnet_target:
+                components[key]["validate"] = _dotnet_gates_at(dotnet_target, declared)
             evidence += [e for e in sighting.evidence if e.path.startswith(directory + "/")][:1]
     return (
         Proposal(
@@ -2335,7 +2353,7 @@ def infer(repo: str | Path, *, max_files: int = 20_000) -> ManifestProposal:
     commands, ci_read, ci_seen, notes = _collect_commands(root, tree)
 
     detected = {s.stack for s in stacks}
-    dotnet_note = ""
+    dotnet_note = dotnet_target = ""
     if "python" in detected:
         commands += _python_conventions(root, tree)
     if "node" in detected:
@@ -2343,6 +2361,8 @@ def infer(repo: str | Path, *, max_files: int = 20_000) -> ManifestProposal:
     if "dotnet" in detected:
         dotnet_cmds, dotnet_note = _dotnet_conventions(root, tree)
         commands += dotnet_cmds
+        # what a convention cites IS the file it names
+        dotnet_target = dotnet_cmds[0].evidence.path if dotnet_cmds else ""
 
     fields: dict[str, Proposal] = {}
     fields["base_branch"] = _base_branch(root)
@@ -2428,7 +2448,10 @@ def infer(repo: str | Path, *, max_files: int = 20_000) -> ManifestProposal:
         commands, test_cmd, ci_read, ci_seen, tree)
     notes += setup_questions
 
-    components_proposal, cannot = _components_proposal(stacks)
+    components_proposal, cannot = _components_proposal(
+        stacks, dotnet_target=dotnet_target,
+        declared={name.removeprefix("validate.") for name, field in fields.items()
+                  if name.startswith("validate.") and field.known})
     fields["components"] = components_proposal
 
     # THE FIFTH FIELD, read from the same walk and with the same contract — files only, nothing
@@ -2591,6 +2614,8 @@ def propose(repo_path: str | Path) -> dict[str, dict[str, Any]]:
             for name, body in sorted(components.value.items()):
                 for attribute in ("path", "stack"):
                     emit(f"components.{name}.{attribute}", components, body[attribute])
+                for role, command in (body.get("validate") or {}).items():
+                    emit(f"components.{name}.validate.{role}", components, command)
         else:
             # `{}` and `None` both arrive here and they are NOT the same statement — `{}` is
             # "we read it: one stack, repo-wide gates are right" (and it is `observed`), `None` is
@@ -2670,13 +2695,19 @@ def render_yaml(proposal: ManifestProposal) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _render_components(value: dict[str, dict[str, str]]) -> list[str]:
+def _render_components(value: dict[str, dict[str, str | dict[str, str]]]) -> list[str]:
     if not value:
         return ["components: {}"]
     out = ["components:"]
     for name in sorted(value):
         out.append(f"  {name}:")
         for key in sorted(value[name]):
+            if isinstance(value[name][key], dict):
+                out.append(f"    {key}:")
+                # JSON's quoting is YAML's too, and a filter has quotes of its own
+                out += [f"      {role}: {json.dumps(command, ensure_ascii=False)}"
+                        for role, command in value[name][key].items()]
+                continue
             out.append(f"    {key}: {value[name][key]}")
     return out
 

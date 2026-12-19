@@ -451,15 +451,19 @@ def test_several_dotnet_entry_points_and_no_solution_is_a_question_not_a_coin_fl
 # --- 5. what the schema cannot say -------------------------------------------------------
 
 
-def test_a_stack_with_no_preset_is_declared_inexpressible_rather_than_dropped(dotnet_repo: Path):
-    """Client 2 entirely. `available_stacks()` ships node/python/security-oss/terraform and
-    `Component` requires BOTH `path` and `stack`, so a .NET area cannot be declared at all.
-    Emitting a component anyway writes YAML `conformance` refuses; saying nothing hides it."""
-    proposal = infer(dotnet_repo)
-    dotnet = [s for s in proposal.stacks if s.stack == "dotnet"]
-    assert dotnet and dotnet[0].expressible is False
+def test_a_stack_with_no_preset_is_declared_inexpressible_rather_than_dropped(tmp_path: Path):
+    """`Component` requires BOTH `path` and `stack`, so an area whose stack ships no preset cannot
+    be declared at all. Emitting a component anyway writes YAML `conformance` refuses; saying
+    nothing hides it. (.NET was this case until its preset shipped, #1289.)"""
+    root = tmp_path / "java-shape"
+    root.mkdir()
+    _git(root)
+    _write(root, "pom.xml", "<project></project>\n")
+    proposal = infer(root)
+    java = [s for s in proposal.stacks if s.stack == "java"]
+    assert java and java[0].expressible is False
     assert proposal.cannot_express, "a stack with no preset vanished from the report"
-    assert "dotnet" in proposal.cannot_express[0]
+    assert "java" in proposal.cannot_express[0]
     assert "repo-wide" in proposal.cannot_express[0], "the block must name the expressible answer"
 
 
@@ -499,7 +503,7 @@ def test_a_polyglot_repo_with_one_inexpressible_area_refuses_a_partial_map(tmp_p
     root.mkdir()
     _git(root)
     _write(root, "api/pyproject.toml", "[project]\nname='api'\nversion='0'\n")
-    _write(root, "svc/Svc.csproj", "<Project></Project>\n")
+    _write(root, "svc/pom.xml", "<project></project>\n")
 
     proposal = infer(root)
     components = proposal.fields["components"]
@@ -507,7 +511,7 @@ def test_a_polyglot_repo_with_one_inexpressible_area_refuses_a_partial_map(tmp_p
     # NOT `{}`. See `test_a_refused_components_field_is_none_and_never_an_empty_map` below.
     assert components.value is None
     assert "PARTIAL" in components.note
-    assert any("dotnet" in entry for entry in proposal.cannot_express)
+    assert any("java" in entry for entry in proposal.cannot_express)
 
 
 @pytest.mark.parametrize(
@@ -515,7 +519,7 @@ def test_a_polyglot_repo_with_one_inexpressible_area_refuses_a_partial_map(tmp_p
     [
         # polyglot with an area that has no preset — there ARE components, we cannot say them
         ("half-expressible", {"api/pyproject.toml": "[project]\nname='a'\nversion='0'\n",
-                              "svc/Svc.csproj": "<Project></Project>\n"}),
+                              "svc/pom.xml": "<project></project>\n"}),
         # a stack rooted at `/` — its glob would be `**` and would overlap everything
         ("rooted-at-slash", {"pyproject.toml": "[project]\nname='a'\nversion='0'\n",
                              "infra/main.tf": 'resource "null_resource" "x" {}\n'}),
