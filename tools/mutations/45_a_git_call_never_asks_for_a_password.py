@@ -33,7 +33,9 @@ MUTATIONS = [
 
     # 2. the merge order
     ("the cache's `_git` lets the process and the caller turn the prompt back on", CACHE,
-     'env={**os.environ, **(env or {}),\n'
+     # RE-PINNED 2026-12-19 (#400): a question about a served tree is asked over another base
+     'env={**(os.environ if base is None else base),\n'
+     '                                                  **(env or {}),\n'
      '                                                  "GIT_TERMINAL_PROMPT": "0",\n'
      '                                                  "GCM_INTERACTIVE": "never"})',
      'env={"GIT_TERMINAL_PROMPT": "0",\n'

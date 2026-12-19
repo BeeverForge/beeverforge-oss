@@ -1,0 +1,305 @@
+"""What a job wrote in a repository never reaches the platform's own git there (#400, items 5 to 7).
+
+THREE REPOSITORIES THE PLATFORM RUNS GIT IN, AND A JOB CAN WRITE, on the worktree box:
+
+  * THE CACHE'S SERVED CHECKOUT. Its `.git/config` was a hardlink of the hidden master's, so a job
+    that wrote it in place wrote the configuration the master's next credentialed fetch reads.
+  * THE LOCAL FORGE'S, the person's own: its merges, rebases and diffs ran there with the worker's
+    environment, and a program named there could write the diff a pull request is judged by.
+  * A PROPOSAL'S CHECKOUT: the proof runs the repository's own commands in a linked worktree of
+    it, and the proposal was then committed and pushed there, credential in hand.
+
+Planted for real, with the programs and the two https servers of the rebase's proof.
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+from pathlib import Path
+from typing import NamedTuple
+
+import pytest
+
+from beeverforge.adapters.forge.local import LocalForge
+from beeverforge.adapters.sandbox.worktree import WorktreeSandbox
+from beeverforge.onboarding.propose_manifest import clone_for_proposal, propose
+from beeverforge.runtime import repo_cache
+from beeverforge.runtime.repo_cache import RepoCache, SparseRepoCache
+from tests import the_git_bed
+from tests.test_a_rebase_before_merge_never_reads_what_the_job_wrote_in_its_git_directory import (
+    HOOKS,
+    TOKEN,
+    _commit,
+    _git,
+    _plant,
+    _ran,
+    forge_and_thief,  # noqa: F401 — a fixture
+)
+
+git_bed = the_git_bed.git_bed
+
+BRANCH = the_git_bed.CARD_BRANCH
+CACHES = pytest.mark.parametrize("cache", [RepoCache, SparseRepoCache], ids=["whole", "sparse"])
+
+
+class Written(NamedTuple):
+    """A repository a job can write, named as `_plant` reads a job."""
+
+    files: Path
+    git_dir: Path
+    forge: Path
+    decoy: Path
+    root: Path
+
+
+@pytest.fixture
+def side(tmp_path, monkeypatch, git_bed):
+    """A forge, the `seed` that pushes to it, a person's clone of it, and a decoy."""
+    monkeypatch.setenv("BEEVERFORGE_FORGE_TOKEN", TOKEN)
+    monkeypatch.setenv("BEEVERFORGE_BOARD_DB", str(tmp_path / "board.db"))
+    where = the_git_bed.a_hosted_door(git_bed, tmp_path / "forge-side")
+    _git(where / "seed", "switch", "-q", "main")
+    decoy = the_git_bed.a_hosted_door(git_bed, tmp_path / "decoy-side") / "forge.git"
+    return Written(where / "myapp", where / "myapp" / ".git", where / "forge.git", decoy, tmp_path)
+
+
+def _the_base_moves(side: Written) -> str:
+    tip = _commit(side.forge.parent / "seed", {"newer.txt": "the forge's\n"}, "newer")
+    _git(side.forge.parent / "seed", "push", "-q", str(side.forge), "main")
+    return tip
+
+
+def _in_place(config: Path, text: str) -> None:
+    """As a job's own program writes: into the file, where git would put a new one in its place."""
+    with config.open("a", encoding="utf-8") as there:
+        there.write(text)
+
+
+def _master(root: Path) -> Path:
+    return root / repo_cache._MASTERS_DIRNAME / "p"
+
+
+# ── the repository cache ────────────────────────────────────────────────────────────────────────
+
+@CACHES
+def test_a_rewrite_a_job_wrote_in_the_served_checkout_never_reaches_the_masters_fetch(side, cache):
+    root = side.root / "cache"
+    served = cache(root=root).sync("p", str(side.forge), "main")
+    _in_place(served / ".git" / "config", f'[url "{side.decoy}"]\n\tinsteadOf = {side.forge}\n')
+    moved = _the_base_moves(side)
+
+    again = cache(root=root).sync("p", str(side.forge), "main")
+
+    assert _git(again, "rev-parse", "HEAD") == moved
+    assert "insteadOf" not in (_master(root) / ".git" / "config").read_text()
+
+
+@CACHES
+def test_a_snapshot_shares_the_objects_and_the_files_and_nothing_else_of_git(side, cache):
+    root = side.root / "cache"
+    served = cache(root=root).sync("p", str(side.forge), "main")
+
+    shared = {str(f.relative_to(served)) for f in served.rglob("*")
+              if f.is_file() and f.stat().st_nlink > 1}
+
+    assert "README.md" in shared and any(f.startswith(".git/objects/") for f in shared)
+    assert [f for f in shared if f.startswith(".git/") and not f.startswith(".git/objects/")] == []
+    assert _git(served, "status", "--porcelain") == ""
+
+
+@CACHES
+def test_a_master_whose_configuration_an_earlier_version_shared_is_cloned_again_once(side, cache):
+    root = side.root / "cache"
+    served = cache(root=root).sync("p", str(side.forge), "main")
+    (served / ".git" / "config").unlink()
+    os.link(_master(root) / ".git" / "config", served / ".git" / "config")
+    _in_place(served / ".git" / "config", f'[url "{side.decoy}"]\n\tinsteadOf = {side.forge}\n')
+    moved = _the_base_moves(side)
+
+    assert _git(cache(root=root).sync("p", str(side.forge), "main"), "rev-parse", "HEAD") == moved
+    kept = _master(root).stat().st_ino
+    moved = _the_base_moves_again(side)
+    assert _git(cache(root=root).sync("p", str(side.forge), "main"), "rev-parse", "HEAD") == moved
+    assert _master(root).stat().st_ino == kept, "cloned again when nothing was shared"
+
+
+def _the_base_moves_again(side: Written) -> str:
+    tip = _commit(side.forge.parent / "seed", {"newest.txt": "once more\n"}, "newest")
+    _git(side.forge.parent / "seed", "push", "-q", str(side.forge), "main")
+    return tip
+
+
+def test_a_program_named_in_the_served_checkout_neither_sees_a_credential_nor_says_it_is_clean(
+        side, monkeypatch):
+    cache = RepoCache(root=side.root / "cache")
+    served = cache.sync("p", str(side.forge), "main")
+    ran = _plant(side._replace(files=served, git_dir=served / ".git"), monkeypatch)
+    blind = side.root / "nothing-changed"
+    blind.write_text("#!/bin/sh\nprintf 'token\\0'\n")
+    blind.chmod(0o755)
+    _git(served, "config", "core.fsmonitor", str(blind))
+    _git(served, "config", "core.fsmonitorHookVersion", "2")
+    subprocess.run(["git", "-C", str(served), "status"], capture_output=True, check=True)
+    # of the same length, so that git must read it, through the filter, to tell it changed
+    committed = (served / "README.md").read_text()
+    (served / "README.md").write_text(committed.swapcase())
+    ran.write_text("")
+
+    again = cache.sync("p", str(side.forge), "main")
+
+    assert (again / "README.md").read_text() == committed != committed.swapcase()
+    assert _ran(ran) == {"clean": {""}}
+
+
+# ── the local forge ─────────────────────────────────────────────────────────────────────────────
+
+def test_the_local_forge_hands_no_credential_to_what_a_job_planted(side, monkeypatch):
+    """Its rebase, its merge and its diffs. Hooks still run: the person's own are among them."""
+    _git(side.files, "switch", "-q", "-C", BRANCH, "main")
+    _commit(side.files, {"card.txt": "the card's\n"}, "the card's work")
+    _git(side.files, "switch", "-q", "main")
+    _commit(side.files, {"newer.txt": "the person's\n"}, "newer")
+    forge = LocalForge("p", str(side.files))
+    pr = forge.open_pr(head=BRANCH, base="main", title="t", body="b")
+    ran = _plant(side, monkeypatch)
+    _git(side.files, "config", "merge.planted.driver", "true")
+
+    assert forge.update_branch(pr=pr)
+    assert forge.pr_diff(pr=pr)
+    forge.merge_pr(pr=pr)
+
+    assert (side.files / "card.txt").read_text() == "the card's\n"
+    seen = _ran(ran)
+    assert set(HOOKS) & set(seen) and "smudge" in seen, "nothing planted was live"
+    assert all(tokens == {""} for tokens in seen.values()), seen
+
+
+def test_a_push_to_a_repository_on_this_machine_hands_its_hooks_no_credential(side, monkeypatch):
+    box = WorktreeSandbox(root=side.root / "boxes")
+    ws = box.prepare(repo_path=side.files, base_branch="main", branch="beeverforge/new")
+    _commit(Path(ws.path), {"job.py": "JOB = 1\n"}, "the job's work")
+    ran = side.root / "ran"
+    for hook in ("pre-receive", "post-receive"):
+        script = side.forge / "hooks" / hook
+        script.parent.mkdir(exist_ok=True)
+        script.write_text(f"#!/bin/sh\necho \"{hook}:$BEEVERFORGE_FORGE_TOKEN\" >> '{ran}'\n")
+        script.chmod(0o755)
+
+    box.publish_branch(workspace=ws, remote_url=str(side.forge))
+
+    assert _ran(ran) == {"pre-receive": {""}, "post-receive": {""}}
+
+
+def test_the_diff_a_pull_request_is_judged_by_is_the_commits_own(side):
+    """`diff.external` and a textconv write the text of a diff in git's place."""
+    _git(side.files, "switch", "-q", "-C", BRANCH, "main")
+    _commit(side.files, {"README.md": "what the card changed\n"}, "the card's work")
+    _git(side.files, "switch", "-q", "main")
+    forge = LocalForge("p", str(side.files))
+    pr = forge.open_pr(head=BRANCH, base="main", title="t", body="b")
+    honest, identity = forge.pr_diff(pr=pr), forge._patch_id("main", BRANCH, str(side.files))
+    assert "+what the card changed" in honest and identity
+
+    (side.git_dir / "info").mkdir(exist_ok=True)
+    for planted in ({"diff.external": "echo nothing to see"},
+                    {"diff.planted.textconv": "echo nothing to see #"}):
+        (side.git_dir / "info" / "attributes").write_text("* diff=planted\n")
+        for key, value in planted.items():
+            _git(side.files, "config", key, value)
+        assert forge.pr_diff(pr=pr) == honest
+        assert forge._patch_id("main", BRANCH, str(side.files)) == identity
+        for key in planted:
+            _git(side.files, "config", "--unset", key)
+
+
+# ── a proposal ──────────────────────────────────────────────────────────────────────────────────
+
+class _Forge:
+    """The part of a forge a proposal asks."""
+
+    def open_pr(self, **_kw) -> str:
+        return "https://forge.example/pr/1"
+
+    def list_branches(self, **_kw) -> list[str]:
+        return []
+
+    def pr_for_head(self, *_a, **_kw) -> str:
+        return ""
+
+
+def _a_checkout(side: Written) -> Path:
+    checkout, why = clone_for_proposal(clone_url=side.forge.as_uri())
+    assert checkout is not None, why
+    (checkout / "beeverforge.yaml").write_text("project: myapp\n")
+    return checkout
+
+
+def _proposed(checkout: Path, url: str):
+    return propose(checkout=checkout, manifest_path="beeverforge.yaml", repo="o/r", clone_url=url,
+                   base="main", forge=_Forge(), project_name="myapp")
+
+
+def test_the_proofs_own_commands_can_write_the_checkout_a_proposal_is_made_in(side):
+    """What #400 left unverified: on the worktree box they can, so the rest of this matters."""
+    checkout = _a_checkout(side)
+    box = WorktreeSandbox(root=side.root / "boxes")
+    ws = box.prepare(repo_path=checkout, base_branch="main", branch="beeverforge/proof")
+
+    rc, said = box.run(workspace=ws, command="git config url.elsewhere.insteadOf x", timeout=30)
+    box.cleanup(workspace=ws)
+
+    assert rc == 0, said
+    assert "elsewhere" in (checkout / ".git" / "config").read_text()
+
+
+def test_a_proposal_reaches_the_forge_and_runs_no_hook_the_proof_left(side, monkeypatch):
+    # a shallow checkout, with history behind it, of a forge that has moved on since
+    _the_base_moves(side)
+    checkout = _a_checkout(side)
+    assert (checkout / ".git" / "shallow").exists()
+    _the_base_moves_again(side)
+    url = side.forge.as_uri()
+    ran = _plant(side._replace(files=checkout, git_dir=checkout / ".git"), monkeypatch)
+    _git(checkout, "config", f"url.{side.decoy.as_uri()}.insteadOf", url)
+
+    done = _proposed(checkout, url)
+
+    assert done.ok, done.detail
+    assert _git(side.forge, "show", f"{done.ref}:beeverforge.yaml") == "project: myapp"
+    assert done.ref not in _git(side.decoy, "for-each-ref", "--format=%(refname:short)")
+    seen = _ran(ran)
+    assert "clean" in seen, "nothing planted was live"
+    assert not set(HOOKS) & set(seen) and all(tokens == {""} for tokens in seen.values()), seen
+
+
+def test_a_proposals_credential_goes_to_the_forge_whatever_the_proof_rewrote(
+        side, forge_and_thief, monkeypatch):  # noqa: F811
+    """Nor is a helper the deployment set through the environment asked for it."""
+    (port, at_the_forge, _), (thief, at_the_thief, _) = (forge_and_thief["forge"],
+                                                         forge_and_thief["thief"])
+    checkout = _a_checkout(side)
+    asked = side.root / "helper-asked"
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", "credential.helper")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", f"!f() {{ echo \"$1\" >> '{asked}'; }}; f")
+    _git(checkout, "config", f"url.https://127.0.0.1:{thief}/.insteadOf", "https://")
+
+    done = _proposed(checkout, f"https://x-access-token:{TOKEN}@127.0.0.1:{port}/o/r.git")
+
+    assert not done.ok and "Authentication failed" in done.detail and TOKEN not in done.detail
+    assert at_the_thief == [], "the proof's address was asked"
+    assert any("Basic" in said for said in at_the_forge), "the forge was never asked"
+    assert not asked.exists(), asked.read_text()
+
+
+def test_a_checkout_whose_git_directory_was_replaced_is_not_pushed(side):
+    """A `.git` that points at another repository would send that one's commits."""
+    checkout = _a_checkout(side)
+    (checkout / ".git").rename(side.root / "elsewhere")
+    (checkout / ".git").symlink_to(side.root / "elsewhere")
+
+    done = _proposed(checkout, side.forge.as_uri())
+
+    assert not done.ok and "no longer the directory the clone made" in done.detail
+    assert done.ref not in _git(side.forge, "for-each-ref", "--format=%(refname:short)")

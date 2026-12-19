@@ -67,8 +67,9 @@ MUTATIONS = [
      "    if False:"),
 
     ("the next turn clones every source again instead of bringing it up to date", CACHE,
-     '        if branch and (master / ".git").exists():',
-     "        if False:"),
+     # RE-PINNED 2026-12-19 (#400): nor one whose configuration an earlier version shared
+     '        if (branch and (master / ".git").exists()\n',
+     "        if (False\n"),
 
     # ── 3. a missing source is named, with why ─────────────────────────────────────────────────
     ("the prompt drops the list of sources that could not be opened", ROLE,

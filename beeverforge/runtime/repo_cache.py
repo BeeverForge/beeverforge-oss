@@ -37,8 +37,8 @@ ticket text, which anyone able to file an issue can write, so a ticket instructi
 `.git/config` and repeat what it finds would exfiltrate a live App token into a public comment. So
 `origin` is rewritten to the tokenless URL immediately after cloning, and every later fetch passes
 the credentialed URL as an argument instead — which git does not persist. (The Slack bot already
-scrubbed for exactly this reason; the cache had not.) Snapshots hardlink the master's config, so
-they inherit the scrubbed remote.
+scrubbed for exactly this reason; the cache had not.) A snapshot's config is a copy of the
+master's, so it names the scrubbed remote too.
 """
 
 from __future__ import annotations
@@ -52,7 +52,7 @@ import shutil
 import subprocess
 import time
 import uuid
-from collections.abc import Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
 from beeverforge import gitcredential, gitowner, gitpin
@@ -167,13 +167,14 @@ def _scrub_remote(path: Path, clone_url: str) -> None:
         _git(gitpin.pinned(["remote", "set-url", "--", "origin", public]), cwd=path)
 
 
-def _git(args: list[str], cwd: Path | None = None,
-         env: dict[str, str] | None = None) -> tuple[int, str]:
+def _git(args: list[str], cwd: Path | None = None, env: dict[str, str] | None = None,
+         base: Mapping[str, str] | None = None) -> tuple[int, str]:
     # The credential prompt is off, merged last so neither the caller nor the process turns it
     # back on: a call with no credential would wait on `Username for ...` at the terminal, and
     # the worker until the timeout.
     p = subprocess.run(["git", *gitpin.HOOKLESS, *args], cwd=cwd, capture_output=True, text=True,
-                       timeout=_GIT_TIMEOUT, env={**os.environ, **(env or {}),
+                       timeout=_GIT_TIMEOUT, env={**(os.environ if base is None else base),
+                                                  **(env or {}),
                                                   "GIT_TERMINAL_PROMPT": "0",
                                                   "GCM_INTERACTIVE": "never"})
     return p.returncode, (p.stdout or "") + (p.stderr or "")
@@ -219,7 +220,16 @@ def _is_object_name(text: str) -> bool:
 
 
 def _worktree_dirty(path: Path) -> bool:
-    rc, out = _git(["status", "--porcelain"], cwd=path)
+    """Whether anything in `path` differs from its commit.
+
+    IN THE ENVIRONMENT A JOB HAS, NOT THE WORKER'S (#400). On the worktree box the jobs of a project
+    write in the served tree's git directory, and `status` runs the filters its configuration
+    names. `core.fsmonitor` is off (empty: before git 2.36 `false` is a program's name), because
+    the program named there also answers what changed."""
+    from beeverforge.adapters.sandbox.worktree import _scrubbed_env
+
+    rc, out = _git(["-c", "core.fsmonitor=", "status", "--porcelain"], cwd=path,
+                   base=_scrubbed_env())
     return rc != 0 or bool(out.strip())
 
 
@@ -319,6 +329,40 @@ def _kept(exc: Exception) -> slice:
     return slice(None) if isinstance(exc, gitowner.Refused) else _GITS_TAIL
 
 
+def _link_or_copy(master: Path) -> Callable[[str, str], object]:
+    """How a snapshot of `master` takes each file: a hardlink for a working-tree file or an object,
+    which git only ever replaces whole, and a copy for the rest of `.git`.
+
+    A LINKED `.git/config` WAS THE MASTER'S OWN (#400). Git replaces that file too, but a job on the
+    worktree box is not git: one that wrote it in place wrote the configuration of the hidden
+    master, whose next fetch carries the forge's credential. The rest (HEAD, the refs, the index,
+    `info/`, hooks) is as small, and nothing a job writes there should reach the master either.
+    Git LFS keeps its objects under `.git/lfs`, by content, as git does its own."""
+    git_dir = master / ".git"
+    shared = tuple(f"{git_dir / name}{os.sep}" for name in ("objects", "lfs"))
+
+    def take(source: str, target: str) -> object:
+        if source.startswith(f"{git_dir}{os.sep}") and not source.startswith(shared):
+            return shutil.copy2(source, target)
+        return os.link(source, target)
+
+    return take
+
+
+def _a_snapshot_holds_its_configuration(master: Path) -> bool:
+    """Whether the file `master` reads its configuration from is also in a snapshot: a version
+    before #400 linked it there, so a job may have written it. Such a master is cloned again, once:
+    the snapshots made from then on hold a copy."""
+    try:
+        shared = (master / ".git" / "config").stat().st_nlink > 1
+    except OSError:
+        return False
+    if shared:
+        log.info("BEEVERFORGE_CACHE: %s shares its git configuration with a checkout jobs could "
+                 "write, as earlier versions left it, so it is cloned again", master)
+    return shared
+
+
 class RepoCache:
     def __init__(self, root: Path | None = None) -> None:
         self.root = Path(root) if root else default_root()
@@ -368,6 +412,7 @@ class RepoCache:
         # throw away a working checkout.
         wanted = base_branch or remote_default_branch(clone_url) or current_branch(master)
         if not (wanted and (master / ".git").exists()
+                and not _a_snapshot_holds_its_configuration(master)
                 and self._reset(master, wanted, clone_url)):
             # missing or corrupt → drop and reclone (the degrade ladder's middle rung).
             # Only the hidden master is dropped; the served tree stays whole throughout. A source
@@ -473,7 +518,8 @@ class RepoCache:
 
         Hardlinks, not copies: git never modifies a working-tree or object file in place (it
         unlinks and recreates), so a snapshot stays frozen while the master moves on, at the cost
-        of directory metadata only. The displaced tree is parked under the grace window rather
+        of directory metadata and of the few small files of `.git` that are copied
+        (`_link_or_copy`). The displaced tree is parked under the grace window rather
         than deleted, because a reader may still hold it. The swap itself is two renames — a
         name-based reader can catch a sub-millisecond gap between them and degrade exactly as it
         already must for any sync that returns None."""
@@ -481,7 +527,8 @@ class RepoCache:
         staging_root.mkdir(parents=True, exist_ok=True)
         stage = staging_root / f"{project}{_SLOT_SEP}{uuid.uuid4().hex[:8]}"
         try:
-            shutil.copytree(master, stage, symlinks=True, copy_function=os.link)
+            shutil.copytree(master, stage, symlinks=True,
+                            copy_function=_link_or_copy(master))
         except OSError as exc:
             # A FILESYSTEM WITHOUT HARDLINKS STILL GETS A CORRECT SNAPSHOT, AND IS TOLD WHAT IT
             # COSTS. This fallback was silent, and every sentence above about "metadata, not
@@ -898,7 +945,8 @@ class SparseRepoCache(RepoCache):
         branch, tip = _remote_tip(public, base_branch, env, option)
         branch = branch or current_branch(master)
         ready = False
-        if branch and (master / ".git").exists():
+        if (branch and (master / ".git").exists()
+                and not _a_snapshot_holds_its_configuration(master)):
             # UNMOVED, AND WHOLE. The tip the forge names is the commit the master stands on, on
             # that branch, with nothing out of place — a checkout this process was killed in the
             # middle of stands on the right commit with a torn tree, and is checked out again.

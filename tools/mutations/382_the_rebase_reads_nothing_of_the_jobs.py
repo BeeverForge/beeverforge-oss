@@ -27,6 +27,7 @@ TEST = "tests/test_a_rebase_before_merge_never_reads_what_the_job_wrote_in_its_g
 BOX = "beeverforge/adapters/sandbox/worktree.py"
 CONTAINER = "beeverforge/adapters/sandbox/container.py"
 FETCH = "beeverforge/adapters/sandbox/host_fetch.py"
+PUSH = "beeverforge/adapters/sandbox/host_push.py"
 BASE_RED = "beeverforge/orchestrator/base_red.py"
 
 
@@ -140,9 +141,9 @@ MUTATIONS = [
      _t("test_a_helper_the_deployment_set_is_not_asked_for_the_forges_credential")),
 
     # ── 7. a clone made short ──────────────────────────────────────────────────────────────────
-    ("a shallow clone's history is walked past its end", FETCH,
-     "        _where_its_history_ends(git_dir, own)\n        env = _reaching(target, env,",
-     "        env = _reaching(target, env,",
+    # in `host_push` since #400: the push needs it too
+    ("a shallow clone's history is walked past its end", PUSH,
+     "        _where_its_history_ends(git_dir, own)\n", "",
      _t("test_a_shallow_clone_is_rebased_and_one_that_lost_its_boundary_says_so")),
     ("a partial clone's missing version is asked of nobody", FETCH,
      '        for key, value in (("url", target), ("promisor", "true")):',

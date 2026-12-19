@@ -185,17 +185,18 @@ MUTATIONS = [
 
     # ── the onboarding: the manifest proposal, the context onboarding and the reachability probe
     # share the proposal's runner ──────────────────────────────────────────────────────────────
+    # RE-PINNED 2026-12-19 (#400): a call in the proposal's checkout brings its own environment
     ("a manifest proposal's git runner asks the operator's helper", PROPOSE_FILE,
-     "                           env=gitcredential.forge_env(gitcredential.reached(args)))",
-     "                           env=None)", PROPOSAL),
+     "                               env=env or gitcredential.forge_env(gitcredential.reached(args)))",
+     "                               env=env)", PROPOSAL),
 
     ("the context's reachability probe asks the operator's helper", PROPOSE_FILE,
-     "                           env=gitcredential.forge_env(gitcredential.reached(args)))",
-     "                           env=None)", REACHABILITY),
+     "                               env=env or gitcredential.forge_env(gitcredential.reached(args)))",
+     "                               env=env)", REACHABILITY),
 
     ("the context onboarding's clone asks the operator's helper", PROPOSE_FILE,
-     "                           env=gitcredential.forge_env(gitcredential.reached(args)))",
-     "                           env=None)", CONTEXT_ONBOARDING),
+     "                               env=env or gitcredential.forge_env(gitcredential.reached(args)))",
+     "                               env=env)", CONTEXT_ONBOARDING),
 
     # ── product/onboard.py and product/before_code.py ─────────────────────────────────────────
     ("seeding a context repository clones and pushes asking the operator's helper",
