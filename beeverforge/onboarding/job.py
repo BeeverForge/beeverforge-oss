@@ -107,15 +107,18 @@ class Job:
             spend["cost_usd"] = round(spend["cost_usd"] + cost_usd, 6)
         self._write()
 
-    def at(self, repo: str, step: str) -> None:
-        """`repo` is at `step`: what came before it in the repository has run."""
+    def at(self, repo: str, step: str, *, ran: list[dict] | None = None) -> None:
+        """`repo` is at `step`: what came before it in the repository has run, and came to what
+        `ran` says where the caller already knows."""
         row = self._row(repo)
         row["state"] = RUNNING
+        known = {s["step"]: s for s in ran or []}
         for one in row["steps"]:
             if one["step"] == step:
                 one["state"] = RUNNING
                 break
-            one["state"] = DONE
+            over = known.get(one["step"], {"state": DONE, "said": ""})
+            one.update(state=over["state"], said=over["said"])
         self._write()
 
     def ended(self, repo: str, *, ok: bool, steps: list[dict], pr: str = "") -> None:
@@ -205,10 +208,15 @@ def _files(folder: Path) -> list[Path]:
 
 
 def _forget_the_oldest(folder: Path) -> None:
+    """One that cannot be removed stays, and is said: no onboarding fails over an old record."""
     for path in _files(folder)[KEPT:]:
-        if not _alive(path):
+        if _alive(path):
+            continue
+        try:
             path.unlink(missing_ok=True)
             Path(lock_beside(path).path).unlink(missing_ok=True)
+        except OSError as exc:
+            log.warning("the old onboarding record %s could not be removed (%s)", path, exc)
 
 
 def read_record(project, run: str = "") -> dict | None:

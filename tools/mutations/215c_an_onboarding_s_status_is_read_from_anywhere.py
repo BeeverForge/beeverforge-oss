@@ -4,7 +4,7 @@ Run:  .venv/bin/python tools/mutate.py \
       tools/mutations/215c_an_onboarding_s_status_is_read_from_anywhere.py
 
 Rows 1-5 are what is said of a run. Rows 6-8 are the row the panel asks. Rows 9-10 are the verb
-beside the command it shares a word with.
+beside the command it shares a word with. Row 11 is the reference.
 """
 
 TEST = "tests/test_an_onboarding_s_status_is_read_from_anywhere.py"
@@ -12,6 +12,7 @@ TEST = "tests/test_an_onboarding_s_status_is_read_from_anywhere.py"
 JOB = "beeverforge/onboarding/job.py"
 ROWS = "beeverforge/actions/catalog.py"
 CLI = "beeverforge/cli.py"
+DOCS = "docs/reference/the-front-end-api.md"
 
 RUNS = TEST + "::test_the_panel_and_the_verb_read_a_run_while_it_goes_on"
 FAILED = TEST + "::test_a_repository_that_failed_says_at_which_step_and_why"
@@ -50,4 +51,8 @@ MUTATIONS = [
     ("the word is taken wherever it stands", CLI,
      "        if args[:1] == [\"status\"]:\n", "        if \"status\" in args:\n",
      TEST + "::test_the_onboarding_itself_is_asked_for_as_it_was"),
+    ("the reference says the read's rules inside the onboarding's", DOCS,
+     "The row is the floor's, for an admin.\n\n`onboard_status` (",
+     "The row is the floor's, for an admin.\n`onboard_status` (",
+     TEST + "::test_the_reference_says_each_row_s_rules_in_its_own_paragraph"),
 ]

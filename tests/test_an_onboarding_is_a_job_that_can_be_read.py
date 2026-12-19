@@ -7,6 +7,7 @@ onboarded end to end. The forge, the box's proof and the context half are stood 
 
 from __future__ import annotations
 
+import os
 import signal
 import subprocess
 import sys
@@ -72,6 +73,29 @@ def test_a_repository_s_steps_are_read_while_it_is_onboarded(wired, monkeypatch,
         "": "running", "read": "done", "manifest": "done", "proof": "running", "map": "waiting",
         "pull_request": "waiting"}
     assert set(_states(at, "acme/gone").values()) == {"waiting"}
+
+
+def test_a_preview_in_course_is_the_step_that_is_running(monkeypatch):
+    """Its proposal asks the forge, and while it did the status still said `pull_request` was
+    running. What ran before it says what it came to, a failed proof included."""
+    from beeverforge.onboarding import preview_propose
+
+    seen: list[dict] = []
+
+    def declared(_project, repo, **_kw):
+        return ob.RepoOutcome(repo=repo, proof="failed", manifest_already_there=True,
+                              detail="its box is not proven")
+
+    def open_preview(project, _repo):
+        seen.append(job.read_record(project))
+        return preview_propose.Outcome(ok=True, url="https://forge/acme/api/2")
+
+    _onboard(monkeypatch, declared, repos=["acme/api"], with_preview=True,
+             open_preview=open_preview)
+
+    at = _states(seen[0], "acme/api")
+    assert [s for s, state in at.items() if state == "running"] == ["", "preview"], at
+    assert at["proof"] == "failed", at
 
 
 def test_the_context_is_part_of_what_is_waited_for(monkeypatch):
@@ -197,6 +221,20 @@ def test_the_oldest_records_are_removed_and_a_run_in_course_never_is(monkeypatch
         assert kept == {"first", "r3", "r4", "r5"}
         assert job.read_record(measured._project(), "first")["state"] == "running"
     assert not list(job._folder(measured._project()).glob("r0*")), "its lock file stayed"
+
+
+def test_an_old_record_that_cannot_be_removed_never_stops_the_onboarding(monkeypatch, caplog):
+    """A folder where a record should be: removing it as a file is refused, on any system."""
+    monkeypatch.setattr(job, "KEPT", 1)
+    stuck = job._folder(measured._project()) / "stuck.json"
+    stuck.mkdir(parents=True)
+    os.utime(stuck, (1, 1))
+
+    document = _onboard(monkeypatch, _fine)
+
+    assert document["ok"] and stuck.is_dir(), document["detail"]
+    assert job.read_record(measured._project(), document["run"])["state"] == "done"
+    assert "stuck.json could not be removed" in caplog.text
 
 
 def test_a_record_that_cannot_be_written_never_stops_the_onboarding(monkeypatch, caplog):

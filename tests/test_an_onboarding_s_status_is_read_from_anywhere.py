@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from pathlib import Path
 
 import click
 import pytest
@@ -172,6 +173,20 @@ def test_reading_it_takes_no_authority_and_starts_nothing(registered, monkeypatc
 
     assert out.ok, out.message
     assert asyncio.run(actions.perform("onboard", by=reader, project=registered.name)).ok is False
+
+
+def test_the_reference_says_each_row_s_rules_in_its_own_paragraph():
+    """Written into the middle of `onboard`'s, the paragraph said the read asks for no authority
+    and then that it is for an admin."""
+    reference = Path(__file__).resolve().parents[1] / "docs" / "reference" / "the-front-end-api.md"
+    paragraphs = [" ".join(p.split()) for p in reference.read_text("utf-8").split("\n\n")]
+
+    status, = [p for p in paragraphs if p.startswith("`onboard_status` (")]
+    onboard, = [p for p in paragraphs if "`data.repos` holds each `{repo, ok, pr, existed" in p]
+
+    assert "It asks for no authority" in status
+    assert "for an admin" not in status and "no_code_yet" not in status, status
+    assert onboard.endswith("The row is the floor's, for an admin."), onboard
 
 
 def test_the_onboarding_itself_is_asked_for_as_it_was(registered, monkeypatch):

@@ -1782,6 +1782,7 @@ def _each_step(project, journal: _Journal, record: job.Job, documents: list[dict
             journal.step(repo, done)
         if with_preview:
             _go_on(abandoned, f"proposing the preview of {repo}")
+            record.at(repo, PREVIEW, ran=steps)
             record.doing(f"{repo}: proposing its preview")
             try:
                 preview = _preview_step(project, repo, outcome, open_preview)

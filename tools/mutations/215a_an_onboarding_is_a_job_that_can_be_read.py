@@ -3,8 +3,8 @@
 Run:  .venv/bin/python tools/mutate.py \
       tools/mutations/215a_an_onboarding_is_a_job_that_can_be_read.py
 
-Rows 1-5 are the record while the run goes on. Rows 6-13 are how it ends, its process's death
-included. Rows 14-17 are the records kept.
+Rows 1-7 are the record while the run goes on. Rows 8-15 are how it ends, its process's death
+included. Rows 16-20 are the records kept.
 """
 
 TEST = "tests/test_an_onboarding_is_a_job_that_can_be_read.py"
@@ -13,6 +13,7 @@ JOB = "beeverforge/onboarding/job.py"
 ONBOARD = "beeverforge/onboarding/onboard.py"
 
 STEPS = TEST + "::test_a_repository_s_steps_are_read_while_it_is_onboarded"
+PREVIEW = TEST + "::test_a_preview_in_course_is_the_step_that_is_running"
 CONTEXT = TEST + "::test_the_context_is_part_of_what_is_waited_for"
 ENDED = TEST + "::test_a_run_that_ended_says_each_repository_and_its_last_word"
 GIVEN_UP = TEST + "::test_a_run_the_worker_gave_up_is_stopped_with_what_had_ended"
@@ -26,7 +27,13 @@ MUTATIONS = [
     ("a step is not told to the record", ONBOARD,
      "            record.at(repo, text)\n", "            pass\n", STEPS),
     ("the steps before the one in course still wait", JOB,
-     "            one[\"state\"] = DONE\n", "            pass\n", STEPS),
+     "            one.update(state=over[\"state\"], said=over[\"said\"])\n", "            pass\n",
+     STEPS),
+    ("a preview in course is said waiting", ONBOARD,
+     "            record.at(repo, PREVIEW, ran=steps)\n", "", PREVIEW),
+    ("a proof that failed is done while the preview is proposed", ONBOARD,
+     "            record.at(repo, PREVIEW, ran=steps)\n",
+     "            record.at(repo, PREVIEW)\n", PREVIEW),
     ("the context in course is said waiting", ONBOARD,
      "        record.context(state=job.RUNNING)\n", "", CONTEXT),
     ("the context's end is not written", ONBOARD,
@@ -57,8 +64,11 @@ MUTATIONS = [
     ("every record is kept", JOB,
      "            _forget_the_oldest(self.path.parent)\n", "", PRUNED),
     ("a run in course is removed", JOB,
-     "        if not _alive(path):\n            path.unlink",
-     "        if True:\n            path.unlink", PRUNED),
+     "        if _alive(path):\n            continue\n", "", PRUNED),
+    ("an old record that cannot be removed stops the onboarding", JOB,
+     "        except OSError as exc:\n            log.warning(\"the old onboarding record",
+     "        except ZeroDivisionError as exc:\n            log.warning(\"the old onboarding record",
+     TEST + "::test_an_old_record_that_cannot_be_removed_never_stops_the_onboarding"),
     ("a record that cannot be written stops the onboarding", JOB,
      "        except OSError as exc:\n            if not self._lost:\n",
      "        except ZeroDivisionError as exc:\n            if not self._lost:\n",

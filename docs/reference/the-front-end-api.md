@@ -438,18 +438,6 @@ each step is journaled as it ends, at `/api/jobs/<project>/onboard/events`. That
 every onboarding the project had, so each event carries its run's own mark in `data.run`, and
 `data.run` of the answer names the run that was answered (`null` for a run on the worker, whose
 events carry it).
-
-`onboard_status` (`project`, [`run`]) says how an onboarding stands, so a screen can show one while
-it runs and after it ended (`beeverforge onboard status`). It asks for no authority and starts
-nothing. `data.onboarding` is the latest run's record, or the one whose id is `run`, and `null` for
-a project that was never onboarded. An id that is not on record is a 404: the last 20 are kept. The
-record holds `id`, `state` (`running`, `done`, `failed`, or `stopped` for a run that ended without
-getting to its end, its process's death included), `started`, `ended`, `elapsed_s`, `doing` (what it
-is at now, in words), `detail` (its last words), and `repos`, each `{repo, state, pr, steps}` with
-its `steps` each `{step, state, said}`. A repository and a step are `waiting` or `running` until
-they end. `context` is the context repository in the same shape, `null` when the run leaves it out.
-`spend` is `{passes, priced, cost_usd}`: the agent passes that ended, how many of them reported a
-cost, and the sum of those. Ask again every few seconds while `state` is `running`.
 `ok` is about the onboarding having run: the document's own `data.ok` says whether every
 repository finished. A provider that refuses a repository, its preview or the context
 repository makes that step `failed`, saying the cause and the remedy, and the run goes on. A
@@ -465,6 +453,19 @@ journal that says why, and nothing is onboarded. A joined ask's `data.repositori
 run it joined walks the repositories it was started with. A product that started before its code
 is refused with `no_code_yet`, as by every row that needs code: `product_first_source` gives it
 its code repository first. The row is the floor's, for an admin.
+
+`onboard_status` (`project`, [`run`]) says how an onboarding stands, so a screen can show one while
+it runs and after it ended (`beeverforge onboard status`). It asks for no authority and starts
+nothing. `data.onboarding` is the latest run's record, or the one whose id is `run`, and `null` for
+a project that was never onboarded. An id that is not on record is a 404: the last 20 are kept. The
+record holds `id`, `state` (`running`, `done`, `failed`, or `stopped` for a run that ended without
+getting to its end, its process's death included), `started`, `ended`, `elapsed_s`, `doing` (what it
+is at now, in words), `detail` (its last words), and `repos`, each `{repo, state, pr, steps}` with
+its `steps` each `{step, state, said}`. A repository and a step are `waiting` or `running` until
+they end. A step that ran is `done` until its repository ends, or is at its preview, and then says
+what it came to (`failed`, with its reason in `said`). `context` is the context repository in the same shape, `null` when the run leaves it out.
+`spend` is `{passes, priced, cost_usd}`: the agent passes that ended, how many of them reported a
+cost, and the sum of those. Ask again every few seconds while `state` is `running`.
 
 **Rows of several steps.** `project_init` and `product_init` take several steps with the network
 between them, and say in `data.steps` what each came to: in order, each `{step, state, said}`, the
