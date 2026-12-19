@@ -156,7 +156,7 @@ def test_an_interrupted_wait_ends_the_command(tmp_path, left):
 def test_a_process_that_cannot_be_ended_is_an_error_and_not_an_answer(tmp_path, monkeypatch):
     box, ws = _box(tmp_path)
     monkeypatch.setattr(stopping, "_kill_marked", lambda needle: False)
-    with pytest.raises(AgentStillRunning, match="could not be ended"):
+    with pytest.raises(AgentStillRunning, match="could not confirm"):
         run_the_pass(box, workspace=ws, command="true", timeout=60)
 
 
@@ -229,10 +229,34 @@ def test_a_job_whose_agent_cannot_be_ended_parks_and_says_so(repo, tmp_path, une
     result = runner.run("#1")
 
     assert result.state is JobState.ON_HOLD and not ran.exists(), result.note
-    assert "could not be ended" in result.note and "`beeverforge/1`" in result.note, result.note
+    assert "could not confirm" in result.note and "`beeverforge/1`" in result.note, result.note
     assert result.hold_cause == ENVIRONMENT
     assert runner.forge.opened is None
     assert "feature.py" in _on_origin(tmp_path) and result.resume_handle, "the work was lost"
+
+
+@pytest.mark.parametrize("confirmed", [True, False])
+def test_the_work_a_park_keeps_is_committed_once_the_job_runs_nothing(
+        repo, tmp_path, left, unendable, monkeypatch, confirmed):
+    """The agent the box could not end is still there when the job parks: everything the job runs
+    is ended before the commit, and the lock of a git that was cut off cleared. A park that cannot
+    confirm it says what its commit can hold."""
+    unendable()
+    locked = ": > $(git rev-parse --git-path index.lock); " if confirmed else ""
+    runner = _job(repo, tmp_path, _script(
+        tmp_path, f"echo 'VALUE = 42' > feature.py; {locked}" + _leaving(left)))
+    if not confirmed:
+        monkeypatch.setattr(stopping, "_kill_marked", lambda needle: False)
+    at_the_commit: list[bool] = []
+    real = runner._preserve_for_hold
+    monkeypatch.setattr(runner, "_preserve_for_hold", lambda *a: (
+        at_the_commit.append(_runs(int(left.read_text()))), real(*a))[1])
+    result = runner.run("#1")
+
+    assert at_the_commit == [False], "the work was committed beside the agent"
+    assert result.state is JobState.ON_HOLD and "feature.py" in _on_origin(tmp_path), result.note
+    assert ("was then ended" in result.note) is confirmed, result.note
+    assert ("can be half written" in result.note) is not confirmed, result.note
 
 
 @pytest.mark.parametrize("a_pass", [
@@ -248,7 +272,7 @@ def test_a_pass_over_an_open_pull_request_parks_the_same_way(repo, tmp_path, une
                   reviewer=ClaudeCodeReviewer())
     result = a_pass(runner)
 
-    assert result.state is JobState.ON_HOLD and "could not be ended" in result.note, result
+    assert result.state is JobState.ON_HOLD and "could not confirm" in result.note, result
     assert result.pr_url == "https://forge/pr/1" and result.merge_refused
     assert result.code_changed is False
     assert "late.py" not in _on_origin(tmp_path), "a pass that was not over was pushed"
@@ -320,6 +344,30 @@ def test_a_killed_attended_run_leaves_through_its_endings(monkeypatch, sent):
         signal.signal(sent, before)
 
 
+def test_an_interrupted_attended_run_ends_what_its_setup_left(monkeypatch, tmp_path, left):
+    """Between two passes nothing waits on a command: what `setup:` left running is in a group of
+    its own, which a closed terminal does not reach."""
+    class _Runner:
+        tracker = None
+
+        def __init__(self, stop):
+            self.box, self.ws = _box(tmp_path, stop=False)
+            self.box.stop = stop
+
+        def run(self, issue, **kw):
+            self.box.run(workspace=self.ws, command=_leaving(left), timeout=60)
+            os.kill(os.getpid(), signal.SIGTERM)
+            raise AssertionError("the signal did not reach the run")
+
+    monkeypatch.setattr(cli, "build_runner", lambda *a, stop, **kw: _Runner(stop))
+    monkeypatch.setattr("beeverforge.lifecycle.started.record_start", lambda *a, **kw: None)
+    monkeypatch.setattr("beeverforge.runtime.endings.instruction_for", lambda *a, **kw: None)
+    with pytest.raises(KeyboardInterrupt):
+        cli._drive_one(Project(name="acme", repo_path="/nowhere"), "1", sandbox="worktree",
+                       image="")
+    assert not _runs(int(left.read_text())), "a service outlived the interrupted run"
+
+
 # ── the container box ────────────────────────────────────────────────────────────────────────────
 
 def _sweep(mark: str) -> subprocess.CompletedProcess:
@@ -347,7 +395,8 @@ def test_the_sweep_inside_the_box_ends_the_marked_and_only_them(tmp_path, left):
     ((1, "still there after 50 kills: 7"), "true", "still there after 50 kills: 7"),
     ((1, "container is not running"), "false", ""),
     ((-1, "timed out"), None, "timed out"),
-], ids=["ended", "still_there", "the_box_is_gone", "the_daemon_does_not_answer"])
+    ((3, "its image has no tr"), "true", "nothing could be looked for in the container (its image"),
+], ids=["ended", "still_there", "the_box_is_gone", "the_daemon_does_not_answer", "cannot_look"])
 def test_the_container_box_says_what_it_could_not_end(monkeypatch, swept, running, left_over):
     box = container.ContainerSandbox(image="irrelevant", project="p")
     box._container, box.stop = "no-such-container", Stop()

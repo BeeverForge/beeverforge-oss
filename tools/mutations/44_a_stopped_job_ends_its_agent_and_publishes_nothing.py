@@ -131,8 +131,8 @@ MUTATIONS = [
 
     # RE-PINNED 2026-11-09 (#259 follow-up): the kill runs under the stop's `_killing` lock
     ("the stop does not kill what carries the job's mark", STOPPING,
-     "                _kill_group(pgid)\n            marked = _kill_marked(",
-     "                _kill_group(pgid)\n            marked = (lambda _n: True)(", LEFT),
+     "            _kill_group(pgid)\n        marked = _kill_marked(",
+     "            _kill_group(pgid)\n        marked = (lambda _n: True)(", LEFT),
 
     ("a job's box does not mark its commands", WORKTREE,
      "            env.update(started.env(), TMPDIR=str(tmp))\n",

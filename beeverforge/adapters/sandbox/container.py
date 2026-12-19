@@ -564,10 +564,12 @@ def _read_the_forges_base(host_clone: Path, base_branch: str, remote_url: str) -
 #: command's mark as `$1` (`stopping.Started`): killing the `docker exec` client on the host leaves
 #: them to the daemon. Sweeps `/proc` again until a sweep finds none, so it also waits for what it
 #: killed to be gone and finds a child forked meanwhile; a zombie's environment reads empty and is
-#: passed over. `tr`, because a busybox `grep` stops reading at a NUL. Exit 0 says nothing is left.
+#: passed over. `tr`, because a busybox `grep` stops reading at a NUL. Exit 0 says nothing is left,
+#: and exit 3, in both sweeps, that nothing could be looked for and why.
 _END_THE_COMMAND = r"""
-command -v tr >/dev/null && command -v grep >/dev/null || { echo "no tr or grep in it"; exit 3; }
-[ -r /proc/self/environ ] || { echo "its /proc cannot be read"; exit 3; }
+command -v tr >/dev/null && command -v grep >/dev/null || {
+  echo "its image has no tr or no grep: add them to the image"; exit 3; }
+[ -r /proc/self/environ ] || { echo "its user cannot read /proc there"; exit 3; }
 n=0
 while [ "$n" -lt 50 ]; do
   n=$((n + 1)); found=
@@ -586,20 +588,25 @@ echo "still there after $n kills:$found"; exit 1
 #: every process in it was started by the job, one that dropped the mark (`env -i`) included. All
 #: shell builtins, so it starts none of its own between two looks; a zombie runs nothing and is
 #: passed over. SPARES THE BOX: process 1 (the init) and the `sleep infinity` it runs (`_start`),
-#: whose end is the container's; `read` drops the NUL between its words. REFUSES WHERE PROCESS 1
-#: IS NOT THAT INIT: in any other process namespace the rest would not be the job's. Exit 0 says
-#: nothing is left.
+#: whose end is the container's; `read` drops the NUL between its words. THE FIRST ONE ONLY, by
+#: its number: it was started before the job had anything to run, and a namespace whose numbers
+#: start over does so above 300. REFUSES WHERE PROCESS 1 IS NOT THAT INIT: in any other process
+#: namespace the rest would not be the job's. Exit 0 says nothing is left.
 _END_THE_JOB = r"""
 { read -r first </proc/1/cmdline; } 2>/dev/null
 case $first in *sleep*infinity*) ;; *) echo "its process 1 is not the box's own"; exit 3 ;; esac
+box=
+for d in /proc/[0-9]*; do
+  pid=${d#/proc/}; line=
+  { read -r line <"$d/cmdline"; } 2>/dev/null
+  [ "$line" = sleepinfinity ] && [ "$pid" -lt "${box:-99999999}" ] && box=$pid
+done
 n=0
 while [ "$n" -lt 50 ]; do
   n=$((n + 1)); found=
   for d in /proc/[0-9]*; do
     pid=${d#/proc/}; line=
-    if [ "$pid" = 1 ] || [ "$pid" = "$$" ]; then continue; fi
-    { read -r line <"$d/cmdline"; } 2>/dev/null
-    [ "$line" = sleepinfinity ] && continue
+    if [ "$pid" = 1 ] || [ "$pid" = "$$" ] || [ "$pid" = "$box" ]; then continue; fi
     { read -r line <"$d/stat"; } 2>/dev/null || continue
     line=${line##*) }
     case ${line%% *} in Z | X) continue ;; esac
@@ -1313,7 +1320,10 @@ class ContainerSandbox(SandboxAdapter):
         running = self._docker("inspect", "-f", "{{.State.Running}}", self._container)
         if running[0] == 0 and running[1].strip() == "false":
             return ""
-        return f"the container answered ({' '.join(out.split())[:300] or f'exit {rc}'})"
+        said = " ".join(out.split())[:300] or f"exit {rc}"
+        if rc == 3:  # the sweep's own refusal: it looked for nothing, so nothing is known
+            return f"nothing could be looked for in the container ({said})"
+        return f"the container answered ({said})"
 
     def tail(self) -> list[str] | None:
         """Never None: `docker exec` is a local subprocess and the daemon relays the container

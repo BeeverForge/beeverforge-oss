@@ -124,8 +124,9 @@ def _rebuild_push_refused(message: str, branch: str) -> PushRefused:
 
 
 class AgentStillRunning(RuntimeError):
-    """An agent's pass returned, and something it started could not be ended (#455). The job's
-    next step would run in the same tree beside it, so the step is not taken.
+    """An agent's pass returned, and the box could not confirm that everything it started has
+    ended (#455). The job's next step would run in the same tree beside it, so the step is not
+    taken.
 
     IN THE PORT MODULE, like `BranchHeldElsewhere`: the machine catches it whatever the box is,
     and holds the job with this sentence."""
@@ -145,7 +146,8 @@ def run_the_pass(sandbox: SandboxAdapter, *, workspace: Workspace, command: str,
     left = end() if callable(end) else ""
     if left:
         raise AgentStillRunning(
-            f"the agent's pass is over, and something it started could not be ended: {left}")
+            "the agent's pass is over, and the box could not confirm that everything it started "
+            f"has ended: {left}")
     return answer
 
 

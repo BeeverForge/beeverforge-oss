@@ -26,6 +26,7 @@ OPEN_PR = TEST + "::test_a_pass_over_an_open_pull_request_parks_the_same_way"
 COMPOSED = TEST + "::test_a_composed_runner_and_its_box_are_told_of_the_stop"
 DRIVERS = TEST + "::test_each_driver_that_is_not_the_worker_hands_a_stop"
 KILLED = TEST + "::test_a_killed_attended_run_leaves_through_its_endings"
+LEFT_BY_SETUP = TEST + "::test_an_interrupted_attended_run_ends_what_its_setup_left"
 SWEEP = TEST + "::test_the_sweep_inside_the_box_ends_the_marked_and_only_them"
 SAYS = TEST + "::test_the_container_box_says_what_it_could_not_end"
 
@@ -76,6 +77,8 @@ MUTATIONS = [
     ("a box that is gone is said to hold a process", CONTAINER,
      '        if running[0] == 0 and running[1].strip() == "false":\n',
      "        if False:\n", SAYS),
+    ("a search that could not be made is said as an answer", CONTAINER,
+     "        if rc == 3:", "        if False:", SAYS),
     ("the sweep finds and does not kill", CONTAINER,
      'found="$found ${d#/proc/}"; kill -9 "${d#/proc/}" 2>/dev/null', 'found=""', SWEEP),
 
@@ -106,10 +109,12 @@ MUTATIONS = [
      "raise exc", OPEN_PR + "[review_pr]"),
 
     # ── who can end what they started ────────────────────────────────────────────────────────
+    ("an interrupted attended run leaves what its setup started", "beeverforge/cli.py",
+     '        stop.request("the attended run was interrupted")\n', "", LEFT_BY_SETUP),
     ("a composed runner is not told of its stop", "beeverforge/factory.py",
      "        runner.hears(stop)\n", "        pass\n", COMPOSED),
     ("the attended driver hands no stop", "beeverforge/cli.py",
-     "review=review, stop=Stop())\n", "review=review)\n", DRIVERS + "[attended]"),
+     "review=review, stop=stop)\n", "review=review)\n", DRIVERS + "[attended]"),
     ("the box's own run has no stop", BOXED,
      "        stop=Stop(), **_of_the_change(cfg),\n    )\n    result = runner.run(",
      "        **_of_the_change(cfg),\n    )\n    result = runner.run(", DRIVERS + "[boxed_run]"),

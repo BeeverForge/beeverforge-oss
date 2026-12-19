@@ -5271,19 +5271,33 @@ class JobRunner:
     def _beside_a_running_agent(self, ticket: Ticket, owner: str | None, ws: Workspace,
                                 branch: str, exc: AgentStillRunning, *, keeps: bool = False,
                                 **extra: object) -> RunResult:
-        """NO STEP RUNS BESIDE AN AGENT THAT OUTLIVED ITS OWN (#455): the box could not end what a
-        pass started, so the job parks and says so. `keeps`, for a run whose builder has worked:
-        what is on disk is committed and pushed to the job's branch, as any hold keeps it. A pass
-        over an open pull request pushes nothing: the pull request stays as it was last pushed."""
+        """NO STEP RUNS BESIDE AN AGENT THAT OUTLIVED ITS OWN (#455): the box could not confirm
+        that what a pass started has ended, so the job parks and says so. `keeps`, for a run whose
+        builder has worked: what is on disk is committed and pushed to the job's branch, as any
+        hold keeps it. A pass over an open pull request pushes nothing: the pull request stays as
+        it was last pushed.
+
+        EVERYTHING THE JOB RUNS IS ENDED BEFORE THAT COMMIT (#506), what `setup:` started included:
+        the job is over, and a commit made beside the agent races its last writes. Where even that
+        cannot be confirmed the work is kept all the same, because nothing else holds it, and the
+        card says what such a commit can hold."""
         where = "The pull request stays as it was last pushed."
         if not extra.get("pr_url"):
             where = "Nothing was pushed: no builder had worked on it yet."
         if keeps:
+            stop = getattr(self, "stop", None)
+            ended = stop is not None and stop.end_the_job()
+            self._clear_the_lock_a_killed_git_left(ws)  # left as it is when not proven stale
             extra["resume_handle"] = self._preserve_for_hold(ticket, ws, None)
             where = _where_the_work_is(branch, self._preserve_outcome,
                                        self._kept_after_cleanup(ws), self._preserve_refusal)
-        return self._hold(ticket, owner, f"{exc}. The job stopped there, so that no validation, "
-                          f"review or push ran beside it. {where}", JobState.ON_HOLD,
+            if ended:
+                where = f"Everything the job still ran was then ended. {where}"
+            elif self._preserve_outcome not in ("nothing-written", "not-committed"):
+                where += (" It was committed while something the agent started may still have been "
+                          "writing, so a file in it can be half written.")
+        return self._hold(ticket, owner, f"{exc}. The job stopped there, so that no validation or "
+                          f"review ran beside it. {where}", JobState.ON_HOLD,
                           branch=branch, hold_cause=ENVIRONMENT, **extra)
 
     def _call_a_person(self, ticket: Ticket, owner: str | None, reason: str, state: JobState, *,

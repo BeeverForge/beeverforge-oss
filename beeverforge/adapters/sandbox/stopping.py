@@ -316,10 +316,28 @@ class Stop:
                 elif not keep:
                     self.keep = self._keeping = False  # a person's stop closes an open window too
                 groups = list(self._groups)
-            for pgid in groups:
-                _kill_group(pgid)
-            marked = _kill_marked(f"{MARK_VAR}={self.mark}".encode())
-            self.kill_clean = marked and _groups_gone(groups)
+            self.kill_clean = self._kill_all(groups)
+
+    def _kill_all(self, groups: list[int]) -> bool:
+        """Kill `groups` and every process carrying the job's mark; whether it finished clean."""
+        for pgid in groups:
+            _kill_group(pgid)
+        marked = _kill_marked(f"{MARK_VAR}={self.mark}".encode())
+        return marked and _groups_gone(groups)
+
+    def end_the_job(self) -> bool:
+        """End everything the job started, with no stop requested: for a job that parks because an
+        agent could not be ended (#455), before it commits what is on disk (#506). Whether nothing
+        of it is still running; what runs out of this kill's reach (`inside`) is asked outside
+        `_killing`, as `keeping` asks it."""
+        with self._killing:
+            with self._lock:
+                groups = list(self._groups)
+            self.kill_clean = self._kill_all(groups)
+        ended = self.inside is None or self.inside()
+        with self._killing:
+            self.kill_clean = self.kill_clean and ended
+            return self.kill_clean
 
     def adopt(self, proc: subprocess.Popen) -> None:
         """A command the box just started in its own group (`process_group=0`, so its pid is its

@@ -88,8 +88,8 @@ MUTATIONS = [
      "        ended = inside is None or inside()\n        with self._lock:\n", KILL_OVER),
 
     ("the kill does not hold its lock, so the window does not wait for it", STOPPING,
-     "        with self._killing:\n            with self._lock:\n",
-     "        if True:\n            with self._lock:\n", KILL_OVER),
+     "        with self._killing:\n            with self._lock:\n                if not",
+     "        if True:\n            with self._lock:\n                if not", KILL_OVER),
 
     ("the window opens for a stop that keeps nothing", STOPPING,
      "            self._keeping = self.keep\n", "            self._keeping = True\n", PERSON),
@@ -121,8 +121,7 @@ MUTATIONS = [
      "_SWEEPS)\n    return True\n", RAN_OUT),
 
     ("the stop calls every kill clean", STOPPING,
-     "            self.kill_clean = marked and _groups_gone(groups)\n",
-     "            self.kill_clean = True\n", UNCLEAN),
+     "        return marked and _groups_gone(groups)\n", "        return True\n", UNCLEAN),
 
     ("a zombie is read as running, so no kill of an unreaped child is ever clean", STOPPING,
      '    return state not in ("Z", "X")\n', "    return True\n", ZOMBIE),

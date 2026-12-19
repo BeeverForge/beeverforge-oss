@@ -450,8 +450,8 @@ async def test_a_kill_that_did_not_finish_clean_leaves_the_lock_and_the_card_say
 
 
 class _ItsProcessesOutliveTheStop(stopped._Box):
-    """A box whose stop does not reach the processes it runs — the container box's shape: the stop
-    kills the `docker exec` client, and the process in the container lives on until cleanup."""
+    """A box whose stop does not reach the processes it runs, and that says so: they live on until
+    cleanup. The container box was one until #506."""
 
     stop_ends_its_processes = False
 

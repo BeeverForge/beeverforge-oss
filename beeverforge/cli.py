@@ -4217,7 +4217,8 @@ def _drive_one(view, issue: str, *, sandbox: str, image: str, review: bool = Tru
     started = time.monotonic()
     from beeverforge.adapters.sandbox.stopping import Stop
 
-    runner = build_runner(view, issue, sandbox=sandbox, image=image, review=review, stop=Stop())
+    stop = Stop()
+    runner = build_runner(view, issue, sandbox=sandbox, image=image, review=review, stop=stop)
     # WHAT PEOPLE SAID ON THE CARD SINCE ITS LAST RUN is this run's instruction here too (K7): a
     # card that ended needing refinement, then was commented on and requeued, runs on the one
     # machine with the comment, as the worker hands it (`endings.instruction_for`, never raises)
@@ -4234,6 +4235,10 @@ def _drive_one(view, issue: str, *, sandbox: str, image: str, review: bool = Tru
     previous = _stop_on_signals()
     try:
         result = runner.run(issue, **({"said_since": said} if said else {}))
+    except KeyboardInterrupt:
+        # between two passes no command is waited on, and what `setup:` left is in its own group
+        stop.request("the attended run was interrupted")
+        raise
     finally:
         _restore(previous)
     the_outcomes_go_through_the_door(view, issue, result)
