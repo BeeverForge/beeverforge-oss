@@ -53,7 +53,7 @@ The park is reached uniformly for **all** ways a job can stop making progress:
 |---|---|---|
 | Spec gate (no objective / **no acceptance criteria** / scope overlap) | `needs_refinement` | park → Resume/Skip |
 | Plan too big / SPLIT verdict | `needs_refinement` | park → Resume/Skip |
-| Agent stopped, cost ceiling, validations red after repairs, review-repair broke a gate | `on_hold` | park → Resume/Skip |
+| Agent stopped, cost ceiling, validations red after repairs, a gate a later repair broke and one more pass did not mend | `on_hold` | park → Resume/Skip |
 | e2e couldn't dispatch / didn't finish / RED | `on_hold` | park → Resume/Skip |
 | Merge conflict / unmergeable / **PR closed unmerged** / unfixable CI / merge deadline | `on_hold` | park → Resume/Skip |
 | CI-repair agent stopped / added a gate suppression | `on_hold` | park → Resume/Skip |

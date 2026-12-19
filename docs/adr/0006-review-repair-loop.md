@@ -46,6 +46,12 @@ Add a **bounded review-repair loop**, modelled on the CI-repair loop:
 3. Still `rejected` after that one attempt → **hand to a human**, exactly as today (no worse
    than the current behaviour — the loop only ever *adds* one autonomous fix chance).
 
+> **Amended 2026-12-19 (#1222, #1250).** A review repair that breaks a gate no longer parks at
+> once: the executor gets one pass from what the gate printed, counted in `repair_max_attempts`
+> with the passes of the build, and the gates run again before the re-review. If a gate is still
+> red, or that budget, the cost ceiling or the effort budget is used up, the job parks and the note
+> names the gate, the failing tests and why no further pass was made.
+
 ### Guards (why this won't degrade into ping-pong or gaming)
 
 - **Bounded at 1 by default** — the whole point. The cap is the anti-ping-pong mechanism.

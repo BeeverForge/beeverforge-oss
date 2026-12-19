@@ -1,0 +1,264 @@
+"""A job that stops after a repair pass keeps what the agent wrote (#449).
+
+#11 made the first gate park commit the work, push the job's branch and carry a resume handle. The
+holds behind it did none of that: the cost ceiling reached in the gate repairs, a suppression or a
+review repair that left a gate red, a CI repair whose agent stopped, and a refused agent credential.
+The work was then on the worker's local branch until the worktree was removed, and Resume started
+from the base.
+
+Git and the worktree are real. Only the forge, the tracker and the two models are faked.
+"""
+
+from __future__ import annotations
+
+import subprocess
+
+import pytest
+import test_walking_skeleton as spine
+
+from beeverforge.adapters.sandbox import WorktreeSandbox
+from beeverforge.contracts import (
+    AcceptanceCriterion,
+    AgentRunResult,
+    Finding,
+    JobState,
+    Manifest,
+    ReviewResult,
+    Ticket,
+)
+from beeverforge.techlead.classify import REQUIREMENT, classify
+
+repo = spine.repo
+
+BRANCH = "beeverforge/9"
+PR = "https://forge/pr/1"
+ON_THE_BRANCH = f"The work is on branch `{BRANCH}`: Resume continues it"
+
+#: red while `broken` is in the tree, so each pass decides what the gate says next — in words that
+#: read as a service's limit, which a hold must not be classified by
+GATE = "test ! -f broken || { echo 'FAILED tests/test_x.py::test_y - rate limit exceeded'; exit 1; }"
+
+
+class _Recording(WorktreeSandbox):
+    """The real box, recording each push of the job's branch before it makes it."""
+
+    def __init__(self, root) -> None:
+        super().__init__(root=root)
+        self.published: list[str] = []
+
+    def publish_branch(self, *, workspace, remote_url=None) -> None:
+        self.published.append(workspace.branch)
+        super().publish_branch(workspace=workspace, remote_url=remote_url)
+
+
+class _Agent:
+    """Writes `feature.py`, and in every later pass does `then` and returns its result."""
+
+    def __init__(self, then=None, *, first: str = "VALUE = 42\n", broken: bool = False) -> None:
+        self.then, self.first, self.broken, self.contexts = then, first, broken, []
+
+    def execute(self, *, sandbox, workspace, context) -> AgentRunResult:
+        self.contexts.append(context)
+        (workspace.path / "feature.py").write_text(self.first)
+        if self.broken:
+            (workspace.path / "broken").write_text("x\n")
+        return AgentRunResult(ok=True, summary="wrote it", cost_usd=0.01, resume_handle="s-1")
+
+    def repair(self, *, sandbox, workspace, context, failure_log) -> AgentRunResult:
+        return self.then(workspace.path)
+
+
+class _Rejects:
+    def review(self, *, sandbox, workspace, review_input) -> ReviewResult:
+        return ReviewResult(decision="rejected", score=40, summary="no", findings=[
+            Finding(severity="high", description="say why", file="feature.py")])
+
+
+class _AuthStopped:
+    def review(self, *, sandbox, workspace, review_input) -> ReviewResult:
+        return ReviewResult(decision="rejected", score=0, summary="", pause_reason="auth")
+
+
+def _wrote(path, *, broken: bool, **result) -> AgentRunResult:
+    (path / "partial.txt").write_text("what the pass wrote\n")
+    if broken:
+        (path / "broken").write_text("x\n")
+    return AgentRunResult(**{"ok": True, "summary": "did it", "cost_usd": 0.02,
+                             "resume_handle": "s-2", **result})
+
+
+def _job(repo, tmp_path, agent, *, reviewer=None, forge=None, **manifest):
+    tracker = spine.FakeTracker(
+        Ticket(id="#9", title="feature", objective="add a feature", repo="o/app",
+               acceptance_criteria=[AcceptanceCriterion(text="VALUE exists")]),
+        assignees=["someone"])
+    box = _Recording(tmp_path / "wt")
+    runner = spine._runner(
+        repo, tracker, Manifest(validate={"test": GATE, "security": "true"}, **manifest), tmp_path,
+        agent=agent, reviewer=reviewer, sandbox=box, forge=forge)
+    return runner, tracker, box
+
+
+def _on_the_forge(tmp_path, path: str, branch: str = BRANCH) -> bool:
+    return subprocess.run(["git", "-C", str(tmp_path / "origin.git"), "cat-file", "-e",
+                           f"refs/heads/{branch}:{path}"], capture_output=True).returncode == 0
+
+
+# ── the holds of a job with no pull request yet ──────────────────────────────────────────────────
+
+def _the_cost_ceiling(repo, tmp_path):
+    agent = _Agent(lambda p: _wrote(p, broken=True, cost_usd=5.0), broken=True)
+    return _job(repo, tmp_path, agent, max_cost_usd=1.0)
+
+
+def _a_suppression_repair(repo, tmp_path, **manifest):
+    agent = _Agent(lambda p: _wrote(p, broken=True), first="VALUE = 42  # type: ignore\n")
+    return _job(repo, tmp_path, agent, **manifest)
+
+
+def _a_review_repair(repo, tmp_path, **manifest):
+    return _job(repo, tmp_path, _Agent(lambda p: _wrote(p, broken=True)), reviewer=_Rejects(),
+                review_mode="blocking", **manifest)
+
+
+def _a_refused_credential(repo, tmp_path):
+    agent = _Agent(lambda p: _wrote(p, broken=True, ok=False, pause_reason="auth"), broken=True)
+    return _job(repo, tmp_path, agent)
+
+
+HOLDS = [(_the_cost_ceiling, "cost ceiling reached"),
+         (_a_suppression_repair, "suppression-repair 1 broke a gate"),
+         (_a_review_repair, "review-repair 1 broke a gate"),
+         (_a_refused_credential, "agent auth failed")]
+
+
+@pytest.mark.parametrize(("job", "starts"), HOLDS, ids=[h[0].__name__[1:] for h in HOLDS])
+def test_the_hold_pushes_the_work_and_its_resume_continues_it(repo, tmp_path, job, starts):
+    runner, tracker, box = job(repo, tmp_path)
+
+    result = runner.run("#9")
+
+    assert result.state is JobState.ON_HOLD and result.note.startswith(starts), result.note
+    assert box.published == [BRANCH], box.published
+    assert _on_the_forge(tmp_path, "partial.txt"), "the last pass's work is not on the forge"
+    assert result.resume_handle == "s-2", "a Resume would start from the base"
+    assert any(ON_THE_BRANCH in c for c in tracker.comments), tracker.comments
+
+
+@pytest.mark.parametrize("job", [_a_suppression_repair, _a_review_repair],
+                         ids=["suppression", "review"])
+def test_with_no_repair_left_the_resume_continues_the_pass_that_broke_the_gate(repo, tmp_path, job):
+    runner, _, _ = job(repo, tmp_path, repair_max_attempts=0)
+
+    result = runner.run("#9")
+
+    assert "No repair pass was made" in result.note and result.resume_handle == "s-2", result.note
+
+
+def test_a_credential_refused_while_the_review_reads_keeps_the_work_too(repo, tmp_path):
+    """The reviewer has no session to hand on, so the handle is the branch alone."""
+    runner, _, box = _job(repo, tmp_path, _Agent(), reviewer=_AuthStopped())
+
+    result = runner.run("#9")
+
+    assert result.note == "agent auth failed" and box.published == [BRANCH]
+    assert result.resume_handle, "a Resume would start from the base"
+    resumed = _Agent()
+    runner, _, _ = _job(repo, tmp_path, resumed)
+    runner.run("#9", resume_handle=result.resume_handle)
+    assert _on_the_forge(tmp_path, "feature.py")
+
+
+def test_the_cost_hold_names_the_gate_that_is_still_red_and_stays_the_tickets(repo, tmp_path):
+    runner, _, _ = _the_cost_ceiling(repo, tmp_path)
+
+    result = runner.run("#9")
+
+    assert "`test` exited 1" in result.note and "tests/test_x.py::test_y" in result.note
+    verdict = classify(result.note, state=result.state.value, cause=result.hold_cause)
+    assert verdict.cause == REQUIREMENT, "what the gate printed decides whose problem it is"
+
+
+# ── the CI repair of an open pull request ────────────────────────────────────────────────────────
+
+def _an_open_pull_request(repo, tmp_path, then, *, forge=None):
+    forge = forge or spine.FakeForge()
+    runner, tracker, box = _job(repo, tmp_path, _Agent(then), forge=forge)
+    first = runner.run("#9")
+    assert first.state is JobState.PR_OPEN, first.note
+    box.published.clear()
+    return runner, tracker, box, forge
+
+
+def _is_still_the_stop_it_was(result) -> bool:
+    """The CI repair's hold declares no cause, so its whole note is read for one: where the work is
+    must not decide it."""
+    bare = classify(result.note.splitlines()[0])
+    read = classify(result.note)
+    return (read.cause, read.detail) == (bare.cause, bare.detail)
+
+
+STOPS = [({"ok": False, "summary": "turn cap"}, "ci-repair agent stopped"),
+         ({"ok": False, "pause_reason": "auth"}, "agent auth failed")]
+stops = pytest.mark.parametrize(("stopped", "starts"), STOPS, ids=["stopped", "credential"])
+
+
+@stops
+def test_a_ci_repair_that_stopped_pushes_its_work_with_the_armed_merge_withdrawn(
+        repo, tmp_path, stopped, starts):
+    """No gate and no review read what it left, and a later green check must not land it."""
+    runner, tracker, box, forge = _an_open_pull_request(
+        repo, tmp_path, lambda p: _wrote(p, broken=False, **stopped))
+
+    result = runner.repair_ci("#9", "CI failed: test_x broke", pr_url=PR)
+
+    assert result.state is JobState.ON_HOLD and result.note.startswith(starts), result.note
+    assert box.published == [BRANCH] and _on_the_forge(tmp_path, "partial.txt")
+    assert forge.auto_merge_disabled, "an unfinished pass was pushed under an armed merge"
+    assert result.resume_handle == "s-2" and result.code_changed is True
+    assert _is_still_the_stop_it_was(result), result.note
+    assert any(ON_THE_BRANCH in c for c in tracker.comments), tracker.comments
+
+
+class _WillNotDisarm(spine.FakeForge):
+    def disable_auto_merge(self, *, pr: str) -> None:
+        raise RuntimeError("HTTP 502")
+
+
+@stops
+def test_with_the_merge_still_armed_nothing_is_pushed_and_the_card_says_so(
+        repo, tmp_path, stopped, starts):
+    runner, tracker, box, _ = _an_open_pull_request(
+        repo, tmp_path, lambda p: _wrote(p, broken=False, **stopped), forge=_WillNotDisarm())
+
+    result = runner.repair_ci("#9", "CI failed: test_x broke", pr_url=PR)
+
+    assert result.state is JobState.ON_HOLD and result.note.startswith(starts), result.note
+    assert box.published == [] and not _on_the_forge(tmp_path, "partial.txt")
+    assert result.code_changed is False and _is_still_the_stop_it_was(result), result.note
+    assert any("Nothing was pushed: the pull request's automatic merge could not be withdrawn" in c
+               for c in tracker.comments), tracker.comments
+
+
+def test_a_ci_repair_that_wrote_nothing_pushes_nothing_and_leaves_the_merge_armed(repo, tmp_path):
+    runner, tracker, box, forge = _an_open_pull_request(
+        repo, tmp_path, lambda p: AgentRunResult(ok=False, summary="turn cap"))
+
+    result = runner.repair_ci("#9", "CI failed: test_x broke", pr_url=PR)
+
+    assert box.published == [] and not forge.auto_merge_disabled
+    assert result.resume_handle is None and result.code_changed is False
+    assert any("wrote nothing" in c for c in tracker.comments), tracker.comments
+
+
+@stops
+def test_a_pass_a_person_asked_for_never_rewrites_the_pull_request_unfinished(
+        repo, tmp_path, stopped, starts):
+    """Its gates did not run, and the pull request is the one its reviewer read."""
+    runner, _, box, forge = _an_open_pull_request(
+        repo, tmp_path, lambda p: _wrote(p, broken=False, **stopped))
+
+    result = runner.repair_ci("#9", "rename it", pr_url=PR, human=True)
+
+    assert result.state is JobState.ON_HOLD and result.note.startswith(starts), result.note
+    assert box.published == [] and not forge.auto_merge_disabled
