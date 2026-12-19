@@ -12,6 +12,7 @@ import subprocess
 import time
 import urllib.parse
 from collections.abc import Callable
+from pathlib import Path
 
 from beeverforge.adapters import github_host
 from beeverforge.adapters.forge.base import (
@@ -270,6 +271,48 @@ _RELEASES_QUERY = (
     " nodes { tagName isDraft publishedAt createdAt } } } }")
 
 
+#: WHAT `gh pr checks` ASKS, WITHOUT THE WORKFLOW (#963). Its one query carries
+#: `checkSuite{workflowRun{workflow{name}}}` whatever `--json` names (cli/cli v2.83.2,
+#: `api/query_builder.go`), GitHub refuses that field to an App without Actions: Read, and `gh`
+#: then drops the whole answer. So the rows are asked for here, and only then.
+_CHECKS_QUERY = (
+    "query($owner: String!, $name: String!, $number: Int!, $after: String) {"
+    " repository(owner: $owner, name: $name) { pullRequest(number: $number) {"
+    " commits(last: 1) { nodes { commit { statusCheckRollup {"
+    " contexts(first: 100, after: $after) { pageInfo { hasNextPage endCursor } nodes {"
+    " __typename"
+    " ... on CheckRun { name status conclusion startedAt detailsUrl checkSuite { id }"
+    " isRequired(pullRequestNumber: $number) }"
+    " ... on StatusContext { context state targetUrl description"
+    " isRequired(pullRequestNumber: $number) }"
+    " } } } } } } } } }")
+
+#: A check's state in `gh`'s five words (`pkg/cmd/pr/checks/aggregate.go`); any other is pending.
+_BUCKETS = {"SUCCESS": "pass", "SKIPPED": "skipping", "NEUTRAL": "skipping", "ERROR": "fail",
+            "FAILURE": "fail", "TIMED_OUT": "fail", "ACTION_REQUIRED": "fail",
+            "CANCELLED": "cancel"}
+
+#: What an App without the permission loses, for the worker's log and the doctor's line.
+_NO_ACTIONS_READ = (
+    "the GitHub App is not granted Actions: Read, so GitHub does not say which checks are this "
+    "repository's own workflows. Checks are still read as green or red, but a red Actions check "
+    "is not repaired from its log: a person is asked instead. Grant Actions in the App's "
+    "Repository permissions and accept it on the installation (docs/setup/github.md)")
+
+#: The pull requests this process already said it about: a poll every two minutes builds a new
+#: adapter each time. Bounded, oldest out first.
+_SAID_NO_ACTIONS_READ: dict[str, None] = {}
+
+
+def _say_no_actions_read(pr: str) -> None:
+    if pr in _SAID_NO_ACTIONS_READ:
+        return
+    while len(_SAID_NO_ACTIONS_READ) >= 1000:
+        del _SAID_NO_ACTIONS_READ[next(iter(_SAID_NO_ACTIONS_READ))]
+    _SAID_NO_ACTIONS_READ[pr] = None
+    log.warning("BEEVERFORGE_GH_NO_ACTIONS_READ %s: %s", pr, _NO_ACTIONS_READ)
+
+
 def _login_of(comment: dict) -> str:
     """The login `gh pr view --json comments` names a comment's author by, `""` when it names none
     (a deleted account is `ghost`, a login like any other)."""
@@ -326,6 +369,9 @@ class GitHubForge(ForgeAdapter):
         #: why the credential store refused the credential this forge was meant to use (#742) —
         #: then it runs nothing on the machine's own login (`github_cli.credential_of`)
         self.refused = refused
+        #: GitHub refused this adapter the workflow of a check (#963): `gh pr checks` is not asked
+        #: again, `_checks_without_the_workflow` is
+        self._no_actions_read = False
 
     @property
     def token(self) -> str | None:
@@ -1214,6 +1260,8 @@ class GitHubForge(ForgeAdapter):
         # `--required` scopes to the checks that actually GATE the merge, so the CI-repair
         # loop reacts to the same failures `--auto` blocks on — a flaky ADVISORY check (e.g.
         # a non-required e2e) never triggers a spurious repair (ADR-0004).
+        if self._no_actions_read:
+            return self._checks_without_the_workflow(pr, required=required)
         p = self._gh(["pr", "checks", pr, "--repo", self.repo,
                       *(["--required"] if required else []), "--json", fields])
         if not (p.stdout or "").strip():
@@ -1226,12 +1274,79 @@ class GitHubForge(ForgeAdapter):
             stderr = (p.stderr or "").lower()
             if "no checks" in stderr or "no required checks" in stderr:
                 return []
+            if "resource not accessible" in stderr and "workflowrun" in stderr:
+                self._no_actions_read = True
+                _say_no_actions_read(pr)
+                return self._checks_without_the_workflow(pr, required=required)
             raise self._failure(p, f"gh pr checks failed: {_redact(p.stderr)}")
         try:
             checks = _json.loads(p.stdout)
         except ValueError as exc:
             raise RuntimeError("gh pr checks returned malformed JSON") from exc
         return [c for c in checks if isinstance(c, dict)] if isinstance(checks, list) else []
+
+    def _checks_without_the_workflow(self, pr: str, *, required: bool) -> list[dict]:
+        """`_checks_json`'s rows for an App that may not read Actions (#963): every field but
+        `workflow`, which is what GitHub refuses.
+
+        A CHECK RUN AGAIN COUNTS ONCE, its newest run in the suite. `gh` keeps one per name,
+        workflow and event; the workflow is unknown here, so two suites of one name are two rows:
+        they may be two workflows, and a green one must not hide a red one."""
+        import json as _json
+
+        repo = self._repo_of_pr(pr)
+        owner, _, name = repo.partition("/")
+        number = pr.rstrip("/").rsplit("/", 1)[-1]
+        if not (owner and name and number.isdigit()):
+            raise RuntimeError(f"gh pr checks failed: `{pr}` does not name a pull request")
+        nodes: list[dict] = []
+        after = ""
+        while True:
+            p = self._gh(["api", "graphql", "-f", f"query={_CHECKS_QUERY}", "-f", f"owner={owner}",
+                          "-f", f"name={name}", "-F", f"number={number}",
+                          *(["-f", f"after={after}"] if after else [])])
+            if p.returncode != 0:
+                raise self._failure(p, f"gh pr checks failed: {_redact(p.stderr)}")
+            try:
+                commits = _json.loads(p.stdout)["data"]["repository"]["pullRequest"]["commits"]
+                rollup = commits["nodes"][0]["commit"]["statusCheckRollup"]
+                if rollup is None:
+                    break  # nothing has reported on this commit
+                nodes += [n for n in rollup["contexts"]["nodes"] if isinstance(n, dict)]
+                page = rollup["contexts"]["pageInfo"]
+                after = str(page["endCursor"] or "") if page["hasNextPage"] else ""
+            except (ValueError, KeyError, TypeError, IndexError) as exc:
+                raise RuntimeError("GitHub answered something that is not the pull request's "
+                                   f"checks ({type(exc).__name__})") from None
+            if not after:
+                break
+        newest: dict[tuple[str, str], dict] = {}
+        for n in nodes:
+            key = (str(n.get("name") or n.get("context") or ""),
+                   str((n.get("checkSuite") or {}).get("id") or ""))
+            if key not in newest or str(n.get("startedAt") or "") > str(
+                    newest[key].get("startedAt") or ""):
+                newest[key] = n
+        rows = []
+        for (check, _suite), n in newest.items():
+            if required and n.get("isRequired") is not True:
+                continue
+            state = str(n.get("state") or (n.get("conclusion") if n.get("status") == "COMPLETED"
+                                           else n.get("status")) or "")
+            rows.append({"name": check, "state": state, "bucket": _BUCKETS.get(state, "pending"),
+                         "link": str(n.get("detailsUrl") or n.get("targetUrl") or ""),
+                         "description": str(n.get("description") or "")})
+        return rows
+
+    def unread_checks(self, checkout: Path) -> str:
+        """`forge/base.py::unread_checks_of`: what this App's missing Actions: Read costs a
+        repository with workflows, or "". A token's scopes do not name this permission, and
+        grants that could not be read are not a missing one."""
+        granted = self.credential_permissions() if any(
+            (checkout / ".github" / "workflows").glob("*.y*ml")) else None
+        if granted is None or not any(g.startswith("checks:") for g in granted):
+            return ""
+        return "" if any(g.startswith("actions:") for g in granted) else _NO_ACTIONS_READ
 
     def pr_ci_status(self, *, pr: str) -> str:
         """The port's word (`forge/base.py`): `failure` | `pending` | `success` over the REQUIRED
@@ -1259,6 +1374,8 @@ class GitHubForge(ForgeAdapter):
         `failed_ci_logs` can read why it is red. A status some other app posted (another CI, a
         CLA or DCO bot) carries none, and whether it is about the code is not something GitHub
         says — so it is `unknown`, and the core repairs it only when there is a log to act on.
+        An App without Actions: Read is not told any check's workflow, so every row is `unknown`
+        there (#963), and the log says once per pull request what that costs.
 
         RAISES WHEN THE ANSWER COULD NOT BE READ, where it used to answer `[]`: an unreadable gate
         is not "no checks" now that a decision is made from these rows. The panel's reader

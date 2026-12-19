@@ -227,10 +227,11 @@ def test_a_repository_without_workflows_needs_no_such_permission(tmp_path):
 def test_the_real_doctor_asks_the_projects_forge(checkout, monkeypatch):
     from beeverforge import doctor
     from beeverforge.adapters.forge import registry as forges
-    from beeverforge.contracts import Project
+    from beeverforge.contracts.project import Project, ProviderRef
 
     monkeypatch.setattr(forges, "build_forge", lambda *_a, **_k: _app({"checks": "read"}))
     monkeypatch.setattr("beeverforge.factory.resolve_repo_path", lambda _p: str(checkout))
-    probes = doctor.probes_for(Project(name="p", repo="acme/x", manifest="m"))
+    probes = doctor.probes_for(Project(
+        name="p", repo_path=str(checkout), tracker=ProviderRef(kind="github", repo="acme/x")))
 
     assert "Actions: Read" in probes.ci_read()
