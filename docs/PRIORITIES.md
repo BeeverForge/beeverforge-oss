@@ -139,9 +139,11 @@ growing back, and they hold for a person and for an agent alike.
   the issue the parts came from, with a line that names them. What is still wanted after that is
   a new issue with its own priority, never the old one left open.
 
-The `p4` and `p5` issues that were open that day, and that nobody was assigned to, were closed as
-not planned and labelled `parked`. They were not judged wrong. To find one, and reopen it when it
-is worth scheduling:
+That day the open issues were read one by one. Those that were valid and had no turn were closed
+as not planned and labelled `parked`: the `p4` and `p5` first, then what hurt no deployment on a
+path it uses. An issue the BEP depends on, and an issue about the product role, stayed open
+whatever its label. The closed ones were not judged wrong. To find one, and reopen it when it is
+worth scheduling:
 
 ```bash
 gh issue list --state closed --label parked --limit 200
