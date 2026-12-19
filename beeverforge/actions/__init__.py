@@ -480,7 +480,7 @@ async def perform(name: str, /, *, by: Actor, **params: object) -> Outcome:
 #: Parameters whose VALUE must never reach a log line. `approve_prod` and `promote` take the
 #: approver's password, and this module writes an audit line on every call including the refusals —
 #: which is precisely the path a wrong password takes.
-_SECRET = frozenset({"password", "token", "secret", "key"})
+_SECRET = frozenset({"password", "proof", "token", "secret", "key", "credential"})
 
 #: What a log line holds of a person's words (#205): how much was said and a digest that proves
 #: which words, never the words. A message refused at the gate, or accepted, is not something a log
@@ -552,6 +552,13 @@ def _loggable(key: str, params: dict[str, object],
         # WHOSE CLAIM WAS FREED (#750): the one release that is not the holder's is audited with
         # the holder it had, on the line that names who released it
         out["previous"] = str(outcome.data.get("previous") or "")
+    if key in ("approve_prod", "promote") and outcome is not None and outcome.ok:
+        # WHO APPROVED, AS THE RELEASE RECORDS THEM: the signed-in person's id, or a login from the
+        # approver store with `via` beside it (ADR-0057 D5) — not the `approver` that was typed,
+        # which a signed-in person's approval does not use
+        out["approved_by"] = str(outcome.data.get("approver") or "")
+        if outcome.data.get("via"):
+            out["via"] = str(outcome.data["via"])
     if key in ("project_memory_export", "project_memory_import") and outcome is not None:
         # WHAT WAS CARRIED, LAYER BY LAYER: the counts an export wrote or an import restored, and
         # what an import found already here — never a row of the memory itself

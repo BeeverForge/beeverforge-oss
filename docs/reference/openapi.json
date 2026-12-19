@@ -4272,6 +4272,7 @@
     "/auth/login": {
       "get": {
         "summary": "Auth Login",
+        "description": "Sign in. With `step_up=1`, the identity provider is asked to authenticate the person again\nunless they did so within the deployment's step-up window (five minutes unless the deployment\nsets another, or `0` for none), which a production approval needs.",
         "operationId": "auth_login_auth_login_get",
         "parameters": [
           {
@@ -4282,6 +4283,16 @@
               "type": "string",
               "default": "/",
               "title": "Next"
+            }
+          },
+          {
+            "name": "step_up",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Step Up"
             }
           }
         ],
@@ -8981,14 +8992,6 @@
       },
       "PromoteBody": {
         "properties": {
-          "approver": {
-            "type": "string",
-            "title": "Approver"
-          },
-          "password": {
-            "type": "string",
-            "title": "Password"
-          },
           "version": {
             "type": "string",
             "title": "Version"
@@ -8997,12 +9000,25 @@
             "type": "string",
             "title": "Comment",
             "default": ""
+          },
+          "proof": {
+            "type": "string",
+            "title": "Proof",
+            "default": ""
+          },
+          "approver": {
+            "type": "string",
+            "title": "Approver",
+            "default": ""
+          },
+          "password": {
+            "type": "string",
+            "title": "Password",
+            "default": ""
           }
         },
         "type": "object",
         "required": [
-          "approver",
-          "password",
           "version"
         ],
         "title": "PromoteBody"

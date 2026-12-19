@@ -1759,7 +1759,9 @@ async def test_approve_prod_signals_the_parked_workflow(monkeypatch, _start_env)
                                 comment="ok")
 
     assert out.ok is True and out.data["signaled"] is True
-    assert signalled == [("demo", "7", {"version": "1.2.0", "approver": "alice",
+    # a login and a password from the approver store is recorded as such (ADR-0057 D5)
+    assert signalled == [("demo", "7", {"version": "1.2.0",
+                                        "approver": "alice (via approvers-store)",
                                         "comment": "ok"})]
 
 
@@ -1868,7 +1870,8 @@ async def test_promote_runs_the_release_and_reports_its_state(monkeypatch, tmp_p
 
     assert out.ok is True
     assert out.data["state"] == "done" and out.data["note"] == "live in production"
-    assert released == [("#7", "1.2.0", "alice", "go")]  # the '#' survives — release_prod's own
+    # the '#' survives — release_prod's own; the store's login is recorded as such (ADR-0057 D5)
+    assert released == [("#7", "1.2.0", "alice (via approvers-store)", "go")]
 
 
 def test_the_panel_approve_route_maps_to_approve_prod(client, monkeypatch):
@@ -2099,7 +2102,7 @@ def test_the_merge_rows_never_touch_the_release_machinery():
 
     tree = parsed(Path("beeverforge/actions/catalog.py"))
     forbidden = {"verify_approver", "approve_job", "PromotionRunner", "release_prod",
-                 "_prod_allowlist", "_approval_denied"}
+                 "_prod_allowlist", "_approval_denied", "_who_approves"}
     for name in ("_merge", "_adjust", "_discard", "_answer_gate"):
         fn = next(n for n in ast.walk(tree)
                   if isinstance(n, ast.AsyncFunctionDef | ast.FunctionDef) and n.name == name)
@@ -2118,7 +2121,12 @@ def test_the_release_rows_still_DO_touch_it():
         fn = next(n for n in ast.walk(tree)
                   if isinstance(n, ast.AsyncFunctionDef | ast.FunctionDef) and n.name == name)
         used = {getattr(n, "id", None) or getattr(n, "attr", "") for n in ast.walk(fn)}
-        assert "verify_approver" in used, f"{name} no longer checks the approver's password"
+        # the check is `_who_approves`'s: the row asks it, and it holds the password
+        assert "_who_approves" in used, f"{name} no longer asks who approves"
+    helper = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)
+                  and n.name == "_who_approves")
+    assert "verify_approver" in {getattr(n, "id", None) or getattr(n, "attr", "")
+                                 for n in ast.walk(helper)}
 
 
 # ── diagnose — the last row to move, and the layer gap it closes ─────────────────────────────────

@@ -28,6 +28,8 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
 
+from beeverforge.identity.base import Subject
+
 # ── the codes a front end maps ───────────────────────────────────────────────────────────────────
 #
 # A CLOSED SET, and `beeverforge/api/app.py` holds a status for every member — asserted by a test,
@@ -183,6 +185,15 @@ class Actor:
     #: `perform`'s audit line prints it, as `label=`, beside the credential that was really used.
     #: Empty for a named person, whose name is the provider's and not theirs to change.
     label: str = ""
+    #: THE PERSON THE IDENTITY AXIS NAMED, when one was — the panel fills it for a known
+    #: subject and nothing else does (the CLI, Slack, a shared token and `SYSTEM` carry none).
+    #: A production approval is by this person; `id` and `display` stay what they were. Not
+    #: compared, so two actors are the same actor whatever their credentials.
+    subject: Subject | None = field(default=None, compare=False)
+    #: The credential that person presented, for the one question that needs it: a provider's
+    #: step-up reads the id_token's own `auth_time` from it. NEVER PRINTED: not in `repr`, not in
+    #: `str`, not in an audit line.
+    credential: str = field(default="", compare=False, repr=False)
 
     def may_enter(self, scope: str) -> bool:
         """Whether this actor may act in `scope`. Unscoped actors may enter anywhere."""
@@ -329,8 +340,11 @@ PARAMS: dict[str, str] = {
     "enabled": "`true` to let this project pick work up, `false` to hold it",
     # the release gate
     "version": "the version being released, exactly as it is tagged",
-    "approver": "who is approving, by name — it is written into the release record",
-    "password": "the release password this deployment was configured with",
+    "approver": "DEPRECATED break-glass: who is approving, by name, for a caller who is not signed "
+                "in as a person — a signed-in approver supplies nothing",
+    "password": "DEPRECATED break-glass: the approver store's password for that name",
+    "proof": "the signed-in approver's own password again, when this deployment asks for a "
+             "step-up and signs people in locally",
     "promote": "`true` to carry the change on through the promotion chain after it lands",
     "sandbox": "`true` to run the job without letting it write anywhere real",
     "durable": "`true` to run on the durable engine rather than in this process",

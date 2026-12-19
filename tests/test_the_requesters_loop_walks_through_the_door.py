@@ -1038,7 +1038,7 @@ async def test_an_operators_approval_is_released_through_the_card_s_door(deploym
                                 version="1.2.0", approver="alice", password="s3cret")
 
     assert out.ok, out.message
-    assert signals == [(ROOM, ref, "alice")]
+    assert signals == [(ROOM, ref, "alice (via approvers-store)")]
     released = _history(deployment, ref).rows[-1]
     assert (released.event, released.after) == ("released", "running"), released
     assert _releases(deployment, ref) == {(events.room_of(deployment), "run-1"): "worked"}

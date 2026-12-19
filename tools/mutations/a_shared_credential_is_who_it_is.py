@@ -82,18 +82,17 @@ MUTATIONS = [
      _APP, '    return actions.Actor(id=(subject.id or "") if known else "",\n',
      '    return actions.Actor(id=subject.id or "",\n'),
 
+    # THE THREE ROWS BELOW ARE ANCHORED ON THE ONE EXPRESSION EACH CUTS, not on the call around
+    # it: `_actor` and `_actor_of` grew an argument (the presented credential), and a row that
+    # pinned the whole call rotted with it.
     ("a named person keeps the label they sent",
-     _APP, '                         label="" if known else label)\n',
-     '                         label=label)\n'),
+     _APP, 'label="" if known else label', "label=label"),
 
     ("the header is read a second time, outside `_label_of`",
-     _APP, "    return _actor_of(request, _subject(request), label=_label_of(request))\n",
-     '    return _actor_of(request, _subject(request),\n'
-     '                     label=request.headers.get("x-beeverforge-actor", ""))\n'),
+     _APP, "label=_label_of(request)", 'label=request.headers.get("x-beeverforge-actor", "")'),
 
     ("the label is not carried at all, so a script on a shared token cannot say what it is",
-     _APP, "    return _actor_of(request, _subject(request), label=_label_of(request))\n",
-     '    return _actor_of(request, _subject(request), label="")\n', _LABEL_TEST),
+     _APP, "label=_label_of(request)", 'label=""', _LABEL_TEST),
 
     ("the audit line no longer prints the label",
      _ACTIONS,
