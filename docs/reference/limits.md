@@ -51,8 +51,8 @@ constant says more than the row does. **Value** is written as the code writes it
 | bound | value | what it bounds | when it is reached | told | set by |
 |---|---|---|---|---|---|
 | `orchestrator/context.py::DEFAULT_PROMPT_BUDGET` | `160000` | a pass's whole prompt, in bytes | documents are left out, each named in the prompt | `said` | `BEEVERFORGE_PROMPT_BUDGET` |
-| `orchestrator/context.py::_MAX_DOC_CHARS` | `8000` | one declared document in a prompt | its end is cut; the builder's brief names the cut, the review's prompt does not | `silent` | — |
-| `orchestrator/size_rule.py::_MAX_RULE_CHARS` | `4000` | the project's size rule in a prompt | its end is cut, and the rest still binds nobody | `silent` | — |
+| `orchestrator/context.py::_MAX_DOC_CHARS` | `8000` | one declared document in a prompt | its end is cut; the builder's brief names the cut, and a review's copy ends in a mark that does | `said` | — |
+| `orchestrator/size_rule.py::_MAX_RULE_CHARS` | `4000` | the project's size rule in a prompt | its end is cut, with a mark that names the document and says the rest binds too | `said` | — |
 | `adapters/agent/base.py::SAID_SINCE_MAX_CHARS` | `8000` | instructions people left on the card since the last run | the oldest are left out, counted | `said` | — |
 | `adapters/agent/base.py::SAID_CONTEXT_MAX_CHARS` | `4000` | remarks on the card that instruct nobody | the oldest are left out, counted | `said` | — |
 | `adapters/agent/base.py::SAID_ONE_MAX_CHARS` | `3000` | one comment among those | its end is cut, with a mark | `said` | — |
@@ -86,6 +86,7 @@ constant says more than the row does. **Value** is written as the code writes it
 
 | bound | value | what it bounds | when it is reached | told | set by |
 |---|---|---|---|---|---|
+| `adapters/agent/base.py::FAILURES_MAX_CHARS` | `12000` | what a repair pass must fix, on codex, kimi and opencode | a log is cut around its `##[error]` lines, anything else in its middle, with a mark | `said` | — |
 | `contracts/project.py::ADJUST_PASSES` | `2` | passes a change may be sent back for at the merge gate | the gate offers no other pass, and says so | `said` | `adjust_passes` of the project |
 | `contracts/project.py::ADJUST_PASSES_CEILING` | `10` | the most that setting may ask for | a larger number is lowered to it | `logged` | — |
 | `runtime/temporal/workflow.py::_CI_REPAIR_MAX` | `2` | repair passes on a red build | the job stops for a person, with the count | `said` | — |
@@ -172,7 +173,7 @@ constant says more than the row does. **Value** is written as the code writes it
 
 | bound | value | what it bounds | when it is reached | told | set by |
 |---|---|---|---|---|---|
-| `runtime/rehearsal.py::STEPS_MAX` | `20` | steps read from a rehearsal's plan | criterion 21 and later read as "planned nothing" | `silent` | — |
+| `runtime/rehearsal.py::STEPS_MAX` | `20` | steps read from a rehearsal's plan | a card with more criteria keeps one step for each; the steps left out are counted to the builder | `said` | — |
 | `runtime/rehearsal.py::ITEMS_MAX` | `30` | files one step names | the rest are dropped | `silent` | — |
 | `runtime/rehearsal.py::MISSING_MAX` | `12` | things a rehearsal says are missing | the rest are dropped | `silent` | — |
 | `runtime/rehearsal.py::TEXT_MAX` | `600` | one text of a plan | cut, with a mark | `said` | — |
@@ -184,7 +185,7 @@ constant says more than the row does. **Value** is written as the code writes it
 | `runtime/circles.py::FOLLOWED` | `60` | cards followed to find a circle of waits | the start is refused as unknown | `said` | — |
 | `runtime/predecessors.py::SPLIT_DEPTH` | `4` | splits followed under a card waited for | the card's own state decides | `silent` | — |
 | `runtime/temporal/activities.py::_SPLIT_WAIT_DEPTH` | `4` | the same, in the scan | the card's own state decides | `silent` | — |
-| `runtime/temporal/activities.py::_REFS_LOOKED_UP` | `8` | cards a card's text names, looked up | the ninth and later are never asked about | `silent` | — |
+| `runtime/temporal/activities.py::_REFS_LOOKED_UP` | `8` | cards a card's text names, looked up | the rest are named to the sizer as not looked up, and one the card needs first holds it as a dependency | `said` | — |
 | `runtime/temporal/activities.py::_WORDS_READ` | `30` | waits said in words, judged at once | the rest are not judged | `silent` | — |
 | `runtime/temporal/activities.py::JUDGE_TRIES` | `3` | tries to decide what a card waits for | a person is asked | `said` | — |
 | `runtime/temporal/activities.py::_MAX_RESIZE_CHILDREN` | `3` | cards a second split may make | the card is held for a person | `said` | — |
@@ -198,7 +199,7 @@ constant says more than the row does. **Value** is written as the code writes it
 
 | bound | value | what it bounds | when it is reached | told | set by |
 |---|---|---|---|---|---|
-| `techlead/comments.py::QUOTED` | `1500` | a person's comment as the Tech Lead reads it | its end is cut, and the reply answers the rest as unsaid | `silent` | — |
+| `techlead/comments.py::QUOTED` | `1500` | a person's comment as the Tech Lead reads it | its end is cut, with a mark, and the reply is asked to say so | `said` | — |
 | `techlead/comments.py::MAX_ATTEMPTS` | `4` | tries of one comment | it is given up, on the card and to the operators | `said` | — |
 | `techlead/comments.py::LOOKBACK` | `timedelta(days=3)` | how old a comment may be | an older one is not answered | `silent` | — |
 | `techlead/conversation.py::_TICKET_READ_CAP` | `30` | cards one answer reads | the rest render as unreadable | `said` | — |
@@ -304,7 +305,7 @@ constant says more than the row does. **Value** is written as the code writes it
 | `adapters/extract/office.py::MEMBER_BYTES` | `64 * 1024 * 1024` | one part | it is refused | `refused` | — |
 | `adapters/extract/office.py::TOTAL_BYTES` | `256 * 1024 * 1024` | all its parts | it is refused | `refused` | — |
 | `adapters/extract/office.py::SHEET_ROWS` | `5000` | rows read of a sheet | the notes say how many were read | `said` | — |
-| `adapters/extract/office.py::SHEET_COLUMNS` | `60` | columns read of a row | the rest are dropped, and the notes do not say it | `silent` | — |
+| `adapters/extract/office.py::SHEET_COLUMNS` | `60` | columns read of a row | the rest are left out, and the notes say how many there are | `said` | — |
 | `adapters/extract/office.py::SHEETS` | `50` | sheets read | the notes say how many were read | `said` | — |
 | `adapters/extract/text.py::TITLE_CHARS` | `160` | a document's title | its end is cut | `silent` | — |
 | `adapters/extract/pdf.py::PDF_SECONDS` | `120` | the reading of one PDF | the document is unreadable, and says so | `said` | — |
@@ -530,9 +531,6 @@ what an agent or a person acts on:
 | file | in the code | what is cut | told |
 |---|---|---|---|
 | `orchestrator/machine.py` | `out.splitlines()[-40:]` | a failing gate's output, as the repair pass reads it: the last 40 lines | `silent` |
-| `adapters/agent/codex.py` | `failure_log[:12000]` | what a repair pass must fix: the end of it | `silent` |
-| `adapters/agent/kimi.py` | `failure_log[:12000]` | the same | `silent` |
-| `adapters/agent/opencode.py` | `failure_log[:12000]` | the same | `silent` |
 | `techlead/diagnosis.py` | `ci_log[-6000:]` | the failing log a diagnosis reads | `silent` |
 | `techlead/diagnosis.py` | `body[:2000]` | the card a diagnosis reads | `silent` |
 | `contracts/decision.py` | `[:800]` | the correction and the recommendation of a triage | `silent` |

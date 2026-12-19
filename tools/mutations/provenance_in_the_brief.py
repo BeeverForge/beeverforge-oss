@@ -71,8 +71,8 @@ MUTATIONS = [
 
     ("a harness pastes the gate output into its own prompt again, above the rule",
      "beeverforge/adapters/agent/codex.py",
-     "            + ticket_brief(context, failures=failure_log[:12000])",
-     '            f"## Failures\\n{failure_log[:12000]}\\n\\n" + ticket_brief(context)', TEST),
+     "            + ticket_brief(context, failures=failures_shown(failure_log))",
+     '            f"## Failures\\n{failures_shown(failure_log)}\\n\\n" + ticket_brief(context)', TEST),
 
     ("and the reference harness appends it after the brief, unlabelled",
      "beeverforge/adapters/agent/claude_code.py",

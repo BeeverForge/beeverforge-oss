@@ -26,18 +26,18 @@ MUTATIONS = [
      "QUOTED = 1500\n", "QUOTED_AT_MOST = QUOTED = 1500\n"),
 
     ("a named cut becomes a bare number again", RULE,
-     "SizeRule(text[:_MAX_RULE_CHARS],", "SizeRule(text[:4000],"),
+     "first_of(text, _MAX_RULE_CHARS,", "first_of(text, 4000,"),
 
     ("a new unnamed cut keeps the END of a text, which is a cut too", RULE,
-     "SizeRule(text[:_MAX_RULE_CHARS],", "SizeRule(text[-4000:][:_MAX_RULE_CHARS],"),
+     "text = doc.read_text().strip()\n", "text = doc.read_text().strip()[-4000:]\n"),
 
     ("a row gives a value the code does not have", PAGE,
      "| `orchestrator/size_rule.py::_MAX_RULE_CHARS` | `4000` |",
      "| `orchestrator/size_rule.py::_MAX_RULE_CHARS` | `5000` |"),
 
     ("a row says nothing of who is told", PAGE,
-     "its end is cut, and the rest still binds nobody | `silent` |",
-     "its end is cut, and the rest still binds nobody | `perhaps` |"),
+     "says the rest binds too | `said` |",
+     "says the rest binds too | `perhaps` |"),
 
     ("a row is written another way, so nothing would check it", PAGE,
      "| `orchestrator/size_rule.py::_MAX_RULE_CHARS` | `4000` |",
@@ -66,6 +66,6 @@ MUTATIONS = [
      "            first = _number(node.upper)\n"),
 
     ("a length compared to a name is no named cut", TEST,
-     'isinstance(node, ast.Compare) and "len(" in ast.unparse(node)):',
-     'isinstance(node, ast.Compare) and "size(" in ast.unparse(node)):'),
+     'isinstance(node, ast.Compare) and "len(" in ast.unparse(node)) or (',
+     'isinstance(node, ast.Compare) and "size(" in ast.unparse(node)) or ('),
 ]

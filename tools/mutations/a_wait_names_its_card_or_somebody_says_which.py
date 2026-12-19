@@ -294,8 +294,9 @@ MUTATIONS = [
      "",
      NOT_LOOKED),
     ("a card it waits for already is asked about again", ACTIVITIES,
-     "        if ref_label(ref).lower() in certain:\n            continue\n",
-     "",
+     # re-pinned for #1298: the rule moved to `_named_and_undecided`
+     " for ref, sentence in named if ref_label(ref).lower() not in certain]\n",
+     " for ref, sentence in named]\n",
      BOTH_ASKED),
     ("the feed goes on saying the card is being sized", ACTIVITIES,
      "        _pf_emit(events, inp.project, inp.issue, \"warning\", f\"not started — {out.reasons}\",\n"

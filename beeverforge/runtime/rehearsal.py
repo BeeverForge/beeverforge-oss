@@ -69,7 +69,8 @@ from beeverforge.product.contract import Missing, Reach
 
 log = logging.getLogger("beeverforge.rehearsal")
 
-#: The bounds of what is read from one answer — a plan is a page, not a dump of the tree.
+#: The bounds of what is read from one answer — a plan is a page, not a dump of the tree. A card
+#: with more criteria than `STEPS_MAX` keeps one step for each (`steps_kept`).
 STEPS_MAX = 20
 ITEMS_MAX = 30
 MISSING_MAX = 12
@@ -265,7 +266,38 @@ def _missing_said(raw: dict) -> Missing | Note | None:
                    card=card if cause == refinement.WAIT else "")
 
 
-def parse(answer: object) -> Plan:
+def steps_kept(entries: object, criteria: int = 0) -> tuple[list[dict], list[int]]:
+    """`(the steps read of a plan, the criterion of each one left out)`: the first `STEPS_MAX`, and
+    past them the first step of each of the card's `criteria` that has none yet (#1298). The bound
+    stops a dump; on a card of more than twenty criteria it dropped the plan of the twenty-first,
+    which then read as "planned nothing" and held the card for the platform's own number."""
+    kept: list[dict] = []
+    left_out: list[int] = []
+    planned: set[int] = set()
+    for entry in entries if isinstance(entries, list) else []:
+        n = _number(entry.get("criterion")) if isinstance(entry, dict) else 0
+        if not n:
+            continue
+        if len(kept) < STEPS_MAX or (n <= criteria and n not in planned):
+            kept.append(entry)
+            planned.add(n)
+        else:
+            left_out.append(n)
+    return kept, left_out
+
+
+def said_left_out(left_out: list[int]) -> list[dict]:
+    """The steps `steps_kept` left out, as the DECISION entry that tells the builder: it is handed
+    the plan, and would follow it as the whole of it. `[]` when none was."""
+    if not left_out:
+        return []
+    of = ", ".join(str(n) for n in sorted(set(left_out))[:ITEMS_MAX])
+    return [{"kind": DECISION, "needed": f"{len(left_out)} more step(s) were planned than are "
+                                         f"handed on, for criteria {of}: look for what else those "
+                                         f"criteria need"}]
+
+
+def parse(answer: object, *, criteria: int = 0) -> Plan:
     """The plan half of the pre-flight answer (`plan` and `missing`, beside the sizing and the
     waits). TOLERANT, NEVER RAISING: an entry that is not one is left out, and an answer with
     neither key plans nothing (`said=False`), which verifies to every criterion missing its plan."""
@@ -275,13 +307,9 @@ def parse(answer: object) -> Plan:
     raw_missing = answer.get("missing")
     said = isinstance(raw_steps, list) or isinstance(raw_missing, list)
     steps: list[Step] = []
-    for entry in raw_steps if isinstance(raw_steps, list) else []:
-        if not isinstance(entry, dict):
-            continue
-        n = _number(entry.get("criterion"))
-        if not n:
-            continue
-        steps.append(Step(criterion=n, reads=_items(entry.get("reads")),
+    for entry in steps_kept(raw_steps, criteria)[0]:
+        steps.append(Step(criterion=_number(entry.get("criterion")),
+                          reads=_items(entry.get("reads")),
                           changes=tuple(contract.relative(p)
                                         for p in _items(entry.get("changes"))),
                           creates=tuple(contract.relative(p)
@@ -292,7 +320,7 @@ def parse(answer: object) -> Plan:
                if isinstance(e, dict)]
     missing = [e for e in entries if isinstance(e, Missing)]
     notes = [e for e in entries if isinstance(e, Note)]
-    return Plan(steps=tuple(steps[:STEPS_MAX]), missing=tuple(missing[:MISSING_MAX]), said=said,
+    return Plan(steps=tuple(steps), missing=tuple(missing[:MISSING_MAX]), said=said,
                 notes=tuple(notes[:MISSING_MAX]))
 
 
@@ -584,7 +612,7 @@ def _delivery_for_the_brief(ticket, material):
 
 
 def ask(project, ticket, *, checkout: Path | None, manifest, material=None, waits_to_judge=(),
-        waits_unread=None, explore: bool = True, said_since=()):
+        waits_unread=None, waits_not_looked_up=(), explore: bool = True, said_since=()):
     """THE ONE PRE-FLIGHT MODEL CALL: the sizing, the waits question and the plan, read only, with
     exactly the builder's reach — the code `checkout` (the tree a run checks out), the product's
     documents `material` lent read only at the commit the run would be lent (None: the project
@@ -628,6 +656,7 @@ def ask(project, ticket, *, checkout: Path | None, manifest, material=None, wait
          else "No code checkout was provided — judge from the ticket text alone. ")
         + (JUDGE_BY_THE_RULE if ctx.size_rule else JUDGE))
     ctx.waits_to_judge = list(waits_to_judge)
+    ctx.waits_not_looked_up = list(waits_not_looked_up)
     if waits_unread:
         # …AND WHAT IT WAITS FOR IN WORDS THAT NAME NO CARD, with the cards they can mean
         # (`waits.Unread`)

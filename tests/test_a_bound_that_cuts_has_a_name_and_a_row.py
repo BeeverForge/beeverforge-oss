@@ -39,7 +39,7 @@ MAY_BE_MISSING = 0.10
 #: bound, give it a row in the page, and lower the number here.
 UNNAMED = {
     "actions/catalog.py": 3, "adapters/agent/base.py": 1, "adapters/agent/claude_code.py": 1,
-    "adapters/agent/codex.py": 3, "adapters/agent/kimi.py": 4, "adapters/agent/opencode.py": 5,
+    "adapters/agent/codex.py": 2, "adapters/agent/kimi.py": 3, "adapters/agent/opencode.py": 4,
     "adapters/azure_devops.py": 1, "adapters/forge/azure_devops.py": 1,
     "adapters/forge/github.py": 1, "adapters/forge/local.py": 1, "adapters/reviewer/harness.py": 1,
     "adapters/sandbox/timeouts.py": 1, "api/app.py": 1, "cli_refusals.py": 1,
@@ -65,9 +65,15 @@ def _number(node: ast.expr | None) -> int:
     return sign * node.value if isinstance(node, ast.Constant) and type(node.value) is int else 0
 
 
+def _is_first_of(node: ast.AST) -> bool:
+    return (isinstance(node, ast.Call) and getattr(node.func, "id", "") == "first_of"
+            and len(node.args) > 1)
+
+
 def unnamed_cuts(tree: ast.AST) -> list[tuple[int, int]]:
     """`(line, bound)` for every slice that keeps the first or the last N of something, N a bare
-    number past `SHORT`, anywhere but in what is handed to a logger."""
+    number past `SHORT`, anywhere but in what is handed to a logger — `first_of`'s bound is one
+    too (`util/cut.py`): it says the cut, and a bare number there still has no name."""
     found: list[tuple[int, int]] = []
 
     def walk(node: ast.AST, logged: bool) -> None:
@@ -79,6 +85,8 @@ def unnamed_cuts(tree: ast.AST) -> list[tuple[int, int]]:
             last = -_number(node.lower) if node.upper is None else 0
             if max(first, last) > SHORT:
                 found.append((node.lineno, max(first, last)))
+        if _is_first_of(node) and _number(node.args[1]) > SHORT:
+            found.append((node.lineno, _number(node.args[1])))
         for child in ast.iter_child_nodes(node):
             walk(child, logged)
 
@@ -112,7 +120,8 @@ def named_cuts(tree: ast.Module) -> set[str]:
     own, found = constants(tree), set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Slice) or (
-                isinstance(node, ast.Compare) and "len(" in ast.unparse(node)):
+                isinstance(node, ast.Compare) and "len(" in ast.unparse(node)) or (
+                _is_first_of(node)):
             found |= {n.id for n in ast.walk(node) if isinstance(n, ast.Name) and n.id in own}
     return found
 
@@ -203,6 +212,8 @@ def test_no_file_gains_a_cut_that_has_no_name():
     ("' '.join(out.splitlines()[-400:])", [400]),
     ("f'{why[:600]}'", [600]),
     ("raise Refused(str(exc)[:500])", [500]),
+    ("first_of(text, 4000, 'this rule')", [4000]),
+    ("first_of(text, MOST, 'this rule')", []),
     ("text[:MOST]", []),                          # it has a name
     ("str(exc)[:300]", []),                       # an error, quoted
     ("sha[:7]", []),

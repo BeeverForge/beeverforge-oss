@@ -21,6 +21,7 @@ from typing import Protocol, runtime_checkable
 
 from pydantic import BaseModel, Field
 
+from beeverforge.adapters.forge.base import ERROR_TOKEN, error_anchored_excerpt
 from beeverforge.adapters.sandbox.base import SandboxAdapter, Workspace
 from beeverforge.adapters.tracker.parse import unnamed_text
 from beeverforge.contracts import AgentRunResult, Ticket
@@ -212,6 +213,8 @@ class AgentContext(BaseModel):
     #: card can be done and proven (`org_defaults/roles/sizer.md`, `waits_section`). Refs as the
     #: platform spells them; empty on every other pass, which then renders nothing.
     waits_to_judge: list[str] = Field(default_factory=list)
+    #: …and the ones past the number that is looked up, so nobody knows whether they are open cards.
+    waits_not_looked_up: list[str] = Field(default_factory=list)
     #: WHAT THE CARD WAITS FOR IN WORDS THAT NAME NO CARD (`runtime/waits.py::Unread`): the words,
     #: the cards of the board they can mean as `#12 (open) title`, and how many more there are. The
     #: sizer says, in the same call, which cards each means. Empty on every other pass.
@@ -853,6 +856,28 @@ def _one_line(value: object, limit: int = 120) -> str:
     return text[:limit]
 
 
+#: The most of what a repair pass must fix that codex, kimi and opencode hand on.
+FAILURES_MAX_CHARS = 12_000
+
+
+def failures_shown(failure_log: str) -> str:
+    """What a repair pass must fix, within `FAILURES_MAX_CHARS`, its cut said where it was made
+    (#1298): three harnesses kept the first 12,000 characters and dropped the rest in silence.
+
+    A log with `##[error]` lines is cut around them (`error_anchored_excerpt`). Anything else keeps
+    its first and its last half: the text can be several gates' output, whose last one fails at the
+    end, or a review's findings, whose first is usually the worst."""
+    total = len(failure_log)
+    if total <= FAILURES_MAX_CHARS:
+        return failure_log
+    if ERROR_TOKEN in failure_log:
+        return error_anchored_excerpt(failure_log, FAILURES_MAX_CHARS)
+    half = FAILURES_MAX_CHARS // 2
+    return (f"{failure_log[:half]}\n\n[... this was cut here: {total:,} characters in total, the "
+            f"first {half:,} and the last {half:,} shown. Fixing what is shown may not be all "
+            f"there is to fix.]\n\n{failure_log[total - half:]}")
+
+
 #: THE TWO KINDS OF BLOCK a brief fences: what never binds, and what a person who may instruct
 #: the card said.
 _A_DATA, _AN_INSTRUCTION = "data", "instruction"
@@ -1127,17 +1152,24 @@ def ticket_brief(context: AgentContext, *, failures: str = "",
                    nonce=nonce)
 
 
-def waits_section(refs) -> list[str]:
+def waits_section(refs, not_looked_up=()) -> list[str]:
     """The lines that ask the sizer what a card waits for (#1025): the open cards its text names,
     which nobody decided it waits for. Its instructions say what to answer (`waits` in the
-    verdict); the refs are the platform's own spelling, so they sit outside any fence."""
+    verdict); the refs are the platform's own spelling, so they sit outside any fence. THE ONES
+    PAST THE NUMBER THAT IS LOOKED UP are named apart (#1298): whether each is an open card is not
+    known, so no `waits` is asked for them, and one this card needs first is said as missing."""
     named = [str(r) for r in refs or () if str(r).strip()]
-    if not named:
-        return []
-    return ["", "## Cards this card names that are open on this board",
-            ", ".join(_one_line(r) for r in named),
-            "Nobody decided whether this card waits for them: answer `waits` for each, as your "
-            "instructions say."]
+    lines = [] if not named else [
+        "", "## Cards this card names that are open on this board",
+        ", ".join(_one_line(r) for r in named),
+        "Nobody decided whether this card waits for them: answer `waits` for each, as your "
+        "instructions say."]
+    if more := [_one_line(r) for r in not_looked_up or () if str(r).strip()]:
+        lines += ["", "## Numbers this card names that were not looked up",
+                  f"{len(more)} more than are looked up: {_one_line(', '.join(more), 400)}",
+                  "Give no `waits` for them. When this card's criteria cannot be met until one of "
+                  "them is delivered, say it under `missing`, as a `dependency` with its `card`."]
+    return lines
 
 
 def unread_waits_section(context: AgentContext, nonce: str) -> list[str]:
@@ -1587,7 +1619,7 @@ def _render(context: AgentContext, kept: list[InlinedDocument],
         parts += ["", f"## Answered by a person — {_ANSWERED}", "",
                   "### Decision already made (by a human — follow it, do NOT re-ask)",
                   context.decision]
-    parts += waits_section(context.waits_to_judge)
+    parts += waits_section(context.waits_to_judge, context.waits_not_looked_up)
     parts += unread_waits_section(context, nonce)
     return "\n".join(parts)
 

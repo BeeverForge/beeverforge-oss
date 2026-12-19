@@ -1363,11 +1363,14 @@ def _sizer_result_text(res) -> str:
 
     return final_text(res)
 
-def _parse_verdict(text: str) -> PreflightVerdict | None:
+def _parse_verdict(text: str, *, criteria: int = 0) -> PreflightVerdict | None:
     """Extract the sizer's LAST fenced JSON block. None → caller degrades to fit. Tolerates
-    prose around the block and minor sloppiness; never raises."""
+    prose around the block and minor sloppiness; never raises. `criteria` is how many the card has:
+    its plan is bounded by them (`rehearsal.steps_kept`)."""
     import json as _json
     import re as _re
+
+    from beeverforge.runtime import rehearsal
 
     try:
         blocks = _re.findall(r"```(?:json)?\s*(\{.*?\})\s*```", text, _re.DOTALL)
@@ -1381,6 +1384,9 @@ def _parse_verdict(text: str) -> PreflightVerdict | None:
         v = str(d.get("verdict", "")).lower()
         if v not in ("fit", "split", "unclear"):
             return None
+        steps, left_out = rehearsal.steps_kept(d.get("plan"), criteria)
+        missing = [m for m in d.get("missing") if isinstance(m, dict)][:12] if isinstance(
+            d.get("missing"), list) else []
         return PreflightVerdict(
             verdict=v,
             estimated_files=d.get("estimated_files"),
@@ -1392,10 +1398,8 @@ def _parse_verdict(text: str) -> PreflightVerdict | None:
             waits=_waits_answered(d.get("waits")),
             # THE PLAN, IN THE SAME ANSWER (ready-before-the-lane): kept as the model gave it,
             # bounded, and verified by the platform before anything is taken from it
-            steps=[s for s in d.get("plan") if isinstance(s, dict)][:20]
-            if isinstance(d.get("plan"), list) else [],
-            missing=[m for m in d.get("missing") if isinstance(m, dict)][:12]
-            if isinstance(d.get("missing"), list) else [],
+            steps=steps,
+            missing=[*rehearsal.said_left_out(left_out), *missing],
             planned=isinstance(d.get("plan"), list) or isinstance(d.get("missing"), list),
         )
     except Exception as exc:  # noqa: BLE001 — a malformed verdict degrades, never crashes
@@ -1625,8 +1629,9 @@ def _what_stops_it(project, ticket, manifest, checkout, *, reach=None,
     return list(verdict.missing)
 
 
-#: The most cards one card's criteria are looked up for; past it the rest are not looked up, so they
-#: are not taken for cards (a number the board does not know is no card).
+#: The most cards one card's text names that are looked up on the board. The rest are named to the
+#: Tech Lead as not looked up (`_waits_not_looked_up`): a number the board was not asked about is
+#: not known to be a card.
 _REFS_LOOKED_UP = 8
 #: The most answers read about what a card waits for in words (`waits.Unread`), one per wait.
 _WORDS_READ = 30
@@ -1971,17 +1976,20 @@ def _do_preflight(inp: PreflightInput) -> PreflightVerdict:
     read = read_size_rule(manifest, checkout)
     if read.problem:
         return unsized(f"size rule: {read.problem}")
+    to_judge(ticket)    # reads the card under the reference it was asked by (`judging["ticket"]`)
+    more = _waits_not_looked_up(project, judging["ticket"])
     material = product_material.lend(project, ticket, for_a_run=False)
     try:
         res = rehearsal.ask(project, ticket, checkout=checkout, manifest=manifest,
                             material=material, waits_to_judge=[r for r, _ in to_judge(ticket)],
                             **({"waits_unread": words} if words else {}),
+                            **({"waits_not_looked_up": more} if more else {}),
                             explore=bool(manifest.preflight.code_check) and checkout is not None,
                             said_since=said)
         if not res.ok and res.pause_reason:
             return unsized(f"agent paused: {res.pause_reason}")
         sizer_text = _sizer_result_text(res)
-        verdict = _parse_verdict(sizer_text)
+        verdict = _parse_verdict(sizer_text, criteria=len(ticket.acceptance_criteria or []))
         if verdict is None:
             # Log the tail so a genuinely malformed verdict is diagnosable without a rerun.
             logs.announce(activity.logger, f"BEEVERFORGE_PREFLIGHT: unparseable verdict "
@@ -2097,7 +2105,8 @@ def _do_preflight(inp: PreflightInput) -> PreflightVerdict:
 
     # ── THE PLATFORM VERIFIES THE PLAN, IT DOES NOT TRUST IT ─────────────────────────────────────
     plan = rehearsal.parse({"plan": verdict.steps if verdict.planned else None,
-                            "missing": verdict.missing if verdict.planned else None})
+                            "missing": verdict.missing if verdict.planned else None},
+                           criteria=len(ticket.acceptance_criteria or []))
     checked = rehearsal.verify(plan, ticket, reach)
     if would_hold or not checked.ok:
         # ROUTED BY WHAT THE CARD NEEDS, when it needs anything; else by the rehearsal's own
@@ -2354,13 +2363,9 @@ def _addressed(card, ref):
     return card
 
 
-def _waits_to_judge(project, tracker, ticket) -> list[tuple[str, str]]:
-    """`(ref, the sentence naming it)` for the cards OPEN on this board that `ticket`'s text names,
-    when nobody decided what it waits for (#1025) — `[]` when it is decided or names none open.
-
-    A card closed, unknown to the board or of another repository needs no decision; one that could
-    not be read just now (a rate limit) is asked about, since what the judge decides about a card
-    already delivered holds nothing. At most `_REFS_LOOKED_UP` cards are looked up."""
+def _named_and_undecided(project, ticket) -> list[tuple[str, str]]:
+    """`(ref, the sentence naming it)` for every card `ticket`'s text names, when nobody decided
+    what it waits for — less the ones it waits for already."""
     from beeverforge.runtime import waits
     from beeverforge.runtime.card_repo import _ref_repo
 
@@ -2370,12 +2375,34 @@ def _waits_to_judge(project, tracker, ticket) -> list[tuple[str, str]]:
     # A CARD IT WAITS FOR ALREADY is no question: an undecided card carries some beside the words
     # its writer could not say as a card (`waits.unread_of`)
     certain = {ref_label(w).lower() for w in waits.waits_of(ticket)}
+    # a bare number is a card of the card's OWN repository
+    named = [(f"{repo}{ref}" if "/" in str(ticket.id) and ref.startswith("#") else ref, sentence)
+             for ref, sentence in waits.named_in(ticket, repo=repo)]
+    return [(ref, sentence) for ref, sentence in named if ref_label(ref).lower() not in certain]
+
+
+def _waits_not_looked_up(project, ticket) -> list[str]:
+    """The cards `ticket`'s text names past the `_REFS_LOOKED_UP` that are looked up (#1298). Left
+    out in silence, the ninth was never asked about and the card could start before it: the Tech
+    Lead is told of them in the same call, and says one this card needs first as missing."""
+    more = [ref for ref, _sentence in _named_and_undecided(project, ticket)[_REFS_LOOKED_UP:]]
+    if more:
+        activity.logger.warning("BEEVERFORGE_WAITS_NAMED_NOT_LOOKED_UP %s names %d cards and %d "
+                                "are looked up; the Tech Lead is told of the rest: %s", ticket.id,
+                                len(more) + _REFS_LOOKED_UP, _REFS_LOOKED_UP,
+                                ", ".join(more)[:200])
+    return more
+
+
+def _waits_to_judge(project, tracker, ticket) -> list[tuple[str, str]]:
+    """`(ref, the sentence naming it)` for the cards OPEN on this board that `ticket`'s text names,
+    when nobody decided what it waits for (#1025) — `[]` when it is decided or names none open.
+
+    A card closed, unknown to the board or of another repository needs no decision; one that could
+    not be read just now (a rate limit) is asked about, since what the judge decides about a card
+    already delivered holds nothing. At most `_REFS_LOOKED_UP` cards are looked up."""
     out: list[tuple[str, str]] = []
-    for ref, sentence in waits.named_in(ticket, repo=repo)[:_REFS_LOOKED_UP]:
-        if "/" in str(ticket.id) and ref.startswith("#"):
-            ref = f"{repo}{ref}"     # a bare number is a card of the card's OWN repository
-        if ref_label(ref).lower() in certain:
-            continue
+    for ref, sentence in _named_and_undecided(project, ticket)[:_REFS_LOOKED_UP]:
         try:
             named = tracker.get_ticket(ref)
         except Exception as exc:  # noqa: BLE001 — see the docstring

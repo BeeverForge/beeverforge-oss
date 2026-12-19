@@ -98,33 +98,33 @@ MUTATIONS = [
      "beeverforge/adapters/agent/codex.py",
      '        prompt = (\n'
      '            lead + f"{instruction or REPAIR_INSTRUCTION}\\n\\n"\n'
-     '            + ticket_brief(context, failures=failure_log[:12000])\n'
+     '            + ticket_brief(context, failures=failures_shown(failure_log))\n'
      '        )',
      '        prompt = (\n'
      '            lead\n'
-     '            + f"## Failures\\n{failure_log[:12000]}\\n\\n" + ticket_brief(context)\n'
+     '            + f"## Failures\\n{failures_shown(failure_log)}\\n\\n" + ticket_brief(context)\n'
      '        )'),
 
     ("Kimi's repair instruction disappears the moment a role file resolves",
      "beeverforge/adapters/agent/kimi.py",
      '        prompt = (\n'
      '            lead + f"{instruction or REPAIR_INSTRUCTION}\\n\\n"\n'
-     '            + ticket_brief(context, failures=failure_log[:12000])\n'
+     '            + ticket_brief(context, failures=failures_shown(failure_log))\n'
      '        )',
      '        prompt = (\n'
      '            lead\n'
-     '            + f"## Failures\\n{failure_log[:12000]}\\n\\n" + ticket_brief(context)\n'
+     '            + f"## Failures\\n{failures_shown(failure_log)}\\n\\n" + ticket_brief(context)\n'
      '        )'),
 
     ("OpenCode's repair instruction disappears the moment a role file resolves",
      "beeverforge/adapters/agent/opencode.py",
      '        prompt = (\n'
      '            lead + f"{instruction or REPAIR_INSTRUCTION}\\n\\n"\n'
-     '            + ticket_brief(context, failures=failure_log[:12000])\n'
+     '            + ticket_brief(context, failures=failures_shown(failure_log))\n'
      '        )',
      '        prompt = (\n'
      '            lead\n'
-     '            + f"## Failures\\n{failure_log[:12000]}\\n\\n" + ticket_brief(context)\n'
+     '            + f"## Failures\\n{failures_shown(failure_log)}\\n\\n" + ticket_brief(context)\n'
      '        )',
      "tests/test_opencode_harness.py"),
 ]

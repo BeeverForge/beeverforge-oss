@@ -482,7 +482,8 @@ planner's plan is held to. Declared, the rule is **binding**: the sizer and the 
 first, the sizer's built-in "prefer `fit`" and "file count is not a criterion" wording is dropped
 for that project, a card over it is split, and a plan whose `## Estimate` states `- lines: N` over
 the number is held for splitting like a `SPLIT NEEDED` verdict. Only the sizer and the planner are
-handed it — the executor, a repair and the reviewer are not.
+handed it — the executor, a repair and the reviewer are not. Its first 4,000 characters are in their
+prompt; a longer rule ends there in a mark that names the document, and the rest binds too.
 
 Under a rule, each child the sizer proposes also carries its own criteria: how it upgrades over
 existing data, its failure paths, its real conditions (the named test CI runs, and the platform

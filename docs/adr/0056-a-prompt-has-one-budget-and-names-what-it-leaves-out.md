@@ -188,7 +188,8 @@ project's own guidelines left out, where the job leaves the operator's out.
 
 - **`handed_to_a_live_session`** carries no documents. A resumed session already holds its brief.
 - **The reviewer** is handed the project's decision records, read from the base the job started
-  from, each cut at the same `_MAX_DOC_CHARS`. They are held to the same budget over the reviewer's
+  from, each cut at the same `_MAX_DOC_CHARS`; a cut one ends in a mark that gives both lengths and
+  the path (#1298). They are held to the same budget over the reviewer's
   WHOLE prompt: the card, the diff and the validations are counted first, in both reviewer prompt
   builders, and the records fill what is left, newest first, every record left out named by its
   path and its size (`adapters/reviewer/fit.py`, `orchestrator/context.review_constraints`).
