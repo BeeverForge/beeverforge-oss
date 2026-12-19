@@ -409,14 +409,11 @@ a project without a scope, which would hand the factory the whole team. `beeverf
 the board as unreadable and its remedy names `scope_epic` beside the credential, and the worker's
 log names the option and the id. An Epic with nothing under it is a readable, empty board.
 
-**A scoped project refuses, by name, to edit, close, remove, reopen, queue or rank a card that is
-not under its Epic.** Those acts reach a card by its number, so the board asks whether the card is in the
-slice, and answers "it is not this project's" or, when it could not tell, as for an unreadable
-board. A project without `scope_epic` makes no extra request.
-
-Two acts are **not** held to the scope and reach any work item by its number: starting a job on a
-card (`beeverforge run <project> <card>`, the floor's `start`) and commenting on one. Name only
-cards under the Epic to them.
+**A scoped project refuses, by name, to start, edit, close, remove, reopen, comment on, queue or
+rank a card that is not under its Epic, and its product role refuses to refine or align one.** Those
+acts reach a card by its number, so the board asks whether the card is in the slice, and answers "it
+is not this project's" or, when it could not tell, as for an unreadable board. A project without
+`scope_epic` makes no extra request.
 
 **Three limits to plan around.**
 
@@ -425,8 +422,8 @@ cards under the Epic to them.
   them, and in an Epic → Feature → Item hierarchy there is no obvious parent to attach them to.
   Outside the scope, the poller does not pick them up, the panel does not show them, and a retry
   files another because the search for an earlier filing does not find them. The scoped project
-  refuses to edit, close, remove, queue or rank them until they are under the Epic. File the cards
-  you want worked under a Feature of the Epic yourself.
+  refuses to edit, close, remove, comment on, queue or rank them until they are under the Epic. File
+  the cards you want worked under a Feature of the Epic yourself.
 
   A split's children are linked: the splitter puts each under the card it was split from, so they
   are in the scope whenever that card is, from the next read of the board, and a re-run of the split

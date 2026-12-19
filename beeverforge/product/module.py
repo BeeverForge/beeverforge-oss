@@ -5041,8 +5041,8 @@ class ProductModule:
                                          language=getattr(self.project, "language", None))[0]
 
     def _an_align_staged(self, entry: dict) -> WriteResult | None:
-        return self._the_card_on_the_board(canonical_ref(entry.get("number")), act="align",
-                                           language=getattr(self.project, "language", None))[0]
+        return self._what_an_align_meets(canonical_ref(entry.get("number")),
+                                         language=getattr(self.project, "language", None))[0]
 
     def _an_instruction_staged(self, entry: dict) -> WriteResult | None:
         """What the card's own door would say to the write: an instruction is an `edited`."""
@@ -7538,6 +7538,9 @@ class ProductModule:
         # is the card's own sentence (`_the_card_on_the_board`), never that error
         refusal, ticket, _tickets = self._the_card_on_the_board(number, act="refine",
                                                                 language=language)
+        # STILL THIS PROJECT'S (#377): the snapshot keeps a card relabelled out of the slice
+        refusal = refusal or self._outside_the_slice(number, act=f"refine #{number}",
+                                                     language=language)
         if refusal is not None:
             return refusal, None
         if has_criteria(ticket):
@@ -7550,6 +7553,14 @@ class ProductModule:
                                detail=refine_would_be_ignored(number=number,
                                                               language=language)), None
         return None, ticket
+
+    def _what_an_align_meets(self, number: str, *, language):
+        """`(refusal, card)` — asked before the person is, and before the write. The slice is asked
+        as `_what_a_refine_meets` asks it (#377)."""
+        refusal, card, _tickets = self._the_card_on_the_board(number, act="align",
+                                                              language=language)
+        return refusal or self._outside_the_slice(number, act=f"align #{number}",
+                                                  language=language), card
 
     def refine(self, number: str, *, actor: str, tracker=None):
         """Give a backlog ticket something testable to be judged against.
@@ -9038,7 +9049,7 @@ class ProductModule:
             return WriteResult(ok=False, detail=_not_a_promise(requirement, req, language=lang),
                                refusal=NOT_VALID)
 
-        refusal, card, _tickets = self._the_card_on_the_board(number, act="align", language=lang)
+        refusal, card = self._what_an_align_meets(number, language=lang)
         if refusal is not None:
             return refusal
 
