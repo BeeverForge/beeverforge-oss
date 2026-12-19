@@ -4272,6 +4272,7 @@
     "/auth/login": {
       "get": {
         "summary": "Auth Login",
+        "description": "Sign in. With `step_up=1`, the identity provider is asked to authenticate the person again\nunless they did so within the deployment's step-up window, which a production approval\nneeds when the deployment sets one.",
         "operationId": "auth_login_auth_login_get",
         "parameters": [
           {
@@ -4282,6 +4283,16 @@
               "type": "string",
               "default": "/",
               "title": "Next"
+            }
+          },
+          {
+            "name": "step_up",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Step Up"
             }
           }
         ],

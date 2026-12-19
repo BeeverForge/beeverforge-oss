@@ -62,7 +62,7 @@ from beeverforge.actions.base import step as _step
 if TYPE_CHECKING:
     from beeverforge.adapters.board.base import BoardAdapter
     from beeverforge.contracts.project import Project
-    from beeverforge.identity.base import StepUp
+    from beeverforge.identity.base import StepUp, Subject
 
 log = logging.getLogger("beeverforge.actions")
 
@@ -2028,6 +2028,8 @@ class _Approval:
     approver: str
     notice: str = ""
     step_up: StepUp | None = None
+    #: How this person makes a step-up again, for the refusal when it has gone stale.
+    again: str = ""
 
 
 def _gone_stale(who: _Approval) -> Outcome | None:
@@ -2047,8 +2049,8 @@ def _gone_stale(who: _Approval) -> Outcome | None:
                 "release was sent; nothing was released", who.approver, within)
     return refused(DENIED, f"production needs you to have proved who you are within the last "
                            f"{within} seconds, and by the time the release was sent your proof "
-                           f"was more than {within} seconds old — nothing was released; prove it "
-                           f"is you again and approve again")
+                           f"was more than {within} seconds old — nothing was released; "
+                           f"{who.again}")
 
 
 def _signs_in_by_redirect(provider: object) -> bool:
@@ -2058,11 +2060,27 @@ def _signs_in_by_redirect(provider: object) -> bool:
     return hasattr(provider, "begin_login") and hasattr(provider, "finish_login")
 
 
-def _step_up_refusal(by: Actor, *, proof: str) -> StepUp | Outcome | None:
-    """`None` when this deployment asks for no step-up, the satisfied `StepUp` when the person
-    made one, otherwise the refusal. A provider that cannot ask is a refusal too, never a
-    wave-through, and an answer is read at once against the window (`at_time`): a provider's
-    satisfied answer older than the window is expired.
+def _how_to_step_up(provider: object) -> str:
+    """The remedy a step-up refusal names: what THIS deployment's person does to make one. A row
+    that signs people in by redirect is asked through the panel's step-up login, which sends the
+    issuer `max_age` equal to the window (`api/app.py::auth_login`); the local row reads the
+    person's own password again."""
+    from beeverforge.identity.base import LOGIN_PATH
+
+    if _signs_in_by_redirect(provider):
+        return (f"sign in again at {LOGIN_PATH}?step_up=1, where your identity provider asks you "
+                f"to prove it is you, then approve again")
+    return "send your own password again, as `proof`, with the approval"
+
+
+def _after_the_step_up(by: Actor, subject: Subject, *, proof: str,
+                       notice: str) -> _Approval | Outcome:
+    """`subject`'s approval, after the step-up this deployment asks for — with the satisfied
+    `StepUp` the release is held to again (`_gone_stale`), or none when no window is set — or the
+    refusal. A provider that cannot ask is a refusal too, never a wave-through, and an answer is
+    read at once against the window (`at_time`): a provider's satisfied answer older than the
+    window is expired. Each refusal names how this deployment's person steps up
+    (`_how_to_step_up`).
 
     ASKED THROUGH THE PORT'S OWN `ask_step_up` (`identity/base.py`), which never raises and turns
     a provider's failure or a wrong answer into `refused`. WHAT THE PROVIDER READS AS PROOF: the
@@ -2073,14 +2091,10 @@ def _step_up_refusal(by: Actor, *, proof: str) -> StepUp | Outcome | None:
     if isinstance(window, str):
         return refused(UNAVAILABLE, window)
     if not window:
-        return None
+        return _Approval(subject.id, notice)
     from beeverforge.identity import build_identity
     from beeverforge.identity.base import EXPIRED, SATISFIED, ask_step_up
 
-    subject = by.subject
-    if subject is None:
-        return refused(DENIED, "a production release is approved by a named person — sign in "
-                               "with your own credential")
     try:
         provider = build_identity()
     except (ValueError, TypeError) as exc:
@@ -2090,6 +2104,7 @@ def _step_up_refusal(by: Actor, *, proof: str) -> StepUp | Outcome | None:
                                     f"identity provider could not be built — {exc} (tell the "
                                     f"operator)")
     presented = proof or (by.credential if _signs_in_by_redirect(provider) else "")
+    again = _how_to_step_up(provider)
     answer = ask_step_up(provider, subject, within=window, proof=presented)
     if answer is None:
         return refused(UNAVAILABLE, f"production needs a step-up within {window} seconds and "
@@ -2097,13 +2112,13 @@ def _step_up_refusal(by: Actor, *, proof: str) -> StepUp | Outcome | None:
                                     f"prove who they are again (tell the operator)")
     answer = answer.at_time(_step_up_now())
     if answer.status == SATISFIED:
-        return answer
+        return _Approval(subject.id, notice, answer, again)
     if answer.status == EXPIRED:
         return refused(DENIED, f"production needs you to have proved who you are within the last "
                                f"{window} seconds, and your last proof is more than {window} "
-                               f"seconds old — {answer.reason}")
+                               f"seconds old ({answer.reason}) — {again}")
     return refused(DENIED, f"production needs you to prove who you are again within the last "
-                           f"{window} seconds — {answer.reason}")
+                           f"{window} seconds, and that was refused: {answer.reason} — {again}")
 
 
 #: The log tag of an approval that used, or was sent, the approver store's name and password
@@ -2164,10 +2179,8 @@ def _who_approves(by: Actor, allowed: list[str], *, approver: str, password: str
                      "not approve for somebody signed in as somebody else" if sent else "")
             return refused(DENIED, f"{subject.id} is not an approver of this project{words} — "
                                    f"ask whoever owns the host to grant the role")
-        step_up = _step_up_refusal(by, proof=proof)
-        if isinstance(step_up, Outcome):
-            return step_up
-        return _Approval(subject.id, _not_used(subject.id) if sent else "", step_up)
+        return _after_the_step_up(by, subject, proof=proof,
+                                  notice=_not_used(subject.id) if sent else "")
     if not (approver and password):
         return refused(
             DENIED, "a production release is approved by a named person — sign in with your own "

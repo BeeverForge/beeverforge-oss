@@ -4786,7 +4786,15 @@ async def _form_fields(request: Request) -> dict[str, str]:
 
 
 @app.get(_sso.LOGIN_PATH)
-def auth_login(request: Request, next: str = "/"):
+def auth_login(request: Request, next: str = "/", step_up: bool = False):
+    """Sign in. With `step_up=1`, the identity provider is asked to authenticate the person again
+    unless they did so within the deployment's step-up window, which a production approval
+    needs when the deployment sets one."""
+    # THE STEP-UP LOGIN a production approval names (`actions/catalog.py::_how_to_step_up`): it
+    # asks the issuer for `max_age` equal to the window, so the id_token it leaves carries a fresh
+    # `auth_time`. Before, `begin_login` could carry `max_age` and no route passed it, so the panel
+    # never asked the issuer to re-authenticate (review of the first pass, finding 4). The local
+    # row's form has nothing to ask: its step-up is the password sent with the approval.
     from beeverforge.observability.query import StoreUnreadable
 
     provider = _login_provider()
@@ -4798,7 +4806,18 @@ def auth_login(request: Request, next: str = "/"):
         if local is not None:
             return _auth_page("Sign in", _login_form(_sso.safe_next(next)))
         return _no_login_page()
-    began = provider.begin_login(callback_url=_callback_url(request, provider), next_path=next)
+    asked: dict[str, int] = {}
+    if step_up:
+        from beeverforge.actions.catalog import _step_up_window
+
+        window = _step_up_window()
+        if isinstance(window, str):
+            return PlainTextResponse(f"login unavailable: {window}", status_code=503)
+        if window:
+            # only when there is one to ask: a provider added outside the core may not take it
+            asked["max_age"] = window
+    began = provider.begin_login(callback_url=_callback_url(request, provider), next_path=next,
+                                 **asked)
     if isinstance(began, str):
         log.error("BEEVERFORGE_OIDC_LOGIN_FAILED %s", began)
         return PlainTextResponse(f"login unavailable: {began}", status_code=503)
