@@ -133,3 +133,26 @@ def test_contributing_says_the_rule_in_one_paragraph():
     text = " ".join((ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8").split())
     assert "## Issues and their priority" in text
     assert "`p0` is every issue that blocks the BEP" in text
+
+
+def test_a_small_finding_goes_to_one_list_and_a_split_issue_closes_with_its_last_part():
+    """#1338. On 2026-12-19, 31 of the 380 open issues were delivered and never closed, and 100
+    were `p4` or `p5`: the page said how to label an issue, and not what is worth one, nor when
+    one closes."""
+    said = _said()
+    assert "**A finding that would be `p4` or `p5` is a comment on #1336, not an issue.**" in said
+    assert "**An issue split into parts closes with its last part.**" in said
+    # the six questions are where a finding is labelled: they say it before the issue is opened
+    assert "**When the answer is `p4` or `p5`, do not open the issue**" in said
+    # the issues closed that day are not lost, and the list itself is not work
+    assert "gh issue list --state closed --label parked" in _page()
+    assert "Today that is two: #881" in said and "and #1336, the list of small findings" in said
+
+
+def test_contributing_and_the_review_rule_say_where_a_small_finding_goes():
+    """#1338. A contributor reads CONTRIBUTING.md, and the factory's roles read `review.md`."""
+    contributing = " ".join((ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8").split())
+    assert "is a comment on #1336, not an issue" in contributing
+    assert "is closed when its last part merges" in contributing
+    review = (ROOT / ".beeverforge" / "guidelines" / "review.md").read_text(encoding="utf-8")
+    assert "is a comment on #1336" in " ".join(review.split())

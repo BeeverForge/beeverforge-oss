@@ -258,7 +258,9 @@ second URL reads as more modular.
 `p0` is every issue that blocks the BEP, the BeeverForge Enterprise Platform, and it is always
 first. [docs/PRIORITIES.md](docs/PRIORITIES.md) says what each label means, the six questions that
 choose one, and who may set `p0`. Label an issue when you open it, and give it no milestone: the
-repository has none, because `main` is released every night.
+repository has none, because `main` is released every night. A finding that would be `p4` or `p5`
+is a comment on #1336, not an issue, and an issue split into parts
+is closed when its last part merges.
 
 ## Pull requests
 
