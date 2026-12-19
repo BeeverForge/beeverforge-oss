@@ -537,7 +537,7 @@ def test_run_job_hands_one_stop_to_its_heartbeat_and_to_its_runner(monkeypatch):
 
     seen: dict = {}
 
-    async def heartbeat(fn, detail, *, tick=None, stop=None):
+    async def heartbeat(fn, detail, *, tick=None, stop=None, box=None):
         seen["the loop"] = stop
         return fn()
 

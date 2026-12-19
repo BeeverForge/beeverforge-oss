@@ -75,8 +75,8 @@ MUTATIONS = [
 
     # 3. handed through
     ("a local runner is not handed the inputs", ACTIVITIES,
-     "        ).review_pr(inp.issue, pr_url=inp.pr_url, decided_from=inp.decided_from)",
-     "        ).review_pr(inp.issue, pr_url=inp.pr_url)"),
+     "        )).review_pr(inp.issue, pr_url=inp.pr_url, decided_from=inp.decided_from)",
+     "        )).review_pr(inp.issue, pr_url=inp.pr_url)"),
 
     ("a remote box is not handed the inputs", ACTIVITIES,
      "                   **_the_change_env(inp.change), **_the_decided_env(inp.decided_from)},",

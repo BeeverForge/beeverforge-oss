@@ -1,0 +1,440 @@
+"""A stop reaches every activity that does a job's work, and the task on a remote box (#452).
+
+#44 made `run_job` hear a stop. A CI repair, an adjust pass, a re-review and both promotion phases
+ran the same way and heard nothing, so a stopped job went on to push, comment and release; and the
+task of a job on a remote box outlived the stop of its job.
+
+THE REAL ACTIVITIES, cancelled with the details the engine sends. Below them: real git with a bare
+origin and the real worktree box for a local pass, and a launcher that holds its task until it is
+stopped for a remote one. Nothing here waits for a clock.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextvars
+import os
+import signal
+import subprocess
+import threading
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from temporalio.activity import ActivityCancellationDetails
+from temporalio.testing import ActivityEnvironment
+
+from beeverforge.adapters.forge.base import Reran
+from beeverforge.adapters.sandbox.stopping import JobStopped, Stop
+from beeverforge.contracts import AgentRunResult, JobState, Manifest, RunResult
+from beeverforge.observability import InMemoryEventSink
+from beeverforge.orchestrator import JobRunner
+from beeverforge.runtime.temporal import activities as acts
+from beeverforge.runtime.temporal.io import (
+    AdjustInput,
+    CiRepairInput,
+    PromoteInput,
+    ReleaseInput,
+    ReviewPassInput,
+    RunJobInput,
+)
+from tests import test_a_stopped_job_ends_its_agent_and_publishes_nothing as stopped
+from tests import test_walking_skeleton as skeleton
+from tests.test_the_cloud_is_a_directory_delete import (  # noqa: F401 — fixtures
+    nomad,
+    project,
+)
+
+repo = skeleton.repo
+origin_and_repo = stopped.origin_and_repo
+
+PR = "https://forge/pr/1"
+BRANCH = "beeverforge/1"
+BODY = "Closes #1\n\n## Review — approved (score 90)\n\nfine\n\nCost: $1.00\n"
+#: a person's stop terminated the workflow
+STOPPED = ActivityCancellationDetails(not_found=True)
+TIMED_OUT = ActivityCancellationDetails(not_found=True, timed_out=True)
+
+
+# ── a pass on a local box ────────────────────────────────────────────────────────────────────────
+
+class _Forge(skeleton.FakeForge):
+    """The walking skeleton's forge with the pull request open, saying each write in order."""
+
+    def __init__(self, hooks, writes: list[str], *, refuses_the_disarm: bool = False) -> None:
+        super().__init__()
+        self.opened = {"body": BODY}
+        self.hooks, self.writes, self.refuses = hooks, writes, refuses_the_disarm
+
+    def disable_auto_merge(self, *, pr: str) -> None:
+        if self.refuses:
+            raise RuntimeError("the forge refused")
+        self.writes.append("disarm")
+        self.hooks.fire("disarm")
+
+    def request_reviewers(self, *, pr: str, reviewers: list[str]) -> None:
+        self.writes.append("reviewers")
+
+    def review_pr(self, *, pr: str, event: str, body: str) -> None:
+        self.writes.append("comment")
+
+    def set_pr_body(self, *, pr: str, body: str, repo: str = "") -> bool:
+        self.writes.append("body")
+        return super().set_pr_body(pr=pr, body=body)
+
+
+class _Box(stopped._Box):
+    def publish_branch(self, *, workspace, remote_url=None) -> None:
+        super().publish_branch(workspace=workspace, remote_url=remote_url)
+        self.writes.append("push")
+
+
+class _Pass:
+    """The builder of a repair and the reviewer of a re-review: it writes a file, then blocks in
+    its box until it is ended when it was given a `fifo`, and reports success either way."""
+
+    def __init__(self, hooks, fifo: Path | None, wrote: str) -> None:
+        self.hooks, self.fifo, self.wrote, self.rc = hooks, fifo, wrote, None
+
+    def _work(self, sandbox, workspace) -> None:
+        if self.wrote:
+            (Path(workspace.path) / "fix.py").write_text(self.wrote)
+        if self.fifo is not None:
+            self.rc, _ = sandbox.run(workspace=workspace, timeout=60,
+                                     command=f"sleep 600 & echo $! > {self.fifo}; wait")
+        self.hooks.fire("pass")
+
+    def repair(self, *, sandbox, workspace, context, failure_log) -> AgentRunResult:
+        self._work(sandbox, workspace)
+        return AgentRunResult(ok=True, summary="fixed", cost_usd=0.5)
+
+    def review(self, *, sandbox, workspace, review_input):
+        self.wrote = ""  # a reviewer writes nothing
+        self._work(sandbox, workspace)
+        return skeleton.FakeReviewer().review(sandbox=sandbox, workspace=workspace,
+                                              review_input=review_input)
+
+
+class _Ask:
+    """Where the stop arrives, when only the engine knows of it yet: `stop.ask` answers from then
+    on, and no command is killed, so the walk goes on to its next step."""
+
+    def __init__(self, at: str = "") -> None:
+        self.at, self.arrived = at, False
+
+    def fire(self, event: str) -> None:
+        self.arrived = self.arrived or event == self.at
+
+    def __call__(self) -> str | None:
+        return "its workflow was terminated" if self.arrived else None
+
+
+@pytest.fixture
+def a_pass(origin_and_repo, tmp_path, monkeypatch):  # noqa: F811 — the fixture
+    """A runner over the job's open pull request, and the activities wired to it."""
+    origin, repo_path = origin_and_repo
+
+    def git(*args: str) -> None:
+        subprocess.run(["git", "-C", str(repo_path), *args], check=True, capture_output=True)
+
+    git("checkout", "-q", "-b", BRANCH)
+    (repo_path / "feature.py").write_text("VALUE = 42\n")
+    git("add", "-A")
+    git("commit", "-qm", "the change under review")
+    git("push", "-q", "origin", BRANCH)
+    git("checkout", "-q", "main")
+    git("branch", "-q", "-D", BRANCH)
+
+    def make(*, at: str = "", blocks: bool = False, wrote: str = "FIXED = 1\n",
+             review: bool = False, refuses_the_disarm: bool = False) -> SimpleNamespace:
+        hooks, writes, fifo = _Ask(at), [], tmp_path / "pid.fifo"
+        if blocks:
+            os.mkfifo(fifo)
+        forge = _Forge(hooks, writes, refuses_the_disarm=refuses_the_disarm)
+        box = _Box(root=tmp_path / "wt", hooks=hooks)
+        box.writes = writes
+        worker = _Pass(hooks, fifo if blocks else None, wrote)
+        tracker = skeleton.FakeTracker(stopped._ticket())
+        runner = JobRunner(
+            tracker=tracker, forge=forge, agent=worker, sandbox=box, repo_path=repo_path,
+            manifest=Manifest(validate={"test": "true"}, reviewers=["someone"]),
+            reviewer=worker if review else None, events=InMemoryEventSink())
+        view = SimpleNamespace(name="p", forge=None, tracker=SimpleNamespace(repo="o/app"))
+        monkeypatch.setattr(acts, "ProjectRegistry",
+                            lambda: SimpleNamespace(get=lambda _n: view))
+        monkeypatch.setattr(acts, "_ref_repo", lambda _p, _i: ("o/app", ""))
+        monkeypatch.setattr(acts, "_runner_view", lambda _p, _i: (view, ""))
+        monkeypatch.setattr(acts, "_resolved_image", lambda _p, sandbox: "")
+        monkeypatch.setattr(acts, "_forge_for", lambda _p: forge)
+        monkeypatch.setattr(acts, "_the_checks_went_red", lambda _inp: None)
+        monkeypatch.setattr(acts, "_nothing_to_repair", lambda _p, _i: (None, "FAILED test_x"))
+        monkeypatch.setattr(acts, "build_runner", lambda *a, **k: runner)
+
+        def tip() -> str:
+            return subprocess.run(["git", "-C", str(origin), "ls-tree", "--name-only", BRANCH],
+                                  check=True, capture_output=True, text=True).stdout
+
+        return SimpleNamespace(runner=runner, forge=forge, tracker=tracker, worker=worker,
+                               writes=writes, hooks=hooks, fifo=fifo, box=box, on_the_branch=tip)
+
+    return make
+
+
+_LOCAL = dict(project="p", issue="#1", pr_url=PR, sandbox="worktree")
+PASSES = {
+    "ci-repair": (acts.repair_ci, CiRepairInput(**_LOCAL, attempt=2)),
+    "adjust": (acts.adjust_pr, AdjustInput(**_LOCAL, instruction="rename it")),
+    "re-review": (acts.review_pr, ReviewPassInput(**_LOCAL)),
+}
+
+
+async def _cut_by(details, made, which: str) -> None:
+    """Run the activity until its pass blocks, then cancel it as the engine would."""
+    activity, inp = PASSES[which]
+    env = ActivityEnvironment()
+    job = asyncio.create_task(env.run(activity, inp))
+    reading = asyncio.ensure_future(asyncio.to_thread(made.fifo.read_text))
+    await asyncio.wait({reading, job}, return_when=asyncio.FIRST_COMPLETED)
+    if not reading.done():
+        with open(made.fifo, "w"):
+            pass
+        await reading
+        pytest.fail(f"the activity ended before its pass ran: {job.result()!r}")
+    pid = int(reading.result().strip())
+    made.before = (list(made.tracker.states), list(made.tracker.comments))
+    try:
+        env.cancel(details)
+        with pytest.raises(asyncio.CancelledError):
+            await job
+    finally:
+        stopped._kill_quietly(pid)
+
+
+@pytest.mark.parametrize("which", PASSES)
+async def test_a_stop_during_a_pass_ends_it_and_publishes_nothing(a_pass, which):
+    made = a_pass(blocks=True, review=which == "re-review")
+
+    await _cut_by(STOPPED, made, which)
+
+    assert made.worker.rc == -signal.SIGKILL, "the pass went on after the stop"
+    assert made.writes == [], "a stopped job wrote to the forge"
+    assert (made.tracker.states, made.tracker.comments) == made.before
+    assert "fix.py" not in made.on_the_branch()
+    assert made.box.cleanups == 1
+
+
+# ── …and one that ran past its time limit (the issue's comment) ─────────────────────────────────
+
+async def test_a_timed_out_ci_repair_keeps_its_work_with_the_merge_withdrawn_first(a_pass):
+    made = a_pass(blocks=True)
+
+    await _cut_by(TIMED_OUT, made, "ci-repair")
+
+    assert made.worker.rc == -signal.SIGKILL
+    assert "fix.py" in made.on_the_branch(), "what the timed-out repair wrote was lost"
+    assert made.writes == ["disarm", "push", "body"]
+    assert "out of date" in made.forge.opened["body"], "the verdict reads as if about this head"
+    said = made.tracker.comments[-1]
+    assert "ran past its time limit" in said and "automatic merge was withdrawn" in said
+
+
+@pytest.mark.parametrize("which,refuses,why", [
+    ("ci-repair", True, "could not be withdrawn"),
+    ("adjust", False, "gates did not run"),
+])
+async def test_unfinished_work_that_may_not_reach_the_pull_request_is_said(a_pass, which, refuses,
+                                                                           why):
+    made = a_pass(blocks=True, refuses_the_disarm=refuses)
+
+    await _cut_by(TIMED_OUT, made, which)
+
+    assert made.writes == [] and "fix.py" not in made.on_the_branch()
+    said = made.tracker.comments[-1]
+    assert why in said and f"local branch `{BRANCH}`" in said, said
+    assert "fix.py" in subprocess.run(
+        ["git", "-C", str(made.runner.repo_path), "ls-tree", "--name-only", BRANCH], check=True,
+        capture_output=True, text=True).stdout, "the card names a branch without the work"
+
+
+async def test_a_timed_out_repair_that_wrote_nothing_leaves_the_pull_request_as_it_was(a_pass):
+    made = a_pass(blocks=True, wrote="")
+
+    await _cut_by(TIMED_OUT, made, "ci-repair")
+
+    assert made.writes == [] and made.tracker.comments == made.before[1]
+
+
+# ── each step, when the stop arrives during the one before it ───────────────────────────────────
+
+def _heard_at(made) -> None:
+    stop = Stop()
+    stop.ask = made.hooks
+    made.runner.hears(stop)
+
+
+def test_a_repair_stopped_during_its_pass_is_not_pushed(a_pass):
+    made = a_pass(at="pass")
+    _heard_at(made)
+    with pytest.raises(JobStopped, match="publish_branch"):
+        made.runner.repair_ci("#1", "FAILED test_x", pr_url=PR)
+    assert made.writes == []
+
+
+@pytest.mark.parametrize("at", ["publish_branch", "disarm"])
+def test_the_merge_is_withdrawn_whenever_the_stop_arrives_and_nobody_is_asked(a_pass, at):
+    """A repair that silenced a gate, already pushed under an armed merge: the stop must not leave
+    it there to land on green."""
+    made = a_pass(at=at, wrote="import os  # noqa: F401\n")
+    _heard_at(made)
+    with pytest.raises(JobStopped, match="request_reviewers"):
+        made.runner.repair_ci("#1", "FAILED test_x", pr_url=PR)
+    assert made.writes == ["push", "disarm"]
+
+
+def test_a_stop_during_the_withdrawal_for_a_red_base_asks_nobody(a_pass, monkeypatch):
+    made = a_pass(at="disarm")
+    _heard_at(made)
+    monkeypatch.setattr(made.runner, "_the_adjusted_change_passes_its_gates",
+                        lambda *a: ([], None, [], ("tests/test_x.py::test_it",)))
+    with pytest.raises(JobStopped, match="request_reviewers"):
+        made.runner.repair_ci("#1", "rename it", pr_url=PR, human=True)
+    assert "disarm" in made.writes and "reviewers" not in made.writes
+
+
+def test_a_verdict_read_before_the_stop_is_not_written_after_it(a_pass):
+    made = a_pass(at="pass", review=True)
+    _heard_at(made)
+    with pytest.raises(JobStopped, match="body"):
+        made.runner.review_pr("#1", pr_url=PR)
+    assert made.writes == [] and made.forge.opened["body"] == BODY
+
+
+def _in_a_stopped_activity(call):
+    """`call`, on a thread whose activity's job the engine says was stopped."""
+    def run():
+        stop = Stop()
+        stop.ask = lambda: "its workflow was terminated"
+        acts._THE_STOP.set(stop)
+        return call()
+
+    return contextvars.copy_context().run(run)
+
+
+def test_the_steps_an_activity_takes_on_the_forge_itself_hear_the_stop():
+    did: list[str] = []
+    forge = SimpleNamespace(
+        review_pr=lambda **k: did.append("comment"),
+        rerun_failed=lambda **k: did.append("re-run") or Reran(["build"]),
+        pr_diff=lambda **k: "diff --git a/x.py b/x.py\n--- a/x.py\n+++ b/x.py\n@@ -1 +1 @@\n-a\n+b\n")
+    first = CiRepairInput(**_LOCAL, attempt=1)
+    unchanged = RunResult(ticket_id="#1", state=JobState.PR_OPEN, code_changed=False)
+    steps = {
+        "comment": lambda: acts._say_on_the_pull_request(forge, PR, "pass 1 carries…"),
+        "before the pass": lambda: acts._rerun_what_the_change_does_not_touch(
+            None, first, "o/app", "FAILED elsewhere"),
+        "after the pass": lambda: acts._rerun_after_a_pass_that_changed_nothing(
+            lambda: forge, first, unchanged, human=False),
+    }
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(acts, "_forge_for", lambda _p: forge)
+        for name, step in steps.items():
+            did.clear()
+            step()
+            assert did, f"{name}: the case proves nothing, the step writes nothing anyway"
+            did.clear()
+            with pytest.raises(JobStopped):
+                _in_a_stopped_activity(step)
+            assert did == [], f"{name}: taken after the stop"
+
+
+# ── a job on a remote box ────────────────────────────────────────────────────────────────────────
+
+_REMOTE = dict(project="demo", issue="1", sandbox="nomad")
+REMOTE = {
+    "run": (acts.run_job, RunJobInput(**_REMOTE)),
+    "ci-repair": (acts.repair_ci, CiRepairInput(**_REMOTE, pr_url=PR, attempt=2)),
+    "adjust": (acts.adjust_pr, AdjustInput(**_REMOTE, pr_url=PR, instruction="rename it")),
+    "re-review": (acts.review_pr, ReviewPassInput(**_REMOTE, pr_url=PR)),
+    "staging": (acts.promote_staging, PromoteInput(**_REMOTE)),
+    "release": (acts.release_prod, ReleaseInput(**_REMOTE, version="1.0.0", approver="a")),
+}
+
+
+@pytest.fixture
+def a_task(nomad, project, monkeypatch):  # noqa: F811 — the fixtures
+    """The remote runner, its task running until `over` is set, which its `stop` does."""
+    nomad.up, nomad.over, nomad.applied = threading.Event(), threading.Event(), []
+    launch, stop = nomad.launch, nomad.stop
+
+    def launches(box, **kw):
+        result = launch(box, **kw)
+        nomad.up.set()
+        assert nomad.over.wait(60), "the task was never ended"
+        return result
+
+    def stops(box):
+        nomad.over.set()
+        return stop(box)
+
+    nomad.launch, nomad.stop = launches, stops
+    monkeypatch.setattr(acts, "_watch_for", lambda _inp: None)
+    monkeypatch.setattr(acts, "_a_job_started", lambda _p, _i: [])
+    monkeypatch.setattr(acts, "_said_since", lambda *a: [])
+    monkeypatch.setattr(acts, "_tracker_for_the_card", lambda *a: None)
+    monkeypatch.setattr(acts, "_the_checks_went_red", lambda _inp: None)
+    monkeypatch.setattr(acts, "_nothing_to_repair", lambda _p, _i: (None, "FAILED test_x"))
+    monkeypatch.setattr(acts, "_forge_for", lambda _p: SimpleNamespace())
+    monkeypatch.setattr(acts, "_the_worker_applies",
+                        lambda _p, _i, _e, result: nomad.applied.append(result) or result)
+    yield nomad
+    nomad.over.set()
+
+
+async def _cancelled(a_task, which: str, details, *, then=lambda: None) -> None:
+    activity, inp = REMOTE[which]
+    env = ActivityEnvironment()
+    job = asyncio.create_task(env.run(activity, inp))
+    up = asyncio.ensure_future(asyncio.to_thread(a_task.up.wait, 60))
+    await asyncio.wait({up, job}, return_when=asyncio.FIRST_COMPLETED)
+    assert a_task.up.is_set(), f"the activity ended before it launched: {job.result()!r}"
+    env.cancel(details)
+    then()
+    with pytest.raises(asyncio.CancelledError):
+        await job
+
+
+@pytest.mark.parametrize("which", REMOTE)
+async def test_a_stop_ends_the_jobs_task_on_its_remote_box(a_task, which):
+    await _cancelled(a_task, which, STOPPED)
+
+    assert [(b.project, b.issue) for b in a_task.stopped] == [("demo", "1")]
+    assert a_task.applied == [], "what a stopped task handed back reached the card"
+
+
+@pytest.mark.parametrize("details", [
+    ActivityCancellationDetails(worker_shutdown=True), TIMED_OUT], ids=["deploy", "timeout"])
+async def test_a_task_whose_job_goes_on_is_left_running(a_task, details):
+    """The engine's next attempt takes it up again, on a box whose launcher re-attaches."""
+    await _cancelled(a_task, "run", details, then=a_task.over.set)
+
+    assert a_task.stopped == []
+    assert a_task.applied == [], "an attempt that is over applied what the next one will"
+
+
+async def test_a_task_that_could_not_be_ended_is_said(a_task, caplog):
+    def refuses(_box):
+        a_task.over.set()
+        raise RuntimeError("the cluster did not answer")
+
+    a_task.stop = refuses
+    await _cancelled(a_task, "staging", STOPPED)
+
+    assert "BEEVERFORGE_REMOTE_STOP_FAILED" in caplog.text
+    assert "the cluster did not answer" in caplog.text
+
+
+def test_a_job_already_stopped_launches_nothing(a_task):
+    with pytest.raises(JobStopped, match="launch"):
+        _in_a_stopped_activity(lambda: acts._run_promotion("demo", "1", "release", {}, "run-1",
+                                                           sandbox="nomad"))
+    assert a_task.launched == []

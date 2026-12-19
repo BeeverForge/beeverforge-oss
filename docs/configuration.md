@@ -1133,6 +1133,14 @@ validates or pushes the checkout. What `setup:` started stays: the gates run aga
 that cannot be ended parks the job, which says so. On a worker that is not Linux, the `worktree` box
 cannot find a process that moved to a session of its own.
 
+**Stopping a job stops whatever it is doing**: its run, a CI repair, a change asked for on its pull
+request, a fresh review, a promotion to staging or a release. The agent is ended, nothing more is
+pushed, commented or merged, and on a remote box the job's task is ended too; if the box does not
+answer, the worker logs `BEEVERFORGE_REMOTE_STOP_FAILED`, and the task has to be ended there by hand.
+A CI repair that ran past its time limit is not a stop: what it wrote is pushed to the pull request's
+branch, with the automatic merge withdrawn first. A change a person asked for is not pushed
+unfinished, and the card says so.
+
 ---
 
 ## 12. The product module (PO/BA/PM) — optional per client
