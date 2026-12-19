@@ -26,6 +26,7 @@ MUTATIONS = [
     ("a name nobody registered has its schedules deleted", CATALOG,
      "        ProjectRegistry().remove(project)\n    except KeyError:\n",
      "        ProjectRegistry().remove(project)\n    except KeyError:\n"
+     "        from beeverforge.runtime.temporal import schedule\n\n"
      "        await schedule.retire_removed_rounds(project)\n"),
     ("an engine that fails takes the removal's answer with it", CATALOG,
      "    except Exception as exc:  # the removal stands; a round",
