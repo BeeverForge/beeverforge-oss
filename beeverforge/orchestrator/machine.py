@@ -85,6 +85,7 @@ from beeverforge.contracts.run import (
     PR_NOTES_HEADING,
     PR_NOTES_MAX,
     SETUP_REPAIR_FILES,
+    ConflictRecord,
     HandedBack,
     NamedTest,
     PassAccount,
@@ -97,6 +98,7 @@ from beeverforge.orchestrator import (
     base_red,
     base_red_hold,
     base_rules,
+    conflict_record,
     derived_files,
     integration,
     merge_conflict,
@@ -3116,6 +3118,7 @@ class JobRunner:
         self._tried_again, self._may_start_over = tried_again, may_start_over
         self._turns = spent_turns  # cumulative effort; bumped by _count() after each agent call
         self._agent_runs: list[AgentRunMetric] = []  # per-invocation cost telemetry (metrics sink)
+        self._conflicts: list[ConflictRecord] = []
         self._decision = decision  # a resolved human choice to feed the planner/executor (once)
         self._another_pass = another_pass  # what is still wrong with the last change (#448)
         self._said_since = list(said_since or [])  # what lifted the card's hold (K7)
@@ -5566,6 +5569,7 @@ class JobRunner:
         FREE — it would win every comparison this telemetry exists to make.
         """
         result.agent_runs = list(getattr(self, "_agent_runs", []))
+        result.conflicts = list(getattr(self, "_conflicts", []))  # each, whatever way out it took
         result.total_cost_usd = self._reported_cost()
         return result
 
@@ -6948,6 +6952,7 @@ class JobRunner:
         return held if held is not None else self._merge_it(
             ticket, ws, pr, base, branch, result, owner)
 
+    @conflict_record.closes
     def _onto_the_current_base(
         self, ticket: Ticket, ws: Workspace, pr: str, base: str, branch: str,
         result: RunResult, owner: str | None, *, watched: bool = False,
@@ -7134,6 +7139,7 @@ class JobRunner:
         hold, with the tree put back where it was: nothing half merged is ever pushed. One pass:
         `_auto_merge` runs once and this has no loop. A WORKFLOW FILE IN CONFLICT GETS NONE."""
         tried, passed = "", False
+        met = conflict_record.opened(self, "conflict")
 
         def hold(said: str, shown: str = "", *, put_back: bool = True,
                  declared: str | None = None) -> RunResult:
@@ -7160,11 +7166,14 @@ class JobRunner:
         started = merge_conflict.start(self.sandbox, ws, base=base,
                                        remote_url=self.forge.push_remote(),
                                        as_the_bot=_as_the_bot(self.bot))
+        theirs = integration.what_was_merged(self, ws, tip, started)
+        met.files, met.cards = list(started.files), integration.cards(theirs, but=ticket.id)
         tried = (f"What was tried: the latest `{base}` merged into the branch for a builder pass"
                  " — ")
         if started.ok and (commands := derived_files.commands_for(
                 self.manifest.derived_files, started.files)):
             # ONLY DERIVED FILES: their commands settle it, with no model, before any pass is made
+            met.steps.append("derived")
             why = derived_files.settle(self, ticket, ws, tip, started, commands,
                                        timeout=_VALIDATION_TIMEOUT)
             ran = ", ".join(f"`{c}`" for c in commands)
@@ -7172,7 +7181,7 @@ class JobRunner:
                 self._emit(ticket, "pr", f"{base} advanced and conflicts with this change only in "
                            f"derived files, rebuilt by {ran} — the merge re-validated: "
                            + ", ".join(f"`{f}`" for f in started.files), url=pr)
-                ws.base_commit = started.base_sha
+                ws.base_commit, met.gates = started.base_sha, "green"
                 return None
             self._emit(ticket, "warning", f"the derived files in conflict were not settled by "
                        f"{ran}: {why}", url=pr)
@@ -7201,12 +7210,13 @@ class JobRunner:
                 merge_conflict.put_back(self.sandbox, ws, tip)
                 raise
             self._set_state(ticket, JobState.REPAIRING)
+            met.steps.append("pass")
             try:
                 rep = self._repair(
                     ws, self._build_context(ticket, ws).model_copy(
                         update={"pass_role": "integrator"}),
                     _conflict_brief(started.files, base, integration.the_other_side(
-                        self, ws, tip, started, base)))
+                        self, ws, theirs, started, base)))
             except Exception:
                 merge_conflict.put_back(self.sandbox, ws, tip)  # then the job fails as it would
                 raise
@@ -7230,8 +7240,11 @@ class JobRunner:
         if passed:
             result.agent_passes.append(PassAccount(
                 kind="conflict repair", words=_pass_words(rep), head=self._head(ws)))
+        else:
+            met.steps.append("merge")
         self._set_state(ticket, JobState.VALIDATING)
         _, result.validations = self._validate(ws, ticket)
+        met.gates = "green" if _all_passed(result.validations) else "red"
         if not _all_passed(result.validations):
             absent = _never_ran(result.validations)
             shown = _failing_gates_said(result.validations, self._in_the_gates_reach())
@@ -7258,6 +7271,8 @@ class JobRunner:
         ceiling. None when the gates are green after it (the caller publishes it and has it read
         again), else the hold, with the gates that failed and whether a pass was made."""
         said, made, used = "", False, False
+        met = conflict_record.opened(self, "red")
+        met.gates = "red"
         validations = result.validations
         limit = self._why_no_more_passes()
         if _never_ran(validations):
@@ -7279,6 +7294,7 @@ class JobRunner:
             said = f"no repair pass was made: these tests fail on `{base}` too"
         else:
             self._unless_stopped("repair after a rebase")
+            met.steps.append("repair")
             result.repair_attempts += 1
             attempts = result.repair_attempts
             made, used = True, True
@@ -7311,7 +7327,8 @@ class JobRunner:
             _, result.validations = self._validate(ws, ticket)
             validations = result.validations
             if _all_passed(validations):
-                ws.base_commit = onto.under  # the change is now this branch against the new base
+                # the change is now this branch against the new base
+                ws.base_commit, met.gates = onto.under, "green"
                 return None
             said = ("one repair pass was made, and "
                     + _never_ran_reason(validations, repaired=True)

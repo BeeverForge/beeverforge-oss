@@ -14,8 +14,10 @@ from __future__ import annotations
 import logging
 import re
 import shlex
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from beeverforge.contracts.refs import canonical_ref
 from beeverforge.orchestrator import merge_conflict
 
 if TYPE_CHECKING:
@@ -36,41 +38,70 @@ _SUBJECT = re.compile(r"^\s*(#\d+|[A-Z][A-Z0-9]+-\d+)\b")
 _TRAILER = re.compile(r"^Card: (\S+)\s*$", re.MULTILINE)
 
 
-def the_other_side(job: JobRunner, ws: Workspace, tip: str, started: merge_conflict.Started,
-                   base: str) -> str:
-    """What was merged to the base in the files in conflict, and the conflicts, as text for the
-    pass; "" when neither could be read."""
-    files = " ".join(shlex.quote(f) for f in started.files)
-    said = []
+@dataclass(frozen=True)
+class Merged:
+    """One commit of the base in the files in conflict: its card is "" when it names none."""
+
+    sha: str
+    subject: str
+    card: str
+
+
+def what_was_merged(job: JobRunner, ws: Workspace, tip: str,
+                    started: merge_conflict.Started) -> list[Merged]:
+    """The base's commits in the files in conflict since the branch left it, newest first; [] when
+    none could be read."""
+    if not started.files:
+        return []
     rc, out = merge_conflict.in_the_box(
         job.sandbox, ws, f"git --literal-pathspecs log --no-merges -n {_COMMITS} "
         f"--format='%x1e%h%x1f%s%x1f%b' {shlex.quote(tip)}..{shlex.quote(started.base_sha)} "
-        f"-- {files}", "read what the base changed in the files in conflict")
-    if rc == 0 and out.strip():
-        said.append(f"What was merged to `{base}` in these files:\n" + _commits(job, out))
+        f"-- {_files(started)}", "read what the base changed in the files in conflict")
+    found = []
+    for entry in out.split("\x1e") if rc == 0 else ():
+        if entry.count("\x1f") < 2:
+            continue
+        # the line ends only: a bare `strip()` takes the separator of an empty body with them
+        sha, subject, body = entry.strip("\n").split("\x1f", 2)
+        named = _SUBJECT.search(subject) or _TRAILER.search(body)
+        found.append(Merged(sha, subject, named.group(1) if named else ""))
+    return found
+
+
+def cards(theirs: list[Merged], *, but: str) -> list[str]:
+    """The cards those commits came from, each once, leaving out `but`, the card in conflict."""
+    mine = canonical_ref(but)
+    return list(dict.fromkeys(m.card for m in theirs if m.card and canonical_ref(m.card) != mine))
+
+
+def _files(started: merge_conflict.Started) -> str:
+    return " ".join(shlex.quote(f) for f in started.files)
+
+
+def the_other_side(job: JobRunner, ws: Workspace, theirs: list[Merged],
+                   started: merge_conflict.Started, base: str) -> str:
+    """What was merged to the base in the files in conflict, and the conflicts, as text for the
+    pass; "" when neither could be read."""
+    said = []
+    if theirs:
+        said.append(f"What was merged to `{base}` in these files:\n" + _commits(job, theirs))
     rc, out = merge_conflict.in_the_box(
-        job.sandbox, ws, f"git --literal-pathspecs diff -- {files}", "read the conflicts")
+        job.sandbox, ws, f"git --literal-pathspecs diff -- {_files(started)}",
+        "read the conflicts")
     if rc == 0 and out.strip():
         more = ("\n[cut here; the files hold the rest]" if len(out) > _CONFLICT_CHARS else "")
         said.append("The conflicts, as git marks them:\n" + out[:_CONFLICT_CHARS].rstrip() + more)
     return "\n\n".join(said)
 
 
-def _commits(job: JobRunner, out: str) -> str:
-    lines, objectives = [], {}
-    for entry in out.split("\x1e"):
-        if entry.count("\x1f") < 2:
-            continue
-        # the line ends only: a bare `strip()` takes the separator of an empty body with them
-        sha, subject, body = entry.strip("\n").split("\x1f", 2)
-        named = _SUBJECT.search(subject) or _TRAILER.search(body)
-        card = named.group(1) if named else ""
-        if card and card not in objectives and len(objectives) < _CARDS:
-            objectives[card] = _objective(job, card)
-            if objectives[card]:
-                lines.append(f"- {sha} {subject}\n  its card's objective: {objectives[card]}")
-                continue
-        lines.append(f"- {sha} {subject}")
+def _commits(job: JobRunner, theirs: list[Merged]) -> str:
+    lines, asked = [], set()
+    for m in theirs:
+        lines.append(f"- {m.sha} {m.subject}")
+        if m.card and m.card not in asked and len(asked) < _CARDS:
+            asked.add(m.card)
+            if objective := _objective(job, m.card):
+                lines.append(f"  its card's objective: {objective}")
     return "\n".join(lines)
 
 

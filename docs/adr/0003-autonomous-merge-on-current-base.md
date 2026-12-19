@@ -115,6 +115,8 @@ no setting to turn it on: a project that wants a person at every merge has `merg
   starts, and what the branch held is kept on a branch of its own. It does not happen where a second
   build would not help or may not be spent: git itself failed, the base fails the same tests, the
   budget is used, a person committed to the branch, or the conflict is in a workflow file.
+- **Each conflict is recorded**: the files, the cards it met, what was tried and what ended it, the
+  gates, its cost and its time (`contracts.ConflictRecord`). The card's journal carries the line.
 
 What is then still unresolved holds for a person, with the branch as it was and the files
 named, and a clean rebase is unchanged. The pass spends what the job has left: at its effort budget

@@ -70,6 +70,27 @@ class AgentRunResult(BaseModel):
     missed_results: int = 0
 
 
+class ConflictRecord(BaseModel):
+    """One time the merge step met a change that did not fit its base (#1303): what it tried and
+    how it ended (`orchestrator/conflict_record.py`)."""
+
+    #: "conflict": the same lines; "red": a clean rebase whose gates then failed
+    kind: str = "conflict"
+    files: list[str] = Field(default_factory=list)
+    #: the cards whose change was merged to the base in those files, where a commit names its card
+    cards: list[str] = Field(default_factory=list)
+    #: what was tried, in order: "derived" (the files' own command), "pass" (the integrator's),
+    #: "repair" (a red gate's), "merge" (git alone)
+    steps: list[str] = Field(default_factory=list)
+    #: the gates on the result: "green", "red", or "not run"
+    gates: str = "not run"
+    #: the step that settled it, or what came after: "again" (the card is built again), "stopped"
+    #: (a usage limit; it is taken up again), "person" (one was asked)
+    ended: str = ""
+    cost_usd: float | None = None
+    seconds: float = 0.0
+
+
 class AgentRunMetric(BaseModel):
     """The cost/effort of ONE agent invocation within a job — the per-model / per-harness detail
     the orchestrator collects so the telemetry sink can persist spend by dimension. Kept in the
@@ -441,6 +462,8 @@ class RunResult(BaseModel):
     # ran, each tagged with model/harness/role/cost/turns/tokens. The workflow persists these on
     # completion so the cost dashboard can slice by model and harness. Empty for pre-telemetry jobs.
     agent_runs: list[AgentRunMetric] = Field(default_factory=list)
+    #: each conflict with the base this attempt met, and how it ended (#1303)
+    conflicts: list[ConflictRecord] = Field(default_factory=list)
     # WHICH A/B ARM this attempt ran in (ADR-0017's gate). Deliberately records what the agent
     # actually SAW, not what was configured:
     #   ""            — pre-instrumentation run (unknown; excluded from the comparison)

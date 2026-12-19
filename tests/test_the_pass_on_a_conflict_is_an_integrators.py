@@ -97,10 +97,10 @@ def test_a_git_that_answers_nothing_leaves_the_pass_the_names():
 
     def broken(**_):
         raise RuntimeError("the box is gone")
-    job = SimpleNamespace(sandbox=SimpleNamespace(run=broken))
-    assert integration.the_other_side(
-        job, SimpleNamespace(), "a" * 40, Started(True, files=("x",), base_sha="b" * 40),
-        "main") == ""
+    job, ws = SimpleNamespace(sandbox=SimpleNamespace(run=broken)), SimpleNamespace()
+    started = Started(True, files=("x",), base_sha="b" * 40)
+    theirs = integration.what_was_merged(job, ws, "a" * 40, started)
+    assert theirs == [] and integration.the_other_side(job, ws, theirs, started, "main") == ""
 
 
 @pytest.mark.parametrize("kind", sorted(HARNESSES))

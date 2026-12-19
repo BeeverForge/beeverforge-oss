@@ -21,7 +21,7 @@ MUTATIONS = [
      "filter(None, (\"\\n\".join(f\"- {name}\" for name in files), \"\"))"),
 
     ("the base's commits in the files are not named", SIDES,
-     "    if rc == 0 and out.strip():\n        said.append(f\"What was merged",
+     "    if theirs:\n        said.append(f\"What was merged",
      "    if False:\n        said.append(f\"What was merged"),
 
     ("the conflicts are not shown", SIDES,
