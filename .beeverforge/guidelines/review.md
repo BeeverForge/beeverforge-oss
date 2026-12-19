@@ -6,7 +6,8 @@
   which to fix here. Check the change against the conditions in `stories.md` as well as the diff.
 - A follow-up issue is allowed only for a finding outside the issue's scope, or a defect already
   in code the pull request did not touch. The pull request says which of the two, with the
-  reason, and links the issue; the issue follows the story rules like any other.
+  reason, and links the issue; the issue follows the story rules like any other. A small one
+  (`p4`, `p5`) is a comment on #1336.
 - "Too big for this pull request", "nice to have" and "later" are not reasons: a finding inside
   the scope is fixed here. If the fix would push the pull request far past 500 changed lines,
   say so and split the story by behaviour (`stories.md`), carrying the finding into the next
