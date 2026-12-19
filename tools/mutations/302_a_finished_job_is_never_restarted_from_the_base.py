@@ -33,7 +33,9 @@ MUTATIONS = [
     ("THE DEFECT ITSELF: nothing asks the forge, so a resume after a delivered attempt runs the "
      "ticket again over a branch rebuilt from the base",
      MACHINE,
-     "        delivered = self._already_delivered(ticket, owner, branch)\n",
+     # RE-PINNED 2026-12-19 (#574): the question says whether its gates run again
+     "        delivered = self._already_delivered(ticket, owner, branch, "
+     "landing=landing is not None)\n",
      "        delivered = None\n"),
 
     ("the delivered pull request is handed back as armed for auto-merge — a merge nobody gated, "
@@ -51,9 +53,9 @@ MUTATIONS = [
 
     ("the journal never says why this run did nothing",
      MACHINE,
-     "                   f\"▶ {pr} is already open from `{branch}` — the attempt that opened it "
-     "delivered \"\n",
-     "                   f\"▶ {branch} \"\n"),
+     "                       f\"▶ {pr} is already open from `{branch}` — the attempt that opened "
+     "it \"\n",
+     "                       f\"▶ {branch} \"\n"),
 
     # ── claim 2: open is delivered, and nothing else is ──────────────────────────────────────
     ("a closed or merged pull request is taken for delivered work, so a card that comes back is "

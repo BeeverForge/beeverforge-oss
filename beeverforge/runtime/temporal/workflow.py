@@ -65,6 +65,7 @@ with workflow.unsafe.imports_passed_through():
         FAILURE_MAX,
         FROM_THE_FORGE,
         DeliveredDocument,
+        FinishedChange,
         PassAccount,
     )
     from beeverforge.contracts.state import (
@@ -2458,7 +2459,7 @@ class JobWorkflow:
 
     async def _run_job_once(
         self, params: JobParams, resume_handle: str | None = None, attempt: int = 0,
-        spent_turns: int = 0, decision: str = "",
+        spent_turns: int = 0, decision: str = "", finished: FinishedChange | None = None,
     ) -> RunResult:
         result = await workflow.execute_activity(
             run_job,
@@ -2485,6 +2486,8 @@ class JobWorkflow:
                 # the image was stamped at the launch, and this pass is not the launch's (#694): the
                 # activity asks for the current one. An input, which replay does not compare
                 resumed=self._waited or params.change > 0,
+                # #952: the finished change whose pull request was not opened (an input too)
+                finished=finished,
             ),
             # strictly MORE than the agent's own wall, so the wall fires first and the
             # stop arrives as a diagnosis rather than a silent cancel — see timeouts.py
@@ -2719,8 +2722,9 @@ class JobWorkflow:
     def _a_try_is_free(self, parked: RunResult, costly: bool, ran: timedelta) -> bool:
         """Whether trying this stop again pays for no agent's pass a second time: the pull request
         is open, so the run goes back to its merge; the agent itself was stopped and what it wrote
-        is kept to go on from; or the run stopped too soon to have paid for anything."""
-        if self._job_pr or parked.merge_refused:
+        is kept to go on from; or the run stopped too soon to have paid for anything. Or the change
+        is finished and only its pull request is missing (#952)."""
+        if self._job_pr or parked.merge_refused or parked.finished is not None:
             return True
         return bool(parked.resume_handle) if costly else ran <= _A_RUN_THAT_COST_NOTHING
 
@@ -5118,6 +5122,9 @@ class JobWorkflow:
         pre_pending = not params.another_pass
         spent_turns = 0  # ticket-wide effort total, carried across every attempt (D4)
         decision = ""  # a resolved human choice to inject into the NEXT run (a resumed blocker)
+        # #952: the finished change the last attempt could not open a pull request for. Kept when
+        # the attempt that was to open it is lost: the runner opens it only if it is still the work
+        finished: FinishedChange | None = None
         result: RunResult | None = None
         # THE PULL REQUEST A RESUME GOES BACK TO, when the hold was the forge refusing a merge
         # (ADR-0049 slice 3d). It carries the live PR result, never a rebuilt one, so the
@@ -5173,7 +5180,8 @@ class JobWorkflow:
                         result = ended
                 if result is None:
                     result = await self._run_job_once(params, resume_handle, attempt,
-                                                      spent_turns, decision)
+                                                      spent_turns, decision, finished)
+                    finished = result.finished
                     decision = ""  # consumed — a resumed choice applies to exactly one run
                     attempt += 1
                     spent_turns = max(spent_turns, result.spent_turns)

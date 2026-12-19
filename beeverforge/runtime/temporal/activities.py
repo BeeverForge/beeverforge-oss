@@ -154,6 +154,7 @@ from beeverforge.util import yaml_io
 from beeverforge.util.bounded import BoundedDict
 
 if TYPE_CHECKING:
+    from beeverforge.contracts.run import FinishedChange
     from beeverforge.runtime.boxed_job import BoxConfig
 
 
@@ -1013,6 +1014,8 @@ def _do_run_job(inp: RunJobInput, run_id: str | None = None,
                         **({"outbox": list(inp.outbox)} if inp.outbox else {}),
                         # a stop the job tries again by itself is put to nobody
                         **({} if inp.tried_again is None else {"tried_again": inp.tried_again}),
+                        # #952: a finished change whose pull request is still to open
+                        **({"finished": inp.finished} if inp.finished else {}),
                         # a job begun before criteria named their tests is read per card
                         names_tests=inp.names_tests)
     # which A/B arm this run was in (ADR-0017's gate) — see the box path for why it's stamped
@@ -1108,6 +1111,22 @@ def _the_tries_env(tried_again: int | None) -> dict[str, str]:
     return {} if tried_again is None else {"BEEVERFORGE_TRIED_AGAIN": str(tried_again)}
 
 
+def _the_finished_env(finished: FinishedChange | None) -> dict[str, str]:
+    """The finished change a remote box is left to open a pull request for (#952). WHOLE OR NOT AT
+    ALL: one larger than what may travel (`SAID_ENV_MAX_CHARS`) is not sent, and the box builds
+    the card again, as it did before; a cut one would be a pull request that says half of what
+    its gates and its review found."""
+    if finished is None:
+        return {}
+    whole = finished.model_dump_json()
+    if len(whole) > SAID_ENV_MAX_CHARS:
+        activity.logger.warning("BEEVERFORGE_FINISHED_TOO_LARGE the finished change at %s is %d "
+                                "characters, more than a box's variable carries — the box builds "
+                                "it again", finished.head[:12], len(whole))
+        return {}
+    return {"BEEVERFORGE_FINISHED": whole}
+
+
 def _the_change_env(change: int, another_pass: str = "") -> dict[str, str]:
     """WHICH CHANGE OF THE CARD, AND WHAT IS STILL WRONG WITH THE LAST ONE, for a remote box
     (#448 slice 4) — as variables the box reads itself (`boxed_job.config_from_env`), so they
@@ -1143,6 +1162,7 @@ def _run_remote(inp: RunJobInput, run_id: str | None = None) -> RunResult:
         journal=journal, run_id=run_id,
         extra_env={**extra_env, **_the_change_env(inp.change, inp.another_pass),
                    **_the_names_env(inp.names_tests), **_the_tries_env(inp.tried_again),
+                   **_the_finished_env(inp.finished),
                    **_the_said_env(_said_since(project, inp.issue,
                                                _tracker_for_the_card(project, inp.issue)))},
     )

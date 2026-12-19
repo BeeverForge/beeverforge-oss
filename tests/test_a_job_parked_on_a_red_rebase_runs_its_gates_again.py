@@ -1,0 +1,195 @@
+"""A job parked because the gates failed after its pull request was rebased is resumed by running
+those gates again (#574).
+
+Seen twice on a deployment: the base moved, the rebased change failed its gates and the job parked.
+`resume` found the pull request open and went to wait for a person's merge without running a gate,
+so from there `resume` said "not parked" and `merge` landed a change whose last gates were red.
+
+Git, the worktree and the gates are real. Only the forge, the tracker and the two models are faked.
+"""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+
+import test_walking_skeleton as spine
+
+from beeverforge.contracts import AcceptanceCriterion, JobState, Manifest, RunResult, Ticket
+
+repo = spine.repo
+
+BRANCH, PR = "beeverforge/9", "https://forge/pr/1"
+#: green on the branch, and red on the base as it is after `_the_base_moves` until the marker goes
+GATE = (f"{sys.executable} -c \"import os,sys; print('the base broke it'); "
+        "sys.exit(os.path.exists('broken'))\"")
+
+
+def _git(cwd, *args) -> str:
+    return subprocess.run(["git", "-c", "user.name=p", "-c", "user.email=p@p.dev", *args], cwd=cwd,
+                          text=True, capture_output=True, check=True).stdout.strip()
+
+
+class _Forge(spine.FakeForge):
+    """One pull request, open once it was opened, as the forge would list it."""
+
+    def pr_for_head(self, branch: str) -> str:
+        return PR if getattr(self, "opened", None) else ""
+
+    status = "open"
+
+    def pr_status(self, *, pr: str) -> str:
+        return self.status
+
+
+class _Agent(spine.FakeAgent):
+    passes = 0
+
+    def execute(self, **asked):
+        self.passes += 1
+        return super().execute(**asked)
+
+
+class _Reviewer(spine.FakeReviewer):
+    reviews = 0
+
+    def review(self, **read):
+        self.reviews += 1
+        return super().review(**read)
+
+
+class _Job:
+    def __init__(self, repo, tmp_path) -> None:
+        self.repo, self.origin = repo, tmp_path / "origin.git"
+        self.gates = tmp_path / "gate-runs"
+        self.forge, self.agent, self.reviewer = _Forge(), _Agent(), _Reviewer()
+        self.tracker = spine.FakeTracker(Ticket(
+            id="#9", title="feature", objective="add a feature", repo="o/app",
+            acceptance_criteria=[AcceptanceCriterion(text="the feature exists")]))
+        self.make = lambda: spine._runner(
+            repo, self.tracker,
+            Manifest(validate={"test": f"echo ran >> {self.gates}; {GATE}", "security": "true"},
+                     merge_policy="auto", review_mode="advisory", repair_max_attempts=0),
+            tmp_path, agent=self.agent, reviewer=self.reviewer, forge=self.forge)
+
+    def ran(self) -> int:
+        return len(self.gates.read_text().splitlines()) if self.gates.exists() else 0
+
+    def resume(self, parked: RunResult) -> RunResult:
+        parked = RunResult.model_validate_json(parked.model_dump_json())
+        return self.make().run("#9", resume_handle=parked.resume_handle,
+                               finished=parked.finished)
+
+    def base(self, **files: str | None) -> None:
+        """Commit on the forge's base: a name with None is deleted."""
+        for name, text in files.items():
+            path = self.repo / name
+            path.unlink() if text is None else path.write_text(text)
+        _git(self.repo, "add", "-A")
+        _git(self.repo, "commit", "-q", "-m", "somebody else's")
+        _git(self.repo, "push", "-q", "origin", "HEAD:main")
+
+
+def _parked(repo, tmp_path) -> tuple[_Job, RunResult]:
+    """A job whose base moved between its gates and its merge, and broke them."""
+    job = _Job(repo, tmp_path)
+    opens = job.forge.open_pr
+
+    def the_base_moves_meanwhile(**asked):
+        job.base(broken="x")
+        return opens(**asked)
+
+    job.forge.open_pr = the_base_moves_meanwhile
+    parked = job.make().run("#9")
+    assert parked.state is JobState.ON_HOLD and "validations then failed" in parked.note
+    assert job.forge.merge_calls == 0
+    return job, parked
+
+
+def test_a_resume_runs_the_gates_again_and_merges_once_they_are_green(repo, tmp_path):
+    job, parked = _parked(repo, tmp_path)
+    job.base(broken=None)
+    before = job.ran()
+
+    done = job.resume(parked)
+
+    assert job.ran() == before + 1, "the resume ran no gate"
+    assert done.state is JobState.DONE and job.forge.merge_calls == 1, done.note
+    assert (job.agent.passes, job.reviewer.reviews) == (1, 1), "the card was paid for twice"
+
+
+def test_a_resume_that_finds_them_red_again_parks_again_and_merges_nothing(repo, tmp_path):
+    job, parked = _parked(repo, tmp_path)
+
+    again = job.resume(parked)
+
+    assert again.state is JobState.ON_HOLD and again.pr_url == PR, again.note
+    assert [v.name for v in again.validations if not v.passed] == ["test"]
+    assert job.forge.merge_calls == 0 and again.finished is not None
+
+
+def _somebody_pushes(job, tmp_path, **files: str) -> None:
+    """Commits on the pull request's branch, from a checkout of their own."""
+    theirs = tmp_path / "theirs"
+    _git(tmp_path, "clone", "-q", "-b", BRANCH, str(job.origin), str(theirs))
+    for name, text in files.items():
+        (theirs / name).write_text(text)
+    _git(theirs, "add", "-A")
+    _git(theirs, "commit", "-q", "-m", "a person's")
+    _git(theirs, "push", "-q", "origin", BRANCH)
+
+
+def test_a_fix_somebody_pushed_is_validated_and_its_merge_is_a_person_s(repo, tmp_path):
+    """No review has read it, so green gates do not land it by themselves."""
+    job, parked = _parked(repo, tmp_path)
+    _somebody_pushes(job, tmp_path, fix="1")
+    before = job.ran()
+
+    done = job.resume(parked)
+
+    assert job.ran() == before + 1 and job.forge.merge_calls == 0
+    assert done.state is JobState.PR_OPEN and done.pr_url == PR and not done.auto_merge
+    assert done.finished is None and (job.agent.passes, job.reviewer.reviews) == (1, 1)
+
+
+def test_what_somebody_pushed_and_is_still_red_parks_again_naming_the_gate(repo, tmp_path):
+    job, parked = _parked(repo, tmp_path)
+    _somebody_pushes(job, tmp_path, broken="y")
+
+    again = job.resume(parked)
+
+    assert again.state is JobState.ON_HOLD and again.pr_url == PR and job.forge.merge_calls == 0
+    assert "`test`" in again.note.splitlines()[0] and "the base broke it" in again.note
+    assert again.finished is not None, "the next resume would run no gate"
+
+
+def test_a_secret_the_gate_printed_does_not_reach_that_park(repo, tmp_path, monkeypatch):
+    """The value of a variable the box hands its commands, which no shape gives away (#11)."""
+    job, parked = _parked(repo, tmp_path)
+    _somebody_pushes(job, tmp_path, broken="y")
+    monkeypatch.setattr(spine.JobRunner, "_in_the_gates_reach", lambda self: ("the base broke",))
+
+    again = job.resume(parked)
+
+    assert "exited 1" in again.note and "the base broke" not in again.note
+    assert not [c for c in job.tracker.comments[-1:] if "the base broke" in c]
+
+
+def test_a_pull_request_closed_since_is_not_gone_back_to(repo, tmp_path):
+    """Its work was discarded: the job starts over, as it did."""
+    job, parked = _parked(repo, tmp_path)
+    job.base(broken=None)
+    job.forge.status = "closed"
+
+    job.resume(parked)
+
+    assert job.agent.passes == 2, "a discarded pull request was taken up again"
+
+
+def test_a_stop_before_the_merge_for_anything_else_is_as_it_was(repo, tmp_path):
+    """A merge the forge refused has green gates: nothing is left to run again."""
+    job = _Job(repo, tmp_path)
+    job.forge._merge_fails = 1
+    held = job.make().run("#9")
+    assert held.state is JobState.ON_HOLD and "could not be merged" in held.note
+    assert held.finished is None

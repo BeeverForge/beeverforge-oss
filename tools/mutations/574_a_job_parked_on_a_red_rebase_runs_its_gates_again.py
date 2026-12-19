@@ -1,0 +1,42 @@
+"""#574, proven by breaking it — a job parked because its gates failed after a rebase is resumed by
+running them again, and merges nothing on red ones.
+
+ROWS 1-3 ARE THE HOLD, which must carry the change and its red gates and nothing else's. ROWS 4-8
+ARE THE RESUME: it goes on from the rebase, never merges what no review read, quotes no secret, and
+starts over when the pull request was closed.
+"""
+
+TEST = "tests/test_a_job_parked_on_a_red_rebase_runs_its_gates_again.py"
+
+MACHINE = "beeverforge/orchestrator/machine.py"
+
+MUTATIONS = [
+    ("the hold forgets the change, so its Resume waits for a person's merge with no gate run",
+     MACHINE,
+     "            held.validations, held.finished = result.validations, left\n",
+     "            held.validations = result.validations\n"),
+    ("the hold does not carry the gates that were red", MACHINE,
+     "            held.validations, held.finished = result.validations, left\n",
+     "            held.finished = left\n"),
+    ("a merge the forge refused is resumed as red gates", MACHINE,
+     "        if not _all_passed(result.validations):\n"
+     "            held.validations, held.finished",
+     "        if True:\n            held.validations, held.finished"),
+    ("THE DEFECT ITSELF: an open pull request is handed back before its gates run", MACHINE,
+     "        if delivered is not None and (landing is None or delivered.state is not "
+     "JobState.PR_OPEN):\n",
+     "        if delivered is not None:\n"),
+    ("a change somebody pushed since is merged on the review of the old one", MACHINE,
+     "        if self._still_as_reviewed(ticket, ws, left):\n            self._emit(ticket, "
+     "\"note\", f\"▶ {pr} stopped",
+     "        if True:\n            self._emit(ticket, \"note\", f\"▶ {pr} stopped"),
+    ("what somebody pushed goes to the merge with its gates red", MACHINE,
+     "        if _all_passed(delivered.validations):\n",
+     "        if True:\n"),
+    ("the park quotes a secret the gate printed", MACHINE,
+     "            + _failing_gates_said(delivered.validations, self._in_the_gates_reach()),\n",
+     "            + _failing_gates_said(delivered.validations),\n"),
+    ("a pull request closed since is taken for one left to land", MACHINE,
+     "            landing = finished = self._left_to_open = None\n",
+     "            landing = None\n"),
+]

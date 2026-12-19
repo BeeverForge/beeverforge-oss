@@ -18,6 +18,7 @@ from beeverforge.contracts.review_threads import ThreadAnswer
 from beeverforge.contracts.run import (
     DeliveredDocument,
     ExpectedArtefact,
+    FinishedChange,
     PassAccount,
     RunResult,
     SetupRepair,
@@ -212,6 +213,10 @@ class RunJobInput(BaseModel):
     #: a later change of its card. The activity then asks again which image the deployment uses
     #: (`activities._image_of_the_pass`). False is the pass that follows the launch.
     resumed: bool = False
+    #: THE CHANGE AN EARLIER ATTEMPT FINISHED AND COULD NOT OPEN A PULL REQUEST FOR (#952), as its
+    #: park carried it (`RunResult.finished`): the run opens it instead of building it again. None
+    #: on every other attempt.
+    finished: FinishedChange | None = None
 
 
 class PreflightInput(BaseModel):

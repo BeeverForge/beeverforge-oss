@@ -701,6 +701,9 @@ class RunResult(BaseModel):
     #: history, or from a box image older than the worker, parses and is answered as it always
     #: was. `[]` is a box that reached no outcome (a re-review with no reviewer to run).
     handed_back: list[HandedBack] | None = None
+    #: THE CHANGE WAS READY AND ITS PULL REQUEST COULD NOT BE OPENED (#952): what the Resume of
+    #: this park opens, with no agent pass, gate or review run again. None on every other end.
+    finished: FinishedChange | None = None
 
     def decision_inputs(self) -> dict:
         """WHAT THE MERGE DECISION READ of this attempt, besides its verdict and what the change is
@@ -745,3 +748,22 @@ class RunResult(BaseModel):
         """
         blocking = [v for v in self.validations if not v.advisory]
         return bool(blocking) and all(v.passed for v in blocking)
+
+
+class FinishedChange(BaseModel):
+    """A change that was committed, validated, reviewed and pushed, and whose pull request the
+    forge did not open (#952). It travels from the attempt that built it to the one that resumes
+    the job, which opens it only if the branch and the card are still what was reviewed
+    (`JobRunner._still_as_reviewed`)."""
+
+    #: the commit that was reviewed, which is the tip of the job's branch
+    head: str
+    #: the card as that attempt read it (`endings.digest`)
+    card: str
+    #: the pull request's text, written by the attempt that spent the money it states
+    body: str
+    #: what that attempt found, as the merge decision reads it: the gates without their logs
+    result: RunResult
+
+
+RunResult.model_rebuild()
