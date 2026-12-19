@@ -520,6 +520,16 @@ An onboarding on the worker has six hours. One that passes them, or is cancelled
 or the agent pass it is in, starts nothing else, and its journal's last line says what it did not
 reach. Ask again to go on.
 
+**What it costs, before it starts.** Writing the context takes agent passes, and they cost money.
+Without `--yes` the command names the repositories it would open a pull request on and what the
+passes may cost, and starts nothing. `--yes` approves both, so a script that gives it runs as it
+did: the same line is printed first, and it is kept in the run's record with who approved it. The
+range comes from the backfill passes this deployment recorded for the project, or for its other
+projects when it is this one's first. With none on record it says the cost is unknown, never zero.
+The number of passes is the most there can be: one for each repository's documents and five for
+its concepts. A repository whose manifest sets `okf_concept_budget` gets that number instead. The
+run's last word says what the passes cost in total.
+
 **How it stands, from anywhere.** An onboarding of many repositories runs for hours. From any
 terminal where the factory runs, and whoever started it:
 

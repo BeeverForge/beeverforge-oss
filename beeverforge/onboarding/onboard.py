@@ -56,7 +56,7 @@ import threading
 from collections.abc import Callable
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -68,7 +68,7 @@ from beeverforge.util import yaml_io
 
 if TYPE_CHECKING:
     from beeverforge.onboarding.preview_propose import Outcome as PreviewOutcome
-    from beeverforge.onboarding.spend import Pass, Spend
+    from beeverforge.onboarding.spend import Expected, Pass, Spend
 
 log = logging.getLogger("beeverforge.onboarding.onboard")
 
@@ -1338,7 +1338,8 @@ STEPS = (READ, MANIFEST, PROOF, MAP, PULL_REQUEST)
 
 #: How an asked onboarding stands: `ONBOARDED` ran where it was asked and the answer is its
 #: document; `RUNNING` is the worker's, and the answer is its handle.
-ONBOARDED, RUNNING = "onboarded", "running"
+#: `ESTIMATED` started nothing: the answer is what it would do, and what that may cost.
+ONBOARDED, RUNNING, ESTIMATED = "onboarded", "running", "estimated"
 
 #: One onboarding on the worker: a proof per repository (each bounded by its own gates' limits)
 #: and the context's backfill, which may make agent passes. The flight is the workflow's, strictly
@@ -1669,11 +1670,21 @@ def _passes_end_with(abandoned: threading.Event | None):
         finished.set()
 
 
+def agent_cost(project, repos: list[str], *, skip_context: bool = False) -> Expected:
+    """What onboarding `repos` may spend on agent passes. All of them are the context's backfill."""
+    from beeverforge.onboarding.spend import Expected, expected
+
+    if skip_context:
+        return Expected(0, basis="because the context repository is left for later")
+    return expected(project, repos)
+
+
 def onboard_the_product(project, *, repos: list[str], with_preview: bool = False,
                         sandbox: str = "container", skip_context: bool = False,
                         create_context: Callable[[str], object],
                         open_preview: PreviewOpener | None = None,
-                        abandoned: threading.Event | None = None) -> dict:
+                        abandoned: threading.Event | None = None,
+                        approved_by: str = "") -> dict:
     """Onboard `project`: each of `repos` — clone, read, prove, map, pull request, and its
     preview's proposal with `with_preview` — then, unless `skip_context`, the context repository,
     made through `create_context` when nobody declared one. Each preview is opened through
@@ -1684,6 +1695,9 @@ def onboard_the_product(project, *, repos: list[str], with_preview: bool = False
     re-proposed, a pull request already open is found and not pushed over, a context already
     proposed is found. This says so — each such step is `already`, and `changed` is false when no
     step of this run changed anything.
+
+    WHAT THE AGENT PASSES MAY COST IS SAID AND RECORDED FIRST, with `approved_by`, who asked: the
+    ask is the consent, and whoever wants the number before it asks `agent_cost` (#215).
 
     `abandoned` IS THE WORKER'S, set when the engine gave the activity up (its ceiling passed, or
     it was cancelled). A thread cannot be killed, so the run stops itself: no repository, preview,
@@ -1698,6 +1712,7 @@ def onboard_the_product(project, *, repos: list[str], with_preview: bool = False
         document = _walked(project, journal, record, repos=repos, with_preview=with_preview,
                            sandbox=sandbox, skip_context=skip_context,
                            create_context=create_context, open_preview=open_preview,
+                           approved_by=approved_by,
                            abandoned=abandoned)
         if not record.said["ended"]:
             record.end(job.DONE if document["ok"] else job.FAILED, document["detail"])
@@ -1722,13 +1737,14 @@ def _walked(project, journal: _Journal, record: job.Job, *, repos: list[str],
         return {"project": project.name, "run": journal.mark, "ok": False,
                 "changed": any(d["changed"] for d in documents),
                 "proposed": any(d["ok"] and d["pr"] for d in documents),
-                "repos": documents, "context": None, "detail": detail}
+                "repos": documents, "context": None, "detail": detail,
+                "spend": dict(record.said["spend"])}
 
 
 def _each_step(project, journal: _Journal, record: job.Job, documents: list[dict], *,
                repos: list[str], with_preview: bool, sandbox: str, skip_context: bool,
                create_context: Callable[[str], object], open_preview: PreviewOpener | None,
-               abandoned: threading.Event | None) -> dict:
+               approved_by: str, abandoned: threading.Event | None) -> dict:
     """`onboard_the_product`'s walk. Each repository's document is added to `documents` as it ends,
     so a run that is abandoned still answers the ones that did. `record` is told each stage as it
     starts and each repository as it ends."""
@@ -1757,6 +1773,12 @@ def _each_step(project, journal: _Journal, record: job.Job, documents: list[dict
         if one.state != "started":
             record.spent(one.cost_usd)
         record.doing(said)
+
+    costs = agent_cost(project, repos, skip_context=skip_context)
+    said = f"the agent passes: {costs.sentence()}"
+    _tell("said", said)
+    journal.emit("note", said, expected=asdict(costs), approved_by=approved_by)
+    record.expects({**asdict(costs), "said": costs.sentence(), "approved_by": approved_by})
 
     for repo in repos:
         _go_on(abandoned, f"onboarding {repo}")
@@ -1841,9 +1863,10 @@ def _each_step(project, journal: _Journal, record: job.Job, documents: list[dict
         "changed": any(d["changed"] for d in documents) or bool(context and context["changed"]),
         "proposed": any(d["ok"] and d["pr"] for d in documents)
         or bool(context and context["ok"] and context["pr"]),
-        "repos": documents, "context": context}
+        "repos": documents, "context": context, "spend": dict(record.said["spend"])}
     document["detail"] = sentence(document)
-    journal.emit("state", document["detail"], ok=document["ok"], changed=document["changed"])
+    journal.emit("state", document["detail"], ok=document["ok"], changed=document["changed"],
+                 spend=document["spend"])
     return document
 
 
@@ -1883,6 +1906,10 @@ def sentence(document: dict) -> str:
         failed.append(context["docs_repo"] or "the context repository")
     said = (f"onboarded {len(repos)} repositor{'y' if len(repos) == 1 else 'ies'} of "
             f"{document.get('project', '')}")
+    if (spend := document.get("spend")) and spend["passes"]:
+        from beeverforge.onboarding.spend import summed
+
+        said += f" ({summed(spend)} in total)"
     if failed:
         said += f" — {', '.join(failed)} did not finish, and each step says why"
     # NOTHING CHANGED IS TWO DIFFERENT RUNS: one that found everything there, and one whose
