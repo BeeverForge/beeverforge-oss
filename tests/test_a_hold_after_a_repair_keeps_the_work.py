@@ -28,6 +28,9 @@ from beeverforge.contracts import (
 )
 from beeverforge.techlead.classify import REQUIREMENT, classify
 
+# each compares a red gate with the base, in a checkout two workers would share (tests/conftest.py)
+pytestmark = pytest.mark.usefixtures("a_temp_directory_of_its_own")
+
 repo = spine.repo
 
 BRANCH = "beeverforge/9"
@@ -204,61 +207,19 @@ stops = pytest.mark.parametrize(("stopped", "starts"), STOPS, ids=["stopped", "c
 
 
 @stops
-def test_a_ci_repair_that_stopped_pushes_its_work_with_the_armed_merge_withdrawn(
-        repo, tmp_path, stopped, starts):
-    """No gate and no review read what it left, and a later green check must not land it."""
+@pytest.mark.parametrize("human", [False, True], ids=["a check's", "a person's"])
+def test_a_pass_that_stopped_leaves_an_open_pull_request_as_it_was_and_the_card_says_so(
+        repo, tmp_path, stopped, starts, human):
+    """The next read starts from the checks of the commit the pull request has (#1205)."""
     runner, tracker, box, forge = _an_open_pull_request(
         repo, tmp_path, lambda p: _wrote(p, broken=False, **stopped))
 
-    result = runner.repair_ci("#9", "CI failed: test_x broke", pr_url=PR)
-
-    assert result.state is JobState.ON_HOLD and result.note.startswith(starts), result.note
-    assert box.published == [BRANCH] and _on_the_forge(tmp_path, "partial.txt")
-    assert forge.auto_merge_disabled, "an unfinished pass was pushed under an armed merge"
-    assert result.resume_handle == "s-2" and result.code_changed is True
-    assert _is_still_the_stop_it_was(result), result.note
-    assert any(ON_THE_BRANCH in c for c in tracker.comments), tracker.comments
-
-
-class _WillNotDisarm(spine.FakeForge):
-    def disable_auto_merge(self, *, pr: str) -> None:
-        raise RuntimeError("HTTP 502")
-
-
-@stops
-def test_with_the_merge_still_armed_nothing_is_pushed_and_the_card_says_so(
-        repo, tmp_path, stopped, starts):
-    runner, tracker, box, _ = _an_open_pull_request(
-        repo, tmp_path, lambda p: _wrote(p, broken=False, **stopped), forge=_WillNotDisarm())
-
-    result = runner.repair_ci("#9", "CI failed: test_x broke", pr_url=PR)
+    result = runner.repair_ci("#9", "CI failed: test_x broke", pr_url=PR, human=human)
 
     assert result.state is JobState.ON_HOLD and result.note.startswith(starts), result.note
     assert box.published == [] and not _on_the_forge(tmp_path, "partial.txt")
-    assert result.code_changed is False and _is_still_the_stop_it_was(result), result.note
-    assert any("Nothing was pushed: the pull request's automatic merge could not be withdrawn" in c
-               for c in tracker.comments), tracker.comments
-
-
-def test_a_ci_repair_that_wrote_nothing_pushes_nothing_and_leaves_the_merge_armed(repo, tmp_path):
-    runner, tracker, box, forge = _an_open_pull_request(
-        repo, tmp_path, lambda p: AgentRunResult(ok=False, summary="turn cap"))
-
-    result = runner.repair_ci("#9", "CI failed: test_x broke", pr_url=PR)
-
-    assert box.published == [] and not forge.auto_merge_disabled
+    assert not forge.auto_merge_disabled
     assert result.resume_handle is None and result.code_changed is False
-    assert any("wrote nothing" in c for c in tracker.comments), tracker.comments
-
-
-@stops
-def test_a_pass_a_person_asked_for_never_rewrites_the_pull_request_unfinished(
-        repo, tmp_path, stopped, starts):
-    """Its gates did not run, and the pull request is the one its reviewer read."""
-    runner, _, box, forge = _an_open_pull_request(
-        repo, tmp_path, lambda p: _wrote(p, broken=False, **stopped))
-
-    result = runner.repair_ci("#9", "rename it", pr_url=PR, human=True)
-
-    assert result.state is JobState.ON_HOLD and result.note.startswith(starts), result.note
-    assert box.published == [] and not forge.auto_merge_disabled
+    assert _is_still_the_stop_it_was(result), result.note
+    assert any("Nothing was pushed: the pass did not finish" in c for c in tracker.comments), (
+        tracker.comments)

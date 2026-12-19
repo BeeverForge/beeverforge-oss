@@ -1,10 +1,9 @@
 """#449, proven by breaking it — every hold behind a repair pass keeps what the agent wrote: pushed
 to the job's branch, with the handle its Resume continues from.
 
-ROWS 1-4 ARE THE HOLDS, one for each call, and 5-6 the session each Resume continues. ROWS 7-11 ARE
-THE OPEN PULL REQUEST, where a push is also a danger: unread work under an armed merge, or over a
-head a person's reviewer read. The last two keep what the gate printed from deciding what kind of
-stop it is.
+ROWS 1-3 ARE THE HOLDS, one for each call, and 4-5 the session each Resume continues. ROWS 6-7 ARE
+THE OPEN PULL REQUEST, which a pass that did not finish never rewrites. The last two keep what the
+gate printed from deciding what kind of stop it is.
 """
 
 TEST = "tests/test_a_hold_after_a_repair_keeps_the_work.py"
@@ -27,11 +26,6 @@ MUTATIONS = [
      "by_hand=\"\")\n",
      "                kept = None\n"),
 
-    ("a CI repair that stopped pushes nothing", MACHINE,
-     "            if rep.pause_reason != \"rate_limit\" and (rep.pause_reason or not rep.ok):\n"
-     "                kept =",
-     "            if False:\n                kept ="),
-
     ("a suppression repair's hold drops the session, so its Resume starts cold", MACHINE,
      "                    total_cost, rep.resume_handle)\n                total_cost += spent\n",
      "                    total_cost, None)\n                total_cost += spent\n"),
@@ -41,25 +35,13 @@ MUTATIONS = [
      "                    total_cost += spent\n",
      "                        total_cost, None)\n                    total_cost += spent\n"),
 
-    ("an unfinished pass is pushed under an armed merge", MACHINE,
-     "        if pr_url:\n            try:\n                self.forge.disable_auto_merge(pr=pr_url)\n",
-     "        if pr_url:\n            try:\n                pass\n"),
+    ("a refused credential pushes an unfinished pass over an open pull request", MACHINE,
+     "                                            kept=(None, _THE_PULL_REQUEST_IS_AS_IT_WAS)))\n",
+     "                                            kept=None))\n"),
 
-    ("a merge that could not be withdrawn is pushed under all the same", MACHINE,
-     "                return None, (\"Nothing was pushed: the pull request's automatic merge",
-     "                _ = None, (\"Nothing was pushed: the pull request's automatic merge"),
-
-    ("a pass that wrote nothing disarms the merge and says the work is on the branch", MACHINE,
-     "            wrote = not head_before or self._head(ws) != head_before\n",
-     "            wrote = True\n"),
-
-    ("a person's pass is pushed with no gate run on it", MACHINE,
-     "        if human:\n            return None, \"\"\n",
-     "        if False:\n            return None, \"\"\n"),
-
-    ("work that never reached the forge is said to have changed the pull request", MACHINE,
-     "                if kept is not None and not kept[0] and not human:\n",
-     "                if False:\n"),
+    ("the card does not say that a pass that stopped pushed nothing", MACHINE,
+     "                                   f\"\\n\\n{_THE_PULL_REQUEST_IS_AS_IT_WAS}\",\n",
+     "                                   \"\",\n"),
 
     ("the cost hold does not say which gate is still red", MACHINE,
      "                        x for x in (self._cost_reason(total_cost), said, where) if x),\n",

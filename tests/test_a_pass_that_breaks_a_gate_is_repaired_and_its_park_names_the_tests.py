@@ -33,6 +33,9 @@ from beeverforge.observability import InMemoryEventSink
 from beeverforge.product.model import WITHHELD_CREDENTIAL
 from beeverforge.techlead.classify import CODE
 
+# each compares a red gate with the base, in a checkout two workers would share (tests/conftest.py)
+pytestmark = pytest.mark.usefixtures("a_temp_directory_of_its_own")
+
 repo = spine.repo
 
 #: The project's own gate, really run: no coverage, no cache, no plugin of this suite's

@@ -320,6 +320,23 @@ def _a_home_of_its_own(monkeypatch, tmp_path_factory, request) -> None:
     monkeypatch.setenv("HOME", str(home))
 
 
+@pytest.fixture
+def a_temp_directory_of_its_own(monkeypatch, tmp_path_factory) -> Path:
+    """The temp directory is THIS test's own, for this process and for the ones it starts.
+
+    FOR A TEST THAT HAS A RED GATE COMPARED WITH THE BASE. The base is checked out into a folder
+    named after the project, the job, the branch and the base's name (`base_red._checkout_dir`): one
+    per job, and the jobs of a test file are all `beeverforge/9` on `main`. Two of them on two
+    xdist workers shared the folder, `git worktree add` refused it, and one to three tests failed
+    in every parallel run."""
+    import tempfile
+
+    own = tmp_path_factory.mktemp("tmp")
+    monkeypatch.setenv("TMPDIR", str(own))
+    monkeypatch.setattr(tempfile, "tempdir", str(own))
+    return own
+
+
 @pytest.fixture(autouse=True)
 def _the_suite_never_borrows_this_machines_az_login(monkeypatch) -> None:
     """A LIVE CREDENTIAL THAT `_strip()` CANNOT REACH, because it lives behind a subprocess.

@@ -458,6 +458,12 @@ def _pause_refused_said(branch: str, refused: str) -> str:
             f"partial work is not on the forge, so the resume starts fresh from the base.")
 
 
+#: What the card says of a repair pass on an open pull request that did not finish (#449).
+_THE_PULL_REQUEST_IS_AS_IT_WAS = (
+    "Nothing was pushed: the pass did not finish, and no gate and no review has read what it left. "
+    "The pull request is as it was.")
+
+
 def _where_the_work_is(branch: str, outcome: str, kept: Path | None = None,
                        refusal: str = "", *, by_hand: str = "fix the gate there by hand") -> str:
     """The park note's last sentence: where the agent's work is, and what Resume then does, or
@@ -4366,8 +4372,6 @@ class JobRunner:
             before = self._pr_diff(ws, base)
             head_before = self._head(ws)
             paths_before = self._pr_paths_or_none(ws, base)
-            #: what became of the work of a pass that stopped (`_kept_on_the_pull_request`)
-            kept: tuple[str | None, str] | None = None
 
             def as_left(res: RunResult) -> RunResult:
                 """Stamp the outcome with whether this pass changed the pull request.
@@ -4385,8 +4389,6 @@ class JobRunner:
                 self._republish_review(pr_url)
                 now = self._pr_diff(ws, base)
                 changed = None if (before is None or now is None) else (now != before)
-                if kept is not None and not kept[0] and not human:
-                    changed = False  # committed in this workspace, and the forge never got it
                 touched, put_back = self._what_the_pass_changed(ws, base, head_before,
                                                                 paths_before)
                 return res.model_copy(update={"code_changed": changed, "pass_changed": touched,
@@ -4445,19 +4447,18 @@ class JobRunner:
             # telemetry and to the D4 effort budget — the THIRD place today where an agent ran, cost
             # money, and appeared nowhere. A ticket whose CI needed fixing under-reported both.
             self._count(rep, "ci_repair")
-            # WHAT A STOPPED PASS WROTE IS KEPT (#449). A usage limit keeps its own (`_paused`)
-            if rep.pause_reason != "rate_limit" and (rep.pause_reason or not rep.ok):
-                kept = self._kept_on_the_pull_request(ticket, ws, branch, pr_url, head_before,
-                                                      rep.resume_handle, human=human)
+            # A PASS THAT STOPPED OR WAS REFUSED ITS CREDENTIAL PUSHES NOTHING HERE, unlike the
+            # holds of a run (#449): the branch is an open pull request's, and the next read starts
+            # from the checks of the commit it was (#1205). The card says so.
             if rep.pause_reason:
                 return as_left(self._paused(ticket, rep.pause_reason, rep.retry_at, branch=branch,
-                                            ws=ws, resume_handle=rep.resume_handle, kept=kept))
+                                            ws=ws, resume_handle=rep.resume_handle,
+                                            kept=(None, _THE_PULL_REQUEST_IS_AS_IT_WAS)))
             if not rep.ok:
-                handle, where = kept or (None, "")
                 return as_left(self._hold(
                     ticket, owner, f"ci-repair agent stopped: {_without_credentials(rep.summary)}"
-                    + (f"\n\n{where}" if where else ""),
-                    JobState.ON_HOLD, branch=branch, resume_handle=handle,
+                                   f"\n\n{_THE_PULL_REQUEST_IS_AS_IT_WAS}",
+                    JobState.ON_HOLD, branch=branch,
                 ))
             self._commit(ws, ticket)
             #: this pass's line under what the agent says it did (#627), with the commit it made —
@@ -6302,46 +6303,6 @@ class JobRunner:
                                           self._kept_after_cleanup(ws), self._preserve_refusal,
                                           by_hand=by_hand)
 
-    def _kept_on_the_pull_request(self, ticket: Ticket, ws: Workspace, branch: str, pr_url: str,
-                                  head_before: str, resume_handle: str | None, *,
-                                  human: bool) -> tuple[str | None, str]:
-        """What a CI repair whose agent stopped wrote, pushed to the OPEN pull request's branch
-        (#449): the handle, and what the card says. No handle: the forge has nothing new.
-
-        NEVER FOR A PASS A PERSON ASKED FOR (`human`): its gates did not run, so, as when one is
-        red, the pull request stays the one its reviewer read.
-
-        THE ARMED MERGE IS WITHDRAWN FIRST. The pass did not finish, and none of the guards that
-        read a finished one ran (a silenced gate, a deleted test): pushed under an armed merge, the
-        next green check would land it. A forge that will not withdraw it gets no push. A pass
-        that wrote nothing changes nothing, the arming included."""
-        if human:
-            return None, ""
-        try:
-            self._commit(ws, ticket)
-            wrote = not head_before or self._head(ws) != head_before
-        except Exception:  # noqa: BLE001 — `_preserve_for_hold` commits again, and journals why
-            wrote = True
-        if not wrote:
-            return None, "The pass wrote nothing, so the pull request is as it was."
-        if pr_url:
-            try:
-                self.forge.disable_auto_merge(pr=pr_url)
-            except Exception as exc:  # noqa: BLE001 — still armed: nothing unread goes under it
-                self._emit(ticket, "warning", "could not withdraw the automatic merge of "
-                           f"{pr_url} ({_withheld(str(exc), self._in_the_gates_reach())[:200]})")
-                return None, ("Nothing was pushed: the pull request's automatic merge could not be "
-                              "withdrawn (the journal has why), and no gate and no review has read "
-                              "what the pass wrote. The pull request is as it was.")
-        handle = self._preserve_for_hold(ticket, ws, resume_handle)
-        if self._preserve_outcome != "pushed":
-            why = self._preserve_refusal or "what the pass wrote did not reach the forge (the " \
-                                            "journal has why)."
-            return None, f"Nothing was pushed: {why} The pull request is as it was."
-        self._republish_review(pr_url, review=None)  # nobody read this head: it says so (#187)
-        return handle, (_where_the_work_is(branch, "pushed", by_hand="") + " The pull request's "
-                        "automatic merge was withdrawn: no gate and no review has read that work.")
-
     def _publish(self, ticket: Ticket, ws: Workspace, branch: str) -> str | None:
         """Push the job's branch, keeping whatever the push would replace that this run did not
         start from (#11). None when it landed; otherwise the sentence the caller holds on.
@@ -6999,7 +6960,8 @@ class JobRunner:
         still an answer (`_nothing_to_commit`).
 
         Declared ENVIRONMENT, as a workspace that could not be fingerprinted is: no attempt at the
-        code makes git usable in the box. The work is kept first, through the hold's own door."""
+        code makes git usable in the box. The work is kept first, through the hold's own door, and
+        so is the review a repair was made for: it was paid for, and says why the repair was."""
         rc, diff = self.sandbox.run(
             workspace=ws, command=f"git diff {_measured_from(ws, base)}..HEAD", timeout=120)
         if rc == 0:
@@ -7012,7 +6974,7 @@ class JobRunner:
             ticket, owner, f"the change could not be read, so nothing judged it: {said}"
                            f"\n\n{where}",
             JobState.ON_HOLD, branch=branch, resume_handle=handle, spent_turns=self._turns,
-            validations=result.validations, hold_cause=ENVIRONMENT)
+            validations=result.validations, review=result.review, hold_cause=ENVIRONMENT)
 
     def _pr_diff(self, ws: Workspace, base: str) -> str | None:
         """The pull request's diff as it stands in this checkout — `None` when git could not say.
