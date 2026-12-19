@@ -24,6 +24,7 @@ import dataclasses
 import inspect
 import json
 import logging
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -56,7 +57,8 @@ def demo(tmp_path, monkeypatch):
     monkeypatch.setenv("BEEVERFORGE_LOG_DIR", str(tmp_path / "logs"))
     world = SimpleNamespace(opened={}, asked=[], broken=set(), context_pr="", contexts=[])
 
-    def source(project, repo, *, sandbox="container", stream=None, context_expected=None):
+    def source(project, repo, *, sandbox="container", stream=None, context_expected=None,
+               abandoned=None):
         world.asked.append((repo, sandbox))
         if stream is not None:
             stream("start", f"{repo}: cloning")
@@ -69,7 +71,7 @@ def demo(tmp_path, monkeypatch):
                               proof="proven", modules=3, questions=["which port does it serve?"],
                               detail="" if not existed else "already open")
 
-    def context(project, *, sources, stream=None, records_folder=False):
+    def context(project, *, sources, stream=None, records_folder=False, abandoned=None):
         world.contexts.append(list(sources))
         existed = bool(world.context_pr)
         world.context_pr = world.context_pr or "https://github.com/acme/demo-context/pull/9"
@@ -727,18 +729,18 @@ async def test_on_a_container_deployment_an_ask_naming_no_box_is_stamped_contain
     assert engine.started[0]["arg"].sandbox == "container"
 
 
-def test_the_worker_refuses_to_prove_in_its_own_unbounded_box(demo, monkeypatch):
-    """The worker proves each repository in ITS default box, whatever the row stamped (#587). On a
-    worker whose default bounds nothing and is not declared its operator's own, nothing is
-    onboarded, and the journal says why."""
+def test_the_worker_refuses_to_prove_in_an_unbounded_box(demo, monkeypatch):
+    """The box stamped on the run is asked about again on the worker, which is the one that knows
+    whether it is its operator's own machine. Where it is not, a box that bounds nothing onboards
+    nothing, and the journal says why."""
     from beeverforge.runtime.temporal import activities as acts
     from beeverforge.runtime.temporal.io import OnboardInput
 
     monkeypatch.delenv("BEEVERFORGE_OWN_WORK", raising=False)
-    monkeypatch.setenv("BEEVERFORGE_SANDBOX", "worktree")
+    monkeypatch.delenv("BEEVERFORGE_SANDBOX", raising=False)
 
     said = acts._do_onboard(OnboardInput(project="demo", sources=["acme/demo"],
-                                         sandbox="container", asked_by="ana", via="panel"))
+                                         sandbox="worktree", asked_by="ana", via="panel"))
 
     assert said["ok"] is False and said["changed"] is False and demo.asked == [], said
     assert "'worktree' box" in said["detail"] and "Nothing was onboarded." in said["detail"]
@@ -755,12 +757,170 @@ def test_the_worker_onboards_in_an_unbounded_box_its_operator_declared_their_own
     from beeverforge.runtime.temporal.io import OnboardInput
 
     monkeypatch.setenv("BEEVERFORGE_OWN_WORK", "1")
+    monkeypatch.delenv("BEEVERFORGE_SANDBOX", raising=False)
+
+    said = acts._do_onboard(OnboardInput(project="demo", sources=["acme/demo"],
+                                         sandbox="worktree", asked_by="ana", via="panel"))
+
+    assert said["ok"] is True and demo.asked == [("acme/demo", "worktree")], said
+
+
+def test_the_worker_onboards_in_the_box_asked_for_not_in_its_own_default(demo, monkeypatch):
+    """The box asked for is the box every repository is proven in (#587): a worker whose default is
+    another one neither proves in its own nor refuses the run because of it."""
+    from beeverforge.runtime.temporal import activities as acts
+    from beeverforge.runtime.temporal.io import OnboardInput
+
+    monkeypatch.delenv("BEEVERFORGE_OWN_WORK", raising=False)
     monkeypatch.setenv("BEEVERFORGE_SANDBOX", "worktree")
 
     said = acts._do_onboard(OnboardInput(project="demo", sources=["acme/demo"],
-                                         asked_by="ana", via="panel"))
+                                         sandbox="container", asked_by="ana", via="panel"))
 
-    assert said["ok"] is True and [r for r, _ in demo.asked] == ["acme/demo"], said
+    assert said["ok"] is True and demo.asked == [("acme/demo", "container")], said
+
+
+# ── an onboarding the worker gave up on stops (#586) ────────────────────────────────────────────
+
+def _abandoned_while(monkeypatch, name: str, *, at: str = ""):
+    """The event `_turning` sets, set from inside `ob.<name>` (for the repository `at`, when it is
+    named): the ceiling passes while that step runs, and no test waits on a clock."""
+    gone, real = threading.Event(), getattr(ob, name)
+
+    def ceiling_passes(*args, **kwargs):
+        out = real(*args, **kwargs)
+        if not at or at in args:
+            gone.set()
+        return out
+
+    monkeypatch.setattr(ob, name, ceiling_passes)
+    return gone
+
+
+def _onboard_until(gone, repos, **options) -> dict:
+    from beeverforge.registry import ProjectRegistry
+
+    return ob.onboard_the_product(ProjectRegistry().get("demo"), repos=repos,
+                                  create_context=lambda _name: None, abandoned=gone, **options)
+
+
+def test_an_onboarding_abandoned_between_two_repositories_never_starts_the_second(
+        demo, monkeypatch):
+    gone = _abandoned_while(monkeypatch, "onboard_source_repo", at="acme/api")
+
+    said = _onboard_until(gone, ["acme/api", "acme/web"])
+
+    assert [r for r, _ in demo.asked] == ["acme/api"], "a repository was started after the ceiling"
+    assert demo.contexts == [], "the context was onboarded after the ceiling"
+    assert said["ok"] is False and [r["repo"] for r in said["repos"]] == ["acme/api"], said
+    assert said["changed"] is True, "the pull request that did open is not said"
+    last = _journal()[-1]
+    assert last["kind"] == "error" and last["data"]["run"] == said["run"], last
+    assert "abandoned before onboarding acme/web" in last["message"], last
+    assert "its limit of 6 hours passed or it was cancelled" in last["message"], last
+    assert "1 of 2 repositories had ended" in last["message"], last
+
+
+def test_an_onboarding_abandoned_in_its_last_repository_never_starts_the_context(
+        demo, monkeypatch):
+    gone = _abandoned_while(monkeypatch, "onboard_source_repo")
+
+    said = _onboard_until(gone, ["acme/api"])
+
+    assert demo.contexts == [] and said["context"] is None, said
+    assert "abandoned before the context repository" in _journal()[-1]["message"]
+
+
+def test_an_abandoned_onboarding_opens_no_preview(demo, monkeypatch):
+    gone = _abandoned_while(monkeypatch, "onboard_source_repo")
+    opened: list[str] = []
+
+    _onboard_until(gone, ["acme/api"], with_preview=True,
+                   open_preview=lambda _project, repo: opened.append(repo))
+
+    assert opened == []
+    assert "abandoned before proposing the preview of acme/api" in _journal()[-1]["message"]
+
+
+def test_the_agent_pass_in_flight_ends_with_the_onboarding(tmp_path):
+    """An agent's own wall is hours. The pass here returns only once its box's stop is requested
+    (the bound is a failsafe), and only the abandonment can request it."""
+    from beeverforge.adapters.sandbox.base import Workspace
+    from beeverforge.knowledge import rounds
+
+    gone, box = threading.Event(), SimpleNamespace(stop=None)
+    ended: list[bool] = []
+
+    def harness(_prompt: str) -> str:
+        gone.set()
+        ended.append(box.stop is not None and box.stop._event.wait(timeout=30))
+        return "killed"
+
+    ask = rounds.bounded(harness, box, Workspace(path=tmp_path, branch="main",
+                                                 base_branch="main"))
+    with ob._passes_end_with(gone):
+        with pytest.raises(rounds.PassOutOfTime):
+            ask("describe it")
+        assert not rounds.current().room_for_a_pass(), "another pass would be begun"
+
+    assert ended == [True]
+
+
+@pytest.mark.parametrize("on_the_worker", [True, False])
+def test_the_context_is_onboarded_where_its_passes_can_be_ended(demo, monkeypatch, on_the_worker):
+    """On the worker the backfill runs inside the round the abandonment gives up; in a shell, which
+    nobody gives up on, outside one, as before."""
+    from beeverforge.knowledge import rounds
+
+    inside: list[bool] = []
+    real = ob.onboard_product_context
+    monkeypatch.setattr(ob, "onboard_product_context", lambda *a, **kw: (
+        inside.append(rounds.current() is not None), real(*a, **kw))[1])
+
+    said = _onboard_until(threading.Event() if on_the_worker else None, ["acme/api"])
+
+    assert said["ok"] is True and inside == [on_the_worker], (said, inside)
+
+
+async def test_the_worker_hands_the_run_the_event_its_cancellation_sets(monkeypatch):
+    """The wiring: `_do_onboard(inp)` alone, and every test above stays green."""
+    from beeverforge.runtime.temporal import activities as acts
+    from beeverforge.runtime.temporal.io import OnboardInput
+
+    seen: list[threading.Event] = []
+    inside = threading.Event()
+
+    def onboarding(_inp, abandoned=None):
+        seen.append(abandoned)
+        inside.set()
+        abandoned.wait(timeout=30)   # returns when the event is set; the bound is a failsafe
+        return {}
+
+    monkeypatch.setattr(acts.activity, "heartbeat", lambda *_a: None)
+    monkeypatch.setattr(acts, "_TURN_PULSE", 0)
+    monkeypatch.setattr(acts, "_do_onboard", onboarding)
+
+    task = asyncio.ensure_future(acts.onboard_product(OnboardInput(project="demo")))
+    while not inside.is_set():
+        await asyncio.sleep(0)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert len(seen) == 1 and isinstance(seen[0], threading.Event) and seen[0].is_set()
+
+
+def test_the_worker_s_body_hands_the_event_to_the_onboarding(demo, monkeypatch):
+    from beeverforge.runtime.temporal import activities as acts
+    from beeverforge.runtime.temporal.io import OnboardInput
+
+    gone = threading.Event()
+    gone.set()
+
+    said = acts._do_onboard(OnboardInput(project="demo", sources=["acme/demo"], asked_by="ana",
+                                         via="panel"), gone)
+
+    assert demo.asked == [] and said["ok"] is False and "abandoned" in said["detail"], said
 
 
 def test_one_run_per_project_and_never_two_projects_on_one():
@@ -904,7 +1064,7 @@ async def test_the_worker_s_run_heartbeats_while_it_goes(monkeypatch):
         if len(beats) >= 3:
             heard.set()
 
-    def onboarding(inp):
+    def onboarding(inp, _abandoned=None):
         heard.wait(timeout=5)
         return {"project": inp.project}
 
@@ -1086,6 +1246,21 @@ def test_the_onboard_verb_goes_through_the_row(demo, monkeypatch):
     assert "── the product, repository by repository" in result.output
     assert "https://github.com/acme/web/pull/2" in result.output
     assert "── YOUR STEP: review and merge the pull request(s) above" in result.output
+
+
+@pytest.mark.parametrize("flags,box", [([], "worktree"), (["--sandbox", "container"],
+                                                          "container")])
+def test_the_verb_proves_in_the_deployment_s_box_unless_one_is_named(demo, monkeypatch, flags,
+                                                                     box):
+    """`onboard` named `container` when nobody named a box, which did nothing while every proof ran
+    in the deployment's own (#587): handed through, it would prove a box nobody runs."""
+    from beeverforge.cli import app as cli
+
+    monkeypatch.setenv("BEEVERFORGE_SANDBOX", "worktree")
+    result = CliRunner().invoke(cli, ["onboard", "demo", "--yes", *flags])
+
+    assert result.exit_code == 0, result.output
+    assert demo.asked == [("acme/demo", box)]
 
 
 def test_the_verb_says_a_failed_repository_and_exits_1(demo):
