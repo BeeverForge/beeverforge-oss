@@ -58,6 +58,11 @@ from beeverforge.adapters.sandbox.base import (
     Workspace,
     run_and_stream,
 )
+from beeverforge.adapters.sandbox.host_fetch import (
+    bring_the_workspace_to,
+    rebase_in_the_hosts_own_repository,
+    said_of_the_rebase,
+)
 from beeverforge.adapters.sandbox.host_push import (
     keep_the_remote_tip,
     push_from_the_hosts_own_repository,
@@ -171,16 +176,16 @@ def _must(args: list[str], what: str, served: Sequence[str] = (),
         raise _unread(out, served, f"{what} failed ({rc})")
 
 
-def _unread(out: str, served: Sequence[str], what: str, said: str = "") -> RuntimeError:
+def _unread(out: str, served: Sequence[str], what: str) -> RuntimeError:
     """The failure of a read. Served by the owner, git's own words lead, uncut, and what was being
-    done follows, or leads where git left no words; otherwise `said`, or `what` and the first of
-    git's words."""
+    done follows, or leads where git left no words; otherwise `what` and the first of git's
+    words."""
     words = _redact(out).strip()
     if served and not words:
         return gitowner.Refused(what, "git said nothing more")
     if served:
         return gitowner.Refused(words, detail=what)
-    return RuntimeError(said or f"{what}: {words[:300]}")
+    return RuntimeError(f"{what}: {words[:300]}")
 
 
 def _served_by_its_owner(remote_url: str | None,
@@ -1386,26 +1391,23 @@ class ContainerSandbox(SandboxAdapter):
     def rebase_onto_base(
         self, *, workspace: Workspace, base: str, remote_url: str | None = None
     ) -> str:
-        # commits live in the host-side clone; fetch + rebase there (never in the container).
         # "up_to_date" / "rebased" / "conflict" — see the worktree adapter for the contract.
+        #
+        # NEVER IN THE HOST CLONE (#382): the box sees it as /workspace, `.git` included, so a
+        # fetch there met the job's `insteadOf` with the credential in hand, and a hook the job
+        # wrote ran on the host at the rebase. The host replays the branch in a repository of its
+        # own with the box frozen, as it pushes, and the box moves its own workspace.
         assert self._host_clone and self._repo_path, "prepare() must be called first"
-        hc = str(self._host_clone)
-        target = remote_url or _origin_of(self._repo_path)
-        with gitowner.upload_pack(target) as served:
-            # the forge's URL when one was given; the person's `origin` keeps their config
-            rc, out = _from_the_forge(gitpin.argv(["-C", hc, "fetch", *served, "--", target, base]),
-                                      remote_url)
-        if rc != 0:
-            raise _unread(out, served, f"fetching {base!r} to rebase onto it failed ({rc})",
-                          f"fetch failed: {_redact(out)}")
-        rc, _ = _host(["git", "-C", hc, "merge-base", "--is-ancestor", "FETCH_HEAD", "HEAD"])
-        if rc == 0:
-            return "up_to_date"
-        rc, out = _host(["git", "-C", hc, "rebase", "FETCH_HEAD"])
-        if rc != 0:
-            _host(["git", "-C", hc, "rebase", "--abort"])
-            return "conflict"
-        return "rebased"
+        with said_of_the_rebase():
+            target, ambient_env = self._push_door(remote_url)
+            with self._frozen(workspace.branch) as git_dir:
+                status, commit = rebase_in_the_hosts_own_repository(
+                    git_dir=git_dir, branch=workspace.branch, base=base, target=target, run=_host,
+                    redact=_redact, ambient_env=ambient_env)
+            if status == "rebased":
+                bring_the_workspace_to(commit, sandbox=self, workspace=workspace, git_dir=git_dir,
+                                       redact=_redact)
+        return status
 
     def cleanup(self, *, workspace: Workspace) -> None:
         """Remove the box and its clone. RAISES `DaemonTimedOut` when the daemon did not remove the
