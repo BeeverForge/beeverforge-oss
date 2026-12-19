@@ -341,6 +341,9 @@ class MergeCheckInput(BaseModel):
     result: RunResult | None = None
     #: The head commit a merge is pinned to (`force_merge_pr`, #1200): the one the named check
     #: passed on. A merge with a head is made at that head or not at all. "" elsewhere.
+    #: The same field carries the commit a person's or the Tech Lead's merge was checked at ("" is
+    #: the branch as it stands). A DEFAULT, because a job that began before it existed replays its
+    #: recorded input.
     head: str = ""
 
 
