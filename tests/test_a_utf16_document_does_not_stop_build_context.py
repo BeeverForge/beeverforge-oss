@@ -167,3 +167,37 @@ def test_the_doctor_sizing_survives_a_non_utf8_guideline(tmp_path: Path):
     measured = inlined_document_bytes(manifest, tmp_path)
 
     assert measured["docs.guidelines"] == 0
+
+
+def test_a_non_utf8_profile_extended_guideline_is_traced_unreadable(tmp_path: Path, caplog):
+    from beeverforge.orchestrator.context import PROFILE, UNREADABLE
+    from beeverforge.policy.profiles import Profile, ResolvedProfile
+
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "extra.md").write_bytes(b"# Caf\xe9\n")
+    profile = ResolvedProfile([Profile.model_validate(
+        {"name": "p", "guidelines": {"extend": ["docs/extra.md"]}})])
+    trace: list[context.Traced] = []
+
+    with caplog.at_level("WARNING"):
+        ctx = build_context(Manifest(), tmp_path, _ticket(), profile=profile, trace=trace)
+
+    assert not any("Caf" in text for text in ctx.document_texts())
+    dropped = [t for t in trace if t.layer == PROFILE and t.name == "docs/extra.md"]
+    assert dropped and dropped[0].fate == UNREADABLE
+    assert "not UTF-8" in dropped[0].detail and "save it as UTF-8" in dropped[0].detail
+    assert any("docs/extra.md" in r.getMessage() and "not UTF-8" in r.getMessage()
+               for r in caplog.records)
+
+
+@pytest.mark.parametrize("language, words", [("en", "left out"), ("pt-BR", "deixado de fora")])
+def test_explain_renders_an_unreadable_document_in_both_languages(language: str, words: str):
+    from beeverforge.orchestrator import explain
+    from beeverforge.orchestrator.context import OPERATOR, UNREADABLE
+
+    row = context.Traced(OPERATOR, "notes.md", UNREADABLE,
+                         "not UTF-8 (invalid start byte) — save it as UTF-8")
+
+    said = explain._fate(row, language)
+
+    assert words in said and "not UTF-8" in said and "save it as UTF-8" in said
