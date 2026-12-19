@@ -4,7 +4,8 @@ Run:  .venv/bin/python tools/mutate.py \
       tools/mutations/215e_an_onboarding_goes_on_from_what_is_open.py
 
 Rows 1-5 are what a resumed run skips and what it says of it. Rows 6-7 are what it does not skip.
-Rows 8-11 are the doors, and what a stopped run tells its reader.
+Rows 8-11 are the doors, and what a stopped run tells its reader. Rows 12-13 are a run the worker
+gave up, and what is asked before a resumed run starts.
 """
 
 TEST = "tests/test_an_onboarding_goes_on_from_what_is_open.py"
@@ -53,4 +54,14 @@ MUTATIONS = [
     ("a run whose process died does not say how to go on", JOB,
      "            f\"with `resume` to skip what has its pull request open.\"))\n",
      "            f\"\"))\n", TEST + "::test_a_run_that_stopped_says_how_to_go_on"),
+
+    ("a run the worker gave up forgets what it skipped", ONBOARD,
+     "\"repos\": documents, \"context\": None, \"skipped\": skipped, \"detail\": detail,",
+     "\"repos\": documents, \"context\": None, \"detail\": detail,",
+     TEST + "::test_a_resumed_run_the_worker_gave_up_still_names_what_it_skipped"),
+    ("the question names every repository as one that opens a pull request", CLI,
+     "                   + (\" — not where one is already open: `--resume` leaves those alone\"\n"
+     "                      if resume else \"\"))\n",
+     "                   + \"\")\n",
+     TEST + "::test_the_command_that_asks_first_says_a_pull_request_that_is_open_is_left_alone"),
 ]

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -134,6 +135,25 @@ def test_the_real_onboarding_s_own_proposal_is_the_one_found(wired, monkeypatch,
     assert url and again["skipped"] == ["acme/api"] and again["repos"][0]["pr"] == url
 
 
+def test_a_resumed_run_the_worker_gave_up_still_names_what_it_skipped(forge, ran, monkeypatch):
+    forge.open["acme/api", ob.PROPOSED_ON] = "https://forge/api/1"
+    gone = threading.Event()
+    asked = forge.pr_for_head
+
+    def pr_for_head(branch, *, repo):
+        found = asked(branch, repo=repo)
+        if found:
+            gone.set()  # the worker gives the run up as its first repository is left alone
+        return found
+
+    monkeypatch.setattr(forge, "pr_for_head", pr_for_head)
+
+    document = _onboard(abandoned=gone)
+
+    assert document["ok"] is False and ran.repos == [], document["detail"]
+    assert document["skipped"] == ["acme/api"], document
+
+
 # ── what is not ─────────────────────────────────────────────────────────────────────────────────
 
 def test_a_proposal_that_merged_is_not_open(forge, ran):
@@ -170,6 +190,15 @@ def test_the_command_resumes_and_prints_what_it_skipped(forge, ran):
 
     assert out.exit_code == 0 and ran.repos == ["acme/web"], out.output
     assert "skipped — its pull request is open: https://forge/api/1" in out.output
+
+
+def test_the_command_that_asks_first_says_a_pull_request_that_is_open_is_left_alone(forge, ran):
+    resumed = CliRunner().invoke(app, ["onboard", "dsk", "--resume"])
+    plain = CliRunner().invoke(app, ["onboard", "dsk"])
+
+    assert resumed.exit_code == 2 and plain.exit_code == 2, (resumed.output, plain.output)
+    assert "not where one is already open: `--resume` leaves those alone" in resumed.output
+    assert "already open" not in plain.output and ran.repos == []
 
 
 def test_the_worker_is_told_to_resume(forge, ran, monkeypatch):

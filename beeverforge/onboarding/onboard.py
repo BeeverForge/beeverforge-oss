@@ -1749,9 +1749,10 @@ def _walked(project, journal: _Journal, record: job.Job, *, repos: list[str],
             abandoned: threading.Event | None, **asked) -> dict:
     """The walk's document, or, for a run the worker gave up, the document of what had ended."""
     documents: list[dict] = []
+    skipped: list[str] = []  # by a resumed run, what an earlier one left open
     try:
-        return _each_step(project, journal, record, documents, repos=repos, abandoned=abandoned,
-                          **asked)
+        return _each_step(project, journal, record, documents, skipped, repos=repos,
+                          abandoned=abandoned, **asked)
     except Abandoned as gone:
         detail = (f"the onboarding of {project.name} was abandoned before {gone.step}: the worker "
                   f"gave it up, because its limit of {ONBOARD_CEILING.total_seconds() / 3600:g} "
@@ -1764,17 +1765,18 @@ def _walked(project, journal: _Journal, record: job.Job, *, repos: list[str],
         return {"project": project.name, "run": journal.mark, "ok": False,
                 "changed": any(d["changed"] for d in documents),
                 "proposed": any(d["ok"] and d["pr"] for d in documents),
-                "repos": documents, "context": None, "detail": detail,
+                "repos": documents, "context": None, "skipped": skipped, "detail": detail,
                 "spend": dict(record.said["spend"])}
 
 
-def _each_step(project, journal: _Journal, record: job.Job, documents: list[dict], *,
-               repos: list[str], with_preview: bool, sandbox: str, skip_context: bool,
-               create_context: Callable[[str], object], open_preview: PreviewOpener | None,
-               approved_by: str, resume: bool, abandoned: threading.Event | None) -> dict:
+def _each_step(project, journal: _Journal, record: job.Job, documents: list[dict],
+               skipped: list[str], *, repos: list[str], with_preview: bool, sandbox: str,
+               skip_context: bool, create_context: Callable[[str], object],
+               open_preview: PreviewOpener | None, approved_by: str, resume: bool,
+               abandoned: threading.Event | None) -> dict:
     """`onboard_the_product`'s walk. Each repository's document is added to `documents` as it ends,
-    so a run that is abandoned still answers the ones that did. `record` is told each stage as it
-    starts and each repository as it ends."""
+    so a run that is abandoned still answers the ones that did, and `skipped` the ones a resumed run
+    left alone. `record` is told each stage as it starts and each repository as it ends."""
     from beeverforge.actions.base import STEP_DONE, STEP_FAILED, step
 
     # A CONTEXT REPOSITORY IS DECLARED, OR IS ABOUT TO BE CREATED BELOW: the manifests proposed here
@@ -1801,7 +1803,6 @@ def _each_step(project, journal: _Journal, record: job.Job, documents: list[dict
             record.spent(one.cost_usd)
         record.doing(said)
 
-    skipped: list[str] = []  # by a resumed run, what an earlier one left open
     costs = agent_cost(project, repos, skip_context=skip_context, resume=resume)
     said = f"the agent passes: {costs.sentence()}"
     _tell("said", said)

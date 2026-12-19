@@ -2363,7 +2363,9 @@ def onboard_cmd(
         if not asked.ok:
             typer.echo(f"✗ {asked.message}")
             raise typer.Exit(2)
-        typer.echo(f"This will open a pull request on: {', '.join(repos)}")
+        typer.echo(f"This will open a pull request on: {', '.join(repos)}"
+                   + (" — not where one is already open: `--resume` leaves those alone"
+                      if resume else ""))
         typer.echo(f"The agent passes: {asked.data['expected']['said']}")
         typer.echo("Nothing was started — re-run with --yes to approve both.")
         raise typer.Exit(2)
