@@ -118,7 +118,15 @@ from beeverforge.policy.protected import violations as protected_violations
 from beeverforge.product.delivery import BOTH, DOCUMENTS, OUTBOX, Delivery, Undecided
 from beeverforge.product.model import WITHHELD_CREDENTIAL, scrub_credentials
 from beeverforge.techlead import voice as tl_voice
-from beeverforge.techlead.classify import CODE, ENVIRONMENT, PROJECT, REQUIREMENT, TREE, UNKNOWN
+from beeverforge.techlead.classify import (
+    CODE,
+    ENVIRONMENT,
+    PROJECT,
+    REQUIREMENT,
+    TREE,
+    UNKNOWN,
+    classify,
+)
 
 _SETUP_TIMEOUT = 1800
 #: The census ENUMERATES; it does not build. `_SETUP_TIMEOUT` is sized for `dotnet restore`
@@ -3515,8 +3523,13 @@ class JobRunner:
             # Stopped repairing because the ticket got too expensive (not because it's
             # green): hold with a cost reason rather than the generic "validations failed".
             if not _all_passed(validations) and self._over_cost_ceiling(total_cost):
+                # WHICH GATE IS STILL RED (#1250), under the price: so the park declares its cause,
+                # or what the gate printed would decide it
+                said = _failing_gates_said(validations, self._in_the_gates_reach())
                 return self._hold(
-                    ticket, owner, self._cost_reason(total_cost), JobState.ON_HOLD, branch=branch,
+                    ticket, owner,
+                    "\n\n".join(x for x in (self._cost_reason(total_cost), said) if x),
+                    JobState.ON_HOLD, branch=branch, hold_cause=REQUIREMENT,
                 )
 
             result = RunResult(
@@ -4690,8 +4703,9 @@ class JobRunner:
             return validations, None, fixes, ()
         if compared and compared.settled:
             return validations, None, fixes, compared.base_red
-        reason = _never_ran_reason(validations) or (
-            self._cost_reason(spent) if self._over_cost_ceiling(spent) else
+        other = _never_ran_reason(validations) or (
+            self._cost_reason(spent) if self._over_cost_ceiling(spent) else "")
+        reason = other or (
             "the adjusted change fails the project's gates ("
             + ", ".join(f"`{v.name}` exit {v.exit_code}" for v in validations
                         if not v.passed and not v.advisory)
@@ -4702,7 +4716,10 @@ class JobRunner:
             # WHICH TESTS, under the sentence and never in it (#1250)
             + "".join(f"\n\n{said}" for said in [
                 _failing_gates_said(validations, self._in_the_gates_reach())] if said),
-            JobState.ON_HOLD, branch=branch, validations=validations, merge_refused=True), fixes, ()
+            # THE CAUSE IS THE SENTENCE'S: left undeclared, a gate that printed "503 Service
+            # Unavailable" made this a service to wait for, and the job went on with nobody called
+            JobState.ON_HOLD, hold_cause=classify(other).cause if other else CODE,
+            branch=branch, validations=validations, merge_refused=True), fixes, ()
 
     def review_pr(self, ticket_ref: str, pr_url: str = "",
                   decided_from: dict | None = None) -> RunResult:

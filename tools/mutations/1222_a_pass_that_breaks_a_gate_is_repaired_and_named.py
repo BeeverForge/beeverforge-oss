@@ -3,7 +3,9 @@ what the gate printed, and the park names the gate and the tests.
 
 ROWS 1-7 ARE THE PASS: that there is one, only one, from the gate's own output, counted where the
 build's are, and none where the build's loop would make none. ROWS 8-12 ARE THE PARK, and 13-17 the
-journal: the names, the bound, and the two ways a credential could reach it.
+journal: the names, the bound, and the two ways a credential could reach it. ROWS 18-23 ARE WHAT
+THE REVIEW ASKED ABOUT: the cause of the two other parks that show what a gate printed, the gate the
+cost ceiling's park names, and the number of tests the journal keeps.
 """
 
 TEST = "tests/test_a_pass_that_breaks_a_gate_is_repaired_and_its_park_names_the_tests.py"
@@ -78,10 +80,38 @@ MUTATIONS = [
      "said.splitlines()[-40:])[:GATE_EVENT_TAIL_CHARS],\n"),
 
     ("a credential the gate printed reaches the journal", MACHINE,
-     "                said = _withheld(out, reach())   # whole, before any cut splits a credential\n",
+     "                said = _withheld(out, reach())   # whole, before any cut splits a "
+     "credential\n",
      "                said = out\n"),
 
     ("a value only the box knows to be a credential reaches the journal", MACHINE,
      "                                              reach=self._in_the_gates_reach)\n",
      "                                              )\n"),
+
+    ("an adjust pass's hold declares no cause, so what the project printed steers it", MACHINE,
+     "            JobState.ON_HOLD, hold_cause=classify(other).cause if other else CODE,\n",
+     "            JobState.ON_HOLD,\n"),
+
+    ("an adjust pass held for its price or a missing tool is called the change's fault", MACHINE,
+     "            JobState.ON_HOLD, hold_cause=classify(other).cause if other else CODE,\n",
+     "            JobState.ON_HOLD, hold_cause=CODE,\n"),
+
+    ("the park at the cost ceiling says the price and not the gate", MACHINE,
+     "                    \"\\n\\n\".join(x for x in "
+     "(self._cost_reason(total_cost), said) if x),\n",
+     "                    self._cost_reason(total_cost),\n"),
+
+    ("the park at the cost ceiling declares no cause", MACHINE,
+     "                    JobState.ON_HOLD, branch=branch, hold_cause=REQUIREMENT,\n"
+     "                )\n",
+     "                    JobState.ON_HOLD, branch=branch,\n                )\n"),
+
+    ("the event keeps every failing test's name", MACHINE,
+     "{\"failing_tests\": tests[:GATE_EVENT_TESTS], \"failing_count\": count}",
+     "{\"failing_tests\": tests, \"failing_count\": count}"),
+
+    ("the event's count is of the names it kept", MACHINE,
+     "{\"failing_tests\": tests[:GATE_EVENT_TESTS], \"failing_count\": count}",
+     "{\"failing_tests\": tests[:GATE_EVENT_TESTS],\n"
+     "                            \"failing_count\": len(tests[:GATE_EVENT_TESTS])}"),
 ]
