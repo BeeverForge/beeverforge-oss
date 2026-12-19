@@ -10,14 +10,12 @@ names is not a reason for this deployment's credential to go and read it.
 
 from __future__ import annotations
 
-import logging
+import re
 import shutil
 from collections.abc import Iterable
 from pathlib import Path
 
 from beeverforge.onboarding.infer import TemplateRepository
-
-log = logging.getLogger("beeverforge.onboarding.templates")
 
 #: What a pipeline calls a repository (`resources: repositories: type:`) that each forge serves.
 _TYPE_OF = {"azure_devops": "git", "github": "github"}
@@ -53,7 +51,8 @@ class ProductTemplates:
                           f"{', '.join(f'`{r}`' for r in self.declared)}"
                           + (f"; {self._sources_why}" if self._sources_why else "")
                           + "). Name it in the product's `sources:` to have it read")
-        return self._checkout(repo, wanted.ref)
+        # with no `ref:` Azure reads `main`, whatever the repository's default branch is
+        return self._checkout(repo, wanted.ref or "refs/heads/main")
 
     def _declared_as(self, name: str) -> str:
         """The declared repository `name` is, or "". A pipeline writes `templates` or
@@ -98,8 +97,8 @@ class ProductTemplates:
 
         # a branch or a tag, which is what `git clone --branch` takes; none is the default branch
         base = ref.removeprefix("refs/heads/").removeprefix("refs/tags/")
-        if base.startswith("refs/"):
-            return None, f"its `ref: {ref}` is neither a branch nor a tag"
+        if base.startswith("refs/") or re.fullmatch(r"[0-9a-f]{40}", base):
+            return None, f"its `ref: {ref}` is neither a branch nor a tag, which is what this reads"
         if (repo, base) not in self._clones:
             token = forge_token_for(self.project) or deployment_forge_token(self.project)
             checkout, why = clone_for_proposal(

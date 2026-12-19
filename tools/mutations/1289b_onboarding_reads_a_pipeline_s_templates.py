@@ -4,8 +4,8 @@ Run:  .venv/bin/python tools/mutate.py \
       tools/mutations/1289b_onboarding_reads_a_pipeline_s_templates.py
 
 Rows 1-10 are the reading: the parameters, the neighbour, the job in one piece and in order, the
-rank, the citation. Rows 11-12 are what is said of a template not read. Rows 13-19 are which
-repositories may be read, at which ref, once, and removed. Rows 20-21 are the onboarding's half.
+rank, the citation. Rows 11-12 are what is said of a template not read. Rows 13-20 are which
+repositories may be read, at which ref, once, and removed. Rows 21-22 are the onboarding's half.
 """
 
 TEST = "tests/test_onboarding_reads_a_pipeline_s_templates.py"
@@ -69,8 +69,11 @@ MUTATIONS = [
      "            self._read_the_sources()\n", "            pass\n",
      TEST + "::test_the_declaration_in_the_context_repository_counts"),
     ("the template is read at the default branch", READER,
-     "        return self._checkout(repo, wanted.ref)\n",
+     "        return self._checkout(repo, wanted.ref or \"refs/heads/main\")\n",
      "        return self._checkout(repo, \"\")\n", AT_REF),
+    ("with no ref the default branch is read", READER,
+     "wanted.ref or \"refs/heads/main\")\n", "wanted.ref)\n",
+     TEST + "::test_with_no_ref_a_template_is_read_at_main_as_azure_reads_it"),
     ("each use clones the repository again", READER,
      "        if (repo, base) not in self._clones:\n", "        if True:\n", AT_REF),
     ("the clones stay on the disk", READER,

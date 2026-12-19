@@ -229,6 +229,18 @@ def test_a_declared_repository_is_read_at_the_ref_the_pipeline_names_and_removed
     assert not checkout.exists()
 
 
+def test_with_no_ref_a_template_is_read_at_main_as_azure_reads_it(shelf, tmp_path):
+    for args in (["branch", "old", "v1"], ["symbolic-ref", "HEAD", "refs/heads/old"]):
+        subprocess.run(["git", *args], cwd=tmp_path / "templates.git", check=True,
+                       capture_output=True)
+
+    checkout, why = ProductTemplates(measured._project(), declared=["acme/templates"])(
+        _wanted(ref=""))
+
+    assert checkout is not None, why
+    assert "Later.sln" in (checkout / "steps/test.yml").read_text(), "the default branch was read"
+
+
 def test_a_repository_the_product_does_not_declare_is_never_asked_for(shelf):
     """What a pipeline names is not a reason for this deployment's credential to go and read it."""
     checkout, why = ProductTemplates(measured._project())(_wanted("someone/else"))
@@ -248,6 +260,7 @@ def test_the_declaration_in_the_context_repository_counts(shelf):
 @pytest.mark.parametrize("over,said", [
     ({"kind": "bitbucket"}, "of type `bitbucket`, and this product's repositories are on `github`"),
     ({"ref": "refs/pull/7/merge"}, "neither a branch nor a tag"),
+    ({"ref": "1234567890abcdef1234567890abcdef12345678"}, "neither a branch nor a tag"),
     ({"ref": "refs/tags/v9"}, "`acme/templates` at `v9` could not be cloned: "),
 ])
 def test_a_declared_repository_that_cannot_be_read_says_why(shelf, over, said):
