@@ -216,15 +216,19 @@ def config_from_env(env: dict[str, str]) -> BoxConfig:
 def _finished(raw: str | None) -> FinishedChange | None:
     """The finished change the worker left this box to open a pull request for (#952) — None when
     it sent none, or one that does not read, said in the log: the box then builds, as it did."""
+    import logging
+
     from beeverforge.contracts.run import FinishedChange
+    from beeverforge.observability import logs
 
     if not raw:
         return None
     try:
         return FinishedChange.model_validate_json(raw)
     except ValueError as exc:
-        print(f"BEEVERFORGE_WARN: could not read the change left to open ({str(exc)[:120]}) — "
-              f"building it again", flush=True)
+        logs.announce(logging.getLogger(__name__),
+                      "BEEVERFORGE_WARN: could not read the change left to open "
+                      f"({str(exc)[:120]}) — building it again", logging.WARNING)
         return None
 
 

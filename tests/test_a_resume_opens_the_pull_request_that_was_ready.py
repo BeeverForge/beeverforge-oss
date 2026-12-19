@@ -15,6 +15,7 @@ import pytest
 import test_walking_skeleton as spine
 
 from beeverforge.adapters.rate_limit import RateLimited
+from beeverforge.adapters.sandbox.stopping import JobStopped, Stop
 from beeverforge.contracts import (
     AcceptanceCriterion,
     AgentRunResult,
@@ -144,7 +145,7 @@ def test_a_project_that_merges_by_itself_still_does_after_the_resume(repo, tmp_p
     job = _Job(repo, tmp_path, merge_policy="auto", review_mode="advisory")
     done = job.resume(job.run())
 
-    assert done.state is JobState.MERGED or job.forge.merge_calls == 1
+    assert done.state is JobState.DONE and job.forge.merge_calls == 1, done.note
     assert job.agent.passes == 1 and job.reviewer.reviews == 1
 
 
@@ -164,6 +165,83 @@ def test_an_attempt_to_open_it_that_was_lost_costs_nothing_either(repo, tmp_path
     job = _Job(repo, tmp_path)
     done = job.run(finished=job.run().finished)
     assert done.state is JobState.PR_OPEN and job.work() == (1, 1, 1)
+
+
+class _LimitedTracker(spine.FakeTracker):
+    """GitHub's tracker while its limit lasts: every call is refused, `get_ticket` in the words the
+    incident's hold had."""
+
+    limited = False
+
+    def _ask(self) -> None:
+        if self.limited:
+            raise RateLimited("gh issue view failed: GraphQL: API rate limit already exceeded",
+                              reset_at=0.0)
+
+    def get_ticket(self, ref):
+        self._ask()
+        return super().get_ticket(ref)
+
+    def set_state(self, ref, state, reason=None, *, needs_person=None):
+        self._ask()
+        super().set_state(ref, state, reason, needs_person=needs_person)
+
+    def comment(self, ref, body):
+        self._ask()
+        super().comment(ref, body)
+
+    def assignees(self, ref):
+        self._ask()
+        return super().assignees(ref)
+
+    def ticket_url(self, ref):
+        self._ask()
+        return f"https://tracker/{ref}"
+
+
+def test_a_limit_that_also_refuses_the_card_s_tracker_loses_none_of_the_work(repo, tmp_path):
+    """THE INCIDENT'S OWN WORDS are `gh issue view failed`, and a run reads its card only at its
+    start: the refused pull request raised, the engine ran the job again, and that attempt was
+    refused its card. So the refusal must not raise, whatever else the limit refuses with it."""
+    job = _Job(repo, tmp_path)
+    tracker = job.tracker = _LimitedTracker(job.tracker.ticket)
+    opens = job.forge.open_pr
+
+    def refused_with_everything_else(**asked):
+        tracker.limited = job.forge.asked < 1
+        return opens(**asked)
+
+    job.forge.open_pr = refused_with_everything_else
+    parked = job.run()
+    assert parked.state is JobState.ON_HOLD and parked.finished is not None, parked.note
+    assert REFUSED in parked.note.splitlines()[0]
+    with pytest.raises(RateLimited, match="gh issue view failed"):
+        job.resume(parked)  # still limited: refused before anything ran, as at the incident
+    tracker.limited = False
+
+    done = job.resume(parked)
+
+    assert done.state is JobState.PR_OPEN and job.work() == (1, 1, 1)
+
+
+def test_a_job_stopped_before_it_opens_the_pull_request_is_stopped_and_not_held(repo, tmp_path):
+    """A person's stop is not a refusal of the forge: nothing is opened, and no hold is made."""
+    job = _Job(repo, tmp_path)
+    runner = job.make()
+    runner.stop = Stop()
+    unless = runner._unless_stopped
+
+    def stopped_there(step):
+        if step == "open_pr":
+            runner.stop.request("somebody stopped it")
+        unless(step)
+
+    runner._unless_stopped = stopped_there
+    with pytest.raises(JobStopped):
+        runner.run("#9")
+
+    assert job.forge.asked == 0 and JobState.ON_HOLD not in job.tracker.states
+    assert not any("could not be opened" in c for c in job.tracker.comments)
 
 
 # ── what makes the resume build again ────────────────────────────────────────────────────────────
