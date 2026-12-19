@@ -315,7 +315,7 @@ def test_a_response_after_a_word_that_is_no_parameter_stays(said: str):
 def test_a_long_text_is_searched_in_time_linear_in_its_size(before: str, piece: str):
     """#446: 200 KB of hyphenated words took 12 s, each word read to the end of the line for a
     `://`. Every place agent text is quoted runs through this, so a long line stalled the publish
-    step. Beside one `PRIVATE KEY-----`, 16 KB of words took 3.8 s. The others are the shapes a
+    step. Beside one `PRIVATE KEY-----`, 16 KB of words took 2.6 s. The others are the shapes a
     parameter list read twice would take. A ratio, never seconds (`tests/linear_growth.py`)."""
     linear(model.scrub_credentials, lambda n: before + piece * (n // len(piece)), 4_000)
     linear(model.scrub_credentials, lambda n: before + piece * (n // len(piece)), 50_000)

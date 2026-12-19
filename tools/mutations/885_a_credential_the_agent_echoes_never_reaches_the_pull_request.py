@@ -255,7 +255,7 @@ MUTATIONS = [
      '[ \\t]*+(?:\\"[^\\"\\n]*\\"|', '[ \\t]*+(?:\\"[^\\",\\n]*\\"|'),
     # ── #444: a list with no commas ─────────────────────────────────────────────────────────────
     ("a parameter list is read only with commas between its pairs", MODEL, _PAIRS,
-     _PAIRS.split("\n")[0] + ')*?"\n'),
+     _PAIRS.split("\n")[0][:-1] + ')*?"\n'),
     ("a list with no commas reads on past a scheme's own word", MODEL,
      '(?![^\\s,\\"]*\\b(?:Digest|AWS4-HMAC-SHA256)[ \\t])', '', GROWTH),
     ("the blanks after an `=` are read again from each of them", MODEL,

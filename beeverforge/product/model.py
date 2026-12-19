@@ -339,7 +339,7 @@ _CREDENTIAL_SHAPES = re.compile(
 #: shorter, or one line, or not made of base64 alone. `_PEM_TAIL` takes every run of base64 lines
 #: WHOLE, whether an END line follows it or not (`_key_tail_withheld` keeps the ones where none
 #: does), so no line is read twice. Searched for from every character, 16 KB of words beside one
-#: `PRIVATE KEY-----` took 3.8 s, and four times the text sixteen times as long (#446).
+#: `PRIVATE KEY-----` took 2.6 s, and four times the text sixteen times as long (#446).
 _PEM_BLOCK = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*"
                         r"PRIVATE KEY-----|\Z)", re.S)
 _PEM_TAIL = re.compile(r"(?:[A-Za-z0-9+/=]++[ \t]*+\n)*+[A-Za-z0-9+/=]*+[ \t]*+"
