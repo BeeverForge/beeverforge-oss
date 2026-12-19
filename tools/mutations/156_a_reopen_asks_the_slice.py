@@ -3,7 +3,7 @@
 `_card_reopen` reached a closed card by key through the door's closed-card row and never went
 through `_stage`, so a board that reads only its project's slice (Jira's `scope_jql`, Azure's
 `scope_epic`) was never asked `holds`: under a scope, api reopened web's closed card (review of
-openfactory-core#884, point 3). The row now asks `holds` alone (`_reopen_refusal`) before the door,
+openfactory-core#884, point 3). The row now asks `holds` alone (`_slice_refusal`) before the door,
 never `columns()`: a reopen needs only "is it in the slice", not where the card sits (#378's
 review).
 
@@ -40,10 +40,12 @@ EPIC = f"{AZURE}::test_a_card_under_another_epic_is_not_reopened_from_this_proje
 
 ASK = "    inside = holds(issue)\n"
 FALSE = "    if inside is False:\n        named = getattr(board, \"scope_named\", None)\n"
-NONE = "    if inside is None:\n        return (f\"{proj.name}'s board could not be asked"
-THROUGH_STAGE = ("    refusal = await asyncio.to_thread(_reopen_refusal, proj, _board, issue)\n"
+NONE = "    if inside is None:\n        undone, instead = _NOT_DONE[act]\n"
+THROUGH_STAGE = ("    refusal = await asyncio.to_thread(_slice_refusal, proj, _board, issue, "
+                 "act=\"reopen\")\n"
                  "    if refusal:\n        return refused(CONFLICT, refusal)\n")
-NOT_ASKED = ("    refusal = await asyncio.to_thread(_reopen_refusal, proj, _board, issue)\n"
+NOT_ASKED = ("    refusal = await asyncio.to_thread(_slice_refusal, proj, _board, issue, "
+             "act=\"reopen\")\n"
              "    if False:\n        return refused(CONFLICT, refusal)\n")
 STAGED = ("    place = await asyncio.to_thread(_stage, proj, _board, issue)\n"
           "    if place.cannot_tell and not place.column:\n"
@@ -66,7 +68,7 @@ MUTATIONS = [
      FALSE, "    if False:\n        named = getattr(board, \"scope_named\", None)\n", OUTSIDE),
 
     ("`None` is ignored, and a slice that could not be asked reads as holding the card", CATALOG,
-     NONE, "    if False:\n        return (f\"{proj.name}'s board could not be asked", UNREADABLE),
+     NONE, "    if False:\n        undone, instead = _NOT_DONE[act]\n", UNREADABLE),
 
     ("an unscoped board searches the slice for every card it reopens", BOARD,
      "        if not self._scope():\n            return True\n        key = canonical_ref(ref)\n",
