@@ -608,16 +608,19 @@ class Probes:
     #: engine or the forge did not answer). Asked only when `shared_board` is on. None = an older
     #: Probes; the line is not printed.
     held_claims: Callable[[], list[str] | None] | None = None
+    #: Whether a job can clone the code from where the project is registered (#937). None = an
+    #: older Probes; the line is not printed.
+    repo_path: Callable[[], Finding] | None = None
 
 
 #: The lines `diagnose` does not ask of a project whose product started before its code (#992):
 #: each reads its checkout, its manifest, its board or its proof, and none exists yet. Every other
 #: line — the harness the product role runs on, the forge its context is read through, the link,
 #: the product's reading and search — is asked as for any project.
-NEEDS_THE_CODE = frozenset({"manifest", "guidelines", "quality_floor", "ci_declared", "box_proof",
-                            "api_budget", "box_identity", "board_columns", "board_stages",
-                            "board_intake", "merge_gates", "post_merge", "documents",
-                            "knowledge_bundle"})
+NEEDS_THE_CODE = frozenset({"repo_path", "manifest", "guidelines", "quality_floor", "ci_declared",
+                            "box_proof", "api_budget", "box_identity", "board_columns",
+                            "board_stages", "board_intake", "merge_gates", "post_merge",
+                            "documents", "knowledge_bundle"})
 
 
 #: The remedy every check inherits when it could not run because the manifest is not written yet.
@@ -693,6 +696,8 @@ def diagnose(probes: Probes) -> Report:
         findings.append(_guarded(
             "launcher_credentials",
             lambda: Finding("launcher_credentials", *probes.launcher_credentials())))
+    if probes.repo_path:
+        findings.append(_guarded("repo_path", probes.repo_path))
     findings.append(_guarded("manifest", lambda: _manifest(probes)))
     stale = _guarded("folder", lambda: _folder(probes)) if probes.checkout else None
     if stale is not None and stale.message:
@@ -2974,6 +2979,61 @@ def floor_is_enforced() -> bool:
     return True
 
 
+def repo_path_line(project, *, in_container: bool | None = None,
+                   mounts: pathlib.Path = pathlib.Path("/proc/self/mountinfo")) -> Finding:
+    """Whether a job can clone the code from where the project is registered (#937).
+
+    EVERY JOB CLONES `repo_path`, and the lines that read the checkout (`guidelines`, `documents`)
+    pass when there is none. A project whose manifest is named by an absolute path loads it without
+    the checkout too, so one whose directory had been deleted "can run a ticket" and its next job
+    parked on the clone. What counts as a repository is what git clones: the top of a work tree, a
+    linked worktree or a bare repository, not a directory inside one.
+
+    A CLONE URL IS NOT LOOKED FOR HERE: a job fetches it, and `forge_access` says whether the forge
+    answers. It is not printed either, since one can carry a credential."""
+    import shlex
+
+    from beeverforge import gitowner
+    from beeverforge.factory import looks_like_a_clone_url
+
+    raw = str(getattr(project, "repo_path", "") or "").strip()
+    if looks_like_a_clone_url(raw):
+        return Finding("repo_path", True, "the code is registered by its clone URL, which every "
+                                          "job fetches")
+    path = pathlib.Path(raw).expanduser()
+    register = (f"`beeverforge project update {shlex.quote(str(project.name))} --repo-path <path "
+                f"or clone URL>`")
+    if not gitowner.is_repository(path):
+        what = ("is not a git repository that can be read" if path.exists() else "does not exist")
+        return Finding(
+            "repo_path", False,
+            f"the project is registered at {raw}, which {what} on this machine, and every job "
+            f"starts by cloning it",
+            f"register where the code is now: {register}. A path is one on the machine the worker "
+            f"runs on, so run this check there")
+    contained = in_a_pids_cgroup() if in_container is None else in_container
+    note = (f"{raw} is in this container's own layer and not on a mounted volume, so recreating "
+            f"the container deletes it and every job after that fails to clone it. Keep the "
+            f"repository on a volume, or register its clone URL: {register}"
+            if contained and not _on_a_mount(path, mounts) else "")
+    return Finding("repo_path", True, f"the code is the git repository at {raw}", note=note)
+
+
+def _on_a_mount(path: pathlib.Path, mounts: pathlib.Path) -> bool:
+    """Whether `path` is on something mounted into this container rather than in its own layer,
+    read from the kernel's table of mounts (`mountinfo`, whose fifth field is the mount point with
+    its spaces written `\\040`). A table that cannot be read says nothing, and nothing is warned."""
+    try:
+        lines = mounts.read_text(encoding="utf-8", errors="surrogateescape").splitlines()
+    except OSError as exc:
+        log.debug("could not read %s (%s)", mounts, exc)
+        return True
+    points = (re.sub(r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), line.split()[4])
+              for line in lines if len(line.split()) > 4)
+    real = pathlib.Path(os.path.realpath(path))
+    return any(point != "/" and real.is_relative_to(point) for point in points)
+
+
 def load_manifest_quietly(project):
     """The manifest, or a blank stand-in. A missing manifest is already reported by its own check;
     reporting it twice would make two findings out of one problem."""
@@ -3929,6 +3989,7 @@ def probes_for(project) -> Probes:
         pickup_held=lambda: _pickup_held_probe(project),
         shared_board=lambda: _shared_board_probe(project),
         held_claims=lambda: _held_claims_probe(project),
+        repo_path=lambda: repo_path_line(project),
     )
 
 
