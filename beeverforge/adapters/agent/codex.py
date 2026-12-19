@@ -175,7 +175,7 @@ class CodexAdapter:
         `_executor_prompt` — the role identity leads when available, then the repair instruction
         (always present — it says what THIS pass is, which the role prompt does not), then the
         failures and the ticket."""
-        role = role_prompt("executor")
+        role = role_prompt(context.pass_role)
         lead = f"{role}\n\n" if role else ""
         # WHAT THIS PASS IS, IN THE CALLER'S WORDS (`instruction`): the orchestrator knows
         # whether it holds a gate's output or a person's comment, and this row does not —

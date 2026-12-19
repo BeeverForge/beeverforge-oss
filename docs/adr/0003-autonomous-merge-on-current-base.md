@@ -83,7 +83,9 @@ no setting to turn it on: a project that wants a person at every merge has `merg
 
 - **A conflict gets one builder pass.** The base is merged into the branch in the job's box with the
   conflicts marked, and the builder resolves them. The platform, not the builder, reads what is left
-  (no file unmerged, no marker line), commits the merge and re-runs every gate.
+  (no file unmerged, no marker line), commits the merge and re-runs every gate. The pass has a role
+  of its own (`org_defaults/roles/integrator.md`) and is handed the conflicts with both sides and,
+  for each commit of the base in those files, its title and the objective of the card it came from.
 - **A rebase whose gates fail gets one repair pass**, inside the build's own `repair_max_attempts`.
   It gets none when a gate could not run, or when the base fails the same tests.
 - **Code written after the verdict is not admitted by it.** What either pass wrote is measured from

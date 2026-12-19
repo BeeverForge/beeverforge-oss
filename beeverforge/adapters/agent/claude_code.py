@@ -842,7 +842,7 @@ class ClaudeCodeAdapter(CodingAgentAdapter):
 
     def _executor_prompt(self, context: AgentContext, *, failures: str = "",
                          this_pass: str = "repair") -> str:
-        role = role_prompt("executor")
+        role = role_prompt(context.pass_role)
         if not role:
             # THE FALLBACK CARRIES THE FAILURES TOO. A deployment with no role files is the one
             # least likely to notice that a repair pass silently lost the gates' output.

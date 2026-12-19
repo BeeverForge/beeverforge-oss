@@ -87,7 +87,13 @@ from beeverforge.contracts.run import (
 )
 from beeverforge.contracts.state import PROGRESS_MARKS
 from beeverforge.observability import EventKind, EventSink, JobEvent, NullEventSink, now_iso
-from beeverforge.orchestrator import base_red, base_red_hold, merge_conflict, setup_failure
+from beeverforge.orchestrator import (
+    base_red,
+    base_red_hold,
+    integration,
+    merge_conflict,
+    setup_failure,
+)
 from beeverforge.orchestrator.context import build_context
 from beeverforge.orchestrator.dropped_reads import reads_a_dropped_path
 from beeverforge.orchestrator.errors import SetupFailed, SpecValidationError
@@ -289,7 +295,7 @@ def _gates_brief(validations: list[ValidationResult],
         words=words)
 
 
-def _conflict_brief(files: tuple[str, ...], base: str) -> _Brief:
+def _conflict_brief(files: tuple[str, ...], base: str, other_side: str = "") -> _Brief:
     """The one builder pass a merge conflict gets before a person is called.
 
     THE WORKSPACE IS ALREADY IN THE STATE THE PASS WORKS FROM: the base merged into this card's
@@ -310,7 +316,7 @@ def _conflict_brief(files: tuple[str, ...], base: str) -> _Brief:
             "commit and do not run `git merge --abort`: the merge is finished by the platform. "
             "Run the tests that cover what you resolved. Do not touch files outside the conflict "
             "unless a test requires it. " + _FIX_THE_CODE_NOT_THE_TEST),
-        words="\n".join(f"- {name}" for name in files))
+        words="\n\n".join(filter(None, ("\n".join(f"- {name}" for name in files), other_side))))
 
 
 def _failure_log(validations: list[ValidationResult]) -> str:
@@ -6670,8 +6676,11 @@ class JobRunner:
                 raise
             self._set_state(ticket, JobState.REPAIRING)
             try:
-                rep = self._repair(ws, self._build_context(ticket, ws),
-                                   _conflict_brief(started.files, base))
+                rep = self._repair(
+                    ws, self._build_context(ticket, ws).model_copy(
+                        update={"pass_role": "integrator"}),
+                    _conflict_brief(started.files, base, integration.the_other_side(
+                        self, ws, tip, started, base)))
             except Exception:
                 merge_conflict.put_back(self.sandbox, ws, tip)  # then the job fails as it would
                 raise

@@ -83,7 +83,8 @@ def _a_git_that_knows_nobody(world, tmp_path, monkeypatch):
     assert refused.returncode == 128, "this git knows somebody, and would hide what a box refuses"
 
 
-def _base_moves(origin: Path, tmp_path: Path, files: dict[str, str]) -> None:
+def _base_moves(origin: Path, tmp_path: Path, files: dict[str, str],
+                message: str = "the base moves") -> None:
     """A person merges to `main` while the card is built."""
     other = tmp_path / "other"
     _git("clone", "-q", str(origin), str(other), cwd=tmp_path)
@@ -92,13 +93,16 @@ def _base_moves(origin: Path, tmp_path: Path, files: dict[str, str]) -> None:
         (other / name).write_text(text)
     _git("add", "-A", cwd=other)
     _git("-c", "user.name=A Person", "-c", "user.email=a@example.invalid", "commit", "-qm",
-         "the base moves", cwd=other)
+         message, cwd=other)
     _git("push", "-q", "origin", "main", cwd=other)
 
 
 class Box(WorktreeSandbox):
     """The real worktree box. The base moves just before the rebase; every call that matters to
     the merge is recorded, and the workspace is read as it is when the job lets it go."""
+
+    #: the base's commit message
+    message = "the base moves"
 
     def __init__(self, *, root: Path, origin: Path, base_files: dict[str, str] | None,
                  stop: Stop | None = None) -> None:
@@ -113,7 +117,7 @@ class Box(WorktreeSandbox):
     def rebase_onto_base(self, *, workspace, base, remote_url=None) -> str:
         self.calls.append("rebase_onto_base")
         if self.base_files is not None:
-            _base_moves(self.origin, workspace.path.parent, self.base_files)
+            _base_moves(self.origin, workspace.path.parent, self.base_files, self.message)
         self.tip_before_the_merge = _git("rev-parse", "HEAD", cwd=workspace.path)
         self.rebasing = True
         said = super().rebase_onto_base(workspace=workspace, base=base, remote_url=remote_url)

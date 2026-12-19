@@ -160,6 +160,11 @@ class AgentContext(BaseModel):
     """
 
     ticket: Ticket
+    #: WHICH ROLE'S INSTRUCTIONS LEAD A `repair` (`org_defaults/roles/<role>.md`): the executor's,
+    #: who built the card, unless the pass is another job. `integrator` is the pass that resolves a
+    #: conflict with the base (#1303). A harness that does not read it leads with the executor's,
+    #: and the order it is handed still says the whole of what the pass may do.
+    pass_role: str = "executor"
     # TEXT THAT IS NOT A DOCUMENT, always rendered and never left out by the budget: the sizer's
     # INVEST sentence, an add-on's own lines. `build_context` puts the declared documents in
     # `documents` instead (#364). Neither field is removed nor shadowed by a property: pydantic
