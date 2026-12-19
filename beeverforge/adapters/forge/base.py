@@ -989,6 +989,19 @@ def description_ceiling(forge: object) -> tuple[int, Callable[[str], int]] | Non
     return limit, measure if callable(measure) else len
 
 
+def longest_that_fits(fits: Callable[[int], bool], most: int) -> int:
+    """The largest room up to `most` whose text `fits`, or 0. Only a room it measured is answered,
+    so a text a cut line makes longer than the one above it is never handed over the limit."""
+    lo, hi = 0, most
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if fits(mid):
+            lo = mid
+        else:
+            hi = mid - 1
+    return lo
+
+
 def display_name(forge: object) -> str:
     """What `forge` calls itself to a reader — `display_name` on its row, or "the forge" (#184).
 

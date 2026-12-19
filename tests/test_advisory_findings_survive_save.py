@@ -22,7 +22,8 @@ from typer.testing import CliRunner
 
 from beeverforge.box_prove import Finding, Proof, load, save
 from beeverforge.cli import app
-from beeverforge.onboarding.onboard import RepoOutcome, _pr_body
+from beeverforge.onboarding.onboard import RepoOutcome
+from beeverforge.onboarding.pr_body import source_body
 
 
 def test_findings_survive_save_and_load(tmp_path: Path):
@@ -193,7 +194,7 @@ def test_onboarding_pr_body_includes_advisory_warnings():
         proof_advisories=["validate: security: `scan` exited 1\n  → declared `advisory: true`"],
         modules=5,
     )
-    body = _pr_body("acme/backend", out, manifest_proposed=True)
+    body = source_body("acme/backend", out, project="dsk", manifest_proposed=True)
     assert "**Box proof: PASSED**" in body
     assert "**Advisory warnings (non-blocking tech debt):**" in body
     assert "validate: security: `scan` exited 1" in body
