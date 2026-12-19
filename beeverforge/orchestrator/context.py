@@ -633,9 +633,10 @@ def review_constraints(manifest: Manifest, repo_path: Path, *,
     """The decision records the reviewer checks the change against (#81, ADR-0001 D-9): the texts
     `build_context` resolves from `docs.constraints`, each cut the same way.
 
-    Read from `repo_path` — the base clone the job started from, which is what `build_context`
-    reads — and never from the job's own worktree, so a change cannot rewrite the record it is
-    checked against. A project that declares none gets `[]`, and the review prompt it always had.
+    Read from `repo_path` — the commit the job started from (`base_rules`), which is what
+    `build_context` reads — and never from the job's own worktree, so a change cannot rewrite the
+    record it is checked against. A project that declares none gets `[]`, and the review prompt it
+    always had.
 
     UNDER THE OPERATOR'S PROMPT BUDGET (ADR-0056, `BEEVERFORGE_PROMPT_BUDGET`), OVER THE WHOLE
     PROMPT: `measure(texts)` is the size of the prompt that carries `texts` as its records — the
@@ -705,7 +706,7 @@ def _left_out(named_by: str, guideline: str, why: str, unread: list[str]) -> Non
 
 def _guideline_documents(manifest: Manifest, repo_path: Path) -> tuple[list[InlinedDocument],
                                                                        list[str]]:
-    """The guidelines the manifest names, read from the base clone through the door the job's own
+    """The guidelines the manifest names, read from `repo_path` through the door the job's own
     context uses (`_inside`: contained in the repository), and the ones that could not be read,
     each as `path (why)`. A file that is missing, refused or not UTF-8 costs itself, never the
     review. Raises `OSError` when the clone itself is not a directory."""
@@ -742,10 +743,11 @@ def review_guidelines(manifest: Manifest, repo_path: Path, *,
     component's, cut as the job's context cuts them and fitted under the prompt budget like
     `review_constraints` (ADR-0056).
 
-    Read from `repo_path` — the base clone — and never from the job's worktree, so a change cannot
-    rewrite the rule it is checked against. A project that declares none gets `[]`. A guideline
-    that cannot be read is named in the last entry, not raised. Raises `OSError` when the clone
-    cannot be read at all, and `PromptBudgetError` when the budget cannot."""
+    Read from `repo_path` — the commit the job started from (`base_rules`) — and never from the
+    job's worktree, so a change cannot rewrite the rule it is checked against. A project that
+    declares none gets `[]`. A guideline that cannot be read is named in the last entry, not raised.
+    Raises `OSError` when `repo_path` cannot be read at all, and `PromptBudgetError` when the budget
+    cannot."""
     documents, unread = _guideline_documents(manifest, repo_path)
     if not documents and not unread:
         # NOTHING TO FIT IS NOTHING TO SAY (review of #1149): the budget is not read for a project
@@ -761,7 +763,7 @@ def build_context(
     profile: ResolvedProfile | None = None, reference_root: str | None = None,
     trace: list[Traced] | None = None, operator_root: str | None = None,
     product: ProductInReach | None = None, records=None,
-    delivery: DocumentsDelivery | None = None, size_rule_fallback: Path | None = None,
+    delivery: DocumentsDelivery | None = None, index_path: Path | None = None,
 ) -> AgentContext:
     """The context a pass carries. `trace`, when given, receives one `Traced` per document the
     cascade considered, in the order the brief inlines them — the constraints, then every
@@ -782,7 +784,12 @@ def build_context(
     `records` is the product's design records as that box was lent them (T7,
     `product_material.lent_records`): the cited ones whole and first, the others named
     (`records_index`); None reads the code repository's as always. `delivery` is what the card
-    delivers into the context repository and where the builder writes it, None for code."""
+    delivers into the context repository and where the builder writes it, None for code.
+
+    `repo_path` is where the project's rules are read from — its decision records, its guidelines,
+    the files a profile names, its size rule: for a job, its base commit's (`base_rules`).
+    `index_path` is the tree the agent opens files in, when that is another one: the index of
+    `docs.architecture` names that tree's."""
     budget = prompt_budget()
     constraints = _constraint_documents(manifest, repo_path, trace, records=records)
     if getattr(manifest.docs, "records", None) == "context" and records is None:
@@ -850,9 +857,10 @@ def build_context(
                 "that guideline; check the path.", named_by, g
             )
 
+    indexed = index_path or repo_path
     index_lines = [
-        f"{p.relative_to(repo_path)} — {_doc_summary(p)}"
-        for p in _md_files(repo_path, manifest.docs.architecture)
+        f"{p.relative_to(indexed)} — {_doc_summary(p)}"
+        for p in _md_files(indexed, manifest.docs.architecture)
     ]
     if manifest.docs.architecture and not index_lines:
         _log.warning(
@@ -914,11 +922,6 @@ def build_context(
     # THE PROJECT'S SIZE RULE (#1146) is binding on whoever sizes or plans. One that cannot be read
     # is said, and the pass runs without it: a rule nobody can read must not stop a card.
     read = read_size_rule(manifest, repo_path)
-    if (read.problem and size_rule_fallback is not None
-            and "names no file in the checkout" in read.problem):
-        fallback = read_size_rule(manifest, size_rule_fallback)
-        if fallback.rule is not None:
-            read = fallback
     if read.problem:
         _log.warning("%s — the agent runs WITHOUT the project's size rule.", read.problem)
         _dropped(trace, SIZE_RULE_LAYER, manifest.docs.size_rule or "", MISSING)

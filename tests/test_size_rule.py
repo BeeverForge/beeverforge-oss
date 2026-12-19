@@ -401,9 +401,13 @@ def test_the_rule_reaches_the_planner_and_not_the_executor_or_a_repair(tmp_path)
 
 
 def _a_repo_with_the_rule(git_bed, tmp_path) -> Path:
-    """A clone with a remote, from the bed, whose base clone carries the rule."""
-    repo = the_git_bed.a_hosted_door(git_bed, tmp_path / "door") / "myapp"
+    """A repository with a remote, from the bed, whose base branch carries the rule: a job reads it
+    from the commit it starts from (#5), so a file nobody committed is no rule of the project."""
+    repo = the_git_bed.a_repository_with_an_origin(git_bed, tmp_path / "door")
     (repo / "rule.md").write_text(RULE)
+    for args in (["add", "rule.md"], ["commit", "-q", "-m", "the rule"],
+                 ["push", "-q", "origin", "main"]):
+        subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
     return repo
 
 

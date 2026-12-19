@@ -48,20 +48,22 @@ def test_a_document_that_is_not_utf8_is_named_not_raised(tmp_path: Path, caplog,
     assert "save it as UTF-8" in named[0]
 
 
+@pytest.mark.parametrize("content", [b"# Caf\xe9\nrule\n", "# Caf\u00e9\nrule\n".encode("utf-16")],
+                         ids=["latin-1", "utf-16"])
 @pytest.mark.parametrize("where", ["guideline", "constraint"])
 def test_a_non_utf8_document_is_dropped_named_logged_and_traced(tmp_path: Path, caplog,
-                                                                  where: str):
+                                                                  where: str, content: bytes):
     """#427: a non-UTF-8 constraint or guideline no longer stops build_context with a traceback;
     it is left out with its fate and remedy named in the trace and the log."""
     from beeverforge.orchestrator.context import UNREADABLE
 
     if where == "guideline":
         (tmp_path / "rules").mkdir()
-        (tmp_path / "rules" / "notes.md").write_bytes(b"# Caf\xe9\nrule\n")
+        (tmp_path / "rules" / "notes.md").write_bytes(content)
         manifest = Manifest(docs={"guidelines": ["rules/notes.md"]})
     else:
         (tmp_path / "docs" / "adr").mkdir(parents=True)
-        (tmp_path / "docs" / "adr" / "notes.md").write_bytes(b"# Caf\xe9\nrule\n")
+        (tmp_path / "docs" / "adr" / "notes.md").write_bytes(content)
         manifest = Manifest(docs={"constraints": "docs/adr/**"})
     trace: list[context.Traced] = []
 
@@ -69,6 +71,7 @@ def test_a_non_utf8_document_is_dropped_named_logged_and_traced(tmp_path: Path, 
         ctx = build_context(manifest, tmp_path, _ticket(), trace=trace)
 
     assert not any("Caf" in text for text in ctx.document_texts())
+    assert ctx.document_texts("docs.guidelines") == ctx.document_texts("docs.constraints") == []
     dropped = [t for t in trace if t.name.endswith("notes.md")]
     assert dropped and dropped[0].fate == UNREADABLE
     assert "not UTF-8" in dropped[0].detail and "save it as UTF-8" in dropped[0].detail

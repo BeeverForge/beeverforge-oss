@@ -394,9 +394,9 @@ def test_knowledge_comes_from_the_job_workspace_not_the_base_clone(tmp_path: Pat
 
 def test_guidelines_and_decision_records_come_from_the_jobs_checkout_not_the_base_clone(
         tmp_path: Path):
-    """#5: the shared base clone can be behind the forge's base branch; the job's own worktree is
-    cut from the forge's base, so the guideline and decision record it carries are the ones the
-    agent must be handed."""
+    """#5, for a checkout git cannot read (these are plain folders): the job's own tree is read, not
+    the base clone, which can be behind the forge. The real repositories, where the rules come from
+    the commit the job started from, are in `test_a_jobs_rules_are_read_at_its_base_commit.py`."""
     from beeverforge.adapters.sandbox.base import Workspace
 
     base = tmp_path / "base"

@@ -1,4 +1,5 @@
-"""Job documents come from the job's checkout, and a non-UTF-8 one is dropped by name (#5, #427).
+"""A job's rules come from the commit it started from, and a non-UTF-8 one is dropped by name (#5,
+#427).
 
 Run:  .venv/bin/python tools/mutate.py \
           tools/mutations/5_context_reads_the_job_tree_and_drops_non_utf8.py
@@ -6,17 +7,89 @@ Run:  .venv/bin/python tools/mutate.py \
 
 CONTEXT_TEST = "tests/test_context.py"
 UTF8_TEST = "tests/test_a_utf16_document_does_not_stop_build_context.py"
-TEST = CONTEXT_TEST
+BASE_TEST = "tests/test_a_jobs_rules_are_read_at_its_base_commit.py"
+TEST = BASE_TEST
 
 MACHINE = "beeverforge/orchestrator/machine.py"
 CONTEXT = "beeverforge/orchestrator/context.py"
+RULES = "beeverforge/orchestrator/base_rules.py"
 
 MUTATIONS = [
-    ("context documents come from the stale base clone again", MACHINE,
+    # ── #5: where a job's rules are read ─────────────────────────────────────────────────────────
+    ("a job's rules come from the operator's base clone again", MACHINE,
+     "        with base_rules.as_the_base_has_them(ws, self.manifest, getattr(self, \"_profile\", "
+     "None),\n"
+     "                                             otherwise=tree) as rules:\n",
+     "        with base_rules.as_the_base_has_them(None, self.manifest, "
+     "getattr(self, \"_profile\", None),\n"
+     "                                             otherwise=self.repo_path) as rules:\n"),
+    ("a job's rules come from its working tree, where the change rewrites them", MACHINE,
+     "            return self._context_under(rules, tree, ticket, ws, sizing=sizing)\n",
+     "            return self._context_under(tree, tree, ticket, ws, sizing=sizing)\n"),
+    ("a checkout git cannot read is read as the base clone", MACHINE,
      "        tree = ws.host_path if ws is not None and ws.host_path is not None else "
      "self.repo_path\n",
      "        tree = self.repo_path\n",
      CONTEXT_TEST),
+    ("the review goes on reading the base clone", MACHINE,
+     "                getattr(self, \"_job_tree\", None), self.manifest, None,\n",
+     "                None, self.manifest, None,\n"),
+    ("the review is never told which workspace is the job's", MACHINE,
+     "        self._job_tree = ws  # whose base commit the project's own rules are read at (#5)\n",
+     ""),
+    ("the index names the base commit's documents, not the ones the agent opens", CONTEXT,
+     "    indexed = index_path or repo_path\n", "    indexed = repo_path\n"),
+    ("a size rule the base dropped is taken from the base clone", MACHINE,
+     "        if not sizing:\n            ctx.size_rule = \"\"\n",
+     "        if not sizing:\n            ctx.size_rule = \"\"\n"
+     "        elif not ctx.size_rule:\n"
+     "            ctx.size_rule = build_context(\n"
+     "                self.manifest, self.repo_path, ticket).size_rule\n"),
+    ("the base is the local branch, which is behind the forge", RULES,
+     "    commit = ws.base_commit or base_red.resolve_in_checkout(ws.base_branch, host)\n",
+     "    commit = base_red.resolve_in_checkout(ws.base_branch, host)\n"),
+    ("a base named only by its branch is not read", RULES,
+     "    commit = ws.base_commit or base_red.resolve_in_checkout(ws.base_branch, host)\n",
+     "    commit = ws.base_commit\n"),
+    ("a replacement ref the agent wrote is read as the base commit", RULES,
+     "options=[*gitpin.HOOKLESS, \"--no-replace-objects\"],",
+     "options=[*gitpin.HOOKLESS],"),
+    ("the repository's links are not written", RULES,
+     "    for path, sha in links.items():\n        _place(folder, path).symlink_to(",
+     "    for path, sha in []:\n        _place(folder, path).symlink_to("),
+    ("a named file is not followed through its links", RULES,
+     "    leads_to = {_through_links(folder, name) for name in [*named, *links]}\n",
+     "    leads_to = set(named)\n"),
+    ("a named file that is no .md is not read", RULES,
+     "    rest = [path for path in leads_to if path in files and not path.endswith(\".md\")]\n",
+     "    rest = []\n"),
+    ("the files a profile names are not read", RULES,
+     "        named |= {*profile.replaced_guidelines().values(), *profile.extra_guidelines()}\n",
+     "        pass\n"),
+    ("the size rule is not read", RULES,
+     "    if manifest.docs.size_rule:\n        named.add(manifest.docs.size_rule)\n", ""),
+    ("the whole repository is copied for every pass", RULES,
+     "    documents = [path for path in files if path.endswith(\".md\")]\n",
+     "    documents = list(files)\n"),
+    ("a tree that names a parent folder is written outside", RULES,
+     "    if not at.parent.resolve().is_relative_to(folder):\n", "    if False:\n"),
+    ("an object git lost is read as the next one's bytes", RULES,
+     "        if len(header) != 3:\n", "        if not header:\n"),
+    ("a base git cannot read stops the job", RULES,
+     "        except (_Unread, gitowner.Refused, OSError, ValueError,\n",
+     "        except (gitowner.Refused, OSError, ValueError,\n"),
+    ("rules read from elsewhere are not said", RULES,
+     "            _log.warning(\"the project's rules could not be read from the commit "
+     "this job started \"\n",
+     "            _log.debug(\"the project's rules could not be read from the commit "
+     "this job started \"\n"),
+    ("the folder of rules stays on the machine", RULES,
+     "    with tempfile.TemporaryDirectory(prefix=\"beeverforge-rules-\") as made:\n"
+     "        folder = Path(made).resolve()\n",
+     "    if True:\n"
+     "        folder = Path(tempfile.mkdtemp(prefix=\"beeverforge-rules-\")).resolve()\n"),
+
+    # ── #427: a document that is not UTF-8 ───────────────────────────────────────────────────────
     ("the document is decoded with the locale's encoding and keeps its BOM", CONTEXT,
      "    full = path.read_text(encoding=\"utf-8-sig\")\n",
      "    full = path.read_text(encoding=\"utf-8\")\n",

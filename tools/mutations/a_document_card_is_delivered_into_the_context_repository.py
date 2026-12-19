@@ -96,8 +96,8 @@ MUTATIONS = [
      "            if False:\n"),
 
     ("the builder is not told where to write", MACHINE,
-     "                            delivery=self._delivery_for_the_brief(),\n",
-     "                            delivery=None,\n"),
+     "                            delivery=self._delivery_for_the_brief())",
+     "                            delivery=None)"),
 
     ("the outbox is committed with the code", MACHINE,
      "            add = _leaving_the_outbox_out(add)\n",
