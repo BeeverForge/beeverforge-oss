@@ -1995,6 +1995,7 @@ def knowledge_build(
 
     from beeverforge.factory import resolve_repo_path
     from beeverforge.knowledge import build_bundle, write_bundle
+    from beeverforge.knowledge.bundle import BundleOverCeiling
     from beeverforge.runtime.card_repo import _runner_view
 
     project = _get_project(name)
@@ -2008,7 +2009,11 @@ def knowledge_build(
     commit = _git_head(repo)
     generated_at = datetime.now(UTC).isoformat()
     bundle = build_bundle(repo, commit=commit, generated_at=generated_at)
-    dest = write_bundle(bundle, repo)
+    try:
+        dest = write_bundle(bundle, repo)
+    except BundleOverCeiling as exc:
+        typer.echo(f"✗ {exc}")
+        raise typer.Exit(1) from None
     if dest is None:
         # Sources unchanged → the bundle on disk already describes reality. Writing anyway would
         # only churn the provenance stamps, and in the post-merge pipeline that churn is a commit
