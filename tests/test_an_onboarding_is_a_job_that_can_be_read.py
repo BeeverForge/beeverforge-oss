@@ -125,6 +125,7 @@ def test_a_run_the_worker_gave_up_is_stopped_with_what_had_ended(monkeypatch):
 @pytest.mark.parametrize("raised,state", [(TypeError, "failed"), (KeyboardInterrupt, "stopped")])
 def test_a_run_that_raised_is_not_left_running(monkeypatch, raised, state):
     def source(_project, repo, *, stream, **_kw):
+        stream("step", "read")
         stream("start", f"{repo}: cloning")
         raise raised("no")
 
@@ -134,6 +135,9 @@ def test_a_run_that_raised_is_not_left_running(monkeypatch, raised, state):
     said = job.read(measured._project())
     assert said["state"] == state
     assert said["detail"] == f"it ended on {raised.__name__}, at: acme/api: cloning"
+    at = _states(said, "acme/api")
+    assert (at[""], at["read"], at["manifest"]) == (state, state, "waiting"), "it is still running"
+    assert set(_states(said, "acme/web").values()) == {"waiting"}
 
 
 def test_a_run_whose_process_was_killed_is_read_as_stopped(tmp_path):
@@ -145,6 +149,7 @@ def test_a_run_whose_process_was_killed_is_read_as_stopped(tmp_path):
         "from beeverforge.onboarding import job\n"
         "with job.Job(measured._project(), 'r1', repos=['acme/api'], steps=('read',),\n"
         "             context=False).running() as run:\n"
+        "    run.at('acme/api', 'read')\n"
         "    run.doing('acme/api: cloning')\n"
         "    print('up', flush=True)\n"
         "    time.sleep(600)\n"), *[p for p in sys.path if p]], stdout=subprocess.PIPE, text=True)
@@ -157,6 +162,7 @@ def test_a_run_whose_process_was_killed_is_read_as_stopped(tmp_path):
 
     said = job.read(measured._project())
     assert said["state"] == "stopped" and said["ended"] == said["updated"]
+    assert _states(said, "acme/api") == {"": "stopped", "read": "stopped"}
     assert "at: acme/api: cloning" in said["detail"] and "Ask for the onboarding again" in (
         said["detail"])
 
@@ -193,10 +199,32 @@ def test_the_oldest_records_are_removed_and_a_run_in_course_never_is(monkeypatch
     assert not list(job._folder(measured._project()).glob("r0*")), "its lock file stayed"
 
 
-def test_a_record_that_cannot_be_written_never_stops_the_onboarding(monkeypatch, tmp_path, caplog):
-    (tmp_path / "logs").write_text("a file where the folder would be")
+def test_a_record_that_cannot_be_written_never_stops_the_onboarding(monkeypatch, caplog):
+    def full(*_a):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(job, "replace_atomically", full)
 
     document = _onboard(monkeypatch, _fine)
 
     assert document["ok"], document["detail"]
     assert caplog.text.count("the record of the onboarding") == 1, "it was said once for each write"
+
+
+def test_a_run_with_no_lock_leaves_no_record_rather_than_a_false_one(monkeypatch, caplog):
+    """Its lock is how a reader tells it is alive: without one it was read as stopped."""
+    def refused(_self, timeout=None):
+        raise OSError(37, "No locks available")
+
+    seen = []
+    with monkeypatch.context() as broken:
+        broken.setattr(job.FileLock, "acquire", refused)
+
+        def source(project, repo, **_kw):
+            seen.append(job.read(project))
+            return _fine(project, repo)
+
+        document = _onboard(broken, source)
+
+    assert document["ok"] and seen == [None, None], seen
+    assert caplog.text.count("has no record: its lock could not be taken") == 1

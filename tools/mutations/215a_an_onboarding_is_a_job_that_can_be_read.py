@@ -3,8 +3,8 @@
 Run:  .venv/bin/python tools/mutate.py \
       tools/mutations/215a_an_onboarding_is_a_job_that_can_be_read.py
 
-Rows 1-5 are the record while the run goes on. Rows 6-11 are how it ends, its process's death
-included. Rows 12-14 are the records kept.
+Rows 1-5 are the record while the run goes on. Rows 6-13 are how it ends, its process's death
+included. Rows 14-17 are the records kept.
 """
 
 TEST = "tests/test_an_onboarding_is_a_job_that_can_be_read.py"
@@ -46,6 +46,10 @@ MUTATIONS = [
      "            if False:\n                self.end(", RAISED),
     ("a process that is gone is still running", JOB,
      "    if said.get(\"state\") == RUNNING and not _alive(path):\n", "    if False:\n", KILLED),
+    ("what was running when the run ended is still running", JOB,
+     "        _over(self.said, state)\n", "        self.said[\"state\"] = state\n", RAISED),
+    ("what was running when its process died is still running", JOB,
+     "        _over(said, STOPPED)\n", "        said[\"state\"] = STOPPED\n", KILLED),
     ("an onboarding that did not start has no end", ONBOARD,
      "        record.end(job.FAILED, f\"it did not start: {detail}\")\n", "        pass\n",
      TEST + "::test_an_onboarding_the_worker_refused_has_a_record_too"),
@@ -59,4 +63,7 @@ MUTATIONS = [
      "        except OSError as exc:\n            if not self._lost:\n",
      "        except ZeroDivisionError as exc:\n            if not self._lost:\n",
      TEST + "::test_a_record_that_cannot_be_written_never_stops_the_onboarding"),
+    ("a run with no lock leaves a record that says it stopped", JOB,
+     "            self._kept = False\n", "",
+     TEST + "::test_a_run_with_no_lock_leaves_no_record_rather_than_a_false_one"),
 ]

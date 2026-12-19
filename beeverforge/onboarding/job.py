@@ -24,8 +24,8 @@ from beeverforge.util.filelock import FileLock, Waited, lock_beside, replace_ato
 log = logging.getLogger("beeverforge.onboarding.job")
 
 #: How a run, a repository of it and a step stand. A step that ended keeps its own word, which
-#: says more than `done` (`actions.base`: already, skipped). `STOPPED` is a run's alone: it ended
-#: without getting to its end.
+#: says more than `done` (`actions.base`: already, skipped). `STOPPED` is a run's that ended without
+#: getting to its end, and what it was at then.
 WAITING, RUNNING, DONE, FAILED, STOPPED = "waiting", "running", "done", "failed", "stopped"
 
 #: How many runs of a project are kept. A run in course is never removed.
@@ -62,6 +62,7 @@ class Job:
             "context": waiting(docs, ()) if context else None, "detail": ""}
         self.path = _folder(project) / f"{run}.json"
         self._lost = False
+        self._kept = True
 
     @contextlib.contextmanager
     def running(self) -> Iterator[Job]:
@@ -72,8 +73,11 @@ class Job:
         try:
             lock.acquire(timeout=0)
         except OSError as exc:  # `Waited` too: nobody else has this run's own lock
-            log.warning("the onboarding %s runs without its lock (%s)", self.said["id"], exc)
+            # NO RECORD RATHER THAN A FALSE ONE: without the lock it would be read as stopped
+            log.warning("the onboarding %s has no record: its lock could not be taken (%s)",
+                        self.said["id"], exc)
             lock = None
+            self._kept = False
         try:
             self._write()
             _forget_the_oldest(self.path.parent)
@@ -115,13 +119,16 @@ class Job:
         self._write()
 
     def end(self, state: str, detail: str) -> None:
-        self.said.update(state=state, detail=detail, doing="", ended=_now())
+        _over(self.said, state)
+        self.said.update(detail=detail, doing="", ended=_now())
         self._write()
 
     def _row(self, repo: str) -> dict:
         return next(r for r in self.said["repos"] if r["repo"] == repo)
 
     def _write(self) -> None:
+        if not self._kept:
+            return
         self.said["updated"] = _now()
         try:
             replace_atomically(self.path, json.dumps(self.said, ensure_ascii=False))
@@ -130,6 +137,15 @@ class Job:
                 log.warning("the record of the onboarding %s could not be written (%s)",
                             self.said["id"], exc)
             self._lost = True
+
+
+def _over(said: dict, state: str) -> None:
+    """The run ended in `state`, and so did whatever was still running in it."""
+    said["state"] = state
+    for row in [*said["repos"], *([said["context"]] if said["context"] else [])]:
+        for one in [row, *row["steps"]]:
+            if one["state"] == RUNNING:
+                one["state"] = state
 
 
 def _alive(path: Path) -> bool:
@@ -154,7 +170,8 @@ def _read(path: Path) -> dict | None:
         log.warning("the onboarding record %s could not be read (%s)", path, exc)
         return None
     if said.get("state") == RUNNING and not _alive(path):
-        said.update(state=STOPPED, ended=said["updated"], detail=(
+        _over(said, STOPPED)
+        said.update(ended=said["updated"], detail=(
             f"the process that ran it ended before the onboarding did, at: "
             f"{said['doing'] or 'its start'}. Ask for the onboarding again to go on: what is "
             f"already there is found, not repeated."))
