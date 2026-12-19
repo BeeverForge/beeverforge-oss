@@ -276,9 +276,10 @@ each project may edit, close, remove, queue or rank it. Pick a field that takes 
 the issue has only one of, or a single label of a set), and give every project on the Jira project
 its own.
 
-**A scoped project refuses to start, edit, close, remove, reopen, queue or rank a card outside its slice.**
+**A scoped project refuses to start, edit, close, remove, reopen, comment on, queue or rank a card
+outside its slice, and its product role refuses to refine or align one.**
 Editing, closing, removing, reopening or queueing a card first asks where it sits, and a card outside the
-slice is not on this project's board; ranking one in the product role's order writes by key. So
+slice is not on this project's board; a comment, and a rank in the product role's order, write by key. So
 the factory asks Jira once more, `project = "DAR" AND (<scope>) AND key = "<card>"`, and refuses a
 card that is not in the slice by name: it is another project's card, or one this project filed
 that the scope does not select, and only from inside a slice can the factory tell whether a job is
@@ -286,9 +287,6 @@ on it — act on it from the project whose slice it is in, or put it in this one
 search cannot be made, the action is refused as for an unreadable board. A project without
 `scope_jql` makes no extra scope query. A manual start also reads the card to check which
 repository it belongs to.
-
-Commenting is **not** held to the slice yet and reaches any card of the Jira project by its key;
-it is written in the person's own name. Name only cards of this project's slice.
 
 A condition that would escape its parentheses is refused when the tracker is built, naming the
 scope: a `)` it never opened, which would close the `AND (...)` and widen the read past the

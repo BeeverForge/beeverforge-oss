@@ -440,14 +440,15 @@ def _pause_refused_said(branch: str, refused: str) -> str:
 
 
 def _where_the_work_is(branch: str, outcome: str, kept: Path | None = None,
-                       refusal: str = "") -> str:
-    """The park note's last sentence: where the agent's work is, and what Resume then does.
+                       refusal: str = "", *, by_hand: str = "fix the gate there by hand") -> str:
+    """The park note's last sentence: where the agent's work is, and what Resume then does, or
+    what a person can do on the branch instead (`by_hand`; "" where there is nothing to fix there).
 
     `kept` is the repository that still holds the branch once the workspace is gone, as the box
     says (`kept_after_cleanup`) — None when nothing survives the job."""
     if outcome == "pushed":
-        return (f"The work is on branch `{branch}`: Resume continues it, or fix the gate there by "
-                f"hand.")
+        return (f"The work is on branch `{branch}`: Resume continues it"
+                + (f", or {by_hand}" if by_hand else "") + ".")
     if outcome == "nothing-written":
         return ("Nothing was pushed: the agent left no change on the branch, so a Resume starts "
                 "fresh.")
@@ -1657,21 +1658,37 @@ def _fit_to_forge(before: list[str], account: _Account, after: list[str],
 _GIT_REFUSED_REMEDY = "make git usable on this workspace in the box"
 
 
-class DiffPathsUnread(Exception):
-    """`git diff --name-only` exited non-zero in the box: nobody knows which paths changed (#368).
+class GitReadRefused(Exception):
+    """A git read the platform makes in the box exited non-zero, so what it answered is git's own
+    words and never what was asked for. `str()` is one clause: what was asked, git's exit code, its
+    last lines joined on one line, and the remedy."""
 
-    It used to read as `[]` — "nothing reached the verifier" — and git's own words (exit 128,
-    dubious ownership, a lock) reached nobody. `str()` is one clause: what failed, git's exit code,
-    its last lines joined on one line, and the remedy."""
+    asked = "git diff"
 
     def __init__(self, rc: int, out: str) -> None:
         self.rc = rc
         lines = [ln.strip() for ln in (out or "").splitlines() if ln.strip()]
         self.words = " / ".join(lines[-3:])[:300]
         super().__init__(
-            f"`git diff --name-only` exited {rc} in the box"
+            f"`{self.asked}` exited {rc} in the box"
             + (f": {self.words}" if self.words else "")
             + f" — {_GIT_REFUSED_REMEDY}")
+
+
+class DiffPathsUnread(GitReadRefused):
+    """`git diff --name-only` exited non-zero in the box: nobody knows which paths changed (#368).
+
+    It used to read as `[]` — "nothing reached the verifier" — and git's own words (exit 128,
+    dubious ownership, a lock) reached nobody."""
+
+    asked = "git diff --name-only"
+
+
+class StrippedWorkflowsUnread(GitReadRefused):
+    """The listing of the workflow files a commit drops exited non-zero (#389): its words are no
+    list of files, and were announced as one."""
+
+    asked = "git status -- .github/workflows"
 
 
 def _measured_from(ws: Workspace, base: str) -> str:
@@ -3527,9 +3544,9 @@ class JobRunner:
                 return self._charged(result)
 
             # one diff, reused for the deterministic diff-hygiene gate and the reviewer
-            _, diff = self.sandbox.run(
-                workspace=ws, command=f"git diff {_measured_from(ws, base)}..HEAD", timeout=120
-            )
+            diff, unread = self._the_change_or_a_hold(ticket, owner, ws, base, branch, result)
+            if unread is not None:
+                return unread
             # AN EMPTY DIFF IS AN ANSWER, NOT AN ERROR (pilot, 2026-08-16). The agent can finish a
             # pass having changed nothing — the ticket asks for a configuration or a verification
             # rather than code, or what it asks for is already true — and that is an ordinary
@@ -3620,10 +3637,9 @@ class JobRunner:
                     self._say_on_ticket(ticket.id, f"{mention}On hold — {reason}")
                     self._set_state(ticket, JobState.ON_HOLD, reason=reason)
                     return self._charged(result)
-                _, diff = self.sandbox.run(
-                    workspace=ws, command=f"git diff {_measured_from(ws, base)}..HEAD",
-                    timeout=120,
-                )
+                diff, unread = self._the_change_or_a_hold(ticket, owner, ws, base, branch, result)
+                if unread is not None:
+                    return unread
                 _what_the_diff_holds(result, diff)
             if result.added_suppressions:  # genuinely-necessary ones survived → reviewer vets them
                 found = ", ".join(sorted(set(result.added_suppressions)))
@@ -3719,10 +3735,11 @@ class JobRunner:
                         self._say_on_ticket(ticket.id, f"{mention}On hold — {reason}")
                         self._set_state(ticket, JobState.ON_HOLD, reason=reason)
                         return self._charged(result)
-                    _, diff = self.sandbox.run(  # fresh diff for the guard + re-review
-                        workspace=ws, command=f"git diff {_measured_from(ws, base)}..HEAD",
-                        timeout=120,
-                    )
+                    # fresh diff for the guard + re-review
+                    diff, unread = self._the_change_or_a_hold(ticket, owner, ws, base, branch,
+                                                            result)
+                    if unread is not None:
+                        return unread
                     _what_the_diff_holds(result, diff)
                     self._set_state(ticket, JobState.REVIEWING)
                     result.review = self._review(
@@ -3942,9 +3959,9 @@ class JobRunner:
             self._say_on_ticket(ticket.id, f"{mention}On hold — {reason}")
             self._set_state(ticket, JobState.ON_HOLD, reason=reason)
             return self._charged(result)
-        _, diff = self.sandbox.run(workspace=ws,
-                                   command=f"git diff {_measured_from(ws, base)}..HEAD",
-                                   timeout=120)
+        diff, unread = self._the_change_or_a_hold(ticket, owner, ws, base, branch, result)
+        if unread is not None:
+            return unread
         _what_the_diff_holds(result, diff)
         return self._read_again(ticket, owner, ws, branch, result, diff, "after proof repair")
 
@@ -3983,9 +4000,9 @@ class JobRunner:
             return None
         if set(plan_of(result).unread) <= getattr(self, "_held_for_documents", set()):
             return None  # held for a document nobody can open: a second reading opens it no better
-        _, diff = self.sandbox.run(workspace=ws,
-                                   command=f"git diff {_measured_from(ws, base)}..HEAD",
-                                   timeout=120)
+        diff, unread = self._the_change_or_a_hold(ticket, owner, ws, base, branch, result)
+        if unread is not None:
+            return unread
         return self._read_again(ticket, owner, ws, branch, result, diff,
                                 "a reading it left out, read again")
 
@@ -6804,6 +6821,32 @@ class JobRunner:
             return "off"  # withheld on purpose by the A/B — a CHOSEN control
         return "injected" if getattr(self, "_knowledge_map", "") else "unavailable"
 
+    def _the_change_or_a_hold(self, ticket: Ticket, owner: str | None, ws: Workspace, base: str,
+                              branch: str, result: RunResult) -> tuple[str, RunResult | None]:
+        """`(the job's own diff, None)`, or `("", the hold)` when git would not say it (#389).
+
+        GIT'S ERROR TEXT IS NOT A DIFF. The five places `run` reads the change threw the exit code
+        away, so a refusal was handed on as the change: the reviewer read "fatal: detected dubious
+        ownership", the suppression and the loosened-check scans found nothing in it, and a pull
+        request was opened on a change nobody had read. An EMPTY diff git answered with exit 0 is
+        still an answer (`_nothing_to_commit`).
+
+        Declared ENVIRONMENT, as a workspace that could not be fingerprinted is: no attempt at the
+        code makes git usable in the box. The work is kept first, through the hold's own door."""
+        rc, diff = self.sandbox.run(
+            workspace=ws, command=f"git diff {_measured_from(ws, base)}..HEAD", timeout=120)
+        if rc == 0:
+            return diff, None
+        handle = self._preserve_for_hold(ticket, ws, None)
+        where = _where_the_work_is(branch, self._preserve_outcome, self._kept_after_cleanup(ws),
+                                   self._preserve_refusal, by_hand="")
+        said = _withheld(str(GitReadRefused(rc, diff)), self._in_the_gates_reach())
+        return "", self._hold(
+            ticket, owner, f"the change could not be read, so nothing judged it: {said}"
+                           f"\n\n{where}",
+            JobState.ON_HOLD, branch=branch, resume_handle=handle, spent_turns=self._turns,
+            validations=result.validations, hold_cause=ENVIRONMENT)
+
     def _pr_diff(self, ws: Workspace, base: str) -> str | None:
         """The pull request's diff as it stands in this checkout — `None` when git could not say.
 
@@ -6949,7 +6992,7 @@ class JobRunner:
         """Record (and announce) any `.github/workflows/**` change about to be stripped. Purely
         observational — best-effort, and a failure here must never block the commit."""
         try:
-            _, out = self.sandbox.run(
+            rc, out = self.sandbox.run(
                 workspace=ws,
                 # `--untracked-files=all`: git collapses a wholly-new directory into a single
                 # "?? .github/workflows/" line, which would tell the human a directory was
@@ -6962,6 +7005,13 @@ class JobRunner:
             # re-applied by hand — the strip stays correct, the hand-off stops being actionable.
             log.warning("could not list the stripped workflow files (%s) — the ticket will say "
                         "that CI files were dropped, but not which ones", exc)
+            return
+        if rc != 0:
+            # GIT'S WORDS ARE NOT A LIST OF FILES (#389): cut as porcelain, "fatal: detected
+            # dubious ownership" was announced as a workflow file and asked of a person by hand
+            self._emit(ticket, "warning", "a change under .github/workflows is never committed, "
+                       "and whether this one has any could not be read: "
+                       + _without_credentials(str(StrippedWorkflowsUnread(rc, out))))
             return
         # porcelain lines are "XY path" (and "XY old -> new" on a rename) — we want the paths
         entries = [(ln[:2], ln[3:].strip().split(" -> ")[-1].strip('"'))

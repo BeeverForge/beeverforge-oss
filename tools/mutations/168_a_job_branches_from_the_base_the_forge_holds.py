@@ -75,26 +75,15 @@ MUTATIONS = [
      "    return getattr(ws, \"base_commit\", None) or base\n",
      "    return base\n"),
 
-    ("the first read of the job's diff — the \"changed nothing\" hold — reads the stale base",
-     MACHINE,
-     "            _, diff = self.sandbox.run(\n"
-     "                workspace=ws, command=f\"git diff {_measured_from(ws, base)}..HEAD\", "
-     "timeout=120\n",
-     "            _, diff = self.sandbox.run(\n"
-     "                workspace=ws, command=f\"git diff {base}..HEAD\", timeout=120\n"),
-
-    ("the suppression re-read after a suppression repair reads the stale base", MACHINE,
-     "                _, diff = self.sandbox.run(\n"
-     "                    workspace=ws, command=f\"git diff {_measured_from(ws, base)}..HEAD\",\n",
-     "                _, diff = self.sandbox.run(\n"
-     "                    workspace=ws, command=f\"git diff {base}..HEAD\",\n"),
-
-    ("the re-review after a review repair reads the stale base", MACHINE,
-     "                    _, diff = self.sandbox.run(  # fresh diff for the guard + re-review\n"
-     "                        workspace=ws, command=f\"git diff {_measured_from(ws, base)}..HEAD\","
-     "\n",
-     "                    _, diff = self.sandbox.run(  # fresh diff for the guard + re-review\n"
-     "                        workspace=ws, command=f\"git diff {base}..HEAD\",\n"),
+    # RE-PINNED 2026-12-19: the run's five reads of the job's diff go through one helper, so one
+    # row breaks the first read, the re-read after a suppression repair and the re-review's
+    ("the run's read of the job's diff — the \"changed nothing\" hold, the suppression re-read and "
+     "the re-review — reads the stale base", MACHINE,
+     "        rc, diff = self.sandbox.run(\n"
+     "            workspace=ws, command=f\"git diff {_measured_from(ws, base)}..HEAD\", "
+     "timeout=120)\n",
+     "        rc, diff = self.sandbox.run(\n"
+     "            workspace=ws, command=f\"git diff {base}..HEAD\", timeout=120)\n"),
 
     ("`_pr_diff` reads the stale base", MACHINE,
      "        rc, out = self.sandbox.run(\n"

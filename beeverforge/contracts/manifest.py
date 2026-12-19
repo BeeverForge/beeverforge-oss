@@ -9,6 +9,7 @@ versioned inside the project repo.
 from __future__ import annotations
 
 import logging
+import re
 from typing import Literal
 
 from pydantic import (
@@ -345,6 +346,25 @@ class CheckDecl(BaseModel):
     #: The login whose comment counts, as the forge names it (how a forge spells a bot's login is
     #: the forge row's to read: `adapters/forge/github.py::_same_login`).
     author: str = ""
+    #: THE WORDS A VERDICT WITH NO FINDINGS IS PUBLISHED AS, in the status's own description
+    #: ("Inconclusive", "Review unavailable"): the review ended without saying what to change, so
+    #: the merge watch re-runs it once instead of sending an agent after findings that do not
+    #: exist. Empty: every verdict that is not a pass is read for its findings (#1205).
+    inconclusive: list[str] = Field(default_factory=list)
+    #: THE WORKFLOW FILE THAT RUNS THE CHECK AGAIN, dispatched with `rerun_input` set to the pull
+    #: request's number (`gh workflow run <file> -f <input>=<n>`). A file name, never a path or an
+    #: option: it ends up in an argument list. Empty: the forge's own re-run of failed jobs.
+    rerun_workflow: str = ""
+    rerun_input: str = "pr"
+
+    @field_validator("rerun_workflow", "rerun_input")
+    @classmethod
+    def _a_name_not_a_path_or_an_option(cls, v: str, info: ValidationInfo) -> str:
+        if v and not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", v):
+            raise ValueError(
+                f"`checks.<name>.{info.field_name}` is {v!r}: a workflow file name or an input "
+                f"name is letters, digits, `_`, `.` and `-`, and does not start with `-`.")
+        return v
 
     @field_validator("findings", mode="before")
     @classmethod

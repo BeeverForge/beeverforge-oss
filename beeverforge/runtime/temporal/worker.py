@@ -105,6 +105,7 @@ from beeverforge.runtime.temporal.activities import (
     release_prod,
     remember_conversations,
     repair_ci,
+    rerun_declared_check,
     review_pr,
     run_contents,
     run_job,
@@ -189,6 +190,7 @@ log = logging.getLogger("beeverforge.worker")
 # registration guard holds it: the workflows' referenced activities must all be here.
 WORKER_ACTIVITIES = [
     run_job, stop_job, check_pr_merged, check_pr_status, check_ci_status, read_ci_checks,
+    rerun_declared_check,
     pr_ended_by,  # #766: who merged a pull request outside the job, for its note
     the_pr_ending,  # …and whether it ended, asked on its own for as long as the job waits
     repair_ci, check_deploy_status, deploy_failure_detail, notify_deploy, fetch_ticket_title,
