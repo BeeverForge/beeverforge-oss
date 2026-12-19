@@ -45,4 +45,34 @@ MUTATIONS = [
     ("the front matter becomes a list", JIRA,
      "    return [True] * top + code_lines(lines[top:])\n",
      "    return code_lines(lines)\n", f"{LITERAL}[front-matter]"),
+
+    ("`update_body` sends the card as paragraphs", JIRA,
+     "{\"fields\": {\"description\": self._adf(body)}}",
+     "{\"fields\": {\"description\": {\"type\": \"doc\", \"version\": 1, \"content\": [\n"
+     "            _paragraph(line) for line in body.splitlines()]}}}",
+     f"{TEST}::test_a_card_read_changed_and_written_back_keeps_its_headings_and_lists"),
+
+    ("the document recorded from a live site loses its lists", JIRA,
+     "            end = at if literal[at] else _list_end(lines, literal, at)\n",
+     "            end = at\n",
+     f"{TEST}::test_the_recorded_editor_document_keeps_its_heading_and_its_lists"),
+
+    ("`#412` is drawn as a heading", JIRA,
+     "_HEADING = re.compile(r\"(#{1,6}) (", "_HEADING = re.compile(r\"(#{1,6}) ?(",
+     f"{TEST}::test_a_line_that_is_neither_is_sent_as_it_is"),
+
+    ("a list with a heading right under it is drawn as a list", JIRA,
+     "    return end if end == len(lines) or not lines[end] else at\n",
+     "    return end\n",
+     f"{TEST}::test_a_list_with_a_heading_right_under_it_is_sent_as_it_is"),
+
+    ("a blank line carries an empty text node, which the schema refuses", JIRA,
+     "[{\"type\": \"text\", \"text\": line}] if line else []}",
+     "[{\"type\": \"text\", \"text\": line}]}",
+     f"{TEST}::test_no_node_is_one_jira_refuses"),
+
+    ("a list is written as a numbered one", JIRA,
+     "{\"type\": \"bulletList\", \"content\": items}",
+     "{\"type\": \"orderedList\", \"content\": items}",
+     f"{TEST}::test_numbered_items_written_by_an_editor_come_back_as_bullets"),
 ]
