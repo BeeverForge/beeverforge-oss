@@ -1216,10 +1216,40 @@ class WorktreeSandbox(SandboxAdapter):
         remote_url: str | None = None,
     ) -> Workspace:
         self._repo_root = repo_path
-        self._origin = _origin_of(repo_path)
-        self._git_dir = _common_dir(repo_path)
-        wt = _this_repositorys_tree(self.root, repo_path, branch)
-        wt.parent.mkdir(parents=True, exist_ok=True)
+        # UNDER THE CACHE KEY'S LOCK, EVERYTHING THAT WRITES IN A SERVED CHECKOUT, from the old
+        # tree's removal to the new one's mark (#91, #454, `_cache_key_held`). Only the add and the
+        # mark were: a sync that swapped the checkout between the resume's fetch and the add took
+        # the fetched commit with it, and the job failed on `invalid reference`. The fetch holds the
+        # key while it runs, as `prepare_tip`'s does. A wait that runs out has made nothing yet.
+        with _cache_key_held(repo_path):
+            self._origin = _origin_of(repo_path)
+            self._git_dir = _common_dir(repo_path)
+            wt = _this_repositorys_tree(self.root, repo_path, branch)
+            wt.parent.mkdir(parents=True, exist_ok=True)
+            kept, from_base, lease = self._added(
+                repo_path=repo_path, wt=wt, base_branch=base_branch, branch=branch,
+                checkout_existing=checkout_existing, remote_url=remote_url)
+        base_commit = None
+        if not kept and remote_url and not _is_this_repo(remote_url, repo_path):
+            base_commit = self._read_the_forges_base(
+                repo_path=repo_path, wt=wt, base_branch=base_branch, branch=branch,
+                remote_url=remote_url, from_base=from_base)
+        # A LOCAL-FORGE RESUME IN A NEW PROCESS KEEPS THE RULES AT WHERE THE BRANCH LEFT THE BASE
+        # (#5): the box records no `base_commit` there, and the branch's `main` can have moved
+        # since the job started (another card merged). The merge base is the commit the job was
+        # cut from, so a fresh `Workspace` pins the same rules the first process did.
+        rules_commit = rules_at_fork(repo_path, base_branch, branch) if kept else None
+        # host_path == path here: the worktree IS on the orchestrator's filesystem.
+        return Workspace(path=wt, host_path=wt, branch=branch, base_branch=base_branch,
+                         base_commit=base_commit, rules_commit=rules_commit, lease=lease)
+
+    def _added(
+        self, *, repo_path: Path, wt: Path, base_branch: str, branch: str,
+        checkout_existing: bool, remote_url: str | None,
+    ) -> tuple[bool, bool, str | None]:
+        """The job's worktree, added at `wt` and marked: whether the branch was already here and is
+        kept, whether the tree starts at the base, and what its first push may replace. The caller
+        holds the cache key's lock."""
         # Re-running the same ticket must start clean, so the box's OWN worktree of this branch
         # goes first — and only that one. "Ours" is exactly `wt`, compared resolved: every other
         # `worktree add` in the package is `--detach`, so this is the only platform worktree that
@@ -1373,52 +1403,38 @@ class WorktreeSandbox(SandboxAdapter):
                                               what=what, owner=owner, locked=locked)) from None
         except OSError as exc:
             raise RuntimeError(path_not_made(branch, str(_where(wt)), error=exc)) from exc
-        # UNDER THE CACHE KEY'S LOCK, the add and the mark (#91, `_cache_key_held`).
-        with _cache_key_held(repo_path):
-            mark = _write_mark(repo_path, wt)
-            rc, out = _run(["git", "-C", str(repo_path), *add],
-                           env=_in_gits_own_words(self.extra_env))
-            _unlink_mark(mark)
-            if rc != 0:
-                # Somebody may have checked the branch out between the read above and this add,
-                # or the read may have failed; the porcelain is asked once more before git's
-                # sentence is passed on.
-                if made:
-                    _remove_if_empty(wt)
-                held = _holder(repo_path, branch)
-                if held is not None:
-                    raise _branch_held_elsewhere(branch, held, repo_path=repo_path, rebuilt=rebuilt,
-                                                 ours=wt)
-                raise RuntimeError(f"worktree add failed: {out}")
-            # THIS WORKTREE IS A JOB'S, AND THE REPOSITORY CACHE MUST KNOW IT (#747). For a
-            # project registered by clone URL `repo_path` is the cache's served checkout, so the
-            # job's admin directory, branch and objects live in the served `.git`. A sync that
-            # found the base moved swapped that tree into `.trash/<key>~<hex>`, and every git
-            # command in the job then exited 128, `fatal: not a git repository:
-            # <root>/<key>/.git/worktrees/<name>` — the push included (82500f9, git 2.43.0). The
-            # marker goes into THIS worktree's own admin directory and nowhere else, right after
-            # the add, so the forge read below is covered and its `worktree remove --force` on
-            # failure takes the marker with it.
-            try:
-                gitworktrees.mark_as_job(wt)
-            except OSError as exc:
-                # the job still starts: refusing it would cost the work the marker protects
-                log.warning("could not mark %s as a running job's worktree (%s) — a repository "
-                            "cache sync may swap the checkout it stands on while it runs",
-                            wt, exc)
-        base_commit = None
-        if not keep and remote_url and not _is_this_repo(remote_url, repo_path):
-            base_commit = self._read_the_forges_base(
-                repo_path=repo_path, wt=wt, base_branch=base_branch, branch=branch,
-                remote_url=remote_url, from_base=start == base_branch or placeholder)
-        # A LOCAL-FORGE RESUME IN A NEW PROCESS KEEPS THE RULES AT WHERE THE BRANCH LEFT THE BASE
-        # (#5): the box records no `base_commit` there, and the branch's `main` can have moved
-        # since the job started (another card merged). The merge base is the commit the job was
-        # cut from, so a fresh `Workspace` pins the same rules the first process did.
-        rules_commit = rules_at_fork(repo_path, base_branch, branch) if keep else None
-        # host_path == path here: the worktree IS on the orchestrator's filesystem.
-        return Workspace(path=wt, host_path=wt, branch=branch, base_branch=base_branch,
-                         base_commit=base_commit, rules_commit=rules_commit, lease=lease)
+        mark = _write_mark(repo_path, wt)
+        rc, out = _run(["git", "-C", str(repo_path), *add],
+                       env=_in_gits_own_words(self.extra_env))
+        _unlink_mark(mark)
+        if rc != 0:
+            # Somebody may have checked the branch out between the read above and this add,
+            # or the read may have failed; the porcelain is asked once more before git's
+            # sentence is passed on.
+            if made:
+                _remove_if_empty(wt)
+            held = _holder(repo_path, branch)
+            if held is not None:
+                raise _branch_held_elsewhere(branch, held, repo_path=repo_path, rebuilt=rebuilt,
+                                             ours=wt)
+            raise RuntimeError(f"worktree add failed: {out}")
+        # THIS WORKTREE IS A JOB'S, AND THE REPOSITORY CACHE MUST KNOW IT (#747). For a
+        # project registered by clone URL `repo_path` is the cache's served checkout, so the
+        # job's admin directory, branch and objects live in the served `.git`. A sync that
+        # found the base moved swapped that tree into `.trash/<key>~<hex>`, and every git
+        # command in the job then exited 128, `fatal: not a git repository:
+        # <root>/<key>/.git/worktrees/<name>` — the push included (82500f9, git 2.43.0). The
+        # marker goes into THIS worktree's own admin directory and nowhere else, right after
+        # the add, so the forge read below is covered and its `worktree remove --force` on
+        # failure takes the marker with it.
+        try:
+            gitworktrees.mark_as_job(wt)
+        except OSError as exc:
+            # the job still starts: refusing it would cost the work the marker protects
+            log.warning("could not mark %s as a running job's worktree (%s) — a repository "
+                        "cache sync may swap the checkout it stands on while it runs",
+                        wt, exc)
+        return keep, start == base_branch or placeholder, lease
 
     def prepare_tip(
         self, *, repo_path: Path, base_branch: str, branch: str, remote_url: str | None = None,
