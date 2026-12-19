@@ -135,7 +135,9 @@ also reaches the repositories and the boards.
 - **`setup:` has to leave nothing behind.** When it ends, the platform looks for the token in the box:
   in a process `setup:` left running and in the files it wrote, a `.npmrc` or a credentials file
   included. The job stops before any agent pass and names what it found, so have `setup:` remove the
-  file, or end the build server it started, as its last step. On a worktree box, and on the box's
+  file, or end the build server it started, as its last step. Any process counts, because it was
+  started with the token: a `setup:` that starts a service your gates need (a database, say) cannot
+  be handed it. On a worktree box, and on the box's
   `/cache` volume, the file stays until somebody removes it, and the next job stops there too.
 - **It is handed on merged code only**: to the proof, and to a job that starts from the project's base
   branch. A resumed or repaired attempt, and a card stacked on another, run `setup:` without it. So

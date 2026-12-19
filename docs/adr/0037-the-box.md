@@ -441,7 +441,8 @@ local box may receive a credential minted from the machine's identity, for `setu
   `setup:` commands and then looks for it in the box's files and processes. What it finds, or a look
   it could not make, stops the job before any agent pass. The container box is looked through from a
   container of the platform's own that shares its process namespace, because the box's own tools may
-  have been replaced by what `setup:` ran.
+  have been replaced by what `setup:` ran. Any process left running is a find, because it was started
+  with the token, so a project that turns this on cannot start a service for its gates in `setup:`.
 - **The proof and the job.** `factory.box_knobs` builds both boxes with it and both run `setup:`
   inside `lent`. The rehearsal, whose box is not built from that function, is handed none, and
   neither is a remote box, whose launcher has its own path.
