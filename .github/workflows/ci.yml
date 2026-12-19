@@ -86,7 +86,7 @@ jobs:
       fail-fast: false
       matrix:
         # the longest job: the Pythons after the first wait for `main`
-        python: ${{ fromJSON(github.event_name == 'push' && '["3.12", "3.13"]' || '["3.12", "3.13"]') }}
+        python: ${{ fromJSON(github.event_name == 'push' && '["3.12", "3.13"]' || '["3.12"]') }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
