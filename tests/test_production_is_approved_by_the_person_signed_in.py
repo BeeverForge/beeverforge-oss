@@ -8,9 +8,12 @@ durable engine's signal (`approve_job`) and the people store's rows, by the doub
 
 from __future__ import annotations
 
+import ast
+import hashlib
 import json
 import logging
 import time
+from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 import pytest
@@ -23,6 +26,7 @@ from beeverforge.identity.base import LOGIN_PATH, Subject
 from beeverforge.identity.local import LocalIdentity
 from beeverforge.identity.people import Person, Snapshot
 from tests.the_card_at_its_last_gate import at_its_last_gate
+from tests.the_tree_read_once import parsed
 
 WINDOW_ENV = "BEEVERFORGE_APPROVAL_STEP_UP_SECONDS"
 
@@ -593,13 +597,14 @@ def sso_panel(signals, monkeypatch):
     oidc.reset_cache()
 
 
-def _sign_in(client: TestClient, issuer: Issuer, path: str, *, auth_time: int) -> dict:
+def _sign_in(client: TestClient, issuer: Issuer, path: str, *, auth_time: int,
+             **claims) -> dict:
     """Through the panel's own routes: out to the issuer from `path`, back with a code, holding
     the id_token the callback left in the cookie. Answers the query the issuer was asked."""
     out = client.get(path, follow_redirects=False)
     assert out.status_code == 302, out.text
     flight = flight_of(client)
-    issuer.answer = {"id_token": issuer.token(nonce=flight["n"], auth_time=auth_time)}
+    issuer.answer = {"id_token": issuer.token(nonce=flight["n"], auth_time=auth_time, **claims)}
     back = client.get(f"/auth/callback?code=c0de&state={flight['s']}", follow_redirects=False)
     assert back.status_code == 302, back.text
     return parse_qs(urlparse(out.headers["location"]).query)
@@ -651,3 +656,97 @@ def test_a_step_up_login_without_a_window_is_a_plain_one_and_a_bad_window_is_nam
     assert "max_age" not in parse_qs(urlparse(none.headers["location"]).query)
     assert bad.status_code == 503 and WINDOW_ENV in bad.text and "'five'" in bad.text
     assert plain.status_code == 302, "a sign-in that asks for no step-up does not read the window"
+
+
+
+# ── what a person presented stays theirs ────────────────────────────────────────────────────────
+
+def _everything_written_under(root: Path) -> str:
+    return "\n".join(path.read_bytes().decode("utf-8", "replace")
+                     for path in sorted(root.rglob("*")) if path.is_file())
+
+
+def test_the_credential_a_person_presented_reaches_no_log_answer_signal_or_record(
+        sso_panel, signals, monkeypatch, tmp_path, caplog):
+    """Finding 7 of the review: `Actor.credential` carries the person's raw id_token through the
+    action layer, for the one question that reads it, the step-up. Every place it could surface,
+    read after each path an approval takes on the panel: refused for a stale sign-in, refused for
+    a person who is not an approver, approved after a step-up login. The log at every level, each
+    answer, the engine's signal, and every file the deployment under test wrote (its log
+    directory, its home, and the metrics store the card's record goes to) hold neither a token
+    nor its signature."""
+    client, issuer = sso_panel
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("BEEVERFORGE_METRICS_SINK", "sqlite")
+    monkeypatch.setenv("BEEVERFORGE_METRICS_DB", str(tmp_path / "metrics.db"))
+    caplog.set_level(logging.DEBUG)
+    now = int(time.time())
+    tokens: list[str] = []
+    answers = []
+    for path, auth_time, claims in (
+            (f"{LOGIN_PATH}?next=/p/demo", now - 3600, {}),
+            (f"{LOGIN_PATH}?step_up=1", now, {"email": "bruno@acme.example", "sub": "sub-b"}),
+            (f"{LOGIN_PATH}?step_up=1&next=/p/demo", now, {})):
+        _sign_in(client, issuer, path, auth_time=auth_time, **claims)
+        tokens.append(client.cookies[oidc.TOKEN_COOKIE])
+        answers.append(_approve_on_the_panel(client))
+
+    assert [answer.status_code for answer in answers] == [403, 403, 200], answers[-1].text
+    written = _everything_written_under(tmp_path)
+    assert "card_transition" in written and "ana@acme.example" in written, \
+        "the card's record was written where this test reads"
+    for token in tokens:
+        for part in (token, token.rsplit(".", 1)[-1]):
+            assert part not in caplog.text
+            assert all(part not in answer.text for answer in answers)
+            assert part not in json.dumps(signals)
+            assert part not in written
+
+
+async def test_a_proof_reaches_no_log_line_not_even_as_a_digest(signals, monkeypatch, clock,
+                                                                 caplog):
+    """`perform` writes an audit line for every call, refusals included, and prints a digest of
+    any parameter it is not told is secret. A digest of a password can be guessed offline, and
+    `proof` is a password, so the audit line masks it as it masks `password`."""
+    monkeypatch.setenv(WINDOW_ENV, "300")
+    _provider_is(monkeypatch, LocalIdentity(
+        env={}, store=_People(**{"ana@acme.example": "pw-sentinel-123"}), now=clock))
+    caplog.set_level(logging.DEBUG)
+
+    wrong = await _approve(_person(), proof="not-the-pw-sentinel")
+    right = await _approve(_person(), proof="pw-sentinel-123")
+
+    assert wrong.code == actions.DENIED and right.ok
+    for word in ("not-the-pw-sentinel", "pw-sentinel-123"):
+        assert word not in caplog.text
+        assert hashlib.sha256(word.encode()).hexdigest() not in caplog.text
+    assert "'proof': '***'" in caplog.text
+
+
+#: The sources an `Actor` lives in from the request to the release: the panel builds it, the
+#: action layer carries it and the catalog runs the rows. Named, not walked.
+_WHERE_AN_ACTOR_TRAVELS = ("beeverforge/api/app.py", "beeverforge/actions/__init__.py",
+                           "beeverforge/actions/base.py", "beeverforge/actions/catalog.py")
+
+
+def test_a_presented_credential_is_read_in_one_place_the_step_up():
+    """The tests above drive the paths that exist; a line added tomorrow that logs
+    `by.credential` is one they would not drive. So the attribute itself is held: across the
+    panel and the action layer it is read in exactly one function, the step-up, which hands it
+    to the provider and nowhere else. Read from the syntax tree, so a comment naming it does not
+    count."""
+    root = Path(__file__).resolve().parent.parent
+    reads: list[tuple[str, str]] = []
+    for name in _WHERE_AN_ACTOR_TRAVELS:
+        tree = parsed(root / name)
+        for function in ast.walk(tree):
+            if not isinstance(function, ast.FunctionDef | ast.AsyncFunctionDef):
+                continue
+            inner = {id(node) for child in ast.walk(function) if child is not function
+                     and isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda)
+                     for node in ast.walk(child)}
+            reads += [(name, function.name) for node in ast.walk(function)
+                      if isinstance(node, ast.Attribute) and node.attr == "credential"
+                      and isinstance(node.ctx, ast.Load) and id(node) not in inner]
+
+    assert reads == [("beeverforge/actions/catalog.py", "_after_the_step_up")]
