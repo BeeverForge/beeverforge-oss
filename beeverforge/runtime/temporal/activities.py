@@ -163,6 +163,20 @@ def _resolved_image(project, *, sandbox: str, explicit: str | None = None) -> st
         raise ApplicationError(str(exc), non_retryable=True) from exc
 
 
+def _image_of_the_pass(project, inp: RunJobInput) -> str:
+    """The image this pass's box runs: the one stamped on the job at its launch, or, once the job
+    waited, the one this deployment uses now (#694).
+
+    A RESUME REPEATED THE FAILURE IT WAS RESUMED FROM. Measured: a job parked for two tools its box
+    lacked, the deployment was given an image that has them, and the resumed job ran a whole new
+    pipeline in the old one. HERE AND NOT IN THE WORKFLOW, because the answer reads the environment
+    and would replay differently; nor in the resume act, because the panel that performs it is not
+    given the worker's `BEEVERFORGE_SANDBOX_IMAGE` in the shipped stack, and would answer for the
+    framework's default. No job is launched with an `--image` of its own, so no one-run choice is
+    lost by asking again."""
+    return _resolved_image(project, sandbox=inp.sandbox) if inp.resumed else inp.image
+
+
 class NoEngineClientHere(ApplicationError):
     """`engine_client()` was asked somewhere no worker is holding a client for it.
 
@@ -958,9 +972,10 @@ def _do_run_job(inp: RunJobInput, run_id: str | None = None,
     # against that one repo, where a bare `#1` is unambiguous.
     view, repo_key = _runner_view(project, inp.issue)
     runner = build_runner(
-        view, inp.issue, sandbox=inp.sandbox, image=inp.image, review=inp.review,
-        repo_key=repo_key, change=inp.change,
+        view, inp.issue, sandbox=inp.sandbox, image=_image_of_the_pass(project, inp),
+        review=inp.review, repo_key=repo_key, change=inp.change,
     )
+    runner.launched_with = inp.image
     # THE HANDOFF, and it is the whole reason the watcher is reachable at all. The box is built
     # inside `build_runner`, three layers below this activity, and the agent adapter calls it three
     # layers further down — so a push callback would have had to be threaded through both. The

@@ -207,6 +207,10 @@ class RunJobInput(BaseModel):
     #: (`JobRunner._the_job_tries_again`). None is a run nothing tries again for: one of a job
     #: begun before this, or by hand.
     tried_again: int | None = None
+    #: THE JOB WAITED SINCE `image` WAS STAMPED ON IT (#694): it was parked and goes on, or this is
+    #: a later change of its card. The activity then asks again which image the deployment uses
+    #: (`activities._image_of_the_pass`). False is the pass that follows the launch.
+    resumed: bool = False
 
 
 class PreflightInput(BaseModel):
