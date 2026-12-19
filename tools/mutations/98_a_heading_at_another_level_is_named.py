@@ -54,4 +54,27 @@ MUTATIONS = [
      "    lines = _split_front_matter(body or \"\")[1].splitlines()\n    return [line.strip()",
      "    lines = (body or \"\").splitlines()\n    return [line.strip()",
      f"{TEST}::test_a_comment_in_the_front_matter_is_not_a_heading"),
+
+    ("a heading of any level opens a section, so a child opens its parent's", PARSE,
+     "        if line.startswith(\"## \"):\n            if heading is not None:\n"
+     "                out.append((heading, _normalise(heading), \"\\n\".join(buf).strip()))\n"
+     "            heading, buf = line[3:].strip(), []\n",
+     "        if re.match(r\"#+ \", line):\n            if heading is not None:\n"
+     "                out.append((heading, _normalise(heading), \"\\n\".join(buf).strip()))\n"
+     "            heading, buf = line.lstrip(\"#\").strip(), []\n",
+     f"{TEST}::test_level_2_still_passes_and_is_the_only_level_that_opens_a_section"),
+
+    ("the line to write is the English name, not the author's own words", MACHINE,
+     "Make it `## {misplaced.lstrip('#').strip()}` \"\n", "Make it `## Acceptance criteria` \"\n",
+     f"{TEST}::test_github_says_the_same_and_keeps_the_authors_words"),
+
+    ("a card with no heading is told its headings are at another level", MACHINE,
+     "opens a section.\" if skipped else \"\")\n", "opens a section.\" if True else \"\")\n",
+     f"{TEST}::test_a_card_with_no_heading_names_none"),
+
+    ("a fence under a bullet is not seen, because it is indented", PARSE,
+     "_FENCE = re.compile(r\"\\s*(", "_FENCE = re.compile(r\"(", f"{FENCE}[indented]"),
+
+    ("marks with no space after them read as a heading", PARSE,
+     "(?:#|#{3,6})[ \\t]+\\S", "(?:#|#{3,6})[ \\t]*\\S", f"{FENCE}[not-another-level]"),
 ]
