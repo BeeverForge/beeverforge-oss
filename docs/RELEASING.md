@@ -304,8 +304,14 @@ What a run does, each step being the one [Making a release](#making-a-release) d
    "inconclusive" because CI had not finished on the head, and on 2026-12-15 the model could not
    be reached. The development version's pull request (step 5) is checked the same way. It
    merges when every check of its head passed and the review passed, and never otherwise:
-   - a check that fails is started again once, and a second failure stops the release;
-   - the review refusing it stops the release;
+   - a check that fails is started again once, because one test of the suite is known to fail now
+     and then, and a second failure stops the release. Once that rerun has turned every check
+     green, the review is asked again, by hand as a person would (`workflow_dispatch` with the
+     pull request's number), and the release waits for that answer: the review starts on CI's
+     first attempt alone, so the answer it gave then was given while a check was red (#1142). It
+     is asked again once;
+   - the review refusing it stops the release, except that one answer given before the rerun's
+     checks were green. A refusal is read once every check has finished;
    - `main` moving while it is checked stops the merge. The branch is built again from `main`,
      once, so the notes carry what merged meanwhile.
 3. **The commit to be tagged**: no fragment left in `changes/`, then the upgrade rehearsal, with
@@ -767,7 +773,7 @@ release manager decides so.
   `release.yml` would run.
   - A GitHub App of the organisation, private, installed on this repository only. Its
     permissions: `contents: write`, `pull requests: write`, `actions: write` (to start a failed
-    check again), and `checks` and `commit statuses` read.
+    check again, and the review after it), and `checks` and `commit statuses` read.
   - Its id is the variable `RELEASE_APP_ID` and its private key the secret
     `RELEASE_APP_PRIVATE_KEY`, both of the **environment `release`**. That environment is deployed
     from `main` only, so a workflow on another branch cannot read the key.
