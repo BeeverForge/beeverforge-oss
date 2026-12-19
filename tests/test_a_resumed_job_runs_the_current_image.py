@@ -27,11 +27,12 @@ from temporalio.worker import Worker
 from beeverforge.adapters.sandbox.base import BranchHeldElsewhere
 from beeverforge.adapters.sandbox.worktree import WorktreeSandbox
 from beeverforge.contracts import JobState, Manifest, RunResult
+from beeverforge.contracts.decision import DecisionOption, DecisionRequest
 from beeverforge.contracts.project import BoxConfig, Project, ProviderRef
 from beeverforge.observability import InMemoryEventSink
 from beeverforge.orchestrator import JobRunner
 from beeverforge.registry import ProjectRegistry
-from beeverforge.runtime.temporal.io import JobParams, RunJobInput
+from beeverforge.runtime.temporal.io import CoordinatorItem, JobParams, RunJobInput
 from beeverforge.runtime.temporal.workflow import JobWorkflow
 from tests import test_a_pull_request_ended_on_the_forge_is_reconciled_by_itself as ended
 from tests import the_git_bed
@@ -175,13 +176,23 @@ def test_a_pass_with_no_image_says_nothing_of_one(git_bed, tmp_path):
 
 # ── the job tells its activity that it waited ───────────────────────────────────────────────────
 
-async def _inputs_of(env, params: JobParams, *, pauses: int) -> list[RunJobInput]:
-    """What each pass of a job was handed, when its first `pauses` passes hit a usage limit."""
+@activity.defn(name="notify_coordinator")
+async def _asked(item: CoordinatorItem) -> None:
+    return None
+
+
+async def _inputs_of(env, params: JobParams, *, pauses: int = 0, ends=None, resumes=()
+                     ) -> list[RunJobInput]:
+    """What each pass of a job was handed, when its first `pauses` passes hit a usage limit. `ends`
+    says how every pass ends instead; each of `resumes` is called with the park's reason once the
+    job waits for a person, who then resumes it."""
     seen: list[RunJobInput] = []
 
     @activity.defn(name="run_job")
     async def ran(inp: RunJobInput) -> RunResult:
         seen.append(inp)
+        if ends is not None and (held := ends(inp)) is not None:
+            return held
         if len(seen) <= pauses:
             return RunResult(ticket_id=inp.issue, state=JobState.PAUSED, note="usage limit")
         return RunResult(ticket_id=inp.issue, state=JobState.PR_OPEN, pr_url=ended.PR)
@@ -191,13 +202,81 @@ async def _inputs_of(env, params: JobParams, *, pauses: int) -> list[RunJobInput
 
     others = [m for m in ended.MOCKS if name(m) != "run_job"]
     async with Worker(env.client, task_queue=ended.TQ, workflows=ended.FLOWS,
-                      activities=[*others, ran]):
+                      activities=[*others, ran, _asked]):
         handle = await env.client.start_workflow(
             JobWorkflow.run, params, id=f"job-{params.issue}-{uuid.uuid4()}", task_queue=ended.TQ)
+
+        async def waits() -> bool:
+            return ((await handle.query(JobWorkflow.awaiting_action)) or {}
+                    ).get("kind") == "impediment"
+
+        for passes, change in enumerate(resumes, start=1):
+            await ended._until(waits, f"park {passes}, for a person")  # noqa: SLF001
+            change((await handle.query(JobWorkflow.awaiting_action))["note"])
+            await handle.signal(JobWorkflow.act_on_impediment, args=["resume", "a"])
+            await ended._until(lambda: len(seen) > passes, "the pass it resumed")  # noqa: SLF001
         await ended._hours(env, 2 * pauses)  # noqa: SLF001
         await ended._until(lambda: len(seen) > pauses, "the pass after the wait")  # noqa: SLF001
         await handle.terminate()
     return seen
+
+
+def _of_the_job(box: BoxConfig | None = None) -> Project:
+    return Project(name="p", repo_path="/nowhere", language="en", box=box,
+                   manifest_path="/nowhere/beeverforge.yaml",
+                   tracker=ProviderRef(kind="local", repo="p", options={}))
+
+
+@pytest.mark.owns_its_engine
+@pytest.mark.parametrize("asks", [False, True], ids=["an impediment", "a question"])
+async def test_a_job_held_for_a_person_is_resumed_into_the_image_used_now(
+        env, world, monkeypatch, asks):
+    """THE ISSUE'S OWN CASE: the box lacks a tool, the job parks, the deployment is given an image
+    that has it, and a person resumes."""
+    from beeverforge.runtime.temporal import activities as acts
+
+    monkeypatch.setenv("BEEVERFORGE_SANDBOX_IMAGE", OLD)
+    ran_in: list[str] = []
+    question = DecisionRequest(stage="build", question="which tool?", options=[
+        DecisionOption(key="a", label="the new one"), DecisionOption(key="b", label="none")])
+
+    def ends(inp: RunJobInput) -> RunResult | None:
+        ran_in.append(acts._image_of_the_pass(_of_the_job(), inp))  # noqa: SLF001
+        return None if ran_in[-1] == NEW else RunResult(
+            ticket_id=inp.issue, state=JobState.ON_HOLD, note="the box has no `terraform`",
+            decision=question if asks else None)
+
+    seen = await _inputs_of(
+        env, JobParams(project="p", issue="10", image=OLD, sandbox="container"), ends=ends,
+        resumes=[lambda _why: monkeypatch.setenv("BEEVERFORGE_SANDBOX_IMAGE", NEW)])
+    assert [i.resumed for i in seen] == [False, True]
+    assert ran_in == [OLD, NEW]
+
+
+@pytest.mark.owns_its_engine
+async def test_a_resume_the_box_refuses_parks_again_with_the_reason(env, world, monkeypatch):
+    """The refusal ends no job: it waits for a person again, who corrects the declaration."""
+    from beeverforge.runtime.temporal import activities as acts
+
+    monkeypatch.setenv("BEEVERFORGE_SANDBOX_IMAGE", OLD)
+    project, reasons = [_of_the_job()], []
+
+    def ends(inp: RunJobInput) -> RunResult | None:
+        acts._image_of_the_pass(project[-1], inp)  # noqa: SLF001
+        return None if inp.resumed else RunResult(
+            ticket_id=inp.issue, state=JobState.ON_HOLD, note="the box has no `terraform`")
+
+    def declares(box: BoxConfig | None):
+        def change(why: str) -> None:
+            reasons.append(why)
+            project.append(_of_the_job(box))
+        return change
+
+    seen = await _inputs_of(
+        env, JobParams(project="p", issue="10", image=OLD, sandbox="worktree"), ends=ends,
+        resumes=[declares(BoxConfig(image=DECLARED)), declares(None)])
+    assert len(seen) == 3, "the refused pass was tried again by itself, or never resumed"
+    assert DECLARED in reasons[1] and "terraform" not in reasons[1]
 
 
 @pytest.mark.owns_its_engine
