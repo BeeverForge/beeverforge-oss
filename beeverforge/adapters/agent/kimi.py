@@ -51,12 +51,11 @@ TWO DIFFERENCES FROM CODEX THAT SHAPE THIS ADAPTER
    `base.py::PLANNERS_READ_ONLY_BY_INSTRUCTION`) and holds the job when the pass wrote, naming
    the paths, before the pause, the commit or the push: the job stops before pushing anything.
    A workspace git cannot answer holds it too, in git's words. It detects the write; nothing here
-   prevents it, and it sees only what is there at the second reading: a process the planner
-   leaves running that writes after it is not seen (measured in the review of dc0efac4,
-   2026-10-20: a background `late.txt` written a second later reached the pushed branch). A pass
-   the box walled is now held before the executor runs (#980): the wall kills only the shell, so
-   a walled planner may still be running; what remains of the limit is a process left behind by a
-   pass that ended on its own.
+   prevents it, and it sees only what is there at the second reading. A process the planner
+   leaves running would write after it (measured in the review of dc0efac4, 2026-10-20: a
+   background `late.txt` written a second later reached the pushed branch), so a job's box ends
+   what a pass left running before the reading (#455, `sandbox/base.py::run_the_pass`). A pass
+   the box walled is held before the executor runs (#980), whatever the box could end.
    Where an `ask()` runs is its caller's choice. A judging role's caller builds
    `sandbox/registry.py::judging_worktree`, a `WorktreeSandbox` whose `run` is a host
    subprocess, so the question runs on the host whatever the project's box, in a room nothing
@@ -112,7 +111,7 @@ from beeverforge.adapters.agent.base import (
     wall_result,
 )
 from beeverforge.adapters.agent.roles import role_prompt
-from beeverforge.adapters.sandbox.base import SandboxAdapter, Workspace
+from beeverforge.adapters.sandbox.base import SandboxAdapter, Workspace, run_the_pass
 from beeverforge.adapters.sandbox.timeouts import AGENT_TIMEOUT, timed_out
 from beeverforge.contracts import AgentRunResult
 
@@ -336,7 +335,7 @@ class KimiAdapter:
         command = self._cli(prompt, harness=sandbox.harness_path("kimi"),
                             model=model, resume_session=resume_session,
                             prompt_path=prompt_path)
-        code, out = sandbox.run(workspace=workspace, command=command, timeout=_TIMEOUT)
+        code, out = run_the_pass(sandbox, workspace=workspace, command=command, timeout=_TIMEOUT)
         if timed_out(code, out):
             return wall_result("agent", model, self.name, out)
 

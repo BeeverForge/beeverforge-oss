@@ -34,8 +34,8 @@ MUTATIONS = [
     # RE-PINNED (#265 slice 3): the human gate now offers a preview between the notify and the
     # return, so the row cuts the success path's own return, the one at this depth before `finally:`
     ("THE SUCCESS PATH hands back a result nobody charged — the one the review ran on", MACHINE,
-     "            return self._charged(result)\n        finally:\n",
-     "            return result\n        finally:\n"),
+     "            return self._charged(result)\n        except AgentStillRunning as exc:\n",
+     "            return result\n        except AgentStillRunning as exc:\n"),
 
     # ── claim 2: the total is the sum, and cannot drift from the rows ─────────────────────────
     ("the rows are refreshed and the total is not — the two drift, which is how this began",

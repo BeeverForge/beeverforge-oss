@@ -50,7 +50,7 @@ from beeverforge.adapters.sandbox.host_push import (
     keep_the_remote_tip,
     push_from_the_hosts_own_repository,
 )
-from beeverforge.adapters.sandbox.stopping import Stop, adopted, own_group
+from beeverforge.adapters.sandbox.stopping import Started, Stop, adopted, own_group
 from beeverforge.util.filelock import Waited
 
 log = logging.getLogger("beeverforge.sandbox.worktree")
@@ -1138,6 +1138,7 @@ class WorktreeSandbox(SandboxAdapter):
         self._output = OutputBuffer()
         #: A job's stop (#44), set by `JobRunner.hears` on a job's box only; see `run`.
         self.stop: Stop | None = None
+        self._started: Started | None = None  # the last command, while a stop can end it (#455)
 
     def guidelines_path(self, host_dir: Path) -> str | None:
         """Where the operator's guidelines directory is readable FROM INSIDE THIS BOX (#318).
@@ -1674,23 +1675,34 @@ class WorktreeSandbox(SandboxAdapter):
         where it always did.
         """
         stop = self.stop
+        started = self._started = Started(stop) if stop is not None else None
         env = _scrubbed_env(self.extra_env)
         # A PASS NEVER OUTLIVES THE TOKEN IT CARRIES (#1236): the harness reads it once, at start.
         timeout, bound = foundry.bound_pass(timeout, env.get(foundry.AUTH_TOKEN_ENV))
         if stop is not None:
             tmp = tmpdir_of(workspace, stop)
             tmp.mkdir(parents=True, exist_ok=True)
-            env.update(stop.env(), TMPDIR=str(tmp))
+            env.update(started.env(), TMPDIR=str(tmp))
         proc = subprocess.Popen(
                 command, shell=True, cwd=workspace.path,
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                 text=True, errors="replace", bufsize=1,
                 env=env, **own_group(stop),
         )
+        if started is not None:
+            started.proc = proc
         with adopted(stop, proc):
             return foundry.said_at_the_wall(run_and_stream(
                 proc, command=command, timeout=timeout, buffer=self._output, on_output=on_output,
+                end=started.end if started is not None else None,
             ), bound)
+
+    def end_what_it_left(self) -> str:
+        """End what the last command left running (#455, `base.run_the_pass`): "" when nothing of
+        it is, which is also every box with no stop, else what is wrong."""
+        if self._started is None or self._started.end():
+            return ""
+        return "a process was still there after it was killed"
 
     def tail(self) -> list[str] | None:
         """Never None: a local subprocess's pipe is the shortest read there is, and this box says

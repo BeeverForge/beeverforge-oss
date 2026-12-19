@@ -63,7 +63,13 @@ from beeverforge.adapters.sandbox.host_push import (
     push_from_the_hosts_own_repository,
 )
 from beeverforge.adapters.sandbox.pull import PullCredential
-from beeverforge.adapters.sandbox.stopping import Stop, adopted, own_group
+from beeverforge.adapters.sandbox.stopping import (
+    COMMAND_VAR,
+    Started,
+    Stop,
+    adopted,
+    own_group,
+)
 from beeverforge.observability import logs
 
 log = logging.getLogger("beeverforge.sandbox.container")
@@ -554,6 +560,28 @@ def _read_the_forges_base(host_clone: Path, base_branch: str, remote_url: str) -
                                    "job starts from and is measured against")
 
 
+#: ENDS ONE COMMAND'S PROCESSES INSIDE THE BOX (#455), run there by the box's own user with the
+#: command's mark as `$1` (`stopping.Started`): killing the `docker exec` client on the host leaves
+#: them to the daemon. Sweeps `/proc` again until a sweep finds none, so it also waits for what it
+#: killed to be gone and finds a child forked meanwhile; a zombie's environment reads empty and is
+#: passed over. `tr`, because a busybox `grep` stops reading at a NUL. Exit 0 says nothing is left.
+_END_THE_COMMAND = r"""
+command -v tr >/dev/null && command -v grep >/dev/null || { echo "no tr or grep in it"; exit 3; }
+[ -r /proc/self/environ ] || { echo "its /proc cannot be read"; exit 3; }
+n=0
+while [ "$n" -lt 50 ]; do
+  n=$((n + 1)); found=
+  for d in /proc/[0-9]*; do
+    if tr '\000' '\n' 2>/dev/null <"$d/environ" | grep -qxF "$1"; then
+      found="$found ${d#/proc/}"; kill -9 "${d#/proc/}" 2>/dev/null
+    fi
+  done
+  [ -z "$found" ] && exit 0
+  sleep 0.1 2>/dev/null || sleep 1
+done
+echo "still there after $n kills:$found"; exit 1
+"""
+
 #: Said after a refused `docker run` whose daemon had no init to give the box (#532): Docker ships
 #: one, and podman's docker-compatible socket needs `catatonit` and refuses the run without it.
 _NO_INIT_BINARY = (" — the box is started with `--init` (#532), and this daemon has no init binary "
@@ -651,6 +679,7 @@ class ContainerSandbox(SandboxAdapter):
         self._output = OutputBuffer()
         #: A job's stop (#44), set by `JobRunner.hears` on a job's box only; see `run`.
         self.stop: Stop | None = None
+        self._started: Started | None = None  # the last command, while a stop can end it (#455)
         #: The clock the wait before a `docker rm -f` retry is read from (`remove_the_box`), so a
         #: test hands the box its own and waits on none.
         self.sleep: Callable[[float], None] = time.sleep
@@ -1169,10 +1198,10 @@ class ContainerSandbox(SandboxAdapter):
 
         WHAT KILLING IT DOES AND DOES NOT REACH, said out loud because a reader will assume the
         stronger thing: killing the `docker exec` CLIENT does not stop the process inside the
-        container — the daemon owns that one. It is bounded, not leaked: `cleanup()` issues
-        `docker rm -f`, which takes the whole box with it. That was equally true of the
-        `subprocess.run(timeout=…)` this replaces; what changes is that we no longer wait on it —
-        the previous code could block past its own wall inside `communicate()`."""
+        container — the daemon owns that one. A JOB'S BOX ENDS IT THERE (#455, `_end`): its
+        commands carry a mark of their own, and at the wall, and after an agent's pass, what
+        carries it is killed inside the container. On a box with no stop it is bounded, not
+        leaked: `cleanup()` issues `docker rm -f`, which takes the whole box with it."""
         assert self._container, "prepare() must be called first"
         # Pass the auth vars PER EXEC (the `-e VAR` pass-through form — value comes from the
         # client env, never the command line). The container's own env was frozen at `docker
@@ -1189,10 +1218,12 @@ class ContainerSandbox(SandboxAdapter):
         # A JOB'S `docker exec` CLIENT IN A GROUP OF ITS OWN (#44), as on the worktree box: a
         # person's stop kills the client at once, and `cleanup`'s `docker rm -f` — which `run()`'s
         # `finally` reaches as soon as the pass returns — takes the process inside the container.
-        # So this box needs neither the worktree box's mark nor its `TMPDIR` (review of #453):
-        # `docker rm -f` ends every process in the container, a `setsid`'d one included, and the
-        # container's `/tmp` goes with it.
+        # So this box needs no `TMPDIR` of its own (review of #453): the container's `/tmp` goes
+        # with it. The marks are for ending ONE command while the box lives on (#455).
         stop = self.stop
+        started = self._started = Started(stop) if stop is not None else None
+        for name, mark in (started.env() if started is not None else {}).items():
+            env_flags += ["-e", f"{name}={mark}"]
         proc = subprocess.Popen(
                 # `sh -c`, NEVER `sh -lc`. A login shell sources the CLIENT IMAGE's /etc/profile
                 # and /etc/profile.d/* before the command — arbitrary third-party code running
@@ -1213,10 +1244,32 @@ class ContainerSandbox(SandboxAdapter):
                 text=True, errors="replace", bufsize=1, env=self._client_env(passing),
                 **own_group(stop),
         )
+        if started is not None:
+            started.proc = proc
         with adopted(stop, proc):
             return foundry.said_at_the_wall(run_and_stream(
                 proc, command=command, timeout=timeout, buffer=self._output, on_output=on_output,
+                end=(lambda: self._end(started)) if started is not None else None,
             ), bound)
+
+    def end_what_it_left(self) -> str:
+        """End what the last command left running (#455, `base.run_the_pass`): "" when nothing of
+        it is, which is also every box with no stop, else what is wrong."""
+        return "" if self._started is None else self._end(self._started)
+
+    def _end(self, started: Started) -> str:
+        """End one command on both sides: the `docker exec` client here, and what carries its
+        mark inside the container. A box that is no longer running holds nothing to end."""
+        if not started.end():
+            return "its `docker exec` was still there after it was killed"
+        mark = f"{COMMAND_VAR}={started.mark}"
+        rc, out = self._docker("exec", self._container, "sh", "-c", _END_THE_COMMAND, "sh", mark)
+        if rc == 0:
+            return ""
+        running = self._docker("inspect", "-f", "{{.State.Running}}", self._container)
+        if running[0] == 0 and running[1].strip() == "false":
+            return ""
+        return f"the box could not end it ({' '.join(out.split())[:300] or f'exit {rc}'})"
 
     def tail(self) -> list[str] | None:
         """Never None: `docker exec` is a local subprocess and the daemon relays the container

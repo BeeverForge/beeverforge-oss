@@ -38,6 +38,11 @@ with `pid == pgid == sid`, a session of its own, outside the harness's group. So
   process started with a cleared environment (`env -i`) drops the mark, and only a per-job cgroup
   would hold that one — which a worker without cgroup delegation cannot create.
 
+ONE COMMAND IS ENDED WITHOUT THE JOB (#455, `Started`). What an agent's pass leaves running has to
+be gone before the job's next step, and what `setup:` started (a database the gates need) has to
+stay, so each command also carries a mark of its own (`COMMAND_VAR`), and ending one kills its
+group and the processes that carry that mark, under the same two reaches and the same limits.
+
 THREAD-SAFE BY ONE LOCK, and the lock is what closes the race: a box that starts a command after
 the stop was requested is killed the moment it adopts it, so no command started between the stop
 and the runner's next check outlives it.
@@ -60,6 +65,9 @@ log = logging.getLogger("beeverforge.sandbox.stopping")
 
 #: The variable a job's box puts in each command's environment, valued with its stop's `mark`.
 MARK_VAR = "BEEVERFORGE_JOB_MARK"
+
+#: …and the one it puts beside it, valued with the mark of that command alone (`Started`).
+COMMAND_VAR = "BEEVERFORGE_COMMAND_MARK"
 
 #: How many sweeps of `/proc` a stop makes at most: one finds what runs, and the next ones find a
 #: child forked while the first was reading. Bounded, because a sweep that kept finding processes
@@ -366,6 +374,44 @@ class Stop:
     def _prune(self) -> None:
         """Let go of every group that has emptied since (under the lock)."""
         self._groups = {g for g in self._groups if not _group_is_empty(g)}
+
+    def end(self, proc: subprocess.Popen, needle: str) -> bool:
+        """Kill what `proc` started and the job has not let go of: its group, and every process
+        whose environment carries `needle`. Whether nothing of it is still running.
+
+        THE GROUP ONLY WHILE IT IS ADOPTED: one let go of was empty, and its id may since be
+        somebody else's. The leader is reaped here, because a killed one nobody waited for keeps
+        its group from reading as empty where there is no `/proc`."""
+        with self._lock:
+            held = proc.pid in self._groups
+            if held:
+                _kill_group(proc.pid)
+        marked = _kill_marked(needle.encode())
+        try:
+            proc.wait(timeout=_GONE_CHECKS * _GONE_PAUSE)
+        except subprocess.TimeoutExpired:
+            return False
+        gone = not held or _groups_gone([proc.pid])
+        with self._lock:
+            self._prune()
+        return marked and gone
+
+
+class Started:
+    """One command of a stoppable box, which can be ended without ending the job (#455)."""
+
+    def __init__(self, stop: Stop) -> None:
+        self._stop = stop
+        self.mark = uuid.uuid4().hex
+        self.proc: subprocess.Popen | None = None
+
+    def env(self) -> dict[str, str]:
+        """What the box adds to this command's environment: the job's mark and its own."""
+        return {**self._stop.env(), COMMAND_VAR: self.mark}
+
+    def end(self) -> bool:
+        """End everything the command started; whether nothing of it is still running."""
+        return self.proc is None or self._stop.end(self.proc, f"{COMMAND_VAR}={self.mark}")
 
 
 def own_group(stop: Stop | None) -> dict[str, int]:

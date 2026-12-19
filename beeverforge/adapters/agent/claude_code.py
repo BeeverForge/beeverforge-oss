@@ -58,7 +58,7 @@ from beeverforge.adapters.agent.base import (
 from beeverforge.adapters.agent.roles import role_prompt
 from beeverforge.adapters.agent.stream import reading_of
 from beeverforge.adapters.credential import foundry
-from beeverforge.adapters.sandbox.base import SandboxAdapter, Workspace
+from beeverforge.adapters.sandbox.base import SandboxAdapter, Workspace, run_the_pass
 from beeverforge.adapters.sandbox.timeouts import AGENT_TIMEOUT, timed_out
 from beeverforge.contracts import AgentRunResult
 from beeverforge.observability import logs
@@ -1177,7 +1177,7 @@ class ClaudeCodeAdapter(CodingAgentAdapter):
                             system=system, system_path=system_path)
         timeout = _CHAT_TIMEOUT if phase == "chat" else _EXECUTE_TIMEOUT
         if listened is None:
-            rc, out = sandbox.run(workspace=workspace, command=command, timeout=timeout)
+            rc, out = run_the_pass(sandbox, workspace=workspace, command=command, timeout=timeout)
         else:
             rc, out = self._run_listened(sandbox, workspace, command, timeout, listened)
         if streamed:
