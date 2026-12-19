@@ -41,6 +41,7 @@ from test_walking_skeleton import FakePausedAgent
 
 from beeverforge.contracts import JobState, Manifest, RunResult
 from beeverforge.contracts.checks import REPAIR, WAIT, CiDecision
+from beeverforge.contracts.run import FROM_THE_FORGE, FinishedChange
 from beeverforge.runtime.temporal import activities as acts
 from beeverforge.runtime.temporal import workflow as wf
 from beeverforge.runtime.temporal.io import (
@@ -371,6 +372,30 @@ async def test_a_pass_already_paid_for_is_not_run_again_on_this_schedule(env, mo
     assert (first["who"], first["doing"], first["tries"]) == ("factory", "trying_again", 0)
     assert round((_at(first["next_at"]) - _at(first["since"])).total_seconds() / 60) == 15
     assert [said.said for said in S.said] == ["service.paid"], S.said
+
+
+async def test_a_finished_change_is_opened_by_the_next_try_whatever_the_run_had_cost(env,
+                                                                                       monkeypatch):
+    """Only its pull request is missing (#952), so a try pays for nothing again and comes soon. An
+    attempt that is lost before it opened it, whose park the workflow makes, leaves it to the next."""
+    monkeypatch.setattr(wf, "_A_RUN_THAT_COST_NOTHING", timedelta(seconds=-1))
+    left = FinishedChange(head="a" * 40, card="d", body="Closes #10",
+                    result=RunResult(ticket_id="10", state=JobState.PR_OPEN))
+    refused = RunResult(ticket_id="10", state=JobState.ON_HOLD, finished=left,
+                        resume_handle=FROM_THE_FORGE,
+                        note="the pull request could not be opened: RateLimited: gh pr create "
+                             "failed: GraphQL: API rate limit already exceeded")
+    S.answers_at = (await env.get_current_time()) + timedelta(minutes=10)
+    S.fails = lambda inp: (refused if inp.finished is None
+                           else ApplicationError(SILENT, non_retryable=True))
+    async with _worker(env, workflow_runner=UnsandboxedWorkflowRunner()):
+        h = await _start(env)
+        await _hours(env, 1)
+        await _gate_open(h)
+        await h.terminate()
+    assert [i.finished for i in S.inputs] == [None, left, left]
+    assert S.gaps() == [2, 15], S.gaps()
+    assert W.marked == []
 
 
 async def test_a_stop_that_is_no_service_s_is_a_person_s_as_before(env):

@@ -17,6 +17,7 @@ from beeverforge.contracts.review import ReviewResult
 from beeverforge.contracts.run import (
     DeliveredDocument,
     ExpectedArtefact,
+    FinishedChange,
     PassAccount,
     RunResult,
     SetupRepair,
@@ -207,6 +208,10 @@ class RunJobInput(BaseModel):
     #: (`JobRunner._the_job_tries_again`). None is a run nothing tries again for: one of a job
     #: begun before this, or by hand.
     tried_again: int | None = None
+    #: THE CHANGE AN EARLIER ATTEMPT FINISHED AND COULD NOT OPEN A PULL REQUEST FOR (#952), as its
+    #: park carried it (`RunResult.finished`): the run opens it instead of building it again. None
+    #: on every other attempt.
+    finished: FinishedChange | None = None
 
 
 class PreflightInput(BaseModel):

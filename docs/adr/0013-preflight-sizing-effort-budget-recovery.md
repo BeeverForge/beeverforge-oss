@@ -181,6 +181,10 @@ must be paired with degrade-VISIBLE, or a broken safety net looks identical to a
    after children exist + the original is closed/commented — the floor frees deliberately,
    never silently. Every non-progressing outcome still parks.
 4. **Never discard work:** preservation (D1) runs before ANY terminal report.
+   *Amended 2026-12-19 (#952):* what the gates and the review found is work too. When the forge
+   does not open the pull request of a finished change, the hold carries them with the commit they
+   read, and Resume opens the pull request and runs nothing again, while the branch and the card
+   are still what was reviewed and nobody who may instruct the run has said anything since.
 5. **Temporal determinism:** all LLM/git/API work in activities; the workflow only routes
    on returned values. Turn totals accumulate as workflow-local state from activity results.
 6. **Bounded:** every loop has a cap; the effort budget caps the sum of all of them.

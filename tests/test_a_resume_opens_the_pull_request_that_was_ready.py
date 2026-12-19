@@ -1,0 +1,255 @@
+"""A job stopped while opening its pull request is resumed at that step (#952).
+
+Seen on a deployment: the change was committed, validated and approved, and the forge's rate limit
+refused the pull request. The job was resumed, and the agent, the gates and the review all ran
+again: the card was paid for twice.
+
+Git and the worktree are real. Only the forge, the tracker and the two models are faked.
+"""
+
+from __future__ import annotations
+
+import subprocess
+
+import pytest
+import test_walking_skeleton as spine
+
+from beeverforge.adapters.rate_limit import RateLimited
+from beeverforge.contracts import (
+    AcceptanceCriterion,
+    AgentRunResult,
+    JobState,
+    Manifest,
+    RunResult,
+    Ticket,
+)
+from beeverforge.contracts.run import FROM_THE_FORGE
+from beeverforge.techlead.classify import TRANSIENT, unanswered
+
+repo = spine.repo
+
+BRANCH = "beeverforge/9"
+PR = "https://forge/pr/1"
+REFUSED = "gh pr create failed: GraphQL: API rate limit already exceeded"
+
+
+class _Forge(spine.FakeForge):
+    """Refuses the first `refuses` requests for a pull request, and the first review if told to."""
+
+    def __init__(self, refuses: int = 1, *, review_fails: bool = False) -> None:
+        super().__init__()
+        self.refuses, self.review_fails, self.asked = refuses, review_fails, 0
+
+    def open_pr(self, **asked) -> str:
+        self.asked += 1
+        if self.asked <= self.refuses:
+            raise RateLimited(REFUSED, reset_at=0.0)
+        return super().open_pr(**asked)
+
+    def review_pr(self, **posted) -> None:
+        if self.review_fails:
+            raise RuntimeError("the review could not be posted")
+        super().review_pr(**posted)
+
+
+class _Agent(spine.FakeAgent):
+    def __init__(self, **ends) -> None:
+        self.passes, self.ends = 0, ends
+
+    def execute(self, *, sandbox, workspace, context) -> AgentRunResult:
+        self.passes += 1
+        done = super().execute(sandbox=sandbox, workspace=workspace, context=context)
+        return done.model_copy(update=self.ends)
+
+
+class _Reviewer(spine.FakeReviewer):
+    def __init__(self) -> None:
+        self.reviews = 0
+
+    def review(self, **read):
+        self.reviews += 1
+        return super().review(**read).model_copy(update={"cost_usd": 0.25})
+
+
+class _Job:
+    """One card's job on one forge: `run` is an attempt of it, on a worktree made again."""
+
+    def __init__(self, repo, tmp_path, forge=None, agent=None, **manifest) -> None:
+        self.gate = tmp_path / "gate-runs"
+        self.origin = tmp_path / "origin.git"
+        self.forge, self.agent, self.reviewer = forge or _Forge(), agent or _Agent(), _Reviewer()
+        self.tracker = spine.FakeTracker(Ticket(
+            id="#9", title="feature", objective="add a feature", repo="o/app",
+            acceptance_criteria=[AcceptanceCriterion(text="the feature exists")]))
+        self.make = lambda: spine._runner(
+            repo, self.tracker,
+            Manifest(validate={"test": f"echo ran >> {self.gate}", "security": "true"}, **manifest),
+            tmp_path, agent=self.agent, reviewer=self.reviewer, forge=self.forge)
+
+    def run(self, **given) -> RunResult:
+        return self.make().run("#9", **given)
+
+    def resume(self, parked: RunResult, **given) -> RunResult:
+        """What the workflow does with a park: its handle and what it left to open, both through
+        the JSON they travel in."""
+        parked = RunResult.model_validate_json(parked.model_dump_json())
+        return self.run(resume_handle=parked.resume_handle, finished=parked.finished, **given)
+
+    def work(self) -> tuple[int, int, int]:
+        ran = len(self.gate.read_text().splitlines()) if self.gate.exists() else 0
+        return self.agent.passes, ran, self.reviewer.reviews
+
+    def tip(self) -> str:
+        return subprocess.run(["git", "-C", str(self.origin), "rev-parse", BRANCH], text=True,
+                              capture_output=True, check=True).stdout.strip()
+
+
+def test_a_job_that_could_not_open_its_pull_request_resumes_there(repo, tmp_path):
+    job = _Job(repo, tmp_path)
+    parked = job.run()
+    built, head = job.work(), job.tip()
+
+    done = job.resume(parked)
+
+    assert done.state is JobState.PR_OPEN and done.pr_url == PR
+    assert built == (1, 1, 1) and job.work() == built, "the card was paid for twice"
+    assert job.tip() == head, "the branch that was reviewed is not the one proposed"
+    assert (done.note, done.finished, done.resume_handle) == (None, None, None)
+    assert [v.passed for v in done.validations] == [True, True] and done.review.score == 88
+
+
+def test_the_pull_request_says_what_the_first_attempt_found_and_cost(repo, tmp_path):
+    job = _Job(repo, tmp_path)
+    job.resume(job.run())
+
+    body = job.forge.opened["body"]
+    assert "Review — approved_with_findings" in body and "`test`" in body
+    assert "Cost: $0.2600" in body, "the attempt that opened it spent nothing, the card did"
+    assert len(job.forge.reviews) == 1, "the review was not posted on the pull request"
+
+
+def test_the_stop_is_a_hold_that_keeps_the_work_and_is_still_a_service_to_try_again(repo, tmp_path):
+    job = _Job(repo, tmp_path)
+    parked = job.run()
+
+    assert parked.state is JobState.ON_HOLD and parked.pr_url is None
+    assert parked.resume_handle == FROM_THE_FORGE and parked.finished.head == job.tip()
+    assert REFUSED in parked.note.splitlines()[0] and REFUSED in parked.failure
+    assert f"`{BRANCH}`" in parked.note and "runs nothing again" in parked.note
+    assert unanswered(parked.note, cause=parked.hold_cause).cause == TRANSIENT
+    assert parked.total_cost_usd == pytest.approx(0.26)
+
+
+def test_a_project_that_merges_by_itself_still_does_after_the_resume(repo, tmp_path):
+    job = _Job(repo, tmp_path, merge_policy="auto", review_mode="advisory")
+    done = job.resume(job.run())
+
+    assert done.state is JobState.MERGED or job.forge.merge_calls == 1
+    assert job.agent.passes == 1 and job.reviewer.reviews == 1
+
+
+def test_a_forge_that_refuses_again_leaves_the_same_work_to_open(repo, tmp_path):
+    job = _Job(repo, tmp_path, _Forge(refuses=2))
+    again = job.resume(job.run())
+    assert again.state is JobState.ON_HOLD and again.finished is not None
+
+    done = job.resume(again)
+
+    assert done.state is JobState.PR_OPEN and job.work() == (1, 1, 1)
+    assert "Cost: $0.2600" in job.forge.opened["body"]
+
+
+def test_an_attempt_to_open_it_that_was_lost_costs_nothing_either(repo, tmp_path):
+    """Its park is made by the workflow, out of an exception, and carries no handle."""
+    job = _Job(repo, tmp_path)
+    done = job.run(finished=job.run().finished)
+    assert done.state is JobState.PR_OPEN and job.work() == (1, 1, 1)
+
+
+# ── what makes the resume build again ────────────────────────────────────────────────────────────
+
+def _somebody_pushed(job, tmp_path) -> dict:
+    other = tmp_path / "other"
+    for args in (["clone", "-q", "-b", BRANCH, str(job.origin), str(other)],
+                 ["-C", str(other), "-c", "user.name=p", "-c", "user.email=p@p.dev", "commit",
+                  "-q", "--allow-empty", "-m", "a person's"],
+                 ["-C", str(other), "push", "-q", "origin", BRANCH]):
+        subprocess.run(["git", *args], check=True, capture_output=True)
+    return {}
+
+
+def _the_card_was_edited(job, tmp_path) -> dict:
+    job.tracker.ticket = job.tracker.ticket.model_copy(update={"objective": "another feature"})
+    return {}
+
+
+def _the_requester_spoke(job, tmp_path) -> dict:
+    return {"said_since": [{"author": "ana", "created_at": "2026-12-05T13:00:00Z",
+                            "body": "rename it first", "standing": "requester"}]}
+
+
+def _a_person_decided(job, tmp_path) -> dict:
+    return {"decision": "DECISION A — rename it first"}
+
+
+@pytest.mark.parametrize("meanwhile", [_somebody_pushed, _the_card_was_edited,
+                                       _the_requester_spoke, _a_person_decided])
+def test_work_that_is_no_longer_what_was_reviewed_is_built_again(repo, tmp_path, meanwhile):
+    job = _Job(repo, tmp_path)
+    parked = job.run()
+
+    done = job.resume(parked, **meanwhile(job, tmp_path))
+
+    assert done.state is JobState.PR_OPEN and job.work() == (2, 2, 2)
+
+
+def test_a_remark_of_somebody_who_may_not_instruct_builds_nothing_again(repo, tmp_path):
+    job = _Job(repo, tmp_path)
+    done = job.resume(job.run(), said_since=[
+        {"author": "eve", "created_at": "2026-12-05T13:00:00Z", "body": "hm", "standing": ""}])
+    assert done.state is JobState.PR_OPEN and job.work() == (1, 1, 1)
+
+
+def test_a_job_stopped_before_its_change_was_validated_resumes_the_agent(repo, tmp_path):
+    job = _Job(repo, tmp_path, _Forge(refuses=0),
+               _Agent(pause_reason="rate_limit", resume_handle="s-1"))
+    paused = job.run()
+    assert paused.state is JobState.PAUSED and paused.finished is None
+    job.agent.ends = {}
+
+    done = job.resume(paused)
+
+    assert done.state is JobState.PR_OPEN and job.work() == (2, 1, 1)
+
+
+def test_a_failure_after_the_pull_request_is_open_is_not_one_of_opening_it(repo, tmp_path):
+    job = _Job(repo, tmp_path, _Forge(refuses=0, review_fails=True))
+    with pytest.raises(RuntimeError, match="the review could not be posted"):
+        job.run()
+
+
+# ── how it reaches the box ───────────────────────────────────────────────────────────────────────
+
+def _in_the_box(env: dict[str, str]):
+    from beeverforge.runtime.boxed_job import config_from_env
+
+    return config_from_env({"BEEVERFORGE_PROJECT": "p", "BEEVERFORGE_ISSUE": "9",
+                            "BEEVERFORGE_REPO": "o/app", **env}).finished
+
+
+def test_a_remote_box_is_handed_the_same_work_to_open(repo, tmp_path):
+    from beeverforge.runtime.temporal.activities import _the_finished_env
+
+    left = _Job(repo, tmp_path).run().finished
+
+    assert _in_the_box(_the_finished_env(left)) == left
+    assert _the_finished_env(None) == {} and _in_the_box({}) is None
+    assert _in_the_box({"BEEVERFORGE_FINISHED": '{"head": 3'}) is None
+
+
+def test_work_too_large_for_a_variable_is_not_sent_cut(repo, tmp_path):
+    from beeverforge.runtime.temporal import activities as acts
+
+    left = _Job(repo, tmp_path).run().finished
+    left = left.model_copy(update={"body": "x" * acts.SAID_ENV_MAX_CHARS})
+    assert acts._the_finished_env(left) == {}

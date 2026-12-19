@@ -502,11 +502,12 @@ def test_a_gate_with_a_timeout_under_ten_minutes_reruns_in_less_than_it(repo, tm
 
 # ── A. real conditions: the platform actions and how each fails ──────────────────────────────────
 
-def test_a_forge_that_cannot_open_the_pull_request_raises_to_the_worker_as_for_any_card(
+def test_a_forge_that_cannot_open_the_pull_request_holds_the_job_as_for_any_card(
         repo, tmp_path):
     """The one platform action after the comparison: open a PR with a body. Its failure is the
-    forge's and surfaces unchanged to the worker, which parks the job as for any card — no repair
-    was spent on the base-red test before it, and nothing merged."""
+    forge's, in its own words, and parks the job as for any card — no repair was spent on the
+    base-red test before it, and nothing merged. It was raised to the worker, which parked it; a
+    hold made here keeps what was red on the base for the Resume that opens the PR (#952)."""
     _base_with(repo, {"a": _RED})
 
     class _Refusing(spine.FakeForge):
@@ -519,9 +520,11 @@ def test_a_forge_that_cannot_open_the_pull_request_raises_to_the_worker_as_for_a
                                                    repair_max_attempts=2), tmp_path,
                            agent=agent, forge=_Refusing())
 
-    with pytest.raises(RuntimeError, match="refused the pull request"):
-        runner.run("#2014")
+    result = runner.run("#2014")
 
+    assert result.state is JobState.ON_HOLD and not result.pr_url
+    assert "RuntimeError: the forge refused the pull request" in result.note.splitlines()[0]
+    assert result.finished.result.base_red == ["tests/test_a.py::test_a"]
     assert agent.briefs == [] and not runner.forge.merged
 
 

@@ -74,11 +74,13 @@ from beeverforge.contracts.run import (
     AGENT_PASS_WORDS_MAX,
     AGENT_PASSES_SHOWN,
     CRITERIA_KEPT,
+    FAILURE_MAX,
     FROM_THE_FORGE,
     PR_NOTES_FILE,
     PR_NOTES_HEADING,
     PR_NOTES_MAX,
     SETUP_REPAIR_FILES,
+    FinishedChange,
     HandedBack,
     NamedTest,
     PassAccount,
@@ -119,6 +121,7 @@ from beeverforge.product.delivery import BOTH, DOCUMENTS, OUTBOX, Delivery, Unde
 from beeverforge.product.model import WITHHELD_CREDENTIAL, scrub_credentials
 from beeverforge.techlead import voice as tl_voice
 from beeverforge.techlead.classify import CODE, ENVIRONMENT, PROJECT, REQUIREMENT, TREE, UNKNOWN
+from beeverforge.util.causes import describe, describe_whole
 
 _SETUP_TIMEOUT = 1800
 #: The census ENUMERATES; it does not build. `_SETUP_TIMEOUT` is sized for `dotnet restore`
@@ -2874,6 +2877,7 @@ class JobRunner:
         self, ticket_ref: str, resume_handle: str | None = None, spent_turns: int = 0,
         decision: str = "", another_pass: str = "", said_since: list | None = None,
         outbox: list | None = None, names_tests: bool = True, tried_again: int | None = None,
+        finished: FinishedChange | None = None,
     ) -> RunResult:
         """Drive one ticket to a PR. `resume_handle` (C2) is an OPAQUE token from a prior
         rate-limit PAUSE: when set, we RESTORE the paused attempt's partial worktree from its
@@ -2894,7 +2898,9 @@ class JobRunner:
         each (`contracts/handover.py`); False for a job begun before that rule, which its end
         reads per card.
         `tried_again`: the job around this run tries a service that did not answer again by itself,
-        and did so that many times already; None when nothing does (`_the_job_tries_again`)."""
+        and did so that many times already; None when nothing does (`_the_job_tries_again`).
+        `finished` is the change an earlier attempt finished and could not open a pull request for
+        (#952): while it is still what was reviewed, this run opens it and builds nothing."""
         self._tried_again = tried_again
         self._turns = spent_turns  # cumulative effort; bumped by _count() after each agent call
         self._agent_runs: list[AgentRunMetric] = []  # per-invocation cost telemetry (metrics sink)
@@ -3079,6 +3085,9 @@ class JobRunner:
         # C2 resume: rebuild the workspace from the paused attempt's already-pushed branch so
         # the partial code is present, instead of a fresh branch off base. Best-effort — if the
         # branch isn't there (nothing was preserved), prepare() falls back cleanly and we replan.
+        # A finished change is on the forge's branch too, whatever became of the attempt that was to
+        # open it: one that was lost left no handle (#952).
+        resume_handle = resume_handle or (_FROM_THE_FORGE if finished is not None else None)
         resuming = bool(resume_handle)
         # A PERSON'S MEND OF THE CARD'S BRANCH IS THE WORK THIS RUN CONTINUES, not something built
         # again beside it (`a_persons_mend`): asked only of a run that is not a resume, whose handle
@@ -3171,6 +3180,16 @@ class JobRunner:
             ctx.another_pass = self._another_pass  # what the last change still got wrong (#448)
             ctx.said_since = _said_since(self._said_since)  # what lifted the card's hold (K7)
             ctx.a_mend = mend.lines() if mend is not None else []  # a person's commits to keep
+
+            # ONLY THE PULL REQUEST IS MISSING (#952): the attempt before this one built, validated
+            # and reviewed what is on the branch, so none of that is paid for again. Here and not
+            # sooner, because a merge that has to rebase runs the gates in this workspace.
+            if finished is not None and self._still_as_reviewed(ticket, ws, finished):
+                self._emit(ticket, "note", f"▶ `{branch}` holds the finished change, as it was "
+                           f"validated and reviewed — only its pull request is left to open")
+                return self._open_and_hand_over(
+                    ticket, owner, ws, base, branch, finished.result.model_copy(deep=True),
+                    card=card_reference_for(self, ticket), body=finished.body)
 
             # PLAN → the planner investigates (read-only) and drafts a testable plan. Optional:
             # an adapter that doesn't split roles simply has no plan() and we go straight to
@@ -3811,6 +3830,31 @@ class JobRunner:
             result.preview_shape = self._preview_shape(ws)
             if (notes := _read_pr_notes(ws)) is not None:
                 result.pr_notes, result.pr_notes_chars = notes
+            return self._open_and_hand_over(
+                ticket, owner, ws, base, branch, result, card=card,
+                body=self._pr_body(ticket, result, card=card),
+            )
+        finally:
+            # BEFORE THE WORKTREE GOES (#259): an attempt that ran past its time limit while its
+            # job goes on keeps what the agent wrote on the job's branch, HOWEVER THE WALK ENDED —
+            # the kill reaches whatever step the runner is in, so it leaves through a `JobStopped`,
+            # through a failed commit's `RuntimeError`, or through a hold. A person's stop keeps
+            # nothing (`Stop.keep`), and a walk nobody stopped is not touched.
+            self._keep_what_the_attempt_wrote(ticket, ws)
+            self._clean_up_the_box(ticket, ws)
+            # AFTER THE BOX, whose mount it was: the product's documents lent to this run
+            self._give_back_the_product()
+            vars(self).pop("_landed_here", None)  # this walk's fact, never the next one's
+            # the fetched knowledge bundle is a temp checkout — one leaked per job
+            # would fill the worker's finite disk.
+            self._drop_published_bundle()
+
+    def _open_and_hand_over(self, ticket: Ticket, owner: str | None, ws: Workspace, base: str,
+                            branch: str, result: RunResult, *, card: CardReference,
+                            body: str) -> RunResult:
+        """Open the pull request of the finished change on `branch` and hand it to whoever merges
+        it. The last step of a run, and the only one of a run that resumes here (#952)."""
+        try:
             self._unless_stopped("open_pr")
             # THE PULL REQUEST IS ATTACHED TO ITS CARD (#515) only where the forge owns the card
             # AND declares it can; every other row is handed the call it always was, because an
@@ -3818,7 +3862,7 @@ class JobRunner:
             linked = [card.work_item] if card.work_item and links_work_items(self.forge) else []
             pr = self.forge.open_pr(
                 head=branch, base=base, title=card.title,
-                body=self._pr_body(ticket, result, card=card),
+                body=body,
                 **({"work_items": linked} if linked else {}),
             )
             result.pr_url = pr
@@ -3890,20 +3934,44 @@ class JobRunner:
                 self._notify(f"{ticket.id} {ready}", "info")
                 self._offer_preview(ticket, pr, branch, ws)
             return self._charged(result)
-        finally:
-            # BEFORE THE WORKTREE GOES (#259): an attempt that ran past its time limit while its
-            # job goes on keeps what the agent wrote on the job's branch, HOWEVER THE WALK ENDED —
-            # the kill reaches whatever step the runner is in, so it leaves through a `JobStopped`,
-            # through a failed commit's `RuntimeError`, or through a hold. A person's stop keeps
-            # nothing (`Stop.keep`), and a walk nobody stopped is not touched.
-            self._keep_what_the_attempt_wrote(ticket, ws)
-            self._clean_up_the_box(ticket, ws)
-            # AFTER THE BOX, whose mount it was: the product's documents lent to this run
-            self._give_back_the_product()
-            vars(self).pop("_landed_here", None)  # this walk's fact, never the next one's
-            # the fetched knowledge bundle is a temp checkout — one leaked per job
-            # would fill the worker's finite disk.
-            self._drop_published_bundle()
+        except Exception as exc:
+            if result.pr_url:
+                raise  # it is open: the next attempt goes back to it (`_already_delivered`)
+            return self._could_not_open(ticket, owner, ws, branch, result, body, exc)
+
+    def _could_not_open(self, ticket: Ticket, owner: str | None, ws: Workspace, branch: str,
+                        result: RunResult, body: str, exc: Exception) -> RunResult:
+        """The hold of a finished change the forge did not open a pull request for (#952). It was
+        raised, and the result went with it: what the gates and the review said was lost, and the
+        Resume paid for all of it again. The forge's words come first, because they are what says
+        whether the job tries again by itself (`_the_job_tries_again`)."""
+        from beeverforge.runtime import endings
+
+        ready = result.model_copy(deep=True, update={"agent_runs": [], "validations": [
+            v.model_copy(update={"output_tail": ""}) for v in result.validations]})
+        return self._hold(
+            ticket, owner,
+            f"the pull request could not be opened: "
+            f"{_without_credentials(describe(exc, limit=300))}\n\n"
+            f"The finished change is on branch `{branch}`: Resume opens its pull request and runs "
+            f"nothing again.",
+            JobState.ON_HOLD, branch=branch, resume_handle=_FROM_THE_FORGE,
+            validations=result.validations, review=result.review,
+            failure=_without_credentials(describe_whole(exc, limit=FAILURE_MAX)),
+            finished=FinishedChange(head=self._head(ws), card=endings.digest(ticket), body=body,
+                                    result=ready))
+
+    def _still_as_reviewed(self, ticket: Ticket, ws: Workspace, finished: FinishedChange) -> bool:
+        """Whether the branch and the card are still what the stopped attempt validated and
+        reviewed, so that only the pull request is missing (#952). Commits of somebody else, an
+        edited card, and the words of a person who may instruct the run are the builder's to act
+        on: the run then goes on from the branch, as any resume does."""
+        from beeverforge.runtime import endings
+
+        if self._decision or any(c.instructs for c in _said_since(self._said_since)):
+            return False
+        return (bool(finished.head) and self._head(ws) == finished.head
+                and endings.digest(ticket) == finished.card)
 
     def _a_proof_that_did_not_happen(self, ticket: Ticket, owner: str | None, ws: Workspace,
                                      base: str, branch: str, result: RunResult,

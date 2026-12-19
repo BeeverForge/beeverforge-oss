@@ -152,6 +152,7 @@ credential never loses work:
 | Prod release configured | **You approve** (once) | **Telegram push** when approval is needed |
 | Spec too weak | You refine the issue | Notified: `needs_refinement` + reason |
 | Rate-limited | **Nobody** — resumes in ≤30 min | (only notified if it exhausts ~24 h → `on_hold`) |
+| The forge did not open the pull request of a finished change | **Nobody** while the forge does not answer: the job tries again by itself. Any other refusal: you look, then Resume | Either way the change is on its branch, and Resume only opens the pull request: no agent, gate or review runs again |
 | Agent auth expired / real impediment | You rotate a secret / look | Notified: `on_hold` (loud) |
 
 **The system notifies you; you never poll it.** The default posture is: you do nothing
