@@ -26,8 +26,8 @@ MUTATIONS = [
      '            + ""\n'),
 
     ("git's exit code is dropped from the refusal", MACHINE,
-     '            f"`git diff --name-only` exited {rc} in the box"\n',
-     '            "`git diff --name-only` failed in the box"\n'),
+     '            f"`{self.asked}` exited {rc} in the box"\n',
+     '            f"`{self.asked}` failed in the box"\n'),
 
     ("the CI-repair disarm stops reading the refusal, so the armed auto-merge stands on a push "
      "whose paths nobody checked", MACHINE,
