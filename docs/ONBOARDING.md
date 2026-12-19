@@ -558,7 +558,20 @@ the journal's last line says where. A run where a repository or a preview failed
 else changed says so, and never that everything was already there.
 An onboarding on the worker has six hours. One that passes them, or is cancelled, ends the proof
 or the agent pass it is in, starts nothing else, and its journal's last line says what it did not
-reach. Ask again to go on.
+reach.
+
+**Going on from an onboarding that stopped.** Add `--resume` to the same command:
+
+```bash
+docker compose --env-file .env.compose exec worker \
+  beeverforge onboard myapp --source <owner>/web --source <owner>/api --resume --yes
+```
+
+A repository whose onboarding pull request is open is skipped and named: it is not cloned, and not
+proven again. When the context's pull request is open the backfill is skipped too, so its agent
+passes are not paid for twice. One whose pull request merged, or could not be asked about, is
+onboarded as usual. Without `--resume` a second run proves and backfills everything again, finds
+the pull requests open, and opens none twice.
 
 **What it costs, before it starts.** Writing the context takes agent passes, and they cost money.
 Without `--yes` the command names the repositories it would open a pull request on and what the

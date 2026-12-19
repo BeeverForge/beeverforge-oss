@@ -9853,7 +9853,7 @@ def _do_onboard(inp: OnboardInput, abandoned=None) -> dict:
         project, repos=onboard.repositories(project, inp.sources), with_preview=inp.with_preview,
         sandbox=inp.sandbox, skip_context=inp.skip_context,
         create_context=onboard.through_product_init(by), open_preview=previews_opened_as(by),
-        abandoned=abandoned, approved_by=by.display or by.id)
+        abandoned=abandoned, approved_by=by.display or by.id, resume=inp.resume)
     activity.logger.info("BEEVERFORGE_ONBOARD %s: %s", inp.project, document["detail"])
     return document
 

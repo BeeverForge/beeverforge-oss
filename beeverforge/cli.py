@@ -2326,6 +2326,9 @@ def onboard_cmd(
     with_preview: bool = typer.Option(False, "--with-preview",
                                       help="Also propose how each repository is previewed — its "
                                            "own pull request, after the manifest's"),
+    resume: bool = typer.Option(False, "--resume",
+                                help="Go on from an onboarding that stopped: skip, and name, what "
+                                     "already has its pull request open"),
     yes: bool = typer.Option(False, "--yes",
                              help="Required: this opens pull requests on YOUR repositories, and "
                                   "its agent passes cost money. Without it, both are said and "
@@ -2356,7 +2359,7 @@ def onboard_cmd(
         raise typer.Exit(2)
     if not yes:
         asked = _perform("onboard", project=name, sources=list(source or []),
-                         skip_context=skip_context, estimate=True)
+                         skip_context=skip_context, resume=resume, estimate=True)
         if not asked.ok:
             typer.echo(f"✗ {asked.message}")
             raise typer.Exit(2)
@@ -2379,7 +2382,7 @@ def onboard_cmd(
     with onboard.in_this_shell(_stage):
         outcome = _perform("onboard", project=name, sources=list(source or []),
                            sandbox=_box_kind(sandbox), with_preview=with_preview,
-                           skip_context=skip_context)
+                           skip_context=skip_context, resume=resume)
     if not outcome.ok:
         typer.echo(f"✗ {outcome.message}")
         raise typer.Exit(2 if outcome.code in (INVALID, NOT_FOUND) else 1)

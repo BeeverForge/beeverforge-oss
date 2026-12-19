@@ -41,7 +41,8 @@ MUTATIONS = [
      "                   estimate: bool = False", "                   estimate: object = False",
      TEST + "::test_a_word_that_is_not_true_or_false_never_starts_the_spending"),
     ("who approved the spend is not handed on", ROWS,
-     "            approved_by=by.display or by.id)\n", "            )\n",
+     "            approved_by=by.display or by.id, resume=resume)\n",
+     "            resume=resume)\n",
      TEST + "::test_the_yes_a_script_gives_approves_both_as_it_did"),
 
     ("the estimate is not on the run's record", ONBOARD,

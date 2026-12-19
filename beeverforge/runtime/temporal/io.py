@@ -1386,6 +1386,8 @@ class OnboardInput(BaseModel):
     with_preview: bool = False
     sandbox: str = "container"
     skip_context: bool = False
+    #: skip what an earlier onboarding left open (#215)
+    resume: bool = False
     asked_by: str = ""
     display: str = ""
     via: str = ""

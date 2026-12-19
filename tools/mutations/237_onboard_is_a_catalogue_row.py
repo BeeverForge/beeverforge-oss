@@ -104,7 +104,8 @@ CONTRACT = "docs/reference/the-front-end-api.md"
 
 #: The contract's row for `onboard`, as the document writes it.
 _ONBOARD_ROW = ("| `onboard` | `project`, [`sources`], [`with_preview`], [`sandbox`], "
-                "[`skip_context`], [`estimate`] | onboards a project's repositories, the registry's own and "
+                "[`skip_context`], [`estimate`], [`resume`] | onboards a project's repositories, "
+                "the registry's own and "
                 "each of `sources`, then its context repository (`beeverforge onboard`) |\n")
 
 #: A repository's preview step as the loop asks for it, from `try:` to `steps.append(preview)`.

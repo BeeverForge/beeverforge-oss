@@ -190,8 +190,8 @@ def _read(path: Path) -> dict | None:
         _over(said, STOPPED)
         said.update(ended=said["updated"], detail=(
             f"the process that ran it ended before the onboarding did, at: "
-            f"{said['doing'] or 'its start'}. Ask for the onboarding again to go on: what is "
-            f"already there is found, not repeated."))
+            f"{said['doing'] or 'its start'}. Ask for the onboarding again to go on, "
+            f"with `resume` to skip what has its pull request open."))
     said["elapsed_s"] = _seconds(said["started"], said["ended"] or _now())
     return said
 

@@ -148,7 +148,7 @@ def test_onboard_is_a_row_of_the_floor_for_one_project():
     assert found.scope == actions.FLOOR and found.needs_admin
     assert found.required == ("project",)
     assert set(found.optional) == {"sources", "with_preview", "sandbox", "skip_context",
-                                   "estimate"}
+                                   "estimate", "resume"}
     assert not found.pending
     assert asyncio.iscoroutinefunction(found.run)
 
