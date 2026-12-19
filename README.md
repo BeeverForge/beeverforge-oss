@@ -73,9 +73,14 @@ including what happens to your working tree when a merge lands.
 
 The other door: the compose stack, a real forge and a real board, several people watching the same
 panel. **Two credentials are irreducible here** — the coding agent's
-(`CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token`, or `ANTHROPIC_API_KEY`) and a forge
+(`ANTHROPIC_API_KEY`, or `CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token`) and a forge
 credential (a PAT to try things out, a GitHub App for real use). Docker is asked for at this hour,
 not before.
+
+For a deployment several people share we recommend an API key your organisation owns, or the route it
+already has: Amazon Bedrock, Google Vertex AI, Microsoft Foundry or a gateway.
+[Which credential, for which door](docs/ONBOARDING.md#which-credential-for-which-door) has the
+reasons, and each provider's current terms for automated and shared use.
 
 **Docker. Only Docker.** No Python on the host, no `sudo`, one line:
 
@@ -139,9 +144,10 @@ three rows and the way back.
 ![The new panel's floor: every production line with its live card and the station it has reached, the oldest ask a red plate with its answers, and what needs you beside them](docs/assets/panel-floor.png)
 
 **Two credentials are irreducible for a real ticket** — the coding agent's
-(`CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token`, or `ANTHROPIC_API_KEY`) and a forge
+(`ANTHROPIC_API_KEY`, or `CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token`) and a forge
 credential (a PAT to try things out, a GitHub App for real use). `beeverforge init` asks for
-neither and names both; only the agent's cannot be postponed past the first hour.
+neither and names both; only the agent's cannot be postponed past the first hour
+([which one, for which door](docs/ONBOARDING.md#which-credential-for-which-door)).
 
 `beeverforge preflight` says what is still missing on this machine, one line each with a remedy.
 

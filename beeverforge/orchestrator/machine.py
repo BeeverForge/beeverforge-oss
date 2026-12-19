@@ -117,6 +117,7 @@ from beeverforge.policy.census import vanished as census_vanished
 from beeverforge.policy.protected import violations as protected_violations
 from beeverforge.product.delivery import BOTH, DOCUMENTS, OUTBOX, Delivery, Undecided
 from beeverforge.product.model import WITHHELD_CREDENTIAL, scrub_credentials
+from beeverforge.review import threads
 from beeverforge.techlead import voice as tl_voice
 from beeverforge.techlead.classify import CODE, ENVIRONMENT, PROJECT, REQUIREMENT, TREE, UNKNOWN
 
@@ -1753,15 +1754,23 @@ def _spec_refusal(ticket: Ticket) -> None:
     AND A HEADING THAT IS THERE IS NOT THE PROBLEM (#150). This assumed *no criteria* meant *no
     criteria heading*, so a card with `## Acceptance criteria` and a Gherkin scenario under it was
     told to rename that heading to `## Acceptance criteria`. When the heading is present, what is
-    missing is something under it that reads as a criterion, and the sentence says that instead."""
+    missing is something under it that reads as a criterion, and the sentence says that instead.
+
+    NOR IS A HEADING AT ANOTHER LEVEL ABSENT (#98). Only `## ` opens a section, and an author who
+    picked Heading 3 for the criteria was told the card had "no sections at all". The heading is
+    named, with the line to write instead, in the author's own words."""
     from beeverforge.adapters.tracker.parse import (
         criteria_heading,
+        headings_at_another_level,
+        names_the_criteria,
         section_names,
         unread_criteria_lines,
     )
 
     found = section_names(ticket.raw or "")
     heading = criteria_heading(ticket.raw or "")
+    skipped = headings_at_another_level(ticket.raw or "")
+    misplaced = next((h for h in skipped if names_the_criteria(h)), "")
     if heading is not None:
         raise SpecValidationError(
             f"ticket has no acceptance criteria. It has a criteria heading, '{heading}', but "
@@ -1769,9 +1778,19 @@ def _spec_refusal(ticket: Ticket) -> None:
             f"criterion, or a `Scenario:` followed by its `Given` / `When` / `Then` steps."
             + _what_was_not_read(unread_criteria_lines(ticket.raw or ""))
         )
+    if misplaced:
+        raise SpecValidationError(
+            f"ticket has no acceptance criteria. I found the heading `{misplaced}`, and only a "
+            f"level-2 heading opens a section. Make it `## {misplaced.lstrip('#').strip()}` "
+            f"(Heading 2 in a rich-text editor), with one `- ` bullet per criterion."
+        )
     if not found:
         raise SpecValidationError(
-            "ticket has no acceptance criteria — in fact no sections at all. Add a "
+            "ticket has no acceptance criteria — in fact no sections at all."
+            + (" The headings I found are at another level ("
+               + ", ".join(f"`{h}`" for h in skipped)
+               + "), and only a level-2 heading opens a section." if skipped else "")
+            + " Add a "
             "`## Acceptance criteria` heading (or the same heading in the ticket's language) with "
             "one `- ` bullet per criterion, so the job can tell when it is done."
         )
@@ -3177,9 +3196,6 @@ class JobRunner:
             # the source): the plan the merge verifies
             self._proof_card = ticket
             ctx.resume_handle = resume_handle or ""  # the agent resumes its session if it can
-            ctx.decision = self._decision  # a resolved human choice, injected into the agents
-            ctx.another_pass = self._another_pass  # what the last change still got wrong (#448)
-            ctx.said_since = _said_since(self._said_since)  # what lifted the card's hold (K7)
             ctx.a_mend = mend.lines() if mend is not None else []  # a person's commits to keep
 
             # PLAN → the planner investigates (read-only) and drafts a testable plan. Optional:
@@ -4334,6 +4350,8 @@ class JobRunner:
                 # may sit beside them is still to be made to pass
                 brief = replace(brief, instruction=_FINDINGS_INSTRUCTION.format(
                     forge=forge_display_name(self.forge)))
+            if threads.carried_in(ci_log):  # beside whatever the pass is about (#1271)
+                brief = replace(brief, instruction=brief.instruction + threads.INSTRUCTION)
             rep = self._repair(ws, self._build_context(ticket, ws), brief)
             for action in rep.actions:
                 self._emit(ticket, "agent_action", _without_credentials(action), role="executor")
@@ -6765,6 +6783,12 @@ class JobRunner:
         # the rule to them gives a rule about the ticket to the pass that cannot change it.
         if not sizing:
             ctx.size_rule = ""
+        # WHAT A PERSON GAVE THIS RUN, TO EVERY PASS OF IT (#451). It was set on the first pass's
+        # context alone, so a repair never read the comment that gave the fix, and could undo the
+        # choice somebody had made. `getattr`, because a CI repair's runner was given none.
+        ctx.decision = getattr(self, "_decision", "")  # a resolved human choice
+        ctx.another_pass = getattr(self, "_another_pass", "")  # what is still wrong (#448)
+        ctx.said_since = _said_since(getattr(self, "_said_since", []))  # since its last run (K7)
         return ctx
 
     def _operator_reference_root(self) -> str | None:

@@ -146,8 +146,8 @@ MUTATIONS = [
      "        while False:\n"),
 
     ("the note check that read no label is read", SCRIPT,
-     '            runs(), api(f"repos/{repo}/commits/{head}/statuses?per_page=100"), unlabelled\n',
-     '            runs(), api(f"repos/{repo}/commits/{head}/statuses?per_page=100"), frozenset()\n'),
+     "        seen = checks(listed, answers, unlabelled)\n",
+     "        seen = checks(listed, answers, frozenset())\n"),
 
     ("THE DEFECT: it merges though main moved under its notes", SCRIPT,
      "        if now != base:\n",
@@ -344,16 +344,16 @@ MUTATIONS = [
 
     # ── the go ────────────────────────────────────────────────────────────────────────────
     ("THE DEFECT: anybody who can write starts a release, and the App tags it", SCRIPT,
-     "    if admin:\n        return ENVIRONMENT,",
+     "    if merge is None and _is_admin(actor, repo=repo, run=run):\n        return ENVIRONMENT,",
      "    if True:\n        return ENVIRONMENT,"),
 
     ("a maintainer's role is read as an admin's", SCRIPT,
-     '        admin = role.get("permission") == "admin"\n',
-     '        admin = role.get("permission") in ("admin", "maintain", "write")\n'),
+     '        return role.get("permission") == "admin"\n',
+     '        return role.get("permission") in ("admin", "maintain", "write")\n'),
 
     ("a role that cannot be read is an admin's", SCRIPT,
-     "        except (Stop, ValueError, AttributeError):\n            admin = False\n",
-     "        except (Stop, ValueError, AttributeError):\n            admin = True\n"),
+     "    except (Stop, ValueError, AttributeError):\n        return False\n",
+     "    except (Stop, ValueError, AttributeError):\n        return True\n"),
 
     ("a night started again by a person is still the night's", SCRIPT,
      '    if event == "schedule" and attempt == 1:\n',
@@ -458,8 +458,8 @@ MUTATIONS = [
      "\"\n"),
 
     ("the comment does not say a re-run asks for the go again", WORKFLOW,
-     " or re-run this run's failed jobs: that asks for the go again, and reopens this issue once "
-     "it is given",
+     " or re-run all of this run's jobs: that asks for the go again. An admin can re-run its failed "
+     "jobs alone: that asks for the go again too, and reopens this issue once it is given",
      ""),
 
     ("THE DEFECT: a re-run given its go goes on into a closed issue", WORKFLOW,
@@ -578,8 +578,8 @@ MUTATIONS = [
      "            issues = None\n"),
 
     ("an admin who starts a merge's run gives its go", SCRIPT,
-     "    admin = False\n    if merge is None:\n",
-     "    admin = False\n    if True:\n"),
+     "    if merge is None and _is_admin(actor, repo=repo, run=run):\n",
+     "    if _is_admin(actor, repo=repo, run=run):\n"),
 
     ("the run a merge dispatched releases though that merge starts no hotfix", SCRIPT,
      "            if args.started and not why:\n",
@@ -754,8 +754,8 @@ MUTATIONS = [
 
     # Added (#1128, review of 40c95e0): what only the workflow says, held by parsed-YAML tests.
     ('a failed version pull request writes nothing in the tracking issue', WORKFLOW,
-     '      - name: write it in the tracking issue\n        if: always()\n        env:\n          GH_TOKEN: ${{ github.token }}\n          SHA: ${{ steps.second.outputs.sha || steps.first.outputs.sha }}\n          STOPPED: ${{ steps.still',
-     '      - name: write it in the tracking issue\n        env:\n          GH_TOKEN: ${{ github.token }}\n          SHA: ${{ steps.second.outputs.sha || steps.first.outputs.sha }}\n          STOPPED: ${{ steps.still'),
+     '      - name: write it in the tracking issue\n        if: always()\n        env:\n          GH_TOKEN: ${{ github.token }}\n          SHA: ${{ steps.second.outputs.sha || steps.first.outputs.sha }}\n          STOPPED: ${{ steps.rerun',
+     '      - name: write it in the tracking issue\n        env:\n          GH_TOKEN: ${{ github.token }}\n          SHA: ${{ steps.second.outputs.sha || steps.first.outputs.sha }}\n          STOPPED: ${{ steps.rerun'),
 
     ('the rehearsal runs on main, not on the commit to be tagged', WORKFLOW,
      '      - uses: actions/checkout@v4\n        with:\n          ref: ${{ needs.version.outputs.sha }}\n      - name: from the last release',
@@ -766,8 +766,8 @@ MUTATIONS = [
      '      - id: app\n        uses: actions/create-github-app-token@v2\n        with:\n          app-id: ${{ vars.RELEASE_APP_ID }}\n          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}\n      - id: still\n        name: main still releases what the plan said\n        env:\n          MERGE: ${{ needs.plan.outputs.merge }}\n        run: python3 scripts/nightly_release.py plan --kind "$KIND" --merge "$MERGE" --still "$VERSION"\n\n      # A RE-RUN GIVEN ITS GO AFTER A REFUSAL REOPENS THE TRACKING ISSUE (#883): `refused` closed\n      # it, and the release that goes on now writes each step there. After `still`: a late re-run of\n      # a night another run released stops there, and reopens nothing.\n      - id: reopen\n        name: a re-run that got its go reopens the tracking issue\n        if: github.run_attempt != \'1\'\n        env:\n          GH_TOKEN: ${{ github.token }}\n        run: |\n          if [ "$(gh issue view "$ISSUE" --repo "$GITHUB_REPOSITORY" --json state --jq .state)" = "CLOSED" ]; then\n            gh issue reopen "$ISSUE" --repo "$GITHUB_REPOSITORY" --comment "**This run\'s failed jobs were re-run, and the release got its go:** it goes on, and this issue is open again. $RUN"\n          fi\n\n      - id: first\n'),
 
     ("the tag job's token is made at its start, before the checkout", WORKFLOW,
-     '    steps:\n      - uses: actions/checkout@v4\n        with:\n          ref: ${{ needs.version.outputs.sha }}\n          persist-credentials: false\n      - id: app\n        uses: actions/create-github-app-token@v2\n        with:\n          app-id: ${{ vars.RELEASE_APP_ID }}\n          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}\n',
-     '    steps:\n      - id: app\n        uses: actions/create-github-app-token@v2\n        with:\n          app-id: ${{ vars.RELEASE_APP_ID }}\n          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}\n      - uses: actions/checkout@v4\n        with:\n          ref: ${{ needs.version.outputs.sha }}\n          persist-credentials: false\n'),
+     '    steps:\n      - uses: actions/checkout@v4\n        with:\n          ref: ${{ needs.version.outputs.sha }}\n          persist-credentials: false\n\n      # THE GO IS THE ATTEMPT\'S IT WAS GIVEN IN (#969): a re-run of some jobs reuses `plan`\'s answer\n      # and asks nobody. Before any token of the App, and never read from the job `go`.\n      - id: rerun\n        name: this attempt has the run\'s go\n        env:\n          GH_TOKEN: ${{ github.token }}\n          GIVEN: ${{ needs.plan.outputs.attempt }}\n        run: python3 scripts/nightly_release.py rerun --attempt "$GITHUB_RUN_ATTEMPT" --given "$GIVEN" --actor "$GITHUB_TRIGGERING_ACTOR"\n\n      - id: app\n        uses: actions/create-github-app-token@v2\n        with:\n          app-id: ${{ vars.RELEASE_APP_ID }}\n          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}\n',
+     '    steps:\n      - id: app\n        uses: actions/create-github-app-token@v2\n        with:\n          app-id: ${{ vars.RELEASE_APP_ID }}\n          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}\n      - uses: actions/checkout@v4\n        with:\n          ref: ${{ needs.version.outputs.sha }}\n          persist-credentials: false\n\n      # THE GO IS THE ATTEMPT\'S IT WAS GIVEN IN (#969): a re-run of some jobs reuses `plan`\'s answer\n      # and asks nobody. Before any token of the App, and never read from the job `go`.\n      - id: rerun\n        name: this attempt has the run\'s go\n        env:\n          GH_TOKEN: ${{ github.token }}\n          GIVEN: ${{ needs.plan.outputs.attempt }}\n        run: python3 scripts/nightly_release.py rerun --attempt "$GITHUB_RUN_ATTEMPT" --given "$GIVEN" --actor "$GITHUB_TRIGGERING_ACTOR"\n\n'),
 
     ('a night whose script cannot run is not written down', WORKFLOW,
      '--run-url "$RUN" && exit 0\n',

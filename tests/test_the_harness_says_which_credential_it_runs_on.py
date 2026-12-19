@@ -129,6 +129,7 @@ def test_nothing_set_is_still_told_to_set_a_token(bare):
 
     [line] = [f for f in report.findings if f.check == "agent_credential"]
     assert not line.ok and "claude setup-token" in line.remedy
+    assert "docs/ONBOARDING.md §1" in line.remedy  # which of the two suits the deployment (#15)
 
 
 @pytest.mark.parametrize(("rows", "repair"), [
@@ -146,6 +147,7 @@ def test_the_doctor_gives_the_harnesss_repair_too(bare, monkeypatch, rows, repai
 
     assert not line.ok and repair in line.remedy, line.remedy
     assert ("setup-token" in line.remedy) is (repair != f"fix {POOL}"), line.remedy
+    assert ("docs/ONBOARDING.md §1" in line.remedy) is (repair != f"fix {POOL}"), line.remedy
 
 
 def test_the_wizard_asks_a_token_of_exactly_the_harnesses_the_probes_read():
