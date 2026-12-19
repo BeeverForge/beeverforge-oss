@@ -53,6 +53,10 @@ _CAUSE = re.compile(
     r"##\[error\]", re.IGNORECASE)
 _STAMP = re.compile(r"^\d{4}-\d\d-\d\dT[\d:.]+Z\s*")
 GAP = "[...]"
+#: `user:secret@host/…`, typed with no scheme: the platform's scrub reads an address by its scheme.
+#: A user alone is left (`git@host:owner/name`), and so is an image's `name:tag@sha256:…`.
+_NO_SCHEME = re.compile(
+    r"(?<![^\s'\"(\[=,])[^\s/@:'\"(\[=,]+:[^\s/]+@(?=[^\s/@:]+(?::\d+)?/)")
 
 
 def clean(line: str, *, scrub: bool = True) -> str:
@@ -95,7 +99,8 @@ def as_typed(value: object) -> object:
         return [as_typed(v) for v in value]
     from beeverforge.product.model import WITHHELD_CREDENTIAL
 
-    return scrubbed(str(value), userinfo=WITHHELD_CREDENTIAL + "@")
+    withheld = WITHHELD_CREDENTIAL + "@"
+    return _NO_SCHEME.sub(withheld, scrubbed(str(value), userinfo=withheld))
 
 
 def telling_lines(log: str, *, most_lines: int = MOST_LINES, most_chars: int = MOST_CHARS,

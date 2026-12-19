@@ -85,7 +85,7 @@ def _runner_view(project, ref) -> tuple[object, str]:
             log.warning(
                 "could not compose a checkout URL for %s on %s (%s) — keeping the project's own, "
                 "so this card would run against the DEFAULT repository",
-                card_repo, getattr(project, "name", "?"), str(exc)[:140])
+                _without_userinfo(card_repo), getattr(project, "name", "?"), str(exc)[:140])
             repo_path = raw
     view = project.model_copy(update={
         "repo_path": repo_path,
@@ -172,8 +172,15 @@ def _without_userinfo(repo: str) -> str:
 
     NOT THE LOG'S SCRUB: that one reads the secrets of the process it runs in and writes a marker
     with spaces, and a key must be one name in every process. Up to the LAST `@` before the path,
-    so a password with an `@` in it leaves nothing behind."""
+    so a password with an `@` in it leaves nothing behind.
+
+    TYPED WITH NO SCHEME, only `user:secret@host/…` is one: `deploy@host:owner/name` is an SSH
+    address, and a path that holds an `@` has no host after it."""
     scheme, there, rest = repo.partition("://")
+    if not there:
+        scheme, rest = "", repo
     authority, slash, path = rest.partition("/")
     user, at, host = authority.rpartition("@")
-    return repo if not at or user == "git" else f"{scheme}{there}{host}{slash}{path}"
+    if not at or user == "git" or (not there and (":" not in user or not slash)):
+        return repo
+    return f"{scheme}{there}{host}{slash}{path}"

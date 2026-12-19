@@ -70,7 +70,12 @@ from beeverforge.factory import build_runner, resolve_box_image
 from beeverforge.observability import logs
 from beeverforge.orchestrator import child_criteria
 from beeverforge.registry import ProjectRegistry
-from beeverforge.runtime.card_repo import _checkout_key, _ref_repo, _runner_view
+from beeverforge.runtime.card_repo import (
+    _checkout_key,
+    _ref_repo,
+    _runner_view,
+    _without_userinfo,
+)
 from beeverforge.runtime.repairable import changed_paths, log_names_the_change, what_to_repair
 from beeverforge.runtime.temporal.io import (
     HELD_WHATEVER_A_CHECK_SAYS,
@@ -6802,7 +6807,7 @@ async def scan_todo(inp: ScanInput) -> list[str]:
                                         **({"repo": repo} if repo else {}))),
                 timeout=60)
         except Exception as exc:  # noqa: BLE001 — undecided (incl. timeout) is its own verdict
-            which = repo or "the project"
+            which = _without_userinfo(repo) or "the project"
             return (f"the box gate could not decide for {which} within its budget "
                     f"({type(exc).__name__}) — holding this repo's cards; retrying next tick")
 

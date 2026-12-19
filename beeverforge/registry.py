@@ -664,12 +664,13 @@ class ProjectRegistry:
             if owner and owner.casefold() not in same:
                 from beeverforge.runtime.failure_evidence import as_typed
 
+                shown = str(as_typed(repo))
                 log.warning(
                     "registry: project %r points %s at %r, in a different GitHub organisation "
                     "(%s) from its own (%s). One process holds ONE App installation, so that "
                     "pointer reads only if the App is installed on BOTH orgs — otherwise it "
                     "degrades quietly and reaches nobody.",
-                    project.name, label, as_typed(repo), owner, ", ".join(sorted(mine)))
+                    project.name, label, shown, shown.split("/", 1)[0], ", ".join(sorted(mine)))
 
     def remove(self, name: str) -> None:
         """Take a project out of the registry — or raise `KeyError`, like every other write here.
