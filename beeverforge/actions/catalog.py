@@ -1973,25 +1973,36 @@ def _approval_denied(approver: str = "") -> Outcome:
 
 
 #: How long ago, in seconds, an approver must have proved who they are for an approval to count.
-#: Unset or `0` means the deployment asks for no step-up (ADR-0057 D4); a value that is not a
-#: whole number of seconds is a misconfiguration and is read as the safe direction, five minutes.
+#: Unset or `0` means the deployment asks for no step-up: the ticket's "when the deployment
+#: configures a window". A value that is not a whole number of seconds refuses every approval by
+#: name until it is corrected (`_step_up_window`).
 STEP_UP_WINDOW_ENV = "BEEVERFORGE_APPROVAL_STEP_UP_SECONDS"
-_STEP_UP_DEFAULT_SECONDS = 300
 
 
-def _step_up_window() -> int:
+def _step_up_window() -> int | str:
+    """The deployment's step-up window in seconds (`0`: none asked), or the sentence that refuses
+    a value that is not one.
+
+    NEVER A GUESS. The first pass read a word as 300 seconds and `-5` as `0`; the second is no
+    step-up at all, so a typo in the setting that guards production turned the guard off. What
+    the operator meant cannot be known, so nobody approves until they say it again."""
     import os
 
     raw = os.environ.get(STEP_UP_WINDOW_ENV, "").strip()
     if not raw:
         return 0
     try:
-        return max(0, int(raw))
+        seconds = int(raw)
     except ValueError:
-        log.error("BEEVERFORGE_APPROVAL_STEP_UP_SECONDS_UNREADABLE %s=%r is not a whole number "
-                  "of seconds — asking for a step-up within %d", STEP_UP_WINDOW_ENV, raw,
-                  _STEP_UP_DEFAULT_SECONDS)
-        return _STEP_UP_DEFAULT_SECONDS
+        seconds = -1
+    if seconds >= 0:
+        return seconds
+    why = (f"{STEP_UP_WINDOW_ENV} is {raw!r}, which is not a whole number of seconds, so it is not "
+           f"known how recently an approver must have proved who they are — set it to the "
+           f"window in seconds (300 is five minutes), or to 0 for no step-up, where this "
+           f"deployment sets its environment (tell the operator)")
+    log.error("%s_UNREADABLE production approval refused — %s", STEP_UP_WINDOW_ENV, why)
+    return why
 
 
 def _holds_the_approver_role(subject, allowed: list[str]) -> bool:
@@ -2018,6 +2029,8 @@ def _step_up_refusal(by: Actor, *, proof: str) -> Outcome | None:
     people in by redirect, the credential this person presented (the OIDC row's id_token, whose
     `auth_time` says when they last signed in). Never a session token offered as a password."""
     window = _step_up_window()
+    if isinstance(window, str):
+        return refused(UNAVAILABLE, window)
     if not window:
         return None
     from beeverforge.identity import build_identity
