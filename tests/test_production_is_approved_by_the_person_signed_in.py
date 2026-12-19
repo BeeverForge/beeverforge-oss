@@ -156,33 +156,101 @@ async def test_a_caller_nobody_named_with_no_name_or_password_is_refused(signals
 
 # ── step-up, with both providers ────────────────────────────────────────────────────────────────
 
-async def test_with_a_window_the_local_provider_wants_the_persons_own_password(
-        signals, monkeypatch):
+class _Clock:
+    """One clock for the provider and the approval, moved by hand: no test waits out a window."""
+
+    def __init__(self) -> None:
+        self.now = float(int(time.time()))
+
+    def __call__(self) -> float:
+        return self.now
+
+
+@pytest.fixture
+def clock(monkeypatch) -> _Clock:
+    from beeverforge.actions import catalog
+
+    moved = _Clock()
+    monkeypatch.setattr(catalog, "_step_up_now", moved, raising=False)
+    return moved
+
+
+def _slow_engine(monkeypatch, clock: _Clock, seconds: int) -> None:
+    """The engine answers `seconds` after it is asked, so the release is sent that much later."""
+    async def connect():
+        clock.now += seconds
+        return object()
+
+    monkeypatch.setattr("beeverforge.runtime.temporal.view.connect", connect)
+
+
+async def test_the_local_step_up_refused_expired_and_satisfied(signals, monkeypatch, clock):
+    """The criterion, for the local provider. Its proof is the person's own password, typed with
+    the approval, so it is as fresh as the request (review of the first pass, finding 5: "expired
+    does not exist for local"). It exists once the release is sent: an approval is held to the
+    window when the release goes out, not only when the password was checked, and an engine that
+    took longer than the window to answer leaves a proof that no longer counts."""
     monkeypatch.setenv(WINDOW_ENV, "300")
-    _provider_is(monkeypatch, LocalIdentity(env={}, store=_People(**{"ana@acme.example": "pw-123456"})))
+    _provider_is(monkeypatch, LocalIdentity(env={}, store=_People(**{"ana@acme.example": "pw-123456"}),
+                                            now=clock))
 
-    refused = await _approve(_person())
+    nothing = await _approve(_person())
     wrong = await _approve(_person(), proof="not-it")
-    allowed = await _approve(_person(), proof="pw-123456")
+    _slow_engine(monkeypatch, clock, 301)
+    expired = await _approve(_person(), proof="pw-123456")
+    _slow_engine(monkeypatch, clock, 299)
+    satisfied = await _approve(_person(), proof="pw-123456")
 
-    assert refused.code == actions.DENIED and "password" in refused.message
-    assert wrong.code == actions.DENIED
-    assert allowed.ok and len(signals) == 1
+    for out in (nothing, wrong, expired):
+        assert out.code == actions.DENIED, out
+    assert "password" in nothing.message and "password" in wrong.message
+    assert "more than 300 seconds" in expired.message
+    assert satisfied.ok and len(signals) == 1
 
 
-async def test_with_a_window_the_oidc_provider_wants_a_fresh_auth_time(signals, monkeypatch):
+async def test_the_oidc_step_up_refused_expired_and_satisfied(signals, monkeypatch, clock):
+    """The same criterion for the OIDC provider, whose proof is the id_token's own `auth_time`:
+    refused without one, expired when it is older than the window when asked or when the release
+    is sent, satisfied inside it."""
     issuer = _Issuer()
     monkeypatch.setenv(WINDOW_ENV, "300")
     _provider_is(monkeypatch, _oidc(issuer))
-    now = int(time.time())
+    now = int(clock.now)
 
-    stale = await _approve(_person(credential=issuer.token(auth_time=now - 3600)))
-    absent = await _approve(_person(credential=issuer.token()))
-    fresh = await _approve(_person(credential=issuer.token(auth_time=now - 30)))
+    refused = await _approve(_person(credential=issuer.token()))
+    expired = await _approve(_person(credential=issuer.token(auth_time=now - 3600)))
+    satisfied = await _approve(_person(credential=issuer.token(auth_time=now - 30)))
+    _slow_engine(monkeypatch, clock, 290)
+    late = await _approve(_person(credential=issuer.token(auth_time=now - 30)))
 
-    assert stale.code == actions.DENIED and "300" in stale.message
-    assert absent.code == actions.DENIED
-    assert fresh.ok and len(signals) == 1
+    for out in (refused, expired, late):
+        assert out.code == actions.DENIED, out
+    assert "auth_time" in refused.message
+    assert "more than 300 seconds" in expired.message and "more than 300 seconds" in late.message
+    assert satisfied.ok and len(signals) == 1
+
+
+async def test_promote_holds_the_step_up_to_its_window_when_it_releases(
+        releases, monkeypatch, clock):
+    """`promote` releases in this process: whatever it does between the check and the release
+    (here, building the release runner) counts against the window as well."""
+    from beeverforge.orchestrator import promotion
+
+    monkeypatch.setenv(WINDOW_ENV, "300")
+    _provider_is(monkeypatch, LocalIdentity(env={}, store=_People(**{"ana@acme.example": "pw-123456"}),
+                                            now=clock))
+    built = promotion.PromotionRunner
+
+    def slow(**kw):
+        clock.now += 301
+        return built(**kw)
+
+    monkeypatch.setattr("beeverforge.orchestrator.promotion.PromotionRunner", slow)
+
+    out = await _promote(_person(), proof="pw-123456")
+
+    assert out.code == actions.DENIED and "more than 300 seconds" in out.message
+    assert not any("ref" in each for each in releases), "nothing was released"
 
 
 async def test_an_expired_credential_is_not_a_step_up(signals, monkeypatch):
