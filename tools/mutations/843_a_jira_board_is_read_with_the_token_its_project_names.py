@@ -2,13 +2,15 @@
 
 #737 did it for the doctor. The action catalogue's two boards passed a provider alone, which the
 Jira row never takes, and the readers that pass nothing got `JIRA_API_TOKEN` or no token at all,
-never the variable `tracker.options.token_env` names. One row per site, and one for the Jira row.
+never the variable `tracker.options.token_env` names. Every test of the file has a row
+that breaks it.
 """
 
 TEST = "tests/test_every_jira_board_is_read_with_the_token_its_project_names.py"
 
 CATALOG = "beeverforge/actions/catalog.py"
 REGISTRY = "beeverforge/adapters/tracker/registry.py"
+CREDENTIALS = "beeverforge/credentials.py"
 
 ROW = ("    token = kw.get(\"token\") or (None if refused else tracker_token_for(project))\n")
 
@@ -40,4 +42,15 @@ MUTATIONS = [
     ("the project's own resolution overrides the token a caller passes", REGISTRY,
      ROW, "    token = tracker_token_for(project) or kw.get(\"token\")\n",
      f"{TEST}::test_a_token_the_caller_passes_is_the_one_used"),
+
+    ("the Jira row reads the variable the project names, and nothing when it is empty", REGISTRY,
+     ROW, "    from beeverforge.adapters.credential_store.registry import look\n"
+          "    named = (project.tracker.options or {}).get(\"token_env\") or \"JIRA_API_TOKEN\"\n"
+          "    token = kw.get(\"token\") or (None if refused else look(named).value)\n",
+     f"{TEST}::test_a_named_variable_that_is_empty_still_falls_to_the_vendors_own"),
+
+    ("an empty named variable is answered by the vendor's own in silence", CREDENTIALS,
+     "        if announce:\n            # WHAT IS ASKED NEXT, by row (#101)",
+     "        if False:\n            # WHAT IS ASKED NEXT, by row (#101)",
+     f"{TEST}::test_a_named_variable_that_is_empty_still_falls_to_the_vendors_own"),
 ]

@@ -22,30 +22,32 @@ import pytest
 
 from beeverforge import actions
 from beeverforge.adapters.board import factory as board_factory
+from beeverforge.adapters.credential_store.file import DIR_VAR
+from beeverforge.adapters.credential_store.registry import STORE_VAR
 from beeverforge.adapters.tracker.registry import build_tracker
 from beeverforge.contracts.project import Project
 from beeverforge.registry import ProjectRegistry
-from tests import test_the_doctor_reads_a_jira_board_with_the_token_its_project_names as doctors
-from tests.test_the_doctor_reads_a_jira_board_with_the_token_its_project_names import TOKEN
+from tests import a_jira_site_for_one_token as site
+from tests.a_jira_site_for_one_token import TOKEN, ado_project, github_project, jira_project
 
 ADMIN = actions.Actor(id="rob", via="panel", admin=True)
 
 
 def _jira_site(req, timeout=0):
-    """The doctor's site, which also answers the board's search, for the named token alone."""
+    """The shared site, which here also answers the board's search, for the named token alone."""
     if "/search/jql?" in req.full_url:
-        statuses = doctors.KEY + "/statuses"
-        probe = type(req)(f"{doctors.SITE}/rest/api/3/project/{statuses}", headers=dict(req.headers))
-        doctors._jira_site(probe)                  # refuses an anonymous call, as Jira does
-        return doctors._Answer({"isLast": True, "issues": [
+        probe = type(req)(f"{site.SITE}/rest/api/3/project/{site.KEY}/statuses",
+                          headers=dict(req.headers))
+        site.jira_site(probe)                  # refuses an anonymous call, as Jira does
+        return site.Answer({"isLast": True, "issues": [
             {"key": "ACME-1", "fields": {"status": {"name": "To Do"}}}]})
-    return doctors._jira_site(req, timeout)
+    return site.jira_site(req, timeout)
 
 
 @pytest.fixture(autouse=True)
 def _environment(monkeypatch, tmp_path):
     for name in ("JIRA_API_TOKEN", "BEEVERFORGE_BOT_TOKEN", "BEEVERFORGE_TRACKER_TOKEN",
-                 doctors.STORE_VAR, doctors.DIR_VAR):
+                 STORE_VAR, DIR_VAR):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("PYTHON_DOTENV_DISABLED", "1")
     monkeypatch.setenv("ACME_JIRA_TOKEN", TOKEN)
@@ -72,7 +74,7 @@ def _do(action: str, **params):
 
 
 def test_a_jira_projects_columns_are_read_with_the_token_it_names(built, tmp_path):
-    ProjectRegistry().add(doctors._jira_project(tmp_path))
+    ProjectRegistry().add(jira_project(tmp_path))
 
     out = _do("project_board_columns", name="acme")
 
@@ -83,7 +85,7 @@ def test_a_jira_projects_columns_are_read_with_the_token_it_names(built, tmp_pat
 
 def test_a_new_mapping_is_tried_on_a_board_built_with_the_token_the_project_names(built, tmp_path):
     """Two boards: the one whose columns are read, and the one built as it would be."""
-    ProjectRegistry().add(doctors._jira_project(tmp_path))
+    ProjectRegistry().add(jira_project(tmp_path))
 
     out = _do("project_set_board_columns", name="acme", columns={"done": "Done"})
 
@@ -114,8 +116,8 @@ class _Columns:
 
 
 @pytest.mark.parametrize(("project_of", "variable"), [
-    (doctors._github_project, "BEEVERFORGE_TRACKER_TOKEN"),
-    (doctors._ado_project, "FX_ADO_TOKEN"),
+    (github_project, "BEEVERFORGE_TRACKER_TOKEN"),
+    (ado_project, "FX_ADO_TOKEN"),
 ], ids=["github", "azure_devops"])
 def test_another_vendors_board_gets_the_token_its_provider_resolves(monkeypatch, tmp_path,
                                                                     project_of, variable):
@@ -143,7 +145,7 @@ def test_another_vendors_board_gets_the_token_its_provider_resolves(monkeypatch,
 
 
 def test_a_jira_board_handed_no_token_reads_with_the_one_its_project_names(tmp_path):
-    board = board_factory.build_board(doctors._jira_project(tmp_path))
+    board = board_factory.build_board(jira_project(tmp_path))
 
     assert board.column_names() == ["To Do", "Done"]
 
@@ -152,21 +154,24 @@ def test_a_cards_state_finds_its_column_on_a_jira_board_with_a_named_token(tmp_p
     """One of the seven, as it is called: the column was `""`, "cannot be said", without it."""
     from beeverforge.runtime import card_state
 
-    assert card_state._where(doctors._jira_project(tmp_path), "ACME-1", None) == ("To Do", "todo")
+    assert card_state._where(jira_project(tmp_path), "ACME-1", None) == ("To Do", "todo")
 
 
-def test_a_named_variable_that_is_empty_still_falls_to_the_vendors_own(monkeypatch, tmp_path):
-    """The resolution is `tracker_token_for`'s, so its next step is kept."""
+def test_a_named_variable_that_is_empty_still_falls_to_the_vendors_own(monkeypatch, tmp_path,
+                                                                       caplog):
+    """The resolution is `tracker_token_for`'s, so its next step is kept, and it is said: the
+    operator named a variable, and another one is what reaches Jira."""
     monkeypatch.setenv("ACME_JIRA_TOKEN", "")
     monkeypatch.setenv("JIRA_API_TOKEN", TOKEN)
 
-    assert board_factory.build_board(
-        doctors._jira_project(tmp_path)).column_names() == ["To Do", "Done"]
+    assert board_factory.build_board(jira_project(tmp_path)).column_names() == ["To Do", "Done"]
+    assert ("acme names ACME_JIRA_TOKEN as its tracker credential and it is empty — "
+            "`JIRA_API_TOKEN`, the vendor's own variable, is asked instead") in caplog.text
 
 
 def test_a_token_the_caller_passes_is_the_one_used(monkeypatch, tmp_path):
     monkeypatch.setenv("ACME_JIRA_TOKEN", "a-token-jira-refuses")
 
-    tracker = build_tracker(doctors._jira_project(tmp_path), token=TOKEN)
+    tracker = build_tracker(jira_project(tmp_path), token=TOKEN)
 
-    assert tracker._call("GET", "myself") == {"emailAddress": doctors.EMAIL}
+    assert tracker._call("GET", "myself") == {"emailAddress": site.EMAIL}
