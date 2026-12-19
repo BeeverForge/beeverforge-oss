@@ -7,8 +7,8 @@ day: cards were planned, written, validated and reviewed against code no longer 
 
 THREE CLAIMS:
 
-  1. **The start.** A new job is cut from the base read from the forge, into the worktree's own
-     `FETCH_HEAD`; nothing else in the person's repository moves; a forge that cannot be asked
+  1. **The start.** A new job is cut from the base read from the forge, told to this call
+     alone; nothing else in the person's repository moves; a forge that cannot be asked
      stops the job by name, leaving no half-made branch or worktree behind.
   2. **The diff.** What the job is judged on — the reviewer's input, the suppression scan and its
      two re-reads, the protected-path gate, the "changed nothing" hold, `_pr_diff`/`_pr_diff_paths`
@@ -54,8 +54,9 @@ MUTATIONS = [
 
     ("a reopened pull request is measured from the forge's current base, not where it left it",
      BOX,
-     "        rc, out = _run([\"git\", \"-C\", wp, \"merge-base\", \"FETCH_HEAD\", \"HEAD\"])\n",
-     "        rc, out = _run([\"git\", \"-C\", wp, \"rev-parse\", \"FETCH_HEAD\"])\n"),
+     # RE-PINNED 2026-12-19 (#400): the fetch answers the commit, and writes no `FETCH_HEAD`
+     "        rc, out = _run([\"git\", \"-C\", wp, \"merge-base\", base, \"HEAD\"])\n",
+     "        rc, out = _run([\"git\", \"-C\", wp, \"rev-parse\", base])\n"),
 
     ("a caller that names no forge is sent to `origin`", BOX,
      "        if not keep and remote_url and not _is_this_repo(remote_url, repo_path):\n"

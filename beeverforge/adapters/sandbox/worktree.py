@@ -36,7 +36,7 @@ import tempfile
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
-from beeverforge import gitcredential, gitpin
+from beeverforge import gitpin
 from beeverforge.adapters import gitworktrees
 from beeverforge.adapters.credential import foundry
 from beeverforge.adapters.sandbox.base import (
@@ -47,6 +47,7 @@ from beeverforge.adapters.sandbox.base import (
     run_and_stream,
 )
 from beeverforge.adapters.sandbox.host_fetch import (
+    bring_a_branch_in,
     bring_the_workspace_to,
     rebase_in_the_hosts_own_repository,
     said_of_the_rebase,
@@ -636,15 +637,16 @@ def _unlink_mark(mark: Path | None) -> None:
         log.warning("could not remove the mark %s (%s)", mark, exc)
 
 
-def _in_gits_own_words() -> dict[str, str]:
-    """The process environment with `LC_ALL=C` and no `LANGUAGE`: what the box's add runs under.
+def _in_gits_own_words(keep: tuple[str, ...] = ()) -> dict[str, str]:
+    """The workload's environment (`_scrubbed_env`, with `box.env`'s names in `keep`), `LC_ALL=C`
+    and no `LANGUAGE`: what the box's add runs under.
 
     THE LOCK GIT WRITES DURING THE CHECKOUT IS ITS TRANSLATED `_("initializing")`: on 2.39.5 with
     its catalogues `de_DE.UTF-8` writes `initialisiere\\n` and `es_ES.UTF-8` `inicializando\\n`;
     `LC_ALL=C` writes `initializing\\n` even with `LANG=de_DE.UTF-8` or `LANGUAGE=de` set (measured
     2026-10-18). There is no `-c` key for the reason, and `add --lock --reason` is git 2.33+, above
     CONTRIBUTING's 2.28 floor. `LANGUAGE` is dropped too, for the gettext builds that read it."""
-    env = {k: v for k, v in os.environ.items() if k != "LANGUAGE"}
+    env = {k: v for k, v in _scrubbed_env(keep).items() if k != "LANGUAGE"}
     env["LC_ALL"] = "C"
     return env
 
@@ -1088,14 +1090,22 @@ def _prompt_off(env: Mapping[str, str] | None) -> dict[str, str]:
     """`env` with git's credential prompt off, merged last so neither the caller nor the process
     turns it back on: a call with no credential would wait on `Username for ...` at the terminal,
     and the worker until the timeout. A given `env` is the whole environment (the box's add
-    scrubs credentials from it), so it is never merged with `os.environ`."""
-    base = os.environ if env is None else env
+    scrubs credentials from it), so it is never merged with `os.environ`.
+
+    NONE GIVEN IS THE WORKLOAD'S SCRUBBED ENVIRONMENT, NEVER THE WORKER'S (#400). These calls run in
+    the repository the jobs work in, and git runs programs its configuration names: a filter or
+    `core.fsmonitor` while it checks files out or compares them. A job can write that
+    configuration, and the next job's `prepare` then ran its program with the forge's token. Those
+    programs still run, since Git LFS is one, with what the job's own commands already hold. A call
+    that needs a credential reads no such configuration (`host_push`, `host_fetch`). Building this
+    environment took 2 ms (2026-12-19)."""
+    base = _scrubbed_env() if env is None else env
     return {**base, "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never"}
 
 
 def _run(cmd: list[str], *, cwd: Path | None = None, timeout: int = 120,
          env: Mapping[str, str] | None = None) -> tuple[int, str]:
-    # `env=None` inherits the process environment, as every caller but the box's own add does.
+    # `env=None` is the workload's scrubbed environment for git, the process's for anything else.
     # Every git call runs in the shared repo cache with its hooks off (#182): a hook a pass
     # planted there would run here, on the host, with the host's credentials.
     if cmd[:1] == ["git"]:
@@ -1272,13 +1282,9 @@ class WorktreeSandbox(SandboxAdapter):
                             branch, repo_path, base_branch)
                 keep = False
         elif checkout_existing:
-            source = remote_url or "origin"
-            rc, out = _run(gitpin.argv(["-C", str(repo_path), "fetch", "--", source,
-                                        f"+{branch}:refs/remotes/origin/{branch}"]), timeout=180,
-                           env=gitcredential.forge_env(remote_url))
-            if rc == 0:
-                start = f"origin/{branch}"
-                lease = _tip(repo_path, f"refs/remotes/origin/{branch}")
+            tip, out = self._brought_in(branch, repo_path, base_branch, remote_url)
+            if tip:
+                start, lease = self._tracked(repo_path, branch, tip), tip
             elif _remote_has_no_such_branch(out):
                 log.warning("BEEVERFORGE_BRANCH_GONE %s is not on the remote — this resume starts "
                             "fresh "
@@ -1341,7 +1347,8 @@ class WorktreeSandbox(SandboxAdapter):
         # UNDER THE CACHE KEY'S LOCK, the add and the mark (#91, `_cache_key_held`).
         with _cache_key_held(repo_path):
             mark = _write_mark(repo_path, wt)
-            rc, out = _run(["git", "-C", str(repo_path), *add], env=_in_gits_own_words())
+            rc, out = _run(["git", "-C", str(repo_path), *add],
+                           env=_in_gits_own_words(self.extra_env))
             _unlink_mark(mark)
             if rc != 0:
                 # Somebody may have checked the branch out between the read above and this add,
@@ -1422,12 +1429,9 @@ class WorktreeSandbox(SandboxAdapter):
                                 "instead of the pull request's branch", branch, repo_path,
                                 base_branch)
             else:
-                rc, said = _run(gitpin.argv(["-C", str(repo_path), "fetch", "--",
-                                             remote_url or "origin",
-                                             f"+{branch}:refs/remotes/origin/{branch}"]),
-                                timeout=180, env=gitcredential.forge_env(remote_url))
-                if rc == 0:
-                    start = f"origin/{branch}"
+                pushed, said = self._brought_in(branch, repo_path, base_branch, remote_url)
+                if pushed:
+                    start = self._tracked(repo_path, branch, pushed)
                 elif _remote_has_no_such_branch(said):
                     log.warning("BEEVERFORGE_BRANCH_GONE %s is not on the remote — this review "
                                 "reads %s instead of the pull request's branch", branch,
@@ -1438,7 +1442,7 @@ class WorktreeSandbox(SandboxAdapter):
                         f"from the open PR's branch: {_redact(said).strip()[:300]}")
             own_mark = _write_mark(repo_path, tip)
             rc, said = _run(["git", "-C", str(repo_path), "worktree", "add", "--detach", str(tip),
-                             start], env=_in_gits_own_words())
+                             start], env=_in_gits_own_words(self.extra_env))
             _unlink_mark(own_mark)
             if rc != 0:
                 raise RuntimeError(f"worktree add failed: {said}")
@@ -1455,6 +1459,34 @@ class WorktreeSandbox(SandboxAdapter):
                 remote_url=remote_url, from_base=False, drop_branch=False)
         return Workspace(path=tip, host_path=tip, branch=branch, base_branch=base_branch,
                          base_commit=base_commit)
+
+    def _brought_in(self, branch: str, repo_path: Path, base_branch: str,
+                    remote_url: str | None) -> tuple[str, str]:
+        """`branch` as the forge holds it, its objects now in `repo_path`: `(the commit, "")`, or
+        `("", git's words)`. NEVER A FETCH RUN IN `repo_path` (#400): an earlier job on it could
+        write its configuration, and the forge's credential went wherever an `insteadOf` there
+        said. With no forge URL it is the person's own `origin`, through the door the push uses."""
+        if self._git_dir is None:
+            raise RuntimeError(
+                f"could not read the git directory of {repo_path}, so {branch!r} cannot be fetched "
+                "into it — check that it is a git repository the worker can read")
+        return bring_a_branch_in(
+            branch, git_dir=self._git_dir, target=remote_url or self._origin or "origin",
+            have=[_tip(repo_path, ref) for ref in (
+                "HEAD", f"refs/heads/{base_branch}", f"refs/remotes/origin/{base_branch}",
+                f"refs/remotes/origin/{branch}")],
+            run=_run, redact=_redact,
+            ambient_env=None if remote_url else _scrubbed_env(self.extra_env))
+
+    @staticmethod
+    def _tracked(repo_path: Path, branch: str, commit: str) -> str:
+        """`origin/<branch>` put at `commit`, as the fetch used to leave it, and its short name."""
+        rc, out = _run(["git", "-C", str(repo_path), "update-ref",
+                        f"refs/remotes/origin/{branch}", commit])
+        if rc != 0:
+            raise RuntimeError(f"fetched {branch!r} from the remote, but could not record it in "
+                               f"{repo_path}: {out.strip()[:300]}")
+        return f"origin/{branch}"
 
     @staticmethod
     def _clear_our_own(repo_path: Path, wt: Path) -> list[gitworktrees.WorkingTree] | None:
@@ -1532,8 +1564,7 @@ class WorktreeSandbox(SandboxAdapter):
             _unlink_mark(_add_mark(wt))
         return trees
 
-    @staticmethod
-    def _read_the_forges_base(*, repo_path: Path, wt: Path, base_branch: str, branch: str,
+    def _read_the_forges_base(self, *, repo_path: Path, wt: Path, base_branch: str, branch: str,
                               remote_url: str, from_base: bool,
                               drop_branch: bool = True) -> str | None:
         """Read `base_branch` from the FORGE, cut a new job from it, and answer the commit the
@@ -1546,15 +1577,14 @@ class WorktreeSandbox(SandboxAdapter):
         was no longer on the base, and its pull request opened against the real one — with
         conflicts, or with the merged change missing from everything the gates had proved.
 
-        FETCHED INTO THIS WORKTREE'S OWN `FETCH_HEAD`, AND NO REF IS WRITTEN. `FETCH_HEAD` is a
-        pseudo-ref, and git keeps one per linked worktree, so two jobs on the same repository
-        cannot read each other's — where a shared `refs/remotes/origin/<base>` would have two
-        concurrent fetches contend for its lock, and would move a tracking ref in a clone whose
-        `origin` may not even be this forge. The person's `main`, their `origin/main` and their
-        working tree stay where they were; the job's own branch is the only ref that moves. The
-        credential in the URL does not stay behind for the agent to read: git writes `FETCH_HEAD`
-        with the URL anonymised (git 2.43, an HTTP URL carrying `user:secret@` — the secret was in
-        no file under `.git` afterwards).
+        ITS OBJECTS COME INTO THIS REPOSITORY, AND NO REF IS WRITTEN. The commit is told to this
+        call alone (`_brought_in`), so two jobs on the same repository cannot read each other's —
+        where a shared `refs/remotes/origin/<base>` would have two concurrent fetches contend for
+        its lock, and would move a tracking ref in a clone whose `origin` may not even be this
+        forge. The person's `main`, their `origin/main` and their working tree stay where they
+        were; the job's own branch is the only ref that moves. The credential in the URL does not
+        stay behind for the agent to read: the fetch runs in a repository of the host's, gone
+        before this returns.
 
         A NEW JOB IS RESET ONTO IT; A REOPENED PULL REQUEST IS NOT. A branch fetched back for a
         repair or a review pass is the work, and its diff is measured from where it left the base
@@ -1567,12 +1597,11 @@ class WorktreeSandbox(SandboxAdapter):
         could have kept, and it refuses before an agent has spent anything. The half-made worktree
         and branch are removed first, so a retry starts clean."""
         wp = str(wt)
-        rc, out = _run(gitpin.argv(["-C", wp, "fetch", "--", remote_url,
-                                    f"refs/heads/{base_branch}"]), timeout=180,
-                       env=gitcredential.forge_env(remote_url))
-        read = rc == 0
+        base, out = self._brought_in(base_branch, repo_path, base_branch, remote_url)
+        read, rc = bool(base), 0 if base else 1
         if read and from_base:
-            rc, out = _run(["git", "-C", wp, "reset", "--hard", "--quiet", "FETCH_HEAD"])
+            rc, out = _run(["git", "-C", wp, "reset", "--hard", "--quiet", base],
+                           env=_scrubbed_env(self.extra_env))
         if rc != 0:
             _run(["git", "-C", str(repo_path), "worktree", "remove", "--force", wp])
             if drop_branch:  # a detached read (#55) made no branch, and the one there is theirs
@@ -1591,7 +1620,7 @@ class WorktreeSandbox(SandboxAdapter):
                 f"copy last fetched into {repo_path}, which may be behind the base its pull "
                 f"request merges into. Check the forge's network and the credential this "
                 f"deployment holds for it: {_redact(out).strip()[:300]}")
-        rc, out = _run(["git", "-C", wp, "merge-base", "FETCH_HEAD", "HEAD"])
+        rc, out = _run(["git", "-C", wp, "merge-base", base, "HEAD"])
         # No common history is a branch that never came from this base — nothing to measure from,
         # and `base_branch` is then read as it always was.
         return out.strip() if rc == 0 else None

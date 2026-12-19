@@ -44,7 +44,8 @@ MUTATIONS = [
      '    return {"GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never", **base}'),
     ("the box's `_run` widens a caller's whole env with the process's, restoring what was "
      "scrubbed", WORKTREE,
-     '    base = os.environ if env is None else env\n',
+     # RE-PINNED 2026-12-19 (#400): with no env given, the base is the workload's scrubbed one
+     '    base = _scrubbed_env() if env is None else env\n',
      '    base = {**os.environ, **(env or {})}\n'),
 
     # 3. git only

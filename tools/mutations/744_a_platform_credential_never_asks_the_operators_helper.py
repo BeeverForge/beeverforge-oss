@@ -40,9 +40,6 @@ CLONE = _t("test_a_credentialed_clone_through_the_repo_cache_never_asks_the_oper
 FETCH = _t("test_a_credentialed_fetch_through_the_repo_cache_never_asks_the_operators_helper")
 HEAD = _t("test_the_remotes_head_asked_with_a_credential_never_asks_the_operators_helper")
 STORED = _t("test_a_call_that_authenticates_never_asks_the_operators_helper_to_store_the_token")
-WT_BASE = _t("test_the_worktree_boxs_forge_fetch_never_asks_the_operators_helper")
-WT_RESUME = _t("test_the_worktree_boxs_resume_fetch_never_asks_the_operators_helper")
-WT_REVIEW = _t("test_the_worktree_boxs_review_fetch_never_asks_the_operators_helper")
 CT_BASE = _t("test_the_container_boxs_forge_fetch_never_asks_the_operators_helper")
 CT_BRANCH = _t("test_the_container_boxs_branch_fetch_never_asks_the_operators_helper")
 MODULE_ENV = _e("test_a_modules_own_environment_is_kept_beside_the_cleared_helper")
@@ -70,7 +67,6 @@ OWNERS_BASE = ("tests/test_git_runs_as_the_repositorys_owner.py::"
 
 BUILDER = "beeverforge/gitcredential.py"
 CACHE = "beeverforge/runtime/repo_cache.py"
-WORKTREE = "beeverforge/adapters/sandbox/worktree.py"
 CONTAINER = "beeverforge/adapters/sandbox/container.py"
 AUTHORING_FILE = "beeverforge/product/authoring.py"
 PRODUCT_ONBOARD_FILE = "beeverforge/product/onboard.py"
@@ -123,7 +119,7 @@ MUTATIONS = [
      '                                          "HEAD"]))', STORED),
 
     ("no URL is read as carrying a credential", BUILDER,
-     '    return bool(USERINFO_URL.search(url or ""))', "    return False", WT_BASE),
+     '    return bool(USERINFO_URL.search(url or ""))', "    return False", CT_BASE),
 
     ("every URL is read as carrying a credential, so a `forge: local` path loses the person's "
      "own configuration", BUILDER,
@@ -132,7 +128,7 @@ MUTATIONS = [
     # ── the worktree box ───────────────────────────────────────────────────────────────────────
     ("the boxes' forge environment clears no helper", BUILDER,
      "    return {**base, **helper_cleared(base)}",
-     "    return None", WT_BASE),
+     "    return None", CT_BASE),
 
     ("a module's own environment is handed back with every helper still in it", BUILDER,
      "    return forge_env(remote_url, env) or dict(env)", "    return dict(env)", PROBE),
@@ -141,21 +137,9 @@ MUTATIONS = [
      "    base = os.environ if env is None else env",
      "    base = os.environ", MODULE_ENV),
 
-    ("the worktree box reads the forge's base asking the operator's helper", WORKTREE,
-     '                                    f"refs/heads/{base_branch}"]), timeout=180,\n'
-     "                       env=gitcredential.forge_env(remote_url))",
-     '                                    f"refs/heads/{base_branch}"]), timeout=180)', WT_BASE),
-
-    ("the worktree box's resume fetch asks the operator's helper", WORKTREE,
-     '                                        f"+{branch}:refs/remotes/origin/{branch}"]), '
-     "timeout=180,\n"
-     "                           env=gitcredential.forge_env(remote_url))",
-     '                                        f"+{branch}:refs/remotes/origin/{branch}"]), '
-     "timeout=180)", WT_RESUME),
-
-    ("the worktree box's review fetch asks the operator's helper", WORKTREE,
-     "                                timeout=180, env=gitcredential.forge_env(remote_url))",
-     "                                timeout=180)", WT_REVIEW),
+    # RETIRED 2026-12-19 (#400): the worktree box's three fetches run in the host's own repository,
+    # as the rebase's below, so no configuration file a helper could be in is read. The one a
+    # deployment sets through the environment is a row of the #400 plan.
 
     # RETIRED 2026-12-19 (#382): the rebase's fetch, both boxes', runs in the host's own repository
     # and reads no configuration file a helper could be in. The one a deployment sets through the
