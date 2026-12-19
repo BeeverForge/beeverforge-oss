@@ -486,6 +486,10 @@ def _pause_refused_said(branch: str, refused: str) -> str:
             f"partial work is not on the forge, so the resume starts fresh from the base.")
 
 
+#: How the card's sentence about a repair pass that timed out begins (#452).
+_A_REPAIR_RAN_OUT_OF_TIME = "The repair pass ran past its time limit and was ended. "
+
+
 def _where_the_work_is(branch: str, outcome: str, kept: Path | None = None,
                        refusal: str = "", *, by_hand: str = "fix the gate there by hand") -> str:
     """The park note's last sentence: where the agent's work is, and what Resume then does, or
@@ -516,6 +520,17 @@ def _where_the_work_is(branch: str, outcome: str, kept: Path | None = None,
             f"git's words), and the box's copy of the work was discarded when the job ended, so "
             f"the work is lost and a Resume starts fresh from the base. Check the forge's push "
             f"credential before resuming, or the next push fails the same way.")
+
+
+@dataclass
+class _OpenPass:
+    """A repair pass over an OPEN pull request, as the keep of a timed-out attempt needs it
+    (#452): the pull request, whether a person asked for the pass, and the commit the branch was
+    at before its agent ran ("" when git could not say, None until it was asked)."""
+
+    pr_url: str
+    human: bool
+    head_before: str | None = None
 
 
 @dataclass(frozen=True)
@@ -4308,6 +4323,7 @@ class JobRunner:
         except BaseException:
             self._give_back_the_product()
             raise
+        at = _OpenPass(pr_url=pr_url, human=human)
         try:
             self._the_box_opens_the_product(ticket, ws)
             # THE NOTES READ AFTER THIS PASS ARE ITS OWN, or none: never an earlier pass's file
@@ -4317,7 +4333,7 @@ class JobRunner:
             # writes a line: "the pass could not act" and "the pass rewrote the pull request" are
             # opposite facts, and the verdict's staleness turns on which one happened.
             before = self._pr_diff(ws, base)
-            head_before = self._head(ws)
+            head_before = at.head_before = self._head(ws)
             paths_before = self._pr_paths_or_none(ws, base)
 
             def as_left(res: RunResult) -> RunResult:
@@ -4433,6 +4449,7 @@ class JobRunner:
                     return held.model_copy(update={"code_changed": False})
             # THE BRANCH MAY HAVE MOVED UNDER THIS PASS (#11): it started from the tip it
             # fetched. What somebody pushed since is kept, or the pass holds, naming the branch.
+            self._unless_stopped("publish_branch after a repair")
             if (refused := self._publish(ticket, ws, branch)) is not None:
                 return as_left(self._hold(ticket, owner, refused,
                                           JobState.ON_HOLD, branch=branch, pr_url=pr_url))
@@ -4507,7 +4524,10 @@ class JobRunner:
                         gone[:census_policy.MAX_SHOWN], len(gone)))
                 because = " and ".join(why)
                 if pr_url:  # disarm the armed auto-merge so a later green CI can't land it
+                    # ASKED AFTER THE DISARM, NEVER BEFORE IT (#452): withdrawing a merge publishes
+                    # nothing, and a stop that skipped it would leave this push to land on green
                     self.forge.disable_auto_merge(pr=pr_url)
+                    self._unless_stopped("request_reviewers after a repair")
                     self.forge.request_reviewers(pr=pr_url, reviewers=self.manifest.reviewers)
                 self._emit(
                     ticket, "note",
@@ -4575,7 +4595,8 @@ class JobRunner:
             # standing on the pull request is withdrawn, and the watch is told so.
             if red_on_base:
                 if pr_url:
-                    self.forge.disable_auto_merge(pr=pr_url)
+                    self.forge.disable_auto_merge(pr=pr_url)  # before the stop is asked, as above
+                    self._unless_stopped("request_reviewers on a red base")
                     self.forge.request_reviewers(pr=pr_url, reviewers=self.manifest.reviewers)
                 self._emit(ticket, "note",
                            "red on the base too, so the merge is a person's: "
@@ -4603,6 +4624,8 @@ class JobRunner:
             return as_left(self._beside_a_running_agent(ticket, owner, ws, branch, exc,
                                                         pr_url=pr_url, merge_refused=True))
         finally:
+            # BEFORE THE WORKTREE GOES, as in `run` (#259, #452)
+            self._keep_what_the_attempt_wrote(ticket, ws, at=at)
             self._clean_up_the_box(ticket, ws)
             self._give_back_the_product()
             # the fetched knowledge bundle is a temp checkout — one leaked per job
@@ -6137,7 +6160,8 @@ class JobRunner:
                                        # T7: what the builder wrote in its outbox, never lost
                                        **self._the_outbox_carried(ws)))
 
-    def _keep_what_the_attempt_wrote(self, ticket: Ticket, ws: Workspace) -> None:
+    def _keep_what_the_attempt_wrote(self, ticket: Ticket, ws: Workspace,
+                                     at: _OpenPass | None = None) -> None:
         """Commit and push what the agent wrote when its attempt ran past its time limit and the
         job did not end (#259) — the work a timed-out pass did is otherwise lost with the worktree.
 
@@ -6153,7 +6177,11 @@ class JobRunner:
         over them (#11). The park the workflow makes resumes from that branch. A person's stop that
         arrives meanwhile ends the keeping as well (`Stop.request` clears it), and nothing more is
         pushed. NEVER RAISES: it runs in `run()`'s `finally`, where the walk's own outcome — a
-        result, a `JobStopped`, an error — is what leaves."""
+        result, a `JobStopped`, an error — is what leaves.
+
+        `at` IS A REPAIR PASS OVER AN OPEN PULL REQUEST (#452), whose push lands under a merge that
+        may be armed and a verdict about another head: `_may_keep_on_the_pull_request` says
+        whether it may go, and afterwards the card and the pull request say nobody read it."""
         stop = getattr(self, "stop", None)
         if stop is None:
             return
@@ -6169,7 +6197,19 @@ class JobRunner:
                     log.warning("BEEVERFORGE_ATTEMPT_LOCK_KEPT %s — %s", ws.branch, said)
                     self._say_on_ticket(ticket.id, said)
                     return
+                if at is not None and not self._may_keep_on_the_pull_request(ticket, ws, at):
+                    return
                 self._preserve_for_hold(ticket, ws, None)
+                if at is not None:
+                    pushed = self._preserve_outcome == "pushed"
+                    self._say_on_ticket(ticket.id, _A_REPAIR_RAN_OUT_OF_TIME + (
+                        f"What it wrote is on the pull request's branch `{ws.branch}`. No gate and "
+                        "no review has read it, so its automatic merge was withdrawn."
+                        if pushed else
+                        _where_the_work_is(ws.branch, self._preserve_outcome,
+                                           self._kept_after_cleanup(ws), self._preserve_refusal)))
+                    if pushed:
+                        self._republish_review(at.pr_url, review=None)  # about another head (#187)
             except JobStopped:
                 log.warning("BEEVERFORGE_ATTEMPT_KEEP_STOPPED %s — a person stopped the job while "
                             "its timed-out attempt was keeping its work; nothing more is pushed",
@@ -6181,6 +6221,39 @@ class JobRunner:
                 return
             log.warning("BEEVERFORGE_ATTEMPT_KEPT %s — the attempt ran past its time limit; what "
                         "its agent wrote: %s", ws.branch, self._preserve_outcome)
+
+    def _may_keep_on_the_pull_request(self, ticket: Ticket, ws: Workspace, at: _OpenPass) -> bool:
+        """Whether what a timed-out repair pass wrote may be pushed to its open pull request, the
+        armed merge withdrawn first (#452). When it may not, the card says what became of it.
+
+        NOT A PASS A PERSON ASKED FOR: its gates did not run, and when one of them is red nothing
+        is pushed either (`_the_adjusted_change_passes_its_gates`). NOT UNDER A MERGE THE FORGE
+        WOULD NOT WITHDRAW: none of the guards that read a finished pass ran (a silenced gate, a
+        deleted test), and the next green check would land it. A pass that wrote nothing leaves
+        everything as it was, the arming included."""
+        if at.head_before is None:
+            return False  # ended before its agent started
+        self._commit(ws, ticket)
+        if at.head_before and self._head(ws) == at.head_before:
+            return False
+        why = "the project's gates did not run on what it wrote"
+        if not at.human:
+            if not at.pr_url:
+                return True
+            try:
+                self.forge.disable_auto_merge(pr=at.pr_url)
+                return True
+            except Exception as exc:  # noqa: BLE001 — still armed: nothing unread goes under it
+                self._emit(ticket, "warning", "could not withdraw the automatic merge of "
+                           f"{at.pr_url} ({_withheld(str(exc), self._in_the_gates_reach())[:200]})")
+                why = ("the pull request's automatic merge could not be withdrawn, and no gate and "
+                       "no review has read what it wrote")
+        kept = self._kept_after_cleanup(ws)
+        where = (f" Its work is committed on the local branch `{ws.branch}` in the repository at "
+                 f"`{kept}` on this worker." if kept is not None else "")
+        self._say_on_ticket(ticket.id, f"{_A_REPAIR_RAN_OUT_OF_TIME}Nothing was pushed, because "
+                                       f"{why}. The pull request is as it was.{where}")
+        return False
 
     def _clear_the_lock_a_killed_git_left(self, ws: Workspace) -> str | None:
         """Remove the worktree's `index.lock` before the keep commits (#259, found on main's CI
@@ -7962,6 +8035,7 @@ class JobRunner:
         owed = (spent or 0.0) - getattr(self, "_cost_on_the_pr", 0.0)
         if review is _SECTION_AS_IT_STANDS and not owed and not account_passes and notes is None:
             return False  # nothing to say, so nothing is read
+        self._unless_stopped("edit the pull request's body")
         body = self.forge.pr_body(pr=pr_url)
         if body is None:
             # COULD NOT LOOK. Amending from a failed read would publish a body assembled out of

@@ -44,7 +44,7 @@ from beeverforge.adapters.forge.base import (
     rerun_check_of,
 )
 from beeverforge.adapters.sandbox.registry import installed_box_traits, remote_box
-from beeverforge.adapters.sandbox.stopping import Stop
+from beeverforge.adapters.sandbox.stopping import JobStopped, Stop
 from beeverforge.contracts import JobState, RunResult
 from beeverforge.contracts.checks import (
     NOTHING_RAN,
@@ -328,6 +328,15 @@ _A_STOPPED_JOB_ENDS_WITHIN = 60.0
 #: two pushes. Bounded for the same reason; a thread still keeping past it finishes on its own.
 _A_TIMED_OUT_ATTEMPT_KEEPS_WITHIN = 300.0
 
+#: How long a stop waits for a remote box's runner to answer that the job's task was ended (#452).
+_A_REMOTE_BOX_ENDS_WITHIN = 60.0
+
+#: THE STOP OF THE ACTIVITY THIS THREAD WORKS FOR (#452), set by `_heartbeat_while`, which hears
+#: it; `asyncio.to_thread` carries it into the work. Read where an activity builds a runner, where
+#: it launches on a remote box and before a step it takes on the forge itself, so a pass added to
+#: one of them hears the stop without being handed it. None outside such an activity.
+_THE_STOP: contextvars.ContextVar[Stop | None] = contextvars.ContextVar("the_stop", default=None)
+
 _WHY_THE_WORK_ENDS = {
     "not_found": "its workflow was ended in the engine (a stop)",
     "cancel_requested": "its workflow cancelled it",
@@ -391,12 +400,69 @@ async def _keep_the_work(work: asyncio.Task, stop, detail: str) -> None:
         work.exception()
 
 
-async def _end_the_work(work: asyncio.Task, stop, detail: str, details) -> None:
-    """Tell the runner thread, kill what it started, and wait (bounded) for it to clean up."""
+def _hearing_the_stop(runner):
+    """`runner`, told of this activity's stop, and its box with it (#452, `JobRunner.hears`)."""
+    stop = _THE_STOP.get()
+    if stop is not None:
+        runner.hears(stop)
+    return runner
+
+
+def _unless_stopped(step: str) -> None:
+    """`JobRunner._unless_stopped`, for a step an activity takes on the forge or on a remote box
+    itself, outside any runner (#452)."""
+    stop = _THE_STOP.get()
+    if stop is not None and stop.confirm():
+        _log.warning("BEEVERFORGE_JOB_STOPPED before %s — %s; nothing more is published", step,
+                     stop.why or "a person stopped the job")
+        raise JobStopped(step, stop.why)
+
+
+def _stop_the_box(inp) -> int:
+    """Stop what the job `inp` names left running on its REMOTE box; 0 for a local one."""
+    from beeverforge.runtime.temporal.io import default_sandbox
+
+    sandbox = inp.sandbox or default_sandbox()
+    if not installed_box_traits(sandbox).remote:
+        return 0
+    return remote_box(sandbox).stop(_box_for(
+        RunJobInput(project=inp.project, issue=inp.issue, sandbox=sandbox)))
+
+
+async def _end_the_remote_box(box, detail: str, details) -> None:
+    """End a stopped job's task on its remote box (#452). The workflow's `_cleanup` does it for a
+    job that failed, and never runs for one a person's stop terminated: the task went on, pushed
+    and merged.
+
+    NOT WHEN ONLY THE WORKER GOES (`worker_shutdown`), nor for an attempt that timed out, which
+    does not come here: the job goes on, and on a box whose launcher re-attaches the engine's next
+    attempt takes up the very task this would end. NEVER RAISES: the activity's answer is its
+    cancellation, and a task that could not be ended is said, because it goes on and it costs."""
+    if box is None or not (getattr(details, "not_found", False)
+                           or getattr(details, "cancel_requested", False)):
+        return
+    try:
+        ended = await asyncio.wait_for(asyncio.to_thread(_stop_the_box, box),
+                                       timeout=_A_REMOTE_BOX_ENDS_WITHIN)
+    except Exception as exc:  # noqa: BLE001 — see the docstring; a timeout is one of them
+        activity.logger.warning("BEEVERFORGE_REMOTE_STOP_FAILED %s — the job was stopped and its "
+                                "task on the %s box could not be ended (%s): it may still run, "
+                                "publish and cost, so end it there by hand", detail, box.sandbox,
+                                str(exc)[:200] or type(exc).__name__)
+        return
+    if ended:
+        activity.logger.info("%s — %s task(s) of the stopped job ended on its remote box", detail,
+                             ended)
+
+
+async def _end_the_work(work: asyncio.Task, stop, detail: str, details, box=None) -> None:
+    """Tell the runner thread, kill what it started, here or on the remote `box`, and wait
+    (bounded) for it to clean up."""
     why = next((_WHY_THE_WORK_ENDS[k] for k in _THE_WORK_ENDS if getattr(details, k, False)), "")
     activity.logger.warning("BEEVERFORGE_JOB_STOPPED %s — %s: the agent's processes are killed, "
                             "its worktree is removed and nothing more is published", detail, why)
     stop.request(why)
+    await _end_the_remote_box(box, detail, details)
     await asyncio.wait({work}, timeout=_A_STOPPED_JOB_ENDS_WITHIN)
     if not work.done():
         activity.logger.warning("BEEVERFORGE_JOB_STOPPED_LATE %s — the runner thread had not ended "
@@ -468,7 +534,7 @@ def _unasked(workflow_id: str, exc: BaseException) -> None:
                  str(exc)[:160] or type(exc).__name__)
 
 
-async def _heartbeat_while(fn, detail: str, *, tick=None, stop=None) -> RunResult:
+async def _heartbeat_while(fn, detail: str, *, tick=None, stop=None, box=None) -> RunResult:
     """Run blocking work in a thread while heartbeating every ~30s, so Temporal sees the
     activity is alive (a dead worker trips heartbeat_timeout instead of the full ceiling).
     On cancellation/timeout the pending thread-task is cancelled, never leaked (H7).
@@ -482,11 +548,15 @@ async def _heartbeat_while(fn, detail: str, *, tick=None, stop=None) -> RunResul
 
     IT MUST NEVER BE ABLE TO END THE WORK. A watcher raising here would cancel a pass that was
     perfectly healthy, so it is called defensively — the heartbeat is what keeps the activity
-    alive, and it is issued whether or not the tick succeeded."""
+    alive, and it is issued whether or not the tick succeeded.
+
+    `stop` is what `fn` hears when the job is stopped (`_THE_STOP`), and `box` the activity's
+    input, which names the job whose task on a remote box then has to end (#452)."""
     if stop is not None:
         # THE RUNNER ASKS THE ENGINE BEFORE IT PUBLISHES (review of #453): a heartbeat reaches the
         # server at most once a throttled minute, and a terminate is heard only then
         stop.ask = _the_engine_asked(asyncio.get_running_loop())
+        _THE_STOP.set(stop)
     work = asyncio.create_task(asyncio.to_thread(fn))
     try:
         while not work.done():
@@ -506,7 +576,7 @@ async def _heartbeat_while(fn, detail: str, *, tick=None, stop=None) -> RunResul
         if await _the_attempt_timed_out(details):
             await _keep_the_work(work, stop, detail)
         elif _the_work_must_end(details):
-            await _end_the_work(work, stop, detail, details)
+            await _end_the_work(work, stop, detail, details, box)
         raise
     finally:
         # the underlying Fargate task is stopped by the workflow's cleanup compensation
@@ -739,7 +809,7 @@ async def run_job(inp: RunJobInput) -> RunResult:
             inp.project, inp.issue, applied, _do_run_job(inp, run_id, watch=watch, stop=stop))),
         f"{inp.project}#{inp.issue} via {inp.sandbox}",
         tick=watch.tick if watch else None,
-        stop=stop,
+        stop=stop, box=inp,
     )
     try:
         # BOUNDED, BECAUSE NOTHING BEATS FOR IT: the loop above stopped beating when the job
@@ -1180,7 +1250,10 @@ def _remote_launch(project, kind: str, build_box: Callable[[dict[str, str]], Box
     env, references = box_launch_credentials(project, kind, runner)
     if references:
         launch["references"] = references
-    return runner.launch(build_box(references), extra_env={**extra_env, **env} or None, **launch)
+    _unless_stopped("launch on the remote box")
+    result = runner.launch(build_box(references), extra_env={**extra_env, **env} or None, **launch)
+    _unless_stopped("apply what the remote box handed back")  # its task was ended, or is void
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -4833,7 +4906,7 @@ async def adjust_pr(inp: AdjustInput) -> RunResult:
     applied = _this_activitys_event("handed-back")
     return await _heartbeat_while(
         lambda: _the_worker_applies(inp.project, inp.issue, applied, _run_adjust(inp, run_id)),
-        f"{inp.project}#{inp.issue} adjust"
+        f"{inp.project}#{inp.issue} adjust", stop=Stop(), box=inp
     )
 
 
@@ -4912,6 +4985,7 @@ def _the_review_comments(inp: AdjustInput) -> tuple[threads.Carried | None, RunR
 def _say_on_the_pull_request(forge, pr_url: str, body: str) -> None:
     """A comment on the pull request, best-effort: the pass is the act, and the note about it
     must not be what stops it."""
+    _unless_stopped("comment on the pull request")  # outside the `try`: no lost comment, a stop
     try:
         forge.review_pr(pr=pr_url, event="comment", body=body)
     except Exception as exc:  # noqa: BLE001 — the note is lost, the pass is not
@@ -4939,7 +5013,7 @@ async def review_pr(inp: ReviewPassInput) -> RunResult:
     return await _heartbeat_while(
         lambda: _the_worker_applies(inp.project, inp.issue, applied,
                                     _run_review_pass(inp, run_id)),
-        f"{inp.project}#{inp.issue} re-review"
+        f"{inp.project}#{inp.issue} re-review", stop=Stop(), box=inp
     )
 
 
@@ -4951,11 +5025,11 @@ def _run_review_pass(inp: ReviewPassInput, run_id: str | None = None) -> RunResu
         # `review=True`, ALWAYS. The repair path builds its runner with `review=False` because
         # its job is to write; here the reviewer IS the job, and a runner assembled without one
         # would answer "this deployment has no reviewer" about a deployment that has one.
-        return build_runner(
+        return _hearing_the_stop(build_runner(
             view, inp.issue, sandbox=inp.sandbox,
             image=_resolved_image(project, sandbox=inp.sandbox), review=True,
             repo_key=repo_key, change=inp.change,
-        ).review_pr(inp.issue, pr_url=inp.pr_url, decided_from=inp.decided_from)
+        )).review_pr(inp.issue, pr_url=inp.pr_url, decided_from=inp.decided_from)
 
     from beeverforge.observability.registry import journal_for
     from beeverforge.paths import events_file
@@ -5321,7 +5395,7 @@ async def repair_ci(inp: CiRepairInput) -> RunResult:
     applied = _this_activitys_event("handed-back")
     return await _heartbeat_while(
         lambda: _the_worker_applies(inp.project, inp.issue, applied, _run_ci_repair(inp, run_id)),
-        f"{inp.project}#{inp.issue} ci-repair"
+        f"{inp.project}#{inp.issue} ci-repair", stop=Stop(), box=inp
     )
 
 
@@ -5405,6 +5479,7 @@ def _rerun_what_the_change_does_not_touch(project, inp: CiRepairInput, repo: str
     paths = changed_paths(diff if isinstance(diff, str) else None)
     if paths is None or log_names_the_change(evidence, paths):
         return None
+    _unless_stopped("re-run the failed jobs")
     reran = rerun_failed_of(forge, inp.pr_url)
     if isinstance(reran, RerunRefused):
         activity.logger.warning("not every failed job of %s could be re-run, so an agent repairs "
@@ -5477,6 +5552,7 @@ def _rerun_after_a_pass_that_changed_nothing(forge_of, inp: CiRepairInput, resul
         activity.logger.warning("could not reach the forge of %s to re-run its failed jobs after a "
                                 "pass that changed nothing (%s)", inp.pr_url, str(exc)[:160])
         return result
+    _unless_stopped("re-run the failed jobs after the pass")
     reran = rerun_failed_of(forge, inp.pr_url)
     if reran is None:
         return result
@@ -5548,12 +5624,12 @@ def _run_ci_repair(inp: CiRepairInput, run_id: str | None = None, ci_log: str | 
         # the project — so a client who configured their own box got it everywhere EXCEPT the CI
         # repair, which is the shape of bug that surfaces on the second failure of the day and
         # looks like the repair agent being incompetent rather than the toolchain being absent.
-        passed = build_runner(
+        passed = _hearing_the_stop(build_runner(
             view, inp.issue, sandbox=inp.sandbox,
             image=_resolved_image(project, sandbox=inp.sandbox), review=False,
             repo_key=repo_key, change=inp.change,
-        ).repair_ci(inp.issue, ci_log, pr_url=inp.pr_url, human=human,
-                    **({"given": given} if given else {}))
+        )).repair_ci(inp.issue, ci_log, pr_url=inp.pr_url, human=human,
+                     **({"given": given} if given else {}))
         # A PASS THAT CHANGED NOTHING RE-RUNS ONCE (#756), on this door and the box's alike.
         return _rerun_after_a_pass_that_changed_nothing(lambda: _forge_for(project), inp, passed,
                                                         human=human)
@@ -6559,7 +6635,7 @@ async def promote_staging(inp: PromoteInput) -> RunResult:
     return await _heartbeat_while(
         lambda: _the_worker_applies(inp.project, inp.issue, applied, _run_promotion(
             inp.project, inp.issue, "staging", {}, run_id, sandbox=inp.sandbox)),
-        f"{inp.project}#{inp.issue} staging",
+        f"{inp.project}#{inp.issue} staging", stop=Stop(), box=inp,
     )
 
 
@@ -6591,7 +6667,7 @@ async def release_prod(inp: ReleaseInput) -> RunResult:
             run_id,
             sandbox=inp.sandbox,
         )),
-        f"{inp.project}#{inp.issue} release",
+        f"{inp.project}#{inp.issue} release", stop=Stop(), box=inp,
     )
 
 

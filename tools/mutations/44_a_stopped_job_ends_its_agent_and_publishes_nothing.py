@@ -103,8 +103,8 @@ MUTATIONS = [
      "    stop.request(why)\n", "    pass\n", MID_AGENT),
 
     ("`run_job` gives its runner no stop to hear", ACTIVITIES,
-     "    if stop is not None:\n        runner.hears(stop)\n",
-     "    if stop is not None:\n        pass\n", TEST),
+     "    if stop is not None:\n        runner.hears(stop)\n    # WHAT LIFTED",
+     "    if stop is not None:\n        pass\n    # WHAT LIFTED", TEST),
 
     # ── the cleanup ──
     # RE-PINNED 2026-11-09 (#259): a timed-out attempt keeps its work first, in the same places
