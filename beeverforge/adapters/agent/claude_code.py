@@ -127,7 +127,8 @@ _REPAIR = {
     "pool": (f"fix {POOL}: a JSON array with one {{\"id\": \"…\", \"token\": \"…\"}} per token "
              "(remove it to run on a single token instead)"),
     "none": ("run `claude setup-token` and put the result in CLAUDE_CODE_OAUTH_TOKEN (or "
-             "ANTHROPIC_API_KEY if you bill per token)"),
+             "ANTHROPIC_API_KEY if you bill per token; docs/ONBOARDING.md §1 says which one suits "
+             "which deployment)"),
 }
 
 
