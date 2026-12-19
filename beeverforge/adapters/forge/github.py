@@ -119,10 +119,11 @@ def _ci_status_from_checks(checks: list[dict], *, required: bool = False) -> str
     return "success"
 
 
-#: A workflow run as GitHub links a check it ran: `https://github.com/<owner>/<repo>/actions/runs/
-#: <run id>/job/<job id>` (recorded 2026-09-24). Another app's check run links to `/<repo>/runs/
-#: <id>`, and a commit status to wherever the app that posted it chose.
-_ACTIONS_RUN = re.compile(r"^https://github\.com/([^/]+/[^/]+)/actions/runs/(\d+)(?:/|$)")
+#: A workflow run as GitHub links a check it ran: `https://<host>/<owner>/<repo>/actions/runs/
+#: <run id>/job/<job id>` (recorded 2026-09-24), read after the host (`github_host.path_here`).
+#: Another app's check run links to `/<repo>/runs/<id>`, and a commit status to wherever the app
+#: that posted it chose.
+_ACTIONS_RUN = re.compile(r"([^/]+/[^/]+)/actions/runs/(\d+)(?:/|$)")
 
 #: GitHub not answering — a 5xx, as `gh api` says it (`HTTP 502: Bad Gateway`, `(HTTP 503)`). A
 #: claim that met one is read back or asked again, never refused (#749).
@@ -1175,11 +1176,12 @@ class GitHubForge(ForgeAdapter):
     def _repo_of_pr(self, pr: str) -> str:
         """The repository a pull request lives in: the one its URL names, else the configured one
         (C-18). For the ops that are NOT `gh pr …` — which resolves a URL itself — and so would
-        otherwise act on a same-numbered pull request, or the runs, of the DEFAULT repository."""
-        if "github.com/" in pr:
-            tail = pr.split("github.com/", 1)[1].split("/pull", 1)[0]
-            return tail if "/" in tail else self.repo
-        return self.repo
+        otherwise act on a same-numbered pull request, or the runs, of the DEFAULT repository.
+
+        THE HOST IS NOT COMPARED (#163): reading github.com alone sent every pull request of a
+        GitHub Enterprise Server to the default repository, the mistake this method is here for."""
+        named = re.match(r"(?:https?://)?[^/\s]+/([^/]+/[^/]+)/pull/", pr)
+        return named.group(1) if named else self.repo
 
     def update_branch(self, *, pr: str) -> bool:
         """Bring a BEHIND PR branch up to date with its base so auto-merge can proceed (the
@@ -1566,7 +1568,7 @@ class GitHubForge(ForgeAdapter):
                 continue
             if row.get("declared"):
                 continue  # its findings are a comment, not this run's log
-            named = _ACTIONS_RUN.match(str(row.get("url") or ""))
+            named = _ACTIONS_RUN.match(github_host.path_here(str(row.get("url") or "")))
             if named and named.group(1).lower() == repo.lower():
                 runs.setdefault(named.group(2), []).append(str(row.get("name") or ""))
         ordered = list(runs.items())
@@ -1578,9 +1580,9 @@ class GitHubForge(ForgeAdapter):
         rerun <id> --failed --repo <the pull request's repository>`, once per run. Answers the
         names of the checks whose run was re-run, and in `left` the red checks whose run was past
         the `_RUNS_READ` whose logs were read, so neither read nor re-run; `[]` when no red
-        required check is a run of this repository (a status, another app's check, a GitHub
-        Enterprise run URL `_ACTIONS_RUN` does not match). A run left past the bound is not a
-        refusal: refusing would launch the agent at once on the logs that named no changed file.
+        required check is a run of this repository (a status, another app's check, a run on
+        another host). A run left past the bound is not a refusal: refusing would launch the agent
+        at once on the logs that named no changed file.
 
         A RUN WHOSE FAILING LOG DOES NOT READ IS NOT RE-RUN. `failed_ci_logs` skips a run whose
         `gh run view --log-failed` fails or comes back empty, so the decision to re-run instead of
@@ -1823,7 +1825,7 @@ class GitHubForge(ForgeAdapter):
         request's own URL names."""
         from urllib.parse import quote
 
-        return (f"https://github.com/{self._repo_of_pr(pr)}/blob/{quote(commit)}/"
+        return (f"https://{self._host()}/{self._repo_of_pr(pr)}/blob/{quote(commit)}/"
                 f"{quote(path.lstrip('/'))}")
 
     def run_artefacts(self, *, run: str) -> list[dict]:

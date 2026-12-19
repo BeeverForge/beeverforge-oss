@@ -5136,7 +5136,8 @@ def _forge_reading_declared_checks(project, pr_url: str):
     try:
         import re as _re
 
-        named = _re.search(r"github\.com/([^/]+/[^/]+)/pull", pr_url or "")
+        # whatever the host: a GitHub Enterprise Server's pull request names its repository too
+        named = _re.match(r"https?://[^/]+/([^/]+/[^/]+)/pull/", pr_url or "")
         repo = named.group(1) if named else _ref_repo(project, "")[0]
         _path, manifest, _url, _token = _worker_checkout(project, repo)
     except Exception as exc:  # unreadable declarations: said, and the checks read as before
