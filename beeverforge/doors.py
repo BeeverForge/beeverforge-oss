@@ -75,10 +75,9 @@ def shipped_hosts() -> dict[str, set[str]]:
     always; Azure DevOps's are the three shapes `ado_coordinates` reads. Keyed by the forge
     table's rows, and a guard holds the keys equal to that table: a shipped kind with no entry here
     would be refused as foreign on its own host."""
-    import os
+    from beeverforge.adapters import github_host
 
-    github = {(os.environ.get("GH_HOST") or os.environ.get("GITHUB_HOST") or "github.com")
-              .strip().lower(), "github.com"}
+    github = {github_host.host(), github_host.PUBLIC}
     # THE LOCAL ROW OWNS NO HOST, AND THAT IS ITS ANSWER — an empty set, not a missing key. Its
     # repositories are paths, so no URL can be "on its host": every URL handed to a local project
     # is foreign to it, which is exactly what the caller should be told (ADR-0049 D3).

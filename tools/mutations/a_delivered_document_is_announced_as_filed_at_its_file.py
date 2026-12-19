@@ -55,8 +55,8 @@ MUTATIONS = [
      "        documents = {f.path: pr for f in files\n"),
 
     ("a file of another repository of the project is linked in the first one", GITHUB,
-     "        return (f\"https://github.com/{self._repo_of_pr(pr)}/blob/{quote(commit)}/\"\n",
-     "        return (f\"https://github.com/{self.repo}/blob/{quote(commit)}/\"\n"),
+     "        return (f\"https://{self._host()}/{self._repo_of_pr(pr)}/blob/{quote(commit)}/\"\n",
+     "        return (f\"https://{self._host()}/{self.repo}/blob/{quote(commit)}/\"\n"),
 
     ("…and on azure", AZURE,
      "        if not at_its_page or \"/_git/\" not in where:\n", "        if True:\n"),
