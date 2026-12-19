@@ -58,7 +58,7 @@ MUTATIONS = [
      "        ws.base_commit = started.base_sha  #", "        pass  #"),
 
     ("after a repaired rebase the base's change is read as the card's", MACHINE,
-     "                ws.base_commit = onto.under  #", "                pass  #"),
+     "ws.base_commit, met.gates = onto.under, \"green\"", "met.gates = \"green\""),
 
     ("the base is measured from its tip, not from where the branch stands", HOST,
      "        under = said(\"git merge-base\", run([*here, \"merge-base\", tip, commit], env=env))\n",

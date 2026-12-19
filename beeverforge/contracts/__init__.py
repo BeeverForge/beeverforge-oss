@@ -28,6 +28,7 @@ from beeverforge.contracts.review import AcceptanceCheck, Finding, ReviewResult
 from beeverforge.contracts.run import (
     AgentRunMetric,
     AgentRunResult,
+    ConflictRecord,
     RunResult,
     Suppression,
     ValidationResult,
@@ -39,6 +40,7 @@ __all__ = [
     "AcceptanceCheck",
     "AcceptanceCriterion",
     "AgentRunMetric",
+    "ConflictRecord",
     "AgentRunResult",
     "Component",
     "ComponentDocs",

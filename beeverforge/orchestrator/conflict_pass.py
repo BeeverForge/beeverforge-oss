@@ -46,6 +46,7 @@ def on_an_open_pull_request(job: JobRunner, ticket_ref: str, pr_url: str, *, aut
     job._names_tests, job._handed = _named(decided_from)
     job._no_mend_yet()
     job._agent_runs, job._cost_on_the_pr = [], 0.0  # this call's spend and nothing else (#310)
+    job._conflicts = []
     ticket = job.tracker.get_ticket(ticket_ref)
     owner = job._owner_of(ticket_ref)
     base = ticket.base_branch or job.manifest.base_branch
