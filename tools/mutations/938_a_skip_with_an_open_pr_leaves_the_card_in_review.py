@@ -24,6 +24,8 @@ OPEN = NEW + "::test_a_skip_with_an_open_pull_request_leaves_the_card_in_review"
 NO_PR = NEW + "::test_a_skip_with_no_pull_request_sends_the_card_to_the_backlog"
 EARLIER = NEW + "::test_a_park_that_names_no_pull_request_still_leaves_the_one_the_job_opened"
 CLOSED = NEW + "::test_a_pull_request_closed_outside_the_job_is_not_one_left_open"
+SKIP_AFTER_CLOSE = (NEW + "::test_a_skip_given_once_the_pull_request_was_seen_closed_leaves_"
+                    "none_open")
 ENDED = NEW + "::test_only_a_pull_request_not_seen_to_end_is_left_open"
 SECOND = NEW + "::test_a_second_press_of_skip_is_answered_and_writes_nothing_again"
 KEPT = NEW + "::test_every_tracker_keeps_a_card_with_an_open_pull_request_in_its_review_column"
@@ -111,7 +113,7 @@ MUTATIONS = [
     ("a pull request the job saw closed is left open because the park names its URL", WORKFLOW_PY,
      "        pr = \"\" if pr_closed else self._pr_left_open(result)\n",
      "        pr = \"\" if pr_closed else (result.pr_url or \"\")\n",
-     CLOSED),
+     SKIP_AFTER_CLOSE),
     ("a discard (PR closed) is treated as an open PR", WORKFLOW_PY,
      "                                        said, by_a_person=True, pr_closed=True)\n",
      "                                        said, by_a_person=True)\n",

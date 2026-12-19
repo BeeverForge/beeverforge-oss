@@ -66,10 +66,10 @@ MUTATIONS = [
      '        return (Column("needs_refinement"), *_said(facts), Forget())'),
 
     ("a person's skip is recorded with no ending", CATALOG,
-     "                                    tracker=tracker, board=board, facts=ended)\n"
-     "    return _refusal_of(moved) or _after_the_door(moved, said[\"it\"])",
-     "                                    tracker=tracker, board=board, facts=None)\n"
-     "    return _refusal_of(moved) or _after_the_door(moved, said[\"it\"])"),
+     "                                    tracker=tracker, board=board, facts=ended,\n"
+     "                                    event_id=left.get(\"event_id\", \"\"))\n",
+     "                                    tracker=tracker, board=board, facts=None,\n"
+     "                                    event_id=left.get(\"event_id\", \"\"))\n"),
 
     ("the job's own skip is settled with no ending", ACTIVITIES,
      "        facts[endings.ENDED] = await asyncio.to_thread(",

@@ -189,6 +189,31 @@ def test_only_a_pull_request_not_seen_to_end_is_left_open(named, earlier, ended,
     assert job._pr_left_open(park) == left
 
 
+async def test_a_skip_given_once_the_pull_request_was_seen_closed_leaves_none_open(monkeypatch):
+    """A person's skip and the pull request's closing can reach the job together: the park names the
+    pull request and the job has seen it end, so the settle is told none is left open."""
+    from beeverforge.runtime.temporal import workflow as wf
+
+    job = JobWorkflow()
+    job._job_pr, job._pr_end = PR, "closed"
+    settled: list[dict] = []
+
+    async def settle(params, state, note, **kw):
+        settled.append({"state": state, "note": note, **kw})
+
+    monkeypatch.setattr(job, "_settle", settle)
+    monkeypatch.setattr(wf.workflow, "patched", lambda _id: True)
+    monkeypatch.setattr(wf.workflow, "info", lambda: SimpleNamespace(run_id="run-1"))
+    park = RunResult(ticket_id="1", state=JobState.ON_HOLD, pr_url=PR)
+
+    await job._skip(JobParams(project=ROOM, issue="1", promote=False), park, HELD,
+                    by_a_person=True)
+
+    [said] = settled
+    assert said["state"] == JobState.SKIPPED and said["open_pr"] == "", said
+    assert "left open" not in said["note"] and "backlog" in said["note"], said["note"]
+
+
 async def test_a_second_press_of_skip_is_answered_and_writes_nothing_again(env, board, monkeypatch):
     """Two presses before the job hears the first: the second is answered from the card's record."""
     async def sent(*_a, **_k):
