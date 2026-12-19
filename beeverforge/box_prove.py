@@ -2788,8 +2788,9 @@ def _note_harness_recheck(proof: Proof, version: str) -> None:
     re-check that cannot start is not retried on every tick."""
     try:
         proof._harness_recheck_version = version
-    except Exception:  # noqa: BLE001 — a proof double may refuse attributes; the file still says
-        pass
+    except Exception as exc:  # noqa: BLE001 — a proof double may refuse attributes; the file says
+        log.info("could not remember the harness re-check on the proof object of %s (%s)",
+                 proof.project, str(exc)[:120])
     path = _harness_recheck_file(proof.project)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
