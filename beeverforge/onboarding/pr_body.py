@@ -164,6 +164,8 @@ def context_body(declaration: str, out: ContextOutcome, *, project: str,
     """The context repository's pull request. GIVING WAY, in this order: how the backfill ran and
     what each source's cost, from its end, then what is still a person's to commit, from the
     last."""
+    backfill = out.backfill or "not reached"
+
     def compose(backfill_room: int, todo_room: int) -> list[str]:
         rows = [f"`{declaration}` declares the product and which repositories implement it; the "
                 f"documents are the BACKFILL — what the code says the product is today, written to "
@@ -171,10 +173,10 @@ def context_body(declaration: str, out: ContextOutcome, *, project: str,
         if out.todo:
             rows += [*_shown([f"still yours to commit: {t}" for t in out.todo], todo_room,
                              "things to commit", _journal_of(project)), ""]
-        if backfill_room >= len(out.backfill):
-            return [*rows, f"Backfill mode: {out.backfill}."]
-        return [*rows, f"Backfill mode: {out.backfill[:backfill_room].rstrip()}…", "",
-                f"The first {backfill_room} of {len(out.backfill)} characters on how the backfill "
+        if backfill_room >= len(backfill):
+            return [*rows, f"Backfill mode: {backfill}."]
+        return [*rows, f"Backfill mode: {backfill[:backfill_room].rstrip()}…", "",
+                f"The first {backfill_room} of {len(backfill)} characters on how the backfill "
                 f"ran and what it cost fit this description; the rest: {_journal_of(project)}."]
 
-    return fitted(compose, [len(out.backfill), len(out.todo)], ceiling)
+    return fitted(compose, [len(backfill), len(out.todo)], ceiling)
