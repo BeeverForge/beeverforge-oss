@@ -20,6 +20,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from pathlib import Path
+from typing import NamedTuple
 
 from pydantic import BaseModel, Field
 
@@ -147,6 +148,52 @@ def requester_identity(asked_by: str) -> str:
 #: which is the exact opposite of what "we are not doing this" means.
 DROPPED = "dropped"
 _KNOWN_STATUS = {PROPOSED, ACCEPTED, SUPERSEDED, OBSERVED, DROPPED}
+
+#: The acts a person has on a requirement, by their NAMES IN THE ACTION CATALOGUE — the names a
+#: front end sends to `POST /api/v1/actions/{name}`.
+ACT_ACCEPT, ACT_DROP, ACT_BREAK_DOWN = "product_accept", "product_drop", "product_break_down"
+
+
+class StatusRule(NamedTuple):
+    """What one requirement status means, and what a person may do to a requirement in it."""
+
+    status: str
+    #: what the status says about the requirement, as a clause: "<status> — <meaning>."
+    meaning: str
+    #: what it allows, in words — read after "Allows:"
+    allows: str
+    #: the acts it allows, by catalogue name
+    acts: tuple[str, ...]
+
+
+#: WHAT EACH STATUS MEANS AND ALLOWS (#488, #1335) — ONE TABLE, in the order a list is read: a
+#: front end draws a row's buttons and the legend under the list from it, so the two cannot
+#: disagree, and so it need not copy it. It was written in `panel.html` alone; the server said none
+#: of it, and a front end that could not read it offered every act on every row.
+#:
+#: AN ALLOW-LIST, held to the acts by `tests/test_the_requirement_statuses_say_what_the_acts_do.py`:
+#: an act is listed for a status exactly when that act takes effect on a requirement in it —
+#: `product_accept` flips `proposed` and `observed` (an accepted one is already agreed, a
+#: superseded or dropped one is refused), `product_drop` takes back any status still in force,
+#: `accepted` included, and `product_break_down` files work for a promise alone.
+STATUS_RULES: tuple[StatusRule, ...] = (
+    StatusRule(PROPOSED, "a person asked for it and nobody has agreed it yet",
+               "Accept or Drop", (ACT_ACCEPT, ACT_DROP)),
+    StatusRule(OBSERVED, "read off the code; nobody has confirmed it",
+               "Accept or Drop", (ACT_ACCEPT, ACT_DROP)),
+    StatusRule(ACCEPTED, "agreed by a person: the promise the factory defends",
+               "Break down… to file its work, or Drop to take the promise back",
+               (ACT_BREAK_DOWN, ACT_DROP)),
+    StatusRule(SUPERSEDED, "a newer text replaced it",
+               "nothing — read the text that replaced it", ()),
+    StatusRule(DROPPED, "decided against, and nothing replaces it", "nothing", ()),
+)
+
+
+def status_words() -> list[dict]:
+    """`STATUS_RULES` as `GET /api/v1/vocabulary` answers it: `requirement_statuses`."""
+    return [{"status": r.status, "meaning": r.meaning, "allows": r.allows, "acts": list(r.acts)}
+            for r in STATUS_RULES]
 
 #: the scaffold shipped with a new documentation repo. It is not a requirement and must never be
 #: counted as one, or every corpus starts life with a permanently unfinished entry.

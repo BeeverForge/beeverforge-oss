@@ -31,6 +31,7 @@ from beeverforge.memory import store as loop_store
 from beeverforge.memory.ledger import KINDS, UNFILED, fold, waiting
 from beeverforge.product import unfiled
 from beeverforge.product.authoring import WriteResult
+from beeverforge.product.corpus import status_words
 from tests.test_a_refusal_is_not_an_answer import run
 
 T0, T1 = "2026-10-11T10:00:00+00:00", "2026-10-11T11:00:00+00:00"
@@ -201,7 +202,9 @@ def _painted(reqs) -> str:
     return run("nodes['#prodReqs']=node();nodes['#prodCount']=node();paintRequirements();"
                "return nodes['#prodReqs'].innerHTML", "paintRequirements", "reqStatusRules",
                "reqFiledLine", "reqNotFiledWhy",
-               stubs=f"let _prod={{reqs:{json.dumps(reqs)},reqFindings:[]}};")
+               stubs=f"let _prod={{reqs:{json.dumps(reqs)},reqFindings:[]}};"
+                     # the words the page is handed at render time (#1335)
+                     f"const VOCAB={{requirement_statuses:{json.dumps(status_words())}}};")
 
 
 def _row(n=66, status="accepted", left=0):

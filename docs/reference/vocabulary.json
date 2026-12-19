@@ -425,5 +425,46 @@
     "auto": "waiting for CI / the merge",
     "human": "waiting for your review and merge"
   },
-  "stream_ended": "ended"
+  "stream_ended": "ended",
+  "requirement_statuses": [
+    {
+      "status": "proposed",
+      "meaning": "a person asked for it and nobody has agreed it yet",
+      "allows": "Accept or Drop",
+      "acts": [
+        "product_accept",
+        "product_drop"
+      ]
+    },
+    {
+      "status": "observed",
+      "meaning": "read off the code; nobody has confirmed it",
+      "allows": "Accept or Drop",
+      "acts": [
+        "product_accept",
+        "product_drop"
+      ]
+    },
+    {
+      "status": "accepted",
+      "meaning": "agreed by a person: the promise the factory defends",
+      "allows": "Break down… to file its work, or Drop to take the promise back",
+      "acts": [
+        "product_break_down",
+        "product_drop"
+      ]
+    },
+    {
+      "status": "superseded",
+      "meaning": "a newer text replaced it",
+      "allows": "nothing — read the text that replaced it",
+      "acts": []
+    },
+    {
+      "status": "dropped",
+      "meaning": "decided against, and nothing replaces it",
+      "allows": "nothing",
+      "acts": []
+    }
+  ]
 }

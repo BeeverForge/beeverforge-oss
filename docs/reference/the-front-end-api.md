@@ -194,7 +194,7 @@ means any credential the deployment issued.
 | GET | `/api/v1/messages/{project}` | floor | what the factory has said to a project, and what it waits to hear |
 | GET | `/api/v1/metrics` | floor | spend by period, model, harness and role |
 | GET | `/api/v1/product/projects` | product | the projects that have a product role |
-| GET | `/api/v1/product/{project}/attachments` | product | what a message may carry, before a file is sent |
+| GET | `/api/v1/product/{project}/attachments` | product | what a message may carry, before a file is sent; for a conversation the query names (`room`, `session`), also the `files` sent in it, each `{id, name, type, size, filed}`, where `filed` is the path a person filed it to in the context repository and `""` when nobody did |
 | GET | `/api/v1/product/{project}/documents` | product | the product's documents as their ingestion found them |
 | GET | `/api/v1/product/{project}/search` | product | one product's published knowledge, searched with `q` and `limit`, in the product owner's ranking — a blank `q` finds nothing, a `q` past its declared length is a 400, and a project with no product role is the same 404 an unknown project is |
 | GET | `/api/v1/product/{project}/system` | product | one product's system layer as its context repository publishes it — components, links, interfaces and their operations, databases, queues, infrastructure, decision records and what could not be derived, every entry cited, names and never a value; `state` says `published`, `not-published` or `unreadable` with `why`, and the map's fields are null unless it was read; a project with no product role is the same 404 an unknown project is |
@@ -252,7 +252,14 @@ it is `past_the_merge` and, for a run that `ended` in it, the word; the `needs`,
 with their labels; the `board_stages` that a board's `column_keys` name, each with its `meaning`
 and whether `person_moves` a card there; the `deploys` a job's `deploy` takes; the `gate_answers`
 of a pull request waiting for a person; the `attention` states, the `merge_wait` sentences and
-`stream_ended`, the event a stream ends with (section 4). Everything but `brand` is the same on
+`stream_ended`, the event a stream ends with (section 4); and the `requirement_statuses`, one for
+each status a requirement can have, in the order a list is read: the `status`, what it `meaning`
+says about the requirement, what it `allows` in words, and the `acts` it allows by their names in
+the action catalogue (`product_accept`, `product_drop`, `product_break_down`). The acts are an
+allow-list: offer a requirement's row only the ones its status lists, and none for a status the
+table does not name. An act is listed when it takes effect: `product_accept` on `proposed` and
+`observed`, `product_drop` on every status still in force, `accepted` included, and
+`product_break_down` on `accepted` alone. Everything but `brand` is the same on
 every deployment of a version, and is committed as [`vocabulary.json`](vocabulary.json), which
 `python -m beeverforge.api.vocabulary` writes and a test holds to the code. A key a front end does
 not know is possible: this read only grows, so show it as it is.

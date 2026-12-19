@@ -185,7 +185,8 @@ def bench(monkeypatch, tmp_path):
     monkeypatch.setattr("beeverforge.api.product_chat.conversation_for",
                         lambda *_a, **_k: ("room:acme", ""))
     monkeypatch.setattr(attachments, "listed_in", lambda *_a, **_k: [
-        {"id": "f1", "name": "brief.pdf", "type": "pdf", "size": 1024, "filed": True}])
+        {"id": "f1", "name": "brief.pdf", "type": "pdf", "size": 1024,
+         "filed": "requirements/brief.md"}])  # the path `listed_in` sends, "" when unfiled (#1340)
 
     # the trackers' budgets and the metrics store. TWO TRAPS FOR A MODEL THAT CHANGES A BODY: a key
     # no model names (`used`), which a model that ignored extras would drop, and integral numbers

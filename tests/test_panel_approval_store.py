@@ -87,7 +87,8 @@ def test_cloud_approve_succeeds_from_the_injected_store(
     )
     assert r.status_code == 200 and r.json()["signaled"] is True
     assert engine == [
-        {"project": "p", "issue": "5", "version": "1.2.0", "approver": "alice", "comment": "ok"}
+        {"project": "p", "issue": "5", "version": "1.2.0",
+         "approver": "alice (via approvers-store)", "comment": "ok"}
     ]
     # the allowlist derivation is explicit in the log, not silent
     assert "BEEVERFORGE_PROD_ALLOWLIST_FROM_STORE" in caplog.text
