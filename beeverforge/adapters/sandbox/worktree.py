@@ -1299,8 +1299,11 @@ class WorktreeSandbox(SandboxAdapter):
         # `-b` CREATES the branch and fails when it already exists, which is exactly the case
         # `keep` describes: the branch is here and holds the work, so the worktree checks it out
         # rather than making a second one over the base.
+        # `--no-track`: cut from `origin/<branch>`, git would write the new branch's upstream into
+        # the configuration every job on this repository shares, where a read-only pass of another
+        # job is watched for changes (#525). Nothing here reads an upstream.
         add = (["worktree", "add", str(wt), branch] if keep
-               else ["worktree", "add", "-b", branch, str(wt), start])
+               else ["worktree", "add", "--no-track", "-b", branch, str(wt), start])
         # THE BOX MARKS ITS OWN ADD (#746, option A, chosen 2026-10-18). Git writes
         # `<admin>/locked` = `initializing\n` before the checkout and unlinks it after; a box killed
         # in between (SIGKILL of its process group, OOM, power loss, or `_run`'s timeout, which

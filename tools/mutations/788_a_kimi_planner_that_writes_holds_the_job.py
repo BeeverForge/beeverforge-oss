@@ -91,7 +91,7 @@ PAUSE = TEST + "::test_a_planner_that_writes_and_then_pauses_pushes_nothing"
 UNASKABLE = TEST + ("::test_a_workspace_that_cannot_be_asked_holds_the_job_rather_than_reading_as"
                     "_clean")
 UNASKABLE_AFTER = TEST + "::test_a_workspace_that_cannot_be_asked_after_the_pass_holds_the_job"
-WALLED = TEST + "::test_a_fingerprint_the_box_walled_is_not_read_even_with_all_four_lines_printed"
+WALLED = TEST + "::test_a_fingerprint_the_box_walled_is_not_read_even_with_every_line_printed"
 GIT_REFUSES = TEST + ("::test_a_workspace_git_refuses_holds_the_job_with_gits_exit_and_its_words"
                       "_once")
 SETUP_NOT_CHARGED = TEST + "::test_what_setup_leaves_in_the_tree_is_not_charged_to_the_planner"
@@ -249,8 +249,9 @@ MUTATIONS = [
      """'GIT_INDEX_FILE="$t" git add -u && """,
      CREATE),
     ("F2 HEAD is not read: the mark carries the tree in its place", PASS,
-     "        mark = Mark(tree=lines[-4], head=lines[-3], head_ref=lines[-2], branch=lines[-1])\n",
-     "        mark = Mark(tree=lines[-4], head=lines[-4], head_ref=lines[-2], branch=lines[-1])\n",
+     # RE-PINNED 2026-12-19 (#525), as U1 and U5 below: the mark is seven lines, the hooks' first
+     "        mark = Mark(tree=lines[-7], head=lines[-6], ",
+     "        mark = Mark(tree=lines[-7], head=lines[-7], ",
      COMMIT_AND_DELETE),
     ("F3 the mark is the porcelain, hashed, not the tree `git add -A` would commit", PASS,
      """'GIT_INDEX_FILE="$t" git add -A && GIT_INDEX_FILE="$t" git write-tree; rc=$?; '""",
@@ -258,10 +259,10 @@ MUTATIONS = [
      REWRITE_SETUP),
 
     # ── 3. could not see is never clean ──────────────────────────────────────────────────────────
-    ("U1 the exit code is ignored: a walled answer ending in the four lines reads as a mark",
+    ("U1 the exit code is ignored: a walled answer ending in the seven lines reads as a mark",
      PASS,
-     "    if rc == 0 and len(lines) >= 4:\n",
-     "    if len(lines) >= 4:\n",
+     "    if rc == 0 and len(lines) >= 7:\n",
+     "    if len(lines) >= 7:\n",
      WALLED),
     ("U2 an unreadable workspace before the pass no longer stops it being run", MACHINE,
      _HOLD_BEFORE, "",
@@ -275,8 +276,8 @@ MUTATIONS = [
      '                        after = before\n',
      UNASKABLE_AFTER),
     ("U5 the fingerprint goes on after git's first refusal (`|| exit` dropped)", PASS,
-     """'idx="$(git rev-parse --git-path index)" || exit; t=""",
-     """'idx="$(git rev-parse --git-path index)"; t=""",
+     """'idx="$(git rev-parse --git-path index)" || exit; '\n""",
+     """'idx="$(git rev-parse --git-path index)"; '\n""",
      GIT_REFUSES),
 
     # ── 4. the hold wins, names what was written, and pushes nothing ────────────────────────────
@@ -359,12 +360,12 @@ MUTATIONS = [
 
     # ── 8. what is measured is what is pushed (review round 2 on dc0efac4, point 2) ─────────────
     ("B1 the ref HEAD is on is not read: every mark says detached", PASS,
-     "head_ref=lines[-2], branch=lines[-1])\n",
-     "head_ref=DETACHED, branch=lines[-1])\n",
+     "head_ref=lines[-5], branch=lines[-4],\n",
+     "head_ref=DETACHED, branch=lines[-4],\n",
      OTHER_BRANCH.format("worktree")),
     ("B2 the job branch's commit is not read: every mark says absent", PASS,
-     "head_ref=lines[-2], branch=lines[-1])\n",
-     "head_ref=lines[-2], branch=ABSENT)\n",
+     "head_ref=lines[-5], branch=lines[-4],\n",
+     "head_ref=lines[-5], branch=ABSENT,\n",
      MOVES_BRANCH.format("worktree")),
     ("B3 the fingerprint is not told the job's branch: `$b` is empty", PASS,
      '    command = f"b={shlex.quote(ws.branch)}; {FINGERPRINT}"\n',
