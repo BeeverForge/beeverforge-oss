@@ -2060,9 +2060,26 @@ def _step_up_refusal(by: Actor, *, proof: str) -> Outcome | None:
                            f"{window} seconds — {answer.reason}")
 
 
+#: The log tag of an approval that used, or was sent, the approver store's name and password
+#: (ADR-0057 D5): the path is deprecated, and the line carries the remedy.
+APPROVERS_DEPRECATED = "BEEVERFORGE_APPROVERS_DEPRECATED"
+
+#: What the answer adds when the break-glass approved: the approver store's name and password.
+_DEPRECATED_NOTE = (" The approver/password path is deprecated — sign in and approve with your "
+                    "own credential.")
+
+
+def _not_used(subject_id: str) -> str:
+    """What the answer adds when a signed-in person's client also sent a name or a password."""
+    return (f" The approver name and password that were sent were not used: a production release "
+            f"is approved by the person signed in, {subject_id}, and those two fields are "
+            f"deprecated.")
+
+
 def _who_approves(by: Actor, allowed: list[str], *, approver: str, password: str,
-                  proof: str) -> tuple[str, bool, Outcome | None]:
-    """`(the approver to record, deprecated path used, None)` or `("", False, the refusal)`.
+                  proof: str) -> tuple[str, str, Outcome | None]:
+    """`(the approver to record, the deprecation notice for the answer or "", None)`, or
+    `("", "", the refusal)`.
 
     A SIGNED-IN PERSON IS THE APPROVER (#1231): they must hold the role, and anything typed into
     `approver`/`password` changes nothing — another person's name and password cannot rescue a
@@ -2070,6 +2087,13 @@ def _who_approves(by: Actor, allowed: list[str], *, approver: str, password: str
     valid approver-store login: it is another person's, and cannot be told from a borrowed one).
     The name-and-password path is the break-glass of a caller who is NOT signed in as a person
     (the CLI, a script on a shared token), and says so.
+
+    THE WORDS ARE ANSWERED, NOT DROPPED. A panel client from before this release, signed in,
+    still sends a name and a password. They decide nothing for a signed-in person, whatever they
+    are, so they are not checked; but the first pass dropped them in silence while the same client
+    on a shared token was told the path is deprecated (review of the first pass, finding 2). Now
+    both say so, in the answer and on the `APPROVERS_DEPRECATED` line, and a refusal says the
+    words did not help.
 
     A WINDOW CLOSES THE BREAK-GLASS. The first pass let it skip the window because it names
     nobody a provider could step up; a configured window was then bypassed with a store password
@@ -2081,25 +2105,35 @@ def _who_approves(by: Actor, allowed: list[str], *, approver: str, password: str
     named = getattr(by, "subject", None)
     subject = named if named is not None and named.known else None
     if subject is not None:
+        sent = bool(approver or password)
+        if sent:
+            log.warning("%s %s's client sent an approver name and password, which were not used: "
+                        "a production release is approved by the person signed in — update the "
+                        "client; those fields are removed in a later release",
+                        APPROVERS_DEPRECATED, subject.id)
         if not _holds_the_approver_role(subject, allowed):
             log.warning("BEEVERFORGE_APPROVAL_NOT_AN_APPROVER %s is not an approver here",
                         subject.id)
-            return "", False, refused(DENIED, f"{subject.id} is not an approver of this project — "
-                                              f"ask whoever owns the host to grant the role")
+            words = (", and the approver name and password that were sent were not used: they do "
+                     "not approve for somebody signed in as somebody else" if sent else "")
+            return "", "", refused(DENIED, f"{subject.id} is not an approver of this project"
+                                           f"{words} — ask whoever owns the host to grant the role")
         bad = _step_up_refusal(by, proof=proof)
-        return (subject.id, False, None) if bad is None else ("", False, bad)
+        if bad is not None:
+            return "", "", bad
+        return subject.id, (_not_used(subject.id) if sent else ""), None
     if not (approver and password):
-        return "", False, refused(
+        return "", "", refused(
             DENIED, "a production release is approved by a named person — sign in with your own "
                     "credential and hold the approver role")
     window = _step_up_window()
     if isinstance(window, str):
-        return "", False, refused(UNAVAILABLE, window)
+        return "", "", refused(UNAVAILABLE, window)
     if window:
         log.warning("BEEVERFORGE_APPROVAL_STEP_UP_REQUIRED a production approval by name and "
                     "password was refused: %s=%d asks for a step-up, which only a signed-in "
                     "person can make", STEP_UP_WINDOW_ENV, window)
-        return "", False, refused(
+        return "", "", refused(
             DENIED, f"this deployment asks whoever approves production to have proved who they "
                     f"are within the last {window} seconds ({STEP_UP_WINDOW_ENV}), and a name "
                     f"and a password from the approver store cannot be asked that — sign in with "
@@ -2107,15 +2141,11 @@ def _who_approves(by: Actor, allowed: list[str], *, approver: str, password: str
     from beeverforge.approvals import verify_approver
 
     if not verify_approver(approver, password, allowed):
-        return "", False, _approval_denied(approver)
-    log.warning("BEEVERFORGE_APPROVER_PASSWORD_DEPRECATED a production release was approved with "
-                "a name and a password from the approver store — sign in and approve with your "
-                "own credential; this path is removed in a later release")
-    return approver, True, None
-
-
-_DEPRECATED_NOTE = (" The approver/password path is deprecated — sign in and approve with your "
-                    "own credential.")
+        return "", "", _approval_denied(approver)
+    log.warning("%s a production release was approved with a name and a password from the "
+                "approver store — sign in and approve with your own credential; this path is "
+                "removed in a later release", APPROVERS_DEPRECATED)
+    return approver, _DEPRECATED_NOTE, None
 
 
 # ── approve_prod — answer the durable release gate ──────────────────────────────────────────────
@@ -2140,8 +2170,8 @@ async def _approve_prod(*, project: str, issue: str, version: str, by: Actor,
     found, bad = _project(project)
     if bad:
         return bad
-    approver, deprecated, bad = _who_approves(by, _prod_allowlist(found), approver=approver,
-                                              password=password, proof=proof)
+    approver, notice, bad = _who_approves(by, _prod_allowlist(found), approver=approver,
+                                          password=password, proof=proof)
     if bad:
         return bad
     client, bad = await _connected()
@@ -2169,10 +2199,9 @@ async def _approve_prod(*, project: str, issue: str, version: str, by: Actor,
     if bad:
         return bad
     return _after_the_door(moved, done(
-        f"#{issue}: production release ({version}) approved by {approver}."
-        f"{_DEPRECATED_NOTE if deprecated else ''}",
+        f"#{issue}: production release ({version}) approved by {approver}.{notice}",
         project=found.name, issue=issue, version=version, approver=approver, signaled=True,
-        **({"deprecated": True} if deprecated else {})))
+        **({"deprecated": True} if notice else {})))
 
 
 # ── promote — run the release in this process ───────────────────────────────────────────────────
@@ -2203,8 +2232,8 @@ async def _promote(*, project: str, issue: str, version: str, by: Actor, approve
     if bad:
         return bad
     p, manifest, forge = _forge_and_manifest(project)
-    approver, deprecated, bad = _who_approves(by, manifest.prod_approvers, approver=approver,
-                                              password=password, proof=proof)
+    approver, notice, bad = _who_approves(by, manifest.prod_approvers, approver=approver,
+                                          password=password, proof=proof)
     if bad:
         return bad
     # EACH AXIS ASKS ITS OWN (#162). `token_from_env()` was `BEEVERFORGE_BOT_TOKEN`, else a minted
@@ -2235,10 +2264,9 @@ async def _promote(*, project: str, issue: str, version: str, by: Actor, approve
 
     the_outcome_goes_through_the_door(p, f"#{issue.lstrip('#')}", result,
                                       tracker=getattr(runner, "tracker", None))
-    return done(f"#{issue}: {result.note or result.state.value}"
-                f"{_DEPRECATED_NOTE if deprecated else ''}",
+    return done(f"#{issue}: {result.note or result.state.value}{notice}",
                 project=p.name, issue=issue, state=result.state.value, note=result.note,
-                **({"deprecated": True} if deprecated else {}))
+                **({"deprecated": True} if notice else {}))
 
 
 # ── merge / adjust / discard — the human-gated PR becomes a question (#68, C-32) ────────────────
