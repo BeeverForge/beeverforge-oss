@@ -44,6 +44,14 @@ def failures_said(output: str) -> str:
     return _fitted(lines[first:other], "\n".join(lines[ends:]))
 
 
+def summary_said(output: str) -> str:
+    """From the last short summary on: where a run names its failed tests, and nothing a failing
+    test printed. "" when there is none."""
+    lines = output.splitlines()
+    starts = [i for i, line in enumerate(lines) if _SHORT_SUMMARY.match(line)]
+    return "\n".join(lines[starts[-1]:]) if starts else ""
+
+
 def _fitted(told: list[str], summary: str) -> str:
     whole = "\n".join(told) + (f"\n{summary}" if summary else "")
     if len(whole) <= MOST_CHARS:

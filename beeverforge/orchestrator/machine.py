@@ -99,7 +99,7 @@ from beeverforge.orchestrator import (
 from beeverforge.orchestrator.context import build_context
 from beeverforge.orchestrator.dropped_reads import reads_a_dropped_path
 from beeverforge.orchestrator.errors import SetupFailed, SpecValidationError
-from beeverforge.orchestrator.failed_tests_said import failures_said
+from beeverforge.orchestrator.failed_tests_said import failures_said, summary_said
 from beeverforge.orchestrator.merge_policy import (
     auto_but_for_the_look,
     format_review,
@@ -110,6 +110,9 @@ from beeverforge.orchestrator.outcomes import hands_back
 from beeverforge.orchestrator.read_only_pass import Unreadable, fingerprint, written
 from beeverforge.orchestrator.risk import assess as risk_assess
 from beeverforge.orchestrator.risk import of_attempt as risk_of_attempt
+from beeverforge.orchestrator.scoped_gate import Scoped
+from beeverforge.orchestrator.scoped_gate import scoped as scoped_command
+from beeverforge.orchestrator.scoped_tests import select as tests_covering
 from beeverforge.orchestrator.setup_failure import REPOSITORY, whose
 from beeverforge.orchestrator.size_rule import plan_over_rule, read_size_rule
 from beeverforge.orchestrator.validation import (
@@ -337,10 +340,14 @@ def _failure_log(validations: list[ValidationResult]) -> str:
     beside an ADVISORY gate whose tool is missing, where the brief would otherwise carry both.
     """
     return "\n\n".join(
-        f"$ {v.command}  (exit {v.exit_code})\n{v.failures or v.output_tail}"
+        f"$ {v.command}  (exit {v.exit_code}{_ran_only_said(v)})\n{v.failures or v.output_tail}"
         for v in validations
         if not v.passed and not v.unrunnable
     )
+
+
+def _ran_only_said(v: ValidationResult) -> str:
+    return f", on {len(v.ran_only)} of its tests and test files" if v.ran_only else ""
 
 
 def _never_ran(validations: list[ValidationResult]) -> list[ValidationResult]:
@@ -450,7 +457,8 @@ def _failing_gates_said(validations: list[ValidationResult],
         lines = [without_mentions(ln) for ln in [*shown, *command, *printed]]
         body = "\n".join(f"    {ln}" for ln in lines)
         failing_tests = f", {count} failing test{'s' if count > 1 else ''}" if shown else ""
-        blocks.append(f"`{v.name}` exited {v.exit_code}{failing_tests}:\n\n{body}")
+        blocks.append(f"`{v.name}` exited {v.exit_code}{_ran_only_said(v)}{failing_tests}:"
+                      f"\n\n{body}")
     if len(failing) > _GATES_NAMED:
         blocks.append(f"…and {len(failing) - _GATES_NAMED} more failing gate(s); the journal "
                       f"holds every one.")
@@ -2522,6 +2530,24 @@ _FAILED_TEST = re.compile(r"^(?:FAILED|ERROR) (\w[\w./-]*\.py)(?:::(\S*))?", re.
 _COUNTED = re.compile(r"\b(\d+) (?:failed|errors?)\b")
 
 
+def _tests_failed(gate: ValidationResult) -> set[tuple[str, str]]:
+    """The tests a red gate names as failing, all of them or none (`_failing_tests`), read from its
+    whole summary where it kept one: forty lines hold forty names."""
+    return _failing_tests(summary_said(gate.failures) or gate.output_tail)
+
+
+@dataclass
+class _WholeRun:
+    """The last run of the whole gates, when it was red and a repair of it can be checked on fewer
+    tests (#1124): the commit it ran on, the red gates and their commands, and the tests each
+    pytest gate failed. Every repair since is checked on what changed since that commit, so a test
+    an earlier repair broke stays among them."""
+
+    head: str
+    red: dict[str, str]
+    failed: dict[str, set[tuple[str, str]]]
+
+
 def _failing_tests(output: str) -> set[tuple[str, str]]:
     """The tests a gate's output names as failing, each as (file, the test's name inside it, or ""
     for a module that failed to load) — or an EMPTY set when it cannot say that it
@@ -3558,9 +3584,8 @@ class JobRunner:
                 self._commit(ws, ticket)
                 passes.append(PassAccount(kind=f"gate repair {attempts}", words=_pass_words(rep),
                                           head=self._head(ws)))
-                touched, validations = self._validate(ws, ticket)
-                needs_workflow = self._failures_read_only_dropped_paths(ws, validations)
-                compared = self._compare_with_base(ticket, ws, base, validations, needs_workflow)
+                touched, validations, needs_workflow, compared = self._gates_on_a_repair(
+                    ticket, ws, base, compared)
 
             if needs_workflow:
                 return self._hand_over_the_workflow_change(
@@ -4687,8 +4712,8 @@ class JobRunner:
             self._commit(ws, ticket)
             fixes.append(PassAccount(kind=f"adjust gate repair {attempts}",
                                      words=_pass_words(fix), head=self._head(ws)))
-            _, validations = self._validate(ws, ticket)
-            compared = self._compare_with_base(ticket, ws, base, validations, False)
+            _, validations, _, compared = self._gates_on_a_repair(
+                ticket, ws, base, compared, dropped=False)
         if _all_passed(validations):
             return validations, None, fixes, ()
         if compared and compared.settled:
@@ -7657,9 +7682,95 @@ class JobRunner:
             "worktree uncommitted; to commit one, name it in the card.",
         )
 
-    def _validate(self, ws: Workspace, ticket: Ticket, *,
-                  only_read: bool = False) -> tuple[list[str], list[ValidationResult]]:
-        """What the change touches, read into this runner, and the gates that answer for it.
+    def _gates_on_a_repair(
+            self, ticket: Ticket, ws: Workspace, base: str,
+            compared: base_red.BaseComparison | None, *, dropped: bool = True,
+    ) -> tuple[list[str], list[ValidationResult], bool, base_red.BaseComparison | None]:
+        """Check what a gate repair committed: first the tests it can have changed the answer of,
+        then, when those pass, every gate whole (#1124). A repair took two minutes and its check
+        half an hour, so a repair that missed is now known to have missed in minutes.
+
+        ONLY A RED IS TAKEN FROM THE SCOPED CHECK, and only one the whole gates have said too: a
+        gate that runs no pytest, or a test that failed in their last run and still does. Anything
+        else is settled by the whole gates: green, an exit nobody expected, red on what the base
+        fails too, and a red they never saw. That last one may be a test that fails only when it
+        is run apart from the others, which no repair of this card can mend.
+
+        Returns what the loop asks after every gate run: the touched components, the validations,
+        whether the failures read only what `_commit` dropped (never asked when not `dropped`),
+        and the comparison with the base."""
+        def asked(got: list[ValidationResult]):
+            needs = dropped and self._failures_read_only_dropped_paths(ws, got)
+            return needs, self._compare_with_base(ticket, ws, base, got, needs)
+
+        scoped, got = self._what_a_repair_can_change(ws, compared), []
+        if scoped:
+            try:
+                touched, got = self._validate(ws, ticket, scoped=scoped)
+            except Exception as exc:  # it only ever saves time: the whole gates answer instead
+                log.warning("the check of a repair on few tests did not run (%s): the whole gates "
+                            "are run", str(exc)[:160])
+            red = _failing_gates(got)
+            named = {v.name: _tests_failed(v) for v in red if v.ran_only}
+            known = [v for v in red
+                     if not v.ran_only or named[v.name] & self._whole_run.failed[v.name]]
+            if known and not _never_ran(got) and all(named.values()):
+                needs, again = asked(got)
+                if not needs and not (again and again.settled):
+                    return touched, got, needs, again
+        touched, got = self._validate(ws, ticket)
+        return touched, got, *asked(got)
+
+    def _what_a_repair_can_change(
+            self, ws: Workspace, compared: base_red.BaseComparison | None,
+    ) -> dict[str, Scoped | None] | None:
+        """For each gate the last whole run left red, the command that runs only the tests that
+        failed in it and those of the files changed since; None for that gate when it runs no
+        pytest, which is run whole. None for all of it when the whole gates have to be run:
+        nothing to scope, a changed file the map cannot place, a command it cannot rewrite.
+
+        Platform actions relied on, each failing to None: list the files changed since a commit
+        (`git diff --name-only` in the box), read the tree on this machine (`ws.host_path`, which
+        a box on another machine has not)."""
+        last, root = getattr(self, "_whole_run", None), getattr(ws, "host_path", None)
+        if last is None or root is None:
+            return None
+        try:
+            rc, out = self.sandbox.run(
+                workspace=ws, timeout=60,
+                command="git -c core.quotePath=false diff --name-only --no-ext-diff --no-renames "
+                        f"{last.head} HEAD --")
+            changed = out.splitlines()
+            covering = tests_covering(root, changed) if changed else []
+            if rc != 0 or covering is None:
+                return None
+            scoped = {
+                name: scoped_command(
+                    command, root=root, failed=last.failed[name], covering=covering,
+                    not_owed=compared.base_red_pairs if compared else ())
+                if name in last.failed else None
+                for name, command in last.red.items()}
+        except Exception as exc:  # unknown is "run everything", as before this existed
+            log.warning("could not choose the tests for a repair (%s): the whole gates are run",
+                        str(exc)[:160])
+            return None
+        return scoped if all(scoped[name] for name in last.failed) else None
+
+    def _a_whole_run(self, ws: Workspace, got: list[ValidationResult]) -> _WholeRun | None:
+        """What a red run of the whole gates leaves for the check of the repair that follows, or
+        None when no gate can be scoped: none runs pytest, or one of those names no failed test."""
+        red = {v.name: v.command for v in _failing_gates(got)}
+        failed = {v.name: _tests_failed(v) for v in _failing_gates(got)
+                  if base_red.runner_of(v.command)}
+        if not failed or not all(failed.values()) or not (head := self._head(ws)):
+            return None
+        return _WholeRun(head=head, red=red, failed=failed)
+
+    def _validate(self, ws: Workspace, ticket: Ticket, *, only_read: bool = False,
+                  scoped: dict[str, Scoped | None] | None = None,
+                  ) -> tuple[list[str], list[ValidationResult]]:
+        """What the change touches, read into this runner, and the gates that answer for it: all of
+        them whole, or only those in `scoped`, each as it says (`_what_a_repair_can_change`).
         `only_read` runs no gate: they ran already, and the base they are measured from moved."""
         if not only_read:
             self._set_state(ticket, JobState.VALIDATING)
@@ -7708,8 +7819,11 @@ class JobRunner:
         # would raise there, caught silently by that stage's own broad `except Exception`.
         profile = getattr(self, "_profile", None)
         promoted = profile.promoted_gates(self._risk.level) if profile is not None else frozenset()
-        return touched, self._run_validations(ws, touched, ticket, promoted_gates=promoted,
-                                              reach=self._in_the_gates_reach)
+        got = self._run_validations(ws, touched, ticket, promoted_gates=promoted, scoped=scoped,
+                                    reach=self._in_the_gates_reach)
+        if scoped is None:
+            self._whole_run = self._a_whole_run(ws, got)
+        return touched, got
 
     def _take_census(self, ws: Workspace) -> tuple[str, ...] | None:
         """Enumerate the project's tests, or None if it cannot be enumerated.
@@ -7861,6 +7975,7 @@ class JobRunner:
         self, ws: Workspace, touched: list[str], ticket: Ticket,
         *, promoted_gates: frozenset[str] = frozenset(),
         reach: Callable[[], tuple[str, ...]] = tuple,
+        scoped: dict[str, Scoped | None] | None = None,
     ) -> list[ValidationResult]:
         # `promoted_gates` ARRIVES AS A PARAMETER, NEVER A `self.` READ — see the comment at the
         # one production call site (`_validate`) for why: this method also runs as a plain
@@ -7870,8 +7985,11 @@ class JobRunner:
         # what a red gate printed (`_in_the_gates_reach`), asked only when one is red.
         results: list[ValidationResult] = []
         for name, raw in applicable_validations(touched, self.manifest).items():
+            if scoped is not None and name not in scoped:
+                continue
             gate = as_gate(raw)
-            cmd = gate.command
+            only = (scoped or {}).get(name)
+            cmd = only.command if only else gate.command
             # A scan measured in minutes must not borrow the test suite's wall, and a scanner that
             # hangs must not hold the floor for the test timeout.
             timeout = gate_timeout(gate, _VALIDATION_TIMEOUT)
@@ -7884,7 +8002,8 @@ class JobRunner:
             # `profile_gate_reason`'s refusal, before this method is ever called).
             advisory = gate.advisory and name not in promoted_gates
             vr = ValidationResult(
-                name=name, command=cmd, exit_code=rc, passed=(rc == 0),
+                name=name, command=gate.command, exit_code=rc, passed=(rc == 0),
+                ran_only=list(only.tests) if only else [],
                 output_tail="\n".join(out.splitlines()[-40:]),
                 failures=failures_said(out) if rc else "",
                 advisory=advisory, unrunnable=unrunnable,
@@ -7905,7 +8024,8 @@ class JobRunner:
                 ticket, "validation",
                 f"{name}: {'PASS' if vr.passed else ('COULD NOT RUN' if unrunnable else 'FAIL')}"
                 + (" · advisory" if advisory else "")
-                + (" · promoted by profile" if gate.advisory and not advisory else ""),
+                + (" · promoted by profile" if gate.advisory and not advisory else "")
+                + (" · only the tests the repair can have changed" if only else ""),
                 command=cmd, exit_code=rc, **kept,
             )
         return results

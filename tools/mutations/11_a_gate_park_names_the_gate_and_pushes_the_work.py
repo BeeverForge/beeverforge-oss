@@ -51,8 +51,9 @@ MUTATIONS = [
     # ── claim 1: what the note names ──────────────────────────────────────────────────────────
     ("the gate line drops the role, so the card says a gate failed and not which",
      MACHINE,
-     '        blocks.append(f"`{v.name}` exited {v.exit_code}:\\n\\n{body}")',
-     '        blocks.append(f"a gate exited {v.exit_code}:\\n\\n{body}")'),
+     # re-pinned for #1124: it says when only some of the gate's tests were run
+     '        blocks.append(f"`{v.name}` exited {v.exit_code}{_ran_only_said(v)}',
+     '        blocks.append(f"a gate exited {v.exit_code}{_ran_only_said(v)}'),
 
     ("the gate line drops the command",
      MACHINE,

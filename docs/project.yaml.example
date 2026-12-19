@@ -319,7 +319,7 @@ docs:
 # effort_budget_turns: 400      # default 400 — the agent's turn budget across the whole job
 
 # ── How many times the factory retries itself before asking a human ──────────
-# repair_max_attempts: 2              # default 2 — failed GATES (your tests, your linter)
+# repair_max_attempts: 5              # default 5 — failed GATES (your tests, your linter)
 # review_repair_max_attempts: 1       # default 1 — findings from the independent review
 # suppression_repair_max_attempts: 1  # default 1 — a gate the agent suppressed instead of fixing
 # recovery_max_attempts: 2            # default 2 — the job crashed rather than failed

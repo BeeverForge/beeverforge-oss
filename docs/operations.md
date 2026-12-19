@@ -70,8 +70,13 @@ Maps 1:1 to the `JobState` machine. `beeverforge run <project> <issue>` drives:
    commands in the sandbox and reads exit codes. Touched components come from the
    real diff.
 6b. **REPAIRING** (bounded) — if validation fails, the agent gets up to
-   `repair_max_attempts` fix passes (each: repair → commit → re-validate). Only if it
-   still fails does the job fail.
+   `repair_max_attempts` fix passes (5 unless the project says otherwise; each: repair →
+   commit → re-validate). Only if it still fails does the job fail.
+   Where the red gate runs `pytest`, a repair is checked first on the tests that failed and the
+   test files of what it changed, by the gate's own command. Green there, every gate runs in
+   full, and only that run lets the pull request open. The journal's `validation` event carries
+   the command that ran, and says `only the tests the repair can have changed` for a narrowed
+   one. The gates run in full straight away when a changed file cannot be matched to its tests.
    Each pass is handed the gate's output: for a `pytest` gate, everything it printed about the
    failed tests, at most 40,000 characters for each gate (past that the middle of the longest
    tracebacks is left out, and the text says so); for any other, its last 40 lines.

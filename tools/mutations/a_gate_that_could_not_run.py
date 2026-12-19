@@ -121,8 +121,9 @@ MUTATIONS = [
      "codebase never takes: an unrun gate proves nothing, so a green built on it is a claim "
      "nobody earned",
      "beeverforge/orchestrator/machine.py",
-     "                name=name, command=cmd, exit_code=rc, passed=(rc == 0),",
-     "                name=name, command=cmd, exit_code=rc, passed=(rc == 0 or bool(unrunnable)),"),
+     "                name=name, command=gate.command, exit_code=rc, passed=(rc == 0),",
+     "                name=name, command=gate.command, exit_code=rc, "
+     "passed=(rc == 0 or bool(unrunnable)),"),
 
     ("the journal says FAIL for a gate that never ran, which is what sends the operator to the "
      "diff instead of to the box",

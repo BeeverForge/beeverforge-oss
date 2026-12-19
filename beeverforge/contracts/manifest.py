@@ -700,8 +700,10 @@ class Manifest(BaseModel):
     reviewers: list[str] = Field(default_factory=list)  # requested on the human path
 
     # Bounded repair loop (ADR-0001 D-12): on failed validation the agent gets up to
-    # this many fix attempts before the job fails. 0 disables repair.
-    repair_max_attempts: int = Field(2, ge=0, le=10)
+    # this many fix attempts before the job fails. 0 disables repair. Five since #1124: a repair
+    # is checked on the tests it can have changed, not on the whole suite. The cost ceiling and
+    # the effort budget end the loop earlier.
+    repair_max_attempts: int = Field(5, ge=0, le=10)
 
     # Post-merge deploy WATCH (ADR-0005). When the project deploys itself via its own CI
     # (e.g. a GitHub Actions `deploy` workflow on push to main), the platform OBSERVES that

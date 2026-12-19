@@ -317,6 +317,11 @@ environments: {}          # map of name → target; e.g. {staging: {...}, prod: 
 # while believing it had one. The loader now says so out loud when a manifest declares them.
 # Use `max_cost_usd` for a real ceiling.
 
+# Bounded gate repair (ADR-0001 D-12). When one of YOUR gates fails, the executor gets this many
+# fix attempts before the card is handed to a human. Default 5; 0 disables. The cost ceiling and
+# the effort budget end the repairs earlier.
+repair_max_attempts: 5
+
 # Bounded review-repair (ADR-0006). On a REJECTED review with actionable findings, the
 # executor gets this many autonomous fix attempts (+ an independent re-review) before the PR
 # is handed to a human. Default 1 (the review is subjective — more rounds risk ping-pong);
