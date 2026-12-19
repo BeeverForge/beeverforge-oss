@@ -97,6 +97,23 @@ def test_any_other_failure_keeps_its_remedy(rc, out, said):
     assert said in _setup_of(out, rc).remedy
 
 
+def test_a_feed_the_restore_went_on_without_is_not_why_the_command_failed():
+    """NuGet says an unread source it may ignore in the same sentence, as a warning. Here the
+    compiler failed the command, and the remedy pointed at the proxy."""
+    found = _setup_of(REFUSED.replace("error NU1301", "warning NU1801")
+                      + "Shop.cs(3,1): error CS1002: ; expected [/src/Shop.csproj]\n")
+
+    assert found.message.splitlines()[0] == "`dotnet restore` exited 1"
+    assert "Three usual causes" in found.remedy
+
+
+def test_a_warning_s_status_is_not_taken_for_the_feed_s_that_failed():
+    found = _setup_of(NO_ROUTE + REFUSED.replace("error NU1301", "warning NU1801"))
+
+    assert found.message.splitlines()[0] == (
+        f"`dotnet restore` exited 1: the box could not read the feed {NUGET}")
+
+
 # ── running it ──────────────────────────────────────────────────────────────────────────────────
 
 @pytest.fixture
@@ -230,6 +247,17 @@ def test_the_restore_is_the_shell_s_alone(shop, tmp_path):
     out = _ask("cli", restore=True)
     assert out.ok and (tmp_path / "ran").exists(), out.message
     assert [f["ok"] for f in out.data["findings"] if f["check"] == "restore"] == [True]
+
+
+def test_a_word_that_is_not_true_or_false_is_refused(shop, tmp_path):
+    """`perform` refuses it for every row whose runner declares a `bool`, so `"true"` is never a
+    check that ran without the restore and said nothing of it."""
+    shop(f"touch {tmp_path / 'ran'}\n")
+
+    out = _ask("cli", restore="true")
+
+    assert not out.ok and "takes restore as true or false, not a string" in out.message
+    assert not (tmp_path / "ran").exists()
 
 
 def test_the_command_asks_for_it(shop, tmp_path):

@@ -3,8 +3,8 @@
 Run:  .venv/bin/python tools/mutate.py \
       tools/mutations/1289c_the_readiness_check_runs_the_restore.py
 
-Rows 1-6 are naming the feed, in the proof and in the check alike. Rows 7-10 are the run itself.
-Rows 11-17 are what the check says of it, and who may ask.
+Rows 1-7 are naming the feed, in the proof and in the check alike. Rows 8-11 are the run itself.
+Rows 12-19 are what the check says of it, and who may ask.
 """
 
 TEST = "tests/test_the_readiness_check_runs_the_restore.py"
@@ -39,6 +39,9 @@ MUTATIONS = [
     ("a feed out of reach is sent to look for a credential", PROVE,
      "    if any(feeds.values()):\n", "    if feeds:\n",
      TEST + "::test_a_feed_the_box_could_not_read_is_not_a_credential_s_fault"),
+    ("a feed the restore went on without is said to have failed it", PROVE,
+     "        if _WENT_ON.search(line):\n            continue\n", "",
+     TEST + "::test_a_feed_the_restore_went_on_without_is_not_why_the_command_failed"),
 
     ("the setup is not run", PROVE,
      "        return _setup_station(setup, image, lambda cmd, label: p.run_in_box(cmd),\n",
@@ -71,6 +74,10 @@ MUTATIONS = [
     ("any door may run the repository's commands", ROWS,
      "    if restore is True and not (by.via == \"cli\" and by.admin):\n", "    if False:\n",
      SHELL),
+    ("a word that is not true or false runs nothing and says nothing", ROWS,
+     "by: Actor, restore: bool = False) -> Outcome:\n",
+     "by: Actor, restore: object = False) -> Outcome:\n",
+     TEST + "::test_a_word_that_is_not_true_or_false_is_refused"),
     ("the row drops what was asked", ROWS,
      "                                         **({\"restore\": True} if restore is True else {}))\n",
      "                                         )\n", SHELL),

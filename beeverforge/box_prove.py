@@ -755,14 +755,19 @@ def _record_the_red_set(proof: Proof, p: Probes, gates: dict[str, list[str]]) ->
 _A_FEED = re.compile(r"(?:service index for source |from remote source ')(https?://[^\s']+?)'?\.?"
                      r"(?=\s|$)")
 _IT_REFUSED = re.compile(r"does not indicate success: (40[13])\b")
+#: A source the restore went on without: NuGet says it in the same sentence, as a warning (NU1801),
+#: and what failed the command is something else.
+_WENT_ON = re.compile(r"\bwarning(?:\s+NU\d+)?\s*:", re.IGNORECASE)
 
 
 def _unread_feeds(out: str) -> dict[str, str]:
-    """The package feeds a restore says it could not read, each with the status it refused with
-    ("" when it gave none). Without what a source's address may carry before its host."""
+    """The package feeds that FAILED a restore, each with the status it refused with ("" when it
+    gave none). Without what a source's address may carry before its host."""
     feeds: dict[str, str] = {}
     last = ""
     for line in (out or "").splitlines():
+        if _WENT_ON.search(line):
+            continue
         if named := _A_FEED.search(line):
             last = re.sub(r"//[^/@]*@", "//", named.group(1))
             feeds.setdefault(last, "")
