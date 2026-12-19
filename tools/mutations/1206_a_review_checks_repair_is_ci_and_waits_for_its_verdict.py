@@ -91,7 +91,8 @@ MUTATIONS = [
      '         if declared_checks else "") + "Produce your HandOff json."\n',
      '         if False else "") + "Produce your HandOff json."\n'),
     ("the diagnosis keeps a suggested `skip`", DIAGNOSIS,
-     "        return never_skip_findings(parse_handoff(_final_text(res), issue=num), declared_checks)\n",
+     "        return never_skip_findings(parse_handoff(_final_text(res), issue=num), "
+     "declared_checks)\n",
      "        return parse_handoff(_final_text(res), issue=num)\n"),
     ("the coordinator's `skip` stands for a declared check", ACTIVITIES,
      '    if advice.recommend.strip().lower() != "skip":\n'
