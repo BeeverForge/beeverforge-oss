@@ -61,6 +61,11 @@ RUN mkdir -p -m 755 /etc/apt/keyrings \
     && apt-get update && apt-get install -y --no-install-recommends gh tini procps \
     && rm -rf /var/lib/apt/lists/*
 
+# NO BUNDLED `tar` WITH A KNOWN HIGH FLAW THAT HAS A FIX npm CAN USE (#905). The base replaced its
+# npm's and pnpm's; the base is an ARG, so this image holds the same of whichever it is built on.
+COPY docker/replace-bundled-tar.sh /tmp/replace-bundled-tar.sh
+RUN sh /tmp/replace-bundled-tar.sh / && rm /tmp/replace-bundled-tar.sh
+
 # Bake the platform so `python -m beeverforge.runtime.boxed_job` works. The task needs the
 # core plus the two add-on packages (2026-08-26; the `sandbox` extra they replace is gone):
 # `beeverforge-aws` for the S3 session snapshot/restore that runs INSIDE the task
