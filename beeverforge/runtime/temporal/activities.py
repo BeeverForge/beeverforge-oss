@@ -6240,6 +6240,10 @@ async def settle_ticket(inp: HoldSyncInput) -> str:
                                 state.value, inp.issue)
         return "unknown-state"
     facts: dict = {"note": inp.note or "", "job_state": state.value}
+    if inp.pr_url:
+        facts["pr_url"] = inp.pr_url
+    if state is JobState.SKIPPED and inp.pr_left_open:
+        facts["pr_left_open"] = True
     why_it_failed = ""
     if inp.deploy:
         # THE WATCHED DEPLOY'S FACTS ON THE CARD'S RECORD (T3): which run failed, where, at which

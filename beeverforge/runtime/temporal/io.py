@@ -1076,6 +1076,11 @@ class HoldSyncInput(BaseModel):
     #: The job's pull request, for the ending row `record_outcome` writes (#609). `""` for an input
     #: recorded before this field, or a job that opened none.
     pr_url: str = ""
+    #: THE SKIPPED JOB'S PULL REQUEST IS STILL OPEN FOR A PERSON (#938): the card stays in the
+    #: review column and the settle comment says so, instead of returning to Backlog. False for
+    #: a skip with no open pull request, for a discard (the PR was closed) and for an input
+    #: recorded before this field.
+    pr_left_open: bool = False
     #: THE PARK THE WORKER ALREADY APPLIED, when the box handed it back (ADR-0055 D7, #414): the
     #: id of its transition in the card's record, so this reconcile is answered from that row and
     #: the card is not parked a second time. `""` — a park the workflow made itself (a crash, a
