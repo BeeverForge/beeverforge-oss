@@ -582,6 +582,35 @@ done
 echo "still there after $n kills:$found"; exit 1
 """
 
+#: ENDS EVERYTHING IN THE BOX BUT THE BOX (#506), for a stop: the container is the job's alone, so
+#: every process in it was started by the job, one that dropped the mark (`env -i`) included. All
+#: shell builtins, so it starts none of its own between two looks; a zombie runs nothing and is
+#: passed over. SPARES THE BOX: process 1 (the init) and the `sleep infinity` it runs (`_start`),
+#: whose end is the container's; `read` drops the NUL between its words. REFUSES WHERE PROCESS 1
+#: IS NOT THAT INIT: in any other process namespace the rest would not be the job's. Exit 0 says
+#: nothing is left.
+_END_THE_JOB = r"""
+{ read -r first </proc/1/cmdline; } 2>/dev/null
+case $first in *sleep*infinity*) ;; *) echo "its process 1 is not the box's own"; exit 3 ;; esac
+n=0
+while [ "$n" -lt 50 ]; do
+  n=$((n + 1)); found=
+  for d in /proc/[0-9]*; do
+    pid=${d#/proc/}; line=
+    if [ "$pid" = 1 ] || [ "$pid" = "$$" ]; then continue; fi
+    { read -r line <"$d/cmdline"; } 2>/dev/null
+    [ "$line" = sleepinfinity ] && continue
+    { read -r line <"$d/stat"; } 2>/dev/null || continue
+    line=${line##*) }
+    case ${line%% *} in Z | X) continue ;; esac
+    found="$found $pid"; kill -9 "$pid" 2>/dev/null
+  done
+  [ -z "$found" ] && exit 0
+  sleep 0.1 2>/dev/null || sleep 1
+done
+echo "still there after $n kills:$found"; exit 1
+"""
+
 #: Said after a refused `docker run` whose daemon had no init to give the box (#532): Docker ships
 #: one, and podman's docker-compatible socket needs `catatonit` and refuses the run without it.
 _NO_INIT_BINARY = (" — the box is started with `--init` (#532), and this daemon has no init binary "
@@ -589,13 +618,13 @@ _NO_INIT_BINARY = (" — the box is started with `--init` (#532), and this daemo
 
 
 class ContainerSandbox(SandboxAdapter):
-    #: WHETHER A STOP ENDS EVERY PROCESS THE JOB STARTED (#259, review of #504): it does not here.
-    #: The stop kills the `docker exec` client on the host; the process inside the container is the
-    #: daemon's, and ends only at `cleanup()`'s `docker rm -f`, after a timed-out attempt's keep.
-    #: So nothing the worker can read proves a git in the container has ended, and the keep leaves
-    #: an `index.lock` it finds there and says so (`JobRunner._clear_the_lock_a_killed_git_left`).
-    #: Read through `getattr`, as `kept_after_cleanup` is: a box that does not say is not trusted.
-    stop_ends_its_processes = False
+    #: WHETHER A STOP ENDS EVERY PROCESS THE JOB STARTED (#259, review of #504). The kill on the
+    #: host reaches the `docker exec` client and the daemon keeps the process, so this box ends the
+    #: container's own before a timed-out attempt keeps its work (#506, `_the_job_is_over`), and
+    #: `Stop.kill_clean` says whether it could. A stop that keeps nothing needs no more than
+    #: `cleanup()`'s `docker rm -f`. Read through `getattr`, as `kept_after_cleanup` is: a box that
+    #: does not say is not trusted (`JobRunner._clear_the_lock_a_killed_git_left`).
+    stop_ends_its_processes = True
 
     def __init__(
         self,
@@ -1224,6 +1253,8 @@ class ContainerSandbox(SandboxAdapter):
         started = self._started = Started(stop) if stop is not None else None
         for name, mark in (started.env() if started is not None else {}).items():
             env_flags += ["-e", f"{name}={mark}"]
+        if stop is not None:
+            stop.inside = self._the_job_is_over
         proc = subprocess.Popen(
                 # `sh -c`, NEVER `sh -lc`. A login shell sources the CLIENT IMAGE's /etc/profile
                 # and /etc/profile.d/* before the command — arbitrary third-party code running
@@ -1262,14 +1293,27 @@ class ContainerSandbox(SandboxAdapter):
         mark inside the container. A box that is no longer running holds nothing to end."""
         if not started.end():
             return "its `docker exec` was still there after it was killed"
-        mark = f"{COMMAND_VAR}={started.mark}"
-        rc, out = self._docker("exec", self._container, "sh", "-c", _END_THE_COMMAND, "sh", mark)
+        return self._end_inside(_END_THE_COMMAND, f"{COMMAND_VAR}={started.mark}")
+
+    def _the_job_is_over(self) -> bool:
+        """End everything the job runs in the container, for a stop that keeps its work (#506):
+        the keep must not commit beside it, nor clear a lock it holds."""
+        left = self._end_inside(_END_THE_JOB)
+        if left:
+            log.warning("BEEVERFORGE_JOB_STOP_INSIDE %s — a stop could not confirm that every "
+                        "process of the job ended in its container: %s", self._container, left)
+        return not left
+
+    def _end_inside(self, script: str, *args: str) -> str:
+        """Run one of the two sweeps above in the container: "" when nothing it looks for is left,
+        which is also a container that no longer runs, else what is wrong."""
+        rc, out = self._docker("exec", self._container, "sh", "-c", script, "sh", *args)
         if rc == 0:
             return ""
         running = self._docker("inspect", "-f", "{{.State.Running}}", self._container)
         if running[0] == 0 and running[1].strip() == "false":
             return ""
-        return f"the box could not end it ({' '.join(out.split())[:300] or f'exit {rc}'})"
+        return f"the container answered ({' '.join(out.split())[:300] or f'exit {rc}'})"
 
     def tail(self) -> list[str] | None:
         """Never None: `docker exec` is a local subprocess and the daemon relays the container

@@ -495,13 +495,14 @@ async def test_a_box_that_does_not_say_is_not_trusted_with_the_lock(origin_and_r
 
 
 def test_each_box_says_whether_its_stop_ends_its_processes():
-    """The two local boxes say it, and say it truthfully: the container box's stop ends the
-    `docker exec` client only (its `run` docstring), the worktree box's ends what it ran."""
+    """The two local boxes say it, and say it truthfully: the worktree box's stop ends what it ran
+    on this host, and the container box ends what runs in its container before the keep (#506,
+    `tests/test_a_stop_ends_what_runs_in_the_container.py`)."""
     from beeverforge.adapters.sandbox.container import ContainerSandbox
     from beeverforge.adapters.sandbox.worktree import WorktreeSandbox
 
     assert WorktreeSandbox.stop_ends_its_processes is True
-    assert ContainerSandbox.stop_ends_its_processes is False
+    assert ContainerSandbox.stop_ends_its_processes is True
 
 
 # ── whether the kill finished clean ─────────────────────────────────────────────────────────────

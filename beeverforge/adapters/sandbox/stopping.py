@@ -274,6 +274,11 @@ class Stop:
         #: Whether the last kill finished clean (`_kill_marked`, `_groups_gone`): nothing the job
         #: started is still running. The keep reads it before it clears a lock a killed git left.
         self.kill_clean = False
+        #: WHAT ENDS THE JOB WHERE THIS HOST'S KILL DOES NOT REACH (#506): set by a box whose
+        #: commands run elsewhere (the container box), answers whether nothing of the job is left
+        #: there. Asked by `keeping`, on the runner's thread: it may wait on a daemon, and
+        #: `request` runs on the loop every heartbeat of the worker beats on.
+        self.inside: Callable[[], bool] | None = None
 
     @property
     def requested(self) -> bool:
@@ -354,8 +359,13 @@ class Stop:
         and then the window does not open.
 
         NOT BEFORE THE KILL IS OVER (`_killing`): the keep's commands carry the job's mark, and a
-        sweep still running would kill them."""
+        sweep still running would kill them. Nor before what runs out of its reach was ended too
+        (`inside`, #506), whose answer is part of whether the kill finished clean."""
+        with self._killing:
+            inside = self.inside if self.keep else None
+        ended = inside is None or inside()
         with self._killing, self._lock:
+            self.kill_clean = self.kill_clean and ended
             self._keeping = self.keep
         try:
             yield self._keeping
