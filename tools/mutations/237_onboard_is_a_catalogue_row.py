@@ -110,6 +110,7 @@ _ONBOARD_ROW = ("| `onboard` | `project`, [`sources`], [`with_preview`], [`sandb
 #: A repository's preview step as the loop asks for it, from `try:` to `steps.append(preview)`.
 _THE_PREVIEW = (
     "            _go_on(abandoned, f\"proposing the preview of {repo}\")\n"
+    "            record.doing(f\"{repo}: proposing its preview\")\n"
     "            try:\n"
     "                preview = _preview_step(project, repo, outcome, open_preview)\n"
     "            except Exception as exc:\n"
