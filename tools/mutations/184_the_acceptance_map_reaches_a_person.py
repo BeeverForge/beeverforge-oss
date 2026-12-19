@@ -64,7 +64,12 @@ MUTATIONS += [
      '        "acceptance": [{"criterion": (c.criterion or "")[:200], "status": c.status,\n'
      '                        "executed_by": getattr(c, "executed_by", None) or "",\n'
      '                        "proof": getattr(c, "proof", None) or "",\n'
-     '                        "would_verify": (getattr(c, "would_verify", None) or "")[:160]}\n'
+     '                        "would_verify": (getattr(c, "would_verify", None) or "")[:160],\n'
+     '                        # THE REASON A CRITERION WAS NOT PASSED (the platform writes it when it\n'
+     '                        # holds one for a document nobody could read): without it the hold says\n'
+     '                        # "1 unknown" and nobody can say which, or why. Bounded, and only here.\n'
+     '                        **({"evidence": (getattr(c, "evidence", None) or "")[:300]}\n'
+     '                           if c.status != "passed" else {})}\n'
      '                       for c in (getattr(review, "acceptance", None) or [])[:12]],\n',
      ""),
 

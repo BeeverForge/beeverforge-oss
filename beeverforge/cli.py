@@ -1995,6 +1995,7 @@ def knowledge_build(
 
     from beeverforge.factory import resolve_repo_path
     from beeverforge.knowledge import build_bundle, write_bundle
+    from beeverforge.knowledge.bundle import BundleOverCeiling
     from beeverforge.runtime.card_repo import _runner_view
 
     project = _get_project(name)
@@ -2008,7 +2009,11 @@ def knowledge_build(
     commit = _git_head(repo)
     generated_at = datetime.now(UTC).isoformat()
     bundle = build_bundle(repo, commit=commit, generated_at=generated_at)
-    dest = write_bundle(bundle, repo)
+    try:
+        dest = write_bundle(bundle, repo)
+    except BundleOverCeiling as exc:
+        typer.echo(f"✗ {exc}")
+        raise typer.Exit(1) from None
     if dest is None:
         # Sources unchanged → the bundle on disk already describes reality. Writing anyway would
         # only churn the provenance stamps, and in the post-merge pipeline that churn is a commit
@@ -2280,7 +2285,9 @@ def onboard_cmd(
                                      help="Another repository of this product, owner/name "
                                           "(repeatable). The registry's own repo is always "
                                           "included"),
-    sandbox: str = typer.Option("container", help="Which box proves each repository"),
+    sandbox: str = typer.Option(None, help="Which box proves each repository (default: the one "
+                                           "this deployment runs — BEEVERFORGE_SANDBOX, else the "
+                                           "container)"),
     skip_context: bool = typer.Option(False, "--skip-context",
                                       help="Only the source repositories — leave the context "
                                            "repository and the backfill for later (§9)"),
@@ -2326,8 +2333,9 @@ def onboard_cmd(
     # process, and tells this terminal each line as it goes; what stays here is the summary of the
     # document it answers, and the handover
     with onboard.in_this_shell(_stage):
-        outcome = _perform("onboard", project=name, sources=list(source or []), sandbox=sandbox,
-                           with_preview=with_preview, skip_context=skip_context)
+        outcome = _perform("onboard", project=name, sources=list(source or []),
+                           sandbox=_box_kind(sandbox), with_preview=with_preview,
+                           skip_context=skip_context)
     if not outcome.ok:
         typer.echo(f"✗ {outcome.message}")
         raise typer.Exit(2 if outcome.code in (INVALID, NOT_FOUND) else 1)
@@ -4115,6 +4123,7 @@ def bot_token(
     import httpx
 
     from beeverforge.adapters.github_app import AppKeyDoesNotSign, mint_installation_token
+    from beeverforge.adapters.github_host import api_address
 
     # A FAILED MINT IS A SENTENCE (#217): a key that cannot sign, GitHub's refusal and an
     # unreachable API each ended in a traceback. Branched on TYPE only, never on an exception's
@@ -4144,7 +4153,7 @@ def bot_token(
     except httpx.TransportError as exc:
         typer.echo(f"✗ GitHub could not be reached to mint a token for installation "
                    f"{installation_id} of App {app_id} ({type(exc).__name__}) — {ids}, and that "
-                   "api.github.com is reachable from here", err=True)
+                   f"{api_address()} is reachable from here", err=True)
         raise typer.Exit(1) from None
     # THE TOKEN ON STDOUT, THE MEANING ON STDERR — so `$(beeverforge bot-token)` still captures
     # exactly the token while a human at a terminal is told what they are looking at. Without

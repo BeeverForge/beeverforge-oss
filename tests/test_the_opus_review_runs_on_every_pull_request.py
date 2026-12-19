@@ -1458,16 +1458,17 @@ NOT_LOGGED_IN = (ROOT / "tests" / "fixtures" / "claude_cli" / "2.1.328"
 #: A finished answer to the step's first call, which picks the files the review reads.
 SELECTION = json.dumps({"type": "result", "subtype": "success", "is_error": False,
                         "modelUsage": {"claude-opus-5-5": {}}, "result": "",
-                        "structured_output": {"paths": []}})
+                        "structured_output": {"paths": [], "names": []}})
 
-#: A `claude` that reads its prompt and answers its first `FAKE_FROM - 1` calls with
-#: `FAKE_SELECTION` and an exit of 0, and every later one with `FAKE_STDOUT`, `FAKE_STDERR` and
-#: `FAKE_EXIT`.
+#: A `claude` that writes down its prompt and its arguments, and answers its first `FAKE_FROM - 1`
+#: calls with `FAKE_SELECTION` and an exit of 0, and every later one with `FAKE_STDOUT`,
+#: `FAKE_STDERR` and `FAKE_EXIT`.
 FAKE_CLAUDE = """#!/bin/sh
-cat > /dev/null
 here="$(dirname "$0")"
 calls=$(( $(cat "$here/claude-calls" 2>/dev/null || echo 0) + 1 ))
 echo "$calls" > "$here/claude-calls"
+cat > "$here/claude-prompt-$calls"
+for argument; do printf '%s\\0' "$argument"; done > "$here/claude-arguments-$calls"
 if [ "$calls" -lt "${FAKE_FROM:-1}" ]; then printf '%s' "$FAKE_SELECTION"; exit 0; fi
 printf '%s' "$FAKE_STDOUT"
 printf '%s' "$FAKE_STDERR" >&2
@@ -1476,24 +1477,27 @@ exit "$FAKE_EXIT"
 
 
 def _review_with_opus(runner: Runner, bed: the_git_bed.Bed, *, stdout: str = "",
-                      stderr: str = "", exit: int = 1,
-                      at_call: int = 1) -> subprocess.CompletedProcess:
-    """The step `Review with Opus`, whole, on a checkout of one commit, with a `claude` that
-    answers its call number `at_call` and every one after it with `stdout`, `stderr` and
-    `exit`."""
-    source = the_git_bed.a_card_repository(bed, runner.work / "source")
+                      stderr: str = "", exit: int = 1, at_call: int = 1,
+                      selection: str = SELECTION,
+                      source: Path | None = None) -> subprocess.CompletedProcess:
+    """The step `Review with Opus`, whole, on a checkout (of one commit, or `source`, whose branch
+    `main` is the base), with a `claude` that answers its call number `at_call` and every one
+    after it with `stdout`, `stderr` and `exit`, and the ones before it with `selection`."""
+    source = source or the_git_bed.a_card_repository(bed, runner.work / "source")
     context = runner.work / "context"
     context.mkdir()
     (context / "changed-files.json").write_text("[]", encoding="utf-8")
+    (context / "pr.json").write_text(json.dumps({"baseRefOid": _git(source, "rev-parse", "main")}),
+                                     encoding="utf-8")
     temp = runner.tmp / "runner-temp"
     temp.mkdir(exist_ok=True)
     claude = temp / "claude"
     claude.write_text(FAKE_CLAUDE, encoding="utf-8")
     claude.chmod(0o755)
     return runner.run(_step("review", "Review with Opus"), PR_NUMBER="9",
-                      HEAD_SHA=_git(source, "rev-parse", "main"),
+                      HEAD_SHA=_git(source, "rev-parse", "HEAD"),
                       CLAUDE_CODE_OAUTH_TOKEN=TOKEN, FAKE_FROM=str(at_call),
-                      FAKE_SELECTION=SELECTION, FAKE_STDOUT=stdout, FAKE_STDERR=stderr,
+                      FAKE_SELECTION=selection, FAKE_STDOUT=stdout, FAKE_STDERR=stderr,
                       FAKE_EXIT=str(exit))
 
 
@@ -1575,3 +1579,231 @@ def test_an_answer_with_no_verdict_the_review_can_publish_says_so(runner, git_be
     assert said.startswith("::error::Opus answered, but not with a verdict and a report the "
                            "review can publish: subtype success; models claude-opus-5-5.")
     assert "gh workflow run opus-semantic-review.yml -f pr=9" in said
+
+
+# ── the review reads what it judges, and asks for no change on what it did not read (#1197) ──────
+
+#: What all the selected files together may take of the prompt, and what each could take before.
+ROOM, EACH = 18 * 16_000, 16_000
+LONG = "src/machine.py"
+
+
+def _numbered(name: str, count: int, width: int = 60) -> list[str]:
+    """`count` lines that name themselves, so a test can ask which of them were shown."""
+    return [f"{name}_{n:05} = {'x' * width!r}" for n in range(1, count + 1)]
+
+
+def _a_long_file(*, changed: bool) -> str:
+    """A file of 6,000 lines, about 480 KB: the pull request changes line 4,000 and removes 4,500,
+    and `_do_preflight`, 90 lines that nobody changes, opens at line 5,001."""
+    lines = _numbered("line", 6000)
+    lines[5000:5090] = ["def _do_preflight(", "    card,", ") -> None:",
+                        *(f"    reads_the_manifest_{n:03}()" for n in range(4, 91))]
+    if changed:
+        lines[3999] = "the_changed_line = True"
+        del lines[4499]
+    return "\n".join(lines) + "\n"
+
+
+def _a_pull_request_to_read(bed: the_git_bed.Bed, runner: Runner) -> Path:
+    """`source` at the head of a branch that changes `LONG`, and whose `.gitattributes` says no
+    file has a diff, beside files the review cannot give whole, or at all."""
+    def build(where: Path, _env: pytest.MonkeyPatch) -> None:
+        the_git_bed.a_card_repository(bed, where)
+        (where / "src").mkdir(exist_ok=True)
+        (where / "docs").mkdir(exist_ok=True)
+        for always in ("CONTRIBUTING.md", "docs/architecture.md"):
+            (where / always).write_text("how the project works\n", encoding="utf-8")
+        (where / LONG).write_text(_a_long_file(changed=False), encoding="utf-8")
+        (where / "src/short.py").write_text("\n".join(_numbered("short", 300)), encoding="utf-8")
+        (where / "src/huge.txt").write_text("y" * 1_000_001, encoding="utf-8")
+        (where / "src/logo.bin").write_bytes(BINARY)
+        (where / "src/bundle.js").write_text(
+            "\n".join(["first", "z" * 400_000, *_numbered("after", 100)]), encoding="utf-8")
+        for n in range(15):
+            (where / f"src/other_{n:02}.py").write_text(
+                "\n".join(_numbered(f"other_{n:02}", 600)), encoding="utf-8")
+        _git(where, "add", "-A")
+        _git(where, "commit", "-q", "-m", "what main holds")
+        _a_branch(where, "changes", "main",
+                  {LONG: _a_long_file(changed=True), ".gitattributes": "* -diff\n"},
+                  "one line changed and one removed")
+
+    return bed.copy("the-opus-review-reads-a-long-file", runner.work / "source", build)
+
+
+def _answer(verdict: str = "pass", findings: list | None = None, **more: object) -> str:
+    return json.dumps({"type": "result", "subtype": "success", "is_error": False,
+                       "modelUsage": {"claude-opus-5-5": {}}, "result": "",
+                       "structured_output": {"verdict": verdict, "report": "THE REPORT",
+                                             "findings": findings or [], **more}})
+
+
+def _what_it_read(runner: Runner, bed: the_git_bed.Bed, paths: list[str],
+                  names: list[str] | None = None) -> tuple[str, dict[str, str]]:
+    """The list of what was not shown and each selected file's text, from the prompt of the
+    review's second call, after a first call that asked for `paths` and `names`."""
+    selection = json.loads(SELECTION)
+    selection["structured_output"] = {"paths": paths, "names": names or []}
+    ran = _review_with_opus(runner, bed, stdout=_answer(), exit=0, at_call=2,
+                            selection=json.dumps(selection),
+                            source=_a_pull_request_to_read(bed, runner))
+    assert ran.returncode == 0, ran.stdout + ran.stderr
+    prompt = (runner.tmp / "runner-temp" / "claude-prompt-2").read_text(encoding="utf-8")
+    listed, *shown = prompt.split("--- context/not-shown.txt ---\n", 1)[1].split("\n--- '")
+    return listed, dict(one.split("' ---\n", 1) for one in shown)
+
+
+def test_a_long_file_is_read_around_its_change_and_the_names_asked_for(runner, git_bed):
+    """#1197'S DEFECT: 16,000 bytes from the top were 3% of the file, and neither the change nor
+    the function the review asked about was in them."""
+    listed, shown = _what_it_read(runner, git_bed, [LONG], ["_do_preflight"])
+    text = shown[LONG]
+
+    assert "the_changed_line = True" in text
+    for near in (3930, 3999, 4001, 4070, 4430, 4499, 4501, 4570):
+        assert f"line_{near:05} " in text, near
+    assert "def _do_preflight(" in text and "reads_the_manifest_090()" in text
+    assert "line_00001 " in text, "what room is left is the top of the file's, as before"
+    assert "line_03700 " not in text and "line_06000 " not in text
+
+
+def test_what_is_not_shown_of_a_file_is_listed_by_its_lines(runner, git_bed):
+    """The lines a marker names are the lines it stands for, and the list has each gap."""
+    listed, shown = _what_it_read(runner, git_bed, [LONG], ["_do_preflight"])
+    head = _a_long_file(changed=True).splitlines()
+    given, gaps = [], []
+    for part in shown[LONG].split("[lines ")[1:]:
+        where, _, text = part.partition("]\n")
+        span, _, rest = where.partition(" of ")
+        first, last = (int(n) for n in span.split("-"))
+        if rest == f"{len(head)}: NOT SHOWN":
+            gaps.append(span)
+        else:
+            assert rest == str(len(head))
+            assert text.rstrip("\n").split("\n") == head[first - 1:last]
+        given.append((first, last))
+    assert given[0][0] == 1 and given[-1][1] == len(head)
+    assert all(after[0] == before[1] + 1 for before, after in zip(given, given[1:], strict=False))
+    assert len(gaps) >= 2
+    assert f"'{LONG}': lines {', '.join(gaps)} of {len(head)}\n" in listed
+
+
+def test_a_file_that_fits_is_given_whole_and_not_listed(runner, git_bed):
+    """`src/short.py` is 24 KB, which was cut at 16,000 bytes: the room short files leave is
+    shared."""
+    listed, shown = _what_it_read(runner, git_bed, ["src/short.py"])
+    assert "\n".join(_numbered("short", 300)) in shown["src/short.py"]
+    assert listed == "nothing: each selected file is whole\n"
+
+
+def test_a_line_too_long_to_fit_is_listed_and_hides_no_other(runner, git_bed):
+    """A minified bundle on one line: a line is given whole or not at all, and said."""
+    listed, shown = _what_it_read(runner, git_bed, ["src/bundle.js"])
+    assert "[lines 1-1 of 102]\nfirst\n" in shown["src/bundle.js"]
+    assert "\n".join(_numbered("after", 100)) in shown["src/bundle.js"]
+    assert "'src/bundle.js': lines 2-2 of 102\n" in listed and "zzz" not in shown["src/bundle.js"]
+
+
+def test_what_cannot_be_given_at_all_is_listed_too(runner, git_bed):
+    listed, shown = _what_it_read(runner, git_bed, ["src/huge.txt", "src/logo.bin", "src/gone.py"])
+    assert not {"src/huge.txt", "src/logo.bin", "src/gone.py"} & set(shown)
+    assert "'src/huge.txt': the whole of it, it exceeds 1 MB\n" in listed
+    assert "'src/logo.bin': the whole of it, it is a binary file\n" in listed
+    assert "'src/gone.py': unavailable, no such file at the head\n" in listed
+
+
+def test_the_files_share_one_bounded_room_and_none_gets_less_than_before(runner, git_bed):
+    paths = [LONG, *(f"src/other_{n:02}.py" for n in range(15))]
+    _, shown = _what_it_read(runner, git_bed, paths, ["_do_preflight"])
+    sizes = {path: len("\n".join(line for line in shown[path].splitlines()
+                                 if not line.startswith("[lines "))) for path in paths}
+    assert sum(sizes.values()) <= ROOM
+    assert all(size > EACH - 200 for size in sizes.values()), sizes
+
+
+def test_opus_is_given_no_tool_in_either_call(runner, git_bed):
+    """It reads what strangers wrote, in a step that holds the credential, and its answer is
+    published: it asks for text by name in its first call, and opens nothing itself."""
+    _what_it_read(runner, git_bed, [LONG])
+    for call in (1, 2):
+        arguments = (runner.tmp / "runner-temp" / f"claude-arguments-{call}").read_text(
+            encoding="utf-8").split("\0")
+        assert arguments[arguments.index("--tools") + 1] == ""
+        assert "--restricted" in arguments and "--strict-mcp-config" in arguments
+        assert arguments[arguments.index("--mcp-config") + 1] == '{"mcpServers":{}}'
+        assert arguments[arguments.index("--disallowedTools") + 1] == "mcp__*"
+        assert not [one for one in arguments if one.startswith("--allowed")]
+
+
+def test_the_review_is_told_that_what_it_did_not_read_is_not_a_defect(runner, git_bed):
+    _what_it_read(runner, git_bed, [LONG])
+    prompt = (runner.tmp / "runner-temp" / "claude-prompt-2").read_text(encoding="utf-8")
+    rules = " ".join(prompt.split("\n--- context/", 1)[0].split())
+    assert "Code you have not read is not a defect." in rules
+    assert "Ask for changes only for a verified finding." in rules
+    assert ("when a requirement cannot be judged without text you did not read, the verdict is "
+            "inconclusive, never pass.") in rules
+
+
+SEEN = {"finding": "`park` drops the card: src/machine.py:4000.", "verified": True}
+UNSEEN = {"finding": "Does `_do_preflight` read the manifest?\nIts end was not shown.",
+          "verified": False}
+
+
+@pytest.mark.parametrize("findings, title", [
+    ([UNSEEN], "Inconclusive"),
+    ([UNSEEN, SEEN], "Changes requested"),
+    ([SEEN], "Changes requested"),
+    ([], "Changes requested"),
+], ids=["none verified", "one verified", "all verified", "none listed"])
+def test_a_refusal_whose_every_finding_is_unverified_asks_questions_and_is_no_pass(
+        runner, git_bed, findings, title):
+    """From the model's answer to the status: what nobody verified asks for no change, and it
+    lets nothing through either."""
+    ran = _review_with_opus(runner, git_bed, exit=0, at_call=2,
+                            stdout=_answer("changes_requested", findings))
+    assert ran.returncode == 0, ran.stdout + ran.stderr
+    verdict, report = runner.outputs["verdict"], runner.outputs["report"]
+
+    runner.answers = {f"repos/{REPO}/pulls/9": _pull(9), f"repos/{REPO}/issues/9/comments": []}
+    ran = runner.run(_step("publish", "Update the PR"), PR_NUMBER="9", HEAD_SHA=HEAD,
+                     REVIEW_RESULT="success", VERDICT=verdict, REPORT_JSON=report)
+    assert ran.returncode != 0
+    status = next(call for call in runner.calls if f"statuses/{HEAD}" in " ".join(call))
+    assert "state=failure" in status and f"description={title}" in status
+    posted = (runner.tmp / "runner-temp" / "review.md").read_text(encoding="utf-8")
+    assert "THE REPORT" in posted
+    asks = "\n- Does `_do_preflight` read the manifest? Its end was not shown.\n"
+    assert (asks in posted) == (title == "Inconclusive")
+    assert ("Nothing here asks for a change." in posted) == (title == "Inconclusive")
+
+
+def test_an_answer_whose_findings_do_not_say_if_they_were_verified_is_not_published(
+        runner, git_bed):
+    said = _the_error(_review_with_opus(
+        runner, git_bed, exit=0, at_call=2,
+        stdout=_answer("changes_requested", [{"finding": "something"}])))
+    assert said.startswith("::error::Opus answered, but not with a verdict and a report")
+
+
+@pytest.mark.parametrize("secret", [TOKEN, OTHER_KEY], ids=["the step's own", "by its shape"])
+@pytest.mark.parametrize("where", ["report", "findings"])
+def test_a_credential_in_what_would_be_published_is_refused(runner, git_bed, where, secret):
+    """The findings are published too, so they are read for a credential as the report is."""
+    said = {"report": f"see {secret}",
+            "findings": [{"finding": f"see {secret}", "verified": False}]}[where]
+    ran = _review_with_opus(runner, git_bed, exit=0, at_call=2,
+                            stdout=_answer("changes_requested", **{where: said}))
+    assert ran.returncode != 0 and runner.outputs == {}
+    assert "Publishing refused." in ran.stderr and secret not in ran.stdout + ran.stderr
+
+
+def test_a_review_is_known_by_the_marker_and_the_status_it_had():
+    """Who waits for the review reads both: a merge watch finds its comment by the first line and
+    its verdict by the context (docs/project.yaml.example)."""
+    marker = "<!-- beeverforge-opus-semantic-review -->"
+    assert _workflow()["env"]["REVIEW_MARKER"] == marker
+    assert '-f context="opus/semantic-review"' in _step("publish", "Update the PR")
+    example = (ROOT / "docs" / "project.yaml.example").read_text(encoding="utf-8")
+    assert f'marker: "{marker}"' in example
