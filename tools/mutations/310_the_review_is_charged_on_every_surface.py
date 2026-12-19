@@ -71,6 +71,11 @@ MUTATIONS = [
      "self._handed.items()\n"
      "                             for t in names] or None,\n"
      "                agent_passes=list(passes) if pushed else [],\n"
+     # re-pinned for #1273: what became of each review thread travels with its result
+     "                threads=thread_answers(\n"
+     "                    given, (final_text(rep), rep.summary or \"\"), commit=self._head(ws) or \"\",\n"
+     "                    switch=self.manifest.resolve_review_threads,\n"
+     "                    clean=_without_credentials) if pushed else [],\n"
      "            )))\n",
      "            return as_left(RunResult(\n"
      "                ticket_id=ticket.id, state=JobState.PR_OPEN, branch=branch,\n"

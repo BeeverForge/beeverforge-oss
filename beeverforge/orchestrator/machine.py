@@ -69,6 +69,8 @@ from beeverforge.contracts.item_space import (
 from beeverforge.contracts.refinement import RefinementFinding, parse_missing_material
 from beeverforge.contracts.refs import canonical_ref
 from beeverforge.contracts.review import not_a_verdict, unread_words
+from beeverforge.contracts.review_threads import GivenThread
+from beeverforge.contracts.review_threads import answers as thread_answers
 from beeverforge.contracts.run import (
     AGENT_ACCOUNT_HEADING,
     AGENT_ACCOUNT_MAX,
@@ -4205,7 +4207,7 @@ class JobRunner:
             "collected": _listed_in(inventory, r.test)}) for r in rows]
 
     def repair_ci(self, ticket_ref: str, ci_log: str, pr_url: str = "", *,
-                  human: bool = False) -> RunResult:
+                  human: bool = False, given: tuple[GivenThread, ...] = ()) -> RunResult:
         """React to a red CI on the open PR (ADR-0004): check out the PR branch, let the
         executor fix it from the CI failure log, and re-push — the gate-repair loop's
         philosophy, sourced from GitHub CI instead of the sandbox gates. One pass; the
@@ -4358,6 +4360,8 @@ class JobRunner:
                     forge=forge_display_name(self.forge)))
             if threads.carried_in(ci_log):  # beside whatever the pass is about (#1271)
                 brief = replace(brief, instruction=brief.instruction + threads.INSTRUCTION)
+            if given:  # the review threads in those words, to be answered each (#1273)
+                brief = replace(brief, instruction=brief.instruction + threads.ANSWER_EACH)
             rep = self._repair(ws, self._build_context(ticket, ws), brief)
             for action in rep.actions:
                 self._emit(ticket, "agent_action", _without_credentials(action), role="executor")
@@ -4565,6 +4569,10 @@ class JobRunner:
                 named_tests=[NamedTest(criterion=n, test=t) for n, names in self._handed.items()
                              for t in names] or None,
                 agent_passes=list(passes) if pushed else [],
+                threads=thread_answers(
+                    given, (final_text(rep), rep.summary or ""), commit=self._head(ws) or "",
+                    switch=self.manifest.resolve_review_threads,
+                    clean=_without_credentials) if pushed else [],
             )))
         except AgentStillRunning as exc:
             return as_left(self._beside_a_running_agent(ticket, owner, ws, branch, exc,

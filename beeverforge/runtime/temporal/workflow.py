@@ -60,6 +60,7 @@ with workflow.unsafe.imports_passed_through():
         nothing_ran_note,
     )
     from beeverforge.contracts.project import ADJUST_PASSES
+    from beeverforge.contracts.review_threads import ThreadAnswer
     from beeverforge.contracts.run import (
         FAILURE_MAX,
         FROM_THE_FORGE,
@@ -97,6 +98,7 @@ with workflow.unsafe.imports_passed_through():
     from beeverforge.runtime import ci_park
     from beeverforge.runtime.temporal.activities import (
         adjust_pr,
+        answer_review_threads,
         back_up_product_state,
         card_adjusted,
         card_question_sweep,
@@ -186,6 +188,7 @@ with workflow.unsafe.imports_passed_through():
         THE_NAMED_CHECK_PASSED,
         AdjustedInput,
         AdjustInput,
+        AnswerThreadsInput,
         AskInput,
         BoxProveInput,
         CiRepairInput,
@@ -1961,6 +1964,8 @@ class JobWorkflow:
         # pass is a paid agent run holding the single-slot floor, so an uncapped adjust is a
         # human-driven infinite loop with the 14-day deadline as its only backstop.
         self._adjust_passes = 0
+        #: the review threads a pass answered whose reply or resolve is still to be made (#1273)
+        self._threads_left: list[ThreadAnswer] = []
         #: THE PASSES ASKED THROUGH THE GATE'S ADJUST ACT (a person's, the Tech Lead's), each with
         #: who asked and what it changed or put back: the description lists them beside the
         #: machine's own (`result.agent_passes`), which never held them
@@ -3279,6 +3284,28 @@ class JobWorkflow:
             await workflow.wait_condition(
                 lambda: bool(self._pr_end) or (heard and self._gate is not None), timeout=nap)
 
+    async def _answer_the_threads(self, params: JobParams, pr_url: str,
+                                  answers: Sequence[ThreadAnswer] = ()) -> None:
+        """The review threads a pass answered get their reply, and are resolved where they may be
+        (#1273). What the forge refused is kept for the next poll; nothing here stops the watch.
+
+        NOT PATCHED, because the recorded result decides it: only a pass run by this version carries
+        `threads`, so a history from before holds none and issues no new command. A later pass's
+        answer to a thread replaces the earlier one."""
+        due = {a.id: a for a in (*self._threads_left, *answers) if a.reply}
+        if not due:
+            return
+        self._threads_left = list(due.values())
+        try:
+            self._threads_left = await workflow.execute_activity(
+                answer_review_threads,
+                AnswerThreadsInput(project=params.project, pr_url=pr_url,
+                                   answers=self._threads_left),
+                start_to_close_timeout=timedelta(minutes=5), retry_policy=_RETRY)
+        except ActivityError as exc:
+            workflow.logger.warning("#%s: %d review thread(s) could not be answered (%s) — tried "
+                                    "again at the next poll", params.issue, len(due), exc)
+
     async def _the_mergeable_state(self, params: JobParams, result: RunResult, pr_url: str) -> str:
         """`pr_mergeable_state`, and the named check that rides on it (#1200).
 
@@ -3354,6 +3381,7 @@ class JobWorkflow:
                     ticket_id=result.ticket_id, state=JobState.ON_HOLD, pr_url=result.pr_url,
                     note="PR was closed without merging — needs a human",
                 )
+            await self._answer_the_threads(params, pr_url)  # what an earlier try left undone
             # WHAT THE CHECKS ARE, NOT ONLY THAT ONE IS RED (#184). `check_ci_status` answers one
             # word, and `failure` went straight to a repair below — so on a live Azure DevOps
             # deployment a rejected OPTIONAL policy (work-item linking, on a team that links none)
@@ -3567,6 +3595,7 @@ class JobWorkflow:
                 }
                 self._reviewed_again(rep)  # the pass's own reading of what it pushed (#155)
                 self._the_reviewed_code_is_still_here(rep)  # …or nothing was pushed at all (#179)
+                await self._answer_the_threads(params, pr_url, rep.threads)
                 if rep.state == JobState.PAUSED:
                     # The agent hit a usage limit DURING the CI repair. SAME single-line
                     # semantics as the main path (ADR-0010): a VISIBLE park (awaiting_action)
@@ -4107,6 +4136,7 @@ class JobWorkflow:
         # act on the instruction (#178) is the commonest way to get here having changed nothing,
         # and it must not cost the person the verdict they came to the gate to read.
         self._the_reviewed_code_is_still_here(passed)
+        await self._answer_the_threads(params, pr_url, passed.threads)
         if self._a_tree_holds_the_pass(passed, result, gate):
             self._adjust_passes -= 1  # no agent ran: the pass is not spent
             return passed

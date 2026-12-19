@@ -257,7 +257,7 @@ def _the_pass(monkeypatch, found):
     ran: list[str] = []
     monkeypatch.setattr(acts, "_forge_for", lambda project: forge)
     monkeypatch.setattr(acts, "ProjectRegistry", lambda: SimpleNamespace(get=lambda name: name))
-    monkeypatch.setattr(acts, "_run_ci_repair", lambda inp, run_id=None, ci_log=None: (
+    monkeypatch.setattr(acts, "_run_ci_repair", lambda inp, run_id=None, ci_log=None, given=(): (
         ran.append(ci_log), RunResult(ticket_id=inp.issue, state=JobState.PR_OPEN))[1])
     got = acts._run_adjust(AdjustInput(project="shop", issue="7", pr_url=PR, attempt=2,
                                        source=REVIEW_THREAD, by="ana"))
@@ -290,7 +290,7 @@ def test_a_pass_a_working_tree_held_says_on_the_pull_request_that_it_did_not_run
 
     held = branch_held("beeverforge/7", "/home/rui/review", main=False, locked=False,
                        repo="/home/rui/shop", rebuilt=True)
-    monkeypatch.setattr(acts, "_run_ci_repair", lambda inp, run_id=None, ci_log=None: RunResult(
+    monkeypatch.setattr(acts, "_run_ci_repair", lambda inp, run_id=None, ci_log=None, given=(): RunResult(
         ticket_id=inp.issue, state=JobState.ON_HOLD, note=held, hold_cause="tree",
         merge_refused=True, code_changed=False))
 
@@ -316,7 +316,7 @@ def test_a_pass_held_for_another_reason_does_not_say_it_did_not_run(monkeypatch)
                                   line=9)])
     monkeypatch.setattr(acts, "_forge_for", lambda project: forge)
     monkeypatch.setattr(acts, "ProjectRegistry", lambda: SimpleNamespace(get=lambda name: name))
-    monkeypatch.setattr(acts, "_run_ci_repair", lambda inp, run_id=None, ci_log=None: RunResult(
+    monkeypatch.setattr(acts, "_run_ci_repair", lambda inp, run_id=None, ci_log=None, given=(): RunResult(
         ticket_id=inp.issue, state=JobState.ON_HOLD, note="the agent asked which cart",
         hold_cause="", merge_refused=True, code_changed=False))
 
@@ -348,7 +348,7 @@ def test_a_persons_own_words_go_alone_when_no_thread_is_open(monkeypatch):
     ran: list[str] = []
     monkeypatch.setattr(acts, "_forge_for", lambda project: _Forge([]))
     monkeypatch.setattr(acts, "ProjectRegistry", lambda: SimpleNamespace(get=lambda name: name))
-    monkeypatch.setattr(acts, "_run_ci_repair", lambda inp, run_id=None, ci_log=None: (
+    monkeypatch.setattr(acts, "_run_ci_repair", lambda inp, run_id=None, ci_log=None, given=(): (
         ran.append(ci_log), RunResult(ticket_id=inp.issue, state=JobState.PR_OPEN))[1])
     acts._run_adjust(AdjustInput(project="shop", issue="7", pr_url=PR, instruction=" blue "))
     assert ran == ["blue"]
