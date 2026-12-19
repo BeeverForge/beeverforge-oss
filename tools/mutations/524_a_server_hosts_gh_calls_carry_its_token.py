@@ -47,7 +47,8 @@ MUTATIONS = [
      '    return f"{github_host.api_base()}/app/installations/{installation_id}"',
      '    return f"https://api.github.com/app/installations/{installation_id}"'),
     ("the doctor's remedy names api.github.com on a Server", "beeverforge/registry.py",
-     'f"and that this machine reaches {api_address()} ', 'f"and that this machine reaches api.github.com '),
+     'f"and that this machine reaches {api_address()} ',
+     'f"and that this machine reaches api.github.com '),
 
     # ── each place `gh` starts ──────────────────────────────────────────────────────────────────
     ("the forge spells the variable itself again", FORGE,
