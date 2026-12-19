@@ -83,3 +83,39 @@ def test_a_map_under_the_ceiling_is_still_published(tmp_path: Path, monkeypatch)
     context = _context_repo(tmp_path, with_docs=False)
     acts = _patch_activity(monkeypatch, tmp_path, remote, context)
     assert _word(acts._do_refresh_knowledge(KnowledgeRefreshInput(project="p"))) == "published"
+
+
+def test_a_cli_knowledge_build_over_the_ceiling_refuses_in_one_line(tmp_path: Path,
+                                                                    monkeypatch):
+    """`beeverforge knowledge build` on a map over the ceiling says so and exits 1, never a
+    traceback (#543), with the bundle built in memory."""
+    import subprocess
+
+    from typer.testing import CliRunner
+
+    from beeverforge.cli import app
+    from beeverforge.knowledge import build_bundle as real_build_bundle
+    from beeverforge.util import yaml_io
+
+    monkeypatch.setenv("BEEVERFORGE_REGISTRY", str(tmp_path / "registry.yaml"))
+    src = tmp_path / "local"
+    (src / "pkg").mkdir(parents=True)
+    (src / "pkg" / "app.py").write_text("def main():\n    return 1\n", encoding="utf-8")
+    for args in (["init", "-b", "main"], ["add", "-A"],
+                 ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-m", "seed"]):
+        subprocess.run(["git", *args], cwd=src, check=True, capture_output=True)
+    assert CliRunner().invoke(app, ["project", "add", "demo", str(src)]).exit_code == 0
+
+    import beeverforge.knowledge as knowledge
+
+    monkeypatch.setattr(yaml_io, "MAX_BYTES", 5_000)
+    monkeypatch.setattr(knowledge, "build_bundle", lambda *a, **k: _with_a_module_of_many_symbols(
+        real_build_bundle(*a, **k), 2_000))
+
+    result = CliRunner().invoke(app, ["knowledge", "build", "demo"])
+
+    assert result.exit_code == 1, result.output
+    assert result.output.count("✗") == 1, result.output
+    assert "modules.yaml" in result.output and "5,000-byte ceiling" in result.output
+    assert "Traceback" not in result.output
+    assert not (src / "knowledge" / "modules.yaml").exists()

@@ -6613,11 +6613,13 @@ class JobRunner:
             # WHOLE, NOT CUT AT 120 CHARACTERS like the handler below: the remedy is at the end
             log.warning("BEEVERFORGE_KNOWLEDGE_GATE_SKIPPED ticket=%s (%s)", ticket.id, exc)
             result.knowledge_note = f"could not run — {exc}; nothing was judged"
+            result.knowledge_unreadable = True
             return
         except Exception as exc:  # noqa: BLE001 — the gate informs or parks; it never crashes a job
             log.warning("BEEVERFORGE_KNOWLEDGE_GATE_SKIPPED ticket=%s (%s)", ticket.id,
                         str(exc)[:160])
             result.knowledge_note = f"could not run ({str(exc)[:120]}) — nothing was judged"
+            result.knowledge_unreadable = True
             return
         finally:
             if bundle is not None:
