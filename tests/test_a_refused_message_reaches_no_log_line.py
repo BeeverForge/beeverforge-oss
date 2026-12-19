@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import dataclasses
 import hashlib
+import re
 
 import pytest
 
@@ -103,3 +104,52 @@ def test_every_string_parameter_in_the_catalogue_is_safe_or_digested():
             assert out == {"chars": len(WORDS),
                            "sha256": hashlib.sha256(WORDS.encode()).hexdigest()}, name
     assert not set(UNLISTED) & actions._SAFE
+
+
+#: Where each row of the catalogue takes a person's words under a name that is not `message`,
+#: `text` or `reason` (#206): the four the issue measured, and the one its walk turned up here.
+UNDER_ANOTHER_NAME = {
+    ("product_say", "context"): {"message": "hello"},
+    ("product_align_card", "requirement"): {"number": "7"},
+    ("product_file_defect", "violates"): {"restated": "it stopped"},
+    ("product_confirm_capability", "capability"): {},
+    ("product_import", "origin"): {"source": "folder"},
+}
+
+
+@pytest.mark.parametrize(("row", "name"), UNDER_ANOTHER_NAME)
+async def test_the_audit_line_of_a_real_row_holds_the_digest_and_not_the_words(
+        row, name, monkeypatch, caplog):
+    async def ran(**_kw):
+        return base.done("done")
+
+    spec = catalog.CATALOG[row]
+    assert name in spec.parameters, f"{row} no longer takes {name}: update this table"
+    monkeypatch.setattr(catalog, "CATALOG", {row: dataclasses.replace(spec, run=ran,
+                                                                      needs_code=False)})
+    by = actions.Actor(id="U9", display="Ana", via="slack", admin=True)
+
+    with caplog.at_level("DEBUG"):
+        out = await actions.perform(row, by=by, project="demo", **UNDER_ANOTHER_NAME[row, name],
+                                    **{name: WORDS})
+
+    assert out.ok, out.message
+    assert WORDS not in caplog.text and "salary" not in caplog.text
+    assert hashlib.sha256(WORDS.encode()).hexdigest() in caplog.text
+
+
+#: How the catalogue tells a person that a parameter takes words of their own.
+_TAKES_WORDS = re.compile(r"\b(words|sentences?)\b")
+
+
+def test_no_row_describes_a_parameter_printed_as_given_as_words():
+    """The safe list is by name and a name is shared by many rows, so a row added later could take
+    a person's words under a name that is an id everywhere else. It says so in what it tells the
+    person to fill in, which is read here for every row."""
+    for shared in ("message", "reason", "title", "question"):
+        assert _TAKES_WORDS.search(base.PARAMS[shared]), f"the pattern no longer reads {shared}"
+
+    printed = {f"{spec.name}.{name}": spec.prose_for(name) for spec in catalog.CATALOG.values()
+               for name in spec.parameters if name in actions._SAFE}
+    assert printed
+    assert {at: said for at, said in printed.items() if _TAKES_WORDS.search(said)} == {}
