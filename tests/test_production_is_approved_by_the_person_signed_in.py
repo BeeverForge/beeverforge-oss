@@ -84,6 +84,14 @@ def signals(monkeypatch, tmp_path):
     return sent
 
 
+@pytest.fixture
+def no_step_up(monkeypatch):
+    """This deployment turns the step-up off (`0`), for a test about something else that only
+    needs an approval to happen. Asked for by name, test by test, never for the whole suite: the
+    default window stays the one every other test meets."""
+    monkeypatch.setenv(WINDOW_ENV, "0")
+
+
 def _person(ident: str = "ana@acme.example", *, groups=(), credential: str = "") -> actions.Actor:
     subject = Subject(id=ident, display=ident, via="local", groups=tuple(groups))
     return actions.Actor(id=ident, display=ident, via="panel", admin=True, subject=subject,
@@ -101,8 +109,13 @@ def _provider_is(monkeypatch, provider) -> None:
 
 # ── the signed-in approver ──────────────────────────────────────────────────────────────────────
 
-async def test_a_signed_in_approver_approves_without_a_name_or_a_password(signals):
-    out = await _approve(_person())
+async def test_a_signed_in_approver_approves_without_a_name_or_a_password(signals, monkeypatch):
+    """Under the default window, as a deployment ships: the person signed in a minute ago, and
+    their sign-in is the proof. Nothing typed."""
+    issuer = Issuer()
+    _provider_is(monkeypatch, _oidc(issuer))
+
+    out = await _approve(_person(credential=issuer.token(auth_time=int(time.time()) - 60)))
 
     assert out.ok and out.data["approver"] == "ana@acme.example"
     assert not out.data.get("deprecated")
@@ -110,7 +123,7 @@ async def test_a_signed_in_approver_approves_without_a_name_or_a_password(signal
                         "approver": "ana@acme.example", "comment": ""}]
 
 
-async def test_a_group_the_provider_asserts_can_be_the_approver_grant(signals):
+async def test_a_group_the_provider_asserts_can_be_the_approver_grant(signals, no_step_up):
     out = await _approve(_person("bia@acme.example", groups=("ana@acme.example",)))
 
     assert out.ok and signals[0]["approver"] == "bia@acme.example"
@@ -405,7 +418,7 @@ def _checks(monkeypatch) -> list[tuple]:
 
 
 async def test_a_signed_in_approvers_old_client_is_told_the_name_and_password_were_not_used(
-        signals, releases, monkeypatch, tmp_path, caplog):
+        signals, releases, monkeypatch, tmp_path, caplog, no_step_up):
     """A panel client from before this release, signed in, still sends a name and a password.
     For a signed-in person those words never decide anything, whatever they are — their own, a
     wrong one, somebody else's: the approval is the person's, by their role, as without them.
@@ -443,31 +456,37 @@ async def test_a_signed_in_caller_without_the_role_is_told_why_anothers_password
     assert "were not used" in out.message, "the words she sent are answered, not ignored"
 
 
-async def test_with_a_window_the_name_and_password_path_is_refused_by_name_and_checks_nothing(
-        signals, releases, monkeypatch, tmp_path, caplog):
-    """The break-glass names nobody to step up, so it cannot be held to the window, and a name
-    and a password from the approver store would approve where the deployment had asked for a
-    fresh proof from its identity provider. A window is the deployment saying a typed password
-    is not enough; the store's is one, so with a window that path is refused, before the password
-    is even checked, with the cause and the remedy in one sentence."""
-    _file_store(monkeypatch, tmp_path, **{"ana@acme.example": "ana-secret"})
-    monkeypatch.setenv(WINDOW_ENV, "300")
+@pytest.mark.parametrize("window", [None, "300", "60"])
+async def test_the_old_way_is_release_ones_exception_whatever_the_window(
+        signals, releases, monkeypatch, tmp_path, caplog, window):
+    """ADR-0057 D5, release 1: a login and its password from the approver store, with nobody
+    signed in (the panel's shared token, the CLI), is still accepted, only when the login is an
+    approver grant and the password matches, and whatever the window is: the password typed now
+    is the proof. Under the default window, and under one set on purpose."""
+    _file_store(monkeypatch, tmp_path, **{"ana@acme.example": "ana-secret",
+                                          "carla@acme.example": "carla-secret"})
+    if window is None:
+        monkeypatch.delenv(WINDOW_ENV, raising=False)
+    else:
+        monkeypatch.setenv(WINDOW_ENV, window)
     caplog.set_level(logging.DEBUG)
-    asked = _checks(monkeypatch)
     shell = actions.Actor(id="ops", display="ops", via="cli", admin=True)
 
-    right = await _approve(_anonymous(), approver="ana@acme.example", password="ana-secret")
-    wrong = await _approve(_anonymous(), approver="ana@acme.example", password="nope")
+    form = await _approve(_anonymous(), approver="ana@acme.example", password="ana-secret")
     cli = await _approve(shell, approver="ana@acme.example", password="ana-secret")
     promoted = await _promote(shell, approver="ana@acme.example", password="ana-secret")
+    wrong = await _approve(_anonymous(), approver="ana@acme.example", password="nope")
+    no_grant = await _approve(_anonymous(), approver="carla@acme.example",
+                              password="carla-secret")
 
-    for out in (right, wrong, cli, promoted):
-        assert out.code == actions.DENIED, out
-        assert WINDOW_ENV in out.message and "300" in out.message
-        assert "sign in with your own credential" in out.message
-    assert right.message == wrong.message, "the password was not checked, so it says nothing"
-    assert asked == [] and signals == [] and releases == []
-    assert "ana-secret" not in caplog.text
+    for out in (form, cli, promoted):
+        assert out.ok and out.data["deprecated"] is True, out
+        assert out.data["approver"] == OLD_WAY and out.data["via"] == STORE
+    assert [each["approver"] for each in signals] == [OLD_WAY, OLD_WAY]
+    assert releases[-1]["approver"] == OLD_WAY
+    assert wrong.code == actions.DENIED and no_grant.code == actions.DENIED
+    assert caplog.text.count("BEEVERFORGE_APPROVERS_DEPRECATED") == 3
+    assert REMEDY in caplog.text and "ana-secret" not in caplog.text
 
 
 async def test_a_window_that_cannot_be_read_refuses_the_name_and_password_path_too(
@@ -480,21 +499,8 @@ async def test_a_window_that_cannot_be_read_refuses_the_name_and_password_path_t
     assert out.code == actions.UNAVAILABLE and WINDOW_ENV in out.message and signals == []
 
 
-async def test_without_a_window_the_name_and_password_path_still_approves_both_rows(
-        signals, releases, monkeypatch, tmp_path):
-    _file_store(monkeypatch, tmp_path, **{"ana@acme.example": "ana-secret"})
-
-    approved = await _approve(_anonymous(), approver="ana@acme.example", password="ana-secret")
-    promoted = await _promote(_anonymous(), approver="ana@acme.example", password="ana-secret")
-
-    assert approved.ok and approved.data["deprecated"] is True
-    assert promoted.ok and promoted.data["deprecated"] is True
-    assert signals[0]["approver"] == OLD_WAY
-    assert releases[-1]["approver"] == OLD_WAY
-
-
 async def test_an_old_client_signed_in_as_themselves_approves_and_a_borrowed_login_does_not(
-        signals, monkeypatch, tmp_path):
+        signals, monkeypatch, tmp_path, no_step_up):
     """A panel client from before this release is signed in AND still sends the name and password
     the approver store holds. If the person is an approver by their own id the role carries it and
     the typed words change nothing; if not, a store entry is another person's login and is refused
@@ -511,16 +517,75 @@ async def test_an_old_client_signed_in_as_themselves_approves_and_a_borrowed_log
     assert own.ok and signals[0]["approver"] == "bruno@acme.example" and len(signals) == 1
 
 
-async def test_a_signed_in_old_client_is_held_to_the_window_and_the_typed_words_change_nothing(signals, monkeypatch, tmp_path):
-    _file_store(monkeypatch, tmp_path, **{"ana@acme.example": "ana-secret"})
-    monkeypatch.setenv(WINDOW_ENV, "300")
+async def test_on_the_local_row_ones_own_password_in_the_dialog_is_ones_step_up(
+        signals, releases, monkeypatch, tmp_path, caplog):
+    """The panel's approval dialog still sends a name and a password, and the panel keeps working
+    without a change. Signed in on the local row, under the default window: the person's own name,
+    or none, with a password, and that password is their step-up proof, checked by the provider
+    against their own entry in the people store. Never the approver store, which here holds
+    another password for the same login and is never asked."""
+    _file_store(monkeypatch, tmp_path, **{"ana@acme.example": "ana-store-pw"})
     _provider_is(monkeypatch, LocalIdentity(env={}, store=_People(**{"ana@acme.example": "pw-123456"})))
-    monkeypatch.setenv("BEEVERFORGE_PROD_APPROVERS", "ana@acme.example")
+    asked = _checks(monkeypatch)
+    caplog.set_level(logging.DEBUG)
 
-    out = await _approve(_person(), approver="ana@acme.example", password="ana-secret")
+    named = await _approve(_person(), approver="ana@acme.example", password="pw-123456")
+    unnamed = await _approve(_person(), approver="", password="pw-123456")
+    promoted = await _promote(_person(), approver="ana@acme.example", password="pw-123456")
+    store_pw = await _approve(_person(), approver="ana@acme.example", password="ana-store-pw")
 
-    # she holds the role, so the role path asks the step-up and the typed words change nothing
-    assert out.code == actions.DENIED and signals == []
+    for out in (named, unnamed, promoted):
+        assert out.ok, out
+        assert out.data["approver"] == "ana@acme.example" and "via" not in out.data
+        assert "step-up" in out.message and "were not used" not in out.message, out.message
+    assert store_pw.code == actions.DENIED and "`proof`" in store_pw.message
+    assert len(signals) == 2 and releases[-1]["approver"] == "ana@acme.example"
+    assert asked == [], "the approver store is never asked for a signed-in person"
+    assert "pw-123456" not in caplog.text and "ana-store-pw" not in caplog.text
+
+
+async def test_on_the_local_row_someone_elses_name_gets_no_step_up_from_the_password(
+        signals, monkeypatch, tmp_path):
+    """Somebody else's name in the dialog: the name and the password are not used, the person is
+    told so, and the approval needs a step-up of its own. Not even the person's own password
+    counts when it is typed under another name: there is never a second identity."""
+    _file_store(monkeypatch, tmp_path, **{"bruno@acme.example": "bruno-store-pw"})
+    _provider_is(monkeypatch, LocalIdentity(env={}, store=_People(**{"ana@acme.example": "pw-123456"})))
+    asked = _checks(monkeypatch)
+
+    theirs = await _approve(_person(), approver="bruno@acme.example", password="bruno-store-pw")
+    mine_under_theirs = await _approve(_person(), approver="bruno@acme.example",
+                                       password="pw-123456")
+    with_a_proof = await _approve(_person(), approver="bruno@acme.example",
+                                  password="bruno-store-pw", proof="pw-123456")
+
+    for out in (theirs, mine_under_theirs):
+        assert out.code == actions.DENIED, out
+        assert "`proof`" in out.message and "were not used" in out.message, out.message
+    assert with_a_proof.ok and "were not used" in with_a_proof.message
+    assert [each["approver"] for each in signals] == ["ana@acme.example"]
+    assert asked == []
+
+
+async def test_on_the_oidc_row_the_typed_fields_are_never_a_proof(signals, monkeypatch):
+    """On a row that signs people in by redirect, the proof is the sign-in itself. The name and
+    password the dialog sends are ignored, with the same notice, and a sign-in older than the
+    window is refused with the step-up login as its remedy, whatever was typed."""
+    issuer = Issuer()
+    _provider_is(monkeypatch, _oidc(issuer))
+    now = int(time.time())
+    stale = issuer.token(auth_time=now - 3600)
+    fresh = issuer.token(auth_time=now - 60)
+
+    refused = await _approve(_person(credential=stale), approver="ana@acme.example",
+                             password="anything")
+    approved = await _approve(_person(credential=fresh), approver="ana@acme.example",
+                              password="anything")
+
+    assert refused.code == actions.DENIED
+    assert f"{LOGIN_PATH}?step_up=1" in refused.message and "were not used" in refused.message
+    assert approved.ok and "were not used" in approved.message
+    assert [each["approver"] for each in signals] == ["ana@acme.example"]
 
 
 def test_the_credential_a_person_presented_is_never_printed():
@@ -548,13 +613,61 @@ async def test_a_window_that_is_not_whole_seconds_refuses_the_approval_by_name(
     assert f"{WINDOW_ENV}_UNREADABLE" in caplog.text
 
 
-@pytest.mark.parametrize("none", ["", "0", " 0 "])
-async def test_no_window_or_a_window_of_zero_asks_for_no_step_up(signals, monkeypatch, none):
-    monkeypatch.setenv(WINDOW_ENV, none)
+@pytest.mark.parametrize("zero", ["0", " 0 "])
+async def test_a_window_of_zero_turns_the_step_up_off(signals, releases, monkeypatch, zero):
+    """ADR-0057 D4: `0`, set on purpose, is the one way to approve with no step-up."""
+    monkeypatch.setenv(WINDOW_ENV, zero)
 
-    out = await _approve(_person())
+    approved = await _approve(_person())
+    promoted = await _promote(_person())
 
-    assert out.ok and len(signals) == 1
+    assert approved.ok and promoted.ok and len(signals) == 1
+
+
+@pytest.mark.parametrize("unset", [None, ""])
+async def test_unset_the_window_is_five_minutes_for_both_providers_and_promote(
+        signals, releases, monkeypatch, clock, unset):
+    """ADR-0057 D4: with nothing set, an approval needs a step-up within the last five minutes.
+    Held on the local row, on the OIDC row and on `promote`, with the injected clock: 299 seconds
+    is inside, 301 is not."""
+    from beeverforge.orchestrator import promotion
+
+    if unset is None:
+        monkeypatch.delenv(WINDOW_ENV, raising=False)
+    else:
+        monkeypatch.setenv(WINDOW_ENV, unset)
+    issuer = Issuer()
+    _provider_is(monkeypatch, _oidc(issuer))
+    now = int(clock.now)
+    sso_in = await _approve(_person(credential=issuer.token(auth_time=now - 240)))
+    sso_out = await _approve(_person(credential=issuer.token(auth_time=now - 360)))
+
+    _provider_is(monkeypatch, LocalIdentity(env={}, store=_People(**{"ana@acme.example": "pw-1"}),
+                                            now=clock))
+    nothing = await _approve(_person())
+    _slow_engine(monkeypatch, clock, 299)
+    local_in = await _approve(_person(), proof="pw-1")
+    _slow_engine(monkeypatch, clock, 301)
+    local_late = await _approve(_person(), proof="pw-1")
+
+    built = promotion.PromotionRunner
+    late_runner = {"seconds": 0}
+
+    def runner(**kw):
+        clock.now += late_runner["seconds"]
+        return built(**kw)
+
+    monkeypatch.setattr("beeverforge.orchestrator.promotion.PromotionRunner", runner)
+    promote_in = await _promote(_person(), proof="pw-1")
+    late_runner["seconds"] = 301
+    promote_late = await _promote(_person(), proof="pw-1")
+
+    assert nothing.code == actions.DENIED
+    for out in (local_late, promote_late, sso_out):
+        assert out.code == actions.DENIED and "300 seconds" in out.message, out
+    for out in (local_in, promote_in, sso_in):
+        assert out.ok, out
+    assert len(signals) == 2
 
 
 # ── promote ─────────────────────────────────────────────────────────────────────────────────────
@@ -595,7 +708,7 @@ async def _promote(by, **params):
                                  **params)
 
 
-async def test_promote_is_allowed_to_the_signed_in_approver_and_not_to_anyone_else(releases):
+async def test_promote_is_allowed_to_the_signed_in_approver_and_not_to_anyone_else(releases, no_step_up):
     other = await _promote(_person("bruno@acme.example"))
     assert other.code == actions.DENIED and releases == []
 
@@ -671,7 +784,7 @@ async def test_an_approval_the_old_way_is_recorded_as_the_old_way_wherever_the_a
 
 
 async def test_a_signed_in_approval_records_the_person_and_nothing_of_the_store(
-        signals, releases, released, caplog):
+        signals, releases, released, caplog, no_step_up):
     """The other side: a signed-in person is recorded as their own subject id, as before this
     release, with nothing of the approver store beside it."""
     caplog.set_level(logging.INFO)
@@ -696,7 +809,7 @@ async def test_a_signed_in_approval_records_the_person_and_nothing_of_the_store(
 @pytest.fixture
 def sso_panel(signals, monkeypatch):
     """The panel on an SSO deployment, against the SSO suite's in-memory issuer: `demo` at its
-    production gate, ana its approver, and a five-minute window."""
+    production gate, ana its approver, and the default five-minute window."""
     from beeverforge.api.app import app
 
     issuer = Issuer()
@@ -709,7 +822,7 @@ def sso_panel(signals, monkeypatch):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(oidc, "_http_json", issuer.fetch)
     monkeypatch.setattr(oidc, "_http_post_form", issuer.post)
-    monkeypatch.setenv(WINDOW_ENV, "300")
+    monkeypatch.delenv(WINDOW_ENV, raising=False)
     yield TestClient(app), issuer
     oidc.reset_cache()
 
@@ -759,16 +872,20 @@ def test_the_panels_step_up_login_asks_the_issuer_for_max_age_and_its_token_appr
     assert [each["approver"] for each in signals] == ["ana@acme.example"]
 
 
-def test_a_step_up_login_without_a_window_is_a_plain_one_and_a_bad_window_is_named(
+def test_a_step_up_login_asks_five_minutes_by_default_none_at_zero_and_names_a_bad_window(
         sso_panel, monkeypatch):
     client, _ = sso_panel
 
+    monkeypatch.delenv(WINDOW_ENV, raising=False)
+    default = client.get(f"{LOGIN_PATH}?step_up=1", follow_redirects=False)
     monkeypatch.setenv(WINDOW_ENV, "0")
     none = client.get(f"{LOGIN_PATH}?step_up=1", follow_redirects=False)
     monkeypatch.setenv(WINDOW_ENV, "five")
     bad = client.get(f"{LOGIN_PATH}?step_up=1", follow_redirects=False)
     plain = client.get(LOGIN_PATH, follow_redirects=False)
 
+    assert default.status_code == 302
+    assert parse_qs(urlparse(default.headers["location"]).query)["max_age"] == ["300"]
     assert none.status_code == 302
     assert "max_age" not in parse_qs(urlparse(none.headers["location"]).query)
     assert bad.status_code == 503 and WINDOW_ENV in bad.text and "'five'" in bad.text
