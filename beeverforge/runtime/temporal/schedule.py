@@ -50,6 +50,7 @@ from beeverforge.runtime.temporal.connection import (
     connect,
     connect_at_birth,
 )
+from beeverforge.runtime.temporal.deadlines import read_deadline
 from beeverforge.runtime.temporal.io import PollInput
 
 log = logging.getLogger("beeverforge.schedule")
@@ -604,6 +605,58 @@ async def retire_project_rounds(project_name: str, *, product: bool = False) -> 
             continue
         retired.append(sid)
     return retired
+
+
+def rounds_of(project_name: str) -> list[str]:
+    """Every schedule this codebase makes for one project, by id."""
+    return _round_ids(project_name, product=True)
+
+
+async def retire_removed_rounds(project_name: str) -> list[str]:
+    """Delete all the rounds of a project that is not registered any more, within the deadline
+    every read of the engine has (#695). Raises in words: an engine that took the connection and
+    answered nothing would hold the person removing the project for as long as it stays silent."""
+    bound = read_deadline()
+    try:
+        return await asyncio.wait_for(retire_project_rounds(project_name, product=True), bound)
+    except TimeoutError as exc:
+        raise TimeoutError(str(exc) or f"it did not answer within {bound:g}s") from exc
+
+
+async def retire_the_rounds_of_a_project_not_held(project_name: str) -> bool:
+    """Whether this deployment holds no such project — and then its rounds are deleted, by the
+    round that found out (#695).
+
+    A ROUND THAT FIRES FOR NOBODY ENDS ITSELF. A removal used to leave all four, and each logged an
+    error on every run for the life of the namespace. The boot retires them too
+    (`retire_orphan_schedules`), but only at the next deploy, and never on a deployment whose
+    registry lists nothing, which is what removing the only project leaves.
+
+    ONLY A REGISTRY THAT WAS READ IS EVIDENCE. `ProjectRegistry.get` raises the same `KeyError`
+    for a file that is not there, and a worker whose volume was not mounted would delete the rounds
+    of every project it has. So a file that is missing, blank or unreadable, or an entry that does
+    not build, answers False: the round goes on and says it in its own words, as it did."""
+    from beeverforge.registry import ProjectRegistry
+
+    registry = ProjectRegistry()
+    try:
+        registry.get(project_name)
+        return False
+    except KeyError:
+        if not registry.path.is_file() or not registry.path.stat().st_size:
+            return False
+    except Exception:  # the round's own read of the registry says what is wrong with it
+        return False
+    try:
+        retired = await retire_removed_rounds(project_name)
+    except Exception as exc:  # the engine keeps them, so the next run is the retry
+        log.warning("BEEVERFORGE_ORPHAN_SCHEDULE project %r is not registered here and its rounds "
+                    "could not be deleted (%s) — tried again at their next run", project_name, exc)
+        return True
+    if retired:
+        log.warning("BEEVERFORGE_ORPHAN_SCHEDULE project %r is not registered here — its rounds "
+                    "were deleted: %s", project_name, ", ".join(retired))
+    return True
 
 
 async def retire_disabled_rounds() -> list[str]:

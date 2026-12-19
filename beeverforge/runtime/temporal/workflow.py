@@ -1411,7 +1411,9 @@ class KnowledgeRefreshWorkflow:
                 start_to_close_timeout=timedelta(minutes=10),
                 retry_policy=_ONCE,
             )
-        if after:
+        # A PROJECT NOBODY HOLDS HAS NO MORE TO DO (#695). Not behind a `patched`: the refresh never
+        # answered this word before, so no recorded history takes another road here
+        if after or refreshed == "no-project":
             return refreshed    # a merge refreshes the map; the rest of the tick is the schedule's
         distilled = ""
         if workflow.patched("conversations-distilled"):
