@@ -104,12 +104,14 @@ def _probed() -> list[tuple[str, str, bool]]:
     return found
 
 
+@pytest.mark.whole_tree
 def test_no_core_module_asks_an_object_whether_it_has_one_of_these_methods():
     """The one exception refuses a test double, and reads the declaration beside it."""
     assert [(file, name) for file, name, _ in _probed() if name in _OF_METHOD] == [
         ("checks.py", "check_findings_why")]
 
 
+@pytest.mark.whole_tree
 def test_a_new_optional_act_is_declared_before_the_core_may_ask_for_it():
     """`rerun_check` came to `main` as a probe while this table was being written."""
     known = set(vars(base.ForgeAdapter)) | set(_OF_METHOD) | DESCRIBES
