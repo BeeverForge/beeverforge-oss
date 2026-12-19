@@ -197,7 +197,39 @@ def test_a_body_too_long_with_everything_left_out_is_said_by_name(caplog):
     assert CLOSING in body and "BEEVERFORGE_PR_BODY_OVER_LIMIT" in caplog.text
 
 
+def test_the_job_s_pull_request_and_the_onboarding_s_are_fitted_by_the_same_function(monkeypatch):
+    """The issue's own "not the fix" is a second composer: the limit is fitted to in one place."""
+    from beeverforge.adapters.forge import base
+    from beeverforge.onboarding import pr_body
+    from beeverforge.orchestrator import machine
+
+    assert pr_body.fitted is base.fitted and machine.fitted is base.fitted
+    asked = []
+    for module in (pr_body, machine):
+        monkeypatch.setattr(module, "fitted", lambda compose, most, ceiling, *, what: (
+            asked.append(what) or compose(*most)))
+
+    source_body("acme/api", _outcome(), project="dsk", manifest_proposed=True, ceiling=(10, len))
+    machine._fit_to_forge(["x"], machine._Account(quote=[], total=0), ["y"], (10, len))
+
+    assert len(asked) == 2, asked
+
+
+def test_a_failure_said_by_its_own_first_line_is_not_called_the_first_failing_one():
+    body = source_body("acme/api", _outcome(failures_in_brief=["tools: git is missing"],
+                                            proof="FAILED"),
+                       project="dsk", manifest_proposed=True)
+
+    assert "- tools: git is missing" in body and "Each is said in short: " in body, body
+    assert "first failing line" not in body
+
+
 # ── the context repository's ────────────────────────────────────────────────────────────────────
+
+def _written(path):
+    path.write_text("x")
+    return path
+
 
 def test_the_context_s_pull_request_keeps_what_is_still_to_commit(monkeypatch, sources_wired):
     """Twenty sources' backfill costs were over the limit on their own, and what the team still has
@@ -206,7 +238,7 @@ def test_the_context_s_pull_request_keeps_what_is_still_to_commit(monkeypatch, s
     monkeypatch.setattr("beeverforge.adapters.forge.registry.build_forge", lambda *a, **kw: forge)
     monkeypatch.setattr(ob, "_backfill", lambda project, docs, **_kw: (
         "; ".join(f"acme/repo{i}: " + "semantic (one agent pass) " * 10 for i in range(20)),
-        [str((docs / "new.md").write_text("x"))]))
+        [str(_written(docs / "new.md"))]))
 
     out = ob.onboard_product_context(sources._project(), sources=["acme/api", "acme/web"])
 

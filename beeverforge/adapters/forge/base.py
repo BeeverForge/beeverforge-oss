@@ -1027,6 +1027,39 @@ def longest_that_fits(fits: Callable[[int], bool], most: int) -> int:
     return lo
 
 
+def fitted(compose: Callable[..., list[str]], most: list[int],
+           ceiling: tuple[int, Callable[[str], int]] | None, *, what: str) -> list[str]:
+    """`compose(*rooms)`, the rows of a description, within `ceiling`: THE ONE PLACE A BODY GIVES
+    WAY to the limit its forge declares (#627, #216). Each composer says which of its parts give
+    way, and in which order, by the order of its rooms.
+
+    Each room starts at its `most`. One is taken to nothing before the next is touched, and the
+    last one touched is given back the most that fits. Over the limit with every room at nothing,
+    `what` is said by name in the log and the adapter's own cut decides the rest."""
+    rooms = list(most)
+    if ceiling is None:
+        return compose(*rooms)
+    limit, measure = ceiling
+
+    def fits(tried: list[int]) -> bool:
+        return measure("\n".join(compose(*tried))) <= limit
+
+    for i, whole in enumerate(most):
+        if fits(rooms):
+            return compose(*rooms)
+        rooms[i] = 0
+        if fits(rooms):
+            rooms[i] = longest_that_fits(
+                lambda n, i=i: fits([*rooms[:i], n, *rooms[i + 1:]]), whole)
+            return compose(*rooms)
+    rows = compose(*rooms)
+    if not fits(rooms):
+        log.warning("BEEVERFORGE_PR_BODY_OVER_LIMIT %s is %d of the %d its forge accepts with "
+                    "everything that gives way left out — the forge's own cut decides the rest",
+                    what, measure("\n".join(rows)), limit)
+    return rows
+
+
 def display_name(forge: object) -> str:
     """What `forge` calls itself to a reader — `display_name` on its row, or "the forge" (#184).
 

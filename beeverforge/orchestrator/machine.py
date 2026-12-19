@@ -29,7 +29,7 @@ from beeverforge.adapters.agent.base import (
     takes_instruction,
     tests_named_in,
 )
-from beeverforge.adapters.forge.base import ForgeAdapter, description_ceiling, longest_that_fits
+from beeverforge.adapters.forge.base import ForgeAdapter, description_ceiling, fitted
 from beeverforge.adapters.forge.base import display_name as forge_display_name
 from beeverforge.adapters.notify.base import Level, NullNotifier
 from beeverforge.adapters.notify.base import Notifier as NotifierT
@@ -1594,44 +1594,18 @@ def _fit_to_forge(before: list[str], account: _Account, after: list[str],
     THE CHANGE NOTES (#1196) sit between `before` and the account and give way last: the account is
     superseded by them, so only an account already cut to its heading and newest pass leaves them
     cut, from their end, with their own line giving both lengths."""
-    def composed(acct: _Account, room: int = AGENT_ACCOUNT_MAX,
-                 notes_room: int = PR_NOTES_MAX) -> list[str]:
+    passes = account.passes[-AGENT_PASSES_SHOWN:]
+    earlier = account.earlier + len(account.passes) - len(passes)
+
+    def composed(older: int, room: int, notes_room: int) -> list[str]:
+        gone = max(0, len(passes) - 1 - older)  # the newest always stands
+        acct = _Account(quote=account.quote, total=account.total, passes=passes[gone:],
+                        earlier=earlier + gone)
         return [*before, *(_notes_lines(notes, room=notes_room) if notes else []),
                 *_account_lines(acct, room=room), *after]
 
-    rows = composed(account)
-    if ceiling is not None:
-        limit, measure = ceiling
-
-        def fits(r: list[str]) -> bool:
-            return measure("\n".join(r)) <= limit
-
-        if not fits(rows):
-            acct = _Account(quote=account.quote, total=account.total,
-                            passes=account.passes[-AGENT_PASSES_SHOWN:],
-                            earlier=account.earlier + max(0, len(account.passes)
-                                                          - AGENT_PASSES_SHOWN))
-            while len(acct.passes) > 1 and not fits(rows):
-                acct.passes, acct.earlier = acct.passes[1:], acct.earlier + 1
-                rows = composed(acct)
-            if not fits(rows):
-                rows = composed(acct, 0)
-                notes_room = PR_NOTES_MAX
-                if not fits(rows) and notes is not None:
-                    lo = longest_that_fits(lambda n: fits(composed(acct, 0, n)), PR_NOTES_MAX)
-                    rows = composed(acct, 0, lo)
-                    notes_room = lo
-                if not fits(rows):
-                    log.warning(
-                        "BEEVERFORGE_PR_BODY_OVER_LIMIT the pull request's description is %d of "
-                        "the %d its forge accepts even with the agent's account cut to its "
-                        "heading and newest pass — the objective, the gates and the review alone "
-                        "are too long, and the forge's own cut decides the rest",
-                        measure("\n".join(rows)), limit)
-                else:  # the longest block that fits
-                    lo = longest_that_fits(lambda n: fits(composed(acct, n, notes_room)),
-                                           AGENT_ACCOUNT_MAX)
-                    rows = composed(acct, lo, notes_room)
+    rows = fitted(composed, [max(0, len(passes) - 1), AGENT_ACCOUNT_MAX, PR_NOTES_MAX], ceiling,
+                  what="the pull request's description")
     cut = next((m for m in map(_CUT.match, rows) if m), None)
     if cut:  # a bound hit is logged
         log.info("the agent's account is %s characters and %s fit the pull request — the rest is "

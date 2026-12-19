@@ -453,7 +453,7 @@ the next step, and it is yours.
 **What you act on is at the top of the pull request.** The verdict, the questions and the
 instruction come first; what failed comes last, one line for each command, with its first failing
 line and how many lines repeat it. Where the forge limits a description (Azure DevOps accepts
-4,000 characters) the explanations give way first, then the evidence, and the questions last, and
+4,000 UTF-16 units) the explanations give way first, then the evidence, and the questions last, and
 each part that gave way says how much of it is shown. The whole of it is in the onboarding's
 journal, `/api/jobs/<project>/onboard/events`.
 

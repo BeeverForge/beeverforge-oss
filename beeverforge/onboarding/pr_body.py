@@ -8,7 +8,8 @@ asked for a merge had lost the questions and the instruction, and kept twenty co
 
 So what a person ACTS ON comes first and what was measured comes last, a failing command is said in
 one line, and a body over its forge's declared limit (`forge.base.description_ceiling`, in the
-forge's own unit) gives way in ONE order, written in `source_body` and `context_body`: what explains
+forge's own unit) is fitted by what fits a job's (`forge.base.fitted`), in ONE order, written in
+`source_body` and `context_body`: what explains
 first, then the evidence, and only then what a person must act on, shortened before any of it is
 left out. Every part that gives way says how much of it is shown and where the rest is. A forge that
 declares no limit gets everything.
@@ -16,16 +17,13 @@ declares no limit gets everything.
 
 from __future__ import annotations
 
-import logging
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
-from beeverforge.adapters.forge.base import longest_that_fits
+from beeverforge.adapters.forge.base import fitted
 
 if TYPE_CHECKING:
     from beeverforge.onboarding.onboard import ContextOutcome, RepoOutcome
-
-log = logging.getLogger("beeverforge.onboarding.pr_body")
 
 Ceiling = tuple[int, Callable[[str], int]] | None
 
@@ -34,38 +32,6 @@ _SHORTEST = 80
 
 CLOSING = ("Correct anything wrong and merge. Until then the factory has no declaration to obey "
            "for this repository.")
-
-
-def fitted(compose: Callable[..., list[str]], most: list[int], ceiling: Ceiling) -> str:
-    """`compose(*rooms)` as one text within `ceiling`. Each room starts at its `most` and they give
-    way in order: one is taken to nothing before the next is touched, and the last one touched is
-    given back the most that fits. Over the limit with every room at nothing, the body is said by
-    name in the log and the adapter's own cut decides the rest."""
-    rooms = list(most)
-
-    def text(tried: list[int]) -> str:
-        return "\n".join(compose(*tried)).rstrip("\n")
-
-    if ceiling is None:
-        return text(rooms)
-    limit, measure = ceiling
-
-    def fits(tried: list[int]) -> bool:
-        return measure(text(tried)) <= limit
-
-    for i, whole in enumerate(most):
-        if fits(rooms):
-            return text(rooms)
-        rooms[i] = 0
-        if fits(rooms):
-            rooms[i] = longest_that_fits(
-                lambda n, i=i: fits([*rooms[:i], n, *rooms[i + 1:]]), whole)
-            return text(rooms)
-    if not fits(rooms):
-        log.warning("BEEVERFORGE_PR_BODY_OVER_LIMIT an onboarding pull request's description is %d "
-                    "of the %d its forge accepts with everything that gives way left out — the "
-                    "forge's own cut decides the rest", measure(text(rooms)), limit)
-    return text(rooms)
 
 
 def _journal_of(project: str) -> str:
@@ -149,14 +115,16 @@ def source_body(repo: str, out: RepoOutcome, *, project: str, manifest_proposed:
             rows += ["**What failed in the box:**",
                      *_shown(failures, failure_room, "failed checks", output), ""]
             if failure_room:
-                rows += [f"Each is said by its first failing line: {output}.", ""]
+                rows += [f"Each is said in short: {output}.", ""]
         if advisories:
             rows += ["**Advisory warnings (non-blocking tech debt):**",
                      *_shown(advisories, advisory_room, "advisory warnings", output)]
-        return rows
+        return rows if rows[-1] else rows[:-1]
 
-    return fitted(compose, [1, 1, len(advisories), len(failures),
-                            max(map(len, out.questions), default=0), len(out.questions)], ceiling)
+    return "\n".join(fitted(
+        compose, [1, 1, len(advisories), len(failures),
+                  max(map(len, out.questions), default=0), len(out.questions)],
+        ceiling, what=f"the description of {repo}'s onboarding pull request"))
 
 
 def context_body(declaration: str, out: ContextOutcome, *, project: str,
@@ -179,4 +147,5 @@ def context_body(declaration: str, out: ContextOutcome, *, project: str,
                 f"The first {backfill_room} of {len(backfill)} characters on how the backfill "
                 f"ran and what it cost fit this description; the rest: {_journal_of(project)}."]
 
-    return fitted(compose, [len(backfill), len(out.todo)], ceiling)
+    return "\n".join(fitted(compose, [len(backfill), len(out.todo)], ceiling,
+                            what="the description of the context repository's pull request"))
