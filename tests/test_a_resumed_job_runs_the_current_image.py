@@ -214,7 +214,7 @@ async def _inputs_of(env, params: JobParams, *, pauses: int = 0, ends=None, resu
             await ended._until(waits, f"park {passes}, for a person")  # noqa: SLF001
             change((await handle.query(JobWorkflow.awaiting_action))["note"])
             await handle.signal(JobWorkflow.act_on_impediment, args=["resume", "a"])
-            await ended._until(lambda: len(seen) > passes, "the pass it resumed")  # noqa: SLF001
+            await ended._until(lambda n=passes: len(seen) > n, "the pass it resumed")  # noqa: SLF001
         await ended._hours(env, 2 * pauses)  # noqa: SLF001
         await ended._until(lambda: len(seen) > pauses, "the pass after the wait")  # noqa: SLF001
         await handle.terminate()
