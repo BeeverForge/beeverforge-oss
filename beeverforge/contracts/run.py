@@ -62,6 +62,11 @@ class AgentRunResult(BaseModel):
     # and writing. Read here rather than from `TIMEOUT_MARKER` in `raw_output`, which keeps only
     # the tail.
     walled: bool = False
+    # HOW OFTEN IN A ROW THE HARNESS ENDED WITHOUT SAYING IT HAD (#1125): 0 for a run that reported
+    # its end; 1 for a stream with no result event, the shape of a process that was killed; 2 when
+    # its session was continued once and ended the same way. The adapter that can continue the
+    # session does; at 2 nothing continues it again by itself.
+    missed_results: int = 0
 
 
 class AgentRunMetric(BaseModel):

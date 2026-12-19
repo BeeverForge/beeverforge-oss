@@ -1,0 +1,53 @@
+"""Proven by breaking it — a run that ended with no result event is continued once (#1125, part a).
+
+Two cards parked on "no result event in agent output": the harness had been killed in the middle of
+its work, its session was intact, and the one missing line was read as the end of the job.
+
+  1. The session that was cut goes on from its own handle, once, on a job's passes and no other's.
+  2. The second miss parks, with the stream note, and nothing else runs on that box first.
+  3. The two runs are one pass: what both did and spent is counted.
+  4. A run that said it failed, a usage limit and a CLI that never began go where they always did.
+"""
+
+TEST = "tests/test_a_run_with_no_result_event_is_continued_once.py"
+
+ADAPTER = "beeverforge/adapters/agent/claude_code.py"
+MACHINE = "beeverforge/orchestrator/machine.py"
+
+MUTATIONS = [
+    ("a stream with no result event is not marked as one", ADAPTER,
+     "            missed_results=1,\n", ""),
+    ("a cut run is continued for as long as it is cut", ADAPTER,
+     "if (res.missed_results and cut is None and res.pause_reason is None",
+     "if (res.missed_results and res.pause_reason is None"),
+    ("a usage limit with no result event is run into again", ADAPTER,
+     "if (res.missed_results and cut is None and res.pause_reason is None",
+     "if (res.missed_results and cut is None"),
+    ("a CLI that never began is run again", ADAPTER,
+     "                    and res.resume_handle and phase in _CONTINUED_AFTER_A_CUT):",
+     "                    and phase in _CONTINUED_AFTER_A_CUT):"),
+    ("a role that answers somebody is asked twice", ADAPTER,
+     "                    and res.resume_handle and phase in _CONTINUED_AFTER_A_CUT):",
+     "                    and res.resume_handle):"),
+    ("a repair is not continued", ADAPTER,
+     '_CONTINUED_AFTER_A_CUT = ("plan", "execute", "repair")',
+     '_CONTINUED_AFTER_A_CUT = ("plan", "execute")'),
+    ("the second run is a new session", ADAPTER,
+     "                cut, resume_session = res, res.resume_handle\n",
+     "                cut, resume_session = res, None\n"),
+    ("what the cut run did is dropped", ADAPTER,
+     "    res.actions = [*cut.actions, *res.actions]\n", ""),
+    ("what the cut run spent is dropped", ADAPTER,
+     "            setattr(res, spent, before + (getattr(res, spent) or 0))\n",
+     "            pass\n"),
+    ("the second miss counts as the first", ADAPTER,
+     "        res.missed_results += cut.missed_results\n", ""),
+    ("the park does not say the session was continued", ADAPTER,
+     '        res.summary += " (its session had been continued once, after ending the same way)"\n',
+     ""),
+    ("the second miss goes up the recovery ladder", MACHINE,
+     "                   and agent_result.missed_results < 2\n", ""),
+    ("the first miss parks, as it did", MACHINE,
+     "                   and agent_result.missed_results < 2\n",
+     "                   and agent_result.missed_results < 0\n"),
+]

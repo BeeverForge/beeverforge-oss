@@ -306,6 +306,10 @@ def _decode_handle(handle: str) -> dict | None:
 #: back. Proved with a live probe during the review of #118, not reasoned about.
 _RESUMABLE_PHASES = ("plan", "execute")
 
+#: The phases whose session is continued, once, when a run ends with no result event (#1125): a
+#: job's own passes. Every other role answers somebody who is waiting and asks again themselves.
+_CONTINUED_AFTER_A_CUT = ("plan", "execute", "repair")
+
 #: What a kept session may weigh. A harness home is written by the agent's own code, in a box it
 #: has root in, and the blob is built in memory and stored on the volume that also carries the
 #: registry — so "however big it happens to be" is a disk-full surfacing as "every job raises".
@@ -1046,6 +1050,7 @@ class ClaudeCodeAdapter(CodingAgentAdapter):
         attempts = 0
         token_laps = 0
         saw_rate, first_retry = False, None  # lap-wide: any rate-limited token → resumable
+        cut: AgentRunResult | None = None  # the run that ended with no result event, if one did
         while True:
             self._apply_token()
             res = self._invoke_once(sandbox, workspace, prompt, phase, tools=tools,
@@ -1064,6 +1069,16 @@ class ClaudeCodeAdapter(CodingAgentAdapter):
                     f"BEEVERFORGE_FOUNDRY_TOKEN: the {phase} pass ended where its Entra ID token "
                     f"expires — continuing session {resume_session or '(none)'} on a fresh one "
                     f"({token_laps}/{_TOKEN_LAPS})", logging.WARNING)
+                continue
+            if (res.missed_results and cut is None and res.pause_reason is None
+                    and res.resume_handle and phase in _CONTINUED_AFTER_A_CUT):
+                # THE HARNESS ENDED WITHOUT SAYING SO (#1125): killed, for memory or with its box,
+                # and no verdict on the work. Its session goes on from where it was, once.
+                cut, resume_session = res, res.resume_handle
+                logs.announce(
+                    log,
+                    f"BEEVERFORGE_NO_RESULT_EVENT: the {phase} pass ended with no result event — "
+                    f"continuing session {resume_session}, once", logging.WARNING)
                 continue
             attempts += 1
             if res.pause_reason == "rate_limit":
@@ -1107,7 +1122,7 @@ class ClaudeCodeAdapter(CodingAgentAdapter):
                                              sandbox=sandbox, workspace=workspace)
                            if phase in _RESUMABLE_PHASES else "")
                     res.resume_handle = _encode_handle(phase, sess, key)
-                return res
+                return _after_the_cut(cut, res) if cut is not None else res
             # Rotate to the next credential (wrapping around), CONTINUING the same session rather
             # than restarting it. The just-failed invocation may have done most of the work (e.g.
             # 80% before a rate limit); we hand its session id to the next token via --resume so it
@@ -1410,6 +1425,19 @@ def _retrying_a_rate_limit(out: str, events: list[dict]) -> tuple[str | None, st
 _CLI_SIGNALS = (_stderr, _api_error_message, _rejected_rate_limit, _retrying_a_rate_limit)
 
 
+def _after_the_cut(cut: AgentRunResult, res: AgentRunResult) -> AgentRunResult:
+    """`res`, the run that continued the session `cut` left, as the one pass the two were: what
+    both did and, as far as the stream of the first said, what both spent."""
+    res.actions = [*cut.actions, *res.actions]
+    for spent in ("input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens"):
+        if (before := getattr(cut, spent)) is not None:
+            setattr(res, spent, before + (getattr(res, spent) or 0))
+    if res.missed_results:
+        res.missed_results += cut.missed_results
+        res.summary += " (its session had been continued once, after ending the same way)"
+    return res
+
+
 def _parse_stream(
     rc: int, out: str, allowed_tools: list[str] | None = None
 ) -> AgentRunResult:
@@ -1475,6 +1503,7 @@ def _parse_stream(
             summary=f"no result event in agent output. What the stream shows: {stream.note}",
             actions=actions,
             pause_reason=reason, retry_at=retry, raw_output=out, resume_handle=session_id,
+            missed_results=1,
             # WHAT THE RUN SPENT BEFORE IT ENDED, as far as its stream said: a run that was killed
             # (a person's Stop) wrote no result event, and no dollars — but every assistant
             # message carried its usage, and a cost nobody can see is a cost nobody counts

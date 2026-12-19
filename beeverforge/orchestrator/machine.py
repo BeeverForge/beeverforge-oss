@@ -3352,6 +3352,8 @@ class JobRunner:
             # decisions, not debugging (the BeeverForge essence).
             rec = 0
             while (not agent_result.ok and agent_result.pause_reason is None
+                   # its session was continued already, and the harness died again (#1125)
+                   and agent_result.missed_results < 2
                    and rec < self.manifest.recovery_max_attempts
                    and not self._over_effort()):
                 rec += 1

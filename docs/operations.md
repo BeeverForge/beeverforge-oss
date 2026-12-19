@@ -1024,6 +1024,11 @@ it park in **Needs Tech Intervention** — with a *decision-shaped* message (spl
 the budget and Resume) — and the partial work is always **preserved** on the branch, never
 discarded. See ADR-0013 and `docs/rotation-and-retention.md`.
 
+A Claude pass that ends **without its result event** (the process was killed, for memory or with its
+box) said nothing about the work, so its session is continued once before any of that, and the log
+says `BEEVERFORGE_NO_RESULT_EVENT`. When the second run ends the same way the card parks at once,
+with what the stream showed: the box is ending what runs in it, and a recovery pass would be next.
+
 ## Where configuration lives
 
 - **`~/.beeverforge/registry.yaml`** — the project registry (host-global): name, repo path,
