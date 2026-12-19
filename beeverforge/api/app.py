@@ -1411,6 +1411,7 @@ def _panel_vocabulary() -> dict:
     serves without that extra. The words are the same objects; only the module they are reached
     through is one a page can afford.
     """
+    from beeverforge.product.corpus import status_words
     from beeverforge.runtime.temporal.vocabulary import ATTENTION_STATES, merge_wait_note
 
     return {
@@ -1419,6 +1420,9 @@ def _panel_vocabulary() -> dict:
         # The name of the event a stream ends with (#208). The page LISTENS for it by name, and
         # a name spelled twice is a goodbye nobody hears the day one of them is edited.
         "stream_ended": STREAM_ENDED_EVENT,
+        # What each requirement status means and allows (#1335): the Requirements tab draws its
+        # buttons and its legend from this, and the read says the same to any other front end.
+        "requirement_statuses": status_words(),
     }
 
 
@@ -5049,8 +5053,10 @@ def server_words() -> dict:
     """The part of `/api/v1/vocabulary` that is the same on every deployment of a version — what
     `docs/reference/vocabulary.json` holds (`api/vocabulary.py`)."""
     from beeverforge.floor import words
+    from beeverforge.product.corpus import status_words
 
-    return {**words.published(), "stream_ended": STREAM_ENDED_EVENT}
+    return {**words.published(), "stream_ended": STREAM_ENDED_EVENT,
+            "requirement_statuses": status_words()}
 
 
 @app.get(VOCABULARY_PATH, **_reads(read_models.VocabularyRead))

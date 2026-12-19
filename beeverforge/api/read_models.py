@@ -982,11 +982,20 @@ class MergeWaitWords(ReadModel):
     human: str | None = None
 
 
+class RequirementStatusWord(ReadModel):
+    status: str | None = None
+    meaning: str | None = None
+    allows: str | None = None
+    acts: list[str] | None = None
+
+
 class VocabularyRead(ReadModel):
     """`/api/v1/vocabulary` — the words the server owns, so no front end keeps a copy. `brand` is
     the name this deployment gives its panel; the rest is the same on every deployment of a
     version, and is committed as `docs/reference/vocabulary.json`. `attention` lists the states
-    that need a person, and `stream_ended` the name of the event a stream ends with."""
+    that need a person, and `stream_ended` the name of the event a stream ends with.
+    `requirement_statuses` says, for each status of a requirement in the order a list is read, what
+    it means, what it allows in words and the acts it allows by their catalogue names."""
 
     brand: str | None = None
     stations: list[StationWord] | None = None
@@ -998,3 +1007,4 @@ class VocabularyRead(ReadModel):
     attention: list[str] | None = None
     merge_wait: MergeWaitWords | None = None
     stream_ended: str | None = None
+    requirement_statuses: list[RequirementStatusWord] | None = None
