@@ -8619,7 +8619,8 @@ def _do_diagnose(inp: HoldSyncInput) -> bool:
                             note=diagnosis.with_the_whole_cause(inp.note, inp.failure),
                             tracker=tracker, branch=inp.branch,
                             ci_log=_the_failing_log(project, inp),
-                            declared_checks=list(inp.declared_checks))
+                            declared_checks=list(inp.declared_checks),
+                            **({"asks": inp.asks} if inp.asks else {}))
     if ho is None:
         logs.announce(activity.logger, f"BEEVERFORGE_TECHLEAD: no parseable handoff for "
                                        f"{inp.project}#{inp.issue}", logging.WARNING)

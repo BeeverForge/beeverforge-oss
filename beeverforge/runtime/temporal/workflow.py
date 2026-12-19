@@ -59,12 +59,14 @@ with workflow.unsafe.imports_passed_through():
         advisory_note,
         nothing_ran_note,
     )
+    from beeverforge.contracts.decision import SKIP
     from beeverforge.contracts.project import ADJUST_PASSES
     from beeverforge.contracts.review import not_a_verdict
     from beeverforge.contracts.review_threads import ThreadAnswer
     from beeverforge.contracts.run import (
         FAILURE_MAX,
         FROM_THE_FORGE,
+        ConflictRecord,
         DeliveredDocument,
         PassAccount,
     )
@@ -266,6 +268,7 @@ with workflow.unsafe.imports_passed_through():
         TRY_AGAIN_SECONDS,
         TRY_FOR_SECONDS,
         classify,
+        conflict_question,
         given_up,
         next_try,
         remedy_for,
@@ -3225,12 +3228,15 @@ class JobWorkflow:
     async def _decide_merge(
         self, params: JobParams, result: RunResult, kind: str, *,
         asked: CiDecision | None = None, heard: bool = False,
+        met: ConflictRecord | None = None,
     ) -> tuple[str, str | None, bool]:
         """Park a stuck merge on a DecisionRequest with EXECUTABLE options and return
         (act, choice, answered-by-a-person) — held until a human/bot answers (no silent
         forever-wait; the factory acts on the choice). kind='behind' (busy-main starvation →
         wait / merge-now / skip), 'dirty' (conflict → resolve-then-recheck / skip) or 'check'
-        (a blocking check no repair can settle → settle-then-recheck / skip, #184).
+        (a blocking check no repair can settle → settle-then-recheck / skip, #184). A `dirty`
+        with `met` is a conflict the passes settled and met again: the conflict's own question,
+        whose answers need no git (#1303).
 
         `heard` is the loop's marker (`_ci_merge_loop`): only a loop that consumes a stored answer
         at its top may publish that this park hears `adjust` (#746), or the answer would sit
@@ -3274,6 +3280,9 @@ class JobWorkflow:
                                    consequence="free the floor; leave the PR for a human")],
                 default="wait")
             note = "PR can't auto-merge — it keeps falling behind a busy base"
+        elif met is not None:
+            note = "the pull request conflicts with its base again, after its passes were used"
+            dr = conflict_question.asked(result.ticket_id, met, params.language, context=note)
         else:  # dirty
             # THE CAUSE IS NOT ASSERTED, because the platform did not measure it (ADR-0049 D4).
             # `dirty` is the forge's word for *not mergeable right now*, and this said "a textual
@@ -3464,6 +3473,7 @@ class JobWorkflow:
         pause_resumes = 0
         rebases = 0  # times we've auto-updated a BEHIND PR (bounded by _REBASE_MAX)
         conflicts = 0  # passes given to a pull request in conflict (bounded, _CONFLICT_PASS_MAX)
+        met: ConflictRecord | None = None       # and what the last of them settled
         quiet_since = None  # since when no check has reported on the PR (#184), or None
         # A DECLARED REVIEW CHECK WAITED ON (#1206): the head whose review is awaited and since
         # when; when a re-run was ordered and what the forge said of it. State, not commands.
@@ -3800,6 +3810,7 @@ class JobWorkflow:
                     if conflicts < _CONFLICT_PASS_MAX and workflow.patched(_A_CONFLICT_GETS_A_PASS):
                         conflicts += 1
                         rep = await self._a_conflict_pass(params, result, pr_url, conflicts)
+                        met = rep.conflicts[-1] if rep.conflicts else None
                         if rep.state == JobState.PAUSED:
                             ended = await self._a_pass_waits_out_its_limit(
                                 params, result, rep, pause_resumes, "a conflict pass")
@@ -3829,7 +3840,7 @@ class JobWorkflow:
                     # What the pass could not settle, or a cause that is no conflict: ASK a human
                     # (resolve-then-recheck / skip) rather than silently hold.
                     act, choice, by_a_person = await self._decide_merge(
-                        params, result, "dirty", heard=heard)
+                        params, result, "dirty", heard=heard, met=met)
                     if act == "skip" or choice == "skip":
                         return await self._skip(
                             params, result,
@@ -3837,6 +3848,7 @@ class JobWorkflow:
                             by_a_person=by_a_person)
                     if act == "resume":
                         self._it_moves_soon()   # they say they cleared it: the branch was updated
+                        conflicts, met = 0, None    # or asked for it to be tried again
                     continue  # 'resume' → re-check mergeability (human resolved the conflict)
                 elif settled and not result.auto_merge and not unverified:
                     # A CHANGE THE FACTORY'S OWN REVIEW COULD NOT VERIFY, AND THE CHECK THE
@@ -5748,7 +5760,8 @@ class JobWorkflow:
                                           # THE WHOLE CAUSE, which `note` is the short sentence
                                           # of: only the input changes, so no new command
                                           failure=parked.failure or "",
-                                          declared_checks=list(parked.declared_checks)),
+                                          declared_checks=list(parked.declared_checks),
+                                          asks=conflict_question.asked_by(parked.decision)),
                             start_to_close_timeout=timedelta(minutes=10), retry_policy=_ONCE)
                     except Exception:  # noqa: BLE001 — the diagnosis is additive; never block the park
                         # THE ONE THAT COST EIGHTEEN HOURS. When this failed it took the only Slack
@@ -5763,7 +5776,8 @@ class JobWorkflow:
                 # @mention later (same API). New command → its own patch guard.
                 if workflow.patched("park-says-needs-action"):
                     who = _who_is_named(parked, author)
-                    note = ci_park.short(parked.note or "needs your input")
+                    note = (conflict_question.asked_by(parked.decision)
+                            or ci_park.short(parked.note or "needs your input"))
                     # THE ALERT, and it no longer DEPENDS on the diagnosis above having worked.
                     # That diagnosis is best-effort and its failure is swallowed by design, so
                     # routing the only Slack message through it made a parked job silent whenever
@@ -5819,6 +5833,8 @@ class JobWorkflow:
                     ways = (f"{steer}\n{commands}"
                             if steer and not remedy_here.teaches_the_verbs
                             else steer or commands)
+                    if conflict_question.asked_by(parked.decision):
+                        ways = conflict_question.answers(params.language)  # neither verb does
                     await self._coord_say(
                         tl_voice.say(tl_voice.NARRATION, "park.needs-you", params.language,
                                      issue=params.issue, who=who, note=note, ways=ways),
@@ -5835,6 +5851,9 @@ class JobWorkflow:
                 if act == "ended":
                     result = None               # its pull request ended: acted on at the top
                     continue
+                if conflict_question.asked_by(parked.decision):
+                    # its two answers ARE the verbs: nothing of them is the builder's to read
+                    act, choice = ("skip" if choice == SKIP else act), None
                 if act == "resume" and parked.documents_unfiled and self._unfiled is not None:
                     # THE PARK WAS THE FILING (T7): the resume files the documents again
                     resume_into_filing, result = True, None
