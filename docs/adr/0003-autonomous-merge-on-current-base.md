@@ -117,6 +117,7 @@ no setting to turn it on: a project that wants a person at every merge has `merg
 - **Each conflict is recorded**: the files, the cards it met, what was tried and what ended it, the
   gates, its cost and its time (`contracts.ConflictRecord`). The card's journal carries the line.
 
-What is then still unresolved holds for a person, with the branch as it was and the files
-named, and a clean rebase is unchanged. The pass spends what the job has left: at its effort budget
-or cost ceiling no pass is made, and the hold says so.
+What is then still unresolved holds for a person, with the branch as it was. The person is asked one
+question, in the project's language, that names both cards and the files, and whose two answers need
+no git: *try again* or *skip*. A clean rebase is unchanged. The pass spends what the job has left:
+at its effort budget or cost ceiling no pass is made, and the hold says so.

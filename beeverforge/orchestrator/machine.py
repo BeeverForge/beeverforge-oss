@@ -130,6 +130,7 @@ from beeverforge.policy.protected import violations as protected_violations
 from beeverforge.product.delivery import BOTH, DOCUMENTS, OUTBOX, Delivery, Undecided
 from beeverforge.product.model import WITHHELD_CREDENTIAL, scrub_credentials
 from beeverforge.review import threads
+from beeverforge.techlead import conflict_question
 from beeverforge.techlead import voice as tl_voice
 from beeverforge.techlead.classify import (
     CODE,
@@ -5383,7 +5384,8 @@ class JobRunner:
             self._emit(ticket, "warning", f"stopped, and the job tries it again: {reason}")
         else:
             self._call_a_person(ticket, owner, reason, state,
-                                operators_only=bool(extra.get("operators_only")))
+                                operators_only=bool(extra.get("operators_only")),
+                                asked=extra.get("decision"))
         if "documents" not in extra:
             # T7: what the builder wrote in its outbox travels with the hold, never lost
             extra.update(self._the_outbox_carried(getattr(self, "_ws", None)))
@@ -5436,13 +5438,17 @@ class JobRunner:
                           branch=branch, hold_cause=ENVIRONMENT, **extra)
 
     def _call_a_person(self, ticket: Ticket, owner: str | None, reason: str, state: JobState, *,
-                       operators_only: bool) -> None:
+                       operators_only: bool, asked: DecisionRequest | None = None) -> None:
         """The outward half of a hold (`_hold`): the card says why, goes back to its owner and
-        into its column, and the panel raises the alarm."""
+        into its column, and the panel raises the alarm. A conflict's question (`asked`) comes
+        before the reason, with how it is answered: the reason is what was tried (#1303)."""
+        language = str(getattr(self.project, "language", "") or "")
+        head = (f"{question}\n\n{conflict_question.answers(language)}\n\n"
+                if (question := conflict_question.asked_by(asked)) else "")
         verb = self._say("job.verb.needs-refinement"
                          if state == JobState.NEEDS_REFINEMENT else "job.verb.on-hold")
         mention = f"@{owner} " if owner else ""
-        said = self._say("job.hold", mention=mention, verb=verb, reason=reason)
+        said = self._say("job.hold", mention=mention, verb=verb, reason=head + reason)
         if operators_only:
             said += "\n\n" + self._say("job.hold.operators-only")
         self._say_on_ticket(ticket.id, said)
@@ -5460,7 +5466,7 @@ class JobRunner:
                           str(exc)[:160])
         self._set_state(ticket, state, reason=reason)
         self._notify(self._say("job.needs-you", ticket=ticket.id, state=state.value,
-                               reason=reason), "action_required")
+                               reason=head + reason), "action_required")
 
     def _the_job_tries_again(self, reason: str, state: JobState, cause: str = "") -> bool:
         """Whether this hold is a service that did not answer, in a run whose job tries such a one
@@ -6723,6 +6729,12 @@ class JobRunner:
         paused.pr_url = pr
         return paused
 
+    def _the_question_about(self, ticket: Ticket, met: ConflictRecord,
+                            tried: str) -> DecisionRequest:
+        """What a person is asked about a conflict no step settled: never for git (#1303)."""
+        return conflict_question.asked(
+            ticket.id, met, str(getattr(self.project, "language", "") or ""), context=tried)
+
     def _starts_over(self, passed: bool) -> bool:
         """Whether this hold at the merge is followed by the card's second build and calls nobody
         (#1303): the merge step `passed` what it had without settling it, the job does build again
@@ -6752,10 +6764,10 @@ class JobRunner:
                 shown += " The workspace could not be put back as it was; nothing was pushed."
             return self._hold(
                 ticket, owner,
-                f"PR {pr} conflicts with {base} and cannot be auto-rebased — needs a human "
-                f"rebase\n\n{tried}{said}{shown}", JobState.ON_HOLD, branch=branch, pr_url=pr,
-                hold_cause=cause,
-                starts_over=self._starts_over(passed))
+                f"PR {pr} conflicts with {base} and cannot be auto-rebased — the factory did not "
+                f"settle it\n\n{tried}{said}{shown}", JobState.ON_HOLD, branch=branch, pr_url=pr,
+                hold_cause=cause, starts_over=self._starts_over(passed),
+                decision=self._the_question_about(ticket, met, tried + said + shown))
 
         tip = self._head(ws)
         if not tip:
@@ -6920,12 +6932,13 @@ class JobRunner:
                 ws.base_commit, met.gates = onto.under, "green"
                 return None
             said, used = "one repair pass was made and the gates still fail", True
+        tried = f"{said}:\n\n" + _failing_gates_said(validations, self._in_the_gates_reach())
         return self._hold(
             ticket, owner,
-            f"PR {pr} rebased onto {base} but validations then failed — needs a human\n\n"
-            f"{said}:\n\n" + _failing_gates_said(validations, self._in_the_gates_reach()),
+            f"PR {pr} rebased onto {base} but validations then failed — needs a human\n\n{tried}",
             JobState.ON_HOLD, branch=branch, pr_url=pr, hold_cause=_cause_at_the_merge(said),
-            starts_over=self._starts_over(used))
+            starts_over=self._starts_over(used),
+            decision=self._the_question_about(ticket, met, tried))
 
     def _decided_again(
         self, ticket: Ticket, owner: str | None, ws: Workspace, pr: str, base: str, branch: str,

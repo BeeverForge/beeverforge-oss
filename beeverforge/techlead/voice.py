@@ -456,6 +456,35 @@ NARRATION: dict[str, dict[str, str]] = {
               "Reply `decision: <option>` ({keys}) — or use the panel.",
         "pt-BR": "⏸ #{issue}: {question}\n{note}\n"
                  "Responda `decisão: <opção>` ({keys}) — ou use o painel."},
+    # ── a conflict with the base that nothing settled (`techlead/conflict_question.py`, #1303) ────
+    "conflict.asked": {
+        "en": "{card} and {theirs} changed the same lines of {files}, and the factory could not "
+              "put the two together by itself: should it try again, or skip this card?",
+        "pt-BR": "{card} e {theirs} mexeram nas mesmas linhas de {files}, e a fábrica não "
+                 "conseguiu juntar os dois sozinha: ela tenta de novo, ou pula este card?"},
+    "conflict.asked.red": {
+        "en": "{card} no longer passes its checks with what was merged since it was built, and "
+              "the factory could not repair it by itself: should it try again, or skip this card?",
+        "pt-BR": "{card} não passa mais nas verificações com o que entrou depois que ficou pronto, "
+                 "e a fábrica não conseguiu consertar sozinha: ela tenta de novo, ou pula este "
+                 "card?"},
+    "conflict.theirs": {"en": "what was merged since", "pt-BR": "o que entrou depois"},
+    "conflict.files": {"en": "files that could not be listed",
+                       "pt-BR": "arquivos que não puderam ser listados"},
+    "conflict.more": {"en": " and {count} more", "pt-BR": " e mais {count}"},
+    "conflict.retry": {"en": "Try again", "pt-BR": "Tentar de novo"},
+    "conflict.retry.then": {
+        "en": "the factory puts the two together again, on the base as it is now",
+        "pt-BR": "a fábrica junta os dois de novo, sobre a base como está agora"},
+    "conflict.skip": {"en": "Skip this card", "pt-BR": "Pular este card"},
+    "conflict.skip.then": {
+        "en": "the next card runs, and this pull request stays open",
+        "pt-BR": "o próximo card roda, e este pull request fica aberto"},
+    "conflict.answers": {
+        "en": "Reply `decision: {retry}` for it to try again, or `decision: {skip}` for the next "
+              "card to run, or use the panel. Neither asks you for git.",
+        "pt-BR": "Responda `decisão: {retry}` para ela tentar de novo, ou `decisão: {skip}` para o "
+                 "próximo card rodar, ou use o painel. Nenhuma das duas pede git a você."},
     # ── who acts now, said on the card (`say_who_acts`) ──────────────────────────────────────────
     "service.trying": {
         "en": "⏳ This stopped on {detail}. The factory tries again by itself, in {minutes} min "

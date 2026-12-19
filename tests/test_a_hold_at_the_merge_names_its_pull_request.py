@@ -36,10 +36,12 @@ def _runner(rebase: str):
         _validate=lambda ws, ticket: (
             [], [SimpleNamespace(passed=False, advisory=False, unrunnable="", name="test",
                                  command="t", exit_code=1, output_tail="boom")]),
-        _in_the_gates_reach=lambda: (), _reported_cost=lambda: None, _turns=0)
+        _in_the_gates_reach=lambda: (), _reported_cost=lambda: None, _turns=0,
+        project=None)
     for name in ("_onto_the_current_base", "_a_conflict_gets_a_builder_pass",
                  "_repair_a_rebase_that_validated_red", "_why_no_more_passes", "_head",
-                 "_over_effort", "_over_cost_ceiling", "_unless_stopped", "_starts_over"):
+                 "_over_effort", "_over_cost_ceiling", "_unless_stopped", "_starts_over",
+                 "_the_question_about"):
         setattr(runner, name, MethodType(getattr(JobRunner, name), runner))
     return runner
 

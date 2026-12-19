@@ -99,8 +99,8 @@ MUTATIONS = [
      ENGINE),
 
     ("the dirty park is not told the loop can hear an answer", WORKFLOW,
-     '                        params, result, "dirty", heard=heard)\n',
-     '                        params, result, "dirty")\n',
+     '                        params, result, "dirty", heard=heard, met=met)\n',
+     '                        params, result, "dirty", met=met)\n',
      ENGINE),
 
     ("an adjust at the behind park is read as a choice to merge now", WORKFLOW,

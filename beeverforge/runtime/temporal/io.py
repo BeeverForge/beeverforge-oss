@@ -1129,6 +1129,9 @@ class HoldSyncInput(BaseModel):
     #: diagnosis to say their findings are in the declared comment and never to suggest `skip`.
     #: Empty for every other park, and on an input recorded before this field.
     declared_checks: list[str] = []
+    #: THE CONFLICT'S QUESTION this park asks (#1303), for the diagnosis to recommend one of its
+    #: answers: `resume` answers it on no surface. `""` for every other park.
+    asks: str = ""
     #: WHAT THE BUILDER SAID IT LACKED, part by part (`RunResult.refinement_finding`, as a mapping),
     #: and WHY THE RUN DELIVERED NOTHING (`refinement.cause_of`) — for the end of a run that found
     #: its card needs refinement (`end_for_refinement`), which routes it by that cause and builds
