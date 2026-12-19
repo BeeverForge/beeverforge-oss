@@ -237,6 +237,18 @@ def test_a_reopen_asks_for_the_closed_card_itself():
 
 # ── 3. the rows the defects of #411 earned, by name ───────────────────────────────────────────
 
+def test_a_skip_with_an_open_pr_stays_in_review_while_one_without_goes_to_the_backlog():
+    """#938: the fact says whether the job left a pull request open for a person."""
+    open_pr = consequences(CardEvent.SKIPPED, {"pr_left_open": True})
+    assert Column("pr_open", needs_person=True) in open_pr
+    assert Column("backlog") not in open_pr
+    assert after(CardEvent.SKIPPED, {"pr_left_open": True}) is State.WAITING_ON_A_PERSON
+
+    no_pr = consequences(CardEvent.SKIPPED, {})
+    assert Column("backlog") in no_pr and Column("pr_open", needs_person=True) not in no_pr
+    assert after(CardEvent.SKIPPED, {}) is State.BACKLOG
+
+
 def test_the_five_consumers_the_defects_missed_are_each_in_the_rows():
     """#411's table, as the rows that end it: the snapshot (#393), the column (#409), the promise,
     the requester's conversation (#401) and the preview (#405)."""

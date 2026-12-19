@@ -3928,7 +3928,7 @@ class JobWorkflow:
                 return await self._skip(params, RunResult(ticket_id=result.ticket_id,
                                                           state=JobState.ON_HOLD, pr_url=pr_url,
                                                           total_cost_usd=result.total_cost_usd),
-                                        said, by_a_person=True)
+                                        said, by_a_person=True, pr_left_open=False)
             return RunResult(
                 ticket_id=result.ticket_id, state=JobState.ON_HOLD, pr_url=pr_url, note=said,
             )
@@ -4410,7 +4410,7 @@ class JobWorkflow:
         return result
 
     async def _skip(self, params: JobParams, result: RunResult, why: str, *,
-                    by_a_person: bool) -> RunResult:
+                    by_a_person: bool, pr_left_open: bool | None = None) -> RunResult:
         """A person told the factory to stop. ONE ending for every place they can say it — five,
         and since #409 a sixth: the merge gate's `discard`.
 
@@ -4435,16 +4435,26 @@ class JobWorkflow:
         if not by_a_person or not workflow.patched("a-skip-is-recorded"):
             return RunResult(ticket_id=result.ticket_id, state=JobState.ON_HOLD,
                              pr_url=result.pr_url, note=why)
-        await self._settle(
-            params, JobState.SKIPPED,
-            f"Skipped from the operator's surface — the factory has stopped working on this and "
-            f"the queue is free. Nothing was delivered: the ticket stays open and goes back to "
-            f"the backlog. What it was skipped from: {why[:400]}")
+        left_open = bool(result.pr_url) if pr_left_open is None else pr_left_open
+        if left_open:
+            note = (
+                f"Skipped from the operator's surface — the factory has stopped working on this "
+                f"and the queue is free. The pull request {result.pr_url or 'is'} is left open "
+                f"for a person, and the card stays in the review column. What it was skipped "
+                f"from: {why[:400]}")
+        else:
+            note = (
+                f"Skipped from the operator's surface — the factory has stopped working on this "
+                f"and the queue is free. Nothing was delivered: the ticket stays open and goes "
+                f"back to the backlog. What it was skipped from: {why[:400]}")
+        await self._settle(params, JobState.SKIPPED, note, pr_left_open=left_open,
+                           pr_url=result.pr_url or "")
         return RunResult(ticket_id=result.ticket_id, state=JobState.SKIPPED,
                          pr_url=result.pr_url, note=why,
                          total_cost_usd=result.total_cost_usd)
 
-    async def _settle(self, params: JobParams, state: JobState, note: str) -> None:
+    async def _settle(self, params: JobParams, state: JobState, note: str, *,
+                      pr_left_open: bool = False, pr_url: str = "") -> None:
         """Record a job's terminal outcome on the tracker — the column and one comment.
 
         ONE HELPER, TWO ENDINGS. `_finish_at_the_merge` and the skip above both need exactly this,
@@ -4462,6 +4472,8 @@ class JobWorkflow:
                 settle_ticket,
                 HoldSyncInput(project=params.project, issue=params.issue,
                               state=state.value, note=note,
+                              pr_url=pr_url,
+                              pr_left_open=pr_left_open,
                               merged_by=self._merged_by if state == JobState.MERGED else ""),
                 start_to_close_timeout=timedelta(minutes=2), retry_policy=_ONCE)
         except Exception:  # noqa: BLE001 — the outcome stands whatever the tracker says
