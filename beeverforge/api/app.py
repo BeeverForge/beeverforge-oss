@@ -2220,7 +2220,7 @@ async def inbox() -> list[dict]:
         raise HTTPException(
             status_code=503, detail=f"durable engine unreachable: {str(exc)[:150]}"
         ) from exc
-    from beeverforge.floor.ladder import answers_offered, need_kind, waits_on_a_person
+    from beeverforge.floor.ladder import UNREAD, answers_offered, need_kind, waits_on_a_person
 
     out: list[dict] = []
     waiting: list[tuple[dict, dict]] = []  # (the job, its item's `review`), filled after the loop
@@ -2238,7 +2238,7 @@ async def inbox() -> list[dict]:
             # WHETHER IT WAITS IS WHAT NOBODY COULD ASK (#145), and a feed that left it out would
             # say that nothing needs anybody. An item with no `answer`: there is nothing to POST.
             out.append({"project": j.get("project"), "issue": j.get("issue"),
-                        "title": j.get("title"), "state": j.get("state"), "kind": "unread",
+                        "title": j.get("title"), "state": j.get("state"), "kind": UNREAD,
                         "note": tv.DID_NOT_ANSWER, "options": []})
             continue
         if not waits_on_a_person(j):

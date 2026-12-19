@@ -95,7 +95,7 @@ MUTATIONS = [
      "    elif not blocked and not jobs_unread and not silent:\n",
      "    elif not blocked and not jobs_unread:\n"),
     ("a silent job of the inbox is taken for one that needs somebody", LADDER,
-     "                 and i.get(\"kind\") != \"unread\"]", "                 ]"),
+     "                 and i.get(\"kind\") != UNREAD]", "                 ]"),
     ("the health says that no job waits", "beeverforge/observability/factory_health.py",
      "    if not waiting and silent:\n", "    if False:\n"),
     ("the card of a silent job is said to be worked on", "beeverforge/runtime/card_state.py",

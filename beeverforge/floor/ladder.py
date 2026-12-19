@@ -276,6 +276,12 @@ def waits_on_a_person(job: dict) -> bool:
     return job.get("attention") is True or job.get("wedged") is True
 
 
+#: The inbox's word for a running job that did not answer (#145). Not one of `need_kind`'s, which
+#: say why a person IS waited for: whether this one waits is what is not known. The floor owns it,
+#: as it owns the others, so the inbox spells none of its own.
+UNREAD = "unread"
+
+
 def need_kind(job: dict) -> str:
     """WHY this job needs a person, from the row itself (#148).
 
@@ -569,7 +575,7 @@ def causes(inputs: FloorInputs, project: str = "") -> list[Cause]:
     # sentence this module could produce.
     if inputs.inbox is not None:
         needs = [i for i in inputs.inbox if (not project or i.get("project") == project)
-                 and i.get("kind") != "unread"]  # rung 8's, from the job's own row
+                 and i.get("kind") != UNREAD]  # rung 8's, from the job's own row
     else:
         # A MACHINE-OWNED WAIT THAT IS NOT OVER IS NOT A PERSON'S PROBLEM (#164), and this line
         # answered that question without asking `wait_is_over` — the one definition written for
