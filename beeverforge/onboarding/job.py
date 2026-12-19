@@ -59,7 +59,9 @@ class Job:
         self.said: dict = {
             "id": run, "project": project.name, "state": RUNNING, "started": now, "updated": now,
             "ended": "", "doing": "", "repos": [waiting(r, steps) for r in repos],
-            "context": waiting(docs, ()) if context else None, "detail": ""}
+            "context": waiting(docs, ()) if context else None, "detail": "",
+            # the agent passes that ended, how many said what they cost, and the sum of those
+            "spend": {"passes": 0, "priced": 0, "cost_usd": 0.0}}
         self.path = _folder(project) / f"{run}.json"
         self._lost = False
         self._kept = True
@@ -94,6 +96,15 @@ class Job:
 
     def doing(self, text: str) -> None:
         self.said["doing"] = text
+        self._write()
+
+    def spent(self, cost_usd: float | None) -> None:
+        """One agent pass ended, for `cost_usd`, or None when the harness said no cost."""
+        spend = self.said["spend"]
+        spend["passes"] += 1
+        if cost_usd is not None:
+            spend["priced"] += 1
+            spend["cost_usd"] = round(spend["cost_usd"] + cost_usd, 6)
         self._write()
 
     def at(self, repo: str, step: str) -> None:

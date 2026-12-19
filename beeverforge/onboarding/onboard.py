@@ -68,7 +68,7 @@ from beeverforge.util import yaml_io
 
 if TYPE_CHECKING:
     from beeverforge.onboarding.preview_propose import Outcome as PreviewOutcome
-    from beeverforge.onboarding.spend import Spend
+    from beeverforge.onboarding.spend import Pass, Spend
 
 log = logging.getLogger("beeverforge.onboarding.onboard")
 
@@ -76,6 +76,9 @@ log = logging.getLogger("beeverforge.onboarding.onboard")
 #: collects it. Same shape `box prove` already uses. A repository also says which of its steps it
 #: is at, ("step", name), for the run's record (`job.py`).
 StageFn = Callable[[str, str], None]
+
+#: Who is told of each of the backfill's agent passes, as it starts and as it ends (`spend.Pass`).
+PassFn = Callable[["Pass"], None]
 
 
 @dataclass
@@ -501,7 +504,8 @@ class ContextOutcome:
 
 def onboard_product_context(project, *, sources: list[str], stream: StageFn | None = None,
                             records_folder: bool = False,
-                            abandoned: threading.Event | None = None) -> ContextOutcome:
+                            abandoned: threading.Event | None = None,
+                            passes: PassFn | None = None) -> ContextOutcome:
     """The context box: use the repository, backfill it, propose it — one PR.
 
     BOTH SHAPES, because a deployment has both at once — an enterprise organisation keeps a
@@ -592,7 +596,7 @@ def onboard_product_context(project, *, sources: list[str], stream: StageFn | No
 
         _say(stream, "start", "context: the backfill — reading the source repository")
         out.backfill, written = _backfill(project, docs_clone, stream=stream, sources=sources,
-                                          abandoned=abandoned)
+                                          abandoned=abandoned, passes=passes)
         out.documents = written
         _go_on(abandoned, f"proposing anything to {docs_repo}")
 
@@ -1196,7 +1200,8 @@ def _demoted(body: str) -> str:
 
 def _backfill(project, docs_clone: Path, *, stream: StageFn | None,
               sources: list[str] | None = None,
-              abandoned: threading.Event | None = None) -> tuple[str, list[str]]:
+              abandoned: threading.Event | None = None,
+              passes: PassFn | None = None) -> tuple[str, list[str]]:
     """Survey + the repository's own history + (when possible) one citation-checked agent pass —
     for EVERY source repository the product declares.
 
@@ -1213,7 +1218,10 @@ def _backfill(project, docs_clone: Path, *, stream: StageFn | None,
     over a repository it did not clone. A single-source product gets exactly what it got before —
     the same sentence, the same files — so the ordinary case pays nothing for the multirepo one.
     The documents are written BEFORE the maps and the concepts, as before: they are the contract,
-    the bundles are the richer half, and a failure in the second must never cost the first."""
+    the bundles are the richer half, and a failure in the second must never cost the first.
+
+    `passes` is told of each agent pass as it starts and as it ends (#215): these are the longest
+    part of an onboarding, and nothing was said while they ran."""
     import shutil as _shutil
 
     from beeverforge.adapters.forge.registry import clone_url_for, repo_of
@@ -1221,7 +1229,7 @@ def _backfill(project, docs_clone: Path, *, stream: StageFn | None,
     from beeverforge.onboarding import context as ctx
     from beeverforge.onboarding.history import read_history
     from beeverforge.onboarding.propose_manifest import clone_for_proposal
-    from beeverforge.onboarding.spend import Spend
+    from beeverforge.onboarding.spend import Spend, announced
 
     wanted = list(dict.fromkeys(s.strip() for s in (sources or []) if s and s.strip()))
     if not wanted:
@@ -1278,8 +1286,9 @@ def _backfill(project, docs_clone: Path, *, stream: StageFn | None,
             # language — right by accident wherever the two agreed, and wrong in silence
             # everywhere else (the operator, reading a Portuguese backfill, 2026-08-14). The
             # registry carries the decision; this reads it.
-            proposal = ctx.propose_context(survey, ask=ask_fn, docs_root=docs_clone,
-                                           language=language)
+            proposal = ctx.propose_context(
+                survey, ask=announced(ask_fn, spend, "the documents", passes),
+                docs_root=docs_clone, language=language)
             _carry_questions(project, proposal, surveyed=True, repo=repo)
             if not proposal.ok:
                 said[repo] = ((f"{repo}: " if several else "")
@@ -1295,8 +1304,8 @@ def _backfill(project, docs_clone: Path, *, stream: StageFn | None,
         for repo, source, spend, mode, ask_fn, survey, head, _proposal in read:
             _go_on(abandoned, f"describing {repo} for the context")
             wrote += _write_map(project, source, docs_clone, commit=head, repo=repo)
-            wrote += _write_concepts(project, survey, source, docs_clone, ask_fn=ask_fn,
-                                     commit=head, repo=repo)
+            wrote += _write_concepts(project, survey, source, docs_clone, commit=head, repo=repo,
+                                     ask_fn=announced(ask_fn, spend, "a concept", passes))
             # WHAT IT COST, IN THE SENTENCE THE OPERATOR READS — every pass was recorded as it
             # happened; this is the sum, so nobody has to open the dashboard to learn that an
             # onboarding spent money.
@@ -1740,6 +1749,15 @@ def _each_step(project, journal: _Journal, record: job.Job, documents: list[dict
             journal.emit("note", text)
             record.doing(text)
 
+    def heard_pass(one: Pass) -> None:
+        said = one.sentence()
+        _tell("start", said)
+        journal.emit("note", said, repo=one.repo, agent_pass=one.number, state=one.state,
+                     cost_usd=one.cost_usd)
+        if one.state != "started":
+            record.spent(one.cost_usd)
+        record.doing(said)
+
     for repo in repos:
         _go_on(abandoned, f"onboarding {repo}")
         _tell("said", f"\n── {repo}")
@@ -1791,7 +1809,7 @@ def _each_step(project, journal: _Journal, record: job.Job, documents: list[dict
                 made = (ContextOutcome(detail=not_made) if not_made
                         else onboard_product_context(project, sources=repos, stream=heard,
                                                      records_folder=records_in_context,
-                                                     abandoned=abandoned))
+                                                     abandoned=abandoned, passes=heard_pass))
         except Exception as exc:
             # THE CONTEXT ASKS THE FORGE TOO — for its token, its clone, the review it opens: a
             # provider that answered no is the context's failed step, as it is a repository's

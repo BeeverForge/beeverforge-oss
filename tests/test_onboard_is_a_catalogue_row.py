@@ -71,7 +71,8 @@ def demo(tmp_path, monkeypatch):
                               proof="proven", modules=3, questions=["which port does it serve?"],
                               detail="" if not existed else "already open")
 
-    def context(project, *, sources, stream=None, records_folder=False, abandoned=None):
+    def context(project, *, sources, stream=None, records_folder=False, abandoned=None,
+                passes=None):
         world.contexts.append(list(sources))
         existed = bool(world.context_pr)
         world.context_pr = world.context_pr or "https://github.com/acme/demo-context/pull/9"
