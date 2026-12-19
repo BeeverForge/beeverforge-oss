@@ -489,11 +489,14 @@ class ProductProjectsRead(RootModel[list[ProductProject]]):
 
 
 class SentFile(ReadModel):
+    """One file sent in a conversation. `filed` is the path a person filed it to in the context
+    repository, `""` when nobody did (`product.attachments.listed_in`) — a path, not a flag."""
+
     id: str | None = None
     name: str | None = None
     type: str | None = None
     size: int | None = None
-    filed: bool | None = None
+    filed: str | None = None
 
 
 class AttachmentLimitsRead(ReadModel):

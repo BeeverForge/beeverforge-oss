@@ -194,7 +194,7 @@ means any credential the deployment issued.
 | GET | `/api/v1/messages/{project}` | floor | what the factory has said to a project, and what it waits to hear |
 | GET | `/api/v1/metrics` | floor | spend by period, model, harness and role |
 | GET | `/api/v1/product/projects` | product | the projects that have a product role |
-| GET | `/api/v1/product/{project}/attachments` | product | what a message may carry, before a file is sent |
+| GET | `/api/v1/product/{project}/attachments` | product | what a message may carry, before a file is sent; for a conversation the query names (`room`, `session`), also the `files` sent in it, each `{id, name, type, size, filed}`, where `filed` is the path a person filed it to in the context repository and `""` when nobody did |
 | GET | `/api/v1/product/{project}/documents` | product | the product's documents as their ingestion found them |
 | GET | `/api/v1/product/{project}/search` | product | one product's published knowledge, searched with `q` and `limit`, in the product owner's ranking — a blank `q` finds nothing, a `q` past its declared length is a 400, and a project with no product role is the same 404 an unknown project is |
 | GET | `/api/v1/product/{project}/system` | product | one product's system layer as its context repository publishes it — components, links, interfaces and their operations, databases, queues, infrastructure, decision records and what could not be derived, every entry cited, names and never a value; `state` says `published`, `not-published` or `unreadable` with `why`, and the map's fields are null unless it was read; a project with no product role is the same 404 an unknown project is |
