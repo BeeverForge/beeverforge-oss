@@ -31,8 +31,13 @@ Claims:
     alphabet (review of PR #445) — never a value that starts with `$` or a URL scheme, the name and
     separator kept; SigV4's `Credential` and `X-Amz-Credential` are quoted as written (#198);
   - a presigned URL's `X-Amz-Signature=<64 hex>` is withheld (#198);
-  - a `Digest` / SigV4 parameter list is read as comma-separated `name=value` pairs, so a header
-    longer than 1,000 characters is withheld and a `response=` after a prose word is not (#198);
+  - a `Digest` / SigV4 parameter list is read as `name=value` pairs separated by commas or blanks,
+    so a header longer than 1,000 characters is withheld and a `response=` after a prose word is
+    not (#198, #444);
+  - a secret-named name is read whole, whatever its length, from where it starts (#444), and a
+    forge's or a chat vendor's token is withheld when a word is glued before it, while `task-…` and
+    `highs_…` stay (#444);
+  - every pattern reads a long text in time linear in its size (#446);
   - the userinfo pattern needs its `@`, so a URL with no userinfo keeps its host, and a userinfo of
     exactly `git` (an SSH remote's user) is no credential;
   - the platform's `_redact` regex (https userinfo only) is no substitute;
@@ -44,6 +49,15 @@ MACHINE = "beeverforge/orchestrator/machine.py"
 MODEL = "beeverforge/product/model.py"
 #: The preservation property: the cuts that withhold too much must turn THIS test red.
 PROSE = TEST + "::test_plain_prose_is_quoted_exactly_as_before"
+GROWTH = TEST + "::test_a_long_text_is_searched_in_time_linear_in_its_size"
+WORDS = TEST + "::test_a_word_that_holds_a_prefix_is_no_token"
+NAME = TEST + "::test_a_secret_named_name_is_read_whole_and_only_from_where_it_starts"
+
+#: The parameter list's two pairs, comma-separated and blank-separated, as `_PARAMETER_PAIRS` has them.
+_PAIRS = (
+    '    r"(?:[\\w-]+[ \\t]*=[ \\t]*+(?:\\"[^\\"\\n]*\\"|[^\\s,\\"]*)[ \\t]*,[ \\t]*"\n'
+    '    r"|[\\w-]+=(?![^\\s,\\"]*\\b(?:Digest|AWS4-HMAC-SHA256)[ \\t])'
+    '(?:\\"[^\\"\\n]*\\"|[^\\s,\\"]+)[ \\t]+)*?"\n')
 
 MUTATIONS = [
     # ── the executor's quote ────────────────────────────────────────────────────────────────────
@@ -215,12 +229,14 @@ MUTATIONS = [
      '(?![a-z][a-z0-9+.-]{0,31}://)(?:"', '(?:"', PROSE),
     ("an & always continues an unquoted value", MODEL,
      '|&(?![\\w-]{1,64}=))"', '|&)"'),
-    ("a secret-named name is read with no bound on its length", MODEL,
-     '    r"(?<![\\w-])([\\w-]{0,64}?(?:" + _SECRET_NAME.pattern + r"|API-KEY)[\\w-]{0,64})"\n',
-     '    r"([\\w-]*?(?:" + _SECRET_NAME.pattern + r"|API-KEY)[\\w-]*)"\n'),
+    # re-pinned 2026-12-19 (#444): the name is read whole; the row that took the bound away is now
+    # the one that puts it back
+    ("a secret-named name is read to 64 characters on each side of its secret word", MODEL,
+     '    r"(?<![\\w-])(?=[\\w-]*?(?:" + _SECRET_NAME.pattern + r"|API-KEY))([\\w-]++)"\n',
+     '    r"(?<![\\w-])([\\w-]{0,64}?(?:" + _SECRET_NAME.pattern + r"|API-KEY)[\\w-]{0,64})"\n', NAME),
     ("a secret-named name is read from any character, not where a name starts", MODEL,
-     '    r"(?<![\\w-])([\\w-]{0,64}?(?:" + _SECRET_NAME.pattern + r"|API-KEY)[\\w-]{0,64})"\n',
-     '    r"([\\w-]{0,64}?(?:" + _SECRET_NAME.pattern + r"|API-KEY)[\\w-]{0,64})"\n'),
+     '    r"(?<![\\w-])(?=[\\w-]*?(?:" + _SECRET_NAME.pattern + r"|API-KEY))([\\w-]++)"\n',
+     '    r"(?=[\\w-]*?(?:" + _SECRET_NAME.pattern + r"|API-KEY))([\\w-]++)"\n', NAME),
     ("SigV4's Credential header parameter is withheld", MODEL,
      'if name == "credential" or name.endswith("amz-credential"):',
      'if name.endswith("amz-credential"):'),
@@ -230,16 +246,45 @@ MUTATIONS = [
     ("a presigned URL's signature is quoted", MODEL,
      "    text = _PRESIGNED_SIGNATURE.sub(lambda m: m.group(1) + WITHHELD_CREDENTIAL, text)\n", ""),
     ("a parameter list is scanned to 1,000 characters, not read as pairs", MODEL,
-     '    r"(?:[\\w-]+[ \\t]*=[ \\t]*(?:\\"[^\\"\\n]*\\"|[^\\s,\\"]*)[ \\t]*,[ \\t]*)*?"\n',
+     _PAIRS,
      '    r"[^\\n]{0,1000}?"\n'),
     ("a parameter list is scanned freely, not read as pairs", MODEL,
-     '    r"(?:[\\w-]+[ \\t]*=[ \\t]*(?:\\"[^\\"\\n]*\\"|[^\\s,\\"]*)[ \\t]*,[ \\t]*)*?"\n',
+     _PAIRS,
      '    r"[^\\n]*?"\n'),
     ("a quoted parameter value ends at a comma inside its quotes", MODEL,
-     '(?:\\"[^\\"\\n]*\\"|', '(?:\\"[^\\",\\n]*\\"|'),
+     '[ \\t]*+(?:\\"[^\\"\\n]*\\"|', '[ \\t]*+(?:\\"[^\\",\\n]*\\"|'),
+    # ── #444: a list with no commas ─────────────────────────────────────────────────────────────
+    ("a parameter list is read only with commas between its pairs", MODEL, _PAIRS,
+     _PAIRS.split("\n")[0] + ')*?"\n'),
+    ("a list with no commas reads on past a scheme's own word", MODEL,
+     '(?![^\\s,\\"]*\\b(?:Digest|AWS4-HMAC-SHA256)[ \\t])', '', GROWTH),
+    ("the blanks after an `=` are read again from each of them", MODEL,
+     '[\\w-]+[ \\t]*=[ \\t]*+', '[\\w-]+[ \\t]*=[ \\t]*', GROWTH),
     ("a URL with no userinfo loses its host", MODEL,
-     '_USERINFO = re.compile(r"(\\b[a-zA-Z][a-zA-Z0-9+.-]*://)[^\\s/@]+@")\n',
-     '_USERINFO = re.compile(r"(\\b[a-zA-Z][a-zA-Z0-9+.-]*://)[^\\s/@]+")\n', PROSE),
+     '    r"(?<![a-zA-Z0-9+.-])([0-9+.-]*[a-zA-Z][a-zA-Z0-9+.-]*://)[^\\s/@]+@")\n',
+     '    r"(?<![a-zA-Z0-9+.-])([0-9+.-]*[a-zA-Z][a-zA-Z0-9+.-]*://)[^\\s/@]+")\n', PROSE),
+    # ── #446: a long text ───────────────────────────────────────────────────────────────────────
+    ("a URL's scheme is read from every word start again", MODEL,
+     '    r"(?<![a-zA-Z0-9+.-])([0-9+.-]*[a-zA-Z][a-zA-Z0-9+.-]*://)[^\\s/@]+@")\n',
+     '    r"(\\b[a-zA-Z][a-zA-Z0-9+.-]*://)[^\\s/@]+@")\n', GROWTH),
+    ("a URL's scheme is read to 32 characters only, from a word start", MODEL,
+     '    r"(?<![a-zA-Z0-9+.-])([0-9+.-]*[a-zA-Z][a-zA-Z0-9+.-]*://)[^\\s/@]+@")\n',
+     '    r"(?<![a-zA-Z0-9+.-])([a-zA-Z][a-zA-Z0-9+.-]{0,31}://)[^\\s/@]+@")\n'),
+    ("a key's tail is searched for from every character again", MODEL,
+     'PRIVATE KEY-----)?")\n', 'PRIVATE KEY-----)")\n', GROWTH),
+    ("a run of words no END line follows is withheld", MODEL,
+     "    return WITHHELD_CREDENTIAL if m.group(1) else m.group(0)\n",
+     "    return WITHHELD_CREDENTIAL\n"),
+    # ── #444: a token glued to the word before it ───────────────────────────────────────────────
+    ("a glued forge token is quoted", MODEL,
+     '    r"|gh[pousr]_[A-Za-z0-9]{36,}|github_pat_', '    r"|github_pat_'),
+    ("github_pat_, glpat- and xox?- are read only where a word starts", MODEL,
+     '{36,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{16,}"\n    r"|xox',
+     '{36,}|\\bgithub_pat_[A-Za-z0-9_]{20,}|\\bglpat-[A-Za-z0-9_-]{16,}"\n    r"|\\bxox'),
+    ("a glued gh?_ needs 16 characters, not 36", MODEL,
+     '{36,}|github_pat_', '{16,}|github_pat_', WORDS),
+    ("sk- and AKIA are read inside a word", MODEL,
+     'r"\\b(?:gh[pousr]_[A-Za-z0-9]{16,}|AKIA', 'r"(?:gh[pousr]_[A-Za-z0-9]{36,}|AKIA', WORDS),
     ("the adapters' _redact stands in for the withholding", MACHINE,
      '    return scrub_credentials(text, userinfo=WITHHELD_CREDENTIAL + "@")\n',
      '    return re.sub(r"(https?://)[^@/\\s]+@", r"\\1***@", text)\n'),

@@ -323,21 +323,34 @@ def scrub_spend(text: str) -> str:
 #: A credential by its shape — the forges', the chat vendors', the clouds' and the model vendors'
 #: own prefixes — and a URL carrying userinfo, which is how a clone URL holds a token. Read by a
 #: facts file, a briefing, a refused source, and the pull request body's quote of the agent (#885).
+#: A TOKEN GLUED TO THE WORD BEFORE IT (`tokenghp_…`, `GH_ghp_…`) is read by each prefix no word
+#: ends in (#444). `highs_…` and `weighs_…` hold `gh[pousr]_`, so glued it needs the 36 characters
+#: GitHub writes: `highs_20261219T101500Z` stays. THE COST, ACCEPTED: `sk-` and `AKIA` are read
+#: only where a word starts, because `task-…` and `risk-…` hold one; glued, they are quoted.
 _CREDENTIAL_SHAPES = re.compile(
-    r"\b(?:gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{16,}"
-    r"|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|sk-[A-Za-z0-9_-]{16,})")
+    r"\b(?:gh[pousr]_[A-Za-z0-9]{16,}|AKIA[0-9A-Z]{16}|sk-[A-Za-z0-9_-]{16,})"
+    r"|gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{16,}"
+    r"|xox[abprs]-[A-Za-z0-9-]{10,}")
 #: A PRIVATE KEY, WHOLE OR CUT. Its lines are base64 with no name and no prefix, so none of the
 #: shapes below knows them: the block from its BEGIN line to its END line (or to the end of the text
 #: when the END was cut away); the base64 lines before an END line whose BEGIN was cut away; and any
 #: run of three or more consecutive lines of 60 to 76 base64 characters, which is how a key whose
 #: BEGIN and END are both gone still looks. A hash, a commit id, a diff and a stack trace are
-#: shorter, or one line, or not made of base64 alone.
+#: shorter, or one line, or not made of base64 alone. `_PEM_TAIL` takes every run of base64 lines
+#: WHOLE, whether an END line follows it or not (`_key_tail_withheld` keeps the ones where none
+#: does), so no line is read twice. Searched for from every character, 16 KB of words beside one
+#: `PRIVATE KEY-----` took 3.8 s, and four times the text sixteen times as long (#446).
 _PEM_BLOCK = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*"
                         r"PRIVATE KEY-----|\Z)", re.S)
-_PEM_TAIL = re.compile(r"(?:[A-Za-z0-9+/=]+[ \t]*\n)*[A-Za-z0-9+/=]*[ \t]*"
-                       r"-----END [A-Z0-9 ]*PRIVATE KEY-----")
+_PEM_TAIL = re.compile(r"(?:[A-Za-z0-9+/=]++[ \t]*+\n)*+[A-Za-z0-9+/=]*+[ \t]*+"
+                       r"(-----END [A-Z0-9 ]*PRIVATE KEY-----)?")
 _BASE64_LINES = re.compile(r"(?:^[A-Za-z0-9+/]{60,76}={0,2}[ \t]*(?:\r?\n|\Z)){3,}", re.M)
-_USERINFO = re.compile(r"(\b[a-zA-Z][a-zA-Z0-9+.-]*://)[^\s/@]+@")
+#: A URL's scheme is read ONCE, from where its run of scheme characters starts, whatever its length.
+#: Read from every word start, 200 KB of hyphenated words took 12 s: each word ran to the end of the
+#: line looking for its `://` (#446). So a scheme written against a `_` or a digit is read too
+#: (`url_https://…`).
+_USERINFO = re.compile(
+    r"(?<![a-zA-Z0-9+.-])([0-9+.-]*[a-zA-Z][a-zA-Z0-9+.-]*://)[^\s/@]+@")
 #: The value of an `Authorization` header after a one-token scheme named by HTTP or a forge
 #: (`Bearer`, `Basic`, `token`, `Bot`, `Negotiate`, `NTLM`), as a header, a `curl -H` or a JSON key
 #: writes it, in any case — and a bare `Bearer <value>` when the value looks like one: 16 characters
@@ -408,11 +421,16 @@ _SCHEMELESS_AUTHORIZATION = re.compile(
 #: token that is not a pair — on prose, the word after the scheme. Measured on this commit with
 #: `.venv/bin/python`, on a 400 KB line of prose with `Digest ` every 80 characters: 0.01 s read
 #: as pairs, 0.055 s with the 1,000-character bound (three runs each), and a 1,500-character
-#: `uri=` (a comma inside its quotes) before the response is withheld. THE COST, ACCEPTED: a
-#: header written without commas between its parameters, or with a parameter that is not
-#: `name=value`, is not read past that point, and its secret is quoted as written.
+#: `uri=` (a comma inside its quotes) before the response is withheld.
+#:
+#: A LIST WRITTEN WITHOUT COMMAS is read too (#444): a pair is then `name=value`, a value in it and
+#: no blank around its `=`, and blanks end it. So every list is read in ONE way, and a value that
+#: ends in a scheme's own word ends the list: `a=Digest ` repeated is not read again from each
+#: `Digest`. THE COST, ACCEPTED: past a parameter that is not `name=value`, or one left empty in a
+#: list with no commas, nothing is read, and the secret after it is quoted as written.
 _PARAMETER_PAIRS = (
-    r"(?:[\w-]+[ \t]*=[ \t]*(?:\"[^\"\n]*\"|[^\s,\"]*)[ \t]*,[ \t]*)*?"
+    r"(?:[\w-]+[ \t]*=[ \t]*+(?:\"[^\"\n]*\"|[^\s,\"]*)[ \t]*,[ \t]*"
+    r"|[\w-]+=(?![^\s,\"]*\b(?:Digest|AWS4-HMAC-SHA256)[ \t])(?:\"[^\"\n]*\"|[^\s,\"]+)[ \t]+)*?"
 )
 _SIGNED_PARAMETER = re.compile(
     r"(\bDigest[ \t]+" + _PARAMETER_PAIRS + r"\bresponse[ \t]*=[ \t]*\"?)[0-9a-f]{32,}"
@@ -435,9 +453,11 @@ _SECRET_NAME = re.compile(r"TOKEN|SECRET|PASSW|API_?KEY|PRIVATE|CREDENTIAL|KEY_C
 #: Measured before this shape on this file's synthetic values (#198): each of those forms came
 #: back unchanged, since no vendor prefix was in it. A name that is `Credential` or ends in
 #: `Amz-Credential` is quoted as written: SigV4's credential is an access-key id and a scope
-#: (`AKIDEXAMPLE/20261021/…`), no secret, and its digits would carry the mark. The name is BOUNDED
-#: at 64 characters on each side of the secret word and must start where a name can, so a long
-#: hyphenated line is read once, not once per character.
+#: (`AKIDEXAMPLE/20261021/…`), no secret, and its digits would carry the mark. The name is read
+#: WHOLE, whatever its length, and only from where a name can start: the secret word is looked for
+#: once, then the run is taken to its end and never given back (`++`), so a long hyphenated line is
+#: read once, not once per character. Bounded at 64 characters on each side of the secret word, a
+#: longer name was not read, and its value was quoted (#444).
 #:
 #: The value is read TO ITS NATURAL END (`_WHOLE_VALUE`), not through a header value's alphabet: a
 #: password is written with punctuation. Measured at d32308a, read through `_MARKED_VALUE`'s
@@ -482,17 +502,16 @@ _SECRET_NAME = re.compile(r"TOKEN|SECRET|PASSW|API_?KEY|PRIVATE|CREDENTIAL|KEY_C
 #: at 400 KB; `password=`` repeated 0.039 → 0.015 s; `password="\\` repeated 0.022 → 0.030 s;
 #: `password="\"` repeated 0.045 → 0.019 s; one name and a 400 KB unclosed value of `\\` runs
 #: 0.055 → 0.061 s, of text after a backtick 0.004 → 0.061 s; each doubled from 200 KB.
-#: THE COST, ACCEPTED: a quoted value ending in a backslash (`'C:\dir\'`) reads its closing quote as
-#: escaped, so it closes only at a later quote on its line or is read as an unquoted value; a
+#: THE COST, ACCEPTED: a quoted value ending in a backslash (`'C:\dir\'`) reads its closing quote
+#: as escaped, so it closes only at a later quote on its line or is read as an unquoted value; a
 #: backticked NAME (`` `API_KEY`: … ``) is not read, only a backticked value; a secret-named value
 #: with no mark in its first 64 characters is quoted as written; a value with one is withheld even
 #: when it is no secret (an 8-digit count under `max_tokens:`, quoted prose with a digit in it such
 #: as `password: "at least 8 characters"`, a Windows path); an unquoted value is withheld up to its
 #: natural end, so text written against it with no space (`secret:Abc12345.Next`,
 #: `password=Secret12&next` with no `=` after the `&`'s word) is withheld with it, and so is a
-#: sentence's full stop or `)` after it; a name longer than the bound is not read; a value that
-#: starts with `$` or a URL scheme is not read; an unquoted value with a space in it is read to its
-#: first space only.
+#: sentence's full stop or `)` after it; a value that starts with `$` or a URL scheme is not read;
+#: an unquoted value with a space in it is read to its first space only.
 _VALUE_CHAR = r"(?:[^\s,;\"'`&]|&(?![\w-]{1,64}=))"
 _DOUBLE_QUOTED_CHAR = r"(?:[^\"\\\n]|\\.)"
 _SINGLE_QUOTED_CHAR = r"(?:[^'\\\n]|\\.)"
@@ -507,7 +526,7 @@ _WHOLE_VALUE = (
     + r")))" + _VALUE_CHAR + r"{8,})"
 )
 _SECRET_NAMED_VALUE = re.compile(
-    r"(?<![\w-])([\w-]{0,64}?(?:" + _SECRET_NAME.pattern + r"|API-KEY)[\w-]{0,64})"
+    r"(?<![\w-])(?=[\w-]*?(?:" + _SECRET_NAME.pattern + r"|API-KEY))([\w-]++)"
     r"([\"']?[ \t]*[:=][ \t]*[\"'`]?)" + _WHOLE_VALUE, re.IGNORECASE)
 WITHHELD_CREDENTIAL = "[credential withheld]"
 
@@ -530,7 +549,7 @@ def scrub_credentials(text: str, *, userinfo: str = "") -> str:
     # would depend on what the caller's marker happens to contain.
     if "PRIVATE KEY-----" in text:                  # the block shapes need their own marker
         text = _PEM_BLOCK.sub(WITHHELD_CREDENTIAL, text)
-        text = _PEM_TAIL.sub(WITHHELD_CREDENTIAL, text)
+        text = _PEM_TAIL.sub(_key_tail_withheld, text)
     text = _BASE64_LINES.sub(WITHHELD_CREDENTIAL + "\n", text)
     text = _USERINFO.sub(lambda m: m.group(0) if userinfo and m.group(0)[len(m.group(1)):] == "git@"
                          else m.group(1) + userinfo, text)
@@ -544,6 +563,11 @@ def scrub_credentials(text: str, *, userinfo: str = "") -> str:
         if secret in text:
             text = text.replace(secret, WITHHELD_CREDENTIAL)
     return text
+
+
+def _key_tail_withheld(m: re.Match) -> str:
+    """A run of base64 lines, withheld when a private key's END line closes it."""
+    return WITHHELD_CREDENTIAL if m.group(1) else m.group(0)
 
 
 def _secret_named_value_withheld(m: re.Match) -> str:
