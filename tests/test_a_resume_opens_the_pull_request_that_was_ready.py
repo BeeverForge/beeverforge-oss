@@ -15,6 +15,7 @@ import pytest
 import test_walking_skeleton as spine
 
 from beeverforge.adapters.rate_limit import RateLimited
+from beeverforge.adapters.sandbox.base import DaemonTimedOut
 from beeverforge.adapters.sandbox.stopping import JobStopped, Stop
 from beeverforge.contracts import (
     AcceptanceCriterion,
@@ -222,6 +223,49 @@ def test_a_limit_that_also_refuses_the_card_s_tracker_loses_none_of_the_work(rep
     done = job.resume(parked)
 
     assert done.state is JobState.PR_OPEN and job.work() == (1, 1, 1)
+
+
+def _the_forge_cannot_say_what_is_open(job, runner) -> None:
+    def refused(branch):
+        raise RateLimited("gh pr list failed: API rate limit already exceeded", reset_at=0.0)
+
+    job.forge.pr_for_head = refused
+
+
+def _the_box_cannot_start(job, runner) -> None:
+    def refused(**asked):
+        raise DaemonTimedOut("docker did not answer within 60s", name="box")
+
+    runner.sandbox.prepare = refused
+
+
+@pytest.mark.parametrize("stops", [_the_forge_cannot_say_what_is_open, _the_box_cannot_start])
+def test_a_try_that_stops_before_the_pull_request_still_leaves_it_to_open(repo, tmp_path, stops):
+    """A limit outlasts the first try, and the first thing a run asks the forge is what is open."""
+    job = _Job(repo, tmp_path)
+    left = job.run().finished
+    runner = job.make()
+    stops(job, runner)
+    again = runner.run("#9", finished=left)
+    assert again.state is JobState.ON_HOLD and again.finished == left, again.note
+    vars(job.forge).pop("pr_for_head", None)
+
+    done = job.resume(again)
+
+    assert done.state is JobState.PR_OPEN and job.work() == (1, 1, 1)
+
+
+def test_a_change_a_person_had_built_again_is_not_left_to_open_as_it_was(repo, tmp_path):
+    """The decision is given to one run only: were the old change still carried, the next resume
+    would open it without what the person decided."""
+    job = _Job(repo, tmp_path, recovery_max_attempts=0)
+    left = job.run().finished
+    job.agent.ends = {"ok": False, "summary": "turn cap"}
+
+    stopped = job.run(finished=left, **_a_person_decided(job, tmp_path))
+
+    assert stopped.state is JobState.ON_HOLD and "turn cap" in stopped.note, stopped.note
+    assert stopped.finished is None
 
 
 def test_a_job_stopped_before_it_opens_the_pull_request_is_stopped_and_not_held(repo, tmp_path):

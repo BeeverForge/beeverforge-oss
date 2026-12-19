@@ -37,6 +37,10 @@ MUTATIONS = [
      "any(c.instructs for c in _said_since(self._said_since))", "bool(self._said_since)"),
     ("the resume starts from the base when the attempt to open it was lost", MACHINE,
      "resume_handle or (_FROM_THE_FORGE if finished is not None else None)", "resume_handle"),
+    ("a try that stops before the pull request forgets the change it was to open", MACHINE,
+     "        extra.setdefault(\"finished\", getattr(self, \"_left_to_open\", None))\n", ""),
+    ("a run that builds the card again still says the old change is left to open", MACHINE,
+     "            self._left_to_open = None\n", ""),
     ("the hold's own Resume starts from the base", MACHINE,
      "            JobState.ON_HOLD, branch=branch, resume_handle=_FROM_THE_FORGE,\n"
      "            validations=result.validations, review=result.review,\n",

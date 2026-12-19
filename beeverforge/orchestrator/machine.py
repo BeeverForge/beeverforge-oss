@@ -2912,6 +2912,7 @@ class JobRunner:
         `finished` is the change an earlier attempt finished and could not open a pull request for
         (#952): while it is still what was reviewed, this run opens it and builds nothing."""
         self._tried_again = tried_again
+        self._left_to_open = finished  # …until this run opens it or builds (`_hold`, #952)
         self._turns = spent_turns  # cumulative effort; bumped by _count() after each agent call
         self._agent_runs: list[AgentRunMetric] = []  # per-invocation cost telemetry (metrics sink)
         self._decision = decision  # a resolved human choice to feed the planner/executor (once)
@@ -3194,6 +3195,7 @@ class JobRunner:
             # ONLY THE PULL REQUEST IS MISSING (#952): the attempt before this one built, validated
             # and reviewed what is on the branch, so none of that is paid for again. Here and not
             # sooner, because a merge that has to rebase runs the gates in this workspace.
+            self._left_to_open = None
             if finished is not None and self._still_as_reviewed(ticket, ws, finished):
                 self._emit(ticket, "note", f"▶ `{branch}` holds the finished change, as it was "
                            f"validated and reviewed — only its pull request is left to open")
@@ -5334,6 +5336,10 @@ class JobRunner:
         if "documents" not in extra:
             # T7: what the builder wrote in its outbox travels with the hold, never lost
             extra.update(self._the_outbox_carried(getattr(self, "_ws", None)))
+        # A RUN THAT STOPS BEFORE THE CHANGE IT WAS TO OPEN LEAVES IT TO THE NEXT ONE (#952): a
+        # limit that refused the pull request also refuses the read of what is open, the first
+        # thing the next try asks, and the card was then built and paid for again
+        extra.setdefault("finished", getattr(self, "_left_to_open", None))
         if extra.get("pr_url"):
             # A PERSON MAY MERGE THE PULL REQUEST THIS HOLD NAMES, and what follows that merge —
             # the promotion, the watched deploy — is the project's, as for any other: without it
