@@ -1067,6 +1067,10 @@ def box_launch_credentials(project, kind: str,
     declares = resolves_references(runner)
     out: dict[str, str] = {}
     references: dict[str, str] = {}
+    if name := getattr(getattr(project, "box", None), "setup_identity_env", None):
+        log.warning("project %r sets box.setup_identity_env=%r and its jobs run in the remote `%s` "
+                    "box: only a local box's `setup:` is handed that token, so there the variable "
+                    "is empty", getattr(project, "name", "?"), name, kind)
     for axis in BOX_TOKEN_ENV:
         ref = getattr(project, axis, None)
         declared, problem = _declared(ref)
@@ -1084,16 +1088,59 @@ def box_launch_credentials(project, kind: str,
                     f"machine's own identity (`identity: workload`), or run on a box whose "
                     f"launcher declares `resolves_references = True`")
             continue
-        provider = _deployment_provider(ref)
-        token = provider() if provider is not None else None
-        if not token:
-            raise CredentialUnavailable(
-                f"{getattr(project, 'name', '?')}'s {axis} declares the machine's own identity "
-                f"and it did not answer on the worker — "
-                f"{credential_problem(ref) or 'nothing was launched'}")
-        out[BOX_TOKEN_ENV[axis]] = token
+        out[BOX_TOKEN_ENV[axis]] = _minted(project, axis, _deployment_provider(ref),
+                                           "nothing was launched")
     out.update(_foundry_token_for(project))
     return out, references
+
+
+def _minted(project, axis: str, provider, otherwise: str) -> str:
+    """The token `provider` mints now from the identity `axis` declares, or `CredentialUnavailable`
+    saying it did not answer and `otherwise`, what did not happen because of it."""
+    token = provider() if provider is not None else None
+    if token:
+        return token
+    raise CredentialUnavailable(
+        f"{getattr(project, 'name', '?')}'s {axis} declares the machine's own identity and it did "
+        f"not answer on the worker — "
+        f"{credential_problem(getattr(project, axis, None)) or otherwise}")
+
+
+def setup_credential_of(project):
+    """What `project`'s `setup:` alone is handed in a local box (`SetupCredential`, #570), or None
+    when its `box.setup_identity_env` names no variable.
+
+    THE FORGE'S IDENTITY, because the package source is the code host's. The narrowest token its
+    vendor can mint: the row's own for its package service where it declares one
+    (`CredentialRow.packages`), else the identity's. RAISES `ValueError` by name for a forge that
+    does not declare `identity: workload`, as a box that cannot honour `box.image` is refused: a
+    deployment that stores a credential has `box.env` for this, and nothing is minted beside it."""
+    box = getattr(project, "box", None)
+    name = str(getattr(box, "setup_identity_env", None) or "").strip()
+    if not name:
+        return None
+    from beeverforge.adapters.sandbox.setup_credential import SetupCredential
+
+    ref = getattr(project, "forge", None)
+    who = f"project {getattr(project, 'name', '?')!r} sets box.setup_identity_env={name!r}"
+    if problem := credential_problem(ref):
+        raise ValueError(f"{who}, and its forge has no identity to mint from: {problem}")
+    if not _declared(ref)[0]:
+        raise ValueError(
+            f"{who}, which hands `setup:` a token minted from the machine's identity, and its "
+            f"forge does not declare `identity: workload` — remove the setting, and name a stored "
+            f"credential of the package source in `box.env`")
+    if name in (getattr(box, "env", None) or ()):
+        raise ValueError(f"{who}, and `box.env` names it too, which hands it to every command in "
+                         f"the box — remove it from `box.env`")
+    row = _row(_kind_of(ref))
+
+    def mint() -> str:
+        provider = (row.packages(dict(getattr(ref, "options", None) or {}))
+                    if row is not None and row.packages is not None else _deployment_provider(ref))
+        return _minted(project, "forge", provider, "`setup:` was not started")
+
+    return SetupCredential(name, mint)
 
 
 def _foundry_token_for(project) -> dict[str, str]:

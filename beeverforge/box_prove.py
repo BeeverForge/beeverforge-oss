@@ -44,7 +44,7 @@ import shlex
 import subprocess
 import threading
 from collections.abc import Callable
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import timedelta
@@ -52,8 +52,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from beeverforge import gitowner, namespace
+from beeverforge.adapters.sandbox.setup_credential import StillHeld, lent
 from beeverforge.adapters.sandbox.stopping import Stop
 from beeverforge.adapters.sandbox.timeouts import TIMEOUT_MARKER, timed_out
+from beeverforge.credentials import CredentialUnavailable
 from beeverforge.observability.job_record import record_one_pass
 from beeverforge.orchestrator.validation import advisory_gates, gate_commands, gate_timeout
 from beeverforge.util.filelock import FileLock, Waited
@@ -500,6 +502,9 @@ class Probes:
     #: The commit the box's checkout is at, or "" when it cannot be said — what a stored red set
     #: is keyed by (#1144). Defaulted so an older `Probes` stores none.
     base_commit: Callable[[], str] = lambda: ""
+    #: What `setup:` runs inside (`setup_credential.lent`, #570), as a job's does. Answers the name
+    #: of the variable `setup:` was handed, or "". Defaulted so an older `Probes` hands nothing.
+    setup_credential: Callable[[], AbstractContextManager[str]] = lambda: nullcontext("")
 
 
 def component_gates(manifest) -> dict[str, str]:
@@ -946,8 +951,24 @@ def prove(project: str, image: str, p: Probes, *,
     proof.findings.append(Finding("box", True, "the box starts and runs commands"))
 
     # ── the client's own setup, then their own gates ────────────────────────────────────────────
-    for cmd in setup:
-        rc, out = _run(cmd, label=f"setup: {cmd}")
+    # INSIDE WHAT A JOB'S `setup:` RUNS INSIDE (#570): the credential the project turned on, if any,
+    # handed to these commands alone, and shown to be gone before anything else runs in the box.
+    ran: list[tuple[str, int, str]] = []
+    handed = held = ""
+    try:
+        with p.setup_credential() if setup else nullcontext("") as handed:
+            for cmd in setup:
+                ran.append((cmd, *_run(cmd, label=f"setup: {cmd}")))
+                if ran[-1][1] != 0:
+                    break
+    except (StillHeld, CredentialUnavailable) as exc:
+        held = str(exc)
+        proof.findings.append(Finding(
+            "setup credential", False, held,
+            "a job stops here too, before its agent starts. The finding says what `setup:` has to "
+            "remove or end; for an identity that does not answer, see the forge line of "
+            "`beeverforge doctor`"))
+    for cmd, rc, out in ran:
         if rc != 0:
             # A MISSING BINARY IS THE BOX'S BUSINESS, and its remedy is different in kind from
             # a command that ran and failed: the second is the client's build, the first is a
@@ -969,6 +990,12 @@ def prove(project: str, image: str, p: Probes, *,
             proof.findings.append(Finding(
                 "setup", False, f"`{cmd}` exited {rc}\n{_tail(out)}", remedy))
             return proof  # validating a broken environment stacks a second, misleading error
+    if held:
+        return proof
+    if handed:
+        proof.findings.append(Finding(
+            "setup credential", True, f"`setup:` was handed a token minted from this machine's "
+            f"identity as `${handed}`, and nothing in the box was found to hold it afterwards"))
     proof.findings.append(Finding("setup", True, f"{len(setup)} command(s)"))
 
     advisory = p.advisory_gates()
@@ -2417,6 +2444,7 @@ def box_probes(project, image: str, *, repo_path: Path | None = None, manifest=N
             inlined_documents=_inlined_documents,
             box_start_exception=lambda: start_exception,
             base_commit=_checkout_commit,
+            setup_credential=lambda: lent(box, workspace),
         )
     finally:
         finished.set()

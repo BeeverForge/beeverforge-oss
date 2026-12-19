@@ -409,6 +409,7 @@ class OutputBuffer:
 def run_and_stream(
     proc: subprocess.Popen, *, command: str, timeout: int, buffer: OutputBuffer | None = None,
     on_output: Callable[[str], None] | None = None,
+    clean: Callable[[str], str] | None = None,
 ) -> tuple[int, str]:
     """Drive an already-started process to its end: `(exit_code, combined_output)`, with every
     complete line added to `buffer` and handed to `on_output` as it arrives.
@@ -433,6 +434,9 @@ def run_and_stream(
     of one, then every line of the other — because `capture_output=True` hands back two strings.
     Merging at the pipe means the order a reader sees is the order the process wrote, which is what
     a human reading a failed validation needs and what a live parser needs to be given at all.
+
+    `clean` is what a line goes through BEFORE anything keeps it (#570): the buffer, the observer
+    and the returned output all hold what it answered, so a credential it withholds is in none.
     """
     # The buffer IS the accumulator, not a copy of one. A local `lines` list beside it would be a
     # second record of the same stream, and the two would disagree the first time one of them was
@@ -446,6 +450,7 @@ def run_and_stream(
         # `iter(readline, "")` rather than `for line in proc.stdout`: explicit about reading ONE
         # line per call, with no promise of read-ahead buffering to reason about.
         for line in iter(proc.stdout.readline, ""):
+            line = clean(line) if clean is not None else line
             # A reader this function gave up on (see `_DRAIN_SECONDS` below) is still blocked here
             # on an orphan's pipe. The moment the box starts its NEXT command this thread stops
             # being a reader and becomes a contaminant, so it stops at the first line it cannot

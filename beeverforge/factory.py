@@ -23,7 +23,8 @@ log = logging.getLogger("beeverforge.factory")
 #: its credential scrub, and both are real. `guidelines`: the container mounts that directory
 #: read-only and the worktree already has it — the box is the host — so neither ignores it, and a
 #: warning naming it would send an operator to fix what works (#318, review of #328).
-_EVERY_BOX_HONOURS = frozenset({"extra_env", "guidelines"})
+#: `setup_credential`: each box hands it to `setup:` and looks for it afterwards (#570).
+_EVERY_BOX_HONOURS = frozenset({"extra_env", "guidelines", "setup_credential"})
 
 
 def _warn_if_a_pause_will_cost_a_second_pass(project, sandbox: str) -> None:
@@ -543,6 +544,12 @@ def box_knobs(project) -> dict:
 
     if (pull := pull_credential_of(declared)) is not None:
         knobs["pull_credential"] = pull
+    # WHAT `setup:` ALONE IS HANDED (#570): the variable and who mints it, refused by name here
+    # when this deployment's forge does not run as the machine's identity.
+    from beeverforge.credentials import setup_credential_of
+
+    if (lent := setup_credential_of(project)) is not None:
+        knobs["setup_credential"] = lent
     # The harness toolbox (ADR-0037 D2) is a DEPLOYMENT fact, not a project one: it is the same
     # volume for every project on this worker, and a client has no business naming it. Absent →
     # the box mounts nothing and the harness has to be in the image, which is the pre-D2 world and
