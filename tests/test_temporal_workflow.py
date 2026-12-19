@@ -1623,6 +1623,44 @@ async def always_paused(inp: RunJobInput) -> RunResult:
     return RunResult(ticket_id=inp.issue, state=JobState.PAUSED, note="session limit")
 
 
+@activity.defn(name="run_job")
+async def paused_with_an_open_pr(inp: RunJobInput) -> RunResult:
+    return RunResult(ticket_id=inp.issue, state=JobState.PAUSED, note="session limit",
+                     pr_url="https://x/pr/77")
+
+
+_SETTLED_SKIPS: list[HoldSyncInput] = []
+
+
+@activity.defn(name="settle_ticket")
+async def capture_settle(inp: HoldSyncInput) -> str:
+    _SETTLED_SKIPS.append(inp)
+    return inp.state
+
+
+async def test_a_skip_with_an_open_pr_tells_the_settle_to_leave_the_card_in_review(
+        env: WorkflowEnvironment):
+    """#938: the workflow sends `pr_left_open` when the skipped job has a pull request, and the
+    settle comment says the pull request is left open for a person."""
+    _SETTLED_SKIPS.clear()
+    worker = Worker(
+        env.client, task_queue=TQ, workflows=JOB_FLOWS,
+        activities=[paused_with_an_open_pr, mock_status_merged, mock_stop_job,
+                    mock_refresh_knowledge, mock_promote_staging, mock_release_prod,
+                    capture_settle],
+    )
+    async with worker:
+        h = await _start(env.client, JobParams(project="p", issue="52", promote=False))
+        await _wait_parked(h)
+        await h.signal(JobWorkflow.act_on_impediment, args=["skip"])
+        result = await h.result()
+
+    assert result.state == JobState.SKIPPED
+    [sent] = [s for s in _SETTLED_SKIPS if s.issue == "52"]
+    assert sent.pr_left_open is True and sent.pr_url == "https://x/pr/77"
+    assert "left open for a person" in sent.note and "review column" in sent.note
+
+
 async def test_ci_repair_pause_is_visible_and_skippable(env: WorkflowEnvironment):
     # CONSISTENCY (ADR-0010): a rate-limit DURING the CI repair must be a VISIBLE park —
     # awaiting_action exposes it (kind=rate_limit) and a Skip completes SKIPPED "skipped by
