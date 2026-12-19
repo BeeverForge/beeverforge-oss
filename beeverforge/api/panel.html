@@ -4954,6 +4954,9 @@ function _renderAutonomy(a){
   const causes=s.causes||{};
   const parks=Object.entries(a.park_reasons||{}).map(([c,n])=>
     `<tr><td>${esc(causes[c]||c)}</td><td class="num">${esc(String(n))}</td></tr>`).join("");
+  const endings=s.endings||{};
+  const met=Object.entries(a.conflicts_ended||{}).map(([e,n])=>
+    `<tr><td>${esc(endings[e]||e)}</td><td class="num">${esc(String(n))}</td></tr>`).join("");
   box.innerHTML=`
     <div class="tiles">
       <div class="tile"><div class="k">${esc(L.yield||"")}</div><div class="v">${esc(pct)}</div></div>
@@ -4969,6 +4972,9 @@ function _renderAutonomy(a){
       <div class="chartbox"><div class="k">${esc(L.parks||"")}</div>
         <table><thead><tr><th>${esc(L.cause||"")}</th><th class="num">${esc(L.count||"")}</th></tr></thead>
         <tbody>${parks||`<tr><td colspan="2" class="sub" style="padding:12px">${esc(s.parks||"")}</td></tr>`}</tbody></table></div>
+      <div class="chartbox"><div class="k">${esc(L.conflicts||"")}</div>
+        <table><thead><tr><th>${esc(L.ended||"")}</th><th class="num">${esc(String(a.conflicts||0))}</th></tr></thead>
+        <tbody>${met||`<tr><td colspan="2" class="sub" style="padding:12px">${esc(s.conflicts||"")}</td></tr>`}</tbody></table></div>
     </div>${lane}`;
 }
 function _dashReset(){ ["fModel","fHarness","fRole","fKnow","fFrom","fTo"].forEach(id=>{$("#"+id).value=""}); _dashApply(); }
