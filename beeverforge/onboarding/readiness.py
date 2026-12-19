@@ -803,8 +803,11 @@ def _box_proof(p: Probes, on: str) -> tuple[Finding, str]:
                      f"the one the poller reads", on=on), ""
     if not getattr(proof, "ok", False):
         # WHAT FAILED FIRST, in the record's own line: a feed the restore could not read is named
-        # here, and not only to who runs the proof again (#1289)
-        why = next((f": {f.check} — {f.message.splitlines()[0]}"
+        # here, and not only to who runs the proof again (#1289). Scrubbed: the line quotes a
+        # command, or what a box that did not start said, and the panel shows it
+        from beeverforge.runtime.failure_evidence import scrubbed
+
+        why = next((f": {f.check} — {scrubbed(f.message.splitlines()[0])}"
                     for f in getattr(proof, "findings", None) or []
                     if not f.ok and not f.advisory and f.message), "")
         return _fail("box_proof",

@@ -4,7 +4,7 @@ Run:  .venv/bin/python tools/mutate.py \
       tools/mutations/1289c_the_readiness_check_runs_the_restore.py
 
 Rows 1-7 are naming the feed, in the proof and in the check alike. Rows 8-11 are the run itself.
-Rows 12-19 are what the check says of it, and who may ask.
+Rows 12-21 are what the check says of it, and who may ask.
 """
 
 TEST = "tests/test_the_readiness_check_runs_the_restore.py"
@@ -67,6 +67,12 @@ MUTATIONS = [
     ("the record's reason is not said", READY,
      "{getattr(proof, 'image', '?')}){why}\",\n", "{getattr(proof, 'image', '?')})\",\n",
      TEST + "::test_a_failed_proof_on_record_says_what_failed_first"),
+    ("the record's reason is said with its credential", READY,
+     "{scrubbed(f.message.splitlines()[0])}", "{f.message.splitlines()[0]}",
+     TEST + "::test_the_reason_on_record_is_said_without_a_credential"),
+    ("a restore runs over a proof in its box", PROVE,
+     "        raise ProveBusy(key) from None\n", "        return None\n",
+     TEST + "::test_a_restore_is_refused_while_a_proof_of_the_project_holds_its_box"),
     ("a project before its code is restored", READY,
      "frozenset({\"box_gate\", \"box_proof\", \"restore\", \"quality_floor\"})",
      "frozenset({\"box_gate\", \"box_proof\", \"quality_floor\"})",

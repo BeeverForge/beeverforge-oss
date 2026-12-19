@@ -9,6 +9,7 @@ The restore is a script that prints NuGet's own sentences: no .NET SDK ran and n
 from __future__ import annotations
 
 import json
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -184,6 +185,31 @@ def test_a_restore_is_not_run_over_a_proof_of_the_same_project():
     assert not said.answered and "already running" in said.message
 
 
+def test_a_restore_is_refused_while_a_proof_of_the_project_holds_its_box(shop, tmp_path):
+    """The lock itself, held as another run of `box prove` holds it."""
+    project = shop(f"touch {tmp_path / 'ran'}\n")
+    held, over = threading.Event(), threading.Event()
+
+    def a_proof():
+        lock = bp._hold_the_proof_of("shop")
+        held.set()
+        over.wait(30)
+        lock.release()
+
+    running = threading.Thread(target=a_proof)
+    running.start()
+    assert held.wait(30)
+    try:
+        with pytest.raises(bp.ProveBusy):
+            bp.restore(project)
+        assert not (tmp_path / "ran").exists()
+    finally:
+        over.set()
+        running.join(30)
+
+    assert bp.restore(project).ok and (tmp_path / "ran").exists()
+
+
 def test_a_box_that_does_not_start_is_not_the_restore_s_failure(shop, monkeypatch):
     from beeverforge.adapters.sandbox import registry as boxes
 
@@ -224,6 +250,19 @@ def test_a_failed_proof_on_record_says_what_failed_first():
 
     assert said.message.endswith(
         f": setup — `dotnet restore` exited 1: the feed {FEED} refused the box (401)"), said.message
+
+
+@pytest.mark.parametrize("said_first", [
+    "the box could not be started: https://ci:hunter2hunter2@registry.acme.example/v2/ said no",
+    "`dotnet nuget add source https://ci:hunter2hunter2@feed.acme.example/v3` exited 1"])
+def test_the_reason_on_record_is_said_without_a_credential(said_first):
+    """The panel shows the line, and it quotes a command, or a box that did not start."""
+    proof = bp.Proof(project="shop", image="img", ok=False, findings=[
+        bp.Finding("box", False, said_first)])
+
+    said = by_check(R.assess(probes(proof=lambda: proof)))["box_proof"].message
+
+    assert "hunter2" not in said and "acme.example" in said, said
 
 
 # ── who may ask ─────────────────────────────────────────────────────────────────────────────────
