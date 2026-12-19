@@ -10,6 +10,7 @@ real run would reach in a test's time is asked about.
 
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 
@@ -105,11 +106,12 @@ def _part(name: str, body: str) -> str:
     return f"{f' {name} ':_^80}\n\n{body}\nE   assert {name} is the last line\n"
 
 
-def _output(*parts: str, summary: str = "", between: str = "") -> str:
+def _output(*parts: str, summary: str = "", between: str = "",
+            last: str = " 1 failed, 3 passed in 0.10s ") -> str:
     return (f"{' test session starts ':=^80}\ncollected 9 items\n\ntest_a.py FF..\n\n"
             f"{' FAILURES ':=^80}\n{''.join(parts)}{between}"
             f"{' short test summary info ':=^80}\n{summary}FAILED test_a.py::test_x - assert 0\n"
-            f"{' 1 failed, 3 passed in 0.10s ':=^80}\n")
+            f"{last:=^80}\n")
 
 
 def test_what_is_not_about_a_failure_is_left_out():
@@ -179,6 +181,27 @@ def test_a_thousand_failures_are_each_named_for_as_long_as_there_is_room():
     assert len(said) <= MOST_CHARS
     assert all(f"_ test_{n} _" in said for n in range(300))
     assert "E   assert test_0 is the last line" in said, "not one is shown"
+
+
+def test_so_many_failures_that_their_names_overflow_keep_the_summary_and_count_what_is_left():
+    """Past a few hundred, the names alone fill the room: the cut is made among them, and says how
+    many it left out, and the summary with the run's last line is still there."""
+    total = 900
+    name = "test_{:04}_" + "x" * 40
+    parts = [_part(name.format(n), "boom") for n in range(total)]
+    summary = "".join(f"FAILED test_a.py::{name.format(n)} - assert 0\n" for n in range(total))
+    last = f" {total} failed in 12.34s "
+
+    said = failures_said(_output(*parts, summary=summary, last=last))
+
+    named = [n for n in range(total) if f" {name.format(n)} " in said]
+    left_out = int(re.search(r"and (\d+) more failed tests are not named", said).group(1))
+    assert len(said) <= MOST_CHARS and 0 < len(named) < total
+    assert named == list(range(len(named))), "the first of them, in order"
+    assert len(named) + left_out == total
+    assert "every failed test is named" not in said
+    assert f"{' short test summary info ':=^80}" in said
+    assert said.endswith(f"{last:=^80}"), "the run's last line is gone"
 
 
 def test_just_within_the_size_nothing_is_cut():

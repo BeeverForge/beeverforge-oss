@@ -68,14 +68,37 @@ def _fitted(told: list[str], summary: str) -> str:
             f"the longest tracebacks is left out, where it says so]")
     room = MOST_CHARS - len(summary) - len(said) - 2 - len(texts)
     most = _the_most_of_one(texts, room)
-    if most < _LEAST_OF_ONE:
-        # so many failed that a piece of each says nothing: each by its name, and some of the first
-        names = [t.partition("\n")[0] for t in texts]
-        whole_ones = max(0, (room - sum(map(len, names))) // _LEAST_OF_ONE)
-        texts = [_without_its_middle(t, len(name) + _LEAST_OF_ONE) if i < whole_ones else name
-                 for i, (t, name) in enumerate(zip(texts, names, strict=True))]
-        return "\n".join([said, *texts, summary])[:MOST_CHARS]
-    return "\n".join([said, *(_without_its_middle(t, most) for t in texts), summary])
+    if most >= _LEAST_OF_ONE:
+        return "\n".join([said, *(_without_its_middle(t, most) for t in texts), summary])
+    # so many failed that a piece of each says nothing: each by its name, and some of the first
+    names = [t.partition("\n")[0] for t in texts]
+    if sum(map(len, names)) > room:
+        return _the_names_that_fit(names, summary)
+    whole_ones = (room - sum(map(len, names))) // _LEAST_OF_ONE
+    texts = [_without_its_middle(t, len(name) + _LEAST_OF_ONE) if i < whole_ones else name
+             for i, (t, name) in enumerate(zip(texts, names, strict=True))]
+    return "\n".join([said, *texts, summary])
+
+
+def _the_names_that_fit(names: list[str], summary: str) -> str:
+    """So many failed that their names alone do not fill the room: the first of them, however many
+    fit, then how many are left out, then the summary with its last line. The cut is never made by
+    slicing the end of the text, which is where the summary is."""
+    failed = sum(bool(_A_TEST.match(name)) for name in names)
+    said = (f"[cut to {MOST_CHARS} characters: {failed} tests failed, and as many of them as "
+            f"there is room for are named below, in order]")
+    room = MOST_CHARS - len(said) - len(summary) - len(_and_more(failed)) - 3
+    shown = used = 0
+    for name in names:
+        if used + len(name) + 1 > room:
+            break
+        shown, used = shown + 1, used + len(name) + 1
+    named = sum(bool(_A_TEST.match(name)) for name in names[:shown])
+    return "\n".join([said, *names[:shown], _and_more(failed - named), summary])
+
+
+def _and_more(left_out: int) -> str:
+    return f"[… and {left_out} more failed tests are not named here …]"
 
 
 def _the_most_of_one(texts: list[str], room: int) -> int:
