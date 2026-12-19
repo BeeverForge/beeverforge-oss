@@ -7,6 +7,12 @@
 # `make test-integration`), never by a list, so a test added tomorrow lands in one of them; and the
 # job named `test` — the check reviewers and the rulesets know — proves every collected test ran
 # exactly once before it says green.
+#
+# ON EVERY PYTHON THE PACKAGE SAYS IT SUPPORTS (#1204): the classifiers of `pyproject.toml`. A push
+# to `main` runs the whole suite on each, and the nightly release starts only from a commit whose
+# run here is green, so a failure on any of them stops that night. A pull request runs the unit
+# slices on each, and the engine and Docker tests on 3.12 alone. The job `test` needs all of them.
+# `tests/test_every_python_the_package_names_is_tested.py` holds this file to the classifiers.
 name: ci
 on:
   push:
@@ -49,12 +55,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        python: ["3.12", "3.13"]
         shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: ${{ matrix.python }}
           cache: pip
       - run: make install
       - run: make test-unit
@@ -65,19 +72,26 @@ jobs:
           # the shard's JUnit report, uploaded with its ids: refresh-shard-durations.yml rebuilds
           # tests/shard_durations.json from the four of the latest green main run (#649)
           TEST_JUNIT: ${{ runner.temp }}/beeverforge-test-ids/junit-unit-${{ matrix.shard }}.xml
+      # one Python's ids prove the cut, which is the same on each; a second set would count every
+      # test twice
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && matrix.python == '3.12'
         with:
           name: test-ids-unit-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/beeverforge-test-ids/
 
   integration:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # the longest job: the Pythons after the first wait for `main`
+        python: ${{ fromJSON(github.event_name == 'push' && '["3.12", "3.13"]' || '["3.12", "3.13"]') }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: ${{ matrix.python }}
           cache: pip
       - run: make install
       - run: make test-integration
@@ -93,7 +107,7 @@ jobs:
         env:
           TEST_IDS: ${{ runner.temp }}/beeverforge-test-ids/ran-alone.txt
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && matrix.python == '3.12'
         with:
           name: test-ids-integration-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/beeverforge-test-ids/
