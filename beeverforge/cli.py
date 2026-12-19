@@ -3674,23 +3674,30 @@ def people_invite(
                                                           "requirement-writer, refused the floor"),
     board: bool = typer.Option(False, "--board", help="scope them to the board — whoever runs it, "
                                                       "refused the product owner's area"),
-    by: str = typer.Option("", help="who vouches for them; your login on this host by default"),
+    by: str = typer.Option(None, "--by", hidden=True, help="gone: the login that runs it vouches"),
 ) -> None:
     """Issue a one-time registration link. Printed ONCE; the store keeps only its hash.
 
+    The login that runs the command is who vouches for the person, and it is recorded.
+
     A MAPPING ONTO THE `people_invite` ROW, like every other verb here (ADR-0039): the shell
-    decides who is asking — the login on this host, unless `--by` says otherwise — and the
-    action layer does the work, so the panel's button and this command cannot drift."""
-    import asyncio
-    import getpass
-
-    from beeverforge import actions as act_layer
-
-    voucher = by.strip() or getpass.getuser()
-    outcome = asyncio.run(act_layer.perform(
-        "people_invite", by=act_layer.Actor(id=voucher, display=voucher, via="cli", admin=True),
-        person=person, display=display, product="yes" if product else "",
-        board="yes" if board else ""))
+    decides who is asking and the action layer does the work, so the panel's button and this
+    command cannot drift."""
+    # `--by` VOUCHED AS WHATEVER NAME WAS TYPED, and the audit line then named that person as who
+    # acted (ADR-0057 D3). The option is still parsed, and hidden, so that a script that passes it
+    # reads what to do instead of "No such option"; nothing it carries is used.
+    if by is not None:
+        typer.echo("people invite: --by is gone, and nothing was issued — an invitation is vouched "
+                   "for by the login that runs the command. Run it without --by, as the person "
+                   "who vouches.", err=True)
+        raise typer.Exit(code=2)
+    if _shell_user() == _NO_LOGIN:
+        typer.echo("people invite: this shell runs as a user with no login name, so nobody would "
+                   "stand behind the invitation, and nothing was issued. Run it as a user this "
+                   "machine knows by name, or invite from the panel, signed in.", err=True)
+        raise typer.Exit(code=1)
+    outcome = _perform("people_invite", person=person, display=display,
+                       product="yes" if product else "", board="yes" if board else "")
     if not outcome.ok:
         typer.echo(f"people invite: {outcome.message}", err=True)
         raise typer.Exit(code=1)
@@ -4639,6 +4646,10 @@ _NAME_COL = 26
 _WIDTH = 96
 
 
+#: What a shell with no login name is recorded as.
+_NO_LOGIN = "unknown"
+
+
 def _shell_user() -> str:
     """The login this shell runs as — the label every row this CLI performs is recorded under.
 
@@ -4651,7 +4662,7 @@ def _shell_user() -> str:
     try:
         return getpass.getuser()
     except (KeyError, OSError):
-        return "unknown"
+        return _NO_LOGIN
 
 
 def _perform(name: str, **params: object):

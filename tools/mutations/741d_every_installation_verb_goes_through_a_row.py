@@ -268,10 +268,11 @@ MUTATIONS = [
      '    outcome = _perform("poller_resume", note=reason)  # the',
      GUARD),
     ("`people invite` mints the invitation itself", CLI,
-     "    voucher = by.strip() or getpass.getuser()\n",
-     "    voucher = by.strip() or getpass.getuser()\n"
+     # RE-PINNED (#204): the voucher is the shell login, taken by `_perform`
+     '    outcome = _perform("people_invite", person=person, display=display,\n',
      "    from beeverforge.identity import people as _people\n"
-     "    _people.PeopleStore().invite(person, by=voucher)\n",
+     "    _people.PeopleStore().invite(person, by=_shell_user())\n"
+     '    outcome = _perform("people_invite", person=person, display=display,\n',
      GUARD),
     ("`people revoke` withdraws the person itself", CLI,
      '    outcome = _perform("people_revoke", person=person)\n',

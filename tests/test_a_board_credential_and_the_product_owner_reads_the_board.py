@@ -298,7 +298,7 @@ def test_the_shell_invites_to_the_board(local):  # noqa: F811
     from beeverforge.cli import app
     from beeverforge.identity.people import PeopleStore
 
-    r = CliRunner().invoke(app, ["people", "invite", "leo@acme.example", "--by", "rob", "--board"])
+    r = CliRunner().invoke(app, ["people", "invite", "leo@acme.example", "--board"])
 
     assert r.exit_code == 0 and "(the board only)" in r.output, r.output
     token = r.output.split("invite=")[1].split()[0]
