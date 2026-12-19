@@ -37,7 +37,7 @@ MUTATIONS = [
      "        read = len(result.agent_passes)  #", "        read = 10**6  #"),
 
     ("the old verdict stands while the change cannot be read", MACHINE,
-     "        result.review = None if written else result.review\n", ""),
+     "        result.review = None if asks else result.review\n", ""),
 
     ("a review that could not run lets the merge through", MACHINE,
      "        if not unread and not gone and (theirs or",

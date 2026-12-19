@@ -225,6 +225,9 @@ class RunJobInput(BaseModel):
     #: (`RunResult.starts_over`): once a job. False is every job recorded before it.
     starts_over: bool = False
     may_start_over: bool = False
+    #: whether the job waits for its repository's turn to merge (#1324): with more than one lane
+    #: the run then opens its pull request and merges nothing. False is every job recorded before.
+    merges_in_turn: bool = False
 
 
 class PreflightInput(BaseModel):
@@ -421,6 +424,11 @@ class ConflictPassInput(CiRepairInput):
     review: bool = True
     #: as `RunJobInput.may_start_over`
     may_start_over: bool = False
+    #: the job has its repository's turn (#1324): the change is merged on the base it was checked
+    #: on, also when that base had not moved
+    in_turn: bool = False
+    #: the pass before this one ended with its worker, and may have pushed what no review read
+    unread: bool = False
 
 
 class AdjustedInput(BaseModel):

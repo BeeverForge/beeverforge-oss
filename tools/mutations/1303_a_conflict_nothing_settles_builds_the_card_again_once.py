@@ -106,8 +106,8 @@ MUTATIONS = [
     ("the watch's pass may not ask for a second build", WATCH,
      "                    decided_from=result.decision_inputs(),\n"
      "                    may_start_over=(workflow.patched(_A_CONFLICT_STARTS_OVER)\n"
-     "                                    and not self._started_over)),\n",
-     "                    decided_from=result.decision_inputs()),\n",
+     "                                    and not self._started_over),\n",
+     "                    decided_from=result.decision_inputs(),\n",
      only("test_a_conflict_the_watch_could_not_settle_starts_the_card_over")),
 
     ("a remote box does not read that it starts over", BOX,

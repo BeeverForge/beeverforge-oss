@@ -1195,6 +1195,7 @@ def _do_run_job(inp: RunJobInput, run_id: str | None = None,
                         # #1303: built again from the current base, once
                         **({"starts_over": True} if inp.starts_over else {}),
                         **({"may_start_over": True} if inp.may_start_over else {}),
+                        **({"merges_in_turn": True} if _in_its_turn(project, inp) else {}),
                         # a job begun before criteria named their tests is read per card
                         names_tests=inp.names_tests)
     # which A/B arm this run was in (ADR-0017's gate) — see the box path for why it's stamped
@@ -1305,6 +1306,19 @@ def _the_start_over_env(*, starts_over: bool = False, may_start_over: bool) -> d
             **({"BEEVERFORGE_MAY_START_OVER": "1"} if may_start_over else {})}
 
 
+def _in_its_turn(project, inp: RunJobInput) -> bool:
+    """Whether the run leaves its merge to the job's turn (#1324): the job can wait for one, and the
+    project runs more than one card. A lane of one merges in its run, as it always did."""
+    from beeverforge.runtime import lanes
+
+    return inp.merges_in_turn and lanes.lane_of(project) > 1
+
+
+def _the_turn_env(in_turn: bool) -> dict[str, str]:
+    """The same for a remote box. An image that does not read it merges in its run, unordered."""
+    return {"BEEVERFORGE_MERGES_IN_TURN": "1"} if in_turn else {}
+
+
 def _the_change_env(change: int, another_pass: str = "") -> dict[str, str]:
     """WHICH CHANGE OF THE CARD, AND WHAT IS STILL WRONG WITH THE LAST ONE, for a remote box
     (#448 slice 4) — as variables the box reads itself (`boxed_job.config_from_env`), so they
@@ -1343,6 +1357,7 @@ def _run_remote(inp: RunJobInput, run_id: str | None = None) -> RunResult:
                    **_the_names_env(inp.names_tests), **_the_tries_env(inp.tried_again),
                    **_the_start_over_env(starts_over=inp.starts_over,
                                          may_start_over=inp.may_start_over),
+                   **_the_turn_env(_in_its_turn(project, inp)),
                    **_the_said_env(_said_since(project, inp.issue,
                                                _tracker_for_the_card(project, inp.issue)))},
     )
@@ -5724,7 +5739,8 @@ def _run_conflict_pass(inp: ConflictPassInput, run_id: str | None = None) -> Run
         ))
         return runner.settle_a_conflict(inp.issue, inp.pr_url, auto=inp.auto,
                                         decided_from=inp.decided_from,
-                                        may_start_over=inp.may_start_over)
+                                        may_start_over=inp.may_start_over, in_turn=inp.in_turn,
+                                        unread=inp.unread)
 
     from beeverforge.observability.registry import journal_for
     from beeverforge.paths import events_file
@@ -5750,7 +5766,9 @@ def _run_conflict_pass(inp: ConflictPassInput, run_id: str | None = None) -> Run
         project, inp.sandbox, box, variant="-conflict",
         extra_env={"BEEVERFORGE_PR": inp.pr_url, "BEEVERFORGE_CI_REPAIR": "1",
                    "BEEVERFORGE_CONFLICT": "auto" if inp.auto else "person",
+                   **({"BEEVERFORGE_UNREAD": "1"} if inp.unread else {}),
                    **_the_start_over_env(may_start_over=inp.may_start_over),
+                   **_the_turn_env(inp.in_turn),
                    **_the_decided_env(inp.decided_from), **_the_change_env(inp.change),
                    **_the_prefix_env(inp.branch_prefix)},
         journal=journal_for(events_file(project, inp.issue), dedup=True),

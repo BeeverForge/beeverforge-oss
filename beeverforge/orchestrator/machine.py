@@ -3144,7 +3144,7 @@ class JobRunner:
         self, ticket_ref: str, resume_handle: str | None = None, spent_turns: int = 0,
         decision: str = "", another_pass: str = "", said_since: list | None = None,
         outbox: list | None = None, names_tests: bool = True, tried_again: int | None = None,
-        starts_over: bool = False, may_start_over: bool = False,
+        starts_over: bool = False, may_start_over: bool = False, merges_in_turn: bool = False,
     ) -> RunResult:
         """Drive one ticket to a PR. `resume_handle` (C2) is an OPAQUE token from a prior
         rate-limit PAUSE: when set, we RESTORE the paused attempt's partial worktree from its
@@ -3168,7 +3168,9 @@ class JobRunner:
         and did so that many times already; None when nothing does (`_the_job_tries_again`).
         `starts_over`: the card is built again from the current base, under the pull request it has
         open, whose conflict the merge step's passes did not settle (#1303). `may_start_over`: the
-        job around this run does that by itself when such a conflict is met, so nobody is called."""
+        job around this run does that by itself when such a conflict is met, so nobody is called.
+        `merges_in_turn`: the job merges this change when its repository's turn is its own (#1324),
+        so the run ends with the pull request open."""
         self._tried_again, self._may_start_over = tried_again, may_start_over
         self._turns = spent_turns  # cumulative effort; bumped by _count() after each agent call
         self._agent_runs: list[AgentRunMetric] = []  # per-invocation cost telemetry (metrics sink)
@@ -4141,8 +4143,15 @@ class JobRunner:
             # otherwise hand to humans — request reviewers + comment the ticket.
             result.environments = list(self.manifest.environments.keys())
             result.post_merge_deploy = self.manifest.post_merge_deploy  # ADR-0005 watch config
+            result.merges_in_turn = merges_in_turn
             if should_auto_merge(self.manifest, result,
                                  profile=getattr(self, "_profile", None)):
+                if merges_in_turn:
+                    self._emit(ticket, "pr", "ready to merge — waits for its turn, one change of "
+                               "this repository at a time", url=pr)
+                    result.state, result.auto_merge = JobState.PR_OPEN, True
+                    self._set_state(ticket, JobState.PR_OPEN, needs_person=False)
+                    return self._charged(result)
                 held = self._auto_merge(ticket, ws, pr, base, branch, result, owner)
                 if held is not None:  # couldn't merge cleanly → held for a human
                     return held
@@ -4981,15 +4990,16 @@ class JobRunner:
             self._drop_published_bundle()
 
     def settle_a_conflict(self, ticket_ref: str, pr_url: str, *, auto: bool = False,
-                          decided_from: dict | None = None,
-                          may_start_over: bool = False) -> RunResult:
-        """One pass on an open pull request the forge reports in conflict (#1303), asked for by the
-        merge watch: `conflict_pass.on_an_open_pull_request`."""
+                          decided_from: dict | None = None, may_start_over: bool = False,
+                          in_turn: bool = False, unread: bool = False) -> RunResult:
+        """One pass on an open pull request the forge reports in conflict (#1303), or whose turn to
+        merge it is (#1324), asked for by the merge watch:
+        `conflict_pass.on_an_open_pull_request`."""
         from beeverforge.orchestrator import conflict_pass
 
         return conflict_pass.on_an_open_pull_request(
             self, ticket_ref, pr_url, auto=auto, decided_from=decided_from,
-            may_start_over=may_start_over)
+            may_start_over=may_start_over, in_turn=in_turn, unread=unread)
 
     def _the_adjusted_change_passes_its_gates(
         self, ticket: Ticket, owner: str | None, ws: Workspace, branch: str, base: str,
@@ -7013,14 +7023,17 @@ class JobRunner:
     @conflict_record.closes
     def _onto_the_current_base(
         self, ticket: Ticket, ws: Workspace, pr: str, base: str, branch: str,
-        result: RunResult, owner: str | None, *, watched: bool = False,
+        result: RunResult, owner: str | None, *, watched: bool = False, unread: bool = False,
     ) -> RunResult | None:
         """`_auto_merge` up to the merge: the branch on the latest base, validated, published and —
         when a pass wrote code for it — read again. None when the merge may be asked for, else the
         hold or the pause. `self._published_onto_the_base` says whether a new head was pushed.
 
         `watched` is a pull request the merge watch holds (`conflict_pass`): its automatic merge may
-        be armed, and is withdrawn before anything no review has read is pushed under it."""
+        be armed, and is withdrawn before anything no review has read is pushed under it.
+
+        `unread`: a pass before this one ended with its worker (#1125) and may have pushed what it
+        wrote, so the branch is read again whether or not this one changes it."""
         self._published_onto_the_base, self._derived_rebuilt = False, ()
         read = len(result.agent_passes)  # the passes whose work the review that stands has read
         try:
@@ -7068,11 +7081,10 @@ class JobRunner:
                                   branch=branch, pr_url=pr)
             result.validated_head = self._head(ws) if result.validations else ""
             self._published_onto_the_base = True
-            written = result.agent_passes[read:]
-            if (written or self._derived_rebuilt) and (held := self._decided_again(
-                    ticket, owner, ws, pr, base, branch, result, written,
-                    watched=watched)) is not None:
-                return held
+        written = result.agent_passes[read:]
+        if written or unread or self._derived_rebuilt:
+            return self._decided_again(ticket, owner, ws, pr, base, branch, result, written,
+                                       watched=watched, asks=bool(written) or unread)
         return None
 
     def _withdrew_the_merge(self, pr: str) -> str:
@@ -7433,6 +7445,7 @@ class JobRunner:
     def _decided_again(
         self, ticket: Ticket, owner: str | None, ws: Workspace, pr: str, base: str, branch: str,
         result: RunResult, written: list[PassAccount], *, watched: bool = False,
+        asks: bool = True,
     ) -> RunResult | None:
         """WHAT AN AGENT WROTE AFTER THE VERDICT IS NOT ADMITTED BY IT (ADR-0003): a `noqa` the pass
         added, a rule it put on the ignore list, a gate's own file it edited would have merged on
@@ -7448,15 +7461,15 @@ class JobRunner:
         WHERE A PERSON MERGES (`result.auto_merge` False on a watched pull request) the reading is
         theirs to decide on, and only one that did not happen holds.
 
-        NOTHING `written` IS A REBUILD OF DERIVED FILES (`derived_files`): the project's command
-        wrote it, so the verdict stands and no model is asked; every other question is."""
+        A REVIEW IS NOT ASKED FOR (`asks`) OF A REBUILD OF DERIVED FILES (`derived_files`): the
+        project's command wrote it, so the verdict stands; every other question is asked."""
         had = set(getattr(self, "_inventory", None) or ()) - set(
             getattr(self, "_census_before", None) or ())
         result.touched_components, _ = self._validate(ws, ticket, only_read=True)
         self._record_risk(result)
         gone = sorted(had - set(self._inventory)) if self._inventory is not None else []
         held, unread = None, ""
-        result.review = None if written else result.review
+        result.review = None if asks else result.review
         diff = self._pr_diff(ws, base)
         if diff is None:
             result.diff_unreadable = True
@@ -7464,8 +7477,10 @@ class JobRunner:
         else:
             _what_the_diff_holds(result, diff)
             try:
-                held = self._read_again(ticket, owner, ws, branch, result, diff,
-                                        f"after {written[-1].kind}", pr) if written else None
+                held = self._read_again(
+                    ticket, owner, ws, branch, result, diff,
+                    f"after {written[-1].kind if written else 'a pass that never came back'}",
+                    pr) if asks else None
             except Exception as exc:  # a review that could not run admits nothing
                 result.review = None
                 unread = ("the new review could not run: "
@@ -7476,7 +7491,7 @@ class JobRunner:
             unread = "the new review stopped at a usage limit"
         self._charged(result)
         self._unless_stopped("set_pr_body after a new review")
-        if not written:
+        if not asks:
             pass  # its description says what was read, and that is what stands
         elif watched:  # its description says more than this job knows: only the reading is replaced
             self._republish_review(pr, review=result.review, account_passes=written, ticket=ticket)
@@ -7489,7 +7504,7 @@ class JobRunner:
         if held is not None:
             held.pr_url = held.pr_url or pr  # a pause too: the pull request is open
             return held
-        if written and result.review is not None:
+        if asks and result.review is not None:
             self.forge.review_pr(
                 pr=pr, event=review_event(result.review, self.manifest.review_mode),
                 body=format_review(result.review))
@@ -7506,7 +7521,7 @@ class JobRunner:
                _review_sentence(result).strip() if result.review is not None else ""]
         return self._hold(
             ticket, owner, f"PR {pr} is on the latest {base}, and "
-            + ("the pass that put it there" if written else "the rebuild of its derived files")
+            + ("the pass that put it there" if asks else "the rebuild of its derived files")
             + " wrote code this job may not merge by itself — needs human review\n\n"
             + "\n\n".join(w for w in why if w)
             + f"\n\nIt is on branch `{branch}`, and the pull request says what was read.",

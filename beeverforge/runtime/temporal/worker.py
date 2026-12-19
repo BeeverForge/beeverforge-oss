@@ -146,6 +146,7 @@ from beeverforge.runtime.temporal.connection import (
 )
 from beeverforge.runtime.temporal.conversation import ConversationWorkflow
 from beeverforge.runtime.temporal.interceptors import AboutItsProject
+from beeverforge.runtime.temporal.merge_turn import MERGE_TURN_ACTIVITIES, MergeTurnWorkflow
 from beeverforge.runtime.temporal.poller import PollWorkflow
 from beeverforge.runtime.temporal.vocabulary import WORKER_ROLE
 from beeverforge.runtime.temporal.workflow import (
@@ -300,6 +301,8 @@ WORKER_ACTIVITIES = [
     *CARD_COMMENT_ACTIVITIES,
     # …and the project's pipeline run for a card's tests, after a person's yes.
     *CARD_TEST_ACTIVITIES,
+    # …and the line of jobs ready to merge into one repository (#1324).
+    *MERGE_TURN_ACTIVITIES,
 ]
 
 
@@ -561,6 +564,8 @@ async def main() -> None:
                    CardCommentsWorkflow, CardCommentWorkflow,
                    # the project's pipeline, run for the evidence of a card's tests
                    CardTestsWorkflow,
+                   # one repository's merges, one at a time (#1324)
+                   MergeTurnWorkflow,
                    KnowledgeRefreshWorkflow,
                    # an asked refresh of a product's knowledge, one flight per product (#1004)
                    ProductKnowledgeRefreshWorkflow,

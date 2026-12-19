@@ -588,6 +588,153 @@ def run_queue(*, cards: list[tuple[str, str]], lane: int = 2,
     return run
 
 
+# ── two lanes: two cards run side by side and merge one at a time (#1324) ───────────────────────
+
+class _WritesOneFile:
+    """The builder as this harness has it: each card adds the one file it is about."""
+
+    def __init__(self, changes: dict[str, str]) -> None:
+        self.changes = changes
+
+    def execute(self, *, sandbox, workspace, context) -> AgentRunResult:
+        path = workspace.path / self.changes[context.ticket.id.lstrip("#")]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"{context.ticket.id}\n")
+        return AgentRunResult(ok=True, summary=f"added {path.name}", num_turns=1)
+
+    def repair(self, *, sandbox, workspace, context, failure_log) -> AgentRunResult:
+        return AgentRunResult(ok=True, summary="nothing to repair", num_turns=1)
+
+
+class _ListsItsJobs:
+    """The engine's client, with the one read a test server does not answer: the list of running
+    jobs (`available_slots`, the lane's own read). Everything else is the server's own."""
+
+    def __init__(self, client) -> None:
+        self.client = client
+        self.jobs: dict = {}
+
+    def __getattr__(self, name):
+        return getattr(self.client, name)
+
+    async def list_workflows(self, query: str = ""):
+        for handle in self.jobs.values():
+            if (await handle.describe()).status.name == "RUNNING":
+                yield handle
+
+    async def start_workflow(self, workflow_type, *args, **options):
+        handle = await self.client.start_workflow(workflow_type, *args, **options)
+        if workflow_type == "JobWorkflow" or getattr(workflow_type, "__qualname__", "").startswith(
+                "JobWorkflow"):
+            self.jobs[options["id"]] = handle
+        return handle
+
+
+@dataclass
+class LanesRun:
+    """What `run_lanes` saw: the cards the one tick started, how each job ended, the files each run
+    of the project's gates found, in order, and the files the base holds at the end."""
+    started: list[str] = field(default_factory=list)
+    ended: dict[str, JobState] = field(default_factory=dict)
+    gates: list[set[str]] = field(default_factory=list)
+    base: set[str] = field(default_factory=set)
+
+
+async def run_lanes(*, cards: list[tuple[str, str]], lane: int = 2) -> LanesRun:
+    """Run `cards` (title, the one file it adds) on a real project of `lane` places, from TO-DO to
+    the base: the poller's own tick starts them (`available_slots`, `scan_todo`, `start_jobs`), the
+    real `JobWorkflow` and `MergeTurnWorkflow` drive them on a test server that skips time, and each
+    run and each merge is the real `JobRunner` on real git: a bare origin, a worktree box, the local
+    forge, gates that write down the files they found.
+
+    Doubles: the builder (it writes the file), the tracker, the box's proof, and the activities that
+    only tell somebody, which are left out: a job goes on without them."""
+    import os
+
+    from temporalio.contrib.pydantic import pydantic_data_converter
+    from temporalio.testing import WorkflowEnvironment
+    from temporalio.worker import Worker
+
+    from beeverforge.adapters.forge.local import LocalForge
+    from beeverforge.adapters.sandbox import WorktreeSandbox
+    from beeverforge.contracts.project import Project, ProviderRef
+    from beeverforge.loader import load_manifest
+    from beeverforge.observability import NullEventSink
+    from beeverforge.orchestrator import JobRunner
+    from beeverforge.runtime.temporal import TASK_QUEUE
+    from beeverforge.runtime.temporal import activities as acts
+    from beeverforge.runtime.temporal.io import ScanInput, StartJobsInput
+    from beeverforge.runtime.temporal.merge_turn import MERGE_TURN_ACTIVITIES, MergeTurnWorkflow
+    from beeverforge.runtime.temporal.workflow import JobWorkflow, KnowledgeRefreshWorkflow
+
+    run, tracker = LanesRun(), InMemoryTracker()
+    refs = [tracker.create(title, "", column="TO-DO").lstrip("#") for title, _ in cards]
+    builder = _WritesOneFile({ref: path for ref, (_, path) in zip(refs, cards, strict=True)})
+    with TemporaryDirectory(prefix="beeverforge-lanes-") as tmp:
+        state = Path(tmp)
+        found = state / "gates.log"
+        seed = _tiny_repo("merge_policy: auto\nareas:\n  api: ['api/**']\n  web: ['web/**']\n"
+                          # one write for a line: two jobs' gates can run at the same moment
+                          f"validate:\n  test: echo $(git ls-files api web) >> {found}\n")
+        origin, repo = state / "origin.git", state / "repo"
+        for args in (["clone", "-q", "--bare", str(seed), str(origin)],
+                     ["clone", "-q", str(origin), str(repo)]):
+            subprocess.run(["git", *args], check=True, capture_output=True)
+        project = Project(name="testbed", repo_path=str(repo), lane=lane, hold_overlap=False,
+                          tracker=ProviderRef(kind="github", repo="testbed/app"))
+        forge = LocalForge("testbed", str(origin), db_path=state / "board.db")
+
+        def runner(_view, issue, **_options):
+            return JobRunner(tracker=tracker, forge=forge, agent=builder, repo_path=repo,
+                             sandbox=WorktreeSandbox(root=state / "boxes" / issue.lstrip("#")),
+                             manifest=load_manifest(project, repo_root=repo),
+                             events=NullEventSink(), project=project)
+
+        env = await WorkflowEnvironment.start_time_skipping(
+            data_converter=pydantic_data_converter)
+        engine = _ListsItsJobs(env.client)
+
+        async def tick() -> list[str]:
+            slots = await acts.available_slots()
+            issues = await acts.scan_todo(ScanInput(
+                project="testbed", board_owner="", board_number="", pickup_status="TO-DO"))
+            return await acts.start_jobs(StartJobsInput(
+                project="testbed", issues=issues[:slots], sandbox="container"))
+
+        with ExitStack() as st:
+            st.enter_context(mock.patch.dict(os.environ, {
+                "BEEVERFORGE_STATE_DIR": str(state), "BEEVERFORGE_SANDBOX": "container",
+                "BEEVERFORGE_MAX_CONCURRENT_JOBS": "8"}))
+            for name, double in (
+                    ("_tracker_for", lambda p: tracker), ("_forge_for", lambda p: forge),
+                    ("build_runner", runner), ("engine_client", lambda: engine),
+                    ("_resolved_image", lambda *_a, **_kw: "")):
+                st.enter_context(mock.patch.object(acts, name, double))
+            st.enter_context(mock.patch.object(acts.ProjectRegistry, "get",
+                                               lambda self, name: project))
+            st.enter_context(mock.patch.object(acts.ProjectRegistry, "list",
+                                               lambda self: [project]))
+            st.enter_context(mock.patch("beeverforge.adapters.board.build_board",
+                                        lambda *_a, **_kw: tracker))
+            st.enter_context(mock.patch("beeverforge.box_prove.gate_reason",
+                                        lambda *_a, **_kw: None))  # the box is proven
+            async with env, Worker(
+                    env.client, task_queue=TASK_QUEUE,
+                    workflows=[JobWorkflow, MergeTurnWorkflow, KnowledgeRefreshWorkflow],
+                    activities=[acts.run_job, acts.settle_conflict, acts.check_pr_status,
+                                acts.read_ci_checks, acts.pr_mergeable_state,
+                                *MERGE_TURN_ACTIVITIES]):
+                run.started = await tick()
+                for workflow_id, handle in engine.jobs.items():
+                    result = await asyncio.wait_for(handle.result(), 240)
+                    run.ended[workflow_id.rsplit("-", 1)[-1]] = JobState(result["state"])
+        run.gates = [set(line.split()) for line in found.read_text().splitlines()]
+        listed = subprocess.run(["git", "ls-tree", "-r", "--name-only", "main"], cwd=origin,
+                                check=True, capture_output=True, text=True).stdout
+        run.base = {name for name in listed.split() if name.startswith(("api/", "web/"))}
+    return run
+
+
 # ── the merge watch's forge: a `gh` stand-in, and its CI running a real gate on every push ───────
 
 #: WHAT REAL `gh` ANSWERS, recorded from gh 2.102.0 on 2026-12-18: the fields `gh pr checks
