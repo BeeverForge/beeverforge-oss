@@ -32,12 +32,11 @@ owner as a refinement asks a person to rewrite a card that was never the problem
 
 from __future__ import annotations
 
-import json
-import re
 from collections.abc import Callable
 
 from pydantic import BaseModel, Field
 
+from beeverforge.contracts.decision import json_objects
 from beeverforge.contracts.state import JobState
 
 #: The key the builder's block is written under — the one word that tells it from a decision block
@@ -100,15 +99,6 @@ def finding_text(needed: str, looked: list[str], unblocks: str) -> str:
             f"“{needed}”; it looked in {where}{then}.")
 
 
-def _blocks(text: str) -> list[str]:
-    """The fenced json blocks of `text`, in order (the same reading `parse_decision` makes)."""
-    blocks = re.findall(r"```(?:json)?\s*(\{.*?\})\s*```", text, re.DOTALL)
-    if not blocks:  # maybe a bare object
-        bare = re.search(r"\{[\s\S]*\"" + MISSING_MATERIAL + r"\"[\s\S]*\}", text)
-        blocks = [bare.group(0)] if bare else []
-    return blocks
-
-
 def parse_missing_material(text: str, *,
                            withhold: Callable[[str], str] = str) -> RefinementFinding | None:
     """The builder's missing-material block in `text` — the LAST fenced json block carrying
@@ -116,12 +106,8 @@ def parse_missing_material(text: str, *,
     `withhold` takes the credentials out of each of the builder's words, by the run's own rule."""
     if not text:
         return None
-    for raw in reversed(_blocks(text)):
-        try:
-            data = json.loads(raw)
-        except (ValueError, TypeError):
-            continue
-        block = data.get(MISSING_MATERIAL) if isinstance(data, dict) else None
+    for data in json_objects(text):
+        block = data.get(MISSING_MATERIAL)
         if not isinstance(block, dict):
             continue
         needed = _clip(block.get("needed"), NEEDED_MAX, withhold)
