@@ -13,9 +13,11 @@ from __future__ import annotations
 import subprocess
 import sys
 
+import pytest
 import test_walking_skeleton as spine
 
 from beeverforge.contracts import AcceptanceCriterion, JobState, Manifest, RunResult, Ticket
+from beeverforge.techlead.classify import CODE, PROJECT, classify
 
 repo = spine.repo
 
@@ -160,6 +162,25 @@ def test_what_somebody_pushed_and_is_still_red_parks_again_naming_the_gate(repo,
 
     assert again.state is JobState.ON_HOLD and again.pr_url == PR and job.forge.merge_calls == 0
     assert "`test`" in again.note.splitlines()[0] and "the base broke it" in again.note
+    assert again.finished is not None, "the next resume would run no gate"
+
+
+@pytest.mark.parametrize(("gate", "said", "cause"), [
+    (f"{GATE} || {{ echo '503 Service Unavailable'; exit 1; }}", "503 Service Unavailable", CODE),
+    ("no-such-tool", "a gate could not run", PROJECT),
+], ids=["a gate that prints an outage", "a gate that could not run"])
+def test_that_park_says_what_it_is_whatever_the_gate_printed(repo, tmp_path, monkeypatch, gate,
+                                                             said, cause):
+    """Read as a service that did not answer, the job tried it again with nobody called."""
+    job, parked = _parked(repo, tmp_path)
+    _somebody_pushes(job, tmp_path, broken="y")
+    monkeypatch.setattr(sys.modules[__name__], "GATE", gate)
+
+    again = job.resume(parked)
+
+    assert again.state is JobState.ON_HOLD and said in again.note, again.note
+    assert "`test`" in again.note.splitlines()[0], again.note
+    assert classify(again.note, state=again.state.value, cause=again.hold_cause).cause == cause
     assert again.finished is not None, "the next resume would run no gate"
 
 

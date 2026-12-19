@@ -3,7 +3,8 @@ running them again, and merges nothing on red ones.
 
 ROWS 1-3 ARE THE HOLD, which must carry the change and its red gates and nothing else's. ROWS 4-8
 ARE THE RESUME: it goes on from the rebase, never merges what no review read, quotes no secret, and
-starts over when the pull request was closed.
+starts over when the pull request was closed. ROWS 9-10 ARE ITS PARK'S CAUSE, which is never what
+the gate printed, and a gate that could not run, which failed nothing.
 """
 
 TEST = "tests/test_a_job_parked_on_a_red_rebase_runs_its_gates_again.py"
@@ -34,9 +35,16 @@ MUTATIONS = [
      "        if _all_passed(delivered.validations):\n",
      "        if True:\n"),
     ("the park quotes a secret the gate printed", MACHINE,
-     "            + _failing_gates_said(delivered.validations, self._in_the_gates_reach()),\n",
-     "            + _failing_gates_said(delivered.validations),\n"),
+     "        said = _failing_gates_said(delivered.validations, self._in_the_gates_reach())\n",
+     "        said = _failing_gates_said(delivered.validations)\n"),
     ("a pull request closed since is taken for one left to land", MACHINE,
      "            landing = finished = self._left_to_open = None\n",
      "            landing = None\n"),
+    ("what the gate printed decides what the park is", MACHINE,
+     "            hold_cause=classify(absent).cause if absent else CODE,\n"
+     "            branch=branch, pr_url=pr), delivered, left)\n",
+     "            branch=branch, pr_url=pr), delivered, left)\n"),
+    ("a gate that could not run is a park that names no gate", MACHINE,
+     "        absent = _never_ran_reason(delivered.validations)\n",
+     "        absent = \"\"\n"),
 ]

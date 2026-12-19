@@ -4069,11 +4069,17 @@ class JobRunner:
         if _all_passed(delivered.validations):
             self._set_state(ticket, JobState.PR_OPEN, needs_person=True)
             return self._charged(delivered)
+        # THE FIRST SENTENCE SAYS WHAT THIS IS, and the cause is declared from it: what a gate
+        # printed ("503 Service Unavailable") would make it a service to wait for, nobody called
+        absent = _never_ran_reason(delivered.validations)
         red = ", ".join(f"`{v.name}`" for v in _failing_gates(delivered.validations))
+        first = (f"PR {pr}: {absent}" if absent else
+                 f"PR {pr} fails its gates as it stands — needs a human: {red}")
+        said = _failing_gates_said(delivered.validations, self._in_the_gates_reach())
         return self._with_its_red_gates(self._hold(
-            ticket, owner, f"PR {pr} fails its gates as it stands — needs a human: {red}\n\n"
-            + _failing_gates_said(delivered.validations, self._in_the_gates_reach()),
-            JobState.ON_HOLD, branch=branch, pr_url=pr), delivered, left)
+            ticket, owner, "\n\n".join(x for x in (first, said) if x), JobState.ON_HOLD,
+            hold_cause=classify(absent).cause if absent else CODE,
+            branch=branch, pr_url=pr), delivered, left)
 
     def _still_as_reviewed(self, ticket: Ticket, ws: Workspace, finished: FinishedChange) -> bool:
         """Whether the branch and the card are still what the stopped attempt validated and
