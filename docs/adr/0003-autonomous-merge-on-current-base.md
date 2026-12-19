@@ -30,7 +30,9 @@ Because the framework is **serial** (one ticket at a time — ADR-0001 [D-5]), i
 lightweight merge queue without ordering machinery. Right before merging, `_auto_merge`:
 
 - **rebases the branch onto the latest base** (`sandbox.rebase_onto_base`, host creds, like
-  `publish_branch`):
+  `publish_branch`; since 2026-12 the fetch and the replay run in a repository the host makes for
+  that one call, which reads nothing a job wrote in its own git directory, and the box then moves
+  the job's workspace to the replayed commit with no credential, `host_fetch.py`):
   - `up_to_date` (base didn't move) → merge straight through;
   - `rebased` (base advanced) → **re-run every gate** on the rebased result, re-push, then
     merge — so nothing lands that wasn't validated against what it actually merges into;

@@ -46,6 +46,11 @@ from beeverforge.adapters.sandbox.base import (
     Workspace,
     run_and_stream,
 )
+from beeverforge.adapters.sandbox.host_fetch import (
+    bring_the_workspace_to,
+    rebase_in_the_hosts_own_repository,
+    said_of_the_rebase,
+)
 from beeverforge.adapters.sandbox.host_push import (
     keep_the_remote_tip,
     push_from_the_hosts_own_repository,
@@ -1850,36 +1855,21 @@ class WorktreeSandbox(SandboxAdapter):
         # Framework-side (host creds), like publish_branch: fetch the latest base and, if the
         # branch is behind it, rebase onto it. Returns "up_to_date" (base already an ancestor
         # → nothing to do), "rebased" (moved onto newer base → caller must re-validate), or
-        # "conflict" (textual conflict → aborted, tree left clean for a human).
-        wp = str(workspace.path)
-        target = remote_url or "origin"
-        rc, out = _run(gitpin.argv(["-C", wp, "fetch", "--", target, base]), timeout=180,
-                       env=gitcredential.forge_env(remote_url))
-        if rc != 0:
-            raise RuntimeError(f"fetch failed: {_redact(out)}")
-        # already on top of the latest base? (fetched base is an ancestor of HEAD)
-        rc, _ = _run(["git", "-C", wp, "merge-base", "--is-ancestor", "FETCH_HEAD", "HEAD"])
-        if rc == 0:
-            return "up_to_date"
-        # AS THE JOB'S BOT (#276): a rebase replays commits as their committer, and a host with no
-        # git identity refused it — which this reported as a conflict.
-        from beeverforge.credentials import bot_identity
-        bot = bot_identity()
-        as_the_bot = {**os.environ,
-                      "GIT_AUTHOR_NAME": bot.name, "GIT_AUTHOR_EMAIL": bot.email,
-                      "GIT_COMMITTER_NAME": bot.name, "GIT_COMMITTER_EMAIL": bot.email}
-        rc, out = _run(["git", "-C", wp, "rebase", "FETCH_HEAD"], env=as_the_bot)
-        if rc != 0:
-            # A CONFLICT IS AN UNMERGED PATH, NOT A NONZERO EXIT (#276): a held `index.lock` or a
-            # full disk fails the same way, and a person asked to resolve a conflict that is not
-            # there finds nothing to resolve. The cause is read before the abort clears it.
-            unmerged_rc, unmerged = _run(
-                ["git", "-C", wp, "diff", "--name-only", "--diff-filter=U"])
-            _run(["git", "-C", wp, "rebase", "--abort"])
-            if unmerged_rc == 0 and unmerged.strip():
-                return "conflict"
-            raise RuntimeError(f"rebase failed: {_redact(out)}")
-        return "rebased"
+        # "conflict" (textual conflict → the workspace is as it was, for a human).
+        #
+        # NEVER IN THE WORKSPACE'S OWN GIT DIRECTORY (#400), for the reason `publish_branch` gives:
+        # the pass can write its config, and a fetch run there took the credential wherever its
+        # `insteadOf` said. The host replays the branch in a repository of its own, through the
+        # push's door, and the workspace is moved by a command run as the job.
+        with said_of_the_rebase():
+            target, git_dir, ambient_env = self._push_from(workspace, remote_url)
+            status, commit = rebase_in_the_hosts_own_repository(
+                git_dir=git_dir, branch=workspace.branch, base=base, target=target, run=_run,
+                redact=_redact, ambient_env=ambient_env)
+            if status == "rebased":
+                bring_the_workspace_to(commit, sandbox=self, workspace=workspace, git_dir=git_dir,
+                                       redact=_redact)
+        return status
 
     def cleanup(self, *, workspace: Workspace) -> None:
         # WHAT THIS BOX STAGED GOES WITH IT (review of #349). The docstring above said the prompt

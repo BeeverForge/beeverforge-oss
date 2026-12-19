@@ -96,7 +96,14 @@ interesting surface is well-defined:
   repository that user can; what it could push is what it could already read. With the local
   forge the push's target is a
   repository on this machine, whose receiving side runs under that repository's own config and
-  hooks; that is tracked with the other host-side git calls in #400. When the worker is root and
+  hooks; that is tracked with the other host-side git calls in #400. The **rebase before a merge**
+  goes through the same two doors (`host_fetch.py`, #382): the host fetches the base and replays
+  the job's commits in a repository of its own, refusing the same objects directories and with the
+  container frozen, and reads none of the job's hooks, git configuration or attributes. The
+  commits are written into the job's objects, and the box then moves the job's own workspace to
+  them by a command run as the job, with hooks and `core.fsmonitor` off. That step still runs a
+  filter the job's configuration names, because a file kept in Git LFS is written by one: it runs
+  where the job's own commands run, with the environment they have. When the worker is root and
   the repository belongs to another user, that side (and the side that serves the keep's fetch)
   runs as that owner, in a short environment without the worker's credentials, and the push is
   refused where the owner cannot be used (two owners, a directory the owner cannot enter, a git

@@ -303,7 +303,9 @@ class SandboxAdapter(Protocol):
     ) -> str:
         """Fetch the latest `base` and, if the branch is behind it, rebase onto it — so every
         merge lands on the current base (merge-queue-lite; the framework is serial). Like
-        `publish_branch`, it runs with the HOST's credentials (never inside the sandbox).
+        `publish_branch`, what reaches the forge runs with the HOST's credentials, from a git
+        directory no job can write (`host_fetch`); only the last step, moving the workspace to
+        the rebased commit, runs in the box, with no credential.
         Returns "up_to_date" (nothing to do), "rebased" (moved onto a newer base → the caller
         re-validates before merging), or "conflict" (textual conflict → aborted, tree left
         clean for a human)."""
