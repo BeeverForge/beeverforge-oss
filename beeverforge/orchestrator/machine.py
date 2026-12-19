@@ -99,6 +99,7 @@ from beeverforge.orchestrator import (
 from beeverforge.orchestrator.context import build_context
 from beeverforge.orchestrator.dropped_reads import reads_a_dropped_path
 from beeverforge.orchestrator.errors import SetupFailed, SpecValidationError
+from beeverforge.orchestrator.failed_tests_said import failures_said
 from beeverforge.orchestrator.merge_policy import (
     auto_but_for_the_look,
     format_review,
@@ -336,7 +337,7 @@ def _failure_log(validations: list[ValidationResult]) -> str:
     beside an ADVISORY gate whose tool is missing, where the brief would otherwise carry both.
     """
     return "\n\n".join(
-        f"$ {v.command}  (exit {v.exit_code})\n{v.output_tail}"
+        f"$ {v.command}  (exit {v.exit_code})\n{v.failures or v.output_tail}"
         for v in validations
         if not v.passed and not v.unrunnable
     )
@@ -381,6 +382,12 @@ _GATES_NAMED = 3
 _GATE_TAIL_LINES = 5
 _GATE_LINE_CHARS = 160
 _GATE_TAIL_CHARS = 400
+#: How many failing tests a park note names for one gate; the rest are counted.
+_TESTS_NAMED = 3
+#: What the journal keeps of a gate that failed (#1250): so many test names, and so many characters
+#: of the end of what it printed, which is where a runner says why.
+GATE_EVENT_TESTS = 50
+GATE_EVENT_TAIL_CHARS = 4000
 
 
 def _failing_gates(validations: list[ValidationResult]) -> list[ValidationResult]:
@@ -410,11 +417,22 @@ def _gate_tail(v: ValidationResult, secrets: tuple[str, ...] = ()) -> list[str]:
     return lines
 
 
+def _tests_named_failing(output: str) -> tuple[list[str], int]:
+    """`(the failing tests a gate's output names, in its order; how many it says failed)` (#1250).
+
+    FOR A READER, so a partial list is worth having and its count says how partial. What DECIDES
+    something on the failing tests reads `_failing_tests`, which refuses a list that may be cut."""
+    named = list(dict.fromkeys(base_red.test_id(m.group(1), m.group(2) or "")
+                               for m in _FAILED_TEST.finditer(output)))
+    return named, max(len(named), sum(int(n) for n in _COUNTED.findall(output))) if named else 0
+
+
 def _failing_gates_said(validations: list[ValidationResult],
                         secrets: tuple[str, ...] = ()) -> str:
-    """Each failing blocking gate for a park note (#11): its role, its exit code, its command and
-    the last lines it printed, as an indented code block — so an `@name` or a `#12` in the output
-    notifies nobody on a forge that renders markdown, and a backtick in it cannot end a span.
+    """Each failing blocking gate for a park note (#11): its role, its exit code, the tests it names
+    as failing (#1250), its command and the last lines it printed, as an indented code block — so an
+    `@name` or a `#12` in the output notifies nobody on a forge that renders markdown, and a
+    backtick in it cannot end a span.
 
     AND EVERY `#12` IS WRITTEN `card 12` (`without_mentions`): the card may be a Jira or an Azure
     Boards item, whose comment does not read an indent as code, and on Azure `#12` links a work
@@ -425,9 +443,14 @@ def _failing_gates_said(validations: list[ValidationResult],
         command = [f"$ {ln}"[:_GATE_LINE_CHARS] for ln in
                    (_withheld(v.command, secrets).splitlines() or [""])]
         printed = _gate_tail(v, secrets) or ["(it printed nothing)"]
-        lines = [without_mentions(ln) for ln in [*command, *printed]]
+        tests, count = _tests_named_failing(_withheld(v.output_tail, secrets))
+        shown = [test[:_GATE_LINE_CHARS] for test in tests[:_TESTS_NAMED]]
+        if count > len(shown) and shown:
+            shown.append(f"…and {count - len(shown)} more")
+        lines = [without_mentions(ln) for ln in [*shown, *command, *printed]]
         body = "\n".join(f"    {ln}" for ln in lines)
-        blocks.append(f"`{v.name}` exited {v.exit_code}:\n\n{body}")
+        failing_tests = f", {count} failing test{'s' if count > 1 else ''}" if shown else ""
+        blocks.append(f"`{v.name}` exited {v.exit_code}{failing_tests}:\n\n{body}")
     if len(failing) > _GATES_NAMED:
         blocks.append(f"…and {len(failing) - _GATES_NAMED} more failing gate(s); the journal "
                       f"holds every one.")
@@ -7685,7 +7708,8 @@ class JobRunner:
         # would raise there, caught silently by that stage's own broad `except Exception`.
         profile = getattr(self, "_profile", None)
         promoted = profile.promoted_gates(self._risk.level) if profile is not None else frozenset()
-        return touched, self._run_validations(ws, touched, ticket, promoted_gates=promoted)
+        return touched, self._run_validations(ws, touched, ticket, promoted_gates=promoted,
+                                              reach=self._in_the_gates_reach)
 
     def _take_census(self, ws: Workspace) -> tuple[str, ...] | None:
         """Enumerate the project's tests, or None if it cannot be enumerated.
@@ -7836,12 +7860,14 @@ class JobRunner:
     def _run_validations(
         self, ws: Workspace, touched: list[str], ticket: Ticket,
         *, promoted_gates: frozenset[str] = frozenset(),
+        reach: Callable[[], tuple[str, ...]] = tuple,
     ) -> list[ValidationResult]:
         # `promoted_gates` ARRIVES AS A PARAMETER, NEVER A `self.` READ — see the comment at the
         # one production call site (`_validate`) for why: this method also runs as a plain
         # function against `onboarding.firstrun._GateHost`, which carries no profile and no risk
         # assessment, and a guard test pins its `self.` usage to exactly
-        # `{sandbox, manifest, _emit}`.
+        # `{sandbox, manifest, _emit}`. `reach` for the same reason: the values to withhold from
+        # what a red gate printed (`_in_the_gates_reach`), asked only when one is red.
         results: list[ValidationResult] = []
         for name, raw in applicable_validations(touched, self.manifest).items():
             gate = as_gate(raw)
@@ -7860,15 +7886,27 @@ class JobRunner:
             vr = ValidationResult(
                 name=name, command=cmd, exit_code=rc, passed=(rc == 0),
                 output_tail="\n".join(out.splitlines()[-40:]),
+                failures=failures_said(out) if rc else "",
                 advisory=advisory, unrunnable=unrunnable,
             )
             results.append(vr)
+            # WHAT A RED GATE SAID, KEPT (#1250): the command and `exit_code: 1` named nothing a
+            # person could act on, and the branch may never be pushed, so nobody could run it again
+            kept = {}
+            if rc != 0:
+                said = _withheld(out, reach())   # whole, before any cut splits a credential
+                tests, count = _tests_named_failing(said)
+                kept = {"output_tail": "\n".join(said.splitlines()[-40:])[-GATE_EVENT_TAIL_CHARS:],
+                        **({"failing_tests": tests[:GATE_EVENT_TESTS], "failing_count": count}
+                           if tests else {})}
+                if whole := failures_said(said):
+                    kept["failures"] = whole
             self._emit(
                 ticket, "validation",
                 f"{name}: {'PASS' if vr.passed else ('COULD NOT RUN' if unrunnable else 'FAIL')}"
                 + (" · advisory" if advisory else "")
                 + (" · promoted by profile" if gate.advisory and not advisory else ""),
-                command=cmd, exit_code=rc,
+                command=cmd, exit_code=rc, **kept,
             )
         return results
 

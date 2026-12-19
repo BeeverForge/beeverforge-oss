@@ -72,6 +72,9 @@ Maps 1:1 to the `JobState` machine. `beeverforge run <project> <issue>` drives:
 6b. **REPAIRING** (bounded) — if validation fails, the agent gets up to
    `repair_max_attempts` fix passes (each: repair → commit → re-validate). Only if it
    still fails does the job fail.
+   Each pass is handed the gate's output: for a `pytest` gate, everything it printed about the
+   failed tests, at most 40,000 characters for each gate (past that the middle of the longest
+   tracebacks is left out, and the text says so); for any other, its last 40 lines.
 7. **REVIEWING** (optional) — the **reviewer** role, read-only, gets only
    spec+diff+validations → a structured verdict.
 8. **push + PR_OPEN** — host pushes the branch and opens the PR (`gh pr create`);
