@@ -177,7 +177,7 @@ def volume():
 def test_a_token_an_earlier_job_left_on_the_cache_volume_is_found(kind, token, volume, image,
                                                                   opened, monkeypatch):
     """The identity answers with the token it answered before, and the volume outlives the box."""
-    monkeypatch.setattr(sc, "_SLACK", -2)  # so what is older than the box is, by the clock, older
+    monkeypatch.setattr(sc, "_SKEW", -2)  # so what is older than the box is, by the clock, older
     _docker("run", "--rm", "-i", "-v", f"{volume}:/cache", image, "sh", "-c", "cat > /cache/auth",
             input=token)
     box, ws = opened(kind, _project(cache_volume=volume))

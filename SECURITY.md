@@ -101,6 +101,10 @@ interesting surface is well-defined:
     exchanged it for, such as a session token in its cache; what was sent over the network. In the
     worktree box also a process that cleared its environment or became another user, and a file
     elsewhere or of another user.
+  - **The identity itself is a separate reach.** Code that can ask the machine's metadata endpoint
+    mints the same token whatever `setup:` was handed. A worktree box's code always can; a container
+    box's can unless the endpoint is blocked for its network. `beeverforge doctor` says which, and
+    `docs/setup/azure-devops.md` §1 has the remedy.
   - **Where it is not written.** The manifest, the journal, the logs, the proof and the output kept
     of a failed `setup:`, where those same spellings are replaced by `***`.
 

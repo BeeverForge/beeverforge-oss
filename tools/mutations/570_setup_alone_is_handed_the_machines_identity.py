@@ -53,7 +53,7 @@ MUTATIONS = [
     ("what an earlier job left on the cache volume is passed over", _CORE,
      "./cache/*) from=$kept;;", "./cache/*) from=$since;;"),
     ("what an earlier job left on this machine is passed over", _CORE,
-     "time.time() - _EARLIER\n", "time.time() - _SLACK\n"),
+     "time.time() - _EARLIER\n", "time.time() - _SKEW\n"),
     ("a look that did not run reads as clean", _CORE,
      "    if code != 0:\n", "    if False:\n"),
     ("a file that could not be read reads as clean", _CORE,

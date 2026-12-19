@@ -53,7 +53,7 @@ LOOK_SECONDS = 1800
 
 #: Seconds before the container started from which a file in it counts as changed: two clocks are
 #: never one.
-_SLACK = 60
+_SKEW = 60
 
 #: How far back a file is read where files outlive a box: this machine, and the `/cache` volume. An
 #: identity answers with the token it answered before while that one is valid, for up to a day, so
@@ -302,7 +302,7 @@ exec 2>&5
 [ -n "$keep" ] || { echo "the box's own process was not found" >&2; exit 4; }
 boot=$(sed -n 's/^btime //p' /proc/stat)
 began=$(sed 's/.*) //' /proc/1/stat | cut -d' ' -f20)
-since=$((boot + began / 100 - SLACK)) && cd /proc/1/root || exit 4
+since=$((boot + began / 100 - SKEW)) && cd /proc/1/root || exit 4
 kept=$(($(date +%s) - EARLIER))
 find . \( -path ./proc -o -path ./sys \) -prune -o -type f -exec sh -c '
   since=$1; kept=$2; shift 2; n=$#
@@ -328,7 +328,7 @@ def left_in_the_container(cname: str, handed: Handed) -> str:
             "--network", "none", "--cap-drop", "ALL", "--cap-add", "SYS_PTRACE",
             "--cap-add", "DAC_READ_SEARCH", "--security-opt", "no-new-privileges",
             "--read-only", "--tmpfs", "/scan", UTILITY_IMAGE, "sh", "-c",
-            _LOOK.replace("GRACE", str(GRACE_SECONDS)).replace("SLACK", str(_SLACK))
+            _LOOK.replace("GRACE", str(GRACE_SECONDS)).replace("SKEW", str(_SKEW))
             .replace("EARLIER", str(_EARLIER))]
     found: list[str] = []
     with tempfile.TemporaryFile() as said:
