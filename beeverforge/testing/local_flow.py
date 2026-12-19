@@ -609,13 +609,19 @@ class FakeGh:
         self.comments: list[dict] = []
         self.calls: list[list[str]] = []
         self.unreadable = ""  # a sentence: every read then fails with it
+        #: `gh workflow run <file> --repo R -f key=value` and `gh run rerun <id> --repo R` as the
+        #: forge was asked, in order, and the sentence a refusal of either says (`gh` exits 1 with
+        #: it, e.g. "HTTP 403: …"): "" accepts
+        self.dispatched: list[list[str]] = []
+        self.refuses_dispatch = ""
         self.on_read: Callable[[], None] | None = None
 
-    def set_check(self, name: str, bucket: str, *, workflow: str = "") -> None:
+    def set_check(self, name: str, bucket: str, *, workflow: str = "",
+                  description: str = "") -> None:
         run = zlib.crc32(name.encode()) % 10**6
         state = {"pass": "SUCCESS", "fail": "FAILURE", "pending": "PENDING"}.get(bucket,
                                                                                bucket.upper())
-        row = {"name": name, "bucket": bucket, "state": state, "description": "",
+        row = {"name": name, "bucket": bucket, "state": state, "description": description,
                "event": "" if not workflow else "pull_request",
                # vendor-url-ok: the shape `gh pr checks` answers, which this fake stands in for
                "link": f"https://github.com/testbed/app/actions/runs/{run}",
@@ -644,6 +650,11 @@ class FakeGh:
             return done
         import json
 
+        if args[:2] in (["workflow", "run"], ["run", "rerun"]):
+            self.dispatched.append(list(args))
+            if self.refuses_dispatch:
+                done.returncode, done.stderr = 1, self.refuses_dispatch
+            return done
         fields = _asked(args)
         known = GH_CHECK_FIELDS if args[:2] == ["pr", "checks"] else GH_VIEW_FIELDS
         unknown = [f for f in fields if f not in known]

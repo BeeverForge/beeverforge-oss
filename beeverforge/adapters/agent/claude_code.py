@@ -565,11 +565,13 @@ def _session_is_in_the_box(
 
 
 _READONLY_TOOLS = ["Read", "Grep", "Glob"]  # the planner investigates, never edits
-# Mutating tools an investigate-only role must never wield. We DENY these explicitly
-# (--disallowedTools) on top of restricting the available set (--tools), because the two
-# flags are honoured differently across `claude` CLI versions — a pinned-but-older image
-# once ignored --tools and let the planner edit. The deny list is the belt to --tools'
-# braces: whatever a version does with the available-set, an explicit deny holds.
+# `--tools` IS THE FULL GUARD FOR A READ-ONLY ROLE. The deny list below is a PARTIAL belt:
+# it names the five tools an older `claude` CLI offered beyond the read-only set and that a
+# pinned-but-older image once let the planner use when `--tools` was ignored. Current CLI
+# versions offer many more tools beyond `Read/Grep/Glob` — measured on the pinned 2.1.328 in
+# `tests/fixtures/claude_cli/2.1.328/`: `Workflow`, `SendMessage`, `CronCreate`, `Skill`,
+# `WebFetch`, `WebSearch` and others — and `--disallowedTools` does not name them, so do not
+# rely on it as a second full guard; `--tools` is what confines every role.
 _MUTATING_TOOLS = ["Edit", "Write", "Bash", "NotebookEdit", "Task"]
 
 
@@ -663,10 +665,9 @@ class ClaudeCodeAdapter(CodingAgentAdapter):
         move into the user message with it (`--exclude-dynamic-system-prompt-sections`), so they
         no longer sit in front of what is cached.
 
-        Read-only here is enforced twice: `--tools` restricts the available set AND the mutating
-        tools are explicitly denied, because the two flags have been honoured differently across
-        CLI versions and a pinned-but-older image once ignored `--tools` and let a read-only role
-        edit."""
+        `--tools` is the full guard: it restricts the available set to `Read,Grep,Glob`. The
+        explicit deny list is a partial belt — it names only the five older mutating tools, not
+        every tool a current CLI offers beyond the read-only set (see `_MUTATING_TOOLS`)."""
         from beeverforge.contracts import Ticket
 
         ctx = AgentContext(ticket=Ticket(id=phase, title=phase, objective=phase, repo=""))
@@ -914,9 +915,9 @@ class ClaudeCodeAdapter(CodingAgentAdapter):
         if resume_session:  # C2: continue the paused session instead of a cold start
             cmd += ["--resume", shlex.quote(resume_session)]
         if tools:
-            # --tools RESTRICTS the available set (the planner gets only Read/Grep/Glob).
-            # Belt-and-braces: also DENY every mutating tool not explicitly granted, so a
-            # read-only role stays read-only even on a CLI version that mishandles --tools.
+            # --tools RESTRICTS the available set and is the full guard: the planner gets only
+            # Read/Grep/Glob. The explicit deny list is a partial belt naming only the older
+            # mutating set, never a full list of what current CLIs offer (see `_MUTATING_TOOLS`).
             cmd += ["--tools", shlex.quote(",".join(tools))]
             denied = [t for t in _MUTATING_TOOLS if t not in tools]
             if denied:
