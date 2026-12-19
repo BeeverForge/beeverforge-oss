@@ -437,7 +437,8 @@ MUTATIONS = [
      "        return namespace.job_branch(ticket.id, change=self.change)",
      "        return namespace.job_branch(ticket.id)", NOT_YET),
     ("the words never reach the agent's context", MACHINE,
-     "            ctx.another_pass = self._another_pass  # what the last change still got wrong "
+     # re-pinned 2026-12-19 (#451): set for every pass where each context is built
+     "        ctx.another_pass = getattr(self, \"_another_pass\", \"\")  # what is still wrong "
      "(#448)\n",
      "", NOT_YET + "::test_the_new_change_is_built_from_the_base_and_never_pushed_over_the_merged"
          "_one"),

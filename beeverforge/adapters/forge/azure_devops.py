@@ -2478,11 +2478,15 @@ class AzureReposForge(ForgeAdapter):
 
         AND ONLY THIS REPOSITORY'S. An Azure DevOps project holds every repository's pipelines
         together, so a definition pointing at a sibling repo would otherwise disable a path that,
-        read relative to the checkout in hand, names a completely different file (C-18 again)."""
-        target = repo or self.repo
+        read relative to the checkout in hand, names a completely different file (C-18 again).
+
+        THE REF IS READ AS EVERY OTHER METHOD READS IT (#413): its last segment names the
+        repository and its qualifier the project whose pipelines are listed. Compared whole,
+        `Desk/api` was no pipeline's repository, and "none are disabled" was the answer."""
+        target = self._repo_or_self(repo)
         try:
-            found = self._client().values("build/definitions",
-                                          params={"queryOrder": "nameAscending"})
+            client = self._client_for(repo)
+            found = client.values("build/definitions", params={"queryOrder": "nameAscending"})
         except Exception as exc:  # noqa: BLE001 — an unreadable list is not an empty one
             log.info("could not list the pipelines of %s (%s) — the onboarding will not know "
                      "which are switched off", target, str(exc)[:160])
@@ -2500,7 +2504,7 @@ class AzureReposForge(ForgeAdapter):
                              "not know — treating it as live", target, row.get("name"), status)
                 continue
             try:
-                full = self._client().call("GET", f"build/definitions/{int(row['id'])}")
+                full = client.call("GET", f"build/definitions/{int(row['id'])}")
             except Exception as exc:  # noqa: BLE001 — one unreadable definition is not all of them
                 log.info("could not read pipeline %s of %s (%s)", row.get("id"), target,
                          str(exc)[:120])
