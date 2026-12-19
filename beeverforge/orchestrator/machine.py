@@ -3177,9 +3177,6 @@ class JobRunner:
             # the source): the plan the merge verifies
             self._proof_card = ticket
             ctx.resume_handle = resume_handle or ""  # the agent resumes its session if it can
-            ctx.decision = self._decision  # a resolved human choice, injected into the agents
-            ctx.another_pass = self._another_pass  # what the last change still got wrong (#448)
-            ctx.said_since = _said_since(self._said_since)  # what lifted the card's hold (K7)
             ctx.a_mend = mend.lines() if mend is not None else []  # a person's commits to keep
 
             # PLAN → the planner investigates (read-only) and drafts a testable plan. Optional:
@@ -6765,6 +6762,12 @@ class JobRunner:
         # the rule to them gives a rule about the ticket to the pass that cannot change it.
         if not sizing:
             ctx.size_rule = ""
+        # WHAT A PERSON GAVE THIS RUN, TO EVERY PASS OF IT (#451). It was set on the first pass's
+        # context alone, so a repair never read the comment that gave the fix, and could undo the
+        # choice somebody had made. `getattr`, because a CI repair's runner was given none.
+        ctx.decision = getattr(self, "_decision", "")  # a resolved human choice
+        ctx.another_pass = getattr(self, "_another_pass", "")  # what is still wrong (#448)
+        ctx.said_since = _said_since(getattr(self, "_said_since", []))  # since its last run (K7)
         return ctx
 
     def _operator_reference_root(self) -> str | None:

@@ -186,13 +186,7 @@ _SETUP_TO_BEFORE = (
     '            self._proof_card = ticket\n'
     '            ctx.resume_handle = resume_handle or ""  # the agent '
     'resumes its session if it can\n'
-    '            ctx.decision = self._decision  # a resolved human choice, '
-    'injected into the agents\n'
-    '            ctx.another_pass = self._another_pass  # what the last change still got wrong '
-    '(#448)\n'
-    # re-pinned 2026-12-11: what lifted the card's hold now reaches the context too (K7)
-    "            ctx.said_since = _said_since(self._said_since)  # what lifted the card's hold "
-    '(K7)\n'
+    # re-pinned 2026-12-19 (#451): what a person gave the run is set by `_build_context`
     # re-pinned 2026-12-18: a person's commits on the branch reach the context too
     '            ctx.a_mend = mend.lines() if mend is not None else []  # a person\'s commits to '
     'keep\n'
