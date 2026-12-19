@@ -376,7 +376,7 @@ async def test_an_existing_file_store_and_an_old_client_still_approve(signals, m
     right = await _approve(anonymous, approver="ana@acme.example", password="ana-secret")
 
     assert wrong.code == actions.DENIED
-    assert right.ok and signals[0]["approver"] == "ana@acme.example"
+    assert right.ok and signals[0]["approver"] == OLD_WAY
 
 
 def _file_store(monkeypatch, tmp_path, **people: str) -> None:
@@ -489,8 +489,8 @@ async def test_without_a_window_the_name_and_password_path_still_approves_both_r
 
     assert approved.ok and approved.data["deprecated"] is True
     assert promoted.ok and promoted.data["deprecated"] is True
-    assert signals[0]["approver"] == "ana@acme.example"
-    assert releases[-1]["approver"] == "ana@acme.example"
+    assert signals[0]["approver"] == OLD_WAY
+    assert releases[-1]["approver"] == OLD_WAY
 
 
 async def test_an_old_client_signed_in_as_themselves_approves_and_a_borrowed_login_does_not(
@@ -607,6 +607,88 @@ def _project():
     from beeverforge.registry import ProjectRegistry
 
     return ProjectRegistry().get("demo")
+
+
+# ── the old way is recorded as the old way ──────────────────────────────────────────────────────
+
+STORE = "approvers-store"
+OLD_WAY = f"ana@acme.example (via {STORE})"
+REMEDY = "sign in with your own credential and approve as yourself"
+
+
+@pytest.fixture
+def released(monkeypatch, tmp_path):
+    """The facts of every `released` row the card's door wrote, read back from a real metrics
+    store kept under the test's own directory."""
+    monkeypatch.setenv("BEEVERFORGE_METRICS_SINK", "sqlite")
+    monkeypatch.setenv("BEEVERFORGE_METRICS_DB", str(tmp_path / "metrics.db"))
+
+    def read() -> list[dict]:
+        from beeverforge.lifecycle import record
+
+        return [row.facts for history in record.cards(record.keyed_sink(), "demo").values()
+                for row in history.rows if row.event == "released"]
+
+    return read
+
+
+def _audit_line(caplog, action: str) -> str:
+    """`perform`'s audit line for the one call of `action` this test made."""
+    (line,) = [r.getMessage() for r in caplog.records
+               if r.getMessage().startswith(f"action={action} ")]
+    return line
+
+
+async def test_an_approval_the_old_way_is_recorded_as_the_old_way_wherever_the_approver_is(
+        signals, releases, released, monkeypatch, tmp_path, caplog):
+    """ADR-0057 D5, release 1: an approval presented the old way, a login and a password, is
+    still accepted, "recorded with `via=approvers-store` and logged
+    `BEEVERFORGE_APPROVERS_DEPRECATED` with the remedy". Recorded wherever the two rows record who
+    approved: the engine's signal and `promote`'s release (what the card's comment and the
+    release note beside the tag are written from), the card's record, the answer, and the audit
+    line. The log line names the login, the path and the remedy."""
+    _file_store(monkeypatch, tmp_path, **{"ana@acme.example": "ana-secret"})
+    caplog.set_level(logging.INFO)
+
+    approved = await _approve(_anonymous(), approver="ana@acme.example", password="ana-secret")
+    promoted = await _promote(_anonymous(), approver="ana@acme.example", password="ana-secret")
+
+    assert approved.ok and promoted.ok
+    assert signals[0]["approver"] == OLD_WAY and releases[-1]["approver"] == OLD_WAY
+    (facts,) = released()
+    assert facts["approver"] == OLD_WAY and facts["via"] == STORE
+    for out, action in ((approved, "approve_prod"), (promoted, "promote")):
+        assert out.data["approver"] == OLD_WAY and out.data["via"] == STORE
+        line = _audit_line(caplog, action)
+        assert f"'approved_by': '{OLD_WAY}'" in line and f"'via': '{STORE}'" in line, line
+    said = [r.getMessage() for r in caplog.records
+            if r.getMessage().startswith("BEEVERFORGE_APPROVERS_DEPRECATED ")]
+    assert len(said) == 2, said
+    assert f"approved by {OLD_WAY}." in approved.message
+    for line in said:
+        assert "ana@acme.example" in line and f"via={STORE}" in line and REMEDY in line, line
+    assert "ana-secret" not in caplog.text
+
+
+async def test_a_signed_in_approval_records_the_person_and_nothing_of_the_store(
+        signals, releases, released, caplog):
+    """The other side: a signed-in person is recorded as their own subject id, as before this
+    release, with nothing of the approver store beside it."""
+    caplog.set_level(logging.INFO)
+
+    approved = await _approve(_person())
+    promoted = await _promote(_person())
+
+    assert approved.ok and promoted.ok
+    assert signals[0]["approver"] == "ana@acme.example"
+    assert releases[-1]["approver"] == "ana@acme.example"
+    (facts,) = released()
+    assert facts["approver"] == "ana@acme.example" and "via" not in facts
+    for out, action in ((approved, "approve_prod"), (promoted, "promote")):
+        assert out.data["approver"] == "ana@acme.example" and "via" not in out.data
+        line = _audit_line(caplog, action)
+        assert "'approved_by': 'ana@acme.example'" in line and STORE not in line, line
+    assert "BEEVERFORGE_APPROVERS_DEPRECATED" not in caplog.text
 
 
 # ── the panel's own login asks the issuer to re-authenticate ───────────────────────────────────
