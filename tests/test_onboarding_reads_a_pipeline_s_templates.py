@@ -159,6 +159,50 @@ def test_a_template_runs_where_the_pipeline_that_includes_it_runs(tmp_path):
     assert to_manifest_dict(infer(root))["validate"]["test"] == "pytest -q"
 
 
+@pytest.mark.parametrize("pipeline", [
+    "extends:\n  template: ci/base.yml\n  parameters:\n    tests:\n    - script: pytest -q\n",
+    "steps:\n- template: ci/base.yml\n  parameters:\n    tests:\n    - script: pytest -q\n",
+    "extends:\n  template: ci/base.yml\n  parameters:\n    tests:\n    - template: ci/t.yml\n"])
+def test_the_steps_a_pipeline_hands_to_a_template_are_read_where_they_are_written(
+        tmp_path, pipeline):
+    """A pipeline that extends a template writes its own steps in the call's `parameters:`. They
+    were dropped, and nothing said so."""
+    proposal = infer(_files(tmp_path / "shop", {
+        "azure-pipelines.yml": "pr: [main]\n" + pipeline,
+        "ci/t.yml": "steps:\n- script: pytest -q\n",
+        "ci/base.yml": "parameters:\n- name: tests\n  type: stepList\n"
+                       "  default: [{script: pytest -m default}]\n"
+                       "steps:\n- ${{ parameters.tests }}\n"}))
+
+    assert to_manifest_dict(proposal)["validate"]["test"] == "pytest -q"
+    cited, = proposal.fields["validate.test"].evidence
+    assert cited.path == ("ci/t.yml" if "ci/t.yml" in pipeline else "azure-pipelines.yml")
+    assert not _notes(proposal), _notes(proposal)
+
+
+def test_the_steps_a_template_runs_when_nobody_hands_it_any_are_read(tmp_path):
+    proposal = infer(_files(tmp_path / "shop", {
+        "azure-pipelines.yml": "pr: [main]\nsteps:\n- template: ci/base.yml\n",
+        "ci/base.yml": "parameters:\n- name: tests\n  type: stepList\n"
+                       "  default:\n  - script: pytest -m default\n"
+                       "steps:\n- ${{ parameters.tests }}\n"}))
+
+    assert to_manifest_dict(proposal)["validate"]["test"] == "pytest -m default"
+
+
+@pytest.mark.parametrize("call,declares", [
+    ("  parameters:\n    tests:\n    - script: pytest -q\n", ""),
+    ("", "parameters:\n- name: tests\n  type: stepList\n  default: [{script: pytest -q}]\n")])
+def test_steps_a_template_puts_under_a_condition_are_said(tmp_path, call, declares):
+    """Read where they are written, and the pull request says they may not run."""
+    proposal = infer(_files(tmp_path / "shop", {
+        "azure-pipelines.yml": "pr: [main]\nsteps:\n- template: ci/base.yml\n" + call,
+        "ci/base.yml": declares + "steps:\n- ${{ if eq(variables.x, 1) }}:\n  - ${{ parameters.tests }}\n"}))
+
+    assert "`ci/base.yml` has steps under a template condition" in _notes(proposal)
+    assert "steps the pipeline hands to it may not run" in _notes(proposal)
+
+
 # ── saying which it did not ─────────────────────────────────────────────────────────────────────
 
 _NO_READER = "`beeverforge onboard` reads it when the product declares that repository"
@@ -172,12 +216,17 @@ _NO_READER = "`beeverforge onboard` reads it when the product declares that repo
     ("steps:\n- template: ../outside.yml\n", "it is not a file in this repository"),
     ("steps:\n- ${{ if eq(variables.x, 1) }}:\n  - script: pytest -q\n",
      "steps under a template condition"),
+    # the template under a condition is followed no more than a script under one is read
+    ("steps:\n- ${{ if eq(parameters.runTests, true) }}:\n  - template: ci/test.yml\n",
+     "commands and templates written there were NOT read"),
+    ("stages:\n- ${{ else }}:\n  - template: ci/test.yml\n", "under a template condition"),
     ("steps:\n- template: azure-pipelines.yml\n", "more than 10 templates deep"),
 ])
 def test_a_template_that_was_not_read_is_said_with_its_reason(tmp_path, pipeline, said):
     (tmp_path / "outside.yml").write_text("steps:\n- script: pytest -q\n")
 
-    proposal = infer(_files(tmp_path / "shop", {"azure-pipelines.yml": pipeline}))
+    proposal = infer(_files(tmp_path / "shop", {
+        "azure-pipelines.yml": pipeline, "ci/test.yml": "steps:\n- script: pytest -q\n"}))
 
     assert said in _notes(proposal), proposal.questions
     assert "test" not in to_manifest_dict(proposal).get("validate", {})
@@ -277,15 +326,55 @@ def test_a_declared_repository_that_cannot_be_read_says_why(shelf, over, said):
     ("other/templates", "templates", False),
     ("other/templates", "acme-org/shop/templates", False),
     ("plates", "acme-org/shop/templates", False),
+    # Azure reads a bare name in the pipeline's own project: another project's is another repository
+    ("templates", "acme-org/other/templates", False),
+    ("templates", "other/templates", False),
+    ("templates", "Templates", True),
+    ("shop/templates", "elsewhere/shop/templates", False),
 ])
-def test_an_azure_name_is_matched_whichever_side_says_the_project(written, declared, same):
+@pytest.mark.parametrize("said_by", ["forge", "tracker"])
+def test_an_azure_name_is_matched_whichever_side_says_the_project(written, declared, same,
+                                                                  said_by):
+    """The Azure project is the forge's, or the tracker's where the forge leaves it out."""
+    where = {"organization": "acme-org", **({"project": "Shop"} if said_by == "forge" else {})}
     project = measured._project()
     project.forge = project.forge.model_copy(update={
-        "kind": "azure_devops", "repo": "api", "options": {"project": "Shop"}})
+        "kind": "azure_devops", "repo": "api", "options": where})
+    project.tracker = project.tracker.model_copy(update={"kind": "azure_devops", "repo": "Shop"})
 
     found = ProductTemplates(project, declared=[declared])._declared_as(written)
 
     assert found == (declared if same else "")
+
+
+@pytest.mark.parametrize("declared", [
+    "acme-org/shop/templates", "https://dev.azure.com/acme-org/Shop/_git/templates",
+    "Shop/templates", "templates"])
+def test_an_azure_repository_is_cloned_from_where_it_is_however_it_is_declared(
+        monkeypatch, declared):
+    """The organisation is in the address already: written again, the clone was of no repository."""
+    asked: list[str] = []
+    monkeypatch.setattr("beeverforge.onboarding.propose_manifest.clone_for_proposal",
+                        lambda *, clone_url, base: asked.append(clone_url) or (None, "not here"))
+    monkeypatch.delenv("AZURE_DEVOPS_PAT", raising=False)
+    project = measured._project()
+    project.forge = project.forge.model_copy(update={
+        "kind": "azure_devops", "repo": "api",
+        "options": {"organization": "acme-org", "project": "Shop"}})
+
+    ProductTemplates(project, declared=[declared])(_wanted("templates", kind="git"))
+
+    assert [url.rpartition("@")[2].removeprefix("https://").lower() for url in asked] == [
+        "dev.azure.com/acme-org/shop/_git/templates"]
+
+
+def test_a_forge_that_does_not_say_its_project_matches_no_bare_name():
+    """Nobody can tell which project `templates` is in, so it is not said to be another's."""
+    project = measured._project()
+    project.forge = project.forge.model_copy(update={
+        "kind": "azure_devops", "repo": "api", "options": {"organization": "acme-org"}})
+
+    assert not ProductTemplates(project, declared=["other/templates"])._declared_as("templates")
 
 
 # ── the onboarding ──────────────────────────────────────────────────────────────────────────────

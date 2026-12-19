@@ -472,7 +472,9 @@ template, onboarding reads the template, with the parameters the pipeline passes
 another repository is read when the product declares that repository: one of the same run, the
 context repository, or one in the `sources:` of its declaration. What the product does not declare
 is never cloned. Each template that was not read is a question in the pull request, with the reason.
-Steps under `${{ if … }}` are not read: what they run depends on a value only the pipeline has.
+Steps and templates under `${{ if … }}` or `${{ each … }}` are not read, and the pull request says
+so: what they run depends on a value only the pipeline has. The steps a pipeline hands to a template
+are read where the pipeline writes them.
 
 **A pipeline you switched off is not proposed as a gate.** On disk a retired workflow is
 byte-identical to a living one, so reading files alone cannot tell them apart — but `onboard` has

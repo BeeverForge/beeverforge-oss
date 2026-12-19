@@ -669,6 +669,9 @@ def _ado_steps(node: Any) -> list[tuple[str, Any, str]]:
     `deployment:`'s `strategy: runOnce: deploy: steps:` — and a reader that handles three of them
     is a reader that reports "no test command" on the pipelines that use the fourth. Every fixture
     in this platform's own toy-project set uses the deepest of the four for its deploy stage.
+
+    AND STEPS HANDED TO A TEMPLATE, in the `parameters:` of its call (#1289): a pipeline that
+    `extends` one writes its own steps there, and they are read where they are written.
     """
     found: list[tuple[str, Any, str]] = []
 
@@ -680,9 +683,12 @@ def _ado_steps(node: Any) -> list[tuple[str, Any, str]]:
         if not isinstance(obj, dict):
             return
         name = str(obj.get("job") or obj.get("deployment") or obj.get("stage") or job)
-        for key in ("stages", "jobs", "steps"):
+        for key in ("extends", "stages", "jobs", "steps"):
             if key in obj:
                 walk(obj[key], name)
+        if isinstance(obj.get("parameters"), dict):
+            for value in obj["parameters"].values():
+                walk(value, name)
         # `strategy: {runOnce|rolling|canary: {preDeploy|deploy|routeTraffic|postRouteTraffic: …}}`
         strategy = obj.get("strategy")
         if isinstance(strategy, dict):
@@ -747,22 +753,26 @@ class _Checkout:
 _PARAMETER = re.compile(r"\$\{\{\s*parameters(?:\.([\w-]+)|\[\s*'([^']+)'\s*\])\s*\}\}")
 
 
+def _defaults(doc: dict) -> dict:
+    """The defaults of the parameters a pipeline file declares, in either way Azure writes them."""
+    declared = doc.get("parameters")
+    if isinstance(declared, list):
+        return {str(p["name"]): p["default"] for p in declared
+                if isinstance(p, dict) and "name" in p and "default" in p}
+    return dict(declared) if isinstance(declared, dict) else {}
+
+
 def _with_parameters(doc: dict, given: dict) -> dict:
     """`doc` with each `${{ parameters.x }}` that has a scalar value written in: the value the call
     site passes, or the template's default. A template's commands are written in its parameters,
     and read as written they were dropped: no command runs with an expression in it. Anything this
-    cannot know (an object, a variable, a condition) stays as written, and so stays unproposed."""
-    declared = doc.get("parameters")
-    values: dict = {}
-    if isinstance(declared, list):
-        values = {str(p["name"]): p["default"] for p in declared
-                  if isinstance(p, dict) and "name" in p and "default" in p}
-    elif isinstance(declared, dict):
-        values = dict(declared)
-    values.update(given or {})
+    cannot know (an object, a variable, a condition) stays as written, and so stays unproposed.
+
+    What is left under `parameters:` is the defaults nobody passed a value for: steps written as a
+    default run only then."""
+    values = {**_defaults(doc), **given}
     scalars = {str(k): v for k, v in values.items() if isinstance(v, str | int | float | bool)}
-    if not scalars:
-        return doc
+    doc = {**doc, "parameters": {k: v for k, v in _defaults(doc).items() if k not in given}}
 
     def put(match: re.Match) -> str:
         name = match[1] or match[2]
@@ -797,15 +807,28 @@ def _with_aliases(at: _Checkout, doc: dict) -> _Checkout:
     return replace(at, aliases=(*at.aliases, *found)) if found else at
 
 
-def _under_a_condition(node: Any) -> bool:
-    """Whether a step is written under `${{ if … }}` or `${{ each … }}`, which this pass does not
-    evaluate, so its commands are not read."""
+def _is_expression(key: Any) -> bool:
+    """`${{ if … }}`, `${{ each … }}` and the like, as the key of what is written under it."""
+    return isinstance(key, str) and key.lstrip().startswith("${{")
+
+
+def _under_a_condition(node: Any, handed: set[str]) -> bool:
+    """Whether a step or a template is written under `${{ if … }}` or `${{ each … }}`, which this
+    pass does not evaluate, so it is not read; or the steps of a parameter in `handed` are put
+    there, so they were read where they are written and may not run."""
     if isinstance(node, list):
-        return any(_under_a_condition(item) for item in node)
+        return any(_under_a_condition(item, handed) for item in node)
     if not isinstance(node, dict):
         return False
-    return any((isinstance(key, str) and key.lstrip().startswith("${{") and _ado_steps(value))
-               or _under_a_condition(value) for key, value in node.items())
+
+    def puts_in(value: Any) -> bool:
+        found = [_PARAMETER.fullmatch(one.strip()) for one in
+                 (value if isinstance(value, list) else [value]) if isinstance(one, str)]
+        return any(m and (m[1] or m[2]) in handed for m in found)
+
+    return any((_is_expression(key) and (_ado_steps(value) or _template_refs(value)
+                                         or puts_in(value)))
+               or _under_a_condition(value, handed) for key, value in node.items())
 
 
 def _template(ref: str, rel: str, at: _Checkout) -> tuple[tuple[Path, str, _Checkout] | None, str]:
@@ -881,10 +904,13 @@ def _read_azure(path: Path, rel: str, at: _Checkout,
             out.append(cmd)
 
     unread: list[str] = []
-    if _under_a_condition(doc):
+    handed = {str(name) for name, value in {**doc["parameters"], **call.given}.items()
+              if _ado_steps(value) or _template_refs(value)}
+    if _under_a_condition(doc, handed):
         unread.append(f"`{at.cites}{rel}` has steps under a template condition (`${{{{ if … }}}}` "
-                      "or `${{ each … }}`), which this pass does not evaluate — commands written "
-                      "there were NOT read")
+                      "or `${{ each … }}`), which this pass does not evaluate — commands and "
+                      "templates written there were NOT read, and steps the pipeline hands to it "
+                      "may not run")
     for ref, values, job in _template_refs(doc):
         found, why = ((None, f"it is more than {_TEMPLATE_DEPTH} templates deep")
                       if len(call.lines) >= _TEMPLATE_DEPTH else _template(ref, rel, at))
@@ -903,7 +929,8 @@ def _read_azure(path: Path, rel: str, at: _Checkout,
 
 def _template_refs(node: Any) -> list[tuple[str, dict, str]]:
     """Every `template:` in an Azure document, with the parameters its call site passes and the job
-    the call is in (named as `_ado_steps` names it), in document order, each once."""
+    the call is in (named as `_ado_steps` names it), in document order, each once. One under
+    `${{ if … }}` is not among them: whether it runs is what only the pipeline knows."""
     refs: list[tuple[str, dict, str]] = []
 
     def walk(obj: Any, job: str) -> None:
@@ -917,8 +944,9 @@ def _template_refs(node: Any) -> list[tuple[str, dict, str]]:
             called = (ref, dict(values) if isinstance(values, dict) else {}, job)
             if isinstance(ref, str) and called not in refs:
                 refs.append(called)
-            for value in obj.values():
-                walk(value, job)
+            for key, value in obj.items():
+                if not _is_expression(key):
+                    walk(value, job)
 
     walk(node, "")
     return refs

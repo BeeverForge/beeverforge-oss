@@ -55,23 +55,34 @@ class ProductTemplates:
         return self._checkout(repo, wanted.ref or "refs/heads/main")
 
     def _declared_as(self, name: str) -> str:
-        """The declared repository `name` is, or "". A pipeline writes `templates` or
-        `Shop/templates` for what the product writes with its organisation, or bare with the Azure
-        project in the forge's options: the shorter is the end of the longer, segment by segment,
-        and a project that is said on both sides has to agree."""
+        """The declared repository `name` is, or "". A BARE NAME IS IN THIS DEPLOYMENT'S AZURE
+        PROJECT, whichever side writes it, as Azure reads it: the project has to agree, and where
+        nobody can tell it, a bare name is only the same bare name."""
+        _, home = self._azure()
+
+        def whole(repo: str) -> str:
+            known = self._without_organisation(repo)
+            return f"{home}/{known}" if home and known and "/" not in known else known
+
+        wanted = whole(name)
+        return next((r for r in self.declared if wanted and whole(r) == wanted), "")
+
+    def _azure(self) -> tuple[str, str]:
+        """The organisation and the project of this deployment's forge, where it is Azure's."""
+        from beeverforge.adapters.azure_devops import coordinates
+
+        if getattr(self.forge, "kind", "") != "azure_devops":
+            return "", ""
+        organization, home = coordinates(self.project, ref=self.forge)
+        return organization.lower(), home.lower()
+
+    def _without_organisation(self, repo: str) -> str:
+        """`repo` in its one spelling, less this deployment's own organisation: the forge puts
+        that in every address itself, and cloned `acme/acme/shop/…` for `acme/shop/templates`."""
         from beeverforge.product.config import normalize_repo
 
-        wanted = normalize_repo(name)
-        options = getattr(self.forge, "options", None) or {}
-        home = str(options.get("project") or "").strip().lower()
-        for written in self.declared:
-            known = normalize_repo(written)
-            if "/" not in known and home:
-                known = f"{home}/{known}"
-            short, long = sorted((wanted, known), key=len)
-            if short and (short == long or long.endswith(f"/{short}")):
-                return written
-        return ""
+        known, (organization, _) = normalize_repo(repo), self._azure()
+        return known.removeprefix(f"{organization}/") if known.count("/") == 2 else known
 
     def _read_the_sources(self) -> None:
         """Adds the `sources:` the context repository declares: a run asked for one repository
@@ -101,8 +112,9 @@ class ProductTemplates:
             return None, f"its `ref: {ref}` is neither a branch nor a tag, which is what this reads"
         if (repo, base) not in self._clones:
             token = forge_token_for(self.project) or deployment_forge_token(self.project)
+            at = self._without_organisation(repo) if self._azure()[0] else repo
             checkout, why = clone_for_proposal(
-                clone_url=clone_url_for(self.project, repo, token=token), base=base)
+                clone_url=clone_url_for(self.project, at, token=token), base=base)
             self._clones[repo, base] = (checkout, "" if checkout else
                                         f"`{repo}`{f' at `{base}`' if base else ''} could not be "
                                         f"cloned: {why}")

@@ -3,9 +3,10 @@
 Run:  .venv/bin/python tools/mutate.py \
       tools/mutations/1289b_onboarding_reads_a_pipeline_s_templates.py
 
-Rows 1-10 are the reading: the parameters, the neighbour, the job in one piece and in order, the
-rank, the citation. Rows 11-12 are what is said of a template not read. Rows 13-20 are which
-repositories may be read, at which ref, once, and removed. Rows 21-22 are the onboarding's half.
+The reading comes first: the parameters, the neighbour, the job in one piece and in order, the
+rank, the citation. Then what is under a condition, and the steps a pipeline hands to a template.
+Then which repositories may be read, at which ref, once, and removed. The last two rows are the
+onboarding's half.
 """
 
 TEST = "tests/test_onboarding_reads_a_pipeline_s_templates.py"
@@ -20,14 +21,15 @@ BESIDE = TEST + "::test_a_template_is_found_beside_the_file_that_includes_it"
 SAID = TEST + "::test_a_template_that_was_not_read_is_said_with_its_reason"
 AT_REF = TEST + "::test_a_declared_repository_is_read_at_the_ref_the_pipeline_names_and_removed"
 NAMES = TEST + "::test_an_azure_name_is_matched_whichever_side_says_the_project"
+HANDED = TEST + "::test_the_steps_a_pipeline_hands_to_a_template_are_read_where_they_are_written"
 UNREADABLE = TEST + "::test_a_declared_repository_that_cannot_be_read_says_why"
 
 MUTATIONS = [
     ("what the call site passes is not written in", INFER,
-     "    values.update(given or {})\n", "", PROPOSED),
+     "    values = {**_defaults(doc), **given}\n", "    values = _defaults(doc)\n", PROPOSED),
     ("a parameter's default is not written in", INFER,
-     "        values = {str(p[\"name\"]): p[\"default\"] for p in declared\n",
-     "        values = {str(p[\"name\"]): None for p in declared\n", PROPOSED),
+     "        return {str(p[\"name\"]): p[\"default\"] for p in declared\n",
+     "        return {str(p[\"name\"]): None for p in declared\n", PROPOSED),
     ("a parameter written with brackets is not read", INFER,
      "(?:\\.([\\w-]+)|\\[\\s*'([^']+)'\\s*\\])", "(?:\\.([\\w-]+)|(never))", PROPOSED),
     ("a template in another repository is cited as a file of this one", INFER,
@@ -55,7 +57,23 @@ MUTATIONS = [
      TEST + "::test_a_template_runs_where_the_pipeline_that_includes_it_runs"),
 
     ("a step under a condition is passed over in silence", INFER,
-     "    if _under_a_condition(doc):\n", "    if False:\n", SAID),
+     "    if _under_a_condition(doc, handed):\n", "    if False:\n", SAID),
+    ("a template under a condition is followed", INFER,
+     "                if not _is_expression(key):\n", "                if True:\n", SAID),
+    ("a template under a condition is passed over in silence", INFER,
+     "(_ado_steps(value) or _template_refs(value)\n", "(_ado_steps(value)\n", SAID),
+    ("the steps handed to a template are dropped", INFER,
+     "            for value in obj[\"parameters\"].values():\n", "            for value in ():\n",
+     HANDED),
+    ("the steps handed to the template a pipeline extends are dropped", INFER,
+     "        for key in (\"extends\", \"stages\",", "        for key in (\"stages\",", HANDED),
+    ("a default is read beside the steps handed in its place", INFER,
+     "for k, v in _defaults(doc).items() if k not in given}",
+     "for k, v in _defaults(doc).items()}", HANDED),
+    ("steps put under a condition are not said", INFER,
+     "        return any(m and (m[1] or m[2]) in handed for m in found)\n",
+     "        return False\n",
+     TEST + "::test_steps_a_template_puts_under_a_condition_are_said"),
     ("a path may leave the repository", INFER,
      "        if not target.is_relative_to(top) or not target.is_file():\n",
      "        if not target.is_file():\n", SAID),
@@ -79,10 +97,20 @@ MUTATIONS = [
     ("the clones stay on the disk", READER,
      "                shutil.rmtree(checkout, ignore_errors=True)\n",
      "                pass\n", AT_REF),
-    ("a name is matched by the letters it ends in", READER,
-     "long.endswith(f\"/{short}\")", "long.endswith(short)", NAMES),
+    ("a bare name is in no project", READER,
+     "            return f\"{home}/{known}\" if home and known and \"/\" not in known else known\n",
+     "            return known\n", NAMES),
     ("another project's repository of the same name is taken for it", READER,
-     "        if \"/\" not in known and home:\n", "        if False:\n", NAMES),
+     "if wanted and whole(r) == wanted), \"\")",
+     "if wanted and whole(r).rpartition(\"/\")[2] == wanted.rpartition(\"/\")[2]), \"\")", NAMES),
+    ("the Azure project is read from the forge's options alone", READER,
+     "        organization, home = coordinates(self.project, ref=self.forge)\n",
+     "        organization, home = (str(self.forge.options.get(k) or \"\")\n"
+     "                              for k in (\"organization\", \"project\"))\n", NAMES),
+    ("the organisation is put in the address twice", READER,
+     "            at = self._without_organisation(repo) if self._azure()[0] else repo\n",
+     "            at = repo\n",
+     TEST + "::test_an_azure_repository_is_cloned_from_where_it_is_however_it_is_declared"),
     ("a repository of another host is asked of this forge", READER,
      "        if wanted.kind and serves and wanted.kind.lower() != serves:\n",
      "        if False:\n", UNREADABLE),
