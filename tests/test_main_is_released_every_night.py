@@ -1199,6 +1199,7 @@ class Forge:
         self.later, self.on_label, self.time = [], None, 0.0
         self.created = self.merged = self.patched = None
         self.reran, self.listed_when_labelled = [], None
+        self.asked, self.second_answer = [], "success"     # the review, asked again (#1142)
 
     def sleep(self, seconds: float) -> None:
         self.time += seconds
@@ -1239,6 +1240,12 @@ class Forge:
             return ""
         if command[:3] == ["gh", "run", "rerun"]:
             self.reran.append(command[3:])
+            return ""
+        if command[:3] == ["gh", "workflow", "run"]:
+            self.asked.append(command[3:])
+            # the review takes a while to answer, and its first answer stays listed
+            self.later += [lambda f: None,
+                           lambda f: f.statuses.append(_review(f.second_answer))]
             return ""
         if command[:2] == ["gh", "auth"]:
             return ""
@@ -1285,8 +1292,8 @@ class Forge:
 
     def open(self, version: str = "0.3.0", **more) -> str:
         return NIGHT.pull_request(
-            version, repo=self.REPO, today="2026-12-02", root=self.root, run=self,
-            sleep=self.sleep, clock=self.clock, **{"issue": "77", **more})
+            version, repo=self.REPO, today="2026-12-02", root=self.root,
+            sleep=self.sleep, clock=self.clock, **{"issue": "77", "run": self, **more})
 
     def said(self, *start: str) -> list[list[str]]:
         return [call for call in self.calls if call[:len(start)] == list(start)]
@@ -1472,7 +1479,7 @@ def test_it_is_not_merged_when_the_review_refuses_it(forge):
     forge.on_label = refused
     with pytest.raises(NIGHT.Stop, match="asked for changes"):
         forge.open()
-    assert forge.merged is None and forge.reran == []
+    assert forge.merged is None and forge.reran == [] and forge.asked == []
 
 
 def _one_fails(f: Forge) -> dict:
@@ -1501,6 +1508,85 @@ def test_a_failed_check_is_started_again_once(forge):
     assert forge.reran == [["555", "--repo", Forge.REPO, "--failed"]]
 
 
+def _fails_once(f: Forge, review: str, *, refused_first: bool = False) -> None:
+    """The suite of CI's first attempt fails one test and passes it on the rerun, and the review
+    answered `review` on that attempt: after the check failed, or while it still ran."""
+    _everything_passes(f)
+    f.statuses[:] = [_review(review)]
+    unit = _check("unit (3)", None, started="2026-12-02T02:02:00Z", run=555)
+    f.add(unit)
+
+    def failed(g: Forge) -> None:
+        unit.update(status="completed", conclusion="failure")
+
+    def started_again(g: Forge) -> None:
+        g.runs.remove(unit)
+        g.add(_check("unit (3)", None, started="2026-12-02T02:15:00Z"))
+
+    def passed(g: Forge) -> None:
+        g.runs[-1].update(status="completed", conclusion="success")
+
+    if not refused_first:
+        failed(f)
+    f.later = [*([lambda g: None, failed] if refused_first else []), started_again, passed]
+
+
+ASKED_AGAIN = [["opus-semantic-review.yml", "--repo", Forge.REPO, "--ref", "main", "-f", "pr=900"]]
+
+
+@pytest.mark.parametrize("refused_first", [False, True],
+                         ids=["refused after the check failed", "refused while it still ran"])
+def test_a_review_that_refused_the_attempt_a_rerun_mended_is_asked_again(forge, refused_first):
+    """#1142's DEFECT: the review answers CI's first attempt and no other, so the release stopped
+    on an answer given while a check was red, after the rerun it made to forgive that check."""
+    forge.on_label = lambda f: _fails_once(f, "failure", refused_first=refused_first)
+    assert forge.open() == "merged222"
+    assert len(forge.reran) == 1 and forge.asked == ASKED_AGAIN
+    # it was merged on the second answer, not while the first was the only one
+    assert [status["state"] for status in forge.statuses] == ["failure", "success"]
+
+
+@pytest.mark.parametrize("first", ["failure", "success"])
+def test_a_refusal_given_after_the_review_was_asked_again_stops_the_release(forge, first):
+    """The answer that counts is the one given on green checks, whatever the first one was."""
+    forge.on_label = lambda f: _fails_once(f, first)
+    forge.second_answer = "failure"
+    with pytest.raises(NIGHT.Stop, match="the review of #900 asked for changes"):
+        forge.open()
+    assert forge.merged is None and forge.asked == ASKED_AGAIN
+
+
+def test_a_review_that_is_never_answered_again_merges_nothing(forge):
+    """The pass given on the red attempt does not stand in for the answer that was asked for."""
+    forge.on_label = lambda f: _fails_once(f, "success")
+    forge.second_answer = "pending"
+    with pytest.raises(NIGHT.Stop, match="still waited for: opus/semantic-review"):
+        forge.open(timeout=600, poll=30)
+    assert forge.merged is None and forge.asked == ASKED_AGAIN
+
+
+def test_a_review_that_cannot_be_asked_again_stops_the_release_and_says_so(forge):
+    forge.on_label = lambda f: _fails_once(f, "failure")
+
+    def dropped(command: list[str]) -> str:
+        if command[:3] == ["gh", "workflow", "run"]:
+            raise NIGHT.Stop("`gh workflow run opus-semantic-review.yml` failed: HTTP 403")
+        return forge(command)
+
+    with pytest.raises(NIGHT.Stop, match="gh workflow run opus-semantic-review.yml"):
+        forge.open(run=dropped)
+    assert forge.merged is None
+
+
+def test_the_review_can_be_asked_for_by_hand_as_the_release_asks_for_it():
+    """Kept as a YAML read: a dispatch naming an input the review lost fails only at 02:00, and
+    one the workflow takes for its own (`only_if_missing`) reviews nothing twice (#1142)."""
+    asked = _on(_workflow(WORKFLOWS / NIGHT.REVIEW_FILE))["workflow_dispatch"]["inputs"]
+    assert asked["pr"]["required"] is True
+    assert [name for name, one in asked.items() if one.get("required")] == ["pr"]
+    assert asked["only_if_missing"]["default"] is asked["started_by_workflow"]["default"] is False
+
+
 def test_a_check_that_fails_again_stops_the_release(forge):
     def then(f: Forge) -> None:
         failed = _one_fails(f)
@@ -1513,7 +1599,17 @@ def test_a_check_that_fails_again_stops_the_release(forge):
     forge.on_label = then
     with pytest.raises(NIGHT.Stop, match=r"failed again after one rerun: unit \(3\)"):
         forge.open()
-    assert len(forge.reran) == 1 and forge.merged is None
+    assert len(forge.reran) == 1 and forge.merged is None and forge.asked == []
+
+
+def test_a_check_that_fails_again_under_a_refusal_stops_the_release_and_asks_nothing(forge):
+    def then(f: Forge) -> None:
+        _fails_once(f, "failure")
+        f.later[-1] = lambda g: g.runs[-1].update(status="completed", conclusion="failure")
+    forge.on_label = then
+    with pytest.raises(NIGHT.Stop, match=r"failed again after one rerun: unit \(3\)"):
+        forge.open()
+    assert len(forge.reran) == 1 and forge.merged is None and forge.asked == []
 
 
 def test_checks_that_never_answer_stop_the_release(forge):

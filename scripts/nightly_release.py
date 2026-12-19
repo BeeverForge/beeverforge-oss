@@ -125,6 +125,8 @@ LABEL = "no-release-note"
 
 #: The status `main`'s ruleset requires, which `.github/workflows/opus-semantic-review.yml` writes.
 REVIEW = "opus/semantic-review"
+#: The file of that workflow, which a run started by hand asks for a pull request by its number.
+REVIEW_FILE = "opus-semantic-review.yml"
 
 #: The check that reads the label (`.github/workflows/release-note.yml`).
 NOTE_CHECK = "release-note"
@@ -1401,11 +1403,33 @@ def pull_request(
 
     # ONE RERUN, because one test of the suite is known to fail now and then, and a night's
     # release should not be lost to it. A check that fails again is a failure.
+    #
+    # THE REVIEW IS THEN ASKED AGAIN, AND ITS SECOND ANSWER IS THE ONE THAT COUNTS (#1142). It
+    # starts on CI's first attempt alone, so after a rerun its only answer was given while a check
+    # was red, or not finished: on 2026-12-12 the panel's release stopped on such a refusal, though
+    # the rerun had turned every check green. `before` holds the answers given until then, which
+    # are not read any more. Asked once: a refusal given after that stops the release.
     reran: frozenset[int] = frozenset()
+    before: frozenset[int] = frozenset()
     while True:
-        seen = checks(
-            runs(), api(f"repos/{repo}/commits/{head}/statuses?per_page=100"), unlabelled
-        )
+        listed = runs()
+        answers = [status for status in api(f"repos/{repo}/commits/{head}/statuses?per_page=100")
+                   if status["id"] not in before]
+        seen = checks(listed, answers, unlabelled)
+        if seen.state == "refused":
+            # A REFUSAL IS READ ONCE THE CHECKS ARE DONE: until then nobody knows whether it was
+            # given on an attempt that fails.
+            unreviewed = checks(listed, [], unlabelled)
+            if unreviewed.names != (REVIEW,):
+                seen = unreviewed
+        if reran and not before and seen.state in ("green", "refused"):
+            print(f"the checks passed on their rerun: the review of #{number} is asked again",
+                  file=sys.stderr)
+            run(["gh", "workflow", "run", REVIEW_FILE, "--repo", repo, "--ref", MAIN,
+                 "-f", f"pr={number}"])
+            before = frozenset(status["id"] for status in answers)
+            wait((REVIEW,))
+            continue
         if seen.state == "green":
             break
         if seen.state == "refused":
