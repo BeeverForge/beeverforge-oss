@@ -2118,7 +2118,7 @@ def test_the_release_rows_still_DO_touch_it():
         fn = next(n for n in ast.walk(tree)
                   if isinstance(n, ast.AsyncFunctionDef | ast.FunctionDef) and n.name == name)
         used = {getattr(n, "id", None) or getattr(n, "attr", "") for n in ast.walk(fn)}
-        # the check is `_who_approves`'s since #1231: the row asks it, and it holds the password
+        # the check is `_who_approves`'s: the row asks it, and it holds the password
         assert "_who_approves" in used, f"{name} no longer asks who approves"
     helper = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)
                   and n.name == "_who_approves")

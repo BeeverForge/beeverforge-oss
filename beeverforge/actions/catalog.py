@@ -1984,9 +1984,10 @@ def _step_up_window() -> int | str:
     """The deployment's step-up window in seconds (`0`: none asked), or the sentence that refuses
     a value that is not one.
 
-    NEVER A GUESS. The first pass read a word as 300 seconds and `-5` as `0`; the second is no
-    step-up at all, so a typo in the setting that guards production turned the guard off. What
-    the operator meant cannot be known, so nobody approves until they say it again."""
+    NEVER A GUESS. Reading a word as 300 seconds, or `-5` as `0`, would each be one, and the
+    second is no step-up at all: a typo in the setting that guards production would turn the
+    guard off. What the operator meant cannot be known, so nobody approves until they say it
+    again."""
     import os
 
     raw = os.environ.get(STEP_UP_WINDOW_ENV, "").strip()
@@ -2037,8 +2038,8 @@ def _gone_stale(who: _Approval) -> Outcome | None:
     it does, or when none was asked.
 
     HELD TO THE WINDOW AT THE ACT, NOT ONLY AT THE CHECK. The local provider's proof is the
-    password typed with this request, so when it is checked it is as fresh as anything can be
-    (review of the first pass, finding 5: "expired does not exist for local"). What separates
+    password typed with this request, so when it is checked it is as fresh as anything can be,
+    and "expired" would not exist for it if the check were the only reading. What separates
     the check from the release is the engine's connection and the door, or, for `promote`,
     building the release runner, and a short window can pass inside either. The approval is
     the release, so that is the moment the window is read again (`StepUp.holds`)."""
@@ -2142,7 +2143,7 @@ def _who_approves(by: Actor, allowed: list[str], *, approver: str, password: str
     """Who approves, with the deprecation notice for the answer and the step-up that let them
     through (`_Approval`), or the refusal.
 
-    A SIGNED-IN PERSON IS THE APPROVER (#1231): they must hold the role, and anything typed into
+    A SIGNED-IN PERSON IS THE APPROVER: they must hold the role, and anything typed into
     `approver`/`password` changes nothing — another person's name and password cannot rescue a
     caller who is not one (a signed-in person whose id is not on the list is refused even with a
     valid approver-store login: it is another person's, and cannot be told from a borrowed one).
@@ -2151,18 +2152,17 @@ def _who_approves(by: Actor, allowed: list[str], *, approver: str, password: str
 
     THE WORDS ARE ANSWERED, NOT DROPPED. A panel client from before this release, signed in,
     still sends a name and a password. They decide nothing for a signed-in person, whatever they
-    are, so they are not checked; but the first pass dropped them in silence while the same client
-    on a shared token was told the path is deprecated (review of the first pass, finding 2). Now
-    both say so, in the answer and on the `APPROVERS_DEPRECATED` line, and a refusal says the
-    words did not help.
+    are, so they are not checked; but they are not dropped in silence either, where the same
+    client on a shared token is told the path is deprecated. Both say so, in the answer and on
+    the `APPROVERS_DEPRECATED` line, and a refusal says the words did not help.
 
-    A WINDOW CLOSES THE BREAK-GLASS. The first pass let it skip the window because it names
-    nobody a provider could step up; a configured window was then bypassed with a store password
-    (review of the first pass, finding 3). A window is the deployment saying that a typed password
-    is not proof enough and that the identity provider must be asked; the store's password is
-    exactly such a typed password, and no provider can be asked about a store login. So with a
-    window the path is refused, by name, BEFORE the store is asked: a refusal that checked the
-    password first would tell a right one from a wrong one."""
+    A WINDOW CLOSES THE BREAK-GLASS. It names nobody a provider could step up, so it cannot be
+    held to the window, and letting it through would bypass a configured window with a store
+    password. A window is the deployment saying that a typed password is not proof enough and
+    that the identity provider must be asked; the store's password is exactly such a typed
+    password, and no provider can be asked about a store login. So with a window the path is
+    refused, by name, BEFORE the store is asked: a refusal that checked the password first would
+    tell a right one from a wrong one."""
     named = getattr(by, "subject", None)
     subject = named if named is not None and named.known else None
     if subject is not None:

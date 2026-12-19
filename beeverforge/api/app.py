@@ -1324,7 +1324,7 @@ def _actor_of(connection, subject, *, label: str = "", credential: str = "") -> 
     `label` is what the request said about itself (`_label_of`): kept for an anonymous subject, as
     a hint beside it, and dropped for a named one.
 
-    A NAMED SUBJECT RIDES ALONG WITH ITS CREDENTIAL (#1231), because a production approval is by
+    A NAMED SUBJECT RIDES ALONG WITH ITS CREDENTIAL, because a production approval is by
     the person who is signed in and a provider's step-up reads that credential; an anonymous one
     carries neither."""
     scopes = _scopes_of(subject)
@@ -3434,9 +3434,9 @@ class PromoteBody(BaseModel):
     version: str
     comment: str = ""
     #: The signed-in person's own password again, when this deployment asks for a step-up and its
-    #: provider is the local one (#1231). Never the approver store's.
+    #: provider is the local one. Never the approver store's.
     proof: str = ""
-    #: DEPRECATED break-glass for old clients (#1231): a name and a password from the approver
+    #: DEPRECATED break-glass for old clients: a name and a password from the approver
     #: store, honoured only for a caller who is not signed in as a named person.
     approver: str = ""
     password: str = ""
@@ -4792,9 +4792,9 @@ def auth_login(request: Request, next: str = "/", step_up: bool = False):
     needs when the deployment sets one."""
     # THE STEP-UP LOGIN a production approval names (`actions/catalog.py::_how_to_step_up`): it
     # asks the issuer for `max_age` equal to the window, so the id_token it leaves carries a fresh
-    # `auth_time`. Before, `begin_login` could carry `max_age` and no route passed it, so the panel
-    # never asked the issuer to re-authenticate (review of the first pass, finding 4). The local
-    # row's form has nothing to ask: its step-up is the password sent with the approval.
+    # `auth_time`. Without it, `begin_login` could carry `max_age` and no route would pass it, so
+    # the panel would never ask the issuer to re-authenticate. The local row's form has nothing
+    # to ask: its step-up is the password sent with the approval.
     from beeverforge.observability.query import StoreUnreadable
 
     provider = _login_provider()

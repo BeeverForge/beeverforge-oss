@@ -185,7 +185,7 @@ class Actor:
     #: `perform`'s audit line prints it, as `label=`, beside the credential that was really used.
     #: Empty for a named person, whose name is the provider's and not theirs to change.
     label: str = ""
-    #: THE PERSON THE IDENTITY AXIS NAMED, when one was (#1231) — the panel fills it for a known
+    #: THE PERSON THE IDENTITY AXIS NAMED, when one was — the panel fills it for a known
     #: subject and nothing else does (the CLI, Slack, a shared token and `SYSTEM` carry none).
     #: A production approval is by this person; `id` and `display` stay what they were. Not
     #: compared, so two actors are the same actor whatever their credentials.

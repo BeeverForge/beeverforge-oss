@@ -1,4 +1,4 @@
-"""Production is approved by the person who is signed in and holds the approver role (#1231).
+"""Production is approved by the person who is signed in and holds the approver role.
 
 What is real here: the action layer's `perform`, the card's door, the approver file store
 (`approvals.py` on a real file), the local provider's password check (`approvals` scrypt) and the
@@ -168,10 +168,10 @@ def _slow_engine(monkeypatch, clock: _Clock, seconds: int) -> None:
 
 async def test_the_local_step_up_refused_expired_and_satisfied(signals, monkeypatch, clock):
     """The criterion, for the local provider. Its proof is the person's own password, typed with
-    the approval, so it is as fresh as the request (review of the first pass, finding 5: "expired
-    does not exist for local"). It exists once the release is sent: an approval is held to the
-    window when the release goes out, not only when the password was checked, and an engine that
-    took longer than the window to answer leaves a proof that no longer counts."""
+    the approval, so it is as fresh as the request, and "expired" would not exist for it. It
+    exists once the release is sent: an approval is held to the window when the release goes
+    out, not only when the password was checked, and an engine that took longer than the window
+    to answer leaves a proof that no longer counts."""
     monkeypatch.setenv(WINDOW_ENV, "300")
     _provider_is(monkeypatch, LocalIdentity(env={}, store=_People(**{"ana@acme.example": "pw-123456"}),
                                             now=clock))
@@ -325,7 +325,7 @@ async def test_a_provider_that_cannot_step_up_refuses_rather_than_waves_through(
 
 
 async def test_a_local_person_with_no_password_of_their_own_cannot_step_up(signals, monkeypatch):
-    """The local row answers an unknown person exactly as a wrong password (#1230): refused."""
+    """The local row answers an unknown person exactly as a wrong password: refused."""
     monkeypatch.setenv(WINDOW_ENV, "300")
     _provider_is(monkeypatch, LocalIdentity(env={}, store=_People()))
 
@@ -406,12 +406,12 @@ def _checks(monkeypatch) -> list[tuple]:
 
 async def test_a_signed_in_approvers_old_client_is_told_the_name_and_password_were_not_used(
         signals, releases, monkeypatch, tmp_path, caplog):
-    """Finding 2 of the review: a panel client from before this release, signed in, still sends a
-    name and a password. For a signed-in person those words never decide anything, whatever they
-    are — their own, a wrong one, somebody else's: the approval is the person's, by their role,
-    as without them. What was inconsistent is that the words vanished in silence where the same
-    client on a shared token is told the path is deprecated. Both rows now say, in the answer and
-    in the log, that the words were sent, were not used, and are deprecated."""
+    """A panel client from before this release, signed in, still sends a name and a password.
+    For a signed-in person those words never decide anything, whatever they are — their own, a
+    wrong one, somebody else's: the approval is the person's, by their role, as without them.
+    They do not vanish in silence either, where the same client on a shared token is told the
+    path is deprecated: both rows say, in the answer and in the log, that the words were sent,
+    were not used, and are deprecated."""
     _file_store(monkeypatch, tmp_path, **{"bruno@acme.example": "bruno-store-pw"})
     monkeypatch.setenv("BEEVERFORGE_PROD_APPROVERS", "ana@acme.example,bruno@acme.example")
     caplog.set_level(logging.DEBUG)
@@ -445,9 +445,9 @@ async def test_a_signed_in_caller_without_the_role_is_told_why_anothers_password
 
 async def test_with_a_window_the_name_and_password_path_is_refused_by_name_and_checks_nothing(
         signals, releases, monkeypatch, tmp_path, caplog):
-    """Finding 3 of the review: the break-glass named nobody to step up, so it skipped the window,
-    and a name and a password from the approver store approved where the deployment had asked for
-    a fresh proof from its identity provider. A window is the deployment saying a typed password
+    """The break-glass names nobody to step up, so it cannot be held to the window, and a name
+    and a password from the approver store would approve where the deployment had asked for a
+    fresh proof from its identity provider. A window is the deployment saying a typed password
     is not enough; the store's is one, so with a window that path is refused, before the password
     is even checked, with the cause and the remedy in one sentence."""
     _file_store(monkeypatch, tmp_path, **{"ana@acme.example": "ana-secret"})
@@ -532,8 +532,8 @@ def test_the_credential_a_person_presented_is_never_printed():
 @pytest.mark.parametrize("bad", ["five", "-5", "5m", "3.5"])
 async def test_a_window_that_is_not_whole_seconds_refuses_the_approval_by_name(
         signals, monkeypatch, caplog, bad):
-    """Never a guess (review of the first pass): it fell back to 300 on a word, and read `-5` as
-    `0`, which is no step-up at all. The refusal names the variable, the value and the remedy, and
+    """Never a guess: falling back to 300 on a word, or reading `-5` as `0`, which is no step-up
+    at all, would each be one. The refusal names the variable, the value and the remedy, and
     the log tag is the variable's own name."""
     from beeverforge.actions import catalog
 
@@ -654,9 +654,9 @@ def _approve_on_the_panel(client: TestClient):
 
 def test_the_panels_step_up_login_asks_the_issuer_for_max_age_and_its_token_approves(
         sso_panel, signals):
-    """Finding 4 of the review: `begin_login(max_age=...)` was there and no route passed it, so
-    the panel never asked the issuer to re-authenticate, and an approver whose sign-in was older
-    than the window had no way to make a fresh one. The whole path through the panel's routes:
+    """`begin_login(max_age=...)` is only useful if a route passes it: without one the panel
+    never asks the issuer to re-authenticate, and an approver whose sign-in is older than the
+    window has no way to make a fresh one. The whole path through the panel's routes:
     the approval is refused naming the step-up login, that login asks the issuer for `max_age`
     equal to the window, and the id_token it leaves approves."""
     client, issuer = sso_panel
@@ -703,7 +703,7 @@ def _everything_written_under(root: Path) -> str:
 
 def test_the_credential_a_person_presented_reaches_no_log_answer_signal_or_record(
         sso_panel, signals, monkeypatch, tmp_path, caplog):
-    """Finding 7 of the review: `Actor.credential` carries the person's raw id_token through the
+    """`Actor.credential` carries the person's raw id_token through the
     action layer, for the one question that reads it, the step-up. Every place it could surface,
     read after each path an approval takes on the panel: refused for a stale sign-in, refused for
     a person who is not an approver, approved after a step-up login. The log at every level, each
