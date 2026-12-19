@@ -80,7 +80,9 @@ MUTATIONS = [
 
     # ── 4. the worker hands it ─────────────────────────────────────────────────────────────────
     ("the machine never puts it in the context", MACHINE,
-     "            ctx.said_since = _said_since(self._said_since)  # what lifted the card's hold (K7)\n",
+     # RE-PINNED 2026-12-19 (#451): every pass's context, where it was the first one's alone
+     "        ctx.said_since = _said_since(getattr(self, \"_said_since\", []))  "
+     "# since its last run (K7)\n",
      ""),
 
     ("the worker never hands it to the run", ACTIVITIES,
