@@ -11,7 +11,7 @@ import re
 import subprocess
 import time
 import urllib.parse
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from beeverforge.adapters import github_host
@@ -342,6 +342,10 @@ class GitHubForge(ForgeAdapter):
     #: nothing: one writer per close.
     closing_keyword = "Closes"
 
+    #: `open_pr` TAKES THE CARD'S NUMBER (#515), for what the closing word above does not give the
+    #: pull request: the milestone of its issue, which GitHub does not copy (#901).
+    links_work_items = True
+
     #: `pr_checks`' ROWS SAY WHAT EACH CHECK IS (#184, `contracts/checks.py`): whether branch
     #: protection requires it, and whether it is one of this repository's own workflows (whose
     #: failing log `failed_ci_logs` can read) or a status some other app posted. The core reads
@@ -663,7 +667,45 @@ class GitHubForge(ForgeAdapter):
 
     # ---- pull requests -------------------------------------------------------------------------
 
-    def open_pr(self, *, head: str, base: str, title: str, body: str, repo: str = "") -> str:
+    def open_pr(self, *, head: str, base: str, title: str, body: str, repo: str = "",
+                work_items: Sequence[str] = ()) -> str:
+        pr = self._opened(head=head, base=base, title=title, body=body, repo=repo)
+        for item in work_items:
+            self._carry_the_milestone(pr, item, repo=self._repo_or_self(repo))
+        return pr
+
+    def _carry_the_milestone(self, pr: str, item: str, *, repo: str) -> None:
+        """The milestone of issue `item`, put on the pull request opened for it (#901).
+
+        THE PERSON'S CHOICE STANDS: a pull request that already has one keeps it, so a retry, or a
+        later attempt on the same branch, never moves it back. A card with none writes nothing.
+
+        NEVER RAISES, for `_bring_up_to_date`'s reason: the pull request is open. The REST route,
+        by number, because `gh pr edit --milestone` goes by title. Its answer is read back: GitHub
+        DROPS a milestone from a token without push access, and still answers 200."""
+        number = pr.rstrip("/").rsplit("/", 1)[-1]
+        said = ".milestone.number // empty"
+
+        def ask(*args: str) -> str:
+            p = self._gh(["api", *args, "--jq", said])
+            if p.returncode != 0:
+                raise RuntimeError(_redact(p.stderr or "").strip()[-200:] or "gh api failed")
+            return p.stdout.strip()
+
+        try:
+            wanted = ask(f"repos/{repo}/issues/{item}")
+            if not wanted or ask(f"repos/{repo}/issues/{number}"):
+                return
+            got = ask("--method", "PATCH", f"repos/{repo}/issues/{number}",
+                      "-F", f"milestone={wanted}")
+            if got != wanted:
+                raise RuntimeError("GitHub took the request and left the milestone out, as it "
+                                   "does for a token without push access")
+        except (RuntimeError, subprocess.SubprocessError, OSError) as exc:
+            log.warning("BEEVERFORGE_PR_MILESTONE_NOT_SET pr=%s — it does not carry the milestone "
+                        "of its issue %s (%s)", pr, item, str(exc)[:300])
+
+    def _opened(self, *, head: str, base: str, title: str, body: str, repo: str) -> str:
         target = self._repo_or_self(repo)
         # Idempotent (D-16): if an open PR already exists for this branch — a retry,
         # or a re-triggered job — return it instead of opening a second one. Scoped to `target`
