@@ -600,9 +600,9 @@ def _cache_key_held(repo_path: Path):
     mark and holds the tree).
 
     HOW THE BOX KNOWS A SERVED CHECKOUT, WITHOUT THE CACHE'S INTERNALS: the cache serves key `k`
-    at `<root>/k` and its lock file is `<root>/.locks/k.lock`, which every sync creates before it
-    creates the served tree, so the lock file existing beside `repo_path` is the proof. Only
-    `_key_lock` is borrowed, so the box asks for the very file the cache locks. A project
+    at `<root>/k` (or `<root>/.beside/k`, #93) and its lock file is `<root>/.locks/k.lock`, which
+    every sync creates before it creates the served tree, so that lock file existing is the proof.
+    Only `served_lock` is borrowed, so the box asks for the very file the cache locks. A project
     registered by path has no such file next to it and takes nothing, as before; nothing is
     created beside it either. A key with a slash in it (none is used) would not be recognised.
 
@@ -611,9 +611,9 @@ def _cache_key_held(repo_path: Path):
     another thread or process makes this wait, and past the wait the add is refused by name,
     never run unlocked."""
     # imported here, as `compose.py` and `registry.py` import the runtime: the box is an adapter
-    from beeverforge.runtime.repo_cache import _key_lock
+    from beeverforge.runtime.repo_cache import served_lock
 
-    lock = _key_lock(repo_path.parent, repo_path.name)
+    lock = served_lock(repo_path)
     # ABSENT IS NOT UNREADABLE (docs/engineering-lessons.md §2). `isfile` answered False for both,
     # so a `.locks` this process could not search (the panel and the worker sharing a volume, as
     # `_key_lock`'s docstring says) let the add run unlocked, silently. Only "no such file" means
