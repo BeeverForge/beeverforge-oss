@@ -109,7 +109,7 @@ def test_a_dotnet_area_is_declared_and_its_gates_name_the_solution_that_is_not_a
     proven = {label: gate for label, gate in component_gates(manifest).items()
               if label.startswith("backend:")}
     asked = dotnet(proven)
-    assert {argv[0] for argv, _ in asked} >= {"restore", "build", "format"}
+    assert [argv[0] for argv, _ in asked] == ["restore", "build", "test", "format"], asked
     assert all(argv[1] == "backend/Shop.sln" for argv, _ in asked), asked
 
 
@@ -126,7 +126,88 @@ def test_the_command_the_team_runs_is_not_replaced_by_the_preset_s(repo):
     assert applicable_validations(["backend"], manifest)["test"] == own
 
 
-def test_a_solution_at_the_root_needs_no_gate_of_its_own(repo):
+def _proposed(root) -> Manifest:
+    return Manifest.model_validate(to_manifest_dict(infer(root)))
+
+
+@pytest.mark.parametrize("files, others", [
+    ({"api/pyproject.toml": "[project]\nname = 'api'\n[tool.pytest.ini_options]\n",
+      "api/tests/test_a.py": "def test_a(): pass\n"}, "pytest"),
+    ({"web/package.json": '{"scripts": {"test": "node --test", "lint": "eslint ."}}\n',
+      "web/package-lock.json": "{}\n",
+      "azure-pipelines.yml": "pr: [main]\nsteps:\n- script: ruff check .\n"
+                             "- script: python -m pytest -q\n"}, "pytest"),
+])
+def test_another_stack_s_command_is_not_the_dotnet_area_s(repo, files, others):
+    """Review of 916923dd: the repository's `pytest` took the role, so a change of the .NET area
+    ran `pytest`, and neither its tests nor its format check."""
+    manifest = _proposed(repo({"backend/Shop.sln": "\n", "backend/src/Shop.csproj": "<Project/>\n",
+                               **files}))
+    assert others in manifest.validation["test"], manifest.validation
+
+    gates = applicable_validations(["backend"], manifest)
+
+    assert "dotnet test backend/Shop.sln --filter" in gates["test"], gates
+    assert gates["lint"] == "dotnet format backend/Shop.sln --verify-no-changes"
+
+
+def test_a_command_onboarding_guessed_does_not_stand_for_the_preset_s(repo):
+    """With nothing in the repository that says how the tests run, the whole repository's command
+    is this module's guess: it has no filter, and it took the preset's place."""
+    root = repo({"backend/Shop.sln": "\n", "backend/src/Shop.csproj": "<Project/>\n",
+                 "web/package.json": "{}\n", "web/package-lock.json": "{}\n"})
+
+    manifest = _proposed(root)
+
+    assert manifest.validation["test"].startswith("dotnet test"), manifest.validation
+    assert "Category!=Integration" in applicable_validations(["backend"], manifest)["test"]
+
+
+WEB = {"web/package.json": "{}\n", "web/package-lock.json": "{}\n"}
+
+
+def test_each_dotnet_area_names_its_own_solution_or_project(repo):
+    """Every area's gates named the repository's first solution, so a change of `tools/` was
+    checked by building `backend/`. A team's command for one area is not the other's either."""
+    manifest = _proposed(repo({
+        **WEB, "backend/Shop.sln": "\n", "backend/src/Shop.csproj": "<Project/>\n",
+        "tools/Seed.csproj": "<Project/>\n",
+        "azure-pipelines.yml": "pr: [main]\nsteps:\n- script: dotnet test backend/Shop.sln\n"}))
+
+    assert "test" not in manifest.components["backend"].validation
+    tools = manifest.components["tools"].validation
+    assert tools["build"] == "dotnet build tools/Seed.csproj"
+    assert "dotnet test tools/Seed.csproj --filter" in tools["test"]
+
+
+@pytest.mark.parametrize("solution", [
+    'Project("{FAE0}") = "Shop", "..\\src\\Shop\\Shop.csproj", "{1}"\nEndProject\n',
+    '<Solution><Project Path="../src/Shop/Shop.csproj" /></Solution>\n'])
+def test_an_area_is_checked_by_the_solution_that_holds_its_projects(repo, solution):
+    kind = "slnx" if solution.startswith("<") else "sln"
+    manifest = _proposed(repo({**WEB, f"eng/Shop.{kind}": solution,
+                               "src/Shop/Shop.csproj": "<Project/>\n"}))
+
+    assert manifest.components["src"].validation["build"] == f"dotnet build eng/Shop.{kind}"
+
+
+def test_an_area_whose_tests_are_elsewhere_is_asked_about_and_not_guessed(repo):
+    """`dotnet test` on a project with no tests passes: naming `lib/`'s own would be a gate that is
+    green and ran nothing, while the tests that reference it sit in another area."""
+    root = repo({**WEB, "backend/Shop.sln": "\n", "backend/Shop.csproj": "<Project/>\n",
+                 "lib/Lib.csproj": "<Project/>\n",
+                 "checks/Lib.Tests.csproj":
+                 '<Project><ProjectReference Include="..\\lib\\Lib.csproj" /></Project>\n'})
+    proposal = infer(root)
+
+    components = proposal.fields["components"].value
+    assert "validate" not in components["lib"], components
+    assert components["checks"]["validate"]["build"] == "dotnet build checks/Lib.Tests.csproj"
+    asked = [q for q in proposal.questions if "are the gates of" in q]
+    assert len(asked) == 1 and "`lib/`" in asked[0] and "`checks/`" not in asked[0], asked
+
+
+def test_a_solution_at_the_root_needs_no_gate_of_its_own():
     """The preset's own commands find it, and a copy of them in the manifest would be one more
     thing to keep."""
     from beeverforge.onboarding.infer import StackSighting, _components_proposal
@@ -134,7 +215,7 @@ def test_a_solution_at_the_root_needs_no_gate_of_its_own(repo):
     stacks = [StackSighting(stack=s, expressible=True, roots=[r], evidence=[])
               for s, r in (("dotnet", "backend"), ("node", "web"))]
 
-    proposal, _ = _components_proposal(stacks, dotnet_target="Shop.slnx")
+    proposal, _ = _components_proposal(stacks, dotnet_targets={"backend": "Shop.slnx"})
 
     assert proposal.value["backend"] == {"path": "backend/**", "stack": "dotnet"}
 

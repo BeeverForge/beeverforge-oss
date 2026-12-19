@@ -16,8 +16,8 @@ validate:
   #
   # THE FILTER leaves out what needs the outside world, which the box does not have. A category is
   # `Category` in xUnit, `TestCategory` in MSTest and either in NUnit, so each is named both ways:
-  # a name a framework does not know excludes nothing. It is VSTest's syntax. A project on
-  # Microsoft.Testing.Platform (`global.json`) is refused by it out loud, and declares its own.
+  # a name a framework does not know excludes nothing. It is VSTest's syntax: a project on
+  # Microsoft.Testing.Platform (`global.json`) declares its own `test`.
   test: >-
     DOTNET_ROLL_FORWARD=Major dotnet test --filter
     "Category!=Integration&TestCategory!=Integration&Category!=E2E&TestCategory!=E2E&Category!=EndToEnd&TestCategory!=EndToEnd&Category!=External&TestCategory!=External"

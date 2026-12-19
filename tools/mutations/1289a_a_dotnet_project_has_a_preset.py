@@ -2,9 +2,9 @@
 
 Run:  .venv/bin/python tools/mutate.py tools/mutations/1289a_a_dotnet_project_has_a_preset.py
 
-Rows 1-6 are what the preset hands the SDK. Rows 7-11 are the proposal: the solution named in the
-gates, only when it is not at the root, never over the command the team runs, and the same on the
-page and in the fields.
+Rows 1-6 are what the preset hands the SDK. Rows 7-17 are the proposal: the solution named in the
+gates, each area's own, only when it is not at the root, never over the `dotnet` command the team
+runs for that area and always over another stack's. Rows 18-19 are the page and the fields.
 """
 
 TEST = "tests/test_a_dotnet_project_has_a_preset.py"
@@ -18,6 +18,10 @@ TESTS = TEST + ("::test_the_tests_run_without_what_needs_the_outside_world"
 AIMED = TEST + ("::test_a_dotnet_area_is_declared"
                 "_and_its_gates_name_the_solution_that_is_not_at_the_root")
 SHOWN = TEST + "::test_the_proposal_shown_is_the_proposal_made"
+OTHERS = TEST + "::test_another_stack_s_command_is_not_the_dotnet_area_s"
+EACH = TEST + "::test_each_dotnet_area_names_its_own_solution_or_project"
+HOLDS = TEST + "::test_an_area_is_checked_by_the_solution_that_holds_its_projects"
+ELSEWHERE = TEST + "::test_an_area_whose_tests_are_elsewhere_is_asked_about_and_not_guessed"
 
 MUTATIONS = [
     ("nothing restores on its own", PRESET, "  restore: \"dotnet restore\"\n", "", FOUR),
@@ -30,14 +34,38 @@ MUTATIONS = [
     ("xUnit's external tests run", PRESET, "&Category!=External&", "&", TESTS),
 
     ("the gates look for the solution at the root", INFER,
-     "            if sighting.stack == \"dotnet\" and \"/\" in dotnet_target:\n",
-     "            if False:\n", AIMED),
+     "            if sighting.stack == \"dotnet\" and \"/\" in (dotnet_targets or {})",
+     "            if False and \"/\" in (dotnet_targets or {})", AIMED),
     ("a solution at the root is named too", INFER,
-     " and \"/\" in dotnet_target:\n", " and dotnet_target:\n",
+     " and \"/\" in (dotnet_targets or {}).get(directory, \"\"):\n",
+     " and (dotnet_targets or {}).get(directory, \"\"):\n",
      TEST + "::test_a_solution_at_the_root_needs_no_gate_of_its_own"),
     ("the preset's gate replaces the team's", INFER,
-     "[\"validate\"].items() if role not in declared}\n", "[\"validate\"].items()}\n",
+     "            if not _runs_for(team.get(role, \"\"), area, targets)}\n", "            }\n",
      TEST + "::test_the_command_the_team_runs_is_not_replaced_by_the_preset_s"),
+    ("another stack's command takes the role", INFER,
+     "    if not _DOTNET_VERB.search(command):\n        return False\n",
+     "    if not command:\n        return False\n", OTHERS),
+    ("the command this module guessed stands for the team's", INFER,
+     " and field.known and field.value not in guessed})\n", " and field.known})\n",
+     TEST + "::test_a_command_onboarding_guessed_does_not_stand_for_the_preset_s"),
+    ("the team's command for one area is every area's", INFER,
+     "    return names(targets[area]) or names(area) or not any(",
+     "    return True or not any(", EACH),
+    ("every area names the repository's first solution", INFER,
+     "    found: dict[str, str] = {}\n    for area in areas:\n        inside = f\"{area}/\"\n",
+     "    if solutions:\n        return dict.fromkeys(areas, solutions[0])\n"
+     "    found: dict[str, str] = {}\n    for area in areas:\n        inside = f\"{area}/\"\n",
+     EACH),
+    ("the solution that holds an area's projects is not looked for", INFER,
+     "if any(p.startswith(inside) for p in holds[s])), alone))\n", "if False), alone))\n", HOLDS),
+    ("a Windows separator is part of the name", INFER,
+     "named.replace(\"\\\\\", \"/\")", "named", HOLDS),
+    ("a project another area tests is named as its own gate", INFER,
+     "if len(own) == 1 and own[0] not in referenced else", "if len(own) == 1 else", ELSEWHERE),
+    ("an area with no target is not asked about", INFER,
+     "    if components_proposal.value and unsaid and not dotnet_note:\n", "    if False:\n",
+     ELSEWHERE),
     ("the page shows a mapping's repr", INFER,
      "            if isinstance(value[name][key], dict):\n", "            if False:\n", SHOWN),
     ("the fields leave the gates out", INFER,
