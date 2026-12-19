@@ -5392,8 +5392,6 @@ class JobWorkflow:
                                           # THE WHOLE CAUSE, which `note` is the short sentence
                                           # of: only the input changes, so no new command
                                           failure=parked.failure or "",
-                                          # …and the declared review checks a spent CI budget
-                                          # is about (#1206): an input too
                                           declared_checks=list(parked.declared_checks)),
                             start_to_close_timeout=timedelta(minutes=10), retry_policy=_ONCE)
                     except Exception:  # noqa: BLE001 — the diagnosis is additive; never block the park
