@@ -278,6 +278,10 @@ class Finding:
     #: A gate the PROJECT declared advisory. Not-ok and not a failure: recorded, rendered and
     #: reported, and deliberately unable to hold a pickup. See `Proof.failures`.
     advisory: bool = False
+    #: `message` without the commands' output: one line per command that failed, saying what its
+    #: output says first and how often (`_in_brief`). For a place with no room for the output.
+    #: Not recorded: it is read while the proof is at hand, and the record keeps `message`.
+    brief: str = ""
 
     @property
     def mark(self) -> str:
@@ -698,6 +702,7 @@ def _box_did_not_start(p: Probes, out: str) -> Finding:
         "this is the container itself, before any of your commands ran — a name collision "
         "with a leftover container, an image that cannot keep alive, or a daemon that refused "
         "the run. `docker ps -a` and remove anything named beeverforge-<project>-*",
+        brief=_in_brief("the box did not start", out),
     )
 
 
@@ -967,7 +972,8 @@ def prove(project: str, image: str, p: Probes, *,
                       "that is not in the repository; or a private feed needing credentials, "
                       "whose environment variables go in the registry's `box.env`")
             proof.findings.append(Finding(
-                "setup", False, f"`{cmd}` exited {rc}\n{_tail(out)}", remedy))
+                "setup", False, f"`{cmd}` exited {rc}\n{_tail(out)}", remedy,
+                brief=_in_brief(f"`{cmd}` exited {rc}", out)))
             return proof  # validating a broken environment stacks a second, misleading error
     proof.findings.append(Finding("setup", True, f"{len(setup)} command(s)"))
 
@@ -979,6 +985,7 @@ def prove(project: str, image: str, p: Probes, *,
     cannot_run: list[tuple[str, str]] = []
     #: BLOCKING gates the box stopped at their limit: they did not fail, they ran out of time
     stopped: list[str] = []
+    briefs: dict[str, str] = {}  # each line above, with its output said in brief
     # EACH GATE GETS THE LIMIT A JOB GIVES IT (#70): its `timeout_minutes`, else the job's own
     # default — one formula, `gate_timeout`, shared with `machine`. A name the probe set did not
     # declare a gate for keeps the box's limit, as an older probe set always did.
@@ -1026,6 +1033,7 @@ def prove(project: str, image: str, p: Probes, *,
                         "no gate is declared for it, so it ran with the box's own limit")
             line = (f"{name}: `{cmd}` was stopped at its limit of {stopped_at}s "
                     f"(exit {rc}); {raise_it}\n{_tail(out)}")
+        briefs[line] = _in_brief(line, out)
         # A COMMAND THE BOX CANNOT EXECUTE IS NOT ADVISORY, whatever the project declared. The
         # flag says "a finding here should not stop the work"; it cannot say "this image has the
         # tool" when the shell just said it does not. That is the same asymmetry the per-component
@@ -1053,7 +1061,7 @@ def prove(project: str, image: str, p: Probes, *,
             "declared `advisory: true`, so this does NOT hold pickup and does NOT block a merge — "
             "it is debt this project has chosen to carry visibly. Fix it or drop the gate; leaving "
             "it is a decision, not an oversight",
-            advisory=True))
+            advisory=True, brief="\n".join(briefs[said] for said in advisory_gates_failed)))
     if failed_gates:
         remedy = ("these are YOUR gates, on untouched `main`, inside the box. Failing here "
                   "means the box cannot reproduce your build — fix that before a ticket does "
@@ -1072,7 +1080,8 @@ def prove(project: str, image: str, p: Probes, *,
             remedy = _missing_tool_remedy(cannot_run[0][0], image, cannot_run[0][1],
                                           honours_image=p.honours_image)
         proof.findings.append(Finding(
-            "validate", False, "\n".join(failed_gates), remedy))
+            "validate", False, "\n".join(failed_gates), remedy,
+            brief="\n".join(briefs[said] for said in failed_gates)))
         return proof
     # THE COUNT SAYS WHAT WAS ACTUALLY GREEN, never the total. Reporting "12 gate(s) green" when
     # one of them failed advisorily is the sentence a reader trusts and should not.
@@ -1095,6 +1104,7 @@ def prove(project: str, image: str, p: Probes, *,
         rc, out = _run(cmd, label=f"{label}: {cmd}")
         if _cannot_run(rc, out):
             missing.append(f"{label}: `{cmd}` exited {rc}\n{_tail(out)}")
+            briefs[missing[-1]] = _in_brief(missing[-1], out)
     if missing:
         proof.findings.append(Finding(
             "component gates", False, "\n".join(missing),
@@ -1102,6 +1112,7 @@ def prove(project: str, image: str, p: Probes, *,
             "untouched main, so nothing had ever checked the tools existed. Install them in "
             "`setup:` (a `stack:` opts the component into that stack's preset gates, tools "
             "included) or drop the gate from the component",
+            brief="\n".join(briefs[said] for said in missing),
         ))
         return proof
     proof.findings.append(Finding(
@@ -1576,6 +1587,49 @@ def _image_auth_remedy(route: str) -> str:
 
 def _tail(out: str, lines: int = 20) -> str:
     return "\n".join((out or "").splitlines()[-lines:])
+
+
+#: The words the usual tools say a failure with; and a count of none (`0 Error(s)`), no failure.
+_A_FAILURE = re.compile(r"\b(?:error|errors|failed|failure|fatal|exception|denied|refused|cannot|"
+                        r"could not|unable to|not found|no such)\b", re.I)
+_NO_FAILURE = re.compile(r"\b0 (?:errors?|failed|failures?)\b|\b(?:errors?|failed|failures?): 0\b",
+                         re.I)
+#: What is kept of one line of a command's output, and of the command itself, in a finding's brief.
+_BRIEF_LINE = 240
+
+
+def _what_failed(line: str) -> str:
+    """The part of a failing line two projects of one solution share: from the word that says the
+    failure on, without MSBuild's trailing `[project]`. The path before it is each project's own."""
+    said = _A_FAILURE.search(line)
+    return re.sub(r"\s*\[[^\]]*\]$", "", line[said.start():] if said else line)
+
+
+def _in_brief(line: str, out: str) -> str:
+    """A finding's `line` with the command's output, which it ends with, said in one line: the first
+    line of the WHOLE output that says a failure, how many lines repeat it, and how many say
+    another. A restore that cannot reach its source says the same thing once per project, and the
+    twenty lines `message` keeps are twenty copies of it."""
+    def short(text: str) -> str:
+        text = " ".join(text.split()).replace("`", "'")
+        return text if len(text) <= _BRIEF_LINE else text[:_BRIEF_LINE - 1] + "…"
+
+    head = " ".join(line.removesuffix("\n" + _tail(out)).split())
+    head = head if len(head) <= 2 * _BRIEF_LINE else head[:2 * _BRIEF_LINE - 1] + "…"
+    printed = [row for row in (out or "").splitlines() if row.strip()]
+    if not printed:
+        return f"{head}. It printed nothing"
+    failing = [row for row in printed if _A_FAILURE.search(row) and not _NO_FAILURE.search(row)]
+    if not failing:
+        return f"{head}. The last line it printed: `{short(printed[-1])}`"
+    said = [_what_failed(row) for row in failing]
+    same = said.count(said[0]) - 1
+    others = len(said) - 1 - same
+    more = [f"{same} more line{'' if same == 1 else 's'} say{'s' if same == 1 else ''} the same"
+            ] * bool(same) + [f"{others} other line{'' if others == 1 else 's'} "
+                              f"say{'s' if others == 1 else ''} a failure"] * bool(others)
+    return (f"{head}. The first failure it printed: `{short(failing[0])}`"
+            + (f" ({', and '.join(more)})" if more else ""))
 
 
 def _killed_after(out: str) -> str:

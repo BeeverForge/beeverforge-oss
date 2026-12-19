@@ -36,7 +36,8 @@ from beeverforge.knowledge.okf import write_okf
 from beeverforge.onboarding import context as ctx
 from beeverforge.onboarding.concepts import concept_prompt
 from beeverforge.onboarding.context import SurveyedModule
-from beeverforge.onboarding.onboard import RepoOutcome, _pr_body
+from beeverforge.onboarding.onboard import RepoOutcome
+from beeverforge.onboarding.pr_body import source_body
 
 # ── 1. the prompt ────────────────────────────────────────────────────────────────────────────
 
@@ -135,7 +136,7 @@ def test_the_pull_request_body_offers_the_questions_and_owes_nothing_on_them():
     out.modules = 3
     out.questions = ["Is the audit log retained anywhere?"]
 
-    body = _pr_body("acme/api", out, manifest_proposed=True)
+    body = source_body("acme/api", out, project="dsk", manifest_proposed=True)
 
     assert "Is the audit log retained anywhere?" in body
     assert "nothing waits on these" in body

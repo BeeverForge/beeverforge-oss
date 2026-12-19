@@ -51,13 +51,13 @@ MUTATIONS = [
      "            if True:\n                document["),
 
     ("the context half is never told the manifest put the records there", ONBOARD,
-     "records_folder=records_in_context))",
-     "records_folder=False))"),
+     "records_folder=records_in_context,\n",
+     "records_folder=False,\n"),
 
     ("the context half always proposes the folder, even to a project whose records are in its code",
      ONBOARD,
-     "records_folder=records_in_context))",
-     "records_folder=True))"),
+     "records_folder=records_in_context,\n",
+     "records_folder=True,\n"),
 
     ("the folder is made over one that is there", ONBOARD,
      "    target = docs_clone / folder\n    if target.exists():\n        return False\n    target.mkdir(parents=True)",
