@@ -514,6 +514,9 @@ def _why_unread(exc: BaseException) -> str:
 #: source), asked where its first run starts: a job whose first run is in its history without it
 #: began before the rule, and every later attempt of it is read per card, as it began.
 _NAMES_ITS_TESTS = "each-criterion-names-its-test"
+#: THE MARKER OF A JOB THAT BUILDS ITS CARD AGAIN FROM THE CURRENT BASE, once, when the merge step's
+#: passes do not settle a conflict (#1303): asked where a run starts, as the one above.
+_A_CONFLICT_STARTS_OVER = "a-conflict-nothing-settles-starts-the-card-over"
 #: THE MARKER OF A JOB THAT FILES THE DOCUMENTS ITS CARD DELIVERS into the product's context
 #: repository (T7, `JobWorkflow._file_the_documents`). Asked only when a run handed some back, so a
 #: job of any other card records no marker.
@@ -2040,6 +2043,9 @@ class JobWorkflow:
         self._conflict_runs = 0
         #: whether the machine merged the pull request a conflict pass lost its worker on (#1125)
         self._merged_by_the_machine = False
+        #: whether the card was built again from the current base already (#1303), and whether the
+        #: next run is that build
+        self._started_over, self._starts_over = False, False
         # The job's params (project/issue), stored so _wait_operator can tell the project's
         # tech-lead coordinator which ticket parked on a decision.
         self._params: JobParams | None = None
@@ -2537,6 +2543,9 @@ class JobWorkflow:
                 # the image was stamped at the launch, and this pass is not the launch's (#694): the
                 # activity asks for the current one. An input, which replay does not compare
                 resumed=self._waited or params.change > 0,
+                starts_over=self._starts_over,
+                may_start_over=(workflow.patched(_A_CONFLICT_STARTS_OVER)
+                                and not self._started_over),
             ),
             # strictly MORE than the agent's own wall, so the wall fires first and the
             # stop arrives as a diagnosis rather than a silent cancel — see timeouts.py
@@ -4003,7 +4012,9 @@ class JobWorkflow:
                     project=params.project, issue=params.issue, pr_url=pr_url,
                     sandbox=params.sandbox, attempt=self._conflict_runs, change=params.change,
                     review=params.review, auto=auto,
-                    decided_from=result.decision_inputs()),
+                    decided_from=result.decision_inputs(),
+                    may_start_over=(workflow.patched(_A_CONFLICT_STARTS_OVER)
+                                    and not self._started_over)),
                 start_to_close_timeout=timedelta(seconds=ACTIVITY_CEILING),
                 heartbeat_timeout=timedelta(seconds=120),
                 retry_policy=(_RETRY_REATTACHING if params.traits().idempotent else _ONCE),
@@ -4926,7 +4937,7 @@ class JobWorkflow:
         except Exception:
             workflow.logger.info("no title stamped for %s#%s", params.project, params.issue)
 
-    async def _preflight(self, params: JobParams) -> RunResult | None:
+    async def _preflight(self, params: JobParams, *, again: bool = False) -> RunResult | None:
         """ADR-0013 D2/D3 — size the ticket on the worker BEFORE any Fargate. Returns:
         None → fit/degraded/error: run the job exactly as before;
         SPLIT → the ticket was SPLIT (children created, parent closed): complete, free floor;
@@ -4937,7 +4948,11 @@ class JobWorkflow:
         and without holding the floor;
         SKIPPED → `waits` / `undecided` (#1025): the Tech Lead decided the card waits for a card
         not delivered yet, or could not decide what it waits for yet. The card stays in its queue,
-        where the pickup holds it on its decision or the next poll asks again."""
+        where the pickup holds it on its decision or the next poll asks again.
+
+        `again`: the card is about to be built a second time, under the pull request it has open
+        (#1303). What makes it unbuildable as written still stops it. It is not split, which would
+        close the parent over that pull request, and it left the door's queue at its first build."""
         try:
             v = await workflow.execute_activity(
                 preflight_check,
@@ -4950,6 +4965,8 @@ class JobWorkflow:
             workflow.logger.warning("#%s: the pre-flight gate did not run (%s) — the job proceeds "
                                     "ungated, so an oversized ticket will not be caught here",
                                     params.issue, exc)
+            return None
+        if again and v.verdict in ("split", "unverified"):
             return None
         if v.verdict == "unverified":
             # NOT VERIFIED BEFORE THE LANE (ready-before-the-lane): the card changed between its
@@ -5310,7 +5327,7 @@ class JobWorkflow:
                     lost_in_a_row = 0
                 elif result is None and pre_pending:
                     pre_pending = False
-                    result = await self._preflight(params)
+                    result = await self._preflight(params, again=self._starts_over)
                     if result is not None and result.state == JobState.SPLIT:
                         return result  # split completed — children exist, the parent is closed
                     if result is not None and result.state == JobState.SKIPPED:
@@ -5342,6 +5359,7 @@ class JobWorkflow:
                     result = await self._run_job_once(params, resume_handle, attempt,
                                                       spent_turns, decision)
                     step, lost_in_a_row = "", 0
+                    self._starts_over = False
                     decision = ""  # consumed — a resumed choice applies to exactly one run
                     attempt += 1
                     spent_turns = max(spent_turns, result.spent_turns)
@@ -5427,6 +5445,15 @@ class JobWorkflow:
                 if self._pr_end:
                     result = None
                     continue
+
+            if result.state == JobState.ON_HOLD and result.starts_over and not self._started_over:
+                # THE CARD IS BUILT AGAIN FROM THE BASE AS IT IS NOW, once and before anybody is
+                # called (#1303). The pre-flight reads it first: what the base brought may have made
+                # it impossible as written, and that is a question about the card. No marker here:
+                # the hold says so only to a job that was handed the one above.
+                self._started_over = self._starts_over = pre_pending = True
+                self._refused_merge, resume_handle, result = None, None, None
+                continue
 
             if result.state == JobState.PAUSED:  # rate-limit / usage cap (token ran out)
                 # SOON, AND FOR SIX HOURS (`_the_next_try`) — a job that paused before this keeps

@@ -212,6 +212,11 @@ class RunJobInput(BaseModel):
     #: a later change of its card. The activity then asks again which image the deployment uses
     #: (`activities._image_of_the_pass`). False is the pass that follows the launch.
     resumed: bool = False
+    #: THE CARD IS BUILT AGAIN FROM THE CURRENT BASE under its open pull request, whose conflict the
+    #: merge step's passes did not settle (#1303), and whether this run may ask for that itself
+    #: (`RunResult.starts_over`): once a job. False is every job recorded before it.
+    starts_over: bool = False
+    may_start_over: bool = False
 
 
 class PreflightInput(BaseModel):
@@ -400,6 +405,8 @@ class ConflictPassInput(CiRepairInput):
     decided_from: dict | None = None
     #: whether the job runs with a reviewer, as its first attempt did
     review: bool = True
+    #: as `RunJobInput.may_start_over`
+    may_start_over: bool = False
 
 
 class AdjustedInput(BaseModel):

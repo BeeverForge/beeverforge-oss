@@ -1014,6 +1014,9 @@ def _do_run_job(inp: RunJobInput, run_id: str | None = None,
                         **({"outbox": list(inp.outbox)} if inp.outbox else {}),
                         # a stop the job tries again by itself is put to nobody
                         **({} if inp.tried_again is None else {"tried_again": inp.tried_again}),
+                        # #1303: built again from the current base, once
+                        **({"starts_over": True} if inp.starts_over else {}),
+                        **({"may_start_over": True} if inp.may_start_over else {}),
                         # a job begun before criteria named their tests is read per card
                         names_tests=inp.names_tests)
     # which A/B arm this run was in (ADR-0017's gate) — see the box path for why it's stamped
@@ -1109,6 +1112,14 @@ def _the_tries_env(tried_again: int | None) -> dict[str, str]:
     return {} if tried_again is None else {"BEEVERFORGE_TRIED_AGAIN": str(tried_again)}
 
 
+def _the_start_over_env(*, starts_over: bool = False, may_start_over: bool) -> dict[str, str]:
+    """Whether a remote box builds the card again, and whether it may ask for that (#1303) — said
+    only where it is so. A box image that reads neither finds the pull request open and goes back
+    to the merge, where the person is asked."""
+    return {**({"BEEVERFORGE_STARTS_OVER": "1"} if starts_over else {}),
+            **({"BEEVERFORGE_MAY_START_OVER": "1"} if may_start_over else {})}
+
+
 def _the_change_env(change: int, another_pass: str = "") -> dict[str, str]:
     """WHICH CHANGE OF THE CARD, AND WHAT IS STILL WRONG WITH THE LAST ONE, for a remote box
     (#448 slice 4) — as variables the box reads itself (`boxed_job.config_from_env`), so they
@@ -1144,6 +1155,8 @@ def _run_remote(inp: RunJobInput, run_id: str | None = None) -> RunResult:
         journal=journal, run_id=run_id,
         extra_env={**extra_env, **_the_change_env(inp.change, inp.another_pass),
                    **_the_names_env(inp.names_tests), **_the_tries_env(inp.tried_again),
+                   **_the_start_over_env(starts_over=inp.starts_over,
+                                         may_start_over=inp.may_start_over),
                    **_the_said_env(_said_since(project, inp.issue,
                                                _tracker_for_the_card(project, inp.issue)))},
     )
@@ -5348,7 +5361,8 @@ def _run_conflict_pass(inp: ConflictPassInput, run_id: str | None = None) -> Run
             view, inp.issue, sandbox=inp.sandbox,
             image=_resolved_image(project, sandbox=inp.sandbox), review=inp.review,
             repo_key=repo_key, change=inp.change,
-        ).settle_a_conflict(inp.issue, inp.pr_url, auto=inp.auto, decided_from=inp.decided_from)
+        ).settle_a_conflict(inp.issue, inp.pr_url, auto=inp.auto, decided_from=inp.decided_from,
+                            may_start_over=inp.may_start_over)
 
     from beeverforge.observability.registry import journal_for
     from beeverforge.paths import events_file
@@ -5374,6 +5388,7 @@ def _run_conflict_pass(inp: ConflictPassInput, run_id: str | None = None) -> Run
         project, inp.sandbox, box, variant="-conflict",
         extra_env={"BEEVERFORGE_PR": inp.pr_url, "BEEVERFORGE_CI_REPAIR": "1",
                    "BEEVERFORGE_CONFLICT": "auto" if inp.auto else "person",
+                   **_the_start_over_env(may_start_over=inp.may_start_over),
                    **_the_decided_env(inp.decided_from), **_the_change_env(inp.change)},
         journal=journal_for(events_file(project, inp.issue), dedup=True),
         timeout=1800, run_id=run_id,
