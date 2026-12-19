@@ -9,6 +9,7 @@ on this page is a step you do on your own initiative.
 | the factory's identity on GitHub | §1–§5, the App, creation to proven |
 | a **personal** account's board credential | §6 |
 | a board you already have, or want to build by hand | §7 |
+| a **GitHub Enterprise Server** of your own | §8 |
 
 > **Trying the platform out?** Use a **separate organisation** from anything real. The App you
 > create below holds write access to everything you grant it, and keeping evaluation apart from
@@ -255,3 +256,31 @@ id and drops every card's assignment — so on a board with cards, add the missi
 GitHub UI. And attach it to the project with
 `beeverforge project add … --board-owner <owner> --board-number <N>`; the number is the one in
 the board's URL.
+
+## 8 · A GitHub Enterprise Server host
+
+A GitHub Enterprise Server is supported as this deployment's GitHub. Name its host, with no
+`https://` and no path, and recreate the stack:
+
+```bash
+# .env.compose
+GH_HOST=github.example.com
+```
+
+`GITHUB_HOST` is read when `GH_HOST` is not set. With neither, the host is github.com. One
+deployment talks to one host. On this page, read your own host wherever a link says `github.com`.
+
+What the platform does with it:
+
+| | github.com | a tenant, `<name>.ghe.com` | a GitHub Enterprise Server |
+|---|---|---|---|
+| REST API, the App's token included | `https://api.github.com` | `https://api.<name>.ghe.com` | `https://<host>/api/v3` |
+| variable the token is handed to `gh` in | `GH_TOKEN` | `GH_TOKEN` | `GH_ENTERPRISE_TOKEN` |
+
+**Give the platform its credential the same way on every host**: the App trio of §5, or
+`BEEVERFORGE_BOT_TOKEN` and `BEEVERFORGE_TRACKER_TOKEN`. It hands the token to `gh` under the right
+name itself. Only where you would have set `gh`'s own variable, set `GH_ENTERPRISE_TOKEN`: on a
+Server, a token in `GH_TOKEN` belongs to github.com and is not sent to your host.
+
+The worker must reach `https://<host>` and trust its certificate. This support is tested against a
+stand-in for `gh`, not against a running Server: if a call is refused there, report what it said.

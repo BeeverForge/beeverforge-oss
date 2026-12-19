@@ -124,7 +124,8 @@ def test_the_worktree_scrub_denies_the_forge_token_and_the_pool(monkeypatch, tmp
     read = _read_outside(tmp_path, WORKTREE_MODULE)
     for name in (*_FORGE_CRED_VARS, *_AGENT_CRED_VARS):
         if not name.startswith(environ.ENV_PREFIX):
-            assert name in ("GH_TOKEN", "GITHUB_TOKEN"), f"{name} is nobody's variable here"
+            assert name in ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN",
+                            "GITHUB_ENTERPRISE_TOKEN"), f"{name} is nobody's variable here"
         else:
             assert name in read, (
                 f"{name} is withheld from the workload and served by no module in this package — "

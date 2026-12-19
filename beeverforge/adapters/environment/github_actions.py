@@ -7,6 +7,7 @@ import subprocess
 
 import httpx
 
+from beeverforge.adapters import github_host
 from beeverforge.adapters.environment.base import CheckStatus, EnvironmentObserver, Status
 from beeverforge.adapters.github_cli import credential_of
 
@@ -33,14 +34,9 @@ class GitHubActionsObserver(EnvironmentObserver):
         return credential_of(self)
 
     def _api(self, path: str) -> object:
-        import os
-
         # ASKED BEFORE THE ENVIRONMENT IS BUILT: a refused credential raises `LoginRefused` (a
         # `RuntimeError`, as a failed call is) and `gh` never starts on the ambient login
-        token = self.token
-        env = dict(os.environ)
-        if token:
-            env["GH_TOKEN"] = token
+        env = github_host.gh_env(self.token)
         p = subprocess.run(["gh", "api", path], capture_output=True, text=True, timeout=30, env=env)
         if p.returncode != 0:
             raise RuntimeError(f"gh api {path} failed: {p.stderr}")

@@ -37,13 +37,13 @@ MUTATIONS = [
     ("the signing translation widened past signing: a failure after the JWT is called a key "
      "that does not sign", GA,
      "        raise AppKeyDoesNotSign(type(exc).__name__) from exc\n    r = httpx.post(\n"
-     "        f\"https://api.github.com/app/installations/{installation_id}/access_tokens\",\n"
+     "        _installation_url(installation_id) + \"/access_tokens\",\n"
      "        headers={\"Authorization\": f\"Bearer {app_jwt}\", "
      "\"Accept\": \"application/vnd.github+json\"},\n"
      "        timeout=30,\n    )\n    r.raise_for_status()\n",
      "        raise AppKeyDoesNotSign(type(exc).__name__) from exc\n    try:\n"
      "        r = httpx.post(\n"
-     "            f\"https://api.github.com/app/installations/{installation_id}/access_tokens\",\n"
+     "            _installation_url(installation_id) + \"/access_tokens\",\n"
      "            headers={\"Authorization\": f\"Bearer {app_jwt}\", "
      "\"Accept\": \"application/vnd.github+json\"},\n"
      "            timeout=30,\n        )\n        r.raise_for_status()\n"
