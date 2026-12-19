@@ -19,7 +19,7 @@ puts in a result.
 from __future__ import annotations
 
 from beeverforge.adapters.forge.base import ERROR_TOKEN, error_anchored_excerpt
-from beeverforge.contracts.checks import CiDecision
+from beeverforge.contracts.checks import FINDINGS_HEADING, CiDecision, carries_findings
 
 #: How many failing checks the note shows whole; the rest are counted.
 MOST_CHECKS = 3
@@ -29,6 +29,10 @@ EXCERPT_LINES = 4
 ERROR_LINES = 12
 #: What the log is cut to before the lines are chosen (the helper's own budget).
 _LOG_CHARS = 6000
+#: HOW MANY OF A REVIEW'S FIRST LINES the note shows for a check whose findings the project declared
+#: (#1206), each cut: the review is read from its top, where its findings are numbered.
+FINDINGS_LINES = 6
+_FINDINGS_LINE_CHARS = 200
 #: The label that opens a check's block, which `short` and the screen find it by.
 LABEL = "Failing check:"
 
@@ -76,11 +80,18 @@ def _block(check, *, shared: bool = False) -> list[str]:
     """One failing check's block. `shared`: its log is the one an earlier block already shows —
     `checks.read` attaches the one failed-run log to every check it cannot read apart — so the
     step and the lines are not said again under a name the log does not place them in."""
-    step = "" if shared else failing_step(check.evidence)
+    review = carries_findings(check.evidence)
+    step = "" if shared or review else failing_step(check.evidence)
     head = f"{LABEL} '{check.name}'" + (f" — step '{step}'" if step else "")
     head += f" — {check.url}" if check.url else ""
     if shared:
         return [head, SAME_LOG]
+    if review:
+        # A REVIEW'S FINDINGS, FROM THEIR FIRST LINE: a log's excerpt keeps the lines around its
+        # errors or its last ones, which for a review is the part a person needs least
+        said = [line.strip()[:_FINDINGS_LINE_CHARS] for line in check.evidence.split("\n")
+                if line.strip() and not line.startswith(FINDINGS_HEADING)]
+        return [head] + [f"  {line}" for line in said[:FINDINGS_LINES]]
     return [head] + [f"  {line}" for line in excerpt(check.evidence)]
 
 
