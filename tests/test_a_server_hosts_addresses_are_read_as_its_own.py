@@ -15,7 +15,9 @@ WHAT HAPPENED on a GitHub Enterprise Server. Three patterns said `github.com`:
 from __future__ import annotations
 
 import json
+import re
 import subprocess
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -171,3 +173,19 @@ def test_an_issue_on_another_host_is_refused_naming_the_one_expected(host):
 
     with pytest.raises(RuntimeError, match=f"is not an issue URL on {host},"):
         board._content_id(f"https://{_another(host)}/acme/shop/issues/7")
+
+
+def test_no_tracker_adapter_names_github_com_in_an_address_it_reads_or_builds():
+    """#533's third criterion, over every module of the directory. `cli.github.com` is the page
+    that installs `gh`: it is the same one for a Server."""
+    from conftest import code_only
+
+    import beeverforge.adapters.tracker as trackers
+
+    modules = sorted(Path(trackers.__file__).parent.glob("*.py"))
+    named = [f"{path.name}:{n}" for path in modules
+             for n, line in enumerate(code_only(path.read_text(encoding="utf-8")).splitlines(), 1)
+             if re.search(r"github\\?\.com", line.replace("https://cli.github.com", ""))]
+
+    assert {"github.py", "github_project.py", "github_board_setup.py"} <= {p.name for p in modules}
+    assert named == []
