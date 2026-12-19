@@ -58,7 +58,7 @@ MUTATIONS = [
      "\" if d.left_out else \"\") + \"\\n\"\n", "\" if False else \"\") + \"\\n\"\n"),
 
     ("the documents of one review have no bound", MATERIAL,
-     "        if not why and min(len(text), REVIEW_DOCUMENT_MAX) > left:\n", "        if False:\n"),
+     "        if not why and min(len(text), each) > left:\n", "        if False:\n"),
 
     # ── 2. at the run's commit ─────────────────────────────────────────────────────────────────
     ("a review read again reads the documents as they are now", MACHINE,
