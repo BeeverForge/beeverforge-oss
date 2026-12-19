@@ -37,13 +37,14 @@ ENGINE = "beeverforge/product/engine.py"
 
 MUTATIONS = [
     # 1. the actions follow the status
-    ("a superseded requirement offers Accept and Drop again", PAGE,
-     'allows:"nothing — read the text that replaced it",acts:[]}',
-     'allows:"nothing — read the text that replaced it",acts:["accept","drop"]}',
+    # RE-PINNED for #1335: the table is the server's (`product/corpus.py`), the page reads it
+    ("a superseded requirement offers Accept and Drop again", CORPUS,
+     '               "nothing — read the text that replaced it", ()),',
+     '               "nothing — read the text that replaced it", (ACT_ACCEPT, ACT_DROP)),',
      f"{TEST}::test_a_superseded_requirement_shows_no_accept_or_drop"),
     ("a status the page does not know offers Accept and Drop", PAGE,
      "    const allowed=(rules[st]&&rules[st].acts)||[];",
-     '    const allowed=(rules[st]&&rules[st].acts)||["accept","drop"];',
+     '    const allowed=(rules[st]&&rules[st].acts)||["product_accept","product_drop"];',
      f"{TEST}::test_an_unknown_status_shows_only_ask"),
 
     # 2. the legend

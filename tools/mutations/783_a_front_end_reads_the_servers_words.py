@@ -75,8 +75,10 @@ MUTATIONS = [
      '_UNSCOPED_ROUTES = ("/api/whoami",)'),
 
     ("the name of the stream's last event is left out", APP,
-     '    return {**words.published(), "stream_ended": STREAM_ENDED_EVENT}\n',
-     "    return {**words.published()}\n"),
+     # re-pinned for #1335: the words carry the requirement statuses beside it
+     '    return {**words.published(), "stream_ended": STREAM_ENDED_EVENT,\n'
+     '            "requirement_statuses": status_words()}\n',
+     '    return {**words.published(), "requirement_statuses": status_words()}\n'),
 
     # ── 3. the job's row ────────────────────────────────────────────────────────────────────────
     ("a job's row does not say why it needs a person", VIEW,
