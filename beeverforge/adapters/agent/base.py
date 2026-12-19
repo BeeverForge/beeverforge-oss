@@ -122,9 +122,10 @@ class HowToTest(BaseModel):
 
     #: The project's own test commands as `gate: command`, each as its `validate:` writes it.
     commands: list[str] = Field(default_factory=list)
-    #: The most workers a pytest run of the session gets (a number or `auto`), or "" where the box
-    #: holds the session to nothing: the project's gates do not run pytest. Then the next two are
-    #: empty as well.
+    #: The most workers a pytest run of the session gets (a number, `auto`, or `configured` where
+    #: no gate names one: the box then reads the project's own pytest configuration, which the
+    #: brief cannot, and gives 1 where that names none), or "" where the box holds the session to
+    #: nothing: the project's gates do not run pytest. Then the next two are empty as well.
     workers: str = ""
     #: The command for the tests that cover a file, one for each pytest gate.
     scoped: list[str] = Field(default_factory=list)
@@ -1510,8 +1511,10 @@ def how_to_test_section(how: HowToTest | None) -> list[str]:
                  "not, until the last one has ended: they share this box's memory, and the box "
                  "kills what does not fit.")
     if how.workers:
-        most = ("as many test workers as this machine has processors" if how.workers == "auto"
-                else f"{how.workers} test worker(s)")
+        most = {"auto": "as many test workers as this machine has processors",
+                "configured": "the number of test workers the project's own pytest configuration "
+                              "gives (`-n` in its `addopts`), or one where it gives none"
+                }.get(how.workers, f"{how.workers} test worker(s)")
         lines.append(f"- The box holds you to it: a pytest started here gets at most {most}, "
                      f"whatever `-n` says, is ended after {how.minutes} minutes, and is refused "
                      f"while another runs. A plugin named in `PYTEST_PLUGINS` does this and is "

@@ -64,6 +64,16 @@ def test_the_brief_names_the_projects_test_command_and_one_run_at_a_time(
     assert "at most 1 test worker(s)" in said
 
 
+def test_a_gate_with_no_number_is_told_the_box_reads_the_configuration_for_it(repo):
+    """The box gives the number in the project's pytest configuration (below), or 1: the brief
+    cannot read that file, and says what the box does and not a number it may not give."""
+    said = section(ticket_brief(build_context(
+        Manifest(validate={"test": "pytest -q"}), repo, TICKET)))
+
+    assert "at most the number of test workers the project's own pytest configuration gives" in said
+    assert "or one where it gives none" in said and "1 test worker(s)" not in said
+
+
 def test_a_project_whose_tests_are_not_pytest_is_told_the_same_and_promised_no_bound(
         repo):
     said = section(ticket_brief(build_context(

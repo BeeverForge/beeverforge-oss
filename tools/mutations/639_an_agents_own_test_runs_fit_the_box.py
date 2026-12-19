@@ -33,6 +33,12 @@ MUTATIONS = [
      '"- Never start another, in the background or "'),
     ("the brief no longer says to run focused tests", AGENT,
      '"- Otherwise run focused tests: name the test files your change touches."', '""'),
+    ("the brief names one worker for a gate that names none, while the box reads the "
+     "configuration", HOST,
+     '        told.workers = workers_declared(commands) or "configured"\n',
+     '        told.workers = workers_declared(commands) or "1"\n',
+     "tests/test_an_agents_own_test_runs_fit_the_box.py"
+     "::test_a_gate_with_no_number_is_told_the_box_reads_the_configuration_for_it"),
     ("every gate is offered as the test command", HOST,
      '            if test_gates([f"{name}: {command}"]):', "            if command:"),
     ("a component's own test gate is not read", HOST,

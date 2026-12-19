@@ -12,8 +12,11 @@ Two halves over one reading of the manifest's `validate:`:
 
 WHAT GETS AROUND THE GUARD, said plainly: no pytest or pytest-xdist flag that sets a number of
 workers, and no `PYTEST_ADDOPTS`. An agent that unloads the plugin by its name, or runs pytest in
-an environment it emptied (`env -i`, `tox`), does; the brief tells it not to. A command that
-REPLACES `PYTHONPATH` fails by the plugin's name rather than running unbounded.
+an environment it emptied (`env -i`, `tox`), does; so does one that sets the plugin's own
+variables, which are plain environment variables like the rest: `BEEVERFORGE_TEST_WORKERS=8` raises
+the bound, and `BEEVERFORGE_TEST_RUN=1` marks the run as one inside a run that is already bounded,
+which the plugin leaves alone (a worker, or a test that runs pytest). The brief tells the agent not
+to. A command that REPLACES `PYTHONPATH` fails by the plugin's name rather than running unbounded.
 """
 
 from __future__ import annotations
@@ -138,7 +141,7 @@ def how_to_test(manifest: Manifest) -> HowToTest | None:
         return None
     told = HowToTest(commands=[f"{name}: {command}" for command, name in commands.items()])
     if _guarded(commands):
-        told.workers = workers_declared(commands) or "1"
+        told.workers = workers_declared(commands) or "configured"
         told.scoped = _scoped(commands)
         told.minutes = SESSION_TEST_SECONDS // 60
     return told
