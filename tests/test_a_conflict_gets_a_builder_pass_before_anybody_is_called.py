@@ -200,7 +200,8 @@ def the_job(tmp_path, world, *, base_files, builder, validate=None, stop=None, *
     tracker = skeleton.FakeTracker(skeleton._sizing_ticket_id("#41"))
     runner = JobRunner(
         tracker=tracker, forge=forge, agent=builder, sandbox=box, repo_path=repo,
-        manifest=Manifest(merge_policy="auto", validate=validate or {"test": "true"}, **manifest),
+        manifest=Manifest(**{"merge_policy": "auto", "validate": validate or {"test": "true"},
+                             **manifest}),
         events=NullEventSink())
     if stop is not None:
         runner.stop = stop

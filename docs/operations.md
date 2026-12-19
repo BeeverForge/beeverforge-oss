@@ -334,7 +334,9 @@ Under `auto`, the bot **merges on the current base** (ADR-0003): right before me
 rebases the branch onto the latest base; if the base moved it re-runs every gate on the
 rebased result and re-pushes, then merges. A textual conflict, or a rebase whose gates fail,
 gets one builder pass first. What that pass wrote is validated and reviewed again before it may
-merge; what it does not settle holds for a human — it never crashes.
+merge; what it does not settle holds for a human — it never crashes. A pull request that
+conflicts later, while it waits to merge, gets the same pass from the merge watch, under either
+policy; with `human`, the person still merges.
 
 ### Branches the platform creates in a driven repo
 

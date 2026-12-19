@@ -96,6 +96,12 @@ no setting to turn it on: a project that wants a person at every merge has `merg
 - **A workflow file is never resolved by a pass.** What the base changed under `.github/workflows/`
   goes into the merge as git merged it, what a pass did there is put back, and a conflict in one of
   those files goes to a person.
+- **The merge watch gives the same pass** when the forge reports an open pull request in conflict,
+  at most twice a watch (a base that moves again is another pass). An automatic merge that was armed
+  is withdrawn before anything is pushed under it, and asked for again when the new reading admits
+  it. Where a person merges (`merge_policy: human`, or a change held for one) the pass brings the
+  pull request back to mergeable and the person still merges. A job that was already parked on the
+  question when its worker was upgraded stays parked on it.
 
 What a pass leaves unresolved still holds for a person, with the branch as it was and the files
 named, and a clean rebase is unchanged. The pass spends what the job has left: at its effort budget

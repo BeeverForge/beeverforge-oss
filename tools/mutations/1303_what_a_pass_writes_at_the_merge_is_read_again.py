@@ -41,12 +41,12 @@ MUTATIONS = [
      "        held, unread = None, \"\"\n"),
 
     ("a review that could not run lets the merge through", MACHINE,
-     "        if not unread and not gone and should_auto_merge(\n",
-     "        if not gone and should_auto_merge(\n"),
+     "        if not unread and not gone and (theirs or",
+     "        if not gone and (theirs or"),
 
     ("the tests the card added may go", MACHINE,
-     "        if not unread and not gone and should_auto_merge(\n",
-     "        if not unread and should_auto_merge(\n"),
+     "        if not unread and not gone and (theirs or",
+     "        if not unread and (theirs or"),
 
     ("suppressions and loosened checks are read from the old diff", MACHINE,
      "            _what_the_diff_holds(result, diff)\n            try:\n                held =",
