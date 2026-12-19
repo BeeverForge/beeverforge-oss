@@ -45,7 +45,7 @@ import shlex
 import subprocess
 import threading
 from collections.abc import Callable
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import timedelta
@@ -53,8 +53,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from beeverforge import gitowner, namespace
+from beeverforge.adapters.sandbox.setup_credential import StillHeld, lent
 from beeverforge.adapters.sandbox.stopping import Stop
 from beeverforge.adapters.sandbox.timeouts import TIMEOUT_MARKER, timed_out
+from beeverforge.credentials import CredentialUnavailable
 from beeverforge.observability.job_record import record_one_pass
 from beeverforge.orchestrator.validation import advisory_gates, gate_commands, gate_timeout
 from beeverforge.util.filelock import FileLock, Waited
@@ -511,6 +513,9 @@ class Probes:
     #: The commit the box's checkout is at, or "" when it cannot be said — what a stored red set
     #: is keyed by (#1144). Defaulted so an older `Probes` stores none.
     base_commit: Callable[[], str] = lambda: ""
+    #: What `setup:` runs inside (`setup_credential.lent`, #570), as a job's does. Answers the name
+    #: of the variable `setup:` was handed, or "". Defaulted so an older `Probes` hands nothing.
+    setup_credential: Callable[[], AbstractContextManager[str]] = lambda: nullcontext("")
 
 
 def component_gates(manifest) -> dict[str, str]:
@@ -791,8 +796,9 @@ def _feeds_said(feeds: dict[str, str]) -> tuple[str, str]:
     remedy = []
     if any(feeds.values()):
         remedy.append("a feed that refuses wants a credential, and the box is handed none of this "
-                      "deployment's: name one scoped to reading that feed in the project's "
-                      "`box.env`, and have `setup:` hand it to the tool "
+                      "deployment's by itself: name one scoped to reading that feed in the "
+                      "project's `box.env`, or have `setup:` alone handed the machine's identity "
+                      "with `box.setup_identity_env`, and have `setup:` hand it to the tool "
                       "(docs/setup/azure-devops.md)")
     if not all(feeds.values()):
         remedy.append("a feed the box could not read has to answer from the box's own network: "
@@ -836,6 +842,30 @@ def _setup_station(setup: list[str], image: str, run: Callable[..., tuple[int, s
                       "whose environment variables go in the registry's `box.env`")
         return Finding("setup", False, f"{said}\n{_tail(out)}", remedy, brief=_in_brief(said, out))
     return Finding("setup", True, f"{len(setup)} command(s)")
+
+
+def _setup_with_its_credential(p: Probes, setup: list[str], image: str,
+                               run: Callable[..., tuple[int, str]]) -> list[Finding]:
+    """The setup station INSIDE WHAT A JOB'S `setup:` RUNS INSIDE (#570): the credential the project
+    turned on, if any, is handed to these commands alone and shown to be gone before anything else
+    runs in the box. Asked by the proof and by `restore`, so neither answers for a `setup:` the job
+    would run another way."""
+    ran: Finding | None = None
+    try:
+        with p.setup_credential() if setup else nullcontext("") as handed:
+            ran = _setup_station(setup, image, run, honours_image=p.honours_image)
+    except (StillHeld, CredentialUnavailable) as exc:
+        held = Finding(
+            "setup credential", False, str(exc),
+            "a job stops here too, before its agent starts. The finding says what `setup:` has to "
+            "remove or end; for an identity that does not answer, see the forge line of "
+            "`beeverforge doctor`")
+        return [held] if ran is None or ran.ok else [held, ran]
+    if not handed:
+        return [ran]
+    return [Finding("setup credential", True, f"`setup:` was handed a token minted from this "
+                    f"machine's identity as `${handed}`, and nothing in the box was found to hold "
+                    f"it afterwards"), ran]
 
 
 def prove(project: str, image: str, p: Probes, *,
@@ -1040,9 +1070,10 @@ def prove(project: str, image: str, p: Probes, *,
     proof.findings.append(Finding("box", True, "the box starts and runs commands"))
 
     # ── the client's own setup, then their own gates ────────────────────────────────────────────
-    ran = _setup_station(setup, image, _run, honours_image=p.honours_image)
-    proof.findings.append(ran)
-    if not ran.ok:
+    ran = _setup_with_its_credential(p, setup, image, _run)
+    for finding in ran:  # one at a time: only `append` announces (`_Reporting`)
+        proof.findings.append(finding)
+    if not all(f.ok for f in ran):
         return proof  # validating a broken environment stacks a second, misleading error
 
     advisory = p.advisory_gates()
@@ -2135,8 +2166,8 @@ def restore(project) -> Finding | None:
         rc, out = p.run_in_box("true")
         if rc != 0:
             return _box_did_not_start(p, out)
-        return _setup_station(setup, image, lambda cmd, label: p.run_in_box(cmd),
-                              honours_image=p.honours_image)
+        ran = _setup_with_its_credential(p, setup, image, lambda cmd, label: p.run_in_box(cmd))
+        return next((f for f in ran if not f.ok), ran[-1])
 
 
 def _re_check_the_hold(key: str, proof: Proof) -> None:
@@ -2597,6 +2628,7 @@ def box_probes(project, image: str, *, repo_path: Path | None = None, manifest=N
             inlined_documents=_inlined_documents,
             box_start_exception=lambda: start_exception,
             base_commit=_checkout_commit,
+            setup_credential=lambda: lent(box, workspace),
         )
     finally:
         finished.set()

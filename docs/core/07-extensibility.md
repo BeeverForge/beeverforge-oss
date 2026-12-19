@@ -128,8 +128,10 @@ addendum for what stays closed.*
 *Since 2026-08-26 the **credential** is an axis of the same value-returning shape —
 `credential.<kind>` returns an `adapters.credential.registry.CredentialRow`: the variable the
 vendor's token lives in by default (`env`), what THIS deployment can mint for it when a project
-names nothing (`mint`, and `provider` for a job that outlives one token), and a person's own
-login on the machine for onboarding (`discover`). Measured before it existed: a `forge.gitlab`
+names nothing (`mint`, and `provider` for a job that outlives one token), a person's own login on
+the machine for onboarding (`discover`), and, where the vendor can narrow one to its package
+service, the only token a local box's `setup:` is handed (`packages`; without it, the identity's
+own). Measured before it existed: a `forge.gitlab`
 add-on's projects were handed `BEEVERFORGE_BOT_TOKEN` — the deployment's GitHub credential —
 because the vendor-default table was a closed dict in core, and through `factory.build_runner`
 the same add-on received the GitHub App minter as `token_provider`. The rule an add-on's

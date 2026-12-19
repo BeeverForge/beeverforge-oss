@@ -18,9 +18,10 @@ WORKFLOW = "beeverforge/runtime/temporal/workflow.py"
 MUTATIONS = [
     # ── 1. one pass, then the setup again ──────────────────────────────────────────────────────
     ("no pass is ever given", MACHINE,
-     "        if cause != REPOSITORY or self._over_effort():\n", "        if True:\n"),
+     "        if cause != REPOSITORY or self._over_effort() or not failed.agent_may_follow:\n",
+     "        if True:\n"),
     ("a job that spent its effort is given one", MACHINE,
-     "        if cause != REPOSITORY or self._over_effort():\n",
+     "        if cause != REPOSITORY or self._over_effort() or not failed.agent_may_follow:\n",
      "        if cause != REPOSITORY:\n"),
     ("a job goes on without the setup run again", MACHINE,
      "            self._run_setup(ticket, ws, at_base=at_base and _rc == 0 and not any(\n"
