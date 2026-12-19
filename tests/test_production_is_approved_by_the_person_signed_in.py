@@ -11,22 +11,20 @@ from __future__ import annotations
 import json
 import logging
 import time
+from urllib.parse import parse_qs, urlparse
 
-import jwt
 import pytest
-from cryptography.hazmat.primitives.asymmetric import rsa
+from fastapi.testclient import TestClient
+from test_sso_is_a_row_the_core_ships import CLIENT, Issuer, flight_of, provider
 
 from beeverforge import actions, approvals
 from beeverforge.identity import oidc
-from beeverforge.identity.base import Subject
+from beeverforge.identity.base import LOGIN_PATH, Subject
 from beeverforge.identity.local import LocalIdentity
-from beeverforge.identity.oidc import OidcIdentity
 from beeverforge.identity.people import Person, Snapshot
 from tests.the_card_at_its_last_gate import at_its_last_gate
 
 WINDOW_ENV = "BEEVERFORGE_APPROVAL_STEP_UP_SECONDS"
-ISSUER = "https://sso.acme.example"
-CLIENT = "beeverforge-panel"
 
 
 # ── doubles ─────────────────────────────────────────────────────────────────────────────────────
@@ -49,29 +47,9 @@ class _People:
         return None
 
 
-class _Issuer:
-    def __init__(self) -> None:
-        self.key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-
-    def fetch(self, url: str) -> dict:
-        if url.endswith("/.well-known/openid-configuration"):
-            return {"issuer": ISSUER, "authorization_endpoint": f"{ISSUER}/authorize",
-                    "token_endpoint": f"{ISSUER}/token", "jwks_uri": f"{ISSUER}/keys"}
-        jwk = json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(self.key.public_key()))
-        return {"keys": [{**jwk, "kid": "k1", "use": "sig", "alg": "RS256"}]}
-
-    def token(self, **claims) -> str:
-        now = int(time.time())
-        body = {"iss": ISSUER, "aud": CLIENT, "sub": "sub-1", "email": "ana@acme.example",
-                "email_verified": True, "iat": now, "exp": now + 3600, **claims}
-        body = {k: v for k, v in body.items() if v is not None}
-        return jwt.encode(body, self.key, algorithm="RS256", headers={"kid": "k1"})
-
-
-def _oidc(issuer: _Issuer) -> OidcIdentity:
+def _oidc(issuer: Issuer):
     oidc.reset_cache()
-    return OidcIdentity(env={oidc.ISSUER_ENV: ISSUER, oidc.CLIENT_ID_ENV: CLIENT},
-                        fetch=issuer.fetch, post=lambda *a, **k: {})
+    return provider(issuer)
 
 
 @pytest.fixture
@@ -212,7 +190,7 @@ async def test_the_oidc_step_up_refused_expired_and_satisfied(signals, monkeypat
     """The same criterion for the OIDC provider, whose proof is the id_token's own `auth_time`:
     refused without one, expired when it is older than the window when asked or when the release
     is sent, satisfied inside it."""
-    issuer = _Issuer()
+    issuer = Issuer()
     monkeypatch.setenv(WINDOW_ENV, "300")
     _provider_is(monkeypatch, _oidc(issuer))
     now = int(clock.now)
@@ -228,6 +206,34 @@ async def test_the_oidc_step_up_refused_expired_and_satisfied(signals, monkeypat
     assert "auth_time" in refused.message
     assert "more than 300 seconds" in expired.message and "more than 300 seconds" in late.message
     assert satisfied.ok and len(signals) == 1
+
+
+async def test_a_step_up_refusal_names_how_to_make_one_on_each_provider(
+        signals, monkeypatch, clock):
+    """Failures speak by name, and the remedy differs: the local row wants the person's own
+    password again, as `proof`; a row that signs people in by redirect wants a fresh sign-in, and
+    the panel's step-up login is where that happens. Asked at the check and at the release."""
+    monkeypatch.setenv(WINDOW_ENV, "300")
+    _provider_is(monkeypatch, LocalIdentity(env={}, store=_People(**{"ana@acme.example": "pw-1"}),
+                                            now=clock))
+    local = await _approve(_person())
+    _slow_engine(monkeypatch, clock, 301)
+    local_late = await _approve(_person(), proof="pw-1")
+
+    issuer = Issuer()
+    _provider_is(monkeypatch, _oidc(issuer))
+    _slow_engine(monkeypatch, clock, 0)
+    now = int(clock.now)
+    sso = await _approve(_person(credential=issuer.token(auth_time=now - 3600)))
+    _slow_engine(monkeypatch, clock, 301)
+    sso_late = await _approve(_person(credential=issuer.token(auth_time=now)))
+
+    for out in (local, local_late):
+        assert out.code == actions.DENIED and "`proof`" in out.message, out
+        assert "step_up" not in out.message, out
+    for out in (sso, sso_late):
+        assert out.code == actions.DENIED and f"{LOGIN_PATH}?step_up=1" in out.message, out
+    assert signals == []
 
 
 async def test_promote_holds_the_step_up_to_its_window_when_it_releases(
@@ -254,7 +260,7 @@ async def test_promote_holds_the_step_up_to_its_window_when_it_releases(
 
 
 async def test_an_expired_credential_is_not_a_step_up(signals, monkeypatch):
-    issuer = _Issuer()
+    issuer = Issuer()
     monkeypatch.setenv(WINDOW_ENV, "300")
     _provider_is(monkeypatch, _oidc(issuer))
     now = int(time.time())
@@ -562,3 +568,86 @@ def _project():
     from beeverforge.registry import ProjectRegistry
 
     return ProjectRegistry().get("demo")
+
+
+# ── the panel's own login asks the issuer to re-authenticate ───────────────────────────────────
+
+@pytest.fixture
+def sso_panel(signals, monkeypatch):
+    """The panel on an SSO deployment, against the SSO suite's in-memory issuer: `demo` at its
+    production gate, ana its approver, and a five-minute window."""
+    from beeverforge.api.app import app
+
+    issuer = Issuer()
+    oidc.reset_cache()
+    monkeypatch.setenv("BEEVERFORGE_IDENTITY", "oidc")
+    monkeypatch.setenv(oidc.ISSUER_ENV, issuer.issuer)
+    monkeypatch.setenv(oidc.CLIENT_ID_ENV, CLIENT)
+    for name in (oidc.CLIENT_SECRET_ENV, oidc.REDIRECT_ENV, oidc.GROUPS_ENV,
+                 "BEEVERFORGE_PANEL_TOKEN", "BEEVERFORGE_PANEL_TOKENS"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(oidc, "_http_json", issuer.fetch)
+    monkeypatch.setattr(oidc, "_http_post_form", issuer.post)
+    monkeypatch.setenv(WINDOW_ENV, "300")
+    yield TestClient(app), issuer
+    oidc.reset_cache()
+
+
+def _sign_in(client: TestClient, issuer: Issuer, path: str, *, auth_time: int) -> dict:
+    """Through the panel's own routes: out to the issuer from `path`, back with a code, holding
+    the id_token the callback left in the cookie. Answers the query the issuer was asked."""
+    out = client.get(path, follow_redirects=False)
+    assert out.status_code == 302, out.text
+    flight = flight_of(client)
+    issuer.answer = {"id_token": issuer.token(nonce=flight["n"], auth_time=auth_time)}
+    back = client.get(f"/auth/callback?code=c0de&state={flight['s']}", follow_redirects=False)
+    assert back.status_code == 302, back.text
+    return parse_qs(urlparse(out.headers["location"]).query)
+
+
+def _approve_on_the_panel(client: TestClient):
+    """The panel's approval, as the page sends it: the credential the login left, as a Bearer."""
+    token = client.cookies[oidc.TOKEN_COOKIE]
+    return client.post("/api/temporal/approve/demo/7", json={"version": "1.2.0"},
+                       headers={"authorization": f"Bearer {token}"})
+
+
+def test_the_panels_step_up_login_asks_the_issuer_for_max_age_and_its_token_approves(
+        sso_panel, signals):
+    """Finding 4 of the review: `begin_login(max_age=...)` was there and no route passed it, so
+    the panel never asked the issuer to re-authenticate, and an approver whose sign-in was older
+    than the window had no way to make a fresh one. The whole path through the panel's routes:
+    the approval is refused naming the step-up login, that login asks the issuer for `max_age`
+    equal to the window, and the id_token it leaves approves."""
+    client, issuer = sso_panel
+    now = int(time.time())
+
+    plain = _sign_in(client, issuer, f"{LOGIN_PATH}?next=/p/demo", auth_time=now - 3600)
+    stale = _approve_on_the_panel(client)
+
+    assert "max_age" not in plain
+    assert stale.status_code == 403, stale.text
+    assert f"{LOGIN_PATH}?step_up=1" in stale.json()["detail"] and signals == []
+
+    asked = _sign_in(client, issuer, f"{LOGIN_PATH}?step_up=1&next=/p/demo", auth_time=now)
+    fresh = _approve_on_the_panel(client)
+
+    assert asked["max_age"] == ["300"]
+    assert fresh.status_code == 200, fresh.text
+    assert [each["approver"] for each in signals] == ["ana@acme.example"]
+
+
+def test_a_step_up_login_without_a_window_is_a_plain_one_and_a_bad_window_is_named(
+        sso_panel, monkeypatch):
+    client, _ = sso_panel
+
+    monkeypatch.setenv(WINDOW_ENV, "0")
+    none = client.get(f"{LOGIN_PATH}?step_up=1", follow_redirects=False)
+    monkeypatch.setenv(WINDOW_ENV, "five")
+    bad = client.get(f"{LOGIN_PATH}?step_up=1", follow_redirects=False)
+    plain = client.get(LOGIN_PATH, follow_redirects=False)
+
+    assert none.status_code == 302
+    assert "max_age" not in parse_qs(urlparse(none.headers["location"]).query)
+    assert bad.status_code == 503 and WINDOW_ENV in bad.text and "'five'" in bad.text
+    assert plain.status_code == 302, "a sign-in that asks for no step-up does not read the window"
