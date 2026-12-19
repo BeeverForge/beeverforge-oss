@@ -522,8 +522,8 @@ async def test_on_the_local_row_ones_own_password_in_the_dialog_is_ones_step_up(
     """The panel's approval dialog still sends a name and a password, and the panel keeps working
     without a change. Signed in on the local row, under the default window: the person's own name,
     or none, with a password, and that password is their step-up proof, checked by the provider
-    against their own entry in the people store. Never the approver store, which here holds
-    another password for the same login and is never asked."""
+    against their own entry in the people store. It passes, so they approve as themselves, and
+    the approver store, which here holds another password for the same login, is never asked."""
     _file_store(monkeypatch, tmp_path, **{"ana@acme.example": "ana-store-pw"})
     _provider_is(monkeypatch, LocalIdentity(env={}, store=_People(**{"ana@acme.example": "pw-123456"})))
     asked = _checks(monkeypatch)
@@ -532,15 +532,13 @@ async def test_on_the_local_row_ones_own_password_in_the_dialog_is_ones_step_up(
     named = await _approve(_person(), approver="ana@acme.example", password="pw-123456")
     unnamed = await _approve(_person(), approver="", password="pw-123456")
     promoted = await _promote(_person(), approver="ana@acme.example", password="pw-123456")
-    store_pw = await _approve(_person(), approver="ana@acme.example", password="ana-store-pw")
 
     for out in (named, unnamed, promoted):
         assert out.ok, out
         assert out.data["approver"] == "ana@acme.example" and "via" not in out.data
         assert "step-up" in out.message and "were not used" not in out.message, out.message
-    assert store_pw.code == actions.DENIED and "`proof`" in store_pw.message
     assert len(signals) == 2 and releases[-1]["approver"] == "ana@acme.example"
-    assert asked == [], "the approver store is never asked for a signed-in person"
+    assert asked == [], "a step-up that passed leaves the approver store unasked"
     assert "pw-123456" not in caplog.text and "ana-store-pw" not in caplog.text
 
 
@@ -567,25 +565,215 @@ async def test_on_the_local_row_someone_elses_name_gets_no_step_up_from_the_pass
     assert asked == []
 
 
-async def test_on_the_oidc_row_the_typed_fields_are_never_a_proof(signals, monkeypatch):
-    """On a row that signs people in by redirect, the proof is the sign-in itself. The name and
-    password the dialog sends are ignored, with the same notice, and a sign-in older than the
-    window is refused with the step-up login as its remedy, whatever was typed."""
+async def test_on_the_oidc_row_a_stale_sign_in_under_ones_own_store_login_is_the_old_way(
+        signals, monkeypatch, tmp_path, caplog):
+    """On a row that signs people in by redirect, the proof is the sign-in itself, and the name
+    and password the dialog sends are never read as one. A fresh sign-in approves as the person,
+    the words not used. A stale one does not pass, and then the words are the old way (ADR-0057
+    D5, release 1): the person's own id, typed as the login, is an approver grant in the approver
+    store and the password matches it, so the approval is accepted, recorded via the store and
+    logged with the remedy, the step-up login. A password that does not match is refused with
+    that remedy and says the store did not accept it either."""
+    _file_store(monkeypatch, tmp_path, **{"ana@acme.example": "ana-store-pw"})
     issuer = Issuer()
     _provider_is(monkeypatch, _oidc(issuer))
     now = int(time.time())
     stale = issuer.token(auth_time=now - 3600)
     fresh = issuer.token(auth_time=now - 60)
+    caplog.set_level(logging.DEBUG)
 
-    refused = await _approve(_person(credential=stale), approver="ana@acme.example",
-                             password="anything")
+    old_way = await _approve(_person(credential=stale), approver="ana@acme.example",
+                             password="ana-store-pw")
+    wrong = await _approve(_person(credential=stale), approver="ana@acme.example",
+                           password="not-it")
     approved = await _approve(_person(credential=fresh), approver="ana@acme.example",
-                              password="anything")
+                              password="ana-store-pw")
 
-    assert refused.code == actions.DENIED
-    assert f"{LOGIN_PATH}?step_up=1" in refused.message and "were not used" in refused.message
-    assert approved.ok and "were not used" in approved.message
-    assert [each["approver"] for each in signals] == ["ana@acme.example"]
+    assert old_way.ok and old_way.data["deprecated"] is True, old_way
+    assert old_way.data["approver"] == OLD_WAY and old_way.data["via"] == STORE
+    assert f"{LOGIN_PATH}?step_up=1" in old_way.message, "the remedy is the step-up login"
+    assert wrong.code == actions.DENIED
+    assert f"{LOGIN_PATH}?step_up=1" in wrong.message and "did not match" in wrong.message
+    assert approved.ok and approved.data["approver"] == "ana@acme.example", approved
+    assert "via" not in approved.data and "were not used" in approved.message
+    assert [each["approver"] for each in signals] == [OLD_WAY, "ana@acme.example"]
+    said = [r.getMessage() for r in caplog.records
+            if r.getMessage().startswith("BEEVERFORGE_APPROVERS_DEPRECATED ")
+            and f"via={STORE}" in r.getMessage()]
+    assert len(said) == 1 and f"{LOGIN_PATH}?step_up=1" in said[0], said
+    assert "ana-store-pw" not in caplog.text
+
+
+# ── a person signed in with a token row of their own ───────────────────────────────────────────
+
+#: The deployment's per-person token rows: ana, bruno and dora each sign in with their own token,
+#: and none of them is registered by invitation, so the people store holds no password of theirs.
+_TOKEN_ROWS = "tok-ana:ana@acme.example:Ana,tok-bruno:bruno@acme.example:Bruno,tok-dora:dora@acme.example:Dora"
+
+#: What a person who cannot make a step-up can do, every part of it named in the refusal.
+_WHAT_THEY_CAN_DO = ("invitation", "OIDC", "your own approver login", f"{WINDOW_ENV}=0")
+
+
+def _token_rows(monkeypatch):
+    """The real local provider reading `BEEVERFORGE_PANEL_TOKENS`, over the real people store on
+    rows kept in memory (empty until a test registers somebody), as this deployment's provider.
+    ana, bruno and dora are the project's approvers. Answers the provider and the store."""
+    from beeverforge.identity.people import PeopleStore
+
+    rows: list[dict] = []
+
+    def write(event, extra, **_):
+        rows.append({"role": event, "extra": {"event": event, **extra}})
+        return True
+
+    store = PeopleStore(read=lambda: list(rows), write=write, read_names=lambda: [])
+    provider = LocalIdentity(env={"BEEVERFORGE_PANEL_TOKENS": _TOKEN_ROWS}, store=store)
+    _provider_is(monkeypatch, provider)
+    monkeypatch.setenv("BEEVERFORGE_PROD_APPROVERS",
+                       "ana@acme.example,bruno@acme.example,dora@acme.example")
+    return provider, store
+
+
+@pytest.fixture
+def token_panel(signals, monkeypatch):
+    """The panel on a deployment whose people sign in with their own token rows, under the
+    default window (`_token_rows`). Answers the client and the people store."""
+    from beeverforge.api.app import app
+
+    for name in ("BEEVERFORGE_IDENTITY", "BEEVERFORGE_PANEL_TOKEN"):
+        monkeypatch.delenv(name, raising=False)
+    _, store = _token_rows(monkeypatch)
+    return TestClient(app), store
+
+
+def _in_the_dialog(client: TestClient, credential: str, **typed: str):
+    """The panel's approval dialog, unchanged by this release: the version, and whatever name and
+    password the person typed, sent with the credential they signed in with."""
+    return client.post("/api/temporal/approve/demo/7", json={"version": "1.2.0", **typed},
+                       headers={"authorization": f"Bearer {credential}"})
+
+
+def _signed_in(provider, credential: str) -> actions.Actor:
+    """The actor the panel builds for `credential`: the person the provider resolves it to."""
+    subject = provider.identify(credential=credential, via="panel")
+    assert subject is not None and subject.known, credential
+    return actions.Actor(id=subject.id, display=subject.display, via="panel", admin=True,
+                         subject=subject, credential=credential)
+
+
+def test_an_approver_signed_in_with_a_token_row_approves_the_old_way_under_their_own_login(
+        token_panel, signals, monkeypatch, tmp_path, caplog):
+    """A person signed in with a token row has no entry in the people store, so no step-up of
+    theirs passes under the default window. Before this release the same person, typing their own
+    login and their approvers.json password in the dialog, approved, and the dialog has not
+    changed. ADR-0057 D5, release 1, as written: an approval presented the old way is accepted
+    when the login is an approver grant and the password matches, signed in or not. Recorded via
+    the approver store and logged with the remedy, as for a caller nobody signed in."""
+    client, _ = token_panel
+    _file_store(monkeypatch, tmp_path, **{"ana@acme.example": "ana-store-pw"})
+    caplog.set_level(logging.DEBUG)
+
+    out = _in_the_dialog(client, "tok-ana", approver="ana@acme.example", password="ana-store-pw")
+
+    assert out.status_code == 200, out.text
+    assert [each["approver"] for each in signals] == [OLD_WAY]
+    said = [r.getMessage() for r in caplog.records
+            if r.getMessage().startswith("BEEVERFORGE_APPROVERS_DEPRECATED ")]
+    assert len(said) == 1, said
+    assert "ana@acme.example" in said[0] and f"via={STORE}" in said[0], said
+    assert "invitation" in said[0], "the remedy is one a person on a token row can use"
+    assert "ana-store-pw" not in caplog.text and "tok-ana" not in caplog.text
+
+
+async def test_a_token_row_approval_the_old_way_is_answered_and_released_as_one(
+        signals, releases, monkeypatch, tmp_path):
+    """The same approval, as the answer says it and as `promote` releases it."""
+    provider, _ = _token_rows(monkeypatch)
+    _file_store(monkeypatch, tmp_path, **{"ana@acme.example": "ana-store-pw"})
+    by = _signed_in(provider, "tok-ana")
+
+    approved = await _approve(by, approver="ana@acme.example", password="ana-store-pw")
+    promoted = await _promote(by, approver="ana@acme.example", password="ana-store-pw")
+
+    for out in (approved, promoted):
+        assert out.ok and out.data["deprecated"] is True, out
+        assert out.data["approver"] == OLD_WAY and out.data["via"] == STORE
+        assert "deprecated" in out.message and "invitation" in out.message, out.message
+    assert releases[-1]["approver"] == OLD_WAY
+
+
+def test_a_token_row_person_typing_another_approvers_login_is_refused_with_what_they_can_do(
+        token_panel, signals, monkeypatch, tmp_path):
+    """Somebody else's name is never used, signed in on a token row as anywhere: ana typing
+    bruno's login and bruno's password is refused, the store is not asked, and the refusal names
+    what she can do instead, none of it a password she does not have."""
+    client, _ = token_panel
+    _file_store(monkeypatch, tmp_path, **{"bruno@acme.example": "bruno-store-pw"})
+    asked = _checks(monkeypatch)
+
+    out = _in_the_dialog(client, "tok-ana", approver="bruno@acme.example",
+                         password="bruno-store-pw")
+
+    assert out.status_code == 403 and signals == [], out.text
+    said = out.json()["detail"]
+    assert "were not used" in said, said
+    for remedy in _WHAT_THEY_CAN_DO:
+        assert remedy in said, said
+    assert "send your own password" not in said
+    assert asked == [], "somebody else's login is never put to the approver store"
+
+
+def test_a_token_row_person_with_no_approver_store_entry_is_refused_with_what_they_can_do(
+        token_panel, signals, monkeypatch, tmp_path):
+    """dora signs in with her token and is an approver, but has no password in the people store
+    and no entry in the approver store: nothing she can type approves. Each refusal names what
+    she can do, and the one where she typed her login says the store did not accept it."""
+    client, _ = token_panel
+    _file_store(monkeypatch, tmp_path, **{"bruno@acme.example": "bruno-store-pw"})
+
+    typed = _in_the_dialog(client, "tok-dora", approver="dora@acme.example",
+                           password="anything-at-all")
+    nothing = _in_the_dialog(client, "tok-dora")
+
+    for out in (typed, nothing):
+        assert out.status_code == 403, out.text
+        said = out.json()["detail"]
+        for remedy in _WHAT_THEY_CAN_DO:
+            assert remedy in said, said
+        assert "send your own password" not in said, said
+    assert "did not match" in typed.json()["detail"]
+    assert signals == []
+
+
+def test_an_invited_persons_own_login_with_another_store_password_is_the_old_way(
+        token_panel, signals, monkeypatch, tmp_path, caplog):
+    """eva was registered by invitation, and her approvers.json password is not her sign-in
+    password. Her own step-up comes first: her sign-in password approves as herself. Her store
+    password does not pass as a step-up, so it is read the old way, under her own login, and
+    approves recorded so. A password that is neither is refused, and the remedy is her own
+    password, which she has."""
+    client, store = token_panel
+    token, _ = store.invite("eva@acme.example", display="Eva", by="operator")
+    assert not isinstance(store.register(token=token, display="Eva",
+                                         password="eva-signs-in-with-this"), str)
+    session = store.login("eva@acme.example", "eva-signs-in-with-this")
+    monkeypatch.setenv("BEEVERFORGE_PROD_APPROVERS", "eva@acme.example")
+    _file_store(monkeypatch, tmp_path, **{"eva@acme.example": "eva-store-pw"})
+    caplog.set_level(logging.DEBUG)
+
+    own = _in_the_dialog(client, session, approver="eva@acme.example",
+                         password="eva-signs-in-with-this")
+    old = _in_the_dialog(client, session, approver="eva@acme.example", password="eva-store-pw")
+    neither = _in_the_dialog(client, session, approver="eva@acme.example", password="neither-pw")
+
+    assert own.status_code == 200 and old.status_code == 200, (own.text, old.text)
+    assert [each["approver"] for each in signals] == ["eva@acme.example",
+                                                      f"eva@acme.example (via {STORE})"]
+    assert neither.status_code == 403
+    assert "send your own password" in neither.json()["detail"]
+    assert "did not match" in neither.json()["detail"]
+    for word in ("eva-signs-in-with-this", "eva-store-pw", "neither-pw"):
+        assert word not in caplog.text
 
 
 def test_the_credential_a_person_presented_is_never_printed():
