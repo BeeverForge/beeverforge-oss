@@ -13272,8 +13272,11 @@ def _board_columns_of(proj: Project) -> tuple[BoardAdapter | None, list[str] | N
     from beeverforge.adapters.board.factory import build_board
     from beeverforge.credentials import deployment_tracker_token, tracker_token_for
 
+    # `token` AS WELL AS THE PROVIDER (#843): the Jira row takes no caller's provider, so a project
+    # whose `token_env` names its credential was read anonymously
     board = build_board(
-        proj, token_provider=lambda: tracker_token_for(proj) or deployment_tracker_token(proj))
+        proj, token=tracker_token_for(proj),
+        token_provider=lambda: tracker_token_for(proj) or deployment_tracker_token(proj))
     if board is None:
         return None, None
     return board, board.column_names()
@@ -13546,7 +13549,8 @@ async def _project_set_board_columns(*, project: str, by: Actor, columns: object
     trial = found.model_copy(deep=True)
     trial.tracker.options = {**options, **write}
     after = build_board(
-        trial, token_provider=lambda: tracker_token_for(trial) or deployment_tracker_token(trial))
+        trial, token=tracker_token_for(trial),
+        token_provider=lambda: tracker_token_for(trial) or deployment_tracker_token(trial))
     if after is None:
         return no("this board cannot be built from the options it would hold")
     seen = _board_mapping(after, names)

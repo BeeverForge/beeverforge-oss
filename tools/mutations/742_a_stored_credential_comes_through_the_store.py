@@ -408,8 +408,9 @@ MUTATIONS = [
     # re-pinned 2026-10-19 (#822, third round): the refusal is asked once and handed to the row's sentence
     ("Jira's row answers a refused reference with JIRA_API_TOKEN",
      "beeverforge/adapters/tracker/registry.py",
-     '    token = kw.get("token") or (None if refused\n'
-     '                                else vendor_default(getattr(project, "tracker", None)))',
+     # re-pinned 2026-12-19 (#843): the row resolves what the project names, not the default alone
+     '    token = kw.get("token") or (None if refused else tracker_token_for(project))',
+     '    from beeverforge.credentials import vendor_default\n'
      '    token = kw.get("token") or vendor_default(getattr(project, "tracker", None))', FAMILY),
     # RE-PINNED 2026-10-25 (#101): the box's pair step is gone (`boxed_job.forge_credential_of`
     # reads the axis then the mint, both of which refuse on their own); the cut puts it back,
