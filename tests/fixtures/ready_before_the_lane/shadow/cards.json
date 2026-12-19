@@ -1,0 +1,59 @@
+[
+ {
+  "ref": "116",
+  "title": "Show the credit notes beside the totals",
+  "state": "closed",
+  "outcome": "delivered: the credit notes it needs were delivered the day before it was judged",
+  "delivered": [
+   "#120"
+  ],
+  "body": "---\ndepends_on: []\ndepends_on_decided_by: \"tech-lead\"\nproves_with: [\"new test: tests/test_credit_notes.py\"]\nneeds: [[\"card:#120\", \"code:src/invoices/totals.py\"]]\n---\n## Objective\n\nFinance sees each total with the credit notes that reduce it.\n\n## Acceptance criteria\n\n- [ ] Each total shows the credit notes card #120 records beside it.\n\n## Source\n\nExecutes **REQ-0007** in `acme/invoices-context` — `requirements/0007-show-the-invoice-totals.md`.\n",
+  "comments": []
+ },
+ {
+  "ref": "117",
+  "title": "Reconcile the totals against the supplied ledger files",
+  "state": "open",
+  "outcome": "stopped: the run changed nothing, the supplied files were on no card and in no tree",
+  "delivered": [],
+  "body": "---\ndepends_on: []\ndepends_on_decided_by: \"tech-lead\"\nproves_with: [\"new test: tests/test_ledger.py\"]\nneeds: [[\"requirement:Rules\", \"code:src/invoices/totals.py\"]]\n---\n## Objective\n\nThe invoice totals agree with the ledger finance keeps.\n\n## Acceptance criteria\n\n- [ ] The totals match the supplied LG-07 CSV files row by row.\n\n## Source\n\nExecutes **REQ-0007** in `acme/invoices-context` — `requirements/0007-show-the-invoice-totals.md`.\n",
+  "comments": []
+ },
+ {
+  "ref": "118",
+  "title": "Archive the draft invoices",
+  "state": "closed",
+  "outcome": "delivered: the builder settled which drafts count",
+  "body": "## Objective\n\nOld drafts no longer clutter the invoice list.\n\n## Acceptance criteria\n\n- [ ] Every draft invoice older than a year is moved to the archive.\n\n## Source\n\nExecutes **REQ-0007** in `acme/invoices-context` — `requirements/0007-show-the-invoice-totals.md`.\n",
+  "comments": []
+ },
+ {
+  "ref": "119",
+  "title": "Show the triage summary per invoice",
+  "state": "open",
+  "outcome": "waits: the triage table it reads is another card's, not delivered",
+  "delivered": [],
+  "body": "## Objective\n\nFinance sees the triage summary of each invoice.\n\n## Acceptance criteria\n\n- [ ] Each invoice shows the summary row the triage table holds for it.\n\n## Source\n\nExecutes **REQ-0007** in `acme/invoices-context` — `requirements/0007-show-the-invoice-totals.md`.\n",
+  "comments": []
+ },
+ {
+  "ref": "122",
+  "title": "Show the triage summary per customer",
+  "state": "closed",
+  "outcome": "delivered: the triage table had been delivered when it was judged",
+  "delivered": [
+   "#121"
+  ],
+  "body": "## Objective\n\nFinance sees the triage summary of each customer.\n\n## Acceptance criteria\n\n- [ ] Each customer shows the summary rows the triage table holds for them.\n\n## Source\n\nExecutes **REQ-0007** in `acme/invoices-context` — `requirements/0007-show-the-invoice-totals.md`.\n",
+  "comments": []
+ },
+ {
+  "ref": "123",
+  "title": "Import the invoices a user uploads",
+  "state": "closed",
+  "outcome": "delivered: the CSV file is what the feature receives, not material to supply",
+  "delivered": [],
+  "body": "---\ndepends_on: []\ndepends_on_decided_by: \"tech-lead\"\nproves_with: [\"new test: tests/test_import.py\"]\nneeds: [[\"code:src/invoices/totals.py\"]]\n---\n## Objective\n\nA user imports invoices from a CSV file.\n\n## Acceptance criteria\n\n- [ ] The importer reads the CSV file supplied by the user and rejects rows without an id.\n\n## Source\n\nExecutes **REQ-0007** in `acme/invoices-context` — `requirements/0007-show-the-invoice-totals.md`.\n",
+  "comments": []
+ }
+]

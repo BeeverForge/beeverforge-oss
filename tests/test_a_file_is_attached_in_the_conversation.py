@@ -115,6 +115,29 @@ def test_the_limits_are_said_before_a_file_is_sent(panel):
     assert said["max_bytes"] == files.max_bytes() and said["max_per_message"] == 10
 
 
+def test_the_files_sent_in_a_conversation_are_listed_with_where_each_was_filed(panel, tmp_path):
+    """THE LIST ANSWERED 500 for any conversation holding a file (#1340): `SentFile.filed` was
+    declared a boolean, and `listed_in` sends the path a person filed it to, or "" when nobody did.
+    Read through the real app, so the response check that refused it is the one under test."""
+    from beeverforge.product.key import product_key
+
+    loose = _upload(panel, "ana-token", "tela.png", PNG).json()
+    kept = _upload(panel, "ana-token", "regras.docx", docx("prazo")).json()
+    assert loose["ok"] and kept["ok"], (loose, kept)
+    files.mark_filed(product_key(bed.project(tmp_path)), kept["id"], "requirements/regras.md")
+
+    got = panel.get("/api/product/lark/attachments?room=0", headers=_as("ana-token"))
+
+    assert got.status_code == 200, got.text
+    listed = {f["id"]: f for f in got.json()["files"]}
+    assert listed[loose["id"]]["filed"] == "", listed
+    assert listed[kept["id"]]["filed"] == "requirements/regras.md", listed
+    assert listed[kept["id"]]["name"] == "regras.docx" and listed[kept["id"]]["type"], listed
+    # and the room is another conversation: it holds neither
+    room = panel.get("/api/product/lark/attachments?room=1", headers=_as("ana-token"))
+    assert room.status_code == 200 and room.json()["files"] == [], room.text
+
+
 def test_a_file_is_sent_as_a_body_and_served_back_only_to_its_conversation(panel):
     sent = _upload(panel, "ana-token", "tela quebrada.png", PNG)
     assert sent.status_code == 200 and sent.json()["ok"], sent.text

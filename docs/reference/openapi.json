@@ -4272,6 +4272,7 @@
     "/auth/login": {
       "get": {
         "summary": "Auth Login",
+        "description": "Sign in. With `step_up=1`, the identity provider is asked to authenticate the person again\nunless they did so within the deployment's step-up window (five minutes unless the deployment\nsets another, or `0` for none), which a production approval needs.",
         "operationId": "auth_login_auth_login_get",
         "parameters": [
           {
@@ -4282,6 +4283,16 @@
               "type": "string",
               "default": "/",
               "title": "Next"
+            }
+          },
+          {
+            "name": "step_up",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Step Up"
             }
           }
         ],
@@ -8981,14 +8992,6 @@
       },
       "PromoteBody": {
         "properties": {
-          "approver": {
-            "type": "string",
-            "title": "Approver"
-          },
-          "password": {
-            "type": "string",
-            "title": "Password"
-          },
           "version": {
             "type": "string",
             "title": "Version"
@@ -8997,12 +9000,25 @@
             "type": "string",
             "title": "Comment",
             "default": ""
+          },
+          "proof": {
+            "type": "string",
+            "title": "Proof",
+            "default": ""
+          },
+          "approver": {
+            "type": "string",
+            "title": "Approver",
+            "default": ""
+          },
+          "password": {
+            "type": "string",
+            "title": "Password",
+            "default": ""
           }
         },
         "type": "object",
         "required": [
-          "approver",
-          "password",
           "version"
         ],
         "title": "PromoteBody"
@@ -9189,6 +9205,60 @@
         "title": "Refusal",
         "description": "What a read answers when it refuses: ONE SENTENCE in `detail` — the shape every refusal of\nthis API has (`docs/reference/the-front-end-api.md`, *Refusals*), declared for the statuses a\nread names (`app._read`'s `refusals`) so its description says them beside the body."
       },
+      "RequirementStatusWord": {
+        "properties": {
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "meaning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Meaning"
+          },
+          "allows": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allows"
+          },
+          "acts": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Acts"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "RequirementStatusWord"
+      },
       "RoundsToggle": {
         "properties": {
           "rounds": {
@@ -9298,7 +9368,7 @@
           "filed": {
             "anyOf": [
               {
-                "type": "boolean"
+                "type": "string"
               },
               {
                 "type": "null"
@@ -9309,7 +9379,8 @@
         },
         "additionalProperties": true,
         "type": "object",
-        "title": "SentFile"
+        "title": "SentFile",
+        "description": "One file sent in a conversation. `filed` is the path a person filed it to in the context\nrepository, `\"\"` when nobody did (`product.attachments.listed_in`) — a path, not a flag."
       },
       "StagedSuggestion": {
         "properties": {
@@ -11440,12 +11511,26 @@
               }
             ],
             "title": "Stream Ended"
+          },
+          "requirement_statuses": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/RequirementStatusWord"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requirement Statuses"
           }
         },
         "additionalProperties": true,
         "type": "object",
         "title": "VocabularyRead",
-        "description": "`/api/v1/vocabulary` — the words the server owns, so no front end keeps a copy. `brand` is\nthe name this deployment gives its panel; the rest is the same on every deployment of a\nversion, and is committed as `docs/reference/vocabulary.json`. `attention` lists the states\nthat need a person, and `stream_ended` the name of the event a stream ends with."
+        "description": "`/api/v1/vocabulary` — the words the server owns, so no front end keeps a copy. `brand` is\nthe name this deployment gives its panel; the rest is the same on every deployment of a\nversion, and is committed as `docs/reference/vocabulary.json`. `attention` lists the states\nthat need a person, and `stream_ended` the name of the event a stream ends with.\n`requirement_statuses` says, for each status of a requirement in the order a list is read, what\nit means, what it allows in words and the acts it allows by their catalogue names."
       },
       "WaitingLoop": {
         "properties": {

@@ -38,6 +38,7 @@ import textwrap
 
 import pytest
 
+from beeverforge.product.corpus import status_words
 from tests.the_card_at_its_last_gate import at_its_last_gate
 from tests.the_tree_read_once import parsed
 
@@ -1688,6 +1689,8 @@ def _requirements_views(*responses: dict) -> list[str]:
         "reqFindings: []};\n"
         "function $(selector) { return nodes[selector] || null; }\n"
         "async function act() { return responses.shift(); }\n"
+        # the words the page is handed at render time (#1335)
+        + "const VOCAB = {requirement_statuses: " + json.dumps(status_words()) + "};\n"
         + _PANEL_ESC + "\n"
         + _panel_function("loadRequirements") + "\n"
         + _panel_function("paintRequirements") + "\n"

@@ -25,7 +25,8 @@ from typing import NamedTuple
 from beeverforge.techlead.voice import say
 
 __all__ = ["ROOT", "UNKNOWN", "Found", "area_fields", "area_of", "of_card", "paths_in",
-           "read_map", "record_in", "record_of", "resolve", "sentence", "with_record"]
+           "read_map", "read_serial_paths", "record_in", "record_of", "resolve",
+           "said_serial_refusal", "sentence", "serial_problem", "serial_touched", "with_record"]
 
 ROOT = "root"
 UNKNOWN = "unknown"
@@ -70,6 +71,65 @@ def read_map(raw: object) -> tuple[dict[str, list[str]], str]:
                 return {}, _bad(name, f"the glob {glob!r} must be relative to the repository")
         out[name.strip()] = [g.strip() for g in globs]
     return out, ""
+
+
+#: WHY A MANIFEST'S `serial_paths:` IS REFUSED (#1323), by cause, in each language — `{entry}` is
+#: the entry refused, as the manifest wrote it. The cause and the entry travel together
+#: (`Manifest.serial_paths_refused`, a hold's `cause` and `detail`), so each reader says them in
+#: its own language: a Portuguese board said them around the loader's English sentence (review
+#: F3).
+SERIAL_REFUSED: dict[str, dict[str, str]] = {
+    "not_a_list": {"en": "`serial_paths` is not a list of path globs",
+                   "pt-BR": "`serial_paths` não é uma lista de caminhos"},
+    "not_a_glob": {"en": "the entry {entry} is not a non-empty string",
+                   "pt-BR": "a entrada {entry} não é um texto preenchido"},
+    "not_relative": {"en": "the glob {entry} is not relative to the repository",
+                     "pt-BR": "o padrão {entry} não é relativo ao repositório"},
+    "unclosed": {"en": "the glob {entry} opens a bracket it never closes",
+                 "pt-BR": "o padrão {entry} abre um colchete que nunca fecha"},
+}
+
+
+def said_serial_refusal(cause: str, entry: str, language: str | None) -> str:
+    """Why a serial list was refused, in `language`: the cause and the entry it names."""
+    return say(SERIAL_REFUSED, cause, language, entry=entry)
+
+
+def serial_problem(refused: Sequence[str]) -> str:
+    """The loader's one sentence for a refused list (`[cause, entry]`), "" for none — what the log
+    says, in English as the log is."""
+    if len(refused) != 2:
+        return ""
+    return (f"the serial paths are refused: {said_serial_refusal(refused[0], refused[1], 'en')}, "
+            "so no card is started beside another.")
+
+
+def read_serial_paths(raw: object) -> tuple[list[str], list[str]]:
+    """`(globs, [])` for a well-formed list of serial paths (#1323), or `([], [cause, entry])`
+    naming the first bad one — a cause of `SERIAL_REFUSED` and the entry as the manifest wrote it.
+    Never raises. A refusal is not "no serial paths": the scan reads it as a list it cannot trust
+    and starts no card beside another.
+
+    A BRACKET IS READ AS FNMATCH READS IT (review F6): a `[` nothing closes is refused, since
+    fnmatch takes it for the character and the set its writer meant is not there; a `]` alone is
+    the character. Counting the two passed `a]b[`, whose `[` is open."""
+    from beeverforge.orchestrator.validation import opens_a_set_it_never_closes
+
+    if raw is None:
+        return [], []
+    if not isinstance(raw, list):
+        return [], ["not_a_list", ""]
+    out: list[str] = []
+    for glob in raw:
+        if not isinstance(glob, str) or not glob.strip():
+            return [], ["not_a_glob", repr(glob)]
+        g = glob.strip()
+        if g.startswith("/") or ".." in g.split("/"):
+            return [], ["not_relative", repr(glob)]
+        if opens_a_set_it_never_closes(g):
+            return [], ["unclosed", repr(glob)]
+        out.append(g)
+    return list(dict.fromkeys(out)), []
 
 
 def _clean(path: str) -> str:
@@ -166,6 +226,47 @@ def of_card(card, area_map: Mapping[str, Sequence[str]] | None) -> list[str]:
     text = "\n".join([str(getattr(card, "objective", "") or ""),
                       *(c.text for c in getattr(card, "acceptance_criteria", []) or [])])
     return resolve(card_areas=[], sizer_paths=[], text=text, area_map=area_map).areas
+
+
+def _globs_of(area: str, area_map: Mapping[str, Sequence[str]] | None) -> list[str]:
+    """The path globs an area stands for: the map's, or — for a name the map does not declare — the
+    top-level folder of that name, which is what `area_of` makes such an area. `root` (the files at
+    the repository's root) and `unknown` stand for no glob."""
+    declared = (area_map or {}).get(area)
+    if declared:
+        return [_clean(g) for g in declared]
+    return [] if area in (ROOT, UNKNOWN) or not _clean(area) else [_clean(area)]
+
+
+def serial_touched(card, area_map: Mapping[str, Sequence[str]] | None, serial: Sequence[str], *,
+                   files: Sequence[str] = ()) -> list[str]:
+    """The serial paths (#1323) `card` touches: those that some path falls under together with a
+    path its text names, a glob of one of its areas, or a file of its pull request (`files`).
+
+    A PATH OR A GLOB IS A SET OF PATHS, and it touches a serial path when the two sets meet,
+    WHICHEVER OF THE TWO IS WIDER (review F1): an area `app/**` touches the serial path
+    `app/composition.py` inside it, and a folder the text names, `migrations/`, touches
+    `migrations/versions/**` under it. Matched one way only, a card whose area held the serial path
+    started beside the card changing it. A file of a pull request is a file: it touches the serial
+    paths it falls under.
+
+    The areas read are a person's `areas:` and the sizer's record. Areas the scan recorded from the
+    card's own text are a coarser copy of the paths that text names, which are read instead."""
+    from beeverforge.orchestrator.validation import _touches, globs_overlap
+
+    raw = str(getattr(card, "raw", "") or "")
+    # THE WHOLE BODY, not only the objective and the criteria the areas read: a path the card names
+    # anywhere is one it may touch, and a serial path held on a false guess only waits (#1323)
+    text = "\n".join([str(getattr(card, "objective", "") or ""),
+                      *(c.text for c in getattr(card, "acceptance_criteria", []) or []), raw])
+    named = list(paths_in(text))
+    found, source = record_of(raw)
+    if source in SOURCES[:2]:
+        for area in found:
+            named.extend(_globs_of(area, area_map))
+    changed = [p for p in (_clean(f) for f in files) if p]
+    return [g for g in serial
+            if any(_touches(f, g) for f in changed) or any(globs_overlap(p, g) for p in named if p)]
 
 
 def _fence(body: str) -> tuple[dict, str]:

@@ -871,6 +871,9 @@ def _walk(inputs: FloorInputs) -> tuple[dict, dict]:
                                       "held": said.get("held", 0),
                                       "would_have_held": said.get("would_have_held", 0),
                                       "caught": said.get("caught", 0),
+                                      # a run that ended with no change and no reason: apart
+                                      # from the door's cells, nobody can tell whose it was
+                                      "ended_unsaid": said.get("ended_unsaid", 0),
                                       # the verified plans, measured: recorded, compared with
                                       # the change their run made, and matched by it
                                       "plans_recorded": said.get("plans_recorded", 0),

@@ -169,6 +169,22 @@ class LocalIdentity:
             return refused("the people store could not be read, so the password was not checked",
                            within=within)
 
+    def has_password(self, subject: Subject) -> bool:
+        """Whether `subject` has a password of their own that `step_up` can check: a person
+        registered by invitation, who chose one. A person signed in with a token row of the
+        deployment's own configuration has none, so no step-up of theirs can pass, and whoever
+        refuses one names what they can do instead. NOT PART OF THE PORT: asked by `getattr`.
+
+        True when the store cannot be read: that is not "has none", and `step_up`'s own refusal
+        already says the store could not be read. NEVER RAISES."""
+        try:
+            person = self.people().snapshot().people.get(str(subject.id or "").strip())
+        except Exception as exc:
+            log.warning("the local identity provider could not read the people store (%s)",
+                        type(exc).__name__)
+            return True
+        return person is not None and bool(person.password_hash)
+
     def people(self):
         """The registered-people store this provider answers from."""
         if self._store is None:

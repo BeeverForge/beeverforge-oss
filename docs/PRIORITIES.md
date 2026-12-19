@@ -55,6 +55,10 @@ Ask them in order, and stop at the first yes.
 
 When two answers seem to fit, take the first: the questions are in the order of what costs more.
 
+**When the answer is `p4` or `p5`, do not open the issue**: write the finding on #1336
+([What is worth an issue](#what-is-worth-an-issue-and-when-one-closes)). The two labels are for
+what a person chose to schedule.
+
 ## `p0`: what blocks the BEP
 
 **`p0` is every issue that blocks the BEP, and it is always first.** The BEP is the BeeverForge
@@ -109,15 +113,40 @@ blocks the BEP and cannot check says so in a comment on the issue, and a maintai
 - **Change the label when the facts change**: a way around is found, a deployment starts to meet
   the defect, the BEP starts or stops depending on it. Say why in one sentence on the issue.
 - **A follow-up found in a review is filed with its own priority.** It does not inherit the
-  priority of the pull request it was found in. Most are `p3` to `p5`.
+  priority of the pull request it was found in. Most are `p3`; one that would be `p4` or `p5` is
+  not filed (the next section).
 - **A pull request carries no priority.** It takes the priority of the issue it closes.
-- **An issue that is not work carries none.** Today that is one: #881, the standing scope of the
-  release's own pull requests.
+- **An issue that is not work carries none.** Today that is two: #881, the standing scope of the
+  release's own pull requests, and #1336, the list of small findings.
 
 To list the open issues that carry none:
 
 ```bash
 gh issue list --search "is:open -label:p0 -label:p1 -label:p2 -label:p3 -label:p4 -label:p5"
+```
+
+## What is worth an issue, and when one closes
+
+**An open issue is work that has a turn.** On 2026-12-19 the list held 380 open issues: 31 were
+delivered and nobody had closed them, and 100 were `p4` or `p5` (#1338). Two rules keep it from
+growing back, and they hold for a person and for an agent alike.
+
+- **A finding that would be `p4` or `p5` is a comment on #1336, not an issue.** The comment says
+  what is wrong, where, and how it was seen. An agent that meets one while it works on something
+  else writes it there and goes on. A person who decides a finding is worth a turn opens the
+  issue then, with its priority, and links the comment.
+- **An issue split into parts closes with its last part.** Whoever merges the last part closes
+  the issue the parts came from, with a line that names them. What is still wanted after that is
+  a new issue with its own priority, never the old one left open.
+
+That day the open issues were read one by one. Those that were valid and had no turn were closed
+as not planned and labelled `parked`: the `p4` and `p5` first, then what hurt no deployment on a
+path it uses. An issue the BEP depends on, and an issue about the product role, stayed open
+whatever its label. The closed ones were not judged wrong. To find one, and reopen it when it is
+worth scheduling:
+
+```bash
+gh issue list --state closed --label parked --limit 200
 ```
 
 ## The order of work

@@ -15,6 +15,10 @@ work is read from it. `docs/PRIORITIES.md` says what each label means. The claim
   the way in     CONTRIBUTING.md and the documentation's index no longer link the page, and
                  CONTRIBUTING no longer says the rule
   the release    RELEASING.md speaks of a milestone again
+  the intake     (#1338) a small finding is filed as an issue again; a split issue stays open
+                 after its last part; the six questions still open a `p4`; the parked issues
+                 cannot be found; the list of small findings is counted as work; CONTRIBUTING.md
+                 and the review rule no longer say where a small finding goes
 """
 
 TEST = "tests/test_what_each_priority_means_is_written_down.py"
@@ -22,6 +26,7 @@ PAGE = "docs/PRIORITIES.md"
 CONTRIBUTING = "CONTRIBUTING.md"
 INDEX = "docs/README.md"
 RELEASING = "docs/RELEASING.md"
+REVIEW = ".beeverforge/guidelines/review.md"
 
 MUTATIONS = [
     # ── the page ────────────────────────────────────────────────────────────────────────────
@@ -104,4 +109,39 @@ MUTATIONS = [
      "The repository uses no milestones: the order of work is each\n"
      "   issue's priority label ([PRIORITIES.md](PRIORITIES.md)).",
      "A milestone, where one is used, only groups work."),
+
+    # ── the intake: what is worth an issue, and when one closes (#1338) ─────────────────────
+    ("THE DEFECT: a small finding is filed as an issue again", PAGE,
+     "**A finding that would be `p4` or `p5` is a comment on #1336, not an issue.**",
+     "**A finding that would be `p4` or `p5` is filed with that label.**"),
+
+    ("an issue split into parts stays open after its last part", PAGE,
+     "**An issue split into parts closes with its last part.**",
+     "**An issue split into parts stays open until somebody reads it again.**"),
+
+    ("the six questions still open a p4 or a p5", PAGE,
+     "**When the answer is `p4` or `p5`, do not open the issue**",
+     "**When the answer is `p4` or `p5`, open it with that label**"),
+
+    ("the issues closed in the cut cannot be found", PAGE,
+     "gh issue list --state closed --label parked --limit 200",
+     "gh issue list --state closed --limit 200"),
+
+    ("the list of small findings is counted as work with no priority", PAGE,
+     "Today that is two: #881, the standing scope of the\n"
+     "  release's own pull requests, and #1336, the list of small findings.",
+     "Today that is one: #881, the standing scope of the\n"
+     "  release's own pull requests."),
+
+    ("CONTRIBUTING.md no longer says where a small finding goes", CONTRIBUTING,
+     "is a comment on #1336, not an issue",
+     "is an issue like any other"),
+
+    ("CONTRIBUTING.md no longer says when a split issue closes", CONTRIBUTING,
+     "is closed when its last part merges",
+     "stays open"),
+
+    ("the review rule no longer says where a small finding goes", REVIEW,
+     "is a comment on #1336",
+     "is an issue"),
 ]

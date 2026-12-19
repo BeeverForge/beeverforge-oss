@@ -2359,18 +2359,16 @@ function paintProductHead(){
     :`<div class="row"><div class="grow"><b style="color:var(--txt)">${esc(s.message||"")}</b></div></div>`;
 }
 
-// WHAT EACH STATUS MEANS AND ALLOWS (#488) — ONE TABLE for the row's buttons and the legend under
-// the list, so the two cannot disagree. AN ALLOW-LIST: a status this table does not name (and
+// WHAT EACH STATUS MEANS AND ALLOWS (#488, #1335) — ONE TABLE for the row's buttons and the legend
+// under the list, so the two cannot disagree, and the SERVER's: it is the vocabulary's
+// `requirement_statuses` (`product/corpus.py`), in the order a list is read, each with the acts it
+// allows by their catalogue names. AN ALLOW-LIST: a status this table does not name (and
 // `superseded`, `dropped`) gets only Ask. Before it, every status but `dropped` and `accepted`
 // drew Accept and Drop, so a superseded text offered to be agreed in place of its replacement.
 function reqStatusRules(){
-  return{
-    proposed:{meaning:"a person asked for it and nobody has agreed it yet",allows:"Accept or Drop",acts:["accept","drop"]},
-    observed:{meaning:"read off the code; nobody has confirmed it",allows:"Accept or Drop",acts:["accept","drop"]},
-    accepted:{meaning:"agreed by a person: the promise the factory defends",allows:"Break down… to file its work",acts:["breakdown"]},
-    superseded:{meaning:"a newer text replaced it",allows:"nothing — read the text that replaced it",acts:[]},
-    dropped:{meaning:"decided against, and nothing replaces it",allows:"nothing",acts:[]},
-  };
+  const rules={};
+  for(const r of (VOCAB.requirement_statuses||[]))rules[r.status]=r;
+  return rules;
 }
 // WHAT WAS FILED FOR A REQUIREMENT, AS COUNTS (#488): the cards citing it, each with where it
 // stands, and how many fronts its last breakdown left out — never the breakdown's sentences,
@@ -2427,20 +2425,21 @@ function paintRequirements(){
     const st=String(r.status||"");
     const cls=st==="accepted"?"ok":st==="observed"?"warn":"dim";
     const allowed=(rules[st]&&rules[st].acts)||[];
-    // AN ACCEPTED ROW KEEPS ONE ACT (#182): the breakdown, asked for by a person. An acceptance
+    // AN ACCEPTED ROW KEEPS THE BREAKDOWN (#182), asked for by a person, and the Drop that takes
+    // the promise back (#1335: the server's table says it, `product_drop` does it). An acceptance
     // files the work on its own — except for a requirement read off the code, which describes what
     // is already built and rightly gets none. This is the way through when that text was edited
     // into more than the code does, and the retry when an automatic breakdown filed nothing.
     const ask=`<button class="btn sm ghost" data-act="pvAbout" data-n="${esc(r.number)}" title="ask the product role about this requirement">Ask</button>`;
     const acts=ask
-      +(allowed.includes("breakdown")?`<button class="btn sm plain" data-act="breakDownRequirement" data-n="${esc(r.number)}" title="file the units of work for this requirement onto the board">Break down…</button>`:"")
-      +(allowed.includes("accept")?`<button class="btn sm" data-act="acceptRequirement" data-n="${esc(r.number)}">Accept</button>`:"")
-      +(allowed.includes("drop")?`<button class="btn sm plain" data-act="dropRequirement" data-n="${esc(r.number)}">Drop</button>`:"");
+      +(allowed.includes("product_break_down")?`<button class="btn sm plain" data-act="breakDownRequirement" data-n="${esc(r.number)}" title="file the units of work for this requirement onto the board">Break down…</button>`:"")
+      +(allowed.includes("product_accept")?`<button class="btn sm" data-act="acceptRequirement" data-n="${esc(r.number)}">Accept</button>`:"")
+      +(allowed.includes("product_drop")?`<button class="btn sm plain" data-act="dropRequirement" data-n="${esc(r.number)}">Drop</button>`:"");
     // WHAT WAS FILED STAYS HERE (#564, #488), beside the retry, as counts: the reply that said it
     // was a toast, gone in seconds, and the row looked like everything had been filed.
     const line=reqFiledLine(r);
     const missing=Number(r.filed&&r.filed.not_filed)||0;
-    const filedLine=(line?`<div class="sub" style="${missing?"color:var(--warn);":""}margin-top:4px">${line}${missing&&allowed.includes("breakdown")?" — <b>Break down…</b> files what is missing.":""}</div>`:"")
+    const filedLine=(line?`<div class="sub" style="${missing?"color:var(--warn);":""}margin-top:4px">${line}${missing&&allowed.includes("product_break_down")?" — <b>Break down…</b> files what is missing.":""}</div>`:"")
       +reqNotFiledWhy(r);
     return `<div class="row">
       <span class="tk">${esc(r.number)}</span>

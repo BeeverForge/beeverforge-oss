@@ -9,7 +9,7 @@ means or allows.
 
 THE RULE THIS FILE HOLDS:
   1. each action appears only for a status it applies to: Accept and Drop for proposed and
-     observed, Break down… for accepted, none of the three for superseded, dropped or a status
+     observed, Break down… and Drop for accepted, none of the three for superseded, dropped or a status
      the page does not know; Ask stays on every row;
   2. the page draws a legend of what each status means and allows, from the same table;
   3. the requirements read sends, per requirement, the cards that cite it and how many fronts
@@ -30,6 +30,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from beeverforge.product.corpus import status_words
 from tests.test_a_refusal_is_not_an_answer import run
 
 ACME = SimpleNamespace(name="acme", language="pt-BR")
@@ -48,7 +49,9 @@ ACTS = ("acceptRequirement", "dropRequirement", "breakDownRequirement")
 def _painted(reqs) -> str:
     return run("nodes['#prodReqs']=node();nodes['#prodCount']=node();paintRequirements();"
                "return nodes['#prodReqs'].innerHTML", "paintRequirements", *HELPERS,
-               stubs=f"let _prod={{reqs:{json.dumps(reqs)},reqFindings:[]}};")
+               stubs=f"let _prod={{reqs:{json.dumps(reqs)},reqFindings:[]}};"
+                     # the words the page is handed at render time (#1335)
+                     f"const VOCAB={{requirement_statuses:{json.dumps(status_words())}}};")
 
 
 def _acts(status: str) -> set[str]:
@@ -68,7 +71,8 @@ def test_an_unknown_status_shows_only_ask():
 @pytest.mark.parametrize("status,acts", [
     ("proposed", {"acceptRequirement", "dropRequirement"}),
     ("observed", {"acceptRequirement", "dropRequirement"}),
-    ("accepted", {"breakDownRequirement"}),
+    # an accepted requirement can still be dropped: `product_drop` takes the promise back (#1335)
+    ("accepted", {"breakDownRequirement", "dropRequirement"}),
     ("dropped", set()),
 ])
 def test_each_status_shows_only_the_actions_it_allows(status, acts):

@@ -1176,6 +1176,57 @@ def _size_at(served: Path, commit: str, path: str) -> int | None:
     return int(first) if first.isdigit() else None
 
 
+#: The files of one commit of one checkout, per process: `(checkout, commit)` — what `files_for`
+#: answers. A commit's tree never changes, so nothing is ever stale; small, as `_REACH` is.
+_FILES: BoundedDict[tuple[str, str], list[str]] = BoundedDict(16)
+
+
+def files_for(project, ticket=None) -> list[str] | None:
+    """THE FILES OF THE PRODUCT'S DOCUMENTS A RUN OF `ticket` WOULD BE LENT, by path — the same
+    tree `reach_for` asks (`_tree_to_lend`, the head), listed whole and bounded by `FILES_MAX`.
+    What a card names WITHOUT A PATH is looked up here by its name (`contract.supplied`: "the
+    supplied LG-07 CSV files"); a file attached to the requirement is filed in this tree.
+
+    None when the project names no context repository, or it could not be read or listed (said
+    in the log), or the listing was CUT at `FILES_MAX` (a listing that is not the whole tree cannot
+    say a file is not there): a tree nobody could list whole is never "it is not there". One
+    listing per commit."""
+    docs = docs_repo_of(project)
+    if not docs:
+        return None
+    served, why = _served(project, None)
+    if served is None:
+        log.warning("BEEVERFORGE_PRODUCT_MATERIAL_UNREAD project=%s — %s; the material a card "
+                    "names without a path is not looked for this time",
+                    getattr(project, "name", "?"), why)
+        return None
+    commit = _tree_to_lend(served)
+    if not commit:
+        return _whole(_listing(served), project)
+    key = (str(served), commit)
+    if key not in _FILES:
+        files = _listing_at(served, commit)
+        if files is None:
+            log.warning("BEEVERFORGE_PRODUCT_MATERIAL_UNREAD project=%s — the tree of %s could not "
+                        "be listed; the material a card names without a path is not looked for",
+                        getattr(project, "name", "?"), commit[:12])
+            return None
+        _FILES[key] = files
+    return _whole(_FILES[key], project)
+
+
+def _whole(files: list[str], project) -> list[str] | None:
+    """`files`, or None when it is as long as the bound: a listing that stopped at `FILES_MAX` may
+    not hold what a card names, and "not in the listing" must never mean "not there"."""
+    if len(files) >= FILES_MAX:
+        log.warning("BEEVERFORGE_PRODUCT_MATERIAL_UNREAD project=%s — the listing of the product's "
+                    "documents reached %d files and is not the whole tree; the material a card "
+                    "names without a path is not looked for", getattr(project, "name", "?"),
+                    FILES_MAX)
+        return None
+    return files
+
+
 def _text_at(served: Path, commit: str, path: str) -> str | None:
     """The text of `path` in `commit`'s tree, or None when it holds no such file — or when it is one
     that is never lent, whatever way it is spelled (`_readable`). EVERY READ OF THE REPOSITORY'S

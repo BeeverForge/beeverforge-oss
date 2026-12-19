@@ -182,9 +182,8 @@ MUTATIONS = [
      "    if approvals.list_approvers():\n        return refused(DENIED,",
      "    if False:\n        return refused(DENIED,"),
 
-    ("the synchronous release path asks the gate about nobody", CATALOG,
-     "    if not verify_approver(approver, password, manifest.prod_approvers):\n"
-     "        return _approval_denied(approver)",
-     "    if not verify_approver(approver, password, manifest.prod_approvers):\n"
-     "        return _approval_denied()"),
+    # Both release rows ask `_who_approves` since the approver became the signed-in person, so
+    # the anchor is the one call to the gate's sentence, not the lines of a row around it.
+    ("the release paths ask the gate about nobody", CATALOG,
+     "return _approval_denied(approver)", "return _approval_denied()"),
 ]
