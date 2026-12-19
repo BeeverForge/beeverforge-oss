@@ -211,7 +211,8 @@ def test_the_doctor_warns_that_the_permission_is_missing(checkout):
                 if f.check == "ci_read"], "a repository with nothing missing has no such line"
 
 
-@pytest.mark.parametrize("granted", [{"actions": "read"}, {"actions": "write"}, None])
+@pytest.mark.parametrize("granted", [{"checks": "read", "actions": "read"},
+                                     {"checks": "read", "actions": "write"}, None])
 def test_the_doctor_says_nothing_of_a_permission_held_or_not_read(checkout, granted):
     from beeverforge.adapters.forge.base import unread_checks_of
 
