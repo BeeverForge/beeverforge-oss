@@ -105,4 +105,14 @@ MUTATIONS = [
 
     ("a breakdown of only cards that were there says it made none", CONFIRM,
      "    made = fresh or landed\n", "    made = fresh\n"),
+
+    # ── the notice never states the limit, whatever its id holds (#1337) ────────────────────
+    ("the operators' notice states the limit in characters", VOICE,
+     "\"rodada da quebra: {why}\"),", "\"rodada da quebra: {why} (80 caracteres)\"),"),
+
+    ("the operators' notice states the limit as a bare number", VOICE,
+     "\"rodada da quebra: {why}\"),", "\"rodada da quebra: {why} (no máximo 80)\"),"),
+
+    ("the limit is looked for in the notice's id again, so a day decides the suite", TEST,
+     "    return text.replace(its_id, \"\")\n", "    return text\n"),
 ]
