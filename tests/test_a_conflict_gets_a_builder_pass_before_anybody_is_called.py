@@ -219,7 +219,7 @@ def test_a_conflict_the_builder_resolves_is_merged_published_and_merged_by_the_p
     result = runner.run("#41")
 
     assert result.state is JobState.DONE and forge.merged, result.note
-    assert not any("On hold" in c for c in tracker.comments), tracker.comments
+    assert not any("on hold" in c for c in tracker.comments), tracker.comments
     # the branch on the forge ends in the merge of the base, with both sides' lines and no marker
     tip = _branch_tip(origin)
     assert len(_git("rev-list", "--parents", "-n", "1", tip, cwd=origin).split()) == 3
