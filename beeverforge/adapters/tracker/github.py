@@ -3,7 +3,7 @@
 The board must move: when a project is registered with a GitHub Projects board
 (owner + number), each state transition moves the card's Status column. Without a
 board configured, the state falls back to a single transitioning `beeverforge:<state>`
-label. Runs as the bot when a token is provided (GH_TOKEN), else ambient auth.
+label. Runs as the bot when a token is provided (`github_host.gh_env`), else ambient auth.
 """
 
 from __future__ import annotations
@@ -11,11 +11,11 @@ from __future__ import annotations
 import json
 import logging
 import math
-import os
 import subprocess
 import time
 from collections.abc import Callable
 
+from beeverforge.adapters import github_host
 from beeverforge.adapters.github_cli import (
     BODY_LIMIT,
     argv_too_long,
@@ -167,10 +167,7 @@ class GitHubIssuesTracker(TrackerAdapter):
         return credential_of(self)
 
     def _env(self) -> dict[str, str]:
-        env = dict(os.environ)
-        if self.token:
-            env["GH_TOKEN"] = self.token
-        return env
+        return github_host.gh_env(self.token)
 
     _RATE_MARKERS = ("rate limit", "abuse detection", "submitted too quickly", "retry your request")
 
@@ -697,11 +694,8 @@ class GitHubIssuesTracker(TrackerAdapter):
 
         `GH_HOST` because a GitHub Enterprise deployment is not on github.com, and a link there is
         not merely dead: a same-named repository on the public site may belong to somebody else."""
-        import os
-
         repo, num = self._locate(ref)
-        host = (os.environ.get("GH_HOST") or os.environ.get("GITHUB_HOST") or "github.com").strip()
-        return f"https://{host}/{repo}/issues/{num}"
+        return f"https://{github_host.host()}/{repo}/issues/{num}"
 
     def item_space(self, ticket: Ticket) -> tuple[str, str] | None:
         """Where this card's `#N` is unique: the CARD's repository on this host (#167).
@@ -712,10 +706,8 @@ class GitHubIssuesTracker(TrackerAdapter):
         agree exactly when a pull request's `#12` would name this card. Lower-cased because GitHub
         names are case-insensitive and a spelling difference must not read as another repository.
         See `contracts/item_space.py`."""
-        from beeverforge.adapters.tracker.github_project import _gh_host
-
         repo = (str(getattr(ticket, "repo", "") or "") or self.repo or "").strip().strip("/")
-        return ("github", f"{_gh_host()}/{repo}".lower()) if repo else None
+        return ("github", f"{github_host.host()}/{repo}".lower()) if repo else None
 
     def budget(self) -> Budget:
         """The rate limit of the credential this tracker holds — the worst of graphql/core.
