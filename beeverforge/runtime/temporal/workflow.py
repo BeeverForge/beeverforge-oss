@@ -342,7 +342,8 @@ def _an_attempt_past_its_limit(exc: BaseException, params: JobParams) -> RunResu
     branch = job_branch(params.issue, change=params.change)
     return RunResult(
         ticket_id=params.issue, state=JobState.ON_HOLD, branch=branch,
-        note=(f"the agent pass ran past its {ACTIVITY_CEILING / 3600:g} h limit and was ended; "
+        # NO NUMBER: a job begun before an upgrade ran under the ceiling its history recorded
+        note=("the attempt ran past its time limit and was ended; "
               f"what it had written is kept on `{branch}` once its push lands (the journal says "
               "whether it did), and Resume continues from that branch — from the base if nothing "
               "reached it"),

@@ -169,6 +169,10 @@ _CACHES = {
     ("beeverforge/runtime/temporal/activities.py", "_UNREAD_LOOKS"):
         "a `BoundedDict(1024)`: one per waiting card and the card it could not read, taken out the "
         "first time it is read",
+    # #872 — the attempt at work on each job of this worker, right now
+    ("beeverforge/runtime/temporal/activities.py", "_AT_WORK"):
+        "a key is added by the thread that does the job's work and removed in its `finally`, so it "
+        "never holds more than the worker has threads — bounded by the code, never by traffic",
     # lot 6 — the conversations a summary is being written for, in this process, right now
     ("beeverforge/memory/thread.py", "_BUSY"):
         "a key is added only after one of `_SLOTS` (2) bounded-semaphore slots is taken and removed "

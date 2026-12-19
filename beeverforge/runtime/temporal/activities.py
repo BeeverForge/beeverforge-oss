@@ -19,11 +19,13 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import contextvars
+import dataclasses
 import json
 import logging
 import re as _re_module
 import shutil
 import subprocess
+import threading
 import time
 from collections.abc import Callable, Sequence
 from functools import partial
@@ -337,6 +339,87 @@ _A_REMOTE_BOX_ENDS_WITHIN = 60.0
 #: one of them hears the stop without being handed it. None outside such an activity.
 _THE_STOP: contextvars.ContextVar[Stop | None] = contextvars.ContextVar("the_stop", default=None)
 
+
+@dataclasses.dataclass(eq=False)
+class _Attempt:
+    """One activity's work on a job, for as long as its THREAD runs (#872): the engine giving an
+    attempt up ends its coroutine, and its thread goes on until it hears its stop."""
+
+    stop: Stop
+    over: threading.Event = dataclasses.field(default_factory=threading.Event)
+
+
+#: The attempt at work on each job on this worker, by (project, card). One entry, because every
+#: activity of a job — its run, a repair, an adjust, a re-review — uses the job's one box.
+_AT_WORK: dict[tuple[str, str], _Attempt] = {}
+_AT_WORK_LOCK = threading.Lock()
+
+#: How many looks, of how many seconds, a new attempt gives the earlier one to end: what a
+#: timed-out one may take to keep its work, and a stopped one's minute. The activity beats between
+#: two looks, well inside its heartbeat window.
+_LOOKS_FOR_THE_EARLIER, _A_LOOK = 36, 10.0
+
+
+def _the_job_of(box) -> tuple[str, str]:
+    return box.project, str(box.issue).lstrip("#")
+
+
+def _at_work(box, stop: Stop, fn):
+    """`fn`, seen at work on its job from its thread's first step to its last."""
+    def work():
+        mine, job = _Attempt(stop), _the_job_of(box)
+        with _AT_WORK_LOCK:
+            _AT_WORK[job] = mine
+        try:
+            return fn()
+        finally:
+            with _AT_WORK_LOCK:
+                if _AT_WORK.get(job) is mine:  # a remote retry may be at work beside it by now
+                    del _AT_WORK[job]
+            mine.over.set()
+
+    return work
+
+
+async def _the_earlier_attempt_ends(box, detail: str) -> None:
+    """End the earlier attempt of this job on this worker, its thread and its box, before this one
+    starts (#872). Both use one box name and one branch: a resumed job removed the box from under
+    the thread still working in it, whose `make setup` then exited 137.
+
+    ASKED TO KEEP ITS WORK, unless a person stopped its job: the engine gave the attempt up and the
+    job goes on, and its branch is where this one starts. One already told is only waited for: a
+    second request would close the window it keeps its work in.
+
+    ON A REMOTE BOX ONLY A STOPPED JOB'S IS WAITED FOR, whose task its stop is ending. Any other is
+    a retry, and the launcher hands it the task that is running.
+
+    ONE THAT WILL NOT END REFUSES THIS ONE, in a sentence the job parks with: two attempts at work
+    in one box is the defect. A dead worker's attempt is not seen here, and died with it."""
+    with _AT_WORK_LOCK:
+        earlier = _AT_WORK.get(_the_job_of(box))
+    if earlier is None:
+        return
+    from beeverforge.runtime.temporal.io import default_sandbox
+
+    stopped = await asyncio.to_thread(earlier.stop.confirm) and not earlier.stop.keep
+    if not stopped and installed_box_traits(box.sandbox or default_sandbox()).remote:
+        return
+    activity.logger.warning("BEEVERFORGE_EARLIER_ATTEMPT %s — an earlier attempt of this job is "
+                            "still at work on this worker: it is ended first", detail)
+    if not earlier.stop.requested:
+        await asyncio.to_thread(earlier.stop.request, "a new attempt of its job started",
+                                keep=True)
+    for _ in range(_LOOKS_FOR_THE_EARLIER):
+        activity.heartbeat(f"{detail} — waiting for the earlier attempt to end")
+        if await asyncio.to_thread(earlier.over.wait, _A_LOOK):
+            return
+    raise ApplicationError(
+        "an earlier attempt of this job is still at work on this worker and did not end within "
+        f"{_LOOKS_FOR_THE_EARLIER * _A_LOOK / 60:g} minutes of being told to, so this one was not "
+        "started: both would work in the same box. Resume tries again; if it says this again, "
+        "restart the worker.", type="EarlierAttemptAtWork", non_retryable=True)
+
+
 _WHY_THE_WORK_ENDS = {
     "not_found": "its workflow was ended in the engine (a stop)",
     "cancel_requested": "its workflow cancelled it",
@@ -551,7 +634,11 @@ async def _heartbeat_while(fn, detail: str, *, tick=None, stop=None, box=None) -
     alive, and it is issued whether or not the tick succeeded.
 
     `stop` is what `fn` hears when the job is stopped (`_THE_STOP`), and `box` the activity's
-    input, which names the job whose task on a remote box then has to end (#452)."""
+    input, which names the job whose task on a remote box then has to end (#452) and whose earlier
+    attempt has to end first (#872)."""
+    if stop is not None and box is not None:
+        await _the_earlier_attempt_ends(box, detail)
+        fn = _at_work(box, stop, fn)
     if stop is not None:
         # THE RUNNER ASKS THE ENGINE BEFORE IT PUBLISHES (review of #453): a heartbeat reaches the
         # server at most once a throttled minute, and a terminate is heard only then
