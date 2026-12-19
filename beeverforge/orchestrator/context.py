@@ -38,6 +38,7 @@ from beeverforge.adapters.agent.base import (
 from beeverforge.contracts import Manifest, Ticket
 from beeverforge.knowledge import load_agent_knowledge
 from beeverforge.orchestrator import operator_guidelines
+from beeverforge.orchestrator.session_tests import how_to_test
 from beeverforge.orchestrator.size_rule import read_size_rule, rule_block
 from beeverforge.policy.profiles import ResolvedProfile
 from beeverforge.product.readiness import docs_folders, document_in_the_repository
@@ -889,6 +890,7 @@ def build_context(
             _with_moved_records_followed(ticket, records), docs_folders(manifest)),
         records_index=records_index(records),
         delivery=delivery,
+        how_to_test=how_to_test(manifest),
     )
 
 

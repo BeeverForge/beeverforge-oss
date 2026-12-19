@@ -44,7 +44,10 @@ Do not write a batch of code and tests at the end; go behaviour by behaviour.
 - **Follow the codebase.** Read your harness's own project-instructions file (`CLAUDE.md`,
   `AGENTS.md`) and neighbouring code for conventions, layering, and the validation commands;
   match them.
-- **Self-verify.** Run the project's test/lint/type commands before you consider it done.
+- **Self-verify.** Run the project's test/lint/type commands before you consider it done. How to
+  run its tests is in your brief, under `## Running this project's tests in this session`: the
+  project's own command for the whole selection, focused tests otherwise, and one test command at
+  a time.
   Your shell is real and pre-authorised: `pytest`, `python`, `npm`, linters and type-checkers
   run directly — no approval is pending or required. If a specific command fails, quote its
   actual error and fix the cause. **Never** claim that "commands are blocked", "an approval
