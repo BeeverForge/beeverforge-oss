@@ -292,12 +292,13 @@ def test_an_invitation_to_both_areas_is_refused_as_the_administrators(local):  #
     assert "administrator" in out.message and local.rows == [], out.message
 
 
-def test_the_shell_invites_to_the_board(local):  # noqa: F811
+def test_the_shell_invites_to_the_board(local, monkeypatch):  # noqa: F811
     from typer.testing import CliRunner
 
     from beeverforge.cli import app
     from beeverforge.identity.people import PeopleStore
 
+    monkeypatch.setattr("getpass.getuser", lambda: "roberto")
     r = CliRunner().invoke(app, ["people", "invite", "leo@acme.example", "--board"])
 
     assert r.exit_code == 0 and "(the board only)" in r.output, r.output

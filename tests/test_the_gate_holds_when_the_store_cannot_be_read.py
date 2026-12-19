@@ -349,8 +349,10 @@ def test_logout_still_signs_the_browser_out_and_says_what_it_could_not_do(broken
 
 # ── the shell and the action row ────────────────────────────────────────────────────────────────
 
-def test_the_shell_says_unreadable_and_not_nobody_yet(broken):
+def test_the_shell_says_unreadable_and_not_nobody_yet(broken, monkeypatch):
     from beeverforge.cli import app as cli
+
+    monkeypatch.setattr("getpass.getuser", lambda: "roberto")
 
     listed = CliRunner().invoke(cli, ["people", "list"])
     assert listed.exit_code == 1, listed.output

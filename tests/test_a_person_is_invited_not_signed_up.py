@@ -471,8 +471,17 @@ def test_on_an_sso_deployment_the_registration_link_is_a_404(local, monkeypatch)
 def test_the_shell_prints_the_link_once_and_names_who_vouched(local, monkeypatch, caplog):
     from typer.testing import CliRunner
 
+    from beeverforge import actions
     from beeverforge.cli import app
 
+    acted: list = []
+    perform = actions.perform
+
+    async def watched(name, *, by, **params):
+        acted.append((name, by))
+        return await perform(name, by=by, **params)
+
+    monkeypatch.setattr(actions, "perform", watched)
     monkeypatch.setattr("getpass.getuser", lambda: "roberto")
     with caplog.at_level("INFO"):
         r = CliRunner().invoke(app, ["people", "invite", "ana@acme.example", "--product",
@@ -481,8 +490,12 @@ def test_the_shell_prints_the_link_once_and_names_who_vouched(local, monkeypatch
     assert "/auth/register?invite=" in r.output and "roberto" in r.output
     token = r.output.split("invite=")[1].split()[0]
     assert PeopleStore().invitation_for(token).groups == (PRODUCT_GROUP,)
-    # the invitation's voucher and the audit line's actor are both the login (ADR-0057 D3)
+    # the invitation's voucher and the audit record's actor are both the login (ADR-0057 D3). The
+    # record is the action layer's log line, the only one this tree keeps; the actor it is made
+    # from is checked whole, since the line prints one name where an actor has an id and a display
     assert PeopleStore().invitation_for(token).by == "roberto"
+    [(row, by)] = acted
+    assert (row, by.id, by.display, by.via) == ("people_invite", "roberto", "roberto", "cli")
     assert "action=people_invite by=roberto (via cli) ok=True" in caplog.text
 
     listed = CliRunner().invoke(app, ["people", "list"])
@@ -495,6 +508,7 @@ def test_a_sink_that_keeps_nothing_is_refused_at_the_shell_by_name(local, monkey
 
     from beeverforge.cli import app
 
+    monkeypatch.setattr("getpass.getuser", lambda: "roberto")
     monkeypatch.setattr(people, "sink_is_durable", _REAL_SINK_IS_DURABLE)
     monkeypatch.setattr("beeverforge.observability.registry.metrics_sink_kind", lambda: "null")
 
