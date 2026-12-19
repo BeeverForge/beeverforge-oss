@@ -14405,8 +14405,8 @@ def _the_context_step(name: str) -> dict | None:
     seed that failed once is finished by the next run (review of #106). A failure is said and
     never raised: the registration before it is worth keeping. Moved from `beeverforge project
     init` with the command (#741)."""
-    from beeverforge.adapters.forge.base import RepositoryCreatingForge
     from beeverforge.adapters.forge.registry import build_forge
+    from beeverforge.contracts.forge_capabilities import can
     from beeverforge.product.onboard import seed_context_repository
     from beeverforge.registry import ProjectRegistry
 
@@ -14414,7 +14414,7 @@ def _the_context_step(name: str) -> dict | None:
     try:
         project = ProjectRegistry().get(name)
         forge = build_forge(project)
-        if not isinstance(forge, RepositoryCreatingForge):
+        if not can(forge, "create_repository"):
             return None
         created, where = seed_context_repository(project, docs, sources=[name])
         there = where or forge.clone_url(docs)

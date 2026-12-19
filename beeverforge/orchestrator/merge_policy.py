@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from beeverforge.adapters.forge.base import ReviewEvent
 from beeverforge.contracts import Manifest, ReviewResult, RunResult
+from beeverforge.contracts.forge_capabilities import can, cannot
 from beeverforge.contracts.review import not_a_verdict, unread_words
 from beeverforge.policy.profiles import ResolvedProfile
 
@@ -370,6 +371,15 @@ def a_check_may_settle(result: RunResult) -> bool:
         return the_plan_holds(result) and not the_plan_holds_for_a_person(result)
     return (result.review is not None and _not_verified(result.review)
             and not verified_in_its_kind(result))
+
+
+def named_check_unread(manifest: Manifest, result: RunResult, forge: object) -> str:
+    """Why the check `merge_verified_by` names does not settle a change that is NOT VERIFIED: the
+    forge cannot read it (#1299). "" when the forge can, or when no check could settle it."""
+    if (manifest.merge_policy != "auto" or not manifest.merge_verified_by
+            or not a_check_may_settle(result) or can(forge, "named_check")):
+        return ""
+    return f" ({cannot(forge, 'named_check')})"
 
 
 def _not_verified(review: ReviewResult) -> bool:

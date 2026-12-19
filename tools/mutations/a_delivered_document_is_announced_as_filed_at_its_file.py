@@ -62,7 +62,7 @@ MUTATIONS = [
      "        if not at_its_page or \"/_git/\" not in where:\n", "        if True:\n"),
 
     ("a link is given to whatever version the branch has now", BASE,
-     "    if not callable(ask) or not path or not commit:\n", "    if not callable(ask) or not path:\n"),
+     "    if ask is None or not path or not commit:\n", "    if ask is None or not path:\n"),
 
     # ── 3. filed, never live ───────────────────────────────────────────────────────────────────
     ("a design record is said to be in the product", FOLLOWUP,

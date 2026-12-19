@@ -312,6 +312,16 @@ class GitHubForge(ForgeAdapter):
     #: What this forge is called in a sentence a person or an agent reads (`base.display_name`).
     display_name = "GitHub"
 
+    #: WHAT THIS FORGE CAN DO BEYOND THE PORT (`contracts/forge_capabilities.py`, #1299). The core
+    #: asks for nothing that is not here, and a contract test holds each name.
+    capabilities = frozenset({
+        "merge_gates", "named_check", "check_findings", "rerun_failed", "rerun_check",
+        "review_comments", "answer_threads", "pr_ended_by", "claims", "release_claims",
+        "changed_files", "file_link", "deploy_history", "run_contents", "test_run",
+        "change_requests", "releases", "create_repository", "branch_protection",
+        "credential_permissions", "published_releases",
+    })
+
     #: GRAPHQL POINTS ONE DELIVERY PAGE COSTS (#935). GitHub charges a query by the nodes it may
     #: return — each connection's `first` over 100, rounded up, summed — and `_MERGED_QUERY` and
     #: `_RELEASES_QUERY` each ask ONE connection of at most 100 nodes with nothing nested in it:

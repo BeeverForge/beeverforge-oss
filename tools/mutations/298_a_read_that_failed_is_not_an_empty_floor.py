@@ -54,8 +54,8 @@ MUTATIONS = [
      "'error': str(exc), 'jobs': []})}"),
 
     ("a review timeline that could not be read reaches the page as one with no reviews", APP,
-     'lambda **_: [])(pr=ref), default=None),',
-     'lambda **_: [])(pr=ref), default=[]),'),
+     'lambda **_: []))(pr=ref),\n                       default=None),',
+     'lambda **_: []))(pr=ref),\n                       default=[]),'),
 
     # ── claim 2: the page keeps what it last knew, and marks it ───────────────────────────────
     ("THE DEFECT ON THE PAGE: a frame that could not read the list clears the floor", PANEL,

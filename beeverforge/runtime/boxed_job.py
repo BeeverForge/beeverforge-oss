@@ -370,10 +370,10 @@ def _told_the_declared_checks(forge, project):
     A MANIFEST THAT CANNOT BE READ IS SAID, AND THE CHECKS ARE READ AS BEFORE: a declared check
     then holds as one with no failure log, which is what it did before the declaration existed —
     never a dead box over a declaration it cannot see."""
-    from beeverforge.contracts.checks import tell_declared_checks
+    from beeverforge.contracts.checks import reads_findings, tell_declared_checks
     from beeverforge.loader import load_manifest
 
-    if not callable(getattr(type(forge), "check_findings_why", None)):
+    if not reads_findings(forge):
         return forge  # nothing to tell a forge that cannot read findings, and no manifest read
     try:
         manifest = load_manifest(project, repo_root=Path(project.repo_path))

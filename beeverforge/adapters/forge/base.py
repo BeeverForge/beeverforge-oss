@@ -16,6 +16,8 @@ from typing import Literal, Protocol, runtime_checkable
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from beeverforge.contracts.forge_capabilities import asked, can, cannot
+
 log = logging.getLogger("beeverforge.forge")
 
 ReviewEvent = Literal["approve", "comment", "request-changes"]
@@ -705,9 +707,9 @@ class RepositoryCreatingForge(Protocol):
     A SEPARATE PROTOCOL, ON PURPOSE — the `ConfirmingChannel` pattern, for the same reason. The
     core surface above is what the platform needs of every forge; this is a capability only some
     have, and some deployments will deliberately withhold it. Folding it into `ForgeAdapter` would
-    make every adapter and every test double claim an ability they may not have, and an
-    `isinstance` check that lies is worse than one that says no. Callers ask
-    `isinstance(forge, RepositoryCreatingForge)` and say so plainly when the answer is no.
+    make every adapter and every test double claim an ability they may not have, and a check that
+    lies is worse than one that says no. Callers ask `can(forge, "create_repository")`
+    (`contracts/forge_capabilities.py`, #1299) and say so plainly when the answer is no.
 
     WHY THE CORE NEEDS IT AT ALL — the justification the three-method rule demands. #99 slice 2b:
     the product role must write requirements somewhere, and `ProductConfig.docs_repo` is required
@@ -764,9 +766,9 @@ def merge_gates_of(forge: object, base: str) -> list[dict] | GatesNotListed | No
     A ROW CAPABILITY, NOT A PORT METHOD. A forge that can enumerate its gates before any pull
     request exists answers `merge_gates(base=...)` with the same typed rows `pr_checks` carries,
     minus a state — `{name, blocking, kind, remedy}` — and `[]` for "asked, and there are none".
-    It is asked with `getattr`, the way `closing_keyword` and `checks_are_typed` are: the honest
-    answer for a forge that has no such listing is an ABSENCE, and widening the Protocol would
-    make every add-on and every double claim one.
+    It is asked through what the row declares (`contracts/forge_capabilities.py`, #1299): the
+    honest answer for a forge that has no such listing is an ABSENCE, and widening the Protocol
+    would make every add-on and every double claim one.
 
     `None` IS TWO THINGS THE CALLER TREATS ALIKE: the row has no way to list them, or the read
     failed. Both mean "not known here", and neither may read as "there are none" — the diagnostic
@@ -775,8 +777,8 @@ def merge_gates_of(forge: object, base: str) -> list[dict] | GatesNotListed | No
     A ROW THAT KNOWS WHY raises `GatesNotListed`, and it is handed on AS A VALUE (#206): still
     "not a list" to a caller that asks nothing more, so nothing written against the two answers
     above changes, and the reason is there for the one that says it to a person."""
-    ask = getattr(forge, "merge_gates", None)
-    if not callable(ask):
+    ask = asked(forge, "merge_gates")
+    if ask is None:
         return None
     try:
         rows = ask(base=base)
@@ -799,8 +801,8 @@ def head_sha_of(forge: object, pr: str) -> str:
     """The SHA of `pr`'s HEAD commit, or "" when it could not be read or this forge cannot read it
     (#1200). A row capability like `head_check_of`: the SHA the named check is asked of is the
     one the merge is then pinned to (`force_merge_at`), so the two reads cannot disagree."""
-    ask = getattr(forge, "pr_head_sha", None)
-    if not callable(ask):
+    ask = asked(forge, "pr_head_sha")
+    if ask is None:
         return ""
     try:
         sha = ask(pr=pr)
@@ -817,12 +819,12 @@ def head_check_of(forge: object, pr: str, check: str, head: str = "") -> str:
     `unreadable` (the read failed, or this forge cannot make it). With `head`, on that commit:
     the one `head_sha_of` read, so the merge can be pinned to the commit the check passed on.
 
-    A ROW CAPABILITY, NOT A PORT METHOD, asked with `getattr` as `merge_gates_of` is: a forge that
+    A ROW CAPABILITY, NOT A PORT METHOD, declared as `named_check` (#1299): a forge that
     does not read a commit's statuses has no answer, and the honest one is `unreadable`. Only
     `success` ever settles anything; every other word, this one's own failure included, leaves
     the merge where it was."""
-    ask = getattr(forge, "pr_head_check", None)
-    if not callable(ask):
+    ask = asked(forge, "pr_head_check")
+    if ask is None:
         return "unreadable"
     try:
         said = ask(pr=pr, check=check, head=head) if head else ask(pr=pr, check=check)
@@ -841,12 +843,12 @@ def force_merge_at(forge: object, pr: str, head: str) -> None:
     RAISES, as `force_merge` does, when the merge is refused — and when this forge cannot pin a
     merge to a head at all, or no head is given: merging unpinned is exactly the merge of an
     unchecked commit this exists to refuse."""
-    pinned = getattr(forge, "force_merge_pinned", None)
+    pinned = asked(forge, "force_merge_pinned")
     if not head:
         raise RuntimeError(f"no head commit to pin the merge of {pr} to — not merged")
-    if not callable(pinned):
-        raise RuntimeError(f"{type(forge).__name__} cannot pin a merge to a head commit — "
-                           f"{pr} is not merged by the named check; a person merges it")
+    if pinned is None:
+        raise RuntimeError(f"{pr} is not merged: the merge cannot be pinned to its head commit, "
+                           f"because {cannot(forge, 'named_check')}")
     pinned(pr=pr, head=head)
 
 
@@ -879,7 +881,7 @@ class CommentsNotListed(RuntimeError):
 def review_comments_of(forge: object, pr: str) -> list[ReviewComment] | CommentsNotListed:
     """The comments people left on `pr` that still stand, or why they could not be listed (#330).
 
-    A ROW CAPABILITY, NOT A PORT METHOD, asked with `getattr` like `merge_gates`. A row that keeps
+    A ROW CAPABILITY, NOT A PORT METHOD, declared by the row (#1299). A row that keeps
     review threads answers `review_comments(pr=...)`:
       · only what still stands: an unresolved thread, or a person's request for changes that
         has not been withdrawn;
@@ -888,9 +890,9 @@ def review_comments_of(forge: object, pr: str) -> list[ReviewComment] | Comments
     A row without the method is answered BY NAME. So is a read that failed: an unreadable listing
     is not an empty one. A test double is not an answer: only a list counts."""
     name = display_name(forge)
-    ask = getattr(forge, "review_comments", None)
-    if not callable(ask):
-        return CommentsNotListed(f"{name} keeps no review comments this platform can read")
+    ask = asked(forge, "review_comments")
+    if ask is None:
+        return CommentsNotListed(cannot(forge, "review_comments"))
     try:
         rows = ask(pr=pr)
     except CommentsNotListed as said:
@@ -947,10 +949,9 @@ def _on_a_thread(forge: object, method: str, verb: str, pr: str, thread: str,
                  **also: str) -> ThreadAct:
     """The one way both acts are asked. NEVER RAISES, AND NEVER A SUCCESS NOBODY GAVE: only `True`
     is `done`, so a row that answered nothing, or a test double, is a failure with a reason."""
-    ask = getattr(forge, method, None)
-    if not callable(ask):
-        return ThreadAct("unsupported",
-                         f"{display_name(forge)} has no way to {verb} a review thread")
+    ask = asked(forge, method)
+    if ask is None:
+        return ThreadAct("unsupported", cannot(forge, "answer_threads"))
     try:
         said = ask(pr=pr, thread=thread, **also)
         why = "" if said is True else "it did not say the act was done"
@@ -993,8 +994,8 @@ def rerun_failed_of(forge: object, pr: str) -> Reran | RerunRefused | None:
     """Re-run the failed jobs of `pr`'s red blocking checks: the names of the checks re-run, why
     the forge refused, or `None` when the row cannot re-run anything (#756).
 
-    A ROW CAPABILITY, NOT A PORT METHOD, asked with `getattr` like `merge_gates` and
-    `review_comments`. The core calls it — the CI repair re-runs a red check that names no
+    A ROW CAPABILITY, NOT A PORT METHOD, declared by the row (#1299).
+    The core calls it — the CI repair re-runs a red check that names no
     changed file before paying an agent to repair it — so it is not a provider feature leaking
     into a port (CONTRIBUTING, "Widening a port because a provider has a feature"). Two rows
     answer it today (GitHub Actions' `run rerun --failed`, Azure Repos' re-queue of a failed
@@ -1009,8 +1010,8 @@ def rerun_failed_of(forge: object, pr: str) -> Reran | RerunRefused | None:
       · `RerunRefused` — the forge refused, or raised anything else (wrapped, its words kept), or
         answered something that is not a list of names. The call WAS made, so this is not `None`:
         a test double (`MagicMock`) lands here, and is never read as a success."""
-    ask = getattr(forge, "rerun_failed", None)
-    if not callable(ask):
+    ask = asked(forge, "rerun_failed")
+    if ask is None:
         return None
     try:
         names = ask(pr=pr)
@@ -1041,8 +1042,8 @@ def rerun_check_of(forge: object, pr: str, name: str) -> Reran | RerunRefused | 
     NOT `rerun_failed_of` WHEN THE ROW HAS NO `rerun_check` (review of #1334): that re-runs the
     failed jobs of the pull request's red BUILDS, which a declared check is not, so it re-ran
     nothing of the review — or other checks, answered under the review's name as its re-run."""
-    ask = getattr(forge, "rerun_check", None)
-    if not callable(ask):
+    ask = asked(forge, "rerun_check")
+    if ask is None:
         return None
     try:
         names = ask(pr=pr, name=name)
@@ -1166,8 +1167,8 @@ def branch_protection_of(forge: object, branch: str, *, repo: str = "") -> Branc
     ONLY A REAL ANSWER IS BELIEVED: a `BranchProtection`. A row without the capability, a row
     that raised, and a double answering a mock are all "could not read", and none of them may
     read as a protected branch."""
-    ask = getattr(forge, "branch_protection", None)
-    if not callable(ask) or not (branch or "").strip():
+    ask = asked(forge, "branch_protection")
+    if ask is None or not (branch or "").strip():
         return None
     try:
         said = ask(repo, branch)
@@ -1183,8 +1184,8 @@ def credential_permissions_of(forge: object) -> frozenset[str] | None:
 
     A set of strings, or nothing: an empty set is a real answer (granted nothing), and a mock or
     a list of anything else is not one."""
-    ask = getattr(forge, "credential_permissions", None)
-    if not callable(ask):
+    ask = asked(forge, "credential_permissions")
+    if ask is None:
         return None
     try:
         said = ask()
@@ -1209,8 +1210,8 @@ def ci_write_permissions_of(forge: object) -> frozenset[str]:
 def published_releases_of(forge: object, url: str) -> list[str] | None:
     """The published release tags of the repository at `url`, read through `forge`, or None —
     the ONE place generic code asks. Only a list of strings is believed."""
-    ask = getattr(forge, "published_releases", None)
-    if not callable(ask) or not (url or "").strip():
+    ask = asked(forge, "published_releases")
+    if ask is None or not (url or "").strip():
         return None
     try:
         said = ask(url)
@@ -1491,10 +1492,9 @@ class ClaimingForge(Protocol):
 
 def claims_of(forge: object) -> str:
     """`atomic` when `forge`'s row can claim a card (`ClaimingForge`), else `unsupported` — what
-    `doctor` says on the project's `shared_board` line. Asked with `getattr`, like every row
-    capability here: a row that declares nothing has no atomic create."""
-    able = all(callable(getattr(forge, name, None)) for name in ("claim", "claim_holder"))
-    return "atomic" if able and not _a_double(forge) else "unsupported"
+    `doctor` says on the project's `shared_board` line. Read off what the row declares, like every
+    capability here (`contracts/forge_capabilities.py`, #1299)."""
+    return "atomic" if can(forge, "claims") and not _a_double(forge) else "unsupported"
 
 
 def _a_double(forge: object) -> bool:
@@ -1572,8 +1572,7 @@ def card_of_key(key: str) -> str:
 
 
 def _releases(forge: object) -> bool:
-    able = all(callable(getattr(forge, name, None)) for name in ("unclaim", "claims_held"))
-    return able and claims_of(forge) == "atomic"
+    return can(forge, "release_claims") and claims_of(forge) == "atomic"
 
 
 def release_card(forge: object, card: str, me: Holder | None, *,
@@ -1667,8 +1666,7 @@ class RunContentsForge(Protocol):
 
 def lists_a_run(forge: object) -> bool:
     """Whether `forge` can be asked what a run published (`RunContentsForge`)."""
-    return callable(getattr(forge, "run_artefacts", None)) and callable(
-        getattr(forge, "artefact_files", None))
+    return can(forge, "run_contents")
 
 
 #: How a test came out, in every row's words.
@@ -1698,8 +1696,8 @@ class TestResultsForge(Protocol):
 def test_run_of(forge: object, *, run: str, timeout: float) -> dict | None:
     """`forge.test_run`, asked the way every optional capability is — None for a row that has no
     such read, one that did not answer, or an answer that is no run."""
-    ask = getattr(forge, "test_run", None)
-    if not callable(ask) or not run:
+    ask = asked(forge, "test_run")
+    if ask is None or not run:
         return None
     try:
         found = ask(run=run, timeout=timeout)
@@ -1717,8 +1715,8 @@ def deploy_runs_of(forge: object, *, workflow: str, branch: str,
     """`forge.deploy_runs`, asked the way every optional capability is — None for a row that has
     no such listing, a read that failed, or an answer that is not a list: none of them is "no run
     happened"."""
-    ask = getattr(forge, "deploy_runs", None)
-    if not callable(ask) or not workflow or not branch:
+    ask = asked(forge, "deploy_runs")
+    if ask is None or not workflow or not branch:
         return None
     try:
         found = ask(workflow=workflow, branch=branch, limit=limit)
@@ -1734,8 +1732,8 @@ def contains_of(forge: object, *, sha: str, commit: str) -> bool | None:
     not a yes or a no. Only `True` delivers a card."""
     if sha and sha == commit:
         return True
-    ask = getattr(forge, "contains", None)
-    if not callable(ask) or not sha or not commit:
+    ask = asked(forge, "contains")
+    if ask is None or not sha or not commit:
         return None
     try:
         said = ask(sha=sha, commit=commit)
@@ -1760,8 +1758,8 @@ def stage_path(path: object) -> str:
 
 def deploy_failure_of(forge: object, *, run: str) -> dict | None:
     """`forge.deploy_failure` — None when the row cannot say or the read failed."""
-    ask = getattr(forge, "deploy_failure", None)
-    if not callable(ask) or not str(run or "").strip():
+    ask = asked(forge, "deploy_failure")
+    if ask is None or not str(run or "").strip():
         return None
     try:
         said = ask(run=str(run))
@@ -1838,8 +1836,8 @@ def changed_files_of(forge: object, *, pr: str) -> list[ChangedFile] | None:
     """`forge.changed_files`, asked the way every optional capability is — None for a row that
     cannot say, a read that failed or an answer that is no list of files: none of them is "it
     changed nothing"."""
-    ask = getattr(forge, "changed_files", None)
-    if not callable(ask) or not str(pr or "").strip():
+    ask = asked(forge, "changed_files")
+    if ask is None or not str(pr or "").strip():
         return None
     try:
         found = ask(pr=pr)
@@ -1855,8 +1853,8 @@ def changed_files_of(forge: object, *, pr: str) -> list[ChangedFile] | None:
 def file_link_of(forge: object, *, path: str, commit: str, pr: str) -> str:
     """`forge.file_link` — "" for a row that has no such page, a read that failed, or no commit to
     read it at: a link to another version of the file is not its link."""
-    ask = getattr(forge, "file_link", None)
-    if not callable(ask) or not path or not commit:
+    ask = asked(forge, "file_link")
+    if ask is None or not path or not commit:
         return ""
     try:
         return str(ask(path=path, commit=commit, pr=pr) or "")

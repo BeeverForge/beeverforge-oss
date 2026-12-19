@@ -430,6 +430,20 @@ class AzureReposForge(ForgeAdapter):
     #: What this forge is called in a sentence a person or an agent reads (`base.display_name`).
     display_name = "Azure DevOps"
 
+    #: WHAT THIS FORGE CAN DO BEYOND THE PORT (`contracts/forge_capabilities.py`, #1299). The core
+    #: asks for nothing that is not here, and a contract test holds each name.
+    #:
+    #: `credential_permissions` IS NOT HERE, and the reason is the vendor's. Azure DevOps answers a
+    #: personal access token's calls without saying what it was granted, the route that lists a
+    #: person's tokens takes an Entra ID token, and a machine identity has no scopes at all: what
+    #: it may do is its permissions on each repository. A pipeline here is a file in the
+    #: repository, so whether a credential may change it is `branch_protection`'s question.
+    capabilities = frozenset({
+        "merge_gates", "rerun_failed", "review_comments", "pr_ended_by", "claims",
+        "release_claims", "changed_files", "file_link", "deploy_history", "run_contents",
+        "test_run", "change_requests", "create_repository", "branch_protection",
+    })
+
     def __init__(self, repo: str, *, organization: str, project: str,
                  token: str | None = None, token_provider=None,
                  options: dict | None = None) -> None:
@@ -1717,20 +1731,6 @@ class AzureReposForge(ForgeAdapter):
         return BranchProtection(pr_required=pr_required, linear_history=linear,
                                 force_push_blocked=True if pr_required else None,
                                 auto_merge_enabled=None)
-
-    def credential_permissions(self) -> frozenset[str] | None:
-        """None, always — and the reason is the vendor's, not a read that failed.
-
-        A PERSONAL ACCESS TOKEN CANNOT READ ITS OWN SCOPES. Azure DevOps answers a PAT's calls
-        without saying what it was granted (there is no `X-OAuth-Scopes` here), and the route
-        that lists a person's tokens (`_apis/tokens/pats`) takes an Entra ID token, not a PAT. A
-        machine identity has no scopes at all: what it may do is its permissions on each
-        repository. And a pipeline here is a file in the repository, so a credential that can
-        push can change it — a question for the branch's policies, which `branch_protection`
-        reads, rather than for a scope. Saying `None` is what lets a certificate say `unknown`."""
-        log.info("Azure DevOps does not publish a credential's scopes to the credential, so what "
-                 "the credential of %s is granted is not read", self.repo)
-        return None
 
     def _build_page(self, pr_data: dict, build_id: object) -> str:
         """The portal page of one build, for a person. Composed, not read: the evaluation names

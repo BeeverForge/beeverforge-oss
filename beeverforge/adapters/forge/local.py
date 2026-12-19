@@ -75,6 +75,13 @@ _TIMEOUT = 60
 class LocalForge:
     """The person's repository, and the pull requests in `board.db`."""
 
+    #: WHAT THIS FORGE CAN DO BEYOND THE PORT (`contracts/forge_capabilities.py`, #1299). The core
+    #: asks for nothing that is not here, and a contract test holds each name.
+    capabilities = frozenset({
+        "merge_gates", "pr_history", "claims", "release_claims", "changed_files",
+        "deploy_history", "create_repository",
+    })
+
     def __init__(self, project: str, repo_path: str, *, base: str = "main",
                  db_path=None, token: str | None = None, token_provider=None) -> None:
         self.project = (project or "").strip()
@@ -447,7 +454,7 @@ class LocalForge:
     def pr_events(self, *, pr: str) -> list[dict]:
         """The reviews recorded on this pull request, oldest first.
 
-        NOT ON THE PORT, AND ASKED THROUGH `getattr` (ADR-0049 D4/D6). Every hosted vendor keeps
+        NOT ON THE PORT, BUT DECLARED, AS `pr_history` (ADR-0049 D4/D6). Every hosted vendor keeps
         its review timeline behind its own API and its own shapes; this row keeps them because it
         wrote them, so the page can render what it has and no other row is made to claim it. A
         page that demanded this of the port would be a page only one row could serve."""
