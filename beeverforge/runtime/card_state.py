@@ -460,6 +460,11 @@ def of(project, ref: str, *, board=None, rows: list[dict] | None = None,
         [job] = read_now(project, [job])
         if job.get("state") == "merged":
             return _merged_and_finishing(card, where, stage)
+        if job.get("unread"):
+            log.warning("%s %s#%s — its job did not answer, so whether it works or waits for a "
+                        "person is not known", UNREAD, name, card)
+            return CardState(ref=card, kind=UNREADABLE, column=where, stage=stage,
+                             why="its job did not answer")
         if _parked(job):
             from beeverforge.product.briefing import held_at
 

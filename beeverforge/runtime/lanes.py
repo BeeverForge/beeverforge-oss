@@ -390,6 +390,8 @@ def told(project: str, lane: int, jobs: list[dict], waits: dict[str, list[str]],
                 "since": str((j.get("action") or {}).get("parked_at") or j.get("start_time")
                              or ""),
                 "parked": waits_on_a_person(j),
+                # its job did not answer (#145): parked or not is not known
+                **({"unread": True} if j.get("unread") else {}),
                 # merged, and its job still in its last steps: nobody is waited for
                 **({"merged": True} if j.get("state") == "merged" else {})}
                for j in live if j.get("issue") not in (None, "")]
@@ -417,7 +419,9 @@ def told_lines(lane: dict, *, card=None) -> list[str]:
     for holder in lane["holders"]:
         what = ("its change is merged and its job is doing its last steps: nobody is waited for"
                 if holder.get("merged") else
-                "parked, waiting on a person" if holder["parked"] else "being built")
+                "parked, waiting on a person" if holder["parked"] else
+                "its job did not answer: whether it is being built or waits on a person is not "
+                "known" if holder.get("unread") else "being built")
         mine = card is not None and str(holder["card"]) == str(card).lstrip("#")
         lines.append(f"- {shown(holder['card'])} {'(this card) ' if mine else ''}holds a place in "
                      f"the lane since {holder['since'] or 'a moment it did not say'} — {what}")

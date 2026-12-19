@@ -98,21 +98,20 @@ MUTATIONS = [
 
     # ── claim 4: the floor, and the pull request page ─────────────────────────────────────────
     ("the floor says 'nothing is running' over a list it did not read", LADDER,
-     '        lead = "it cannot say whether anything is running" if jobs_unread '
-     'else "nothing is running"',
-     '        lead = "nothing is running"'),
+     '        lead = ("it cannot say whether anything is running" if jobs_unread else\n',
+     '        lead = ("nothing is running" if jobs_unread else\n'),
 
     ("the floor is called Armed beneath its own 'could not read'", LADDER,
-     "    elif not blocked and not jobs_unread:",
-     "    elif not blocked:"),
+     "    elif not blocked and not jobs_unread and not silent:",
+     "    elif not blocked and not silent:"),
 
     ("with the inbox in hand, an unread job list leaves nothing unread at all", LADDER,
      '    elif jobs_unread:\n        unread.append("the job list")\n',
      ""),
 
     ("a poller that has not fired yet vouches for a list nobody read", LADDER,
-     '    if unread and (ev["verdict"] != "starting" or jobs_unread):',
-     '    if unread and ev["verdict"] != "starting":'),
+     '    if unread and (ev["verdict"] != "starting" or jobs_unread or silent):',
+     '    if unread and (ev["verdict"] != "starting" or silent):'),
 
     ("the pull request page draws an unread timeline as 'no review recorded'", PANEL,
      "  if(p.events === null)\n",

@@ -568,7 +568,8 @@ def causes(inputs: FloorInputs, project: str = "") -> list[Cause]:
     # rendered as a clean floor. A failed read shown as "nothing needs you" is the most dangerous
     # sentence this module could produce.
     if inputs.inbox is not None:
-        needs = [i for i in inputs.inbox if not project or i.get("project") == project]
+        needs = [i for i in inputs.inbox if (not project or i.get("project") == project)
+                 and i.get("kind") != "unread"]  # rung 8's, from the job's own row
     else:
         # A MACHINE-OWNED WAIT THAT IS NOT OVER IS NOT A PERSON'S PROBLEM (#164), and this line
         # answered that question without asking `wait_is_over` — the one definition written for
@@ -639,8 +640,11 @@ def causes(inputs: FloorInputs, project: str = "") -> list[Cause]:
     # nobody is being asked anything. Excluded from Working, it matched no other rung either — so
     # the floor answered "Armed — nothing is running" over a job at full throttle, which is the
     # same lie as the one this card is fixing, pointing the other way.
+    #
+    # NOR IS A JOB THAT DID NOT ANSWER KNOWN TO WORK (#145): it may be parked. Rung 8 says it.
+    silent = [f"{j.get('project')} #{j.get('issue')}" for j in jobs if j.get("unread")]
     running = [j for j in jobs
-               if j.get("status") == "running" and not j.get("wedged")
+               if j.get("status") == "running" and not j.get("wedged") and not j.get("unread")
                and not _is_asked_of_somebody(j.get("action") or {})]
     if running:
         if len(running) > 1:
@@ -694,6 +698,10 @@ def causes(inputs: FloorInputs, project: str = "") -> list[Cause]:
         unread.append("what needs a human — neither the inbox nor the job list could be read")
     elif jobs_unread:
         unread.append("the job list")
+    if silent:
+        more = f" and {len(silent) - 2} more" if len(silent) > 2 else ""
+        unread.insert(0, f"whether a person is waited for by {', '.join(silent[:2])}{more}, which "
+                         f"did not answer")
     for p in rows:
         name = str(p.get("name") or "")
         if p.get("enabled") is None:
@@ -702,8 +710,9 @@ def causes(inputs: FloorInputs, project: str = "") -> list[Cause]:
             unread.append(f"whether {name}'s box would be refused")
     # A POLLER THAT HAS NOT FIRED YET still answers "nothing is running" below — from the list,
     # which is why it cannot stand in for this rung when the list is the thing that was not read.
-    if unread and (ev["verdict"] != "starting" or jobs_unread):
-        lead = "it cannot say whether anything is running" if jobs_unread else "nothing is running"
+    if unread and (ev["verdict"] != "starting" or jobs_unread or silent):
+        lead = ("it cannot say whether anything is running" if jobs_unread else
+                "it cannot say what every job is doing" if silent else "nothing is running")
         out.append(Cause(8, "unread", f"{lead}, and it could not read {unread[0]}",
                          kind="unknown", detail=" · ".join(unread)))
 
@@ -745,7 +754,7 @@ def causes(inputs: FloorInputs, project: str = "") -> list[Cause]:
     if not blocked and not jobs_unread and full:
         out.append(Cause(9, "slots_held", _slots_held(held, inputs.slots, project),
                          kind="clock" if inputs.slots else "stopped"))
-    elif not blocked and not jobs_unread:
+    elif not blocked and not jobs_unread and not silent:
         if ev["verdict"] == "starting":
             out.append(Cause(9, "armed",
                              "nothing is running — the poller has just been created and its first "

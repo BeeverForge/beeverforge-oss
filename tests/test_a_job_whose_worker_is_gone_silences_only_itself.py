@@ -289,14 +289,133 @@ async def test_which_job_waits_for_a_merge_is_not_known_while_one_is_silent(list
     assert await listed._waiting_on_a_human("another") == []  # noqa: SLF001
 
 
+#: A job that answered, and a person is waited for.
+PARKED = {**ROW, "issue": "8", "unread": False, "state": "on_hold", "action": dict(PARK),
+          "attention": True}
+
+
 def test_whether_a_silent_card_is_parked_is_not_known(monkeypatch):
+    """Nor which cards are: a list with the one that answered alone reads as whole."""
     from beeverforge.product import parked
 
-    monkeypatch.setattr(parked, "_jobs", lambda: [dict(ROW), {**ROW, "issue": "8",
-                                                              "unread": False}])
+    monkeypatch.setattr(parked, "_jobs", lambda: [dict(ROW), dict(PARKED)])
     project = SimpleNamespace(name="books")
     assert parked.read(project, only="7") is None
-    assert parked.read(project, only="8") == {}
+    assert set(parked.read(project, only="8")) == {"8"}
+    assert parked.read(project) is None
+    assert parked.read(SimpleNamespace(name="another")) == {}
+
+
+@pytest.fixture
+def panel(monkeypatch):
+    """The panel's routes over the rows a test hands them."""
+    from beeverforge.api import app
+
+    async def connected():
+        return object()
+
+    async def no_verdicts(*_a):
+        return {}
+
+    def over(*rows):
+        async def listed(*_a, **_k):
+            return [dict(r) for r in rows]
+
+        monkeypatch.setattr(tv, "list_jobs", listed)
+        return app
+
+    monkeypatch.setattr(app, "_temporal_or_503", lambda: (tv, "an address", "default"))
+    monkeypatch.setattr(tv, "connect", connected)
+    monkeypatch.setattr(tv, "review_verdicts", no_verdicts)
+    return over
+
+
+async def test_the_inbox_lists_a_silent_job_as_one_nobody_could_ask(panel):
+    silent, parked = await panel(ROW, PARKED).inbox()
+    assert (silent["issue"], silent["kind"], silent["options"]) == ("7", "unread", [])
+    assert "did not answer" in silent["note"] and "answer" not in silent
+    assert (parked["issue"], parked["kind"]) == ("8", "impediment")
+
+
+async def test_no_decision_is_waited_for_is_not_said_over_a_silent_job(panel):
+    from fastapi import HTTPException
+
+    with pytest.raises(HTTPException) as refused:
+        await panel(ROW).decisions()
+    assert refused.value.status_code == 503 and "did not answer" in refused.value.detail
+    assert await panel(PARKED).decisions() == []
+
+
+#: A poller that ticks, and one that was just created.
+TICKING = {"known": True, "on": True, "every_s": 180, "fired_ago_s": 60, "next_in_s": 120,
+           "num_actions": 100, "created_ago_s": 90000}
+STARTING = {**TICKING, "fired_ago_s": None, "num_actions": 0, "created_ago_s": 20}
+
+
+def _floor(*jobs, project="", intake=TICKING, **more):
+    from beeverforge.floor import ladder
+
+    return ladder.state(ladder.FloorInputs(
+        jobs=[dict(j) for j in jobs], intake=dict(intake), connected=True, slots=9,
+        projects=[{"name": name, "enabled": True} for name in ("books", "films")], **more), project)
+
+
+@pytest.mark.parametrize("intake", [TICKING, STARTING], ids=["ticking", "starting"])
+def test_the_floor_does_not_say_that_a_silent_job_is_working(intake):
+    alone = _floor(ROW, intake=intake)
+    assert (alone.word, alone.rung) == ("Unknown", 8), alone.line
+    assert "books #7, which did not answer" in alone.clause
+    assert "nothing is running" not in " ".join([alone.line, *(c["clause"] for c in alone.also)])
+
+
+def test_the_floor_still_says_what_the_others_do():
+    beside = _floor(ROW, {**ROW, "project": "films", "issue": "9", "unread": False})
+    assert beside.word == "Working" and "films #9" in beside.clause
+    assert any("books #7" in c["clause"] for c in beside.also), beside.also
+    assert _floor(ROW, project="films").word == "Armed"
+    assert _floor(ROW, inbox=[{**ROW, "kind": "unread"}]).rung == 8, "nobody is known to be needed"
+
+
+def test_the_health_does_not_say_that_no_job_waits():
+    from beeverforge.observability import factory_health as fh
+
+    def said(*jobs):
+        return fh.waiting_check({"jobs": list(jobs)}, fh.DEFAULTS, datetime.now(UTC)).status
+
+    assert said(ROW) == fh.UNKNOWN
+    assert said({**ROW, "unread": False}) == fh.OK
+    assert said(ROW, {**PARKED, "start_time": datetime.now(UTC).isoformat()}) == fh.OK
+
+
+def test_what_a_card_is_is_not_known_while_its_job_is_silent():
+    from beeverforge.runtime import card_state
+
+    def kind(row):
+        return card_state.of(SimpleNamespace(name="books"), row["issue"], rows=[dict(row)],
+                             column=("In progress", "in_progress")).kind
+
+    assert (kind(ROW), kind(PARKED)) == (card_state.UNREADABLE, card_state.PARKED)
+
+
+def test_what_blocks_the_product_is_not_known_whole(listed):
+    from beeverforge.product import blockers
+    from beeverforge.registry import ProjectRegistry
+
+    project = ProjectRegistry().get("books")
+    assert "jobs" in blockers.of(project, jobs=[dict(ROW)]).unread
+    assert "jobs" not in blockers.of(project, jobs=[{**ROW, "unread": False}]).unread
+
+
+def test_the_roles_are_not_told_that_a_silent_job_is_being_built():
+    from beeverforge.product import briefing
+    from beeverforge.runtime import lanes
+
+    lane = lanes.told_lines(lanes.told("books", 1, [dict(ROW)], {}, slots=1))
+    [holder] = [line for line in lane if "#7" in line]
+    assert "did not answer" in holder and not holder.endswith("being built")
+    [moving] = briefing._moving(SimpleNamespace(  # noqa: SLF001
+        members=["books"], now={"books": {"jobs": [dict(ROW)]}}))
+    assert "#7 (its job did not answer" in moving.body
 
 
 def test_the_tech_lead_is_told_that_the_job_could_not_be_asked():

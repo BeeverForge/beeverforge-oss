@@ -776,6 +776,10 @@ def waiting_check(floor: Any, t: dict, now: datetime) -> Check:
     waiting = [j for j in floor["jobs"] if waits_on_a_person(j)]
     age, at = _oldest([str(j.get("start_time") or "") for j in waiting], now)
     value = {"jobs": len(waiting), "oldest_s": age}
+    silent = sum(1 for j in floor["jobs"] if j.get("unread"))
+    if not waiting and silent:
+        return Check(name, UNKNOWN, f"{silent} running job(s) did not answer, so whether one waits "
+                                    f"on a person is not known", value, threshold)
     if not waiting:
         return Check(name, OK, "no job waits on a person", value, threshold)
     status = _by_age(age, 3600 * t["waiting_warn_hours"], 3600 * t["waiting_fail_hours"])

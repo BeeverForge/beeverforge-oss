@@ -360,7 +360,10 @@ class HowToAnswer(ReadModel):
 
 
 class InboxItem(ReadModel):
-    """One thing a person must answer, and exactly how to POST the answer."""
+    """One thing a person must answer, and exactly how to POST the answer.
+
+    Of `kind` `unread`, a running job that did not answer, usually because its worker is gone:
+    whether it waits for a person is not known, and there is no `answer`."""
 
     project: str | None = None
     issue: str | None = None

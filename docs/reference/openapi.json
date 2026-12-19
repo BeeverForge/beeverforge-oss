@@ -7299,7 +7299,7 @@
         "additionalProperties": true,
         "type": "object",
         "title": "InboxItem",
-        "description": "One thing a person must answer, and exactly how to POST the answer."
+        "description": "One thing a person must answer, and exactly how to POST the answer.\n\nOf `kind` `unread`, a running job that did not answer, usually because its worker is gone:\nwhether it waits for a person is not known, and there is no `answer`."
       },
       "InboxRead": {
         "items": {

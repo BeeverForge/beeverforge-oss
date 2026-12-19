@@ -170,6 +170,12 @@ def _still_silent(what: str, left: float) -> EngineUnreachable:
         f"again ({left:.1f}s left before it is asked again)")
 
 
+#: What a person is told of a job that did not answer (#145), on its card and in the inbox.
+DID_NOT_ANSWER = ("It did not answer when it was asked what it is doing, usually because its "
+                  "worker is gone or is being restarted. Whether it waits for a person is not "
+                  "known until it answers.")
+
+
 class JobSilent(Exception):  # noqa: N818 — a job's silence, and never the engine's
     """A running job did not answer its question in time (#145)."""
 
@@ -969,10 +975,7 @@ async def job_detail(client: Client, project: str, issue: str, namespace: str) -
         # A JOB THAT DID NOT ANSWER IS NOT ASKED THE REST (#145): each question would wait again
         out["unread"] = bool(client.silent)
         if out["unread"]:
-            return {**out, "state": state, "action": None, "review": None, "why":
-                    "It did not answer when it was asked what it is doing, usually because its "
-                    "worker is gone or is being restarted. Whether it waits for a person is not "
-                    "known until it answers."}
+            return {**out, "state": state, "action": None, "review": None, "why": DID_NOT_ANSWER}
         state, action = await _once_merged(project, issue, state, action)
         out["state"] = state
         out["action"] = action
