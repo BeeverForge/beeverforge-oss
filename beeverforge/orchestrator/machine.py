@@ -6696,14 +6696,16 @@ class JobRunner:
 
     def _build_context(self, ticket: Ticket, ws: Workspace | None = None, *,
                        sizing: bool = False) -> AgentContext:
-        # The knowledge bundle is read from the JOB'S OWN CHECKOUT (`ws.host_path`), not from the
-        # shared base clone — the map an agent verifies against must describe the code it is
-        # looking at. And freshness is decided ONCE, on the clean initial checkout, then reused
-        # for every repair/recovery context: those are built AFTER the agent edited the
-        # workspace, so recomputing there would judge the bundle stale against the agent's own
-        # uncommitted changes (a false positive that drops the map exactly when it is still
-        # valid). `ws=None` (or a sandbox with no host-visible path) degrades to repo_path.
-        ctx = build_context(self.manifest, self.repo_path, ticket,
+        # The knowledge bundle and the project's documents are read from the JOB'S OWN CHECKOUT
+        # (`ws.host_path`), not from the shared base clone — the map and the guidelines an agent
+        # works from must describe the code it is looking at, and a long-lived base clone can be
+        # behind the forge's base branch (#5). Freshness is decided ONCE, on the clean initial
+        # checkout, then reused for every repair/recovery context: those are built AFTER the agent
+        # edited the workspace, so recomputing there would judge the bundle stale against the
+        # agent's own uncommitted changes (a false positive that drops the map exactly when it is
+        # still valid). `ws=None` (or a sandbox with no host-visible path) degrades to repo_path.
+        tree = ws.host_path if ws is not None and ws.host_path is not None else self.repo_path
+        ctx = build_context(self.manifest, tree, ticket,
                             knowledge_map=getattr(self, "_knowledge_map", None),
                             knowledge_path=ws.host_path if ws else None,
                             knowledge_bundle_dir=self._knowledge_bundle(
