@@ -173,10 +173,12 @@ _CUTS = [
     ("the container box does not say whose wall it was", CONTAINER,
      "            return foundry.said_at_the_wall(run_and_stream(\n"
      "                proc, command=command, timeout=timeout, buffer=self._output, "
-     "on_output=on_output,\n            ), bound)\n",
+     "on_output=on_output,\n"
+     "                clean=handed.withhold if handed else None,\n            ), bound)\n",
      "            return run_and_stream(\n"
      "                proc, command=command, timeout=timeout, buffer=self._output, "
-     "on_output=on_output,\n            )\n"),
+     "on_output=on_output,\n"
+     "                clean=handed.withhold if handed else None,\n            )\n"),
 
     # 3b. a pass the token cut is the token's, and goes on
     ("a pass the token cut is read as the four-hour wall", CLAUDE,

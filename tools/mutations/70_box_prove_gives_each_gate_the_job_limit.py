@@ -28,8 +28,8 @@ MUTATIONS = [
      "        if False:"),
 
     ("setup is given a gate's limit and goes through the gate runner", SRC,
-     '        rc, out = _run(cmd, label=f"setup: {cmd}")',
-     '        rc, out = _run(cmd, label=f"setup: {cmd}", timeout=1800)'),
+     'ran.append((cmd, *_run(cmd, label=f"setup: {cmd}")))',
+     'ran.append((cmd, *_run(cmd, label=f"setup: {cmd}", timeout=1800)))'),
 
     ("a watched gate is run blind: the gate runner never gets the line relay", SRC,
      '            relay = (lambda line: _say("line", line)) if watched else None',

@@ -66,6 +66,48 @@ interesting surface is well-defined:
   builds any workload's: so a credential set under its old name is withheld exactly when its new
   name is, and no deny list carries the old spelling.
 
+  **`setup:` may be handed a token minted from the machine's identity**, and nothing else in a
+  local box is. It is off unless the project's registry entry names the variable to carry it
+  (`box.setup_identity_env`), and it is refused by name unless the project's forge declares
+  `identity: workload`. The box that proves a project and the job's box are built with it by one
+  function, so both hand it to `setup:` or neither does.
+
+  - **What it reaches.** A token for the vendor's package service alone, where the vendor's
+    credential row can mint one. No row this core ships can, so on Azure DevOps it is the
+    identity's own token: **it also reaches the forge and the tracker**, with everything the
+    identity may do there.
+  - **The risk that is accepted.** `setup:` runs commands the repository declares, so whoever can
+    change what they run, a package's install script included, can read the token while it lives and
+    send it away. Ending `setup:` does not revoke it: it stays valid until it expires. A job hands
+    it only to a fresh checkout of the project's own base branch, never to a branch that carries
+    commits nobody merged.
+  - **What can read it while `setup:` runs.** The `setup:` command and what it starts. In the
+    container box it arrives on that command's standard input, so it is on no command line and not
+    in the container's configuration, which `docker inspect` and every later `docker exec` read;
+    another process of the box running as the same user, and root on the host, can read it in
+    `/proc/<pid>/environ`. In the worktree box it is in that command's environment, which every
+    process of the worker's user can read the same way, a job running beside this one included.
+  - **What is checked when `setup:` ends, failed or not.** That no process it started is still
+    running, after ten seconds' grace, and that no file holds the token as it is, percent-encoded
+    or in base64. In the container box the files are all those changed since the box started, and
+    on its `/cache` volume in the last day, read by a short-lived container of the platform's own;
+    in the worktree box, the worker's user's own files changed in the last day under the checkout,
+    its git directory, the home directory and the temporary directories. When something is found, or
+    the check could not be made, the job stops before any agent pass and names the process or the
+    file, and so does the proof. A file is named and not deleted. A worktree box on a machine
+    without Linux's `/proc` refuses the setting.
+  - **What that check cannot see.** A token kept compressed, encrypted, split or wrapped over
+    lines, or in another encoding; one kept in the name of a file; another credential a tool
+    exchanged it for, such as a session token in its cache; what was sent over the network. In the
+    worktree box also a process that cleared its environment or became another user, and a file
+    elsewhere or of another user.
+  - **The identity itself is a separate reach.** Code that can ask the machine's metadata endpoint
+    mints the same token whatever `setup:` was handed. A worktree box's code always can; a container
+    box's can unless the endpoint is blocked for its network. `beeverforge doctor` says which, and
+    `docs/setup/azure-devops.md` §1 has the remedy.
+  - **Where it is not written.** The manifest, the journal, the logs, the proof and the output kept
+    of a failed `setup:`, where those same spellings are replaced by `***`.
+
   The **host's push** is a third reach, and it differs by door (`host_push.py`, #386). With a
   forge URL, which carries the push credential, the push reads no git or ssh configuration a job
   could write — not the job's repository's, not the user-level or system git config, not the ssh

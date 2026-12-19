@@ -17,6 +17,7 @@ import shlex
 import subprocess
 import time
 from collections.abc import Callable
+from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -41,6 +42,7 @@ from beeverforge.adapters.sandbox.base import (
     SandboxAdapter,
     Workspace,
 )
+from beeverforge.adapters.sandbox.setup_credential import SetupCredential, StillHeld, lent
 from beeverforge.adapters.sandbox.stopping import JobStopped, Stop
 from beeverforge.adapters.tracker.base import TrackerAdapter
 from beeverforge.contracts import (
@@ -85,6 +87,7 @@ from beeverforge.contracts.run import (
     SetupRepair,
 )
 from beeverforge.contracts.state import PROGRESS_MARKS
+from beeverforge.credentials import CredentialUnavailable
 from beeverforge.observability import EventKind, EventSink, JobEvent, NullEventSink, now_iso
 from beeverforge.orchestrator import base_red, base_red_hold, setup_failure
 from beeverforge.orchestrator.context import build_context
@@ -100,7 +103,7 @@ from beeverforge.orchestrator.outcomes import hands_back
 from beeverforge.orchestrator.read_only_pass import Unreadable, fingerprint, written
 from beeverforge.orchestrator.risk import assess as risk_assess
 from beeverforge.orchestrator.risk import of_attempt as risk_of_attempt
-from beeverforge.orchestrator.setup_failure import REPOSITORY, whose
+from beeverforge.orchestrator.setup_failure import CREDENTIAL, REPOSITORY, whose
 from beeverforge.orchestrator.size_rule import plan_over_rule, read_size_rule
 from beeverforge.orchestrator.validation import (
     applicable_validations,
@@ -4801,17 +4804,24 @@ class JobRunner:
         work, whose validations then fail for reasons that have nothing to do with the diff.
 
         Both call sites used to call `sandbox.run` and throw the result away (ADR-0037 D3)."""
-        for cmd in self.manifest.setup:
-            rc, out = self.sandbox.run(workspace=ws, command=cmd, timeout=_SETUP_TIMEOUT)
-            if rc == 0:
-                continue
-            tail = "\n".join((out or "").splitlines()[-40:])
-            self._emit(ticket, "warning", f"setup failed: {cmd} (exit {rc})")
-            raise SetupFailed(
-                f"the environment could not be prepared — `{cmd}` exited {rc}."
-                + (f"\n\n```\n{tail}\n```" if tail else ""),
-                command=cmd, exit_code=rc, output=out or "",
-            )
+        try:
+            with self._the_setup_credential(ticket, ws, at_base=at_base) as handed:
+                for cmd in self.manifest.setup:
+                    rc, out = self.sandbox.run(workspace=ws, command=cmd, timeout=_SETUP_TIMEOUT)
+                    if rc == 0:
+                        continue
+                    tail = "\n".join((out or "").splitlines()[-40:])
+                    self._emit(ticket, "warning", f"setup failed: {cmd} (exit {rc})")
+                    raise SetupFailed(
+                        f"the environment could not be prepared — `{cmd}` exited {rc}."
+                        + (f"\n\n```\n{tail}\n```" if tail else ""),
+                        command=cmd, exit_code=rc, output=out or "", agent_may_follow=not handed,
+                    )
+        except (StillHeld, CredentialUnavailable) as exc:
+            # NO AGENT PASS AFTER THIS (#570): the box may still hold the machine's credential, or
+            # the one `setup:` needs could not be had
+            also = f"\n\n{exc.__cause__}" if isinstance(exc.__cause__, SetupFailed) else ""
+            raise SetupFailed(f"{exc}{also}", agent_may_follow=False) from exc
         # THE CENSUS'S "BEFORE", AND `at_base` IS THE WHOLE OF ITS CORRECTNESS. The inventory
         # command imports the test suite, so it needs the dependencies `setup:` just installed, and
         # this is the last moment of setup — but "the last moment of setup" is not the same fact as
@@ -4831,6 +4841,22 @@ class JobRunner:
         # to widen from inside this PR.
         if at_base:
             self._census_before = self._take_census(ws)
+
+    def _the_setup_credential(self, ticket: Ticket, ws: Workspace, *, at_base: bool):
+        """What `setup:` runs inside (`setup_credential.lent`, #570): handed the token the project
+        turned on ONLY ON MERGED CODE, a checkout of the project's own base branch. A resumed or
+        repaired attempt, and a card stacked on another, check out commits an agent may have
+        written and nobody has merged, and `setup:` runs what the repository's files say: there it
+        runs without the token, and the journal says so."""
+        credential = getattr(self.sandbox, "setup_credential", None)
+        if not isinstance(credential, SetupCredential) or not self.manifest.setup:
+            return nullcontext("")
+        merged = at_base and ws.base_branch == self.manifest.base_branch
+        self._emit(ticket, "note", f"`setup:` is handed a credential minted from this machine's "
+                                   f"identity as `${credential.env}`, and nothing else is" if merged
+                   else f"`setup:` is not handed `${credential.env}`: this checkout carries "
+                        f"commits that are not on `{self.manifest.base_branch}`")
+        return lent(self.sandbox, ws) if merged else nullcontext("")
 
     def _no_mend_yet(self) -> None:
         """This call has given the builder no turn on its workspace: what the turn leaves behind
@@ -4858,9 +4884,10 @@ class JobRunner:
         it removed (`_run_setup`)."""
         from beeverforge.contracts.criteria import is_a_test_path
 
-        cause = whose(failed)
-        if cause != REPOSITORY or self._over_effort():
-            return self._unprepared(ticket, branch, str(failed), cause=cause, failed=failed)
+        cause = whose(failed) if failed.command else CREDENTIAL
+        if cause != REPOSITORY or self._over_effort() or not failed.agent_may_follow:
+            return self._unprepared(ticket, branch, str(failed), cause=cause,
+                                    failed=failed if failed.command else None)
         self._set_state(ticket, JobState.REPAIRING)
         self._emit(ticket, "note", f"the workspace could not be prepared (`{failed.command}`) — "
                                    f"the builder has one pass to repair the repository's files")

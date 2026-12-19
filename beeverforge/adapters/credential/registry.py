@@ -122,6 +122,13 @@ class CredentialRow:
     #: by both, is what makes that disagreement impossible rather than fixed once more.
     source: Callable[[dict], tuple[str, Callable[[], str | None] | None]] | None = None
 
+    #: `packages(options) -> provider`: a token for an axis that declares `identity: workload`
+    #: that reaches the vendor's PACKAGE SERVICE AND NOTHING ELSE, for a local box's `setup:`
+    #: (#570). Declared, it is the one that is handed, and one it cannot mint is never replaced by
+    #: a wider one. None, which is every shipped row: the vendor offers none this build knows, and
+    #: `setup:` is handed the identity's own token (SECURITY.md says what that reaches).
+    packages: Callable[[dict], Callable[[], str | None]] | None = None
+
     #: Whether this vendor needs a credential AT ALL (ADR-0049 D1).
     #:
     #: THE MODEL COULD NOT SAY "NONE" AND THE SILENCE MEANT SOMETHING ELSE. Every other field is

@@ -63,6 +63,11 @@ from beeverforge.adapters.sandbox.host_push import (
     push_from_the_hosts_own_repository,
 )
 from beeverforge.adapters.sandbox.pull import PullCredential
+from beeverforge.adapters.sandbox.setup_credential import (
+    Handed,
+    SetupCredential,
+    left_in_the_container,
+)
 from beeverforge.adapters.sandbox.stopping import Stop, adopted, own_group
 from beeverforge.observability import logs
 
@@ -611,6 +616,9 @@ class ContainerSandbox(SandboxAdapter):
         #: #742): a reference resolved through the credential store for the one pull that needs
         #: it, and never passed into the box. None → the daemon pulls as it always did.
         pull_credential: PullCredential | None = None,
+        #: What `setup:` alone is handed (registry `box.setup_identity_env`, #570): the variable
+        #: and who mints the token. `setup_credential.lent` is the one door that asks for it.
+        setup_credential: SetupCredential | None = None,
     ) -> None:
         bad = [v for v in extra_env if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", v or "")]
         if bad:
@@ -639,6 +647,7 @@ class ContainerSandbox(SandboxAdapter):
         self.extra_env = tuple(extra_env)
         self.guidelines = (guidelines or "").strip()
         self.pull_credential = pull_credential
+        self.setup_credential, self.handed = setup_credential, None
         # concurrency = 1 for now, so a single-job handle on the instance is fine.
         self._container: str | None = None
         self._host_clone: Path | None = None
@@ -1193,6 +1202,9 @@ class ContainerSandbox(SandboxAdapter):
         # `docker rm -f` ends every process in the container, a `setsid`'d one included, and the
         # container's `/tmp` goes with it.
         stop = self.stop
+        # THE ONE CREDENTIAL `setup:` IS HANDED (#570) goes in by standard input, to this exec alone
+        handed: Handed | None = self.handed
+        shell = handed.argv(command) if handed else [command]
         proc = subprocess.Popen(
                 # `sh -c`, NEVER `sh -lc`. A login shell sources the CLIENT IMAGE's /etc/profile
                 # and /etc/profile.d/* before the command — arbitrary third-party code running
@@ -1207,16 +1219,24 @@ class ContainerSandbox(SandboxAdapter):
                 #
                 # `-l` bought nothing: setup:/validate: are client-written strings run in a
                 # container whose environment this adapter sets explicitly.
-                ["docker", "exec", *env_flags, "-w", _WORKDIR, self._container,
-                 "sh", "-c", command],
+                ["docker", "exec", *env_flags, *(["-i"] if handed else []), "-w", _WORKDIR,
+                 self._container, "sh", "-c", *shell],
+                stdin=subprocess.PIPE if handed else None,
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                 text=True, errors="replace", bufsize=1, env=self._client_env(passing),
                 **own_group(stop),
         )
         with adopted(stop, proc):
+            if handed:
+                handed.send(proc)
             return foundry.said_at_the_wall(run_and_stream(
                 proc, command=command, timeout=timeout, buffer=self._output, on_output=on_output,
+                clean=handed.withhold if handed else None,
             ), bound)
+
+    def setup_left(self, *, workspace: Workspace, handed: Handed) -> str:
+        """What still holds the credential `setup:` was handed, or "" (#570)."""
+        return left_in_the_container(self._container or "", handed)
 
     def tail(self) -> list[str] | None:
         """Never None: `docker exec` is a local subprocess and the daemon relays the container
