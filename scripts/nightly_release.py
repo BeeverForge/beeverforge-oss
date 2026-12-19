@@ -12,6 +12,7 @@ GitHub or Docker, so each one is a function a test can ask:
   plan          is there a release to make, which version, and upgraded from which release:
                 a fragment in `changes/`, or anything merged since the last release (#909)
   go            whose go the run has: the night's, an admin's, or a release manager's to wait for
+  rerun         whether a job that writes as the App has that go in the attempt it runs in (#969)
   hotfix        a merge that carries the label dispatches the hotfix (#982)
   missed        a night no run went past is written in the issue of nights that did not start
   not-started   why a run released nothing, in that same issue
@@ -24,9 +25,9 @@ GitHub or Docker, so each one is a function a test can ask:
   left          no fragment is left at the commit to be tagged
   published     the release workflow published the tag, and the release is Latest
 
-`go` and the last four do call GitHub, through `gh` and `git`, and every call goes through one
-function a test replaces. What `pull-request` decides between two calls is `checks`, which a test
-asks too.
+`go`, `rerun` and the last four do call GitHub, through `gh` and `git`, and every call goes through
+one function a test replaces. What `pull-request` decides between two calls is `checks`, which a
+test asks too.
 
 A COMMAND THAT STOPS SAYS WHY TWICE: as an error in the run's log, and as the step's output
 `stopped`, which the workflow writes in the release's tracking issue. A red run alone tells the
@@ -388,14 +389,7 @@ def go(event: str, attempt: int, actor: str, *, repo: str, merge: int | None = N
     # A RUN A MERGE STARTED (#982) SAVES THE STEP OF STARTING IT, NOT THE GO: it is dispatched by
     # the workflow's own token, or by whoever typed a number in its input `merge`, an admin
     # included, and a release manager still lets it through.
-    admin = False
-    if merge is None:
-        try:
-            role = json.loads(run(["gh", "api", f"repos/{repo}/collaborators/{actor}/permission"]))
-            admin = role.get("permission") == "admin"
-        except (Stop, ValueError, AttributeError):
-            admin = False
-    if admin:
+    if merge is None and _is_admin(actor, repo=repo, run=run):
         return ENVIRONMENT, f"by hand, by {actor}, an admin of this repository"
     cannot = (f"{actor} started this release by hand and is not an admin of this repository, so "
               f"it waits for a release manager's go in the environment `{BY_HAND}`; but that "
@@ -425,6 +419,47 @@ def go(event: str, attempt: int, actor: str, *, repo: str, merge: int | None = N
                          f"manager lets it through, in the environment `{BY_HAND}`")
     return BY_HAND, (f"by hand, by {actor}: a release manager lets it through, in the "
                      f"environment `{BY_HAND}`")
+
+
+def _is_admin(actor: str, *, repo: str, run: Callable[[list[str]], str]) -> bool:
+    """Whether `actor` is an admin of this repository. A role that cannot be read is not one."""
+    try:
+        role = json.loads(run(["gh", "api", f"repos/{repo}/collaborators/{actor}/permission"]))
+        return role.get("permission") == "admin"
+    except (Stop, ValueError, AttributeError):
+        return False
+
+
+def rerun(attempt: int, given: str, actor: str, *, repo: str,
+          run: Callable[[list[str]], str] | None = None) -> str:
+    """Why a job that writes as the App has the run's go in the attempt it runs in (#969). It stops
+    when it has none.
+
+    A RE-RUN CAN REACH SUCH A JOB WITHOUT ASKING ANYBODY. GitHub runs the jobs a person picks, or
+    the failed ones, and every job after them, and reuses the outputs of the others: the answer of
+    `go` above is one of them. "Re-run failed jobs" after a night that stopped in its rehearsal
+    would tag for whoever started it, on the go the night gave itself.
+
+    SO THE ANSWER IS GOOD FOR THE ATTEMPT IT WAS GIVEN IN, `given`, which the job `plan` outputs
+    beside it. In a later attempt the start is that of whoever started it, as `go` says of a night
+    started again: an admin's is a go, and anybody else's asks for one by running every job.
+
+    `given` IS `plan`'S AND NEVER THE JOB `go`'S: run again alone, that job passes on the reused
+    answer, so the attempt it ran in proves nothing. One that is missing is no go."""
+    remedy = ("Nothing was written as the release App. Re-run ALL of this run's jobs, which asks "
+              "whose go it has again; once its version pull request merged, the release is "
+              "finished by hand (docs/RELEASING.md, \"The night, by itself\")")
+    if not given.isdigit():
+        raise Stop(f"this job was not told in which attempt of the run its go was given "
+                   f"(`{given}`), so it has none. {remedy}")
+    if attempt == int(given):
+        return f"this is attempt {attempt}, in which the run's go was given"
+    if attempt > int(given) and _is_admin(actor, repo=repo, run=run or _command):
+        return (f"{actor}, an admin of this repository, started attempt {attempt}; the run's go "
+                f"was given in attempt {given}")
+    raise Stop(f"the run's go was given in attempt {given}, and this is attempt {attempt}, which "
+               f"{actor} started and `plan` did not run in; {actor} is not an admin of this "
+               f"repository, or their role could not be read, so that go is not theirs. {remedy}")
 
 
 def _from_main_only(rules: dict, run: Callable[[list[str]], str], repo: str, cannot: str,
@@ -1589,6 +1624,10 @@ def main(argv: list[str] | None = None) -> int:
     _who_started(going)
     going.add_argument("--merge", default=None,
                        help="the pull request whose merge started the run; empty: none")
+    again = commands.add_parser("rerun", help="stop unless this attempt of the run has its go")
+    again.add_argument("--attempt", required=True, type=int, help="which attempt of the run")
+    again.add_argument("--given", required=True, help="the attempt the plan job gave the go in")
+    again.add_argument("--actor", required=True, help="who started this attempt")
     declaring = commands.add_parser("declare", help="write a version in the package's two files")
     declaring.add_argument("version")
     following = commands.add_parser("next-dev", help="the development version after a release")
@@ -1615,7 +1654,7 @@ def main(argv: list[str] | None = None) -> int:
     repo = os.environ.get("GITHUB_REPOSITORY", "")
 
     try:
-        needs_repo = ("due", "go", "labelled", "ci", "left", "published", "pull-request",
+        needs_repo = ("due", "go", "rerun", "labelled", "ci", "left", "published", "pull-request",
                       "hotfix", "missed", "not-started", "track")
         if args.command in needs_repo and not repo:
             raise Stop("GITHUB_REPOSITORY is not set, so there is no repository to ask")
@@ -1687,7 +1726,9 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "go":
             environment, started = go(args.event, args.attempt, args.actor, repo=repo,
                                       merge=_number(args.merge, "merge"), trigger=args.trigger)
-            print(f"go={environment}\nstarted={started}")
+            print(f"go={environment}\nstarted={started}\nattempt={args.attempt}")
+        elif args.command == "rerun":
+            print(rerun(args.attempt, args.given, args.actor, repo=repo))
         elif args.command == "declare":
             declare(Path("."), args.version)
         elif args.command == "versions":

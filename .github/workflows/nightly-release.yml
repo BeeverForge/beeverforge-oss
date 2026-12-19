@@ -29,7 +29,9 @@
 # night's trigger started it, and an admin's start is one; anybody else's waits in the job `go`,
 # whose environment `release-by-hand` asks the team `release-managers` for a review.
 # `scripts/nightly_release.py go` says which, and stops when that environment would let anybody
-# through.
+# through. THE GO IS GOOD FOR THE ATTEMPT IT WAS GIVEN IN (#969): a re-run of some of the jobs
+# reuses the plan job's answer and asks nobody, so each job that writes as the App asks
+# `scripts/nightly_release.py rerun` first, and stops when anybody but an admin started the attempt.
 #
 # A MERGED FIX CARRYING THE LABEL `HOTFIX_LABEL` STARTS THE HOTFIX (#982). The repository variable
 # names the label and is empty by default, and empty means a merge starts nothing. A pull request
@@ -198,6 +200,7 @@ jobs:
       issue: ${{ steps.track.outputs.issue }}
       go: ${{ steps.go.outputs.go }}
       started: ${{ steps.go.outputs.started }}
+      attempt: ${{ steps.go.outputs.attempt }}
       stopped: ${{ steps.kind.outputs.stopped || steps.due.outputs.stopped || steps.merge.outputs.stopped || steps.plan.outputs.stopped || steps.ci.outputs.stopped || steps.go.outputs.stopped }}
     env:
       GH_TOKEN: ${{ github.token }}
@@ -309,13 +312,14 @@ jobs:
       - name: who let it through
         env:
           STARTED: ${{ needs.plan.outputs.started }}
-        # "RE-RUN FAILED JOBS" INHERITS THIS GO (#883): it runs neither `plan` nor this job again,
-        # and reuses their outputs, so `tag` pushes the tag without asking anybody. It only
-        # finishes a release that already had its go, on the commit that already merged, and only
-        # once the rehearsal has passed on it.
+        # "RE-RUN FAILED JOBS" INHERITS THIS GO WHEN AN ADMIN STARTS IT (#883, #969): it runs neither
+        # `plan` nor this job again, and reuses their outputs. It only finishes a release that
+        # already had its go, on the commit that already merged, and only once the rehearsal has
+        # passed on it. Started by anybody else, it stops at the step `rerun` of the job it reaches.
         run: |
           echo "Started $STARTED. The run's page names who approved it, when a release manager had to (Actions → this run → approvals)."
           echo "\"Re-run failed jobs\" inherits this go: it runs neither the plan nor this job again, and tags the commit that already merged only once the rehearsal passed on it."
+          echo "That is for an admin's re-run alone (#969). Started by anybody else, it stops before the release App writes anything: re-run all jobs, which asks for the go again."
 
   # A GO THAT DID NOT PASS IS WRITTEN IN THE TRACKING ISSUE, WHICH CLOSES (#883): a release
   # manager refused it, its wait ran out, or the run was cancelled while it waited. `version` is
@@ -345,7 +349,7 @@ jobs:
             why="a release manager refused it, nobody answered before its wait ran out, or its job could not start: the run's page says which"
           fi
           {
-            echo "**Release $VERSION did not get its go, and nothing was tagged:** $why. It was started $STARTED. To release, start the release again, or re-run this run's failed jobs: that asks for the go again, and reopens this issue once it is given (docs/RELEASING.md, \"The night, by itself\")."
+            echo "**Release $VERSION did not get its go, and nothing was tagged:** $why. It was started $STARTED. To release, start the release again, or re-run all of this run's jobs: that asks for the go again. An admin can re-run its failed jobs alone: that asks for the go again too, and reopens this issue once it is given (docs/RELEASING.md, \"The night, by itself\")."
             echo
             echo "$RUN"
           } > "$RUNNER_TEMP/comment.md"
@@ -374,6 +378,16 @@ jobs:
           ref: main
           fetch-depth: 0
           persist-credentials: false
+
+      # THE GO IS THE ATTEMPT'S IT WAS GIVEN IN (#969): a re-run of some jobs reuses `plan`'s answer
+      # and asks nobody. Before any token of the App, and never read from the job `go`.
+      - id: rerun
+        name: this attempt has the run's go
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GIVEN: ${{ needs.plan.outputs.attempt }}
+        run: python3 scripts/nightly_release.py rerun --attempt "$GITHUB_RUN_ATTEMPT" --given "$GIVEN" --actor "$GITHUB_TRIGGERING_ACTOR"
+
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -454,7 +468,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           SHA: ${{ steps.second.outputs.sha || steps.first.outputs.sha }}
-          STOPPED: ${{ steps.still.outputs.stopped || steps.first.outputs.stopped || steps.second.outputs.stopped || steps.left.outputs.stopped }}
+          STOPPED: ${{ steps.rerun.outputs.stopped || steps.still.outputs.stopped || steps.first.outputs.stopped || steps.second.outputs.stopped || steps.left.outputs.stopped }}
         run: |
           if [ "${{ job.status }}" = "success" ]; then
             echo "**Version declared, notes assembled.** The version pull request merged as $SHA, the commit to be tagged, and \`changes/\` holds no fragment there." > "$RUNNER_TEMP/comment.md"
@@ -525,6 +539,16 @@ jobs:
         with:
           ref: ${{ needs.version.outputs.sha }}
           persist-credentials: false
+
+      # THE GO IS THE ATTEMPT'S IT WAS GIVEN IN (#969): a re-run of some jobs reuses `plan`'s answer
+      # and asks nobody. Before any token of the App, and never read from the job `go`.
+      - id: rerun
+        name: this attempt has the run's go
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GIVEN: ${{ needs.plan.outputs.attempt }}
+        run: python3 scripts/nightly_release.py rerun --attempt "$GITHUB_RUN_ATTEMPT" --given "$GIVEN" --actor "$GITHUB_TRIGGERING_ACTOR"
+
       - id: app
         uses: actions/create-github-app-token@v2
         with:
@@ -550,7 +574,7 @@ jobs:
         if: always()
         env:
           GH_TOKEN: ${{ github.token }}
-          STOPPED: ${{ steps.published.outputs.stopped }}
+          STOPPED: ${{ steps.rerun.outputs.stopped || steps.published.outputs.stopped }}
         run: |
           if [ "${{ job.status }}" = "success" ]; then
             echo "**$TAG tagged on $SHA and published.** It is Latest: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$TAG. The release workflow installed it fresh (\`verify_the_install\`)." > "$RUNNER_TEMP/comment.md"
@@ -584,6 +608,16 @@ jobs:
           ref: main
           fetch-depth: 0
           persist-credentials: false
+
+      # THE GO IS THE ATTEMPT'S IT WAS GIVEN IN (#969): a re-run of some jobs reuses `plan`'s answer
+      # and asks nobody. Before any token of the App, and never read from the job `go`.
+      - id: rerun
+        name: this attempt has the run's go
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GIVEN: ${{ needs.plan.outputs.attempt }}
+        run: python3 scripts/nightly_release.py rerun --attempt "$GITHUB_RUN_ATTEMPT" --given "$GIVEN" --actor "$GITHUB_TRIGGERING_ACTOR"
+
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -609,7 +643,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           NEXT: ${{ steps.merge.outputs.next }}
           SHA: ${{ steps.merge.outputs.sha }}
-          STOPPED: ${{ steps.merge.outputs.stopped }}
+          STOPPED: ${{ steps.rerun.outputs.stopped || steps.merge.outputs.stopped }}
         run: |
           if [ "${{ job.status }}" = "success" ]; then
             gh issue comment "$ISSUE" --repo "$GITHUB_REPOSITORY" --body "**\`main\` declares $NEXT** ($SHA). Left to a person until BeeverForge/beeverforge-website#45 exists: the site's installer (docs/RELEASING.md, \"The tag\", step 4)."

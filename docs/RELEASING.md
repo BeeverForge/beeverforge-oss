@@ -275,12 +275,25 @@ A go that does not pass (a release manager refuses it, nobody answers before its
 or the run is cancelled while it waits) is written in the tracking issue by the job `refused`,
 which then closes the issue: nothing was tagged.
 
-**"Re-run failed jobs" inherits the first run's go.** `plan` and `go` are not run again and their
-outputs are reused, so `tag` pushes the tag without asking anybody. It only finishes a release that
-already had its go, on the commit that already merged, and only once the rehearsal has passed on it.
-A run whose go did not pass has no go to inherit: start the release again, or re-run its failed
-jobs, which asks for the go again, and reopens the tracking issue once it is given. That is for the
-same night only: a re-run of a version another run released since stops at `still`.
+**What a re-run asks** (#969). A go is good for the attempt of the run it was given in. GitHub
+re-runs the failed jobs, or the ones a person picks, with the jobs after them, and reuses what the
+others answered, so `plan` and `go` may not ask anybody again. Each job that writes as the release
+App (`version`, `tag`, `after`) therefore asks `scripts/nightly_release.py rerun` before its first
+token:
+- **An admin's re-run of failed jobs goes on**, because an admin's start is a go. It only finishes a
+  release that already had its go, on the commit that already merged, and only once the rehearsal
+  has passed on it.
+- **Anybody else's stops there**, a release manager's included, as the workflow's token cannot read
+  who is in the team. Nothing is written as the App, and the tracking issue says why.
+- **Re-run all jobs** runs `plan` again, which reads who started the attempt, and `go` waits for a
+  release manager when it has to. Once the version pull request merged, `plan` stops instead, and
+  the release is finished by hand, as below.
+- An attempt that is missing from what `plan` answered is no go.
+
+A run whose go did not pass has no go to inherit: start the release again, or re-run all its jobs.
+An admin can re-run its failed jobs alone, which asks for the go again, and reopens the tracking
+issue once it is given. That is for the same night only: a re-run of a version another run released
+since stops at `still`.
 
 What a run does, each step being the one [Making a release](#making-a-release) describes:
 

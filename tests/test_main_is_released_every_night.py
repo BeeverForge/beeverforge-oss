@@ -1028,7 +1028,8 @@ def test_the_go_command_prints_the_environment_and_how_the_run_started(monkeypat
     monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
     assert NIGHT.main(["go", "--event", "workflow_dispatch", "--attempt", "2",
                        "--actor", "somebody"]) == 0
-    assert capsys.readouterr().out == "go=release-by-hand\nstarted=by hand, by somebody\n"
+    assert capsys.readouterr().out == (
+        "go=release-by-hand\nstarted=by hand, by somebody\nattempt=2\n")
     assert seen == {"event": "workflow_dispatch", "attempt": 2, "actor": "somebody", "repo": "o/r",
                     "merge": None, "trigger": ""}
     # #1136: the login `NIGHTLY_TRIGGER` names reaches `go` as it was given
@@ -1040,6 +1041,44 @@ def test_the_go_command_prints_the_environment_and_how_the_run_started(monkeypat
         assert NIGHT.main(["go", "--event", "workflow_dispatch", "--attempt", "1",
                            "--actor", "somebody", "--merge", given]) == 0
         assert seen["merge"] == merge
+
+
+def _rerun(asked: Asked, attempt: int, given: str) -> str:
+    return NIGHT.rerun(attempt, given, "somebody", repo="o/r", run=asked)
+
+
+def test_a_job_in_the_attempt_the_go_was_given_in_goes_on_and_asks_nobody():
+    """Whoever started it: `go` read that, and a release manager answered when it had to."""
+    for attempt in (1, 3):
+        asked = Asked(role="write")
+        assert f"attempt {attempt}" in _rerun(asked, attempt, str(attempt))
+        assert asked.calls == []
+
+
+def test_a_later_attempt_goes_on_when_an_admin_started_it():
+    asked = Asked(role="admin")
+    assert "somebody, an admin of this repository, started attempt 2" in _rerun(asked, 2, "1")
+    assert asked.calls == ["repos/o/r/collaborators/somebody/permission"]
+
+
+@pytest.mark.parametrize("role", ["write", "maintain", "triage", "read", None],
+                         ids=["write", "maintain", "triage", "read", "a role that cannot be read"])
+def test_a_later_attempt_anybody_else_started_has_no_go(role):
+    """#969's DEFECT: a re-run of the failed jobs reused the go of the first attempt, and the App
+    tagged for whoever started it."""
+    with pytest.raises(NIGHT.Stop) as stopped:
+        _rerun(Asked(role=role), 2, "1")
+    said = str(stopped.value)
+    assert "given in attempt 1, and this is attempt 2, which somebody started" in said
+    assert "Re-run ALL of this run's jobs, which asks whose go it has again" in said
+
+
+@pytest.mark.parametrize("attempt, given", [(1, ""), (2, " "), (1, "one"), (1, "-1"), (1, "2")])
+def test_an_attempt_that_is_missing_or_still_to_come_is_no_go_even_for_an_admin(attempt, given):
+    asked = Asked(role="admin")
+    with pytest.raises(NIGHT.Stop, match="Nothing was written as the release App"):
+        _rerun(asked, attempt, given)
+    assert asked.calls == []
 
 
 def _check(name: str, conclusion: str | None = "success", started: str = "2026-12-02T02:05:00Z",
@@ -2152,7 +2191,7 @@ def test_only_the_jobs_that_write_as_the_app_can_read_its_key():
     workflow = _workflow()
     assert workflow["permissions"] == {}
     for name, job in workflow["jobs"].items():
-        writes_as_the_app = name in ("version", "tag", "after")
+        writes_as_the_app = name in AS_THE_APP
         assert (job.get("environment") == "release") is writes_as_the_app, name
         assert ("environment" in job) is (writes_as_the_app or name == "go"), name
         assert ("RELEASE_APP_PRIVATE_KEY" in _text(job)) is writes_as_the_app, name
@@ -2167,6 +2206,60 @@ def test_only_the_jobs_that_write_as_the_app_can_read_its_key():
         for step in _steps(job):
             if writes_as_the_app and str(step.get("uses", "")).startswith("actions/checkout@"):
                 assert step["with"]["persist-credentials"] is False, name
+
+
+#: The jobs that can read the App's key, which write as the App.
+AS_THE_APP = ("version", "tag", "after")
+
+
+def test_each_job_that_holds_the_key_asks_whose_go_its_attempt_has_before_its_first_token():
+    """Kept as a YAML read: which jobs a re-run reaches and what it reuses are GitHub's (#969), so
+    the order of the steps and where the attempt comes from are the workflow's to keep. FROM THE
+    JOB `plan` ALONE: run again by itself, the job `go` passes on the reused answer."""
+    jobs = _workflow()["jobs"]
+    assert jobs["plan"]["outputs"]["attempt"] == "${{ steps.go.outputs.attempt }}"
+    holding = [name for name, job in jobs.items() if "RELEASE_APP_PRIVATE_KEY" in _text(job)]
+    assert holding == list(AS_THE_APP)
+    for name in holding:
+        job, steps = jobs[name], _steps(jobs[name])
+        ids = [step.get("id") for step in steps]
+        at = ids.index("rerun")
+        # only the checkout that brings the script comes before it: no token, and nothing written
+        assert [str(step.get("uses", "")).split("@")[0] for step in steps[:at]] == [
+            "actions/checkout"], name
+        assert set(steps[at]) == {"id", "name", "env", "run"}, f"{name}: it runs, and it stops"
+        assert steps[at]["env"] == {"GH_TOKEN": "${{ github.token }}",
+                                    "GIVEN": "${{ needs.plan.outputs.attempt }}"}, name
+        assert "plan" in job["needs"], name
+        # and why it stopped is written in the tracking issue
+        assert steps[-1]["env"]["STOPPED"].startswith("${{ steps.rerun.outputs.stopped || "), name
+
+
+@pytest.mark.parametrize("name", AS_THE_APP)
+@pytest.mark.parametrize("attempt, actor, given, code", [
+    ("1", "maintainer", "1", 0), ("2", "admin", "1", 0), ("2", "maintainer", "1", 1),
+    ("2", "a-stranger", "1", 1), ("2", "admin", "", 1)])
+def test_the_step_of_each_job_goes_on_or_stops_as_the_runner_runs_it(
+        tmp_path, name, attempt, actor, given, code):
+    job = _workflow()["jobs"][name]
+    bin_, _ = _a_fake_gh(tmp_path, {"repos/o/r/collaborators/admin/permission": {
+        "permission": "admin", "role_name": "admin"}})
+    values = {"github.token": "a-token", "needs.plan.outputs.attempt": given,
+              **{f"needs.plan.outputs.{one}": "x" for one in ("kind", "version", "issue", "tag")},
+              "needs.version.outputs.sha": "x"}
+    ended, said = _execute(job, _step(job, "rerun"), values, tmp_path, bin_, more={
+        "GITHUB_RUN_ATTEMPT": attempt, "GITHUB_TRIGGERING_ACTOR": actor,
+        "PYTHONPATH": str(_no_waiting(tmp_path))})
+    assert ended == code, said
+    assert ("stopped" in _outputs_of(tmp_path)) is bool(code)
+
+
+def _no_waiting(tmp_path: Path) -> Path:
+    """A directory whose `sitecustomize` makes every wait between two tries of a read none."""
+    where = tmp_path / "no-waiting"
+    where.mkdir()
+    (where / "sitecustomize.py").write_text("import time\ntime.sleep = lambda seconds: None\n")
+    return where
 
 
 def _usage(*command: str) -> str:
@@ -2275,8 +2368,10 @@ def test_a_go_that_is_refused_or_times_out_says_so_in_the_issue_and_closes_it(tm
         ["issue", "close", "12", "--repo", "o/r", "--reason", "not planned"]]
     assert comment.startswith("**Release 0.3.1 did not get its go, and nothing was tagged:** ")
     assert said in comment and "by hand, by someone" in comment
-    assert ("To release, start the release again, or re-run this run's failed jobs: that asks "
-            "for the go again, and reopens this issue once it is given") in comment  # the remedy
+    # the remedy: a re-run of the failed jobs alone goes on only when an admin starts it (#969)
+    assert ("To release, start the release again, or re-run all of this run's jobs: that asks for "
+            "the go again. An admin can re-run its failed jobs alone: that asks for the go again "
+            "too, and reopens this issue once it is given") in comment
     assert "https://github.com/o/r/actions/runs/1" in comment
 
 
@@ -2292,6 +2387,8 @@ def test_a_go_that_passed_says_a_re_run_of_failed_jobs_inherits_it(tmp_path):
     assert "Started by hand, by someone." in said
     assert ("\"Re-run failed jobs\" inherits this go: it runs neither the plan nor this job again, "
             "and tags the commit that already merged only once the rehearsal passed on it.") in said
+    assert ("That is for an admin's re-run alone (#969). Started by anybody else, it stops before "
+            "the release App writes anything: re-run all jobs, which asks for the go again.") in said
 
 
 def _the_reopen_step_runs(tmp_path: Path, state: str) -> list[list[str]]:
