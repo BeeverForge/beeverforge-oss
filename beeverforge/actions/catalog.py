@@ -2031,6 +2031,23 @@ class _Approval:
     step_up: StepUp | None = None
     #: How this person makes a step-up again, for the refusal when it has gone stale.
     again: str = ""
+    #: How the approver was established when it was not by signing in: `APPROVERS_STORE` for a
+    #: name and a password from the approver store. Empty for a signed-in person.
+    via: str = ""
+
+    @property
+    def recorded(self) -> str:
+        """The approver as every record of the release writes it: the signal and the release
+        (which the card's comment and the note beside the tag are written from), the card's
+        record, the answer and the audit line. A signed-in person is their own id; an approval
+        the old way says so beside the login (ADR-0057 D5, release 1), so nobody reading the card
+        takes a store login for a person who signed in."""
+        return f"{self.approver} (via {self.via})" if self.via else self.approver
+
+    @property
+    def facts(self) -> dict[str, str]:
+        """What a record or an answer carries beside the approver: `via` for the old way."""
+        return {"via": self.via} if self.via else {}
 
 
 def _gone_stale(who: _Approval) -> Outcome | None:
@@ -2126,9 +2143,14 @@ def _after_the_step_up(by: Actor, subject: Subject, *, proof: str,
 #: (ADR-0057 D5): the path is deprecated, and the line carries the remedy.
 APPROVERS_DEPRECATED = "BEEVERFORGE_APPROVERS_DEPRECATED"
 
+#: How an approval presented the old way is recorded (ADR-0057 D5, release 1): `via=` this.
+APPROVERS_STORE = "approvers-store"
+
+#: The remedy the old way is answered and logged with.
+_SIGN_IN_INSTEAD = "sign in with your own credential and approve as yourself"
+
 #: What the answer adds when the break-glass approved: the approver store's name and password.
-_DEPRECATED_NOTE = (" The approver/password path is deprecated — sign in and approve with your "
-                    "own credential.")
+_DEPRECATED_NOTE = f" The approver/password path is deprecated — {_SIGN_IN_INSTEAD}."
 
 
 def _not_used(subject_id: str) -> str:
@@ -2201,10 +2223,10 @@ def _who_approves(by: Actor, allowed: list[str], *, approver: str, password: str
 
     if not verify_approver(approver, password, allowed):
         return _approval_denied(approver)
-    log.warning("%s a production release was approved with a name and a password from the "
-                "approver store — sign in and approve with your own credential; this path is "
-                "removed in a later release", APPROVERS_DEPRECATED)
-    return _Approval(approver, _DEPRECATED_NOTE)
+    log.warning("%s production approval by %s via=%s: a name and a password from the approver "
+                "store — %s; this path is removed in a later release", APPROVERS_DEPRECATED,
+                approver, APPROVERS_STORE, _SIGN_IN_INSTEAD)
+    return _Approval(approver, _DEPRECATED_NOTE, via=APPROVERS_STORE)
 
 
 # ── approve_prod — answer the durable release gate ──────────────────────────────────────────────
@@ -2233,7 +2255,7 @@ async def _approve_prod(*, project: str, issue: str, version: str, by: Actor,
                         proof=proof)
     if isinstance(who, Outcome):
         return who
-    approver, notice = who.approver, who.notice
+    approver, notice = who.recorded, who.notice
     client, bad = await _connected()
     if bad:
         return bad
@@ -2257,14 +2279,15 @@ async def _approve_prod(*, project: str, issue: str, version: str, by: Actor,
 
     moved = await _through_the_door(found, issue, CardEvent.RELEASED, by=by, why=comment,
                                     facts={"gate": "last", "version": version,
-                                           "approver": approver, "note": ""}, act=signal)
+                                           "approver": approver, **who.facts, "note": ""},
+                                    act=signal)
     bad = _refusal_of(moved)
     if bad:
         return bad
     return _after_the_door(moved, done(
         f"#{issue}: production release ({version}) approved by {approver}.{notice}",
         project=found.name, issue=issue, version=version, approver=approver, signaled=True,
-        **({"deprecated": True} if notice else {})))
+        **who.facts, **({"deprecated": True} if notice else {})))
 
 
 # ── promote — run the release in this process ───────────────────────────────────────────────────
@@ -2299,7 +2322,7 @@ async def _promote(*, project: str, issue: str, version: str, by: Actor, approve
                         proof=proof)
     if isinstance(who, Outcome):
         return who
-    approver, notice = who.approver, who.notice
+    approver, notice = who.recorded, who.notice
     # EACH AXIS ASKS ITS OWN (#162). `token_from_env()` was `BEEVERFORGE_BOT_TOKEN`, else a minted
     # GitHub App installation token — one vendor's credential, handed to a tracker and to an
     # observer on a path that names no vendor. It also OVERRODE a project's own PAT, because an
@@ -2333,7 +2356,7 @@ async def _promote(*, project: str, issue: str, version: str, by: Actor, approve
                                       tracker=getattr(runner, "tracker", None))
     return done(f"#{issue}: {result.note or result.state.value}{notice}",
                 project=p.name, issue=issue, state=result.state.value, note=result.note,
-                **({"deprecated": True} if notice else {}))
+                approver=approver, **who.facts, **({"deprecated": True} if notice else {}))
 
 
 # ── merge / adjust / discard — the human-gated PR becomes a question (#68, C-32) ────────────────
