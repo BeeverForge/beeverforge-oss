@@ -76,8 +76,9 @@ MUTATIONS = [
      "        if not registry.path.is_file() or not registry.path.stat().st_size:\n",
      "        if not registry.path.is_file():\n"),
     ("a registry that cannot be read deletes every round", SCHED,
-     "    except Exception:  # the round's own read of the registry says what is wrong with it\n"
-     "        return False\n",
-     "    except Exception:  # the round's own read of the registry says what is wrong with it\n"
-     "        pass\n"),
+     "\"kept\", project_name, type(exc).__name__)\n        return False\n",
+     "\"kept\", project_name, type(exc).__name__)\n"),
+    ("a registry that cannot be read is said with no word", SCHED,
+     "        log.warning(\"could not read whether project %r is still registered (%s) — its rounds "
+     "are \"\n                    \"kept\", project_name, type(exc).__name__)\n", ""),
 ]

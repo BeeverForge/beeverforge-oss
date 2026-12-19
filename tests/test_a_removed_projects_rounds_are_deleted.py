@@ -228,7 +228,7 @@ def test_the_last_projects_round_deletes_itself_too(name, orphaned):
 
 @pytest.mark.parametrize("held", ["missing", "blank", "unreadable", "an entry that does not build"])
 @pytest.mark.parametrize("name", sorted(ROUNDS))
-def test_a_registry_that_cannot_say_deletes_nothing(name, held, orphaned):
+def test_a_registry_that_cannot_say_deletes_nothing(name, held, orphaned, caplog):
     from beeverforge.registry import ProjectRegistry
 
     path = ProjectRegistry().path
@@ -244,6 +244,10 @@ def test_a_registry_that_cannot_say_deletes_nothing(name, held, orphaned):
     except Exception:  # noqa: BLE001 — how the round reports it is its own; what it keeps is ours
         pass
     assert orphaned.existing == before
+    kept = [r.getMessage() for r in caplog.records if "its rounds are kept" in r.getMessage()]
+    # a file that is not there, or says nothing, is read: only what could not be read is said here
+    assert len(kept) == (held in ("unreadable", "an entry that does not build")), kept
+    assert all(PROJECT in line for line in kept)
 
 
 def test_an_orphan_the_engine_would_not_delete_is_said_once_and_tried_at_the_next_run(

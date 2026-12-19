@@ -645,7 +645,10 @@ async def retire_the_rounds_of_a_project_not_held(project_name: str) -> bool:
     except KeyError:
         if not registry.path.is_file() or not registry.path.stat().st_size:
             return False
-    except Exception:  # the round's own read of the registry says what is wrong with it
+    except Exception as exc:  # unknown is never "gone": the round goes on and reads it again
+        # THE KIND AND NOT THE WORDS: an entry that does not build is quoted with its values
+        log.warning("could not read whether project %r is still registered (%s) — its rounds are "
+                    "kept", project_name, type(exc).__name__)
         return False
     try:
         retired = await retire_removed_rounds(project_name)
