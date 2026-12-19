@@ -197,6 +197,7 @@ _SETUP_TO_BEFORE = (
     '            # and reviewed what is on the branch, so none of that is '
     'paid for again. Here and not\n'
     '            # sooner, because a merge that has to rebase runs the gates in this workspace.\n'
+    '            self._left_to_open = None\n'
     '            if finished is not None and self._still_as_reviewed(ticket, ws, finished):\n'
     '                self._emit(ticket, "note", f"▶ `{branch}` holds the '
     'finished change, as it was "\n'
