@@ -19,7 +19,7 @@ import logging
 from collections.abc import Iterator
 from pathlib import Path
 
-from beeverforge.util.filelock import FileLock, Waited, lock_beside, replace_atomically
+from beeverforge.util.filelock import FileLock, lock_beside, replace_atomically
 
 log = logging.getLogger("beeverforge.onboarding.job")
 
@@ -166,10 +166,8 @@ def _alive(path: Path) -> bool:
         return True
     try:
         lock.acquire(timeout=0)
-    except Waited:
+    except OSError:  # `Waited`: the run has it. Any other: nobody can tell, and the record stands
         return True
-    except OSError:
-        return False
     lock.release()
     return False
 
@@ -186,7 +184,15 @@ def _read(path: Path) -> dict | None:
             f"the process that ran it ended before the onboarding did, at: "
             f"{said['doing'] or 'its start'}. Ask for the onboarding again to go on: what is "
             f"already there is found, not repeated."))
+    said["elapsed_s"] = _seconds(said["started"], said["ended"] or _now())
     return said
+
+
+def _seconds(start: str, end: str) -> int:
+    from datetime import datetime
+
+    return max(0, int((datetime.fromisoformat(end) - datetime.fromisoformat(start))
+                      .total_seconds()))
 
 
 def _files(folder: Path) -> list[Path]:
@@ -205,9 +211,42 @@ def _forget_the_oldest(folder: Path) -> None:
             Path(lock_beside(path).path).unlink(missing_ok=True)
 
 
-def read(project, run: str = "") -> dict | None:
+def read_record(project, run: str = "") -> dict | None:
     """How the run `run` stands, or the latest one's, or None when there is no such record."""
     for path in _files(_folder(project)):
         if not run or path.stem == run:
             return _read(path)
     return None
+
+
+def sentence(said: dict) -> str:
+    """Where the run of a record stands, in one line."""
+    minutes = said["elapsed_s"] // 60
+    long = f"{minutes // 60}h {minutes % 60:02}m" if minutes >= 60 else f"{minutes} min"
+    run = f"the onboarding {said['id']} of {said['project']}"
+    if said["state"] != RUNNING:
+        how = {DONE: "is done", FAILED: "failed", STOPPED: "stopped"}[said["state"]]
+        return f"{run} {how}, after {long}: {said['detail']}"
+    over = sum(r["state"] in (DONE, FAILED) for r in said["repos"])
+    return (f"{run} is running, {long} so far, {over} of {len(said['repos'])} repositories ended. "
+            f"Now: {said['doing'] or 'its start'}")
+
+
+def lines(said: dict) -> list[str]:
+    """The same record for a terminal: that line, each repository, and what the passes cost."""
+    from beeverforge.onboarding.spend import Spend
+
+    out = [sentence(said)]
+    context = said["context"]
+    for row in [*said["repos"], *([context] if context else [])]:
+        what = f"{row['repo'] or 'a repository to create'} (context)" if row is context else (
+            row["repo"])
+        at = next((s for s in row["steps"] if s["state"] == row["state"]), None)
+        after = row["pr"] or (f"{at['step']}{': ' if at['said'] else ''}{at['said']}" if at and (
+            row["state"] not in (WAITING, DONE)) else "")
+        out.append(f"  {what:<40} {row['state']:<8} {after}".rstrip())
+    spend = said.get("spend")  # a record written before the passes were counted has none
+    if spend and spend["passes"]:
+        out.append("  " + Spend("", "", runs=spend["passes"], priced=spend["priced"],
+                                cost_usd=spend["cost_usd"]).summary())
+    return out

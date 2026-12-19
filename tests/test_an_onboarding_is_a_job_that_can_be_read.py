@@ -57,7 +57,7 @@ def test_a_repository_s_steps_are_read_while_it_is_onboarded(wired, monkeypatch,
     prove = ob._prove_in_box
 
     def proving(*a, **kw):
-        seen.append(job.read(measured._project()))
+        seen.append(job.read_record(measured._project()))
         return prove(*a, **kw)
 
     monkeypatch.setattr(ob, "_prove_in_box", proving)
@@ -78,7 +78,7 @@ def test_the_context_is_part_of_what_is_waited_for(monkeypatch):
     seen: list[dict] = []
 
     def context(project, **_kw):
-        seen.append(job.read(project))
+        seen.append(job.read_record(project))
         return ob.ContextOutcome(docs_repo="acme/ctx", ok=True, pr="https://forge/ctx/1")
 
     monkeypatch.setattr(ob, "onboard_product_context", context)
@@ -86,7 +86,7 @@ def test_the_context_is_part_of_what_is_waited_for(monkeypatch):
     _onboard(monkeypatch, _fine, skip_context=False)
 
     assert seen[0]["context"]["state"] == "running"
-    assert job.read(measured._project())["context"] == {
+    assert job.read_record(measured._project())["context"] == {
         "repo": "acme/ctx", "state": "done", "pr": "https://forge/ctx/1", "steps": []}
 
 
@@ -98,7 +98,7 @@ def test_a_run_that_ended_says_each_repository_and_its_last_word(monkeypatch):
             repo=repo, detail="could not clone acme/web: no such repository")
 
     document = _onboard(monkeypatch, source)
-    said = job.read(measured._project(), document["run"])
+    said = job.read_record(measured._project(), document["run"])
 
     assert said["state"] == "failed" and said["ended"] and said["doing"] == ""
     assert said["detail"] == document["detail"]
@@ -116,7 +116,7 @@ def test_a_run_the_worker_gave_up_is_stopped_with_what_had_ended(monkeypatch):
         return _fine(project, repo)
 
     document = _onboard(monkeypatch, source, abandoned=gone)
-    said = job.read(measured._project())
+    said = job.read_record(measured._project())
 
     assert said["state"] == "stopped" and said["detail"] == document["detail"]
     assert [r["state"] for r in said["repos"]] == ["done", "waiting"]
@@ -132,7 +132,7 @@ def test_a_run_that_raised_is_not_left_running(monkeypatch, raised, state):
     with pytest.raises(raised):
         _onboard(monkeypatch, source)
 
-    said = job.read(measured._project())
+    said = job.read_record(measured._project())
     assert said["state"] == state
     assert said["detail"] == f"it ended on {raised.__name__}, at: acme/api: cloning"
     at = _states(said, "acme/api")
@@ -155,12 +155,12 @@ def test_a_run_whose_process_was_killed_is_read_as_stopped(tmp_path):
         "    time.sleep(600)\n"), *[p for p in sys.path if p]], stdout=subprocess.PIPE, text=True)
     try:
         assert child.stdout.readline().strip() == "up"
-        assert job.read(measured._project())["state"] == "running"
+        assert job.read_record(measured._project())["state"] == "running"
     finally:
         child.send_signal(signal.SIGKILL)
         child.wait(timeout=30)
 
-    said = job.read(measured._project())
+    said = job.read_record(measured._project())
     assert said["state"] == "stopped" and said["ended"] == said["updated"]
     assert _states(said, "acme/api") == {"": "stopped", "read": "stopped"}
     assert "at: acme/api: cloning" in said["detail"] and "Ask for the onboarding again" in (
@@ -170,7 +170,7 @@ def test_a_run_whose_process_was_killed_is_read_as_stopped(tmp_path):
 def test_an_onboarding_the_worker_refused_has_a_record_too():
     document = ob.not_started(measured._project(), "the box is unknown")
 
-    said = job.read(measured._project(), document["run"])
+    said = job.read_record(measured._project(), document["run"])
     assert said["state"] == "failed" and "it did not start: the box is unknown" in said["detail"]
 
 
@@ -181,9 +181,9 @@ def test_the_latest_run_is_read_and_an_older_one_by_its_id():
         with _job(run).running() as one:
             one.end(job.DONE, run)
 
-    assert job.read(measured._project())["detail"] == "r2"
-    assert job.read(measured._project(), "r1")["detail"] == "r1"
-    assert job.read(measured._project(), "../r1") is None
+    assert job.read_record(measured._project())["detail"] == "r2"
+    assert job.read_record(measured._project(), "r1")["detail"] == "r1"
+    assert job.read_record(measured._project(), "../r1") is None
 
 
 def test_the_oldest_records_are_removed_and_a_run_in_course_never_is(monkeypatch):
@@ -195,7 +195,7 @@ def test_the_oldest_records_are_removed_and_a_run_in_course_never_is(monkeypatch
 
         kept = {p.stem for p in job._folder(measured._project()).glob("*.json")}
         assert kept == {"first", "r3", "r4", "r5"}
-        assert job.read(measured._project(), "first")["state"] == "running"
+        assert job.read_record(measured._project(), "first")["state"] == "running"
     assert not list(job._folder(measured._project()).glob("r0*")), "its lock file stayed"
 
 
@@ -221,7 +221,7 @@ def test_a_run_with_no_lock_leaves_no_record_rather_than_a_false_one(monkeypatch
         broken.setattr(job.FileLock, "acquire", refused)
 
         def source(project, repo, **_kw):
-            seen.append(job.read(project))
+            seen.append(job.read_record(project))
             return _fine(project, repo)
 
         document = _onboard(broken, source)

@@ -130,6 +130,11 @@ no pull request can target a commitless base). Creating one is the `product_init
 changes it only through an action. `--source owner/repo` (repeatable) names the repositories of a multi-repo product —
 N repositories, N proofs, N pull requests; `--skip-context` leaves the context half out. A
 failing proof does not withhold the pull request — it is quoted in it. Walked in [ONBOARDING §3](../ONBOARDING.md).
+`beeverforge onboard status <name> [<id>]` says how an onboarding stands, while it runs and after:
+each repository with its step, what is being done now, how long it has taken and what the agent
+passes cost. It reads the record the run keeps, for a run in any shell or on the worker, and starts
+nothing. It exits 0 whenever it could answer, whatever the run's own end was. A project that is
+itself named `status` is onboarded with an option first: `beeverforge onboard --yes status`.
 
 **Where the design records live** — `beeverforge records where [<name>]` is read only: for every registered project (or the one named) it says whether its design records are in the context repository (`docs.records: context`, with how many there), in the code repository (with how many, and the `beeverforge records move <name>` dry run to read — a project with no registered context repository says there is nothing to move instead), in BOTH — a move **half done**: the records are in the context repository and the card that takes them out of the code repository is not delivered, so it names that card and prints no move command — none, or **could not be read**, with why: a repository that does not clone, a manifest that does not load or is not there. A project nobody could read is never counted as having none, and the command then exits 1. Two shallow clones per project, removed afterwards; nothing is written, no card is filed. A NEW project starts in the context repository: `project init` and `onboard` write `docs.records: context` when the project has one (see [ONBOARDING §4](../ONBOARDING.md)).
 

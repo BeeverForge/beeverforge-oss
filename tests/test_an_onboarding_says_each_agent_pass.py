@@ -31,7 +31,7 @@ class _Agent(metered._Agent):
         self.read: list[dict] = []
 
     def ask(self, **kw):
-        self.read.append(job.read(sources._project()))
+        self.read.append(job.read_record(sources._project()))
         return super().ask(**kw)
 
 
@@ -70,7 +70,7 @@ def test_the_record_adds_up_what_every_pass_cost(wired, sink, monkeypatch, tmp_p
 
     _onboarded(wired, monkeypatch, tmp_path, agent)
 
-    spend = job.read(sources._project())["spend"]
+    spend = job.read_record(sources._project())["spend"]
     made = len(agent.prompts)
     assert made > 2 and spend == {"passes": made, "priced": made, "cost_usd": 0.5 * made}
     assert spend["cost_usd"] == sum(
@@ -90,7 +90,7 @@ def test_a_pass_whose_cost_is_not_known_is_counted_and_not_priced(
 
     _, told, _ = _onboarded(wired, monkeypatch, tmp_path, agent)
 
-    assert job.read(sources._project())["spend"] == {
+    assert job.read_record(sources._project())["spend"] == {
         "passes": len(agent.prompts), "priced": 0, "cost_usd": 0.0}
     assert any("ended after" in t and t.endswith("cost not reported") for t in told), told
 

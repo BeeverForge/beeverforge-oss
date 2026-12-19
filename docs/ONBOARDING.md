@@ -520,6 +520,18 @@ An onboarding on the worker has six hours. One that passes them, or is cancelled
 or the agent pass it is in, starts nothing else, and its journal's last line says what it did not
 reach. Ask again to go on.
 
+**How it stands, from anywhere.** An onboarding of many repositories runs for hours. From any
+terminal where the factory runs, and whoever started it:
+
+```bash
+docker compose --env-file .env.compose exec worker beeverforge onboard status myapp
+```
+
+It says how long it has run, what it is doing now, each repository with the step it is at, and
+what the agent passes cost so far. It starts nothing. After the run ends, or its process is
+killed, it says how it ended. The last 20 are kept: give an id to read an older one,
+`beeverforge onboard status myapp <id>`. A screen asks the same of the `onboard_status` row.
+
 ### The manual session — when the developers are in the room
 
 `onboard` reads the repository; it cannot ask the person who knows it. When you have a
