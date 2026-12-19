@@ -60,7 +60,10 @@ MUTATIONS = [
     ("the fresh verdict says nothing about the gates it did not run", WORKFLOW,
      '        if self._verdict is not None and not getattr(result, "validations", None):\n'
      '            self._verdict = {**self._verdict,\n'
-     '                             "gates_note": "the forge\'s own CI is the live check"}',
+     # re-pinned for #818: the note says the score is not one to compare
+     '                             "gates_note": ("the forge\'s own CI is the live check, and this "\n'
+     '                                            "score was given without them: do not compare it "\n'
+     '                                            "with one given with them")}',
      "        if False:\n"
      "            pass"),
 

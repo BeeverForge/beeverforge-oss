@@ -965,6 +965,17 @@ def _unfinished_review_note(r: ReviewResult, so: str = "no pull request was open
     return f"the review did not complete, so {so} — {why}."
 
 
+#: Said of a later review that was handed no gate result (#818): its score stands where one given
+#: with them stood.
+_READ_WITHOUT_GATES = ("This reading was given no gate results, so its score is not one to "
+                       "compare with a score given with them.")
+
+
+def _scored_without_gates(review) -> bool:
+    """Whether `review` is a verdict, and one its reviewer gave with no gate result in hand."""
+    return bool(getattr(review, "read_without_gates", False)) and not not_a_verdict(review)
+
+
 def _review_lines(review: ReviewResult) -> list[str]:
         """The pull request's review section — the ONE place it is composed (#187).
 
@@ -2741,12 +2752,43 @@ class JobRunner:
                  d.proof.spelled if d.proof.kind == GATE else d.proof.kind) for d in decided]
                 if planned else kinds_of(review_input.ticket, docs_folders(manifest))})
         _say_the_documents(review_input)
-        review = self.reviewer.review(sandbox=sandbox, workspace=workspace,
-                                      review_input=review_input)
+        review = self._one_reading(sandbox, workspace, review_input)
+        if review.unreadable is not None:
+            review = self._asked_once_more(review, sandbox, workspace, review_input)
         # WHAT THIS READING WAS HANDED, for `_settled`: a new reading holds nothing yet
         self._read_for_review, self._held_for_documents = review_input.documents, set()
         return self._settled(review_input.ticket, review,
                              review_input.validations if ran is None else ran)
+
+    def _one_reading(self, sandbox, workspace, review_input: ReviewInput) -> ReviewResult:
+        """One question to the reviewer: the only place one is asked."""
+        review = self.reviewer.review(sandbox=sandbox, workspace=workspace,
+                                      review_input=review_input)
+        # whatever the reviewer's own JSON says of it: this is the platform's to know (#818)
+        return review.model_copy(update={"read_without_gates": not review_input.validations})
+
+    def _asked_once_more(self, first: ReviewResult, sandbox, workspace,
+                         review_input: ReviewInput) -> ReviewResult:
+        """The review asked again ONCE, because the answer was malformed and not the change (#818):
+        it was a score of 0 and a vote against the pull request, over gates that had all passed.
+        The journal keeps the end of each answer nobody could read, and the second answer carries
+        what both cost."""
+        ticket = review_input.ticket
+        self._say_the_unreadable(ticket, first, "asking the reviewer once more")
+        again = self._one_reading(sandbox, workspace, review_input)
+        if again.unreadable is not None:
+            self._say_the_unreadable(ticket, again, "this is how the review stands")
+            again = again.model_copy(update={"unreadable": _without_credentials(again.unreadable)})
+        both = {}
+        for spent in ("cost_usd", "num_turns", "input_tokens", "output_tokens"):
+            known = [v for v in (getattr(first, spent), getattr(again, spent)) if v is not None]
+            both[spent] = sum(known) if known else None
+        return again.model_copy(update=both)
+
+    def _say_the_unreadable(self, ticket: Ticket, review: ReviewResult, then: str) -> None:
+        answer = _without_credentials(review.unreadable or "")
+        self._emit(ticket, "warning", f"the reviewer's answer could not be read — {then}",
+                   answer=answer or "(it answered nothing)", role="reviewer")
 
     def _settled(self, ticket: Ticket, review: ReviewResult,
                  ran: list[ValidationResult]) -> ReviewResult:
@@ -3848,6 +3890,7 @@ class JobRunner:
             if (refused := self._publish(ticket, ws, branch)) is not None:
                 return self._hold(ticket, owner, refused, JobState.ON_HOLD,
                                   branch=branch, resume_handle=_FROM_THE_FORGE)
+            result.validated_head = self._head(ws)  # every pass was followed by the gates
             card = card_reference_for(self, ticket)
             # CHARGED BEFORE THE BODY IS WRITTEN (#310). Every pass of this walk has run by now —
             # the review and any re-review included — and `_charged` used to run only at the
@@ -4590,6 +4633,7 @@ class JobRunner:
             return as_left(self._charged(RunResult(
                 ticket_id=ticket.id, state=JobState.PR_OPEN, branch=branch,
                 auto_merge=not red_on_base, review=review, validations=validations,
+                validated_head=self._head(ws) if validations else "",
                 base_red=list(red_on_base),
                 named_tests=[NamedTest(criterion=n, test=t) for n, names in self._handed.items()
                              for t in names] or None,
@@ -4775,11 +4819,17 @@ class JobRunner:
             # WHAT THE HEAD IS, READ FIRST (proof at the source): whether it adds or changes a
             # test settles the plan's `test` proofs with the gates the first decision read
             head = self._what_the_head_is(ticket, ws, base, diff)
+            # THE GATES THIS VERY COMMIT PASSED ARE ITS READER'S EVIDENCE (#818), and cost nothing
+            # to hand over: read with none, every criterion was unknown and the score fell, in the
+            # place of one given with them. Any other commit is read with none, as it was.
+            ran = _gates_decided(decided_from)
+            at = str((decided_from or {}).get("validated_head") or "")
+            gates = list(ran) if ran and at and self._head(ws) == at else []
             review = self._review(
                 sandbox=self.sandbox, workspace=ws,
-                review_input=ReviewInput(ticket=ticket, diff=diff, validations=[],
-                                         **self._review_constraints(ticket, diff, [])),
-                ran=_gates_decided(decided_from),
+                review_input=ReviewInput(ticket=ticket, diff=diff, validations=gates,
+                                         **self._review_constraints(ticket, diff, gates)),
+                ran=ran,
             )
             self._count_review(review)
             self._emit(
@@ -4787,6 +4837,8 @@ class JobRunner:
                 findings=len(review.findings), detail=_review_event_detail(review),
                 cost_usd=review.cost_usd,
             )
+            if _scored_without_gates(review):
+                self._emit(ticket, "note", _READ_WITHOUT_GATES)
             # AND THE PULL REQUEST SAYS WHAT THE CARD SAYS (#187). A re-review CLEARS the
             # out-of-date marker rather than adding a second one: the section is replaced by this
             # reading, which is about the diff as it stands — and its `Cost:` line goes up by
@@ -4802,6 +4854,7 @@ class JobRunner:
             return self._charged(RunResult(
                 ticket_id=ticket.id, state=JobState.PR_OPEN, branch=branch, review=review,
                 code_changed=False, auto_merge=merges, **head,
+                validations=gates,
             ))
         except AgentStillRunning as exc:
             return self._beside_a_running_agent(ticket, self._owner_of(ticket_ref), ws, branch,
@@ -7988,6 +8041,8 @@ class JobRunner:
                 end -= 1  # the blank line before what follows is not the review's either
             section = (_review_lines(review) if review is not None  # type: ignore[arg-type]
                        else self._dated(rows[start:end]))
+            if _scored_without_gates(review):
+                section.insert(1, f"> {_READ_WITHOUT_GATES}")
             if section is not None:  # None: already marked — one caveat, not a pile of them
                 if cost_at is not None and cost_at >= end:
                     cost_at += len(section) - (end - start)

@@ -426,6 +426,10 @@ class RunResult(BaseModel):
     #: argument, so the two numbers answer different questions. Same split as `undeclared_count`.
     test_census_gone_count: int = 0
     validations: list[ValidationResult] = Field(default_factory=list)
+    #: THE COMMIT `validations` RAN ON (#818), set where a run or a person's pass pushes it: a
+    #: re-review of that same commit reads those results, and one of any other reads none. "" on
+    #: a result from before it, and where git could not say.
+    validated_head: str = ""
     repair_attempts: int = 0
     total_cost_usd: float | None = None
     # per-invocation cost telemetry (observability.metrics): one entry per agent pass this attempt
@@ -718,6 +722,7 @@ class RunResult(BaseModel):
             "test_census_after": True, "knowledge_stance": True,
             "knowledge_unreadable": True, "preview_required": True,
             "named_tests": True,
+            "validated_head": True,
             "validations": {"__all__": {"name", "command", "exit_code", "passed", "advisory",
                                         "unrunnable"}}})
 
