@@ -50,9 +50,9 @@ from beeverforge.adapters.sandbox.host_push import (
     _OBJECT_NAME,
     Runner,
     _own_configuration_only,
-    _read_as_data,
     _the_branchs_commit,
     _the_hosts_own_repository,
+    _where_its_history_ends,
 )
 
 #: Where the fetched base is kept in the host's own repository.
@@ -75,7 +75,6 @@ def rebase_in_the_hosts_own_repository(*, git_dir: Path, branch: str, base: str,
     through either door, and commits as the factory's bot (#276)."""
     with _the_hosts_own_repository(git_dir=git_dir, branch=branch, run=run, redact=redact,
                                    ambient_env=ambient_env) as (own, env, _, commit):
-        _where_its_history_ends(git_dir, own)
         if ambient_env is None:  # the platform's credential is asked of no helper (#744)
             env = gitcredential.cleared_for(target, env)
         _where_its_missing_objects_are(git_dir, own, target, run=run, redact=redact, env=env)
@@ -215,16 +214,6 @@ def said_of_the_rebase() -> Iterator[None]:
         if not said.startswith(pushed):
             raise
         raise RuntimeError(f"rebase failed:{said[len(pushed):]}") from exc
-
-
-def _where_its_history_ends(git_dir: Path, own: Path) -> None:
-    """Tell the host's repository where a SHALLOW clone's history stops: a person's `git clone
-    --depth 1` registered by path. The commits below that line are in no object directory, and git
-    stops there only where `shallow` names it; without it every walk ended in "Could not read
-    <parent>". Read as data, plain object names or nothing."""
-    names = (_read_as_data(git_dir / "shallow", ref="shallow", git_dir=git_dir) or "").split()
-    if names and all(_OBJECT_NAME.fullmatch(name) for name in names):
-        (own / "shallow").write_text("".join(f"{name}\n" for name in names))
 
 
 def _where_its_missing_objects_are(git_dir: Path, own: Path, target: str, *, run: Runner,

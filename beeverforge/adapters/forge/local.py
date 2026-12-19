@@ -71,6 +71,11 @@ log = logging.getLogger("beeverforge.forge.local")
 #: a minute means something is wedged, not slow.
 _TIMEOUT = 60
 
+#: A diff read as the commits hold it. `diff.external` or a textconv named in the repository's
+#: configuration would otherwise write the text a pull request is judged by, and a job on the
+#: worktree box can write that configuration (#400).
+_AS_COMMITTED = ("--no-ext-diff", "--no-textconv")
+
 
 class LocalForge:
     """The person's repository, and the pull requests in `board.db`."""
@@ -516,7 +521,7 @@ class LocalForge:
         merge_base = self._out("merge-base", row["base"], row["head"], cwd=where)
         if not merge_base:
             return None
-        p = self._git("diff", f"{row['base']}...{row['head']}", cwd=where)
+        p = self._git("diff", *_AS_COMMITTED, f"{row['base']}...{row['head']}", cwd=where)
         if p.returncode != 0:
             return None
         text = p.stdout or ""
@@ -903,7 +908,7 @@ class LocalForge:
         CHANGE, which survives a rebase where a sha does not."""
         if not self._out("merge-base", base, head, cwd=where):
             return ""
-        diff = self._git("diff", f"{base}...{head}", cwd=where)
+        diff = self._git("diff", *_AS_COMMITTED, f"{base}...{head}", cwd=where)
         if diff.returncode != 0 or not (diff.stdout or "").strip():
             return ""
         got = subprocess.run(["git", "patch-id", "--stable"], input=diff.stdout,
@@ -991,11 +996,19 @@ class LocalForge:
 def _run_in(repository: str, args: tuple[str, ...]) -> subprocess.CompletedProcess:
     """Git in `repository`, as its owner when this process is root and another user owns it
     (`gitowner`). A repository that cannot be reached that way answers as git's own failure does,
-    so every caller keeps its contract."""
+    so every caller keeps its contract.
+
+    WITH NO CREDENTIAL OF THE WORKER'S (#400). On the worktree box the jobs work in this very
+    repository, so its hooks and the programs its configuration names are theirs to write as much as
+    the person's. They still run, the person's own among them, in the environment the jobs have:
+    nothing here reaches a remote."""
+    from beeverforge.adapters.sandbox.worktree import _scrubbed_env
+
     try:
         with gitowner.running_as_owner(repository) as (where, how):
             return subprocess.run(["git", "-C", where, *args], capture_output=True, text=True,
-                                  timeout=_TIMEOUT, check=False, **how)
+                                  timeout=_TIMEOUT, check=False,
+                                  **{"env": _scrubbed_env(), **how})
     except gitowner.Refused as exc:
         log.warning("git was not run in %s: %s", repository, exc)
         return subprocess.CompletedProcess(args, 128, "", str(exc))

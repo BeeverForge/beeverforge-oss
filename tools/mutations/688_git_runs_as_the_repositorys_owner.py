@@ -238,8 +238,9 @@ MUTATIONS = [
     ("the keep's fetch is served as root", PUSH,
      "gitowner.upload_pack(target) as read", "gitowner.upload_pack('') as read"),
     ("the keep's push is received as root", PUSH,
-     "gitowner.receive_pack(target) as received:\n        theirs",
-     "gitowner.receive_pack('') as received:\n        theirs"),
+     # RE-PINNED 2026-12-19 (#400): the keep clears a helper set through the environment first
+     "gitowner.upload_pack(target) as read, gitowner.receive_pack(target) as received:",
+     "gitowner.upload_pack(target) as read, gitowner.receive_pack('') as received:"),
 
     # 8. the cache
     ("the cache's probe is served as root", CACHE,
