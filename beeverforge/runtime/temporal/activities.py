@@ -1400,7 +1400,10 @@ def _the_sizer_harness_could_not_run(project, error: str) -> None:
 
     try:
         where = _sizer_harness_where(project)
-    except Exception:  # noqa: BLE001 — an unreadable binary path never hides the failure
+    except Exception as exc:  # noqa: BLE001 — an unreadable binary path never hides the failure
+        activity.logger.warning("could not read the sizer harness path for %s (%s) — naming "
+                                "the worker's harness instead", getattr(project, "name", "?"),
+                                str(exc)[:120])
         where = "the worker's harness"
     impediment.report(project, impediment.HARNESS_CANNOT_RUN,
                       f"role sizer, {where}: {error}")

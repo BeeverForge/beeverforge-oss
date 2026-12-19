@@ -502,6 +502,8 @@ LINE_LEVELS = {
      "BEEVERFORGE_PREFLIGHT: DEGRADED for "): NEVER_SILENT,
     ("beeverforge/runtime/temporal/activities.py", "_do_preflight",
      "BEEVERFORGE_PREFLIGHT: unparseable verdict ("): NEVER_SILENT,
+    ("beeverforge/runtime/temporal/activities.py", "_do_preflight",
+     "BEEVERFORGE_PREFLIGHT: harness failed — "): NEVER_SILENT,
     ("beeverforge/runtime/temporal/activities.py", "_do_coordinate",
      "BEEVERFORGE_COORDINATOR: no parseable advice for "): NEVER_SILENT,
     ("beeverforge/runtime/temporal/activities.py", "_do_diagnose",
