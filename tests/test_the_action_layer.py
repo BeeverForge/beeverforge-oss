@@ -1759,7 +1759,9 @@ async def test_approve_prod_signals_the_parked_workflow(monkeypatch, _start_env)
                                 comment="ok")
 
     assert out.ok is True and out.data["signaled"] is True
-    assert signalled == [("demo", "7", {"version": "1.2.0", "approver": "alice",
+    # a login and a password from the approver store is recorded as such (ADR-0057 D5)
+    assert signalled == [("demo", "7", {"version": "1.2.0",
+                                        "approver": "alice (via approvers-store)",
                                         "comment": "ok"})]
 
 
@@ -1868,7 +1870,8 @@ async def test_promote_runs_the_release_and_reports_its_state(monkeypatch, tmp_p
 
     assert out.ok is True
     assert out.data["state"] == "done" and out.data["note"] == "live in production"
-    assert released == [("#7", "1.2.0", "alice", "go")]  # the '#' survives — release_prod's own
+    # the '#' survives — release_prod's own; the store's login is recorded as such (ADR-0057 D5)
+    assert released == [("#7", "1.2.0", "alice (via approvers-store)", "go")]
 
 
 def test_the_panel_approve_route_maps_to_approve_prod(client, monkeypatch):

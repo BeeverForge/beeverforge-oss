@@ -488,7 +488,7 @@ def test_the_other_logins_keep_approving_beside_a_malformed_entry(entries, panel
     assert panel.approve("bia", "wrong").status_code == 403       # a typo is still a typo
     assert panel.signalled == []
     assert panel.approve("bia", "b-password").status_code == 200
-    assert panel.signalled == ["bia"]
+    assert panel.signalled == ["bia (via approvers-store)"]
     assert panel.prefetch().json()["approvers"] == ["bia"]
 
 
