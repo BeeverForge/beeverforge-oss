@@ -9,7 +9,7 @@ On a clean machine, in this order:
 ```bash
 git clone https://github.com/BeeverForge/beeverforge-oss.git
 cd beeverforge-oss
-python3.12 -m venv .venv     # any Python >= 3.12 (pyproject.toml's requires-python); CI runs 3.12
+python3.12 -m venv .venv     # any Python >= 3.12 (pyproject.toml's requires-python)
 source .venv/bin/activate    # make calls whichever pip, python and ruff come first on PATH
 make install                 # pip install -e '.[dev]', plus each package under addons/ where there is one
 make lint                    # ruff check beeverforge/ tests/, then shellcheck over the scripts that ship
@@ -75,7 +75,13 @@ same jobs as before (no job's selection mentions the marker), and a human merges
 and on a marked test that walks nothing, naming the file and the call, so write the marker when it
 tells you to rather than guessing.
 
-**The shard table.** CI splits the unit run into four jobs with `--shard=k/4`
+**Each supported Python.** CI runs the unit tests of a pull request on every Python the classifiers of
+`pyproject.toml` list, and the engine and Docker tests on 3.12; a push to `main` runs the whole suite
+on each, and the nightly release starts only from a commit where all of it passed. A failing job
+names its Python: `unit (3.13, 2)`. A version added to the classifiers is added to the matrices of
+`.github/workflows/ci.yml`, or `tests/test_every_python_the_package_names_is_tested.py` fails.
+
+**The shard table.** CI splits the unit run of each Python into four jobs with `--shard=k/4`
 (`make test-unit TEST_SHARD=k TEST_SHARDS=4` runs one locally). A shard is whole test files, and a
 shard never imports a file another shard owns. The files are balanced by
 `tests/shard_durations.json`, the measured seconds of each test file. A file the table does not

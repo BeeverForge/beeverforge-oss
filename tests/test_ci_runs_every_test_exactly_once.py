@@ -579,6 +579,8 @@ def test_every_upload_names_its_attempt_and_the_proof_reads_the_newest():
     uploads = [step for job in jobs.values() for step in job.get("steps", [])
                if str(step.get("uses", "")).startswith("actions/upload-artifact@")]
     assert len(uploads) == 3, uploads
+    # a red job's too, and of one Python alone (#1204): a second one's would read as doubled
+    assert [step.get("if") for step in uploads] == [None, ONE_PYTHON, ONE_PYTHON]
     for step in uploads:
         assert step["with"]["name"].endswith("-attempt-${{ github.run_attempt }}"), step["with"]
     steps = jobs["test"]["steps"]
@@ -592,6 +594,10 @@ def test_every_upload_names_its_attempt_and_the_proof_reads_the_newest():
 
 
 # ── 3. CI wires it ──────────────────────────────────────────────────────────────────────────────
+
+#: When a job of the suite uploads its ids and its report: whatever its result, on one Python.
+ONE_PYTHON = "always() && matrix.python == '3.12'"
+
 
 def _jobs() -> dict:
     return yaml.safe_load(CI.read_text(encoding="utf-8"))["jobs"]
@@ -649,7 +655,7 @@ def test_each_unit_job_writes_its_junit_report_into_the_artifact_it_uploads():
     assert len(uploads) == 1, uploads
     folder = uploads[0]["with"]["path"].rstrip("/")
     assert str(Path(junit).parent) == folder, (junit, folder)
-    assert uploads[0].get("if") == "always()", uploads[0]
+    assert uploads[0].get("if") == ONE_PYTHON, uploads[0]
 
 
 def _make_n(target: str, env: dict[str, str] | None = None) -> str:
