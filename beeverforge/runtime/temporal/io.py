@@ -333,6 +333,14 @@ THE_NAMED_CHECK_PASSED = "passed"
 HELD_WHATEVER_A_CHECK_SAYS = "held"
 
 
+class RerunCheckInput(BaseModel):
+    """Run a declared check of a pull request again (`rerun_declared_check`, #1206)."""
+
+    project: str
+    pr_url: str
+    name: str
+
+
 class MergeCheckInput(BaseModel):
     project: str
     pr_url: str
@@ -1084,6 +1092,10 @@ class HoldSyncInput(BaseModel):
     #: diagnosis to read after the note, which is the short sentence. `""` for an input recorded
     #: before this field and for every park that has none.
     failure: str = ""
+    #: The declared review checks the park is about (`RunResult.declared_checks`, #1206), for the
+    #: diagnosis to say their findings are in the declared comment and never to suggest `skip`.
+    #: Empty for every other park, and on an input recorded before this field.
+    declared_checks: list[str] = []
     #: WHAT THE BUILDER SAID IT LACKED, part by part (`RunResult.refinement_finding`, as a mapping),
     #: and WHY THE RUN DELIVERED NOTHING (`refinement.cause_of`) — for the end of a run that found
     #: its card needs refinement (`end_for_refinement`), which routes it by that cause and builds
@@ -1269,6 +1281,10 @@ class CoordinatorItem(BaseModel):
     context: str = ""
     options: list[dict] = []  # [{key,label,consequence,recommended}]
     note: str = ""
+    #: The declared checks (`checks:` in the manifest) the park is about, whose findings are in the
+    #: comment the project declared for them (#1206). Empty for every other park, and on every
+    #: item recorded before it.
+    declared_checks: list[str] = []
 
 
 class CoordinatorSayInput(BaseModel):

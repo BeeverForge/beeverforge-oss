@@ -640,6 +640,32 @@ def test_a_card_under_another_epic_is_not_reopened_from_this_project(azure, tmp_
     assert site.patched == [], site.patched
 
 
+def test_a_card_under_another_epic_is_not_commented_on_from_this_project(azure, tmp_path,
+                                                                        monkeypatch):
+    """#377: a comment reaches a work item by its number, and under a `scope_epic` it asks the
+    board's `holds` first. 202 is under another Epic and 104 is under this one."""
+    import asyncio
+
+    from beeverforge import actions
+    from beeverforge.actions import catalog
+
+    board, _site = azure(scope_epic="100")
+    project = _project(tmp_path, scope_epic="100")
+    tracker = _ClosedTracker()
+    monkeypatch.setattr(catalog, "_board_pair", lambda name: (project, tracker, board, None))
+    by = actions.Actor(id="ana", display="Ana", via="panel", admin=True)
+
+    outside, inside = (asyncio.run(catalog._card_comment(project="acme", issue=ref,
+                                                         message="falta o total", by=by))
+                       for ref in ("202", "104"))
+
+    assert not outside.ok, outside
+    assert "acme's slice" in outside.message, outside.message
+    assert "(within scope_epic '100')" in outside.message, outside.message
+    assert inside.ok, inside
+    assert tracker.writes == [("comment", "104")], tracker.writes
+
+
 def test_the_remedy_for_an_unreadable_board_names_the_scope_when_there_is_one(tmp_path):
     """The board's own remedy points at the credential, because that is nearly always the cause
     ("Azure DevOps answers a wrong credential with HTTP 200 and a sign-in page"). With a
