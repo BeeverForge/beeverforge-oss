@@ -432,6 +432,10 @@ class ForgeAdapter(Protocol):
         which is what every caller did before it existed. A caller passes it only when set, so a
         forge written before it keeps working for the callers that have none.
 
+        THE JOB'S OWN MERGE NAMES ONE ONLY ON A FORGE THAT SAYS `arms_a_named_head = True`: it asks
+        while checks may still be running, and needs a merge that is armed AND held to the commit.
+        A forge that can only complete a named commit at once would refuse it until they end.
+
         `repo` DISAMBIGUATES A BARE REF, AND A PULL REQUEST THAT NAMES ITS OWN REPOSITORY WINS
         OVER IT. That is not a design choice, it is what both vendors do, measured on both
         (2026-08-06):

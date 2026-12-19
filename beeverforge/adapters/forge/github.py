@@ -699,19 +699,30 @@ class GitHubForge(ForgeAdapter):
             return
         self._gh(["pr", "edit", pr, "--repo", self.repo, "--add-reviewer", ",".join(reviewers)])
 
+    #: `gh pr merge --auto --match-head-commit` arms the merge of one commit (`merge_pr`)
+    arms_a_named_head = True
+    #: Seconds waited, ask by ask, for a commit just pushed to show on its pull request.
+    _THE_PUSH_SHOWS = (2, 4)
+
     def merge_pr(self, *, pr: str, repo: str = "", head: str = "") -> None:
         # --auto arms auto-merge (merges once required checks pass) — but it needs the
         # repo to have auto-merge + branch protection enabled. Where it doesn't, fall
         # back to an immediate squash merge so the autonomy chain isn't broken (A3).
         # A HEAD THE CALLER CHECKED IS THE ONE THAT MAY BE MERGED, armed or immediate: GitHub
-        # refuses a branch that moved past it, so a push after the check goes in unread nowhere.
+        # refuses a branch that moved past it when it is asked. A push takes a moment to show on
+        # its pull request, so a refusal while it shows another commit is asked again, twice.
         target = self._repo_or_self(repo)
         pinned = ["--match-head-commit", head] if head else []
-        p = self._gh(["pr", "merge", pr, "--repo", target, "--squash", "--auto", *pinned])
-        if p.returncode != 0:
-            p = self._gh(["pr", "merge", pr, "--repo", target, "--squash", *pinned])
+        for wait in (*(self._THE_PUSH_SHOWS if head else ()), None):
+            p = self._gh(["pr", "merge", pr, "--repo", target, "--squash", "--auto", *pinned])
             if p.returncode != 0:
-                raise self._failure(p, f"gh pr merge failed: {_redact(p.stderr)}")
+                p = self._gh(["pr", "merge", pr, "--repo", target, "--squash", *pinned])
+            if p.returncode == 0:
+                return
+            if wait is None or self.pr_head_sha(pr=pr) == head:
+                break
+            time.sleep(wait)
+        raise self._failure(p, f"gh pr merge failed: {_redact(p.stderr)}")
 
     def force_merge(self, *, pr: str) -> None:
         """Merge NOW, bypassing the up-to-date / required-check gate — the executable option a
