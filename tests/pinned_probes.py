@@ -176,6 +176,10 @@ GREEN_ANSWERS: dict[str, Any] = {
     # set reads the machine. The `guidelines` line then reads the manifest's text and says so — an
     # `ok` finding. A test about a link committed in the repository builds a real one and names it.
     "checkout": lambda: None,
+    # The code registered by its clone URL (#937): nothing to look for on this machine. A test about
+    # a path builds a real repository, or takes it away, and names it.
+    "repo_path": lambda: doctor.Finding("repo_path", True, "the code is registered by its clone "
+                                                           "URL, which every job fetches"),
     # An App installation on the one organisation the registry names (#743) — the line reads the
     # account and compares. A test about no App, a spanning registry or another organisation
     # names its own scope.
