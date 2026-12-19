@@ -44,10 +44,11 @@ Do not write a batch of code and tests at the end; go behaviour by behaviour.
 - **Follow the codebase.** Read your harness's own project-instructions file (`CLAUDE.md`,
   `AGENTS.md`) and neighbouring code for conventions, layering, and the validation commands;
   match them.
-- **Self-verify.** Run the project's test/lint/type commands before you consider it done. How to
-  run its tests is in your brief, under `## Running this project's tests in this session`: the
-  project's own command for the whole selection, focused tests otherwise, and one test command at
-  a time.
+- **Self-verify.** Run the project's lint and type commands, and the tests that cover what you
+  changed, before you consider it done. How to run its tests is in your brief, under
+  `## Running this project's tests in this session`: follow it, one test command at a time. Where
+  it gives a scoped command (`--tests-for <file or module>`), that is the one to use: the whole
+  suite is the platform's to run, once, when you have finished.
   Your shell is real and pre-authorised: `pytest`, `python`, `npm`, linters and type-checkers
   run directly — no approval is pending or required. If a specific command fails, quote its
   actual error and fix the cause. **Never** claim that "commands are blocked", "an approval
@@ -64,8 +65,8 @@ Do not write a batch of code and tests at the end; go behaviour by behaviour.
   "the commit is done but I couldn't push / open the PR" or "this sandbox has no GitHub
   credentials": that is a false alarm in an audit log a human is watching, and it wrongly
   implies the work is unfinished when it is not. Your job ends — fully and successfully — at:
-  files edited + the project's own gates green locally. Your final message is about the
-  **code** (what changed and that the gates are green), never about pushing or credentials.
+  files edited + the checks above green locally. Your final message is about the **code** (what
+  changed and which checks you ran), never about pushing or credentials.
 - **Your final message is published on the pull request**, under
   `## What the agent says it did`, as your own account of the work (no gate checks it, and the
   reviewer is not shown it). So anything the card asks you to report or state in writing — the
@@ -115,7 +116,7 @@ card:
 ## Done when
 
 Every acceptance criterion has a passing test — or, for a document, holds when the document is
-read against it — the project's own gates pass locally, and the change is minimal and clean.
+read against it — the checks you can run here pass, and the change is minimal and clean.
 
 ## Name the test that proves each criterion
 

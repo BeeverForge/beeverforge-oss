@@ -118,13 +118,18 @@ class DocumentsDelivery(BaseModel):
 
 
 class HowToTest(BaseModel):
-    """How a coding pass runs the project's tests in its own session (#639)."""
+    """How a coding pass runs the project's tests in its own session (#639, #1125)."""
 
     #: The project's own test commands as `gate: command`, each as its `validate:` writes it.
     commands: list[str] = Field(default_factory=list)
     #: The most workers a pytest run of the session gets (a number or `auto`), or "" where the box
-    #: does not bound them: the project's gates do not run pytest.
+    #: holds the session to nothing: the project's gates do not run pytest. Then the next two are
+    #: empty as well.
     workers: str = ""
+    #: The command for the tests that cover a file, one for each pytest gate.
+    scoped: list[str] = Field(default_factory=list)
+    #: The minutes after which the box ends a run.
+    minutes: int = 0
 
 
 class CardComment(BaseModel):
@@ -1479,27 +1484,38 @@ def proofs_section(t: Ticket, *, name_the_tests: bool = False) -> list[str]:
 
 
 def how_to_test_section(how: HowToTest | None) -> list[str]:
-    """How this pass runs the project's tests itself (#639): the whole selection by the project's
-    own command and no other, focused runs otherwise, and one at a time. The platform's own words
-    and the project's own commands, so outside every fence; [] where no gate runs tests."""
+    """How this pass runs the project's tests itself (#639, #1125): the project's own command is
+    named as it is written, focused runs are asked for, and one at a time. Where the box holds the
+    session to it (the gates run pytest) the whole suite is the gate's alone, and the command for
+    the tests of a changed file is given. The platform's own words and the project's own commands,
+    so outside every fence; [] where no gate runs tests."""
     if how is None or not how.commands:
         return []
     lines = ["", "## Running this project's tests in this session",
              "This project's own test command, from its `validate:`, by the gate it belongs to:",
-             *(f"- `{_one_line(command, 4000)}`" for command in how.commands),
-             "- To run the whole selection, run that command exactly as it is written: its markers "
-             "and its number of workers are what this box is known to hold.",
-             "- Otherwise run focused tests: name the test files your change touches.",
-             "- Run one test command at a time. Never start another, in the background or not, "
-             "until the last one has ended: they share this box's memory, and the box kills what "
-             "does not fit."]
+             *(f"- `{_one_line(command, 4000)}`" for command in how.commands)]
+    if how.scoped:
+        lines += ["- The platform runs that itself, whole, when you have finished, and a failure "
+                  "comes back to you. Do not run it here: a pytest that names no test file, node "
+                  "ID or `-k` is refused at once.",
+                  "- For the files you changed, run the tests that cover them (those that import "
+                  "a file or are named for it), repeating the option for each file:",
+                  *(f"  `{_one_line(command, 4000)}`" for command in how.scoped),
+                  "- Or name the test files your change touches, or a node ID."]
+    else:
+        lines += ["- To run the whole selection, run that command exactly as it is written: its "
+                  "markers and its number of workers are what this box is known to hold.",
+                  "- Otherwise run focused tests: name the test files your change touches."]
+    lines.append("- Run one test command at a time. Never start another, in the background or "
+                 "not, until the last one has ended: they share this box's memory, and the box "
+                 "kills what does not fit.")
     if how.workers:
         most = ("as many test workers as this machine has processors" if how.workers == "auto"
                 else f"{how.workers} test worker(s)")
         lines.append(f"- The box holds you to it: a pytest started here gets at most {most}, "
-                     f"whatever `-n` says, and a second one is refused while the first runs. A "
-                     f"plugin named in `PYTEST_PLUGINS` does this and is found through "
-                     f"`PYTHONPATH`: leave the first as it is, and add to the second "
+                     f"whatever `-n` says, is ended after {how.minutes} minutes, and is refused "
+                     f"while another runs. A plugin named in `PYTEST_PLUGINS` does this and is "
+                     f"found through `PYTHONPATH`: leave the first as it is, and add to the second "
                      f"(`PYTHONPATH=src:$PYTHONPATH`) instead of replacing it.")
     return lines
 

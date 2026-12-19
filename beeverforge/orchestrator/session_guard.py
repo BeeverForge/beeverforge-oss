@@ -1,4 +1,4 @@
-"""A pytest plugin: what an agent's own test runs may take of the box (#639).
+"""A pytest plugin: what an agent's own test runs may take of the box (#639, #1125).
 
 IT RUNS IN THE BOX, UNDER THE PROJECT'S OWN PYTEST. `session_tests.GuardedBox` copies this file
 there and names it in `PYTEST_PLUGINS`, so every pytest an agent's shell starts loads it, whatever
@@ -7,17 +7,26 @@ standard library and pytest only, and nothing newer than Python 3.8.
 
 MEASURED (2026-11-21, a box of 2 CPUs and 3.6 GiB): an executor had three suites running at once,
 20 workers between them, over a project whose own gate runs one worker. The kernel killed 4 of them
-in an hour and the host stopped answering. The gate itself passed. Two limits follow:
+in an hour and the host stopped answering. The gate itself passed. And whole suites started in a
+session, which the gate runs again anyway, were what its time ran out on. Four limits follow:
 
 - AT MOST THE PROJECT'S OWN NUMBER OF WORKERS, whatever `-n` asks. The number is read after the
   command line is parsed and before pytest-xdist reads it, so no flag of either raises it.
-- ONE RUN AT A TIME in a session. A second one is refused, naming the first.
+- ONE RUN AT A TIME in a session. A second one is refused.
+- NO RUN OF THE WHOLE SUITE. One that names no test file, no node ID and no `-k` is refused before
+  it collects anything, with the command to use instead: the project's own, with `--tests-for`.
+- NO RUN PAST A FIXED TIME. It is ended there, by the process itself, whatever started it.
+
+`--tests-for <file or module>` is this plugin's own option: it runs the test files that cover a
+file (`scoped_tests.py`, copied beside this one).
 """
 
 from __future__ import annotations
 
 import argparse
 import os
+import sys
+import threading
 
 import pytest
 
@@ -27,6 +36,13 @@ WORKERS = "BEEVERFORGE_TEST_WORKERS"
 #: Set by a run for what it starts: a pytest-xdist worker, or a test that runs pytest itself. Both
 #: are inside a run that is already bounded, so the guard leaves them alone.
 RUNNING = "BEEVERFORGE_TEST_RUN"
+
+#: The command a refused run is told to use, as the agent can type it.
+SCOPED = "BEEVERFORGE_TEST_SCOPED"
+#: The seconds a run may last.
+CAP = "BEEVERFORGE_TEST_SECONDS"
+#: How a run that was ended at its cap exits: the code `timeout(1)` uses.
+ENDED = 124
 
 #: What pytest answers without running a test.
 _RUNS_NOTHING = ("help", "version", "markers", "showfixtures", "show_fixtures_per_test",
@@ -66,6 +82,68 @@ def _bound_the_workers(config) -> None:
                      f"own test command, whatever the command line asks for")
 
 
+def pytest_addoption(parser):
+    parser.addoption("--tests-for", action="append", default=[], metavar="FILE_OR_MODULE",
+                     help="run the test files that import this file or module, or are named for it")
+
+
+def _choose_the_tests(config) -> None:
+    """`--tests-for`: the tests that cover the files named are what this run collects, with the
+    test files and node IDs it names itself. A folder on the command line is where they are looked
+    for: the project's own command may name one (`pytest tests/unit`)."""
+    import beeverforge_scoped_tests as scoped
+
+    root, here = str(config.rootpath), os.getcwd()
+    asked: list[str] = []
+    for name in config.option.tests_for:
+        beside = os.path.relpath(os.path.join(here, name), root)
+        found = scoped.files_named(root, beside) or scoped.files_named(root, name)
+        if not found:
+            raise pytest.UsageError(f"beeverforge: --tests-for {name}: there is no such file or "
+                                    f"module under {root}")
+        asked += found
+    covering = scoped.select(root, asked)
+    named = [a for a in config.option.file_or_dir if not os.path.isdir(a)]
+    folders = [os.path.abspath(a) for a in config.option.file_or_dir if os.path.isdir(a)]
+    chosen = [p for p in (os.path.join(root, c) for c in covering or [])
+              if not folders or any(p.startswith(f + os.sep) for f in folders)]
+    if not chosen and not named:
+        raise pytest.UsageError(
+            f"beeverforge: no test file is known to cover {', '.join(asked)}: none imports it or "
+            f"is named for it. Name the test files to run instead.")
+    config.args = named + chosen
+
+
+def _selects(config) -> bool:
+    """Whether the command line says which tests. A folder does not, and nor does a `-m`: the whole
+    suite is both."""
+    return bool(config.option.tests_for or (config.option.keyword or "").strip()
+                or any("::" in a or os.path.isfile(a) for a in config.option.file_or_dir))
+
+
+def _end(held, seconds: float, stderr: int) -> None:
+    """This run has had its time. By the process on itself: the main thread may be inside a test
+    that never returns, so nothing can be asked of it. Its workers end by themselves when it is
+    gone. The lock is let go first: a process a test left behind would go on holding it."""
+    os.write(stderr, (f"\nbeeverforge: this test run was ended at its cap of {seconds:g} seconds. "
+                      f"Run fewer tests at a time: name the test files your change touches.\n"
+                      ).encode())
+    _let_go(held)
+    os._exit(ENDED)
+
+
+def _the_cap(held):
+    """The timer that ends this run, or None where no cap was given."""
+    seconds = float(os.environ.get(CAP) or 0)
+    if not seconds:
+        return None
+    # the terminal as it is now: pytest puts its own file there while a test runs
+    timer = threading.Timer(seconds, _end, (held, seconds, os.dup(sys.stderr.fileno())))
+    timer.daemon = True
+    timer.start()
+    return timer
+
+
 def _the_only_run():
     """The lock this run holds until it ends, on this very file so a box that lets an agent write
     nowhere else still has it. None where the file system has no locks: no run is refused then."""
@@ -96,15 +174,26 @@ def _let_go(held) -> None:
 
 @pytest.hookimpl(hookwrapper=True, tryfirst=True)
 def pytest_cmdline_main(config):
+    if config.option.tests_for:
+        _choose_the_tests(config)  # in a worker too, which is handed the command line as it was
     if os.environ.get(RUNNING) or any(getattr(config.option, o, None) for o in _RUNS_NOTHING):
         yield
         return
+    if not _selects(config):
+        raise pytest.UsageError(
+            "beeverforge: the whole suite is not run in this session: the platform runs it, as the "
+            "project's gate, when you have finished. Nothing was started. For the tests of the "
+            "files you changed, run\n  " + os.environ.get(SCOPED, "pytest --tests-for <file or "
+            "module>") + "\nor name test files, node IDs or a `-k`.")
     held = _the_only_run()
     _bound_the_workers(config)
     os.environ[RUNNING] = str(os.getpid())
+    timer = _the_cap(held)
     try:
         yield
     finally:
+        if timer is not None:
+            timer.cancel()
         os.environ.pop(RUNNING, None)
         _let_go(held)
 

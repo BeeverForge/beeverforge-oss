@@ -1,12 +1,14 @@
-"""What an agent's coding pass is told, and held to, about the project's own tests (#639).
+"""What an agent's coding pass is told, and held to, about the project's own tests (#639, #1125).
 
 Two halves over one reading of the manifest's `validate:`:
 
-- `how_to_test` is what the brief says: the project's own test command, as it is written, focused
-  tests otherwise, and one test command at a time. Any language: the commands are the project's.
+- `how_to_test` is what the brief says: the project's own test command, focused tests otherwise,
+  and one test command at a time. Any language: the commands are the project's. Where the gates run
+  pytest, the whole suite is left to them, and the brief gives the scoped command instead.
 - `GuardedBox` is the box as the pass is handed it: each command the pass runs carries the pytest
-  plugin of `session_guard.py`, which bounds the runs the agent starts. Only for a project whose
-  gates run pytest. The gates themselves run in the box as it is, and are not bounded by this.
+  plugin of `session_guard.py`, which refuses a run of the whole suite and bounds the others. Only
+  for a project whose gates run pytest. The gates themselves run in the box as it is: no limit of
+  an agent's session is theirs.
 
 WHAT GETS AROUND THE GUARD, said plainly: no pytest or pytest-xdist flag that sets a number of
 workers, and no `PYTEST_ADDOPTS`. An agent that unloads the plugin by its name, or runs pytest in
@@ -27,16 +29,23 @@ from beeverforge.adapters.agent.base import HowToTest
 from beeverforge.adapters.sandbox.base import Workspace
 from beeverforge.contracts import Manifest
 from beeverforge.contracts.criteria import test_gates
-from beeverforge.orchestrator.base_red import runner_of
+from beeverforge.orchestrator.base_red import runner_of, workdir_of
 from beeverforge.orchestrator.validation import applicable_validations, gate_commands
 
 log = logging.getLogger("beeverforge.session_tests")
 
-#: The name the guard is imported by in the box, and the variable that carries its bound there
-#: (`session_guard.WORKERS`: that module imports pytest, which this platform does not install).
+#: The name the guard is imported by in the box, and the variables that carry its limits there
+#: (the constants of `session_guard`: it imports pytest, which this platform does not install).
 GUARD = "beeverforge_session_guard"
 WORKERS = "BEEVERFORGE_TEST_WORKERS"
-_GUARD_SOURCE = Path(__file__).with_name("session_guard.py")
+SCOPED = "BEEVERFORGE_TEST_SCOPED"
+CAP = "BEEVERFORGE_TEST_SECONDS"
+#: How long one test run of a session may last: far more than the tests of a few files take, so a
+#: run that needs longer is a suite. The gate's time is the gate's own (`timeout_minutes`).
+SESSION_TEST_SECONDS = 600
+#: The modules put in the box, by the name each has there.
+_STAGED = {GUARD: Path(__file__).with_name("session_guard.py"),
+           "beeverforge_scoped_tests": Path(__file__).with_name("scoped_tests.py")}
 _END = "BEEVERFORGE_END_OF_FILE"
 _SHELL_WORDS = frozenset("();<>|&")
 
@@ -52,20 +61,29 @@ def _test_commands(manifest: Manifest) -> dict[str, str]:
     return found
 
 
-def pytest_arguments(command: str) -> list[list[str]]:
-    """The arguments of each pytest a shell command runs, up to where the shell ends that command;
-    [] for a command that runs none, or that this cannot read."""
-    lexer = shlex.shlex(command.replace("\\\n", " ").replace("\n", " ; "), posix=True,
+def _words(command: str) -> list[str]:
+    """A shell command's words, its operators (`&&`, `|`, `;`, a new line) among them as words of
+    their own; [] for one this cannot read."""
+    lexer = shlex.shlex(command.replace("\\\n", " ").strip().replace("\n", " ; "), posix=True,
                         punctuation_chars=True)
     lexer.whitespace_split, lexer.commenters = True, ""
     try:
-        words = list(lexer)
+        return list(lexer)
     except ValueError:
         return []
+
+
+def _ends_a_command(word: str) -> bool:
+    return bool(word) and set(word) <= _SHELL_WORDS
+
+
+def pytest_arguments(command: str) -> list[list[str]]:
+    """The arguments of each pytest a shell command runs, up to where the shell ends that command;
+    [] for a command that runs none, or that this cannot read."""
     runs: list[list[str]] = []
     inside = False
-    for word in words:
-        if word and set(word) <= _SHELL_WORDS:
+    for word in _words(command):
+        if _ends_a_command(word):
             inside = False
         elif inside:
             runs[-1].append(word)
@@ -87,6 +105,24 @@ def workers_declared(commands) -> str:
     return str(numbers[0]) if numbers else "auto" if named & {"auto", "logical"} else ""
 
 
+def scoped_command(command: str) -> str:
+    """A pytest gate's own command, for the tests of the files an agent names: the same words, so
+    the same markers, configuration and interpreter, without the coverage floor a few tests cannot
+    reach. "" for a gate that runs no pytest. A command that goes on after its pytest
+    (`pytest && x`) is cut to that, or the option would be given to what follows."""
+    runner, where = runner_of(command), workdir_of(command)
+    if runner is None:
+        return ""
+    words = _words(command)
+    first = next((i for i, w in enumerate(words) if w.rsplit("/", 1)[-1] == "pytest"), len(words))
+    if not any(map(_ends_a_command, words[first:])) and first < len(words):
+        own = command.strip()
+    else:
+        own = (f"cd {shlex.quote(where)} && " if where else "") + runner
+    no_floor = " --no-cov" if any(w.startswith("--cov") for w in words) else ""
+    return f"{own}{no_floor} --tests-for <file or module>"
+
+
 def _guarded(commands) -> bool:
     """Whether the guard fits this project: a gate runs pytest, and none sets `PYTHONPATH` itself.
     An agent would write that command as the project does, and lose the plugin's folder with it."""
@@ -100,23 +136,34 @@ def how_to_test(manifest: Manifest) -> HowToTest | None:
     commands = _test_commands(manifest)
     if not commands:
         return None
-    return HowToTest(commands=[f"{name}: {command}" for command, name in commands.items()],
-                     workers=(workers_declared(commands) or "1") if _guarded(commands) else "")
+    told = HowToTest(commands=[f"{name}: {command}" for command, name in commands.items()])
+    if _guarded(commands):
+        told.workers = workers_declared(commands) or "1"
+        told.scoped = _scoped(commands)
+        told.minutes = SESSION_TEST_SECONDS // 60
+    return told
+
+
+def _scoped(commands) -> list[str]:
+    return list(dict.fromkeys(filter(None, map(scoped_command, commands))))
 
 
 def for_the_agent(box, manifest: Manifest):
     """`box` as a coding pass is handed it: guarded where the project's gates run pytest, and the
     box itself where they do not."""
     commands = _test_commands(manifest)
-    return GuardedBox(box, workers_declared(commands)) if _guarded(commands) else box
+    if not _guarded(commands):
+        return box
+    return GuardedBox(box, {WORKERS: workers_declared(commands), CAP: str(SESSION_TEST_SECONDS),
+                            SCOPED: "\n  ".join(_scoped(commands))})
 
 
 class GuardedBox:
     """A box whose every command carries the guard. Everything but `run` is the box's own, read
     and set through this one, so a harness finds each optional capability where it was."""
 
-    def __init__(self, box, workers: str) -> None:
-        vars(self).update(_box=box, _workers=workers, _armed=None)
+    def __init__(self, box, limits: dict[str, str]) -> None:
+        vars(self).update(_box=box, _limits=limits, _armed=None)
 
     def __getattr__(self, name: str):
         return getattr(self._box, name)
@@ -142,17 +189,19 @@ class GuardedBox:
         runs the pass as it always did, and the log says so: the bound is worth less than the
         pass."""
         if self._armed is None:
+            files = "".join(f"cat > \"$d/{name}.py\" <<'{_END}'\n"
+                            f"{source.read_text(encoding='utf-8')}\n{_END}\n"
+                            for name, source in _STAGED.items())
             rc, out = self._box.run(workspace=workspace, timeout=60, command=(
-                'd="$(git rev-parse --absolute-git-dir)/beeverforge-session" && mkdir -p "$d" && '
-                f"cat > \"$d/{GUARD}.py\" <<'{_END}' || exit 1\n"
-                f"{_GUARD_SOURCE.read_text(encoding='utf-8')}\n{_END}\n"
-                'printf "%s\\n" "$d"'))
+                'set -e\nd="$(git rev-parse --absolute-git-dir)"/beeverforge-session\n'
+                f'mkdir -p "$d"\n{files}printf "%s\\n" "$d"'))
             where = out.strip().rpartition("\n")[2].strip()
             armed = ""
             if rc == 0 and where.startswith("/"):
+                limits = " ".join(f"{k}={shlex.quote(v)}" for k, v in self._limits.items())
                 armed = (f'export PYTHONPATH={shlex.quote(where)}"${{PYTHONPATH:+:$PYTHONPATH}}" '
                          f'PYTEST_PLUGINS={GUARD}"${{PYTEST_PLUGINS:+,$PYTEST_PLUGINS}}" '
-                         f"{WORKERS}={shlex.quote(self._workers)}; ")
+                         f"{limits}; ")
             else:
                 log.warning("BEEVERFORGE_SESSION_UNGUARDED the test runs this pass starts are not "
                             "bounded: the guard could not be put in the box (exit %s: %s)", rc,
