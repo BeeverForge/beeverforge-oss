@@ -19,6 +19,7 @@ time):
 
 from __future__ import annotations
 
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -577,11 +578,14 @@ def test_a_split_publishes_the_board_once_for_the_whole_action(
                         lambda project: SimpleNamespace(split_to_todo=False))
     published: list[str] = []
     monkeypatch.setattr(Ports, "publish_board", lambda self: published.append("board"))
+    # HOLD THE WORKER BUSY FIRST (#1159): the assertion below would otherwise read the list
+    # before the publication the action scheduled ever ran, which is the race CI hit as [].
+    from beeverforge.observability import board_publication
+
+    board_publication.schedule("a-busy-worker", lambda: time.sleep(0.3))
     _split(tracker, body=PARENT_BODY)
     # the publication runs on the process's worker AFTER the action returns: read it once it ran,
     # or a loaded machine reads the list before the worker reached it
-    from beeverforge.observability import board_publication
-
     board_publication.drain()
     assert len(CHILDREN) > 1
     assert published == ["board"]

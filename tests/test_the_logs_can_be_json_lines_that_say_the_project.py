@@ -1537,12 +1537,45 @@ def _a_socket_that_closes_what_it_takes():
 
 
 @pytest.fixture
-def closing():
+async def closing():
     """An address whose socket takes each connection and closes it at once, so the library's
     connect is refused after the socket took it — as a port a container publishes is taken while
-    the engine behind it is not up, or an engine refuses the key it is given."""
-    with _a_socket_that_closes_what_it_takes() as at:
-        yield at
+    the engine behind it is not up, or an engine refuses the key it is given.
+
+    Served by the test's own event loop, not a Python thread (#425): the closing was a thread
+    that had to be scheduled between accept and close, and on a loaded runner the library could
+    wait out its whole connect bound against a connection the kernel had accepted but the thread
+    had not closed yet. The loop runs while `Client.connect` awaits its future, so every taken
+    connection is closed before the connect can be left with no answer."""
+    import asyncio
+
+    async def close_each(reader, writer):
+        writer.close()
+        with contextlib.suppress(OSError):
+            await writer.wait_closed()
+
+    server = await asyncio.start_server(close_each, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    try:
+        yield f"127.0.0.1:{port}"
+    finally:
+        server.close()
+        await server.wait_closed()
+
+
+async def test_the_closing_fixture_closes_what_it_took_at_once(closing):
+    """#425: the refusal is produced by the test's own loop, which closes each connection it
+    takes as soon as it is accepted — never waiting on a background thread to be scheduled."""
+    import asyncio
+
+    host, port = closing.rsplit(":", 1)
+    reader, writer = await asyncio.open_connection(host, int(port))
+    try:
+        assert await asyncio.wait_for(reader.read(1), timeout=2) == b""
+    finally:
+        writer.close()
+        with contextlib.suppress(OSError):
+            await writer.wait_closed()
 
 
 class _AcceptsAsScripted:
