@@ -337,6 +337,25 @@ async def test_a_provider_that_cannot_step_up_refuses_rather_than_waves_through(
     assert out.code == actions.UNAVAILABLE and signals == []
 
 
+async def test_where_no_step_up_can_be_asked_ones_own_store_login_is_still_the_old_way(
+        signals, monkeypatch, tmp_path):
+    """A provider that cannot ask anybody to prove it again refuses a signed-in approval (above).
+    The old way under the person's own login is release 1's exception there too, whatever the
+    window, and its remedy is the operator's `0`: the one thing that lets them approve as
+    themselves on such a deployment."""
+    class _Bare:
+        def identify(self, *, credential, via=""):
+            return None
+
+    _file_store(monkeypatch, tmp_path, **{"ana@acme.example": "ana-store-pw"})
+    _provider_is(monkeypatch, _Bare())
+
+    out = await _approve(_person(), approver="ana@acme.example", password="ana-store-pw")
+
+    assert out.ok and out.data["approver"] == OLD_WAY, out
+    assert f"{WINDOW_ENV}=0" in out.message and [s["approver"] for s in signals] == [OLD_WAY]
+
+
 async def test_a_local_person_with_no_password_of_their_own_cannot_step_up(signals, monkeypatch):
     """The local row answers an unknown person exactly as a wrong password: refused."""
     monkeypatch.setenv(WINDOW_ENV, "300")
@@ -724,12 +743,14 @@ def test_a_token_row_person_typing_another_approvers_login_is_refused_with_what_
 
 
 def test_a_token_row_person_with_no_approver_store_entry_is_refused_with_what_they_can_do(
-        token_panel, signals, monkeypatch, tmp_path):
+        token_panel, signals, monkeypatch, tmp_path, caplog):
     """dora signs in with her token and is an approver, but has no password in the people store
     and no entry in the approver store: nothing she can type approves. Each refusal names what
-    she can do, and the one where she typed her login says the store did not accept it."""
+    she can do, and the one where she typed her login says the store did not accept it, in the
+    answer and on the deprecation line."""
     client, _ = token_panel
     _file_store(monkeypatch, tmp_path, **{"bruno@acme.example": "bruno-store-pw"})
+    caplog.set_level(logging.DEBUG)
 
     typed = _in_the_dialog(client, "tok-dora", approver="dora@acme.example",
                            password="anything-at-all")
@@ -743,6 +764,10 @@ def test_a_token_row_person_with_no_approver_store_entry_is_refused_with_what_th
         assert "send your own password" not in said, said
     assert "did not match" in typed.json()["detail"]
     assert signals == []
+    said = [r.getMessage() for r in caplog.records
+            if r.getMessage().startswith("BEEVERFORGE_APPROVERS_DEPRECATED ")]
+    assert len(said) == 1 and "dora@acme.example" in said[0], said
+    assert "anything-at-all" not in caplog.text
 
 
 def test_an_invited_persons_own_login_with_another_store_password_is_the_old_way(
@@ -765,6 +790,7 @@ def test_an_invited_persons_own_login_with_another_store_password_is_the_old_way
                          password="eva-signs-in-with-this")
     old = _in_the_dialog(client, session, approver="eva@acme.example", password="eva-store-pw")
     neither = _in_the_dialog(client, session, approver="eva@acme.example", password="neither-pw")
+    unnamed = _in_the_dialog(client, session, password="eva-store-pw")
 
     assert own.status_code == 200 and old.status_code == 200, (own.text, old.text)
     assert [each["approver"] for each in signals] == ["eva@acme.example",
@@ -772,6 +798,7 @@ def test_an_invited_persons_own_login_with_another_store_password_is_the_old_way
     assert neither.status_code == 403
     assert "send your own password" in neither.json()["detail"]
     assert "did not match" in neither.json()["detail"]
+    assert unnamed.status_code == 403, "with no login typed, a password is a step-up and only that"
     for word in ("eva-signs-in-with-this", "eva-store-pw", "neither-pw"):
         assert word not in caplog.text
 

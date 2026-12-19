@@ -24,6 +24,7 @@ CATALOG = "beeverforge/actions/catalog.py"
 APP = "beeverforge/api/app.py"
 BASE = "beeverforge/actions/base.py"
 ACTIONS = "beeverforge/actions/__init__.py"
+LOCAL = "beeverforge/identity/local.py"
 
 
 def _t(name: str) -> str:
@@ -220,4 +221,73 @@ MUTATIONS = [
     ("the deprecation line names no remedy", CATALOG,
      "                login, APPROVERS_STORE, remedy)\n",
      '                login, APPROVERS_STORE, "deprecated")\n'),
+
+    # ── the old way for a person signed in (ADR-0057 D5, release 1, as written) ──────────────
+    ("a signed-in person whose own step-up did not pass is never offered the old way", CATALOG,
+     "    if login and password:\n        from beeverforge.approvals import verify_approver\n",
+     "    if False:\n        from beeverforge.approvals import verify_approver\n"),
+
+    ("the old way is tried before the person's own step-up", CATALOG,
+     "    answer = ask_step_up(provider, subject, within=window, proof=presented)\n",
+     "    if login and password:\n"
+     "        from beeverforge.approvals import verify_approver as _first\n"
+     "        if _first(login, password, allowed):\n"
+     "            return _the_old_way(login, remedy=\"\")\n"
+     "    answer = ask_step_up(provider, subject, within=window, proof=presented)\n"),
+
+    ("a step-up that passed is not enough when a login was typed beside it", CATALOG,
+     "    if answer is not None and answer.status == SATISFIED:\n",
+     "    if answer is not None and answer.status == SATISFIED and not (login and password):\n"),
+
+    ("somebody else's login and password approve the old way for a signed-in person", CATALOG,
+     '                                  password=password if own else "",\n'
+     '                                  login=approver if approver == subject.id else "", sent=sent)\n',
+     "                                  password=password,\n"
+     "                                  login=approver, sent=sent)\n"),
+
+    ("no login typed is read as the person's own, the old way", CATALOG,
+     '                                  login=approver if approver == subject.id else "", sent=sent)\n',
+     "                                  login=approver or subject.id, sent=sent)\n"),
+
+    ("a stale sign-in is not offered the old way", CATALOG,
+     "    if login and password:\n        from beeverforge.approvals import verify_approver\n",
+     "    if login and password and not redirect:\n        from beeverforge.approvals import verify_approver\n"),
+
+    ("the old way's answer to a person on a token row tells them to send a password", CATALOG,
+     "            how = (_how_to_prove_it(provider, has_password=has_password) if answer is not None\n",
+     "            how = (_how_to_prove_it(provider, has_password=True) if answer is not None\n"),
+
+    ("a refusal does not say the approver store was asked and did not accept it", CATALOG,
+     "        notice = _not_in_the_store(subject.id)\n", ""),
+
+    ("a refusal after the approver store was asked writes no deprecation line", CATALOG,
+     "        log.warning(\"%s %s's client sent their own approver login",
+     "        (lambda *_: None)(\"%s %s's client sent their own approver login"),
+
+    ("where no step-up can be asked, the old way's remedy is a step-up", CATALOG,
+     "                   else _NO_STEP_UP_HERE)\n",
+     "                   else _how_to_prove_it(provider, has_password=has_password))\n"),
+
+    # ── a person with no password of their own ───────────────────────────────────────────────
+    ("a person on a token row is told to send a password they do not have", CATALOG,
+     "    return not callable(has_password) or bool(has_password(subject))\n",
+     "    return True\n"),
+
+    ("the local row says everybody has a password", LOCAL,
+     "        return person is not None and bool(person.password_hash)\n",
+     "        return True\n"),
+
+    ("the token row's refusal leaves out the old way under their own login", CATALOG,
+     '            f"or type your own approver login and its password from the approver store, in this "\n'
+     '            f"release only; or whoever',
+     '            f"or whoever'),
+
+    ("the token row's refusal leaves out the operator's `0`", CATALOG,
+     '            f"release only; or whoever runs this deployment sets {STEP_UP_WINDOW_ENV}=0 to "\n'
+     '            f"approve with no step-up (tell the operator)")\n',
+     '            f"release only")\n'),
+
+    ("the token row's refusal names only the other ways to sign in", CATALOG,
+     "    if has_password or _signs_in_by_redirect(provider):\n        return how\n",
+     "    if True:\n        return how\n"),
 ]
