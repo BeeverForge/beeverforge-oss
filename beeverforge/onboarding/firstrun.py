@@ -1181,11 +1181,14 @@ class _Runner:
         self.ticket = rehearsal_ticket(repo=self.p.project_name,
                                        base_branch=manifest.base_branch)
         from beeverforge.orchestrator.context import PromptBudgetError
+        from beeverforge.orchestrator.session_tests import for_the_agent
 
         try:
             agent = self.p.executor()
             ctx = self.p.context(self.ticket, self.workspace)
-            result = agent.execute(sandbox=self.box, workspace=self.workspace, context=ctx)
+            # the box as a job hands it to its builder: the test runs it starts are bounded (#639)
+            result = agent.execute(sandbox=for_the_agent(self.box, manifest),
+                                   workspace=self.workspace, context=ctx)
         except PromptBudgetError as exc:
             # THE DEPLOYMENT'S SETTING, NOT THE HARNESS (#364): the context refuses a budget nobody
             # can read before any pass, and the remedy below would send the operator to the

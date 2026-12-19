@@ -1,0 +1,295 @@
+"""#639 — the test runs an agent starts in its own session are no larger than the project's gate.
+
+WHAT HAPPENED. On a box of 2 CPUs and 3.6 GiB an executor had three suites running at once, 20
+pytest-xdist workers between them, over a project whose own gate runs one. The kernel killed 4 in
+an hour. The gates were bounded; what the agent typed into its own shell was not, and nothing in
+its brief said which command the box can hold.
+
+WHAT IS HELD HERE. The brief is BUILT, by each shipped harness row, and read where the harness is
+handed it. The bound is held by running the real pytest with the real pytest-xdist, on a small
+project, through the box the real runner hands its agent: each worker that starts leaves a file.
+"""
+# ruff: noqa: F811 — `repo` and `project` are fixtures, imported by the names the tests ask for
+
+from __future__ import annotations
+
+import fcntl
+import inspect
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from beeverforge.adapters.agent.base import ticket_brief
+from beeverforge.adapters.agent.registry import HARNESSES
+from beeverforge.adapters.agent.roles import role_prompt
+from beeverforge.adapters.sandbox.container import ContainerSandbox
+from beeverforge.adapters.sandbox.worktree import WorktreeSandbox
+from beeverforge.contracts import Component, Manifest
+from beeverforge.orchestrator import session_tests
+from beeverforge.orchestrator.context import build_context
+from tests.a_session_in_a_box import (
+    FOCUSED,
+    HEADING,
+    ONE_WORKER,
+    PYTEST,
+    TICKET,
+    Types,
+    TypesAndTakesInstruction,
+    job_where_the_agent_types,
+    project,  # noqa: F401 — the fixture: a small pytest project on `main`
+    prompt_handed,
+    section,
+)
+from tests.test_walking_skeleton import (
+    _git,
+    repo,  # noqa: F401 — the fixture `project` is built on
+)
+
+# ═══ what the agent is told ═════════════════════════════════════════════════════════════════════
+
+@pytest.mark.parametrize("door", ["execute", "repair"])
+@pytest.mark.parametrize("kind", sorted(HARNESSES))
+def test_the_brief_names_the_projects_test_command_and_one_run_at_a_time(
+        repo, tmp_path, kind, door):
+    manifest = Manifest(validate={"lint": "ruff check .", "suite": "pytest -q -n 1 -m 'not slow'"})
+
+    said = section(prompt_handed(kind, door, manifest, repo, tmp_path))
+
+    assert "`suite: pytest -q -n 1 -m 'not slow'`" in said
+    assert "ruff" not in said, "a gate that runs no test is offered as the test command"
+    assert "name the test files your change touches" in said
+    assert "Run one test command at a time" in said
+    assert "at most 1 test worker(s)" in said
+
+
+def test_a_project_whose_tests_are_not_pytest_is_told_the_same_and_promised_no_bound(
+        repo):
+    said = section(ticket_brief(build_context(
+        Manifest(validate={"test": "npm test"}), repo, TICKET)))
+
+    assert "`test: npm test`" in said and "Run one test command at a time" in said
+    assert "pytest" not in said and "worker(s)" not in said
+
+
+def test_a_project_with_no_gate_that_runs_tests_is_told_nothing(repo):
+    prompt = ticket_brief(build_context(Manifest(validate={"lint": "ruff check ."}), repo, TICKET))
+
+    assert HEADING not in prompt
+
+
+def test_the_executors_role_sends_it_to_that_section():
+    assert HEADING in role_prompt("executor")
+
+
+# ═══ what the box lets it start ═════════════════════════════════════════════════════════════════
+
+@pytest.mark.parametrize("asked", [
+    "-n 8", "-n auto", "-n logical", "--numprocesses=8 --maxprocesses=8",
+    "--dist load --tx 8*popen", "--dist load --tx popen --tx popen --tx popen", "ADDOPTS"])
+def test_no_flag_starts_more_workers_than_the_projects_gate(project, tmp_path, asked):
+    command = (f"PYTEST_ADDOPTS='-n 8' {FOCUSED}" if asked == "ADDOPTS" else
+               f"{FOCUSED} {asked}")
+
+    agent = job_where_the_agent_types(project, tmp_path, command)
+
+    assert agent.workers == ["gw0"], agent.out
+    assert agent.rc == 0 and "4 passed" in agent.out, agent.out
+    assert "at most 1 test worker(s) run here" in agent.out
+
+
+@pytest.mark.parametrize("door", ["repair", "continue_execute", "recover"])
+@pytest.mark.parametrize("agent", [Types, TypesAndTakesInstruction])
+def test_every_coding_pass_is_held_to_it(project, tmp_path, door, agent):
+    ran = job_where_the_agent_types(project, tmp_path, f"{FOCUSED} -n 8", door=door,
+                                    agent=agent)
+
+    assert ran.workers == ["gw0"], ran.out
+
+
+def test_a_run_within_the_bound_is_left_as_it_was_asked(project, tmp_path):
+    agent = job_where_the_agent_types(project, tmp_path, f"{FOCUSED} -n 2",
+                                      gate=f"{PYTEST} -q -n 3")
+
+    assert agent.workers == ["gw0", "gw1"] and "worker(s) run here" not in agent.out
+
+
+def test_a_gate_with_no_number_takes_the_one_the_project_configured(project, tmp_path):
+    (project / "pytest.ini").write_text("[pytest]\naddopts = -n 2\n")
+    _git(["add", "-A"], project)
+    _git(["commit", "-m", "two workers"], project)
+    _git(["push", "origin", "main"], project)
+
+    agent = job_where_the_agent_types(project, tmp_path, f"{FOCUSED} -n 8", gate=f"{PYTEST} -q")
+
+    assert agent.workers == ["gw0", "gw1"], agent.out
+
+
+def test_a_gate_with_no_number_anywhere_is_one_process_and_so_is_the_agents_run(
+        project, tmp_path):
+    agent = job_where_the_agent_types(project, tmp_path, f"{FOCUSED} -n 8", gate=f"{PYTEST} -q")
+
+    assert agent.workers == ["gw0"], agent.out
+
+
+def test_the_projects_gate_runs_in_the_box_as_it_is(project, tmp_path):
+    """The guard is the agent's. A gate that loaded it would take the agent's bound for its own."""
+    job_where_the_agent_types(project, tmp_path, "true", gate=f"{PYTEST} -q -n 2")
+
+    seen = {p.name: p.read_text() for p in (tmp_path / "seen").iterdir()}
+    assert seen == {"main": "none", "gw0": "none", "gw1": "none"}
+
+
+def test_a_second_run_is_refused_while_one_runs_and_a_run_inside_a_run_is_not(
+        project, tmp_path):
+    """Two runs at once, with no clock: the first run's own test starts the second. Started as a
+    stranger (the mark of the run it is in removed) it is another run of the session; started as it
+    is, it is the first run's own business (a project that tests its pytest plugin does this)."""
+    (project / "test_0.py").write_text(
+        "import os, subprocess, sys\n"
+        "def _start(**env):\n"
+        "    return subprocess.run([sys.executable, '-m', 'pytest', '-q', 'test_1.py'],\n"
+        "                          capture_output=True, text=True, env=env)\n"
+        "def test_it():\n"
+        "    inside = dict(os.environ)\n"
+        "    stranger = {k: v for k, v in inside.items() if k != 'BEEVERFORGE_TEST_RUN'}\n"
+        "    if 'BEEVERFORGE_TEST_RUN' not in inside:\n"
+        "        return  # the gate's run: no guard\n"
+        "    second = _start(**stranger)\n"
+        "    assert second.returncode == 4, second\n"
+        "    assert 'another test run of this session has not ended' in second.stderr\n"
+        "    assert _start(**inside).returncode == 0\n"
+        "    open(os.path.join(os.environ['SEEN'], 'asked'), 'w').close()\n")
+    _git(["add", "-A"], project)
+    _git(["commit", "-m", "a run in a run"], project)
+    _git(["push", "origin", "main"], project)
+
+    # …and the next run of the same session, once the first has ended, is not refused
+    agent = job_where_the_agent_types(project, tmp_path, f"{FOCUSED} && {PYTEST} test_1.py")
+
+    assert agent.rc == 0 and "4 passed" in agent.out and "1 passed" in agent.out, agent.out
+    assert agent.workers == ["asked"], "the test that starts the second run did not get to it"
+
+
+def test_a_process_that_runs_pytest_twice_is_let_to(project, tmp_path):
+    """One after the other, in one process that does not end between them: a watcher, a script."""
+    once = "pytest.main(['-q', '-p', 'no:cacheprovider', 'test_1.py'])"
+
+    agent = job_where_the_agent_types(
+        project, tmp_path, f'{sys.executable} -c "import pytest, sys; sys.exit({once} or {once})"')
+
+    assert agent.rc == 0 and agent.out.count("1 passed") == 2, agent.out
+
+
+def test_asking_pytest_what_it_has_is_not_a_run(project, tmp_path):
+    """`--collect-only` starts no test, so a running suite does not refuse it."""
+    box = session_tests.for_the_agent(WorktreeSandbox(root=tmp_path / "wt"), ONE_WORKER)
+    ws = box.prepare(repo_path=project, base_branch="main", branch="b")
+    _, where = box.run(workspace=ws, command='printf "%s" "${PYTHONPATH%%:*}"', timeout=60)
+    with open(Path(where) / f"{session_tests.GUARD}.py") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        listed = box.run(workspace=ws, command=f"{PYTEST} --collect-only -q", timeout=60)
+        ran = box.run(workspace=ws, command=FOCUSED, timeout=60)
+
+    assert listed[0] == 0 and "4 tests collected" in listed[1], listed
+    assert ran[0] == 4 and "has not ended" in ran[1], ran
+
+
+def test_the_guard_is_never_part_of_the_change(project, tmp_path):
+    box = session_tests.for_the_agent(WorktreeSandbox(root=tmp_path / "wt"), ONE_WORKER)
+    ws = box.prepare(repo_path=project, base_branch="main", branch="b")
+
+    rc, out = box.run(workspace=ws, command=f"{FOCUSED} -q && git status --porcelain", timeout=60)
+
+    assert rc == 0 and session_tests.GUARD not in out, out
+
+
+# ═══ the box's run spec ═════════════════════════════════════════════════════════════════════════
+
+def test_the_containers_command_carries_the_bound(monkeypatch):
+    """What `docker exec` is handed, built by the real container box: the exports travel with the
+    agent's command, and so reach every process it starts in the box."""
+    argv: list[list[str]] = []
+    real = subprocess.Popen
+
+    def instead_of_docker(args, **kwargs):
+        argv.append(list(args))
+        return real(["sh", "-c", "echo /work/.git/beeverforge-session"], **kwargs)
+
+    monkeypatch.setattr(subprocess, "Popen", instead_of_docker)
+    inner = ContainerSandbox(image="img")
+    inner._container = "beeverforge-fixture-1"  # as prepare() would leave it
+    box = session_tests.for_the_agent(inner, ONE_WORKER)
+
+    box.run(workspace=None, command="the-harness --go", timeout=60)
+    box.run(workspace=None, command="the-harness --again", timeout=60)
+
+    staged, first, second = argv
+    assert "beeverforge_session_guard.py" in staged[-1]
+    exports, typed = first[-1].rsplit("; ", 1)
+    assert typed == "the-harness --go"
+    assert exports.startswith(
+        'export PYTHONPATH=/work/.git/beeverforge-session"${PYTHONPATH:+:$PYTHONPATH}" '
+        'PYTEST_PLUGINS=beeverforge_session_guard"${PYTEST_PLUGINS:+,$PYTEST_PLUGINS}" ')
+    assert "BEEVERFORGE_TEST_WORKERS=1" in exports.split()
+    assert second[-1].endswith("; the-harness --again"), "the guard is staged once a pass"
+
+
+class _NoGitDirectory(WorktreeSandbox):
+    """A real box in which the guard cannot be staged."""
+
+    def run(self, *, workspace, command, timeout, on_output=None):
+        if "rev-parse --absolute-git-dir" in command:
+            return 128, "fatal: not a git repository"
+        return super().run(workspace=workspace, command=command, timeout=timeout,
+                           on_output=on_output)
+
+
+def test_a_box_that_cannot_hold_the_guard_runs_the_pass_and_says_so(project, tmp_path, caplog):
+    agent = job_where_the_agent_types(project, tmp_path, f"{FOCUSED} -n 2",
+                                      sandbox=_NoGitDirectory(root=tmp_path / "wt"))
+
+    assert agent.rc == 0 and agent.workers == ["gw0", "gw1"], agent.out
+    assert "BEEVERFORGE_SESSION_UNGUARDED" in caplog.text
+
+
+# ═══ which projects, and which number ═══════════════════════════════════════════════════════════
+
+@pytest.mark.parametrize("gates", [
+    {"test": "npm test"}, {"lint": "ruff check ."}, {"test": "make test"},
+    {"test": "PYTHONPATH=src pytest -q"}, {}])
+def test_a_project_the_guard_does_not_fit_gets_the_box_as_it_is(gates):
+    box = object()
+
+    assert session_tests.for_the_agent(box, Manifest(validate=gates)) is box
+
+
+def test_a_harness_finds_every_capability_of_the_box_through_the_guard(tmp_path):
+    inner = WorktreeSandbox(root=tmp_path)
+    box = session_tests.for_the_agent(inner, Manifest(validate={"test": "pytest"}))
+
+    box.stop = "a stop"
+
+    assert inner.stop == "a stop" and box.stop == "a stop"
+    assert inspect.signature(box.run) == inspect.signature(inner.run)
+    assert box.stage_input == inner.stage_input
+    assert not hasattr(box, "no_such_capability")
+
+
+@pytest.mark.parametrize("commands, workers", [
+    (["pytest -q -n 1"], "1"), (["pytest -n4"], "4"), (["python -m pytest --numprocesses=3"], "3"),
+    (["pytest -n auto"], "auto"), (["pytest -n logical"], "auto"), (["pytest -q"], ""),
+    (["pytest -n 4", "pytest -n 2 tests/api"], "2"), (["pytest -n auto", "pytest -n 2"], "2"),
+    (["cd api && pytest -q -n 3 && other -n 1"], "3"), (["pytest -m 'not slow -n 9' -n 5"], "5"),
+    (["pytest -q \\\n  -n 2"], "2"), (["pytest -n 0"], ""), (["pytest 'unclosed -n 2"], "")])
+def test_the_bound_is_the_smallest_number_the_gates_declare(commands, workers):
+    assert session_tests.workers_declared(commands) == workers
+
+
+def test_a_components_own_test_gate_counts():
+    manifest = Manifest(components={"api": Component(path="api", stack="python", validate={
+        "test": "cd api && pytest -n 2"})})
+
+    assert session_tests.how_to_test(manifest).commands == ["test: cd api && pytest -n 2"]
+    assert session_tests.how_to_test(manifest).workers == "2"

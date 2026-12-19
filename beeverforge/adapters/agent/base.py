@@ -117,6 +117,16 @@ class DocumentsDelivery(BaseModel):
     carried: list[str] = Field(default_factory=list)
 
 
+class HowToTest(BaseModel):
+    """How a coding pass runs the project's tests in its own session (#639)."""
+
+    #: The project's own test commands as `gate: command`, each as its `validate:` writes it.
+    commands: list[str] = Field(default_factory=list)
+    #: The most workers a pytest run of the session gets (a number or `auto`), or "" where the box
+    #: does not bound them: the project's gates do not run pytest.
+    workers: str = ""
+
+
 class CardComment(BaseModel):
     """One thing a person said on the card since its last run (K7): who said it, when, the words,
     and WHETHER THEY INSTRUCT (`standing`, one of `contracts.ticket.INSTRUCTS`, decided by
@@ -243,6 +253,9 @@ class AgentContext(BaseModel):
     #: WHAT THE CARD DELIVERS INTO THE PRODUCT'S CONTEXT REPOSITORY (T7), and where the builder
     #: writes it; None for a card that delivers code, which renders nothing.
     delivery: DocumentsDelivery | None = None
+    #: HOW THIS PASS RUNS THE PROJECT'S TESTS ITSELF; None for a project with no gate that runs any,
+    #: which renders nothing.
+    how_to_test: HowToTest | None = None
 
     def document_texts(self, source: str | None = None) -> list[str]:
         """The texts of the declared documents — every one, or those of one `source` — before any
@@ -1460,6 +1473,32 @@ def proofs_section(t: Ticket, *, name_the_tests: bool = False) -> list[str]:
     return lines
 
 
+def how_to_test_section(how: HowToTest | None) -> list[str]:
+    """How this pass runs the project's tests itself (#639): the whole selection by the project's
+    own command and no other, focused runs otherwise, and one at a time. The platform's own words
+    and the project's own commands, so outside every fence; [] where no gate runs tests."""
+    if how is None or not how.commands:
+        return []
+    lines = ["", "## Running this project's tests in this session",
+             "This project's own test command, from its `validate:`, by the gate it belongs to:",
+             *(f"- `{_one_line(command, 4000)}`" for command in how.commands),
+             "- To run the whole selection, run that command exactly as it is written: its markers "
+             "and its number of workers are what this box is known to hold.",
+             "- Otherwise run focused tests: name the test files your change touches.",
+             "- Run one test command at a time. Never start another, in the background or not, "
+             "until the last one has ended: they share this box's memory, and the box kills what "
+             "does not fit."]
+    if how.workers:
+        most = ("as many test workers as this machine has processors" if how.workers == "auto"
+                else f"{how.workers} test worker(s)")
+        lines.append(f"- The box holds you to it: a pytest started here gets at most {most}, "
+                     f"whatever `-n` says, and a second one is refused while the first runs. A "
+                     f"plugin named in `PYTEST_PLUGINS` does this and is found through "
+                     f"`PYTHONPATH`: leave the first as it is, and add to the second "
+                     f"(`PYTHONPATH=src:$PYTHONPATH`) instead of replacing it.")
+    return lines
+
+
 def tests_named_in(res: AgentRunResult) -> dict[int, list[str]] | None:
     """The tests a pass's hand-over names for each criterion (`handover.parse_proven_by`), read off
     its FINAL message — whole (`final_text`), then its short form, then the raw output of a harness
@@ -1540,6 +1579,7 @@ def _render(context: AgentContext, kept: list[InlinedDocument],
     parts += document_section(context.document)
     parts += delivery_section(context.delivery)
     parts += product_section(context.product, nonce)
+    parts += how_to_test_section(context.how_to_test)
     if failures:
         parts += _handed(nonce, failures, this_pass)
 
