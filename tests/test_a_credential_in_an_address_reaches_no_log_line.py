@@ -8,6 +8,9 @@ organisation and the journal of an onboarding, which the panel serves, printed t
 
 THE ADDRESS STAYS READABLE: it is what the line is for. The credential is replaced by the marker,
 so a reader knows that one was there.
+
+NOR DOES IT NAME A DIRECTORY. The checkout and the box's proof of a repository are filed under a key
+made of its address, which is logged too.
 """
 # ruff: noqa: F811 — `demo` is a fixture, imported by name
 
@@ -15,17 +18,22 @@ from __future__ import annotations
 
 import dataclasses
 import json
+from types import SimpleNamespace
 
 import pytest
 
 from beeverforge import actions
 from beeverforge.actions import base, catalog
+from beeverforge.runtime.card_repo import _checkout_key
+from tests import the_git_bed
 from tests.test_onboard_is_a_catalogue_row import (  # noqa: F401
     _in_the_shell,
     _journal,
     _shell,
     demo,
 )
+
+git_bed = the_git_bed.git_bed
 
 INVENTED = "an-invented-value"
 WITHHELD = "https://[credential withheld]@git.example/acme/shop.git"
@@ -165,3 +173,40 @@ async def test_the_journal_of_an_onboarding_names_its_sources_without_a_credenti
     assert started["data"]["repos"] == ["acme/demo", WITHHELD]
     assert WITHHELD in {e["data"].get("repo") for e in _journal()}, "its steps name no repository"
     assert INVENTED not in json.dumps(_journal())
+
+
+# ── the directory a repository is kept in ───────────────────────────────────────────────────────
+
+SHOP = SimpleNamespace(name="shop", forge=None,
+                       tracker=SimpleNamespace(repo="acme/api", kind="github"))
+
+
+@pytest.mark.parametrize("typed", [
+    *WITH_ONE.values(), f"https://someone:an@{INVENTED}@git.example/acme/shop.git",
+    f"ssh://git:{INVENTED}@git.example/acme/shop.git"])
+def test_a_checkout_is_filed_under_the_address_without_its_credential(typed):
+    plain = typed.split("://")[0] + "://git.example/acme/shop.git"
+    assert _checkout_key(SHOP, typed) == _checkout_key(SHOP, plain)
+
+
+@pytest.mark.parametrize("address", PLAIN)
+def test_an_address_with_no_credential_keeps_the_directory_it_has(address):
+    assert _checkout_key(SHOP, address) == "shop--" + address.replace("/", "--")
+
+
+def test_a_checkout_under_the_old_name_is_left_and_the_repository_is_cloned_again(
+        git_bed, tmp_path):
+    """The upgrade: nothing on a person's disk is deleted, whatever its name holds."""
+    from beeverforge.runtime.repo_cache import RepoCache
+
+    typed, root = WITH_ONE["a user and a password"], tmp_path / "cache"
+    old = root / ("shop--" + typed.replace("/", "--"))
+    old.mkdir(parents=True)
+    (old / "kept.txt").write_text("a person's")
+    origin = the_git_bed.a_hosted_door(git_bed, tmp_path / "door") / "forge.git"
+
+    got = RepoCache(root).sync(_checkout_key(SHOP, typed), str(origin))
+
+    assert got is not None and (got / ".git").exists() and got != old
+    assert (old / "kept.txt").read_text() == "a person's"
+    assert [p.name for p in root.rglob("*") if INVENTED in p.name] == [old.name]
