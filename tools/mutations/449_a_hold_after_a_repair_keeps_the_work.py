@@ -1,9 +1,10 @@
 """#449, proven by breaking it — every hold behind a repair pass keeps what the agent wrote: pushed
 to the job's branch, with the handle its Resume continues from.
 
-ROWS 1-4 ARE THE HOLDS, one for each call. ROWS 5-11 ARE THE OPEN PULL REQUEST, where a push is
-also a danger: unread work under an armed merge, or over a head a person's reviewer read. The
-last two keep the sentence and the gate's output from deciding what kind of stop it is.
+ROWS 1-4 ARE THE HOLDS, one for each call, and 5-6 the session each Resume continues. ROWS 7-11 ARE
+THE OPEN PULL REQUEST, where a push is also a danger: unread work under an armed merge, or over a
+head a person's reviewer read. The last two keep what the gate printed from deciding what kind of
+stop it is.
 """
 
 TEST = "tests/test_a_hold_after_a_repair_keeps_the_work.py"
@@ -31,9 +32,14 @@ MUTATIONS = [
      "                kept =",
      "            if False:\n                kept ="),
 
-    ("the hold drops the session, so its Resume starts cold", MACHINE,
+    ("a suppression repair's hold drops the session, so its Resume starts cold", MACHINE,
      "                    total_cost, rep.resume_handle)\n                total_cost += spent\n",
      "                    total_cost, None)\n                total_cost += spent\n"),
+
+    ("a review repair's hold drops it", MACHINE,
+     "                        total_cost, rep.resume_handle)\n"
+     "                    total_cost += spent\n",
+     "                        total_cost, None)\n                    total_cost += spent\n"),
 
     ("an unfinished pass is pushed under an armed merge", MACHINE,
      "        if pr_url:\n            try:\n                self.forge.disable_auto_merge(pr=pr_url)\n",

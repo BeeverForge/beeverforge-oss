@@ -34,8 +34,9 @@ BRANCH = "beeverforge/9"
 PR = "https://forge/pr/1"
 ON_THE_BRANCH = f"The work is on branch `{BRANCH}`: Resume continues it"
 
-#: red while `broken` is in the tree, so each pass decides what the gate says next
-GATE = "test ! -f broken || { echo 'FAILED tests/test_x.py::test_y - boom'; exit 1; }"
+#: red while `broken` is in the tree, so each pass decides what the gate says next — in words that
+#: read as a service's limit, which a hold must not be classified by
+GATE = "test ! -f broken || { echo 'FAILED tests/test_x.py::test_y - rate limit exceeded'; exit 1; }"
 
 
 class _Recording(WorktreeSandbox):
@@ -110,14 +111,14 @@ def _the_cost_ceiling(repo, tmp_path):
     return _job(repo, tmp_path, agent, max_cost_usd=1.0)
 
 
-def _a_suppression_repair(repo, tmp_path):
+def _a_suppression_repair(repo, tmp_path, **manifest):
     agent = _Agent(lambda p: _wrote(p, broken=True), first="VALUE = 42  # type: ignore\n")
-    return _job(repo, tmp_path, agent)
+    return _job(repo, tmp_path, agent, **manifest)
 
 
-def _a_review_repair(repo, tmp_path):
+def _a_review_repair(repo, tmp_path, **manifest):
     return _job(repo, tmp_path, _Agent(lambda p: _wrote(p, broken=True)), reviewer=_Rejects(),
-                review_mode="blocking")
+                review_mode="blocking", **manifest)
 
 
 def _a_refused_credential(repo, tmp_path):
@@ -142,6 +143,16 @@ def test_the_hold_pushes_the_work_and_its_resume_continues_it(repo, tmp_path, jo
     assert _on_the_forge(tmp_path, "partial.txt"), "the last pass's work is not on the forge"
     assert result.resume_handle == "s-2", "a Resume would start from the base"
     assert any(ON_THE_BRANCH in c for c in tracker.comments), tracker.comments
+
+
+@pytest.mark.parametrize("job", [_a_suppression_repair, _a_review_repair],
+                         ids=["suppression", "review"])
+def test_with_no_repair_left_the_resume_continues_the_pass_that_broke_the_gate(repo, tmp_path, job):
+    runner, _, _ = job(repo, tmp_path, repair_max_attempts=0)
+
+    result = runner.run("#9")
+
+    assert "No repair pass was made" in result.note and result.resume_handle == "s-2", result.note
 
 
 def test_a_credential_refused_while_the_review_reads_keeps_the_work_too(repo, tmp_path):
