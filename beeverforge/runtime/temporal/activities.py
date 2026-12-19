@@ -9630,13 +9630,16 @@ async def prove_box(inp: BoxProveInput) -> str:
                           f"proving the box of {inp.project}")
 
 
-def _do_onboard(inp: OnboardInput) -> dict:
+def _do_onboard(inp: OnboardInput, abandoned=None) -> dict:
     """One project's onboarding on the worker, because somebody asked through the `onboard` row
     (#237): `onboard.onboard_the_product`, the body the shell's own `onboard` runs, journaling every
     step where the panel's events route reads it. Returns the run's document — a project
     unregistered since the ask is said, never raised: the row already answered, and nobody is
     waiting on a raise. The context step performs `product_init` as whoever asked, and each
-    preview's proposal is opened in their name (`previews_opened_as`), never the worker's."""
+    preview's proposal is opened in their name (`previews_opened_as`), never the worker's.
+
+    `abandoned` is set by `_turning` when the engine gave the activity up, as `_do_prove_box`'s is:
+    the onboarding then starts no other step, and journals what it did not reach (#586)."""
     from beeverforge import actions
     from beeverforge.actions.catalog import previews_opened_as
     from beeverforge.onboarding import onboard
@@ -9649,15 +9652,13 @@ def _do_onboard(inp: OnboardInput) -> dict:
         return {"project": inp.project, "run": None, "ok": False, "changed": False,
                 "proposed": False, "repos": [], "context": None,
                 "detail": f"{inp.project} is not registered now — nothing was onboarded"}
-    # THE WORKER PROVES IN ITS OWN DEFAULT BOX, whatever the row stamped: `_prove_in_box` hands
-    # `box_probes` no box (#587). So that is the box asked about here — the row asked about the
-    # one it was given, in the panel's environment, and `BEEVERFORGE_SANDBOX=worktree` on this
-    # worker would run every source's `setup:` and gates on its host with nothing bounding them
-    # (ADR-0049 D3). Ask about `inp.sandbox` instead once the asked box is handed through
+    # THE BOX THE ROW STAMPED IS THE ONE EVERY REPOSITORY IS PROVEN IN (#587), and it is asked about
+    # again here: the row asked in the panel's environment, and whether this machine is its
+    # operator's own (`own_work`) is this worker's to say — a `worktree` box would run every
+    # source's `setup:` and gates on its host with nothing bounding them (ADR-0049 D3)
     from beeverforge.adapters.sandbox.registry import durable_refusal
-    from beeverforge.runtime.temporal.io import default_sandbox
 
-    why = durable_refusal(default_sandbox())
+    why = durable_refusal(inp.sandbox)
     if why:
         activity.logger.warning("an onboarding of %s was not started on this worker: %s",
                                 inp.project, why)
@@ -9668,7 +9669,8 @@ def _do_onboard(inp: OnboardInput) -> dict:
     document = onboard.onboard_the_product(
         project, repos=onboard.repositories(project, inp.sources), with_preview=inp.with_preview,
         sandbox=inp.sandbox, skip_context=inp.skip_context,
-        create_context=onboard.through_product_init(by), open_preview=previews_opened_as(by))
+        create_context=onboard.through_product_init(by), open_preview=previews_opened_as(by),
+        abandoned=abandoned)
     activity.logger.info("BEEVERFORGE_ONBOARD %s: %s", inp.project, document["detail"])
     return document
 
@@ -9678,7 +9680,8 @@ async def onboard_product(inp: OnboardInput) -> dict:
     """#237 — an asked onboarding, on the worker. It proves every repository in the box and may
     backfill with agent passes, so it HEARTBEATS while it runs (`_turning`): a worker that dies
     mid-onboarding is noticed within `onboard.ONBOARD_HEARTBEAT`, not at its ceiling."""
-    return await _turning(lambda _abandoned: _do_onboard(inp), f"onboarding {inp.project}")
+    return await _turning(lambda abandoned: _do_onboard(inp, abandoned),
+                          f"onboarding {inp.project}")
 
 
 #: How long one scheduled pass distils conversations for — each is a model call, so a few, and the
