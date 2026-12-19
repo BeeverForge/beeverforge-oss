@@ -206,6 +206,7 @@ def refuse_a_lane(value):
 #: project's `token_env`, which only the registry as a whole knows.
 PREVIEW_ENV_DENIED_PREFIXES = ("BEEVERFORGE_", "TEMPORAL_", "ANTHROPIC_", "CLAUDE_")
 PREVIEW_ENV_DENIED = ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "GH_TOKEN", "GITHUB_TOKEN",
+                      "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN",
                       "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN",
                       "AZURE_DEVOPS_PAT", "JIRA_API_TOKEN")
 #: EVERY NAME A HARNESS ROUTE REQUIRES (`adapters/agent/routes.py`, `AuthRoute.requires`): the key

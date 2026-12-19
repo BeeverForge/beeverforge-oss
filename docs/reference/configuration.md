@@ -276,9 +276,10 @@ each project may edit, close, remove, queue or rank it. Pick a field that takes 
 the issue has only one of, or a single label of a set), and give every project on the Jira project
 its own.
 
-**A scoped project refuses to start, edit, close, remove, reopen, queue or rank a card outside its slice.**
+**A scoped project refuses to start, edit, close, remove, reopen, comment on, queue or rank a card
+outside its slice, and its product role refuses to refine or align one.**
 Editing, closing, removing, reopening or queueing a card first asks where it sits, and a card outside the
-slice is not on this project's board; ranking one in the product role's order writes by key. So
+slice is not on this project's board; a comment, and a rank in the product role's order, write by key. So
 the factory asks Jira once more, `project = "DAR" AND (<scope>) AND key = "<card>"`, and refuses a
 card that is not in the slice by name: it is another project's card, or one this project filed
 that the scope does not select, and only from inside a slice can the factory tell whether a job is
@@ -286,9 +287,6 @@ on it — act on it from the project whose slice it is in, or put it in this one
 search cannot be made, the action is refused as for an unreadable board. A project without
 `scope_jql` makes no extra scope query. A manual start also reads the card to check which
 repository it belongs to.
-
-Commenting is **not** held to the slice yet and reaches any card of the Jira project by its key;
-it is written in the person's own name. Name only cards of this project's slice.
 
 A condition that would escape its parentheses is refused when the tracker is built, naming the
 scope: a `)` it never opened, which would close the `AND (...)` and widen the read past the
@@ -710,6 +708,8 @@ environment](#the-environment)).
 | `BEEVERFORGE_MAX_TURNS` | how many turns one pass of the `claude_code` harness may take (`--max-turns`) | `200` | must be a whole number: anything else raises when the harness is built | `OPENFACTORY_MAX_TURNS`, until 1.1 |
 | `BEEVERFORGE_AGENT_TIMEOUT` | how many seconds one pass may run, on every harness, before it is stopped | `14400` (four hours) | must be a whole number of seconds: read once, when the sandbox code loads, and anything else raises there | `OPENFACTORY_AGENT_TIMEOUT`, until 1.1 |
 | `BEEVERFORGE_PREVIEW_MAX` | how many previews run at once | `4` | not a positive whole number → `4`, said once in the log | `OPENFACTORY_PREVIEW_MAX`, until 1.1 |
+| `BEEVERFORGE_REVIEW_DOCUMENT_MAX` | the most characters of ONE product document a review is handed; past it the document is cut and the review is told by how much | `40000` | not a positive whole number → `40000` | `OPENFACTORY_REVIEW_DOCUMENT_MAX`, until 1.1 |
+| `BEEVERFORGE_REVIEW_DOCUMENTS_MAX` | the most characters of ALL the documents a card cites a review is handed together; past it a document is said as not read, and a criterion that needs it is `unknown` | `240000` | not a positive whole number → `240000` | `OPENFACTORY_REVIEW_DOCUMENTS_MAX`, until 1.1 |
 | `BEEVERFORGE_PRODUCT_TURNS_PER_PRODUCT` | how many turns of one product's role run at once, across its conversations | `2` | not a positive whole number → `2`, logged as an error | `OPENFACTORY_PRODUCT_TURNS_PER_PRODUCT`, until 1.1 |
 | `BEEVERFORGE_PRODUCT_TURNS_PER_DEPLOYMENT` | how many product turns run at once on a worker, across every product | `4` | not a positive whole number → `4`, logged as an error | `OPENFACTORY_PRODUCT_TURNS_PER_DEPLOYMENT`, until 1.1 |
 | `BEEVERFORGE_STATE_DIR` | the directory the halves of a deployment share: each half writes the build it runs there, and `beeverforge doctor` on the worker reads the others' to say when they differ. The worker and the panel must agree | `/var/lib/beeverforge` | empty → `/var/lib/beeverforge`. A directory a half cannot write is logged, and that half's build goes unrecorded | `OPENFACTORY_STATE_DIR`, until 1.1 |

@@ -577,8 +577,8 @@ MUTATIONS = [
      '        refused="",', FAMILY),
     ("the CI observer starts `gh` without asking its credential",
      "beeverforge/adapters/environment/github_actions.py",
-     "        token = self.token\n",
-     "        token = self._static_token\n", FAMILY),
+     "        env = github_host.gh_env(self.token)\n",
+     "        env = github_host.gh_env(self._static_token)\n", FAMILY),
     ("board creation at init asks no refusal before `GH_TOKEN`",
      "beeverforge/adapters/tracker/github_board_setup.py",
      "            if refusal:\n                raise BoardSetupError(",
@@ -611,7 +611,7 @@ MUTATIONS = [
      "beeverforge/adapters/tracker/github_project.py",
      '        out = subprocess.run(["gh", "api", f"users/{owner}", "--jq", ".type"],\n'
      '                             capture_output=True, text=True, timeout=15, check=False,\n'
-     '                             env=_env(token))',
+     '                             env=github_host.gh_env(token))',
      '        out = subprocess.run(["gh", "api", f"users/{owner}", "--jq", ".type"],\n'
      '                             capture_output=True, text=True, timeout=15, check=False)',
      "tests/test_the_board_says_where_it_lives.py"),

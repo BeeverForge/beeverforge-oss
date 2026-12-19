@@ -709,6 +709,7 @@ def test_the_diagnosis_a_rate_limit_refuses_is_queued_for_after_the_reset(tmp_pa
     from beeverforge import factory
     from beeverforge.contracts.project import Project, ProviderRef
     from beeverforge.runtime.temporal import activities
+    from beeverforge.runtime.temporal.io import HoldSyncInput
     from beeverforge.techlead import diagnosis
 
     monkeypatch.setenv("BEEVERFORGE_LOG_DIR", str(tmp_path / "logs"))
@@ -724,8 +725,9 @@ def test_the_diagnosis_a_rate_limit_refuses_is_queued_for_after_the_reset(tmp_pa
     monkeypatch.setattr(contracts, "handoff_to_plain", lambda ho, ref="": "the diagnosis")
     monkeypatch.setattr(factory, "notifier_for_project",
                         lambda p: SimpleNamespace(notify=lambda **k: None))
-    activities._do_diagnose(SimpleNamespace(project="acme", issue="#1", state="on_hold",
-                                            note="it broke", pr_url="", branch="", failure=""))
+    # THE INPUT IS THE ACTIVITY'S OWN TYPE (lesson §5): a stand-in missed every field added since
+    activities._do_diagnose(HoldSyncInput(project="acme", issue="#1", state="on_hold",
+                                          note="it broke"))
     assert (tmp_path / "logs" / "acme" / "queued-tracker-effects.json").exists()
     forge.limited = False
     factory.drain_queued_effects(project, tracker_for=lambda view: forge, clock=lambda: RESET)

@@ -37,12 +37,18 @@ from temporalio.exceptions import ApplicationError, ApplicationErrorCategory
 from beeverforge import gitpin
 from beeverforge.adapters.board.columns import CANONICAL_COLUMNS
 from beeverforge.adapters.channel.registry import channel_destination
-from beeverforge.adapters.forge.base import force_merge_at
+from beeverforge.adapters.forge.base import (
+    RerunRefused,
+    force_merge_at,
+    head_sha_of,
+    rerun_check_of,
+)
 from beeverforge.adapters.sandbox.registry import installed_box_traits, remote_box
 from beeverforge.adapters.sandbox.stopping import Stop
 from beeverforge.contracts import JobState, RunResult
 from beeverforge.contracts.checks import (
     NOTHING_RAN,
+    STALE,
     CiDecision,
     carries_findings,
     decide,
@@ -122,6 +128,7 @@ from beeverforge.runtime.temporal.io import (
     ReleaseInput,
     ReportInput,
     ReReviewSaidInput,
+    RerunCheckInput,
     ReviewLoopInput,
     ReviewPassInput,
     RunContentsInput,
@@ -5158,9 +5165,44 @@ async def read_ci_checks(inp: MergeCheckInput) -> CiDecision:
         # and does not wait on — or hand to a person — a reading that is the forge's whole answer
         if made.verdict == NOTHING_RAN and declares_no_checks(forge):
             return made.model_copy(update={"nothing_expected": True})
+        if made.why == STALE:
+            # THE HEAD A REVIEW IS WAITED FOR ON (#1206), so the watch tells a head that moved from
+            # one that is only slow. Read only for this decision: no other pays the extra read.
+            return made.model_copy(update={"head": head_sha_of(forge, inp.pr_url)})
         return made
 
     return await asyncio.to_thread(decided)
+
+
+@activity.defn
+async def rerun_declared_check(inp: RerunCheckInput) -> str:
+    """Run a declared check of the pull request again (#1206): `""` when the forge took the order,
+    else ONE SENTENCE saying why not, in the forge's words — the merge watch asks a person with it.
+
+    NEVER RAISES: a refusal is the answer this activity exists to give, and an unreadable manifest
+    or a forge that cannot re-run anything is said as what it is. Side effect, so asked once (the
+    workflow runs it with one attempt): a second dispatch of a review is harmless but pointless."""
+
+    def ask() -> str:
+        from beeverforge.runtime.failure_evidence import scrubbed
+
+        try:
+            forge = _forge_reading_declared_checks(ProjectRegistry().get(inp.project), inp.pr_url)
+            reran = rerun_check_of(forge, inp.pr_url, inp.name)
+        except Exception as exc:  # said: the watch asks a person, who is told why
+            activity.logger.warning("could not re-run '%s' on %s (%s)", inp.name, inp.pr_url,
+                                    str(exc)[:160])
+            return f"'{inp.name}' could not be re-run ({scrubbed(str(exc))[:160]})"
+        if reran is None:
+            return f"this forge has no re-run for '{inp.name}'"
+        if isinstance(reran, RerunRefused):
+            return f"the forge refused to re-run '{inp.name}': {scrubbed(str(reran))[:240]}"
+        if not reran:  # `Reran` is a list: empty is nothing re-run, whatever its `left`
+            return (f"the project declared no re-run for '{inp.name}' (`rerun_workflow`), and its "
+                    "status links to no workflow run of the pull request's repository to re-run")
+        return ""
+
+    return await asyncio.to_thread(ask)
 
 
 @activity.defn
@@ -7825,6 +7867,33 @@ async def start_jobs(inp: StartJobsInput) -> list[str]:
 
 
 # --- the project's tech-lead coordinator (v0: advisory) --------------------------------
+def _declared_findings_brief(names: list[str]) -> str:
+    """What the tech lead is told about a park for a check whose findings the project declared
+    (#1206): the diagnosis's own sentence (`diagnosis.declared_findings_brief`), with the option
+    this take recommends instead."""
+    from beeverforge.techlead.diagnosis import declared_findings_brief
+
+    return declared_findings_brief(names, then=(
+        "Recommend the option that re-reads the checks once the person has dealt with the check."))
+
+
+def _never_skip_findings(advice, item: CoordinatorItem):
+    """THE RULE IN CODE, NOT ONLY IN THE BRIEF (#1206): a take that recommends `skip` for a park
+    about a declared check is changed to the option the platform marked recommended, and says so
+    in its watch-outs. A model's reading of a brief is not a gate."""
+    if advice.recommend.strip().lower() != "skip":
+        return advice
+    keep = next((str(o.get("key")) for o in item.options if o.get("recommended")), "") or next(
+        (str(o.get("key")) for o in item.options if str(o.get("key")).lower() != "skip"), "")
+    if not keep:
+        return advice
+    named = ", ".join(f"'{n}'" for n in item.declared_checks)
+    said = (f"`skip` would drop work: the findings of {named} are in the comment the project "
+            f"declared for it, so `{keep}` is recommended instead.")
+    return advice.model_copy(update={
+        "recommend": keep, "watch_outs": f"{said} {advice.watch_outs}".strip()[:400]})
+
+
 def _do_coordinate(item: CoordinatorItem) -> dict:
     """Reason as the project's tech lead over a parked decision and return a humanized briefing
     + a recommended option. v0 is ADVISORY — it never acts; a human still decides. Also posts
@@ -7850,7 +7919,8 @@ def _do_coordinate(item: CoordinatorItem) -> dict:
         f"Question to the human: {item.question}\n\n"
         + (f"Context: {item.context}\n\n" if item.context else "")
         + f"Options offered:\n{opts}\n\n"
-        "Give your tech-lead briefing as the json block (summary, recommend <one option key>, "
+        + (_declared_findings_brief(item.declared_checks) if item.declared_checks else "")
+        + "Give your tech-lead briefing as the json block (summary, recommend <one option key>, "
         "rationale, watch_outs)."
     )
     tmp = Path(tempfile.mkdtemp(prefix="beeverforge-coordinator-"))
@@ -7869,6 +7939,8 @@ def _do_coordinate(item: CoordinatorItem) -> dict:
         # `tmp` is the sandbox root for the advise call and is dead the moment it returns. Without
         # this the worker — which never restarts — kept one directory per PARKED DECISION forever.
         shutil.rmtree(tmp, ignore_errors=True)
+    if advice is not None and item.declared_checks:
+        advice = _never_skip_findings(advice, item)
     if advice is None:
         logs.announce(activity.logger, f"BEEVERFORGE_COORDINATOR: no parseable advice for "
                                        f"{item.project}#{item.issue}", logging.WARNING)
@@ -7942,7 +8014,8 @@ def _do_diagnose(inp: HoldSyncInput) -> bool:
     ho = diagnosis.diagnose(project, issue=inp.issue, state=inp.state,
                             note=diagnosis.with_the_whole_cause(inp.note, inp.failure),
                             tracker=tracker, branch=inp.branch,
-                            ci_log=_the_failing_log(project, inp))
+                            ci_log=_the_failing_log(project, inp),
+                            declared_checks=list(inp.declared_checks))
     if ho is None:
         logs.announce(activity.logger, f"BEEVERFORGE_TECHLEAD: no parseable handoff for "
                                        f"{inp.project}#{inp.issue}", logging.WARNING)
@@ -9630,13 +9703,16 @@ async def prove_box(inp: BoxProveInput) -> str:
                           f"proving the box of {inp.project}")
 
 
-def _do_onboard(inp: OnboardInput) -> dict:
+def _do_onboard(inp: OnboardInput, abandoned=None) -> dict:
     """One project's onboarding on the worker, because somebody asked through the `onboard` row
     (#237): `onboard.onboard_the_product`, the body the shell's own `onboard` runs, journaling every
     step where the panel's events route reads it. Returns the run's document — a project
     unregistered since the ask is said, never raised: the row already answered, and nobody is
     waiting on a raise. The context step performs `product_init` as whoever asked, and each
-    preview's proposal is opened in their name (`previews_opened_as`), never the worker's."""
+    preview's proposal is opened in their name (`previews_opened_as`), never the worker's.
+
+    `abandoned` is set by `_turning` when the engine gave the activity up, as `_do_prove_box`'s is:
+    the onboarding then starts no other step, and journals what it did not reach (#586)."""
     from beeverforge import actions
     from beeverforge.actions.catalog import previews_opened_as
     from beeverforge.onboarding import onboard
@@ -9649,15 +9725,13 @@ def _do_onboard(inp: OnboardInput) -> dict:
         return {"project": inp.project, "run": None, "ok": False, "changed": False,
                 "proposed": False, "repos": [], "context": None,
                 "detail": f"{inp.project} is not registered now — nothing was onboarded"}
-    # THE WORKER PROVES IN ITS OWN DEFAULT BOX, whatever the row stamped: `_prove_in_box` hands
-    # `box_probes` no box (#587). So that is the box asked about here — the row asked about the
-    # one it was given, in the panel's environment, and `BEEVERFORGE_SANDBOX=worktree` on this
-    # worker would run every source's `setup:` and gates on its host with nothing bounding them
-    # (ADR-0049 D3). Ask about `inp.sandbox` instead once the asked box is handed through
+    # THE BOX THE ROW STAMPED IS THE ONE EVERY REPOSITORY IS PROVEN IN (#587), and it is asked about
+    # again here: the row asked in the panel's environment, and whether this machine is its
+    # operator's own (`own_work`) is this worker's to say — a `worktree` box would run every
+    # source's `setup:` and gates on its host with nothing bounding them (ADR-0049 D3)
     from beeverforge.adapters.sandbox.registry import durable_refusal
-    from beeverforge.runtime.temporal.io import default_sandbox
 
-    why = durable_refusal(default_sandbox())
+    why = durable_refusal(inp.sandbox)
     if why:
         activity.logger.warning("an onboarding of %s was not started on this worker: %s",
                                 inp.project, why)
@@ -9668,7 +9742,8 @@ def _do_onboard(inp: OnboardInput) -> dict:
     document = onboard.onboard_the_product(
         project, repos=onboard.repositories(project, inp.sources), with_preview=inp.with_preview,
         sandbox=inp.sandbox, skip_context=inp.skip_context,
-        create_context=onboard.through_product_init(by), open_preview=previews_opened_as(by))
+        create_context=onboard.through_product_init(by), open_preview=previews_opened_as(by),
+        abandoned=abandoned)
     activity.logger.info("BEEVERFORGE_ONBOARD %s: %s", inp.project, document["detail"])
     return document
 
@@ -9678,7 +9753,8 @@ async def onboard_product(inp: OnboardInput) -> dict:
     """#237 — an asked onboarding, on the worker. It proves every repository in the box and may
     backfill with agent passes, so it HEARTBEATS while it runs (`_turning`): a worker that dies
     mid-onboarding is noticed within `onboard.ONBOARD_HEARTBEAT`, not at its ceiling."""
-    return await _turning(lambda _abandoned: _do_onboard(inp), f"onboarding {inp.project}")
+    return await _turning(lambda abandoned: _do_onboard(inp, abandoned),
+                          f"onboarding {inp.project}")
 
 
 #: How long one scheduled pass distils conversations for — each is a model call, so a few, and the

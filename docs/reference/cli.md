@@ -51,8 +51,10 @@ builds on a base containing the last one.
 
 ### `beeverforge doctor <project>`
 
-One line per check, each **distinct and actionable**, among them: Docker, the harness on PATH, the
-manifest, forge access, the deployment's installation scope (`installation_scope`: the registry
+One line per check, each **distinct and actionable**, among them: Docker, the harness on PATH, where
+the code is (`repo_path`: a registered path that does not exist, or is no git repository, fails,
+because every job starts by cloning it; in a container, one that is not on a mounted volume is a
+warning), the manifest, forge access, the deployment's installation scope (`installation_scope`: the registry
 names one GitHub organisation, and the configured App installation is on it — see
 [one deployment, one GitHub organisation](../configuration.md#one-deployment-one-github-organisation)),
 the board's columns, the repository's merge gates only a person settles (a required review among

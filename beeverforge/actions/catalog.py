@@ -9789,8 +9789,18 @@ class _Stage:
     ref: str = ""
 
 
-def _reopen_refusal(proj, board, issue: str) -> str:
-    """Why `issue` may not be reopened from `proj`, or `""`: what the board's `holds` answers.
+#: What a row that asks the slice alone did not do, and what it sends the person to the tracker's
+#: own screen for, when the board could not be asked (`_slice_refusal`).
+_NOT_DONE = {"reopen": ("it was not reopened", "reopen it"),
+             "comment": ("nothing was said on it", "comment on it")}
+
+
+def _slice_refusal(proj, board, issue: str, *, act: str) -> str:
+    """Why `issue` may not be reopened, or commented on (#377), from `proj`, or `""`: what the
+    board's `holds` answers. `act` is a key of `_NOT_DONE`.
+
+    A COMMENT IS HELD TOO: it moves no column, but it writes on a card this project does not see,
+    and the people who read that card cannot tell it came from another project.
 
     A REOPEN ASKS ONE QUESTION, whether the card is in the slice — not where it sits, which is
     what `_stage` reads `columns()` for (#378's review). Through `_stage` every reopen paid a full
@@ -9811,9 +9821,10 @@ def _reopen_refusal(proj, board, issue: str) -> str:
                                       within=named() if callable(named) else "",
                                       language=getattr(proj, "language", None))
     if inside is None:
+        undone, instead = _NOT_DONE[act]
         return (f"{proj.name}'s board could not be asked whether {issue} is in this project's "
-                f"slice, so it was not reopened. Nothing was changed — try again, and if the "
-                f"board stays unreadable, reopen it from the tracker's own screen.")
+                f"slice, so {undone}. Nothing was changed — try again, and if the "
+                f"board stays unreadable, {instead} from the tracker's own screen.")
     return ""
 
 
@@ -10555,7 +10566,7 @@ async def _card_reopen(*, project: str, issue: str, by: Actor) -> Outcome:
     # openfactory-core#884 point 3). The door reaches a closed card by key, and this row went to it
     # without asking the slice, so a board that reads only its project's slice (Jira's `scope_jql`,
     # Azure's `scope_epic`) was never asked `holds`: api reopened web's closed card.
-    refusal = await asyncio.to_thread(_reopen_refusal, proj, _board, issue)
+    refusal = await asyncio.to_thread(_slice_refusal, proj, _board, issue, act="reopen")
     if refusal:
         return refused(CONFLICT, refusal)
     # THROUGH THE CARD'S DOOR (ADR-0055). Its table allows a reopen of a CLOSED card only: this row
@@ -10667,6 +10678,11 @@ async def _card_comment(*, project: str, issue: str, message: str, by: Actor) ->
     said = (message or "").strip()
     if not said:
         return refused(INVALID, "an empty comment says nothing — write what you want to say.")
+    # ANOTHER PROJECT'S CARD IS NOT COMMENTED ON FROM THIS ONE (#377): a comment reaches a card by
+    # key, so under a Jira `scope_jql` or an Azure `scope_epic` it reached every card there is
+    refusal = await asyncio.to_thread(_slice_refusal, proj, _board, issue, act="comment")
+    if refusal:
+        return refused(CONFLICT, refusal)
 
     def _say() -> None:
         # IN THE PERSON'S NAME WHERE THE ROW CAN, and as the platform otherwise. The answer sweep
@@ -15065,7 +15081,7 @@ CATALOG: dict[str, ActionSpec] = {
             name="card_comment",
             summary="say something on a card, in your own name",
             run=_card_comment,
-            refuses=(INVALID, NOT_FOUND, UNAVAILABLE),
+            refuses=(INVALID, NOT_FOUND, CONFLICT, UNAVAILABLE),
             required=("project", "issue", "message"),
         ),
         ActionSpec(

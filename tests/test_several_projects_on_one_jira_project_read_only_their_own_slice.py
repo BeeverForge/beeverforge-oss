@@ -1027,3 +1027,80 @@ def test_an_unscoped_reopen_does_not_wait_on_a_board_that_cannot_be_read(site, t
 
     assert out.ok, out.message
     assert ("reopen", "DAR-7") in tracker.writes, tracker.writes
+
+
+def _comment(tmp_path, monkeypatch, project, board, ref: str):
+    """`card_comment` on `ref` from `project`, through the real row, with `board` as its board."""
+    import asyncio
+
+    from beeverforge import actions
+    from beeverforge.actions import catalog
+
+    tracker = _ClosedTracker()
+    monkeypatch.setattr(catalog, "_board_pair", lambda name: (project, tracker, board, None))
+    by = actions.Actor(id="ana", display="Ana", via="panel", admin=True)
+    return asyncio.run(catalog._card_comment(project=project.name, issue=ref,
+                                             message="falta o total", by=by)), tracker
+
+
+def test_another_projects_card_is_not_commented_on_from_this_one(site, tmp_path, monkeypatch):
+    """#377: `card_comment` wrote on any card of the Jira project by its key, so a person on api
+    could comment on web's `DAR-2`. It asks the slice first, as a reopen does, and refuses by
+    name."""
+    from beeverforge.product.voice import card_outside_the_slice
+
+    jira = site(API)
+    project = _project(tmp_path, scope_jql=API)
+    _, board = _built(project)
+
+    out, tracker = _comment(tmp_path, monkeypatch, project, board, "DAR-2")
+
+    assert not out.ok, out
+    assert out.message == card_outside_the_slice(
+        ref="DAR-2", project="api", within=board.scope_named(), language=None), out.message
+    assert f'project = "{KEY}" AND ({API}) AND key = "DAR-2"' in jira.searches, jira.searches
+    assert tracker.writes == [], tracker.writes
+
+
+def test_a_card_of_this_projects_slice_is_commented_on(site, tmp_path, monkeypatch):
+    """The control: `DAR-1` is api's own, and the comment is written."""
+    site(API)
+    project = _project(tmp_path, scope_jql=API)
+    _, board = _built(project)
+
+    out, tracker = _comment(tmp_path, monkeypatch, project, board, "DAR-1")
+
+    assert out.ok, out
+    assert tracker.writes == [("comment", "DAR-1")], tracker.writes
+
+
+def test_a_slice_that_cannot_be_asked_about_a_card_refuses_to_comment_on_it(site, tmp_path,
+                                                                            monkeypatch):
+    """"Could not see" is not "ours": nothing is written, and the sentence is the comment's own."""
+    site(API, refuse=True)
+    project = _project(tmp_path, scope_jql=API)
+    _, board = _built(project)
+
+    out, tracker = _comment(tmp_path, monkeypatch, project, board, "DAR-2")
+
+    assert not out.ok, out
+    assert "api's board could not be asked whether DAR-2 is in this project's slice" in \
+        out.message, out.message
+    assert "comment on it from the tracker's own screen" in out.message, out.message
+    assert "reopen" not in out.message, out.message
+    assert tracker.writes == [], tracker.writes
+
+
+def test_an_unscoped_comment_asks_the_board_nothing(site, tmp_path, monkeypatch):
+    """A project that declares no scope owns every card of its Jira project: its comment makes no
+    request to the board, and does not wait on one that cannot be read."""
+    jira = site("")
+    project = _project(tmp_path)
+    _, board = _built(project)
+    monkeypatch.setattr(board, "columns", lambda: None)
+
+    out, tracker = _comment(tmp_path, monkeypatch, project, board, "DAR-2")
+
+    assert out.ok, out
+    assert tracker.writes == [("comment", "DAR-2")], tracker.writes
+    assert jira.searches == [], jira.searches

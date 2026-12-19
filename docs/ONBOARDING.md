@@ -280,6 +280,30 @@ If the row is still empty: fill it now (subscription: `CLAUDE_CODE_OAUTH_TOKEN` 
 §0 — compose bakes the environment in at container creation, so editing the file alone changes
 nothing.
 
+### Which credential, for which door
+
+Both rows make a job run. They are not the same choice once other people depend on the deployment.
+This is what the project recommends:
+
+| how you run it | the credential we recommend | why |
+|---|---|---|
+| [one machine](setup/one-machine.md), on your own work | the login your agent already has on that machine | the agent runs as you, and there is no token to copy or to lose |
+| Docker, you alone, to try it | either row | nobody else depends on it yet; change it before somebody does |
+| Docker, several people on one panel, jobs that start with nobody at the keyboard | an API key your organisation owns: `ANTHROPIC_API_KEY` for Claude Code | whoever runs the deployment is billed for it, and it does not stop with one person's plan or the day that person leaves |
+| an organisation with a cloud account or a model gateway of its own | that route: Amazon Bedrock, Google Vertex AI, [Microsoft Foundry](setup/foundry.md) or the gateway | billing, access and network stay where the organisation already controls them; it is variables named in the project's `box.env`, not another build ([what Claude Code offers an organisation](https://code.claude.com/docs/en/third-party-integrations)) |
+
+**What a plan allows for automated or shared use is your provider's to say, not ours, and it
+changes.** Read your agent's row before you choose, for one machine too:
+
+| agent | signing in, and what each way is for | the terms |
+|---|---|---|
+| `claude_code` | [authentication and credential use](https://code.claude.com/docs/en/legal-and-compliance#authentication-and-credential-use) | [commercial](https://www.anthropic.com/legal/commercial-terms), [consumer](https://www.anthropic.com/legal/consumer-terms) |
+| `codex` | [authentication](https://learn.chatgpt.com/docs/auth) | [services agreement](https://openai.com/policies/services-agreement/), [terms of use](https://openai.com/policies/terms-of-use/) |
+| `kimi` | [Kimi Code community guidelines](https://www.kimi.com/code/docs/en/kimi-code/community-guidelines.html) | [Kimi Open Platform](https://platform.kimi.ai/docs/agreement/modeluse) |
+| `opencode` | [providers](https://opencode.ai/docs/providers/): it signs in to the provider your `model:` names, so that provider's terms apply too | [OpenCode](https://opencode.ai/legal/terms-of-service) |
+
+### What else there is to choose
+
 Four agents are supported behind one contract (`claude_code`, `codex`, `kimi`, `opencode`) and the
 choice is a value in your registry entry, not a code change — and so is **which model** each one
 runs (§11). If your security team requires model traffic to stay inside your own cloud account,
@@ -516,6 +540,9 @@ names none. A provider that refuses a repository, its preview or the context rep
 that the failed step, with the remedy, and the rest still run. Anything else stops the run, and
 the journal's last line says where. A run where a repository or a preview failed and nothing
 else changed says so, and never that everything was already there.
+An onboarding on the worker has six hours. One that passes them, or is cancelled, ends the proof
+or the agent pass it is in, starts nothing else, and its journal's last line says what it did not
+reach. Ask again to go on.
 
 ### The manual session — when the developers are in the room
 

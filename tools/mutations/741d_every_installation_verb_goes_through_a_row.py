@@ -312,12 +312,10 @@ MUTATIONS = [
     # RE-PINNED (#237): `onboard` is a mapping onto the `onboard` row, whose body asks
     # `product_init` for the repository — so the command doing it itself is cut beside that call
     ("`onboard` creates the context repository itself", CLI,
-     '        outcome = _perform("onboard", project=name, sources=list(source or []), '
-     'sandbox=sandbox,\n',
+     '        outcome = _perform("onboard", project=name, sources=list(source or []),\n',
      "        from beeverforge.product.onboard import create_context_repository\n"
      "        create_context_repository(project, name)\n"
-     '        outcome = _perform("onboard", project=name, sources=list(source or []), '
-     'sandbox=sandbox,\n',
+     '        outcome = _perform("onboard", project=name, sources=list(source or []),\n',
      GUARD),
     # RE-PINNED (#237): the command no longer calls the onboarding module; the `onboard` row's
     # body does, so this cut is a ROW writing the installation undeclared — rule 1's, not the walk's
