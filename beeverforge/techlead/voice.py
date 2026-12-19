@@ -744,6 +744,36 @@ NARRATION: dict[str, dict[str, str]] = {
         "pt-BR": "O pull request {pr} foi mergeado em {base} antes de a parada chegar a este job, "
                  "então o código está em {base}. Mova este cartão para Done à mão para que ele não "
                  "seja pego de novo."},
+    # ── a repair pass the engine ended at its time limit, and what became of its work (#452) ─────
+    "job.repair-timed-out.pushed": {
+        "en": "The repair pass ran past its time limit and was ended. What it wrote is on the pull "
+              "request's branch `{branch}`. No gate and no review has read it, so its automatic "
+              "merge was withdrawn.",
+        "pt-BR": "A passada de reparo passou do limite de tempo e foi encerrada. O que ela "
+                 "escreveu está no branch do pull request, `{branch}`. Nenhum gate e nenhuma "
+                 "revisão leu isso, então o merge automático foi retirado."},
+    "job.repair-timed-out.not-kept": {
+        "en": "The repair pass ran past its time limit and was ended. {where}",
+        "pt-BR": "A passada de reparo passou do limite de tempo e foi encerrada. {where}"},
+    "job.repair-timed-out.asked": {
+        "en": "The repair pass ran past its time limit and was ended. Nothing was pushed, because "
+              "the project's gates did not run on what it wrote. The pull request is as it was.",
+        "pt-BR": "A passada de reparo passou do limite de tempo e foi encerrada. Nada foi "
+                 "enviado, porque os gates do projeto não rodaram sobre o que ela escreveu. O "
+                 "pull request está como estava."},
+    "job.repair-timed-out.armed": {
+        "en": "The repair pass ran past its time limit and was ended. Nothing was pushed, because "
+              "the pull request's automatic merge could not be withdrawn, and no gate and no "
+              "review has read what it wrote. The pull request is as it was.",
+        "pt-BR": "A passada de reparo passou do limite de tempo e foi encerrada. Nada foi "
+                 "enviado, porque o merge automático do pull request não pôde ser retirado, e "
+                 "nenhum gate e nenhuma revisão leu o que ela escreveu. O pull request está como "
+                 "estava."},
+    "job.repair-timed-out.local": {
+        "en": " Its work is committed on the local branch `{branch}` in the repository at "
+              "`{kept}` on this worker.",
+        "pt-BR": " O trabalho dela está no branch local `{branch}`, no repositório em `{kept}` "
+                 "deste worker."},
     # ── the pull request's OWN review section, when a pass has rewritten the code under it ──────
     #
     # THE SAME FACT THE GATE SHOWS, ON THE OTHER SURFACE (#187). `review.verdict.headline` says

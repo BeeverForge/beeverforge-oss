@@ -91,8 +91,7 @@ MUTATIONS = [
     ("it is pushed under an armed merge", MACHINE,
      "                self.forge.disable_auto_merge(pr=at.pr_url)\n", "                pass\n", KEPT),
     ("it is pushed although the merge could not be withdrawn", MACHINE,
-     '                why = ("the pull request\'s automatic merge could not be withdrawn, and no gate '
-     'and "\n                       "no review has read what it wrote")\n',
+     '                why = "armed"\n',
      "                return True\n", NOT_PUSHED + "[ci-repair-True-could not be withdrawn]"),
     ("a person's unfinished pass is pushed", MACHINE,
      "        if not at.human:\n", "        if True:\n",

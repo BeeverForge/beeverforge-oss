@@ -486,10 +486,6 @@ def _pause_refused_said(branch: str, refused: str) -> str:
             f"partial work is not on the forge, so the resume starts fresh from the base.")
 
 
-#: How the card's sentence about a repair pass that timed out begins (#452).
-_A_REPAIR_RAN_OUT_OF_TIME = "The repair pass ran past its time limit and was ended. "
-
-
 def _where_the_work_is(branch: str, outcome: str, kept: Path | None = None,
                        refusal: str = "", *, by_hand: str = "fix the gate there by hand") -> str:
     """The park note's last sentence: where the agent's work is, and what Resume then does, or
@@ -6202,12 +6198,11 @@ class JobRunner:
                 self._preserve_for_hold(ticket, ws, None)
                 if at is not None:
                     pushed = self._preserve_outcome == "pushed"
-                    self._say_on_ticket(ticket.id, _A_REPAIR_RAN_OUT_OF_TIME + (
-                        f"What it wrote is on the pull request's branch `{ws.branch}`. No gate and "
-                        "no review has read it, so its automatic merge was withdrawn."
-                        if pushed else
-                        _where_the_work_is(ws.branch, self._preserve_outcome,
-                                           self._kept_after_cleanup(ws), self._preserve_refusal)))
+                    self._say_on_ticket(ticket.id, self._say(
+                        "job.repair-timed-out.pushed", branch=ws.branch) if pushed else self._say(
+                        "job.repair-timed-out.not-kept", where=_where_the_work_is(
+                            ws.branch, self._preserve_outcome, self._kept_after_cleanup(ws),
+                            self._preserve_refusal)))
                     if pushed:
                         self._republish_review(at.pr_url, review=None)  # about another head (#187)
             except JobStopped:
@@ -6236,7 +6231,7 @@ class JobRunner:
         self._commit(ws, ticket)
         if at.head_before and self._head(ws) == at.head_before:
             return False
-        why = "the project's gates did not run on what it wrote"
+        why = "asked"  # by a person: the project's gates did not run on what it wrote
         if not at.human:
             if not at.pr_url:
                 return True
@@ -6246,13 +6241,11 @@ class JobRunner:
             except Exception as exc:  # noqa: BLE001 — still armed: nothing unread goes under it
                 self._emit(ticket, "warning", "could not withdraw the automatic merge of "
                            f"{at.pr_url} ({_withheld(str(exc), self._in_the_gates_reach())[:200]})")
-                why = ("the pull request's automatic merge could not be withdrawn, and no gate and "
-                       "no review has read what it wrote")
+                why = "armed"
         kept = self._kept_after_cleanup(ws)
-        where = (f" Its work is committed on the local branch `{ws.branch}` in the repository at "
-                 f"`{kept}` on this worker." if kept is not None else "")
-        self._say_on_ticket(ticket.id, f"{_A_REPAIR_RAN_OUT_OF_TIME}Nothing was pushed, because "
-                                       f"{why}. The pull request is as it was.{where}")
+        where = "" if kept is None else self._say("job.repair-timed-out.local", branch=ws.branch,
+                                                  kept=kept)
+        self._say_on_ticket(ticket.id, self._say(f"job.repair-timed-out.{why}") + where)
         return False
 
     def _clear_the_lock_a_killed_git_left(self, ws: Workspace) -> str | None:
