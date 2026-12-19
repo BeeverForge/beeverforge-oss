@@ -489,13 +489,16 @@ _SECRET = frozenset({"password", "proof", "token", "secret", "key", "credential"
 #: and project, issue, repository and board names. The list fails closed: a parameter that is not
 #: here is digested whatever it is called, so a new parameter that takes a person's words is never
 #: logged whole by omission. `tests/test_a_refused_message_reaches_no_log_line.py` walks the catalog
-#: and fails on a string parameter that is neither listed here nor digested.
+#: and fails on a string parameter that is neither listed here nor digested, and on one listed here
+#: that a row describes as words.
+#: `capability` and `origin` are not here (#206): a capability's slug is the client's business
+#: statement spelled with hyphens, and an import's origin is "where it came from, in a few words".
 _SAFE = frozenset({
     "accept", "ado_project", "agent_name", "approver", "archive", "auto_start", "before", "board",
-    "board_number", "board_owner", "capability", "card", "choice", "ci", "column", "cpus",
+    "board_number", "board_owner", "card", "choice", "ci", "column", "cpus",
     "docs_repo", "durable", "enabled", "force", "head", "hours", "image", "in_favour_of", "issue",
     "labels", "language", "limit", "memory", "message_id", "model", "network", "number", "numbers",
-    "organization", "origin", "path", "people", "pickup", "pr", "product", "project", "promote",
+    "organization", "path", "people", "pickup", "pr", "product", "project", "promote",
     "provider", "ref", "replace", "repo", "repo_path", "repository", "required", "role", "room",
     "sandbox", "session", "severity", "source", "target", "thread", "token_env", "unit", "version",
     "wait", "work_item_type", "write", "yes",
