@@ -1618,6 +1618,8 @@ def _a_pull_request_to_read(bed: the_git_bed.Bed, runner: Runner) -> Path:
         (where / "src/short.py").write_text("\n".join(_numbered("short", 300)), encoding="utf-8")
         (where / "src/huge.txt").write_text("y" * 1_000_001, encoding="utf-8")
         (where / "src/logo.bin").write_bytes(BINARY)
+        (where / "src/bundle.js").write_text(
+            "\n".join(["first", "z" * 400_000, *_numbered("after", 100)]), encoding="utf-8")
         for n in range(15):
             (where / f"src/other_{n:02}.py").write_text(
                 "\n".join(_numbered(f"other_{n:02}", 600)), encoding="utf-8")
@@ -1653,7 +1655,7 @@ def _what_it_read(runner: Runner, bed: the_git_bed.Bed, paths: list[str],
 
 
 def test_a_long_file_is_read_around_its_change_and_the_names_asked_for(runner, git_bed):
-    """#1197'S DEFECT: 16,000 bytes from the top were 4% of the file, and neither the change nor
+    """#1197'S DEFECT: 16,000 bytes from the top were 3% of the file, and neither the change nor
     the function the review asked about was in them."""
     listed, shown = _what_it_read(runner, git_bed, [LONG], ["_do_preflight"])
     text = shown[LONG]
@@ -1693,6 +1695,14 @@ def test_a_file_that_fits_is_given_whole_and_not_listed(runner, git_bed):
     listed, shown = _what_it_read(runner, git_bed, ["src/short.py"])
     assert "\n".join(_numbered("short", 300)) in shown["src/short.py"]
     assert listed == "nothing: each selected file is whole\n"
+
+
+def test_a_line_too_long_to_fit_is_listed_and_hides_no_other(runner, git_bed):
+    """A minified bundle on one line: a line is given whole or not at all, and said."""
+    listed, shown = _what_it_read(runner, git_bed, ["src/bundle.js"])
+    assert "[lines 1-1 of 102]\nfirst\n" in shown["src/bundle.js"]
+    assert "\n".join(_numbered("after", 100)) in shown["src/bundle.js"]
+    assert "'src/bundle.js': lines 2-2 of 102\n" in listed and "zzz" not in shown["src/bundle.js"]
 
 
 def test_what_cannot_be_given_at_all_is_listed_too(runner, git_bed):

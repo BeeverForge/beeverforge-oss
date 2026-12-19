@@ -4,7 +4,7 @@ and asks for no change on what it did not read (#1197), proven by breaking it.
 Run:  .venv/bin/python tools/mutate.py \
           tools/mutations/1197_the_review_reads_what_it_judges.py
 
-Each selected file was cut to its first 16,000 bytes, 4% of `beeverforge/orchestrator/machine.py`,
+Each selected file was cut to its first 16,000 bytes, 3% of `beeverforge/orchestrator/machine.py`,
 and a finding nobody could verify still asked for changes. The claims:
 
   1. a long file is read around its changed lines and the names asked for, whatever attributes the
@@ -60,6 +60,9 @@ MUTATIONS = [
     ("the files together take more than the prompt has room for", REVIEW,
      "              left -= sum(len(lines[at]) + 1 for at in seen)\n", "",
      ROOM),
+    ("one line too long to fit hides every line after it", REVIEW,
+     "                      elif len(lines[at]) < 2_000:\n", "                      else:\n",
+     _test("test_a_line_too_long_to_fit_is_listed_and_hides_no_other")),
     # 3. what is left out
     ("lines left out of a file are not listed", REVIEW,
      "                      gaps.append(where)\n", "",

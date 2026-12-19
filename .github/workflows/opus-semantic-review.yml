@@ -682,7 +682,7 @@ jobs:
           # never by a filesystem path derived from model output.
           #
           # A LONG FILE IS READ WHERE IT MATTERS, NOT FROM ITS TOP (#1197). Each file was cut to its
-          # first 16,000 bytes: 4% of `beeverforge/orchestrator/machine.py`, seldom the 4% a pull
+          # first 16,000 bytes: 3% of `beeverforge/orchestrator/machine.py`, seldom the 3% a pull
           # request changed, so the review asked for changes on code it had not been shown. A file
           # that does not fit is now given around the lines the pull request changes and the names
           # Opus asked for, then from its top. The room for all of them is what 18 files of 16,000
@@ -753,11 +753,13 @@ jobs:
               seen = set()
               for first, last in regions(path, lines):
                   for at in range(max(first, 0), min(last, len(lines))):
-                      if at not in seen:
-                          room -= len(lines[at]) + 1
-                          if room < 0:
-                              return seen
+                      if at in seen:
+                          continue
+                      if len(lines[at]) < room:
                           seen.add(at)
+                          room -= len(lines[at]) + 1
+                      elif len(lines[at]) < 2_000:
+                          return seen   # the room is spent; a longer line is only passed over
               return seen
 
 
