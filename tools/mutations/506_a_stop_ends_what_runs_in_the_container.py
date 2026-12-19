@@ -13,7 +13,8 @@ MACHINE = "beeverforge/orchestrator/machine.py"
 
 TEST = "tests/test_a_stop_ends_what_runs_in_the_container.py"
 WINDOW = TEST + "::test_the_window_opens_once_the_inside_is_ended_and_says_whether_it_was"
-PERSON = TEST + "::test_a_persons_stop_asks_nothing_inside_and_one_that_arrives_meanwhile_keeps_nothing"
+PERSON = TEST + ("::test_a_persons_stop_asks_nothing_inside_and_one_that_arrives_meanwhile_"
+                 "keeps_nothing")
 ASKS = TEST + "::test_a_box_that_ran_a_command_ends_everything_inside_and_answers_for_it"
 PARKED = TEST + "::test_a_job_is_ended_without_a_stop_and_says_whether_all_of_it_was"
 REAL = TEST + "::test_a_timed_out_pass_is_over_inside_its_container_before_its_work_is_kept"
@@ -64,11 +65,11 @@ MUTATIONS = [
      '            elif self._preserve_outcome not in ("nothing-written", "not-committed"):\n',
      "            elif False:\n", PARK + "[False]"),
     ("a park leaves the lock of the git it killed", MACHINE,
-     "            self._clear_the_lock_a_killed_git_left(ws)  # left as it is when not proven stale\n",
-     "", PARK + "[True]"),
+     "            self._clear_the_lock_a_killed_git_left(ws)  # left as it is when not proven "
+     "stale\n", "", PARK + "[True]"),
     ("ending the job asks nothing inside the container", STOPPING,
      "        ended = self.inside is None or self.inside()\n", "        ended = True\n", PARKED),
     ("ending the job drops what the container answered", STOPPING,
-     "            self.kill_clean = self.kill_clean and ended\n            return self.kill_clean\n",
-     "            return self.kill_clean\n", PARKED),
+     "            self.kill_clean = self.kill_clean and ended\n"
+     "            return self.kill_clean\n", "            return self.kill_clean\n", PARKED),
 ]
