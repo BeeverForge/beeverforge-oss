@@ -823,6 +823,9 @@ class LocalForge:
                           self.project, _pr_number(pr)))
         return True
 
+    #: The merge is made while the caller waits, so a named commit is held to (`merge_pr`)
+    arms_a_named_head = True
+
     def merge_pr(self, *, pr: str, repo: str = "", head: str = "") -> None:
         """Fast-forward the base onto the head. RAISES with git's sentence when refused. A `head`
         the caller checked is the commit that may go in: a branch that moved past it is refused.
@@ -841,7 +844,7 @@ class LocalForge:
             return  # idempotent: a retried activity must not fail on work already done
         checked = head
         base, head, where = row["base"], row["head"], self._where(row)
-        if checked and not str(self._sha(head, where) or "").startswith(checked):
+        if checked and self._sha(head, where) != checked:  # whole: a short name matches others
             raise RuntimeError(f"the branch {head} is not at {checked[:10]} any more: it moved "
                                f"after the change was checked, and nothing was merged")
 

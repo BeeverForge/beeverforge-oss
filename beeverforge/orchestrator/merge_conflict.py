@@ -41,6 +41,10 @@ _FILES_PER_COMMAND = 40
 #: What a hold quotes of git's own sentence.
 _SAID_CHARS = 300
 
+#: The files no pass may change (`JobRunner._commit`): what the base changed there goes into the
+#: merge as git merged it, and nothing else does.
+WORKFLOWS = ".github/workflows"
+
 
 def _in_the_box(
         sandbox: SandboxAdapter, ws: Workspace, command: str, what: str) -> tuple[int | None, str]:
@@ -107,8 +111,47 @@ class Started:
     #: The base's commit that was merged, read before the merge, to be found again as the merge
     #: commit's second parent.
     base_sha: str = ""
+    #: The workflow files as git merged them, read BEFORE the pass (`workflow_entries`).
+    workflows: str = ""
     #: git's own sentence when `ok` is false.
     said: str = ""
+
+
+def fetched_base(sandbox: SandboxAdapter, ws: Workspace) -> tuple[str, str]:
+    """`(the commit of the base the rebase fetched, "")`, or `("", why)` when the box's git would
+    not say it.
+
+    READ BEFORE A PASS RUNS, NEVER AFTER: what the pass wrote is measured from this commit, and a
+    pass has the checkout and could point `FETCH_HEAD` at a commit that hides what it did."""
+    rc, sha = _in_the_box(sandbox, ws, "git rev-parse --verify FETCH_HEAD^{commit}",
+                          "read the base the rebase fetched")
+    found = sha.strip().splitlines()[-1].strip() if rc == 0 and sha.strip() else ""
+    if not re.fullmatch(r"[0-9a-f]{40,64}", found):
+        return "", f"the base the rebase fetched could not be read: {_words(sha)}"
+    return found, ""
+
+
+def workflow_entries(sandbox: SandboxAdapter, ws: Workspace) -> str | None:
+    """The index's entries under `.github/workflows` (`git ls-files -s`), or None when git could
+    not be asked. Two equal answers are the same files with the same contents."""
+    rc, out = _in_the_box(sandbox, ws, f"git ls-files -s -- {WORKFLOWS}", "list the workflow files")
+    return out.strip("\n") if rc == 0 else None
+
+
+def workflows_as_merged(entries: str) -> str:
+    """The command that leaves `.github/workflows` as git merged it (`entries`), in the index and
+    in the tree, whatever a pass wrote or staged there.
+
+    THE ORDINARY COMMIT PUTS THE WORKFLOWS BACK AS `HEAD` HAS THEM, and `HEAD` is the card's own
+    tip here: that would take out of the merge what the base changed in them, and the squash of
+    the pull request would then take it out of the base. Joined by `&&`: a step that fails is a
+    merge that is not committed."""
+    steps = [f"git rm -rfq --cached --ignore-unmatch -- {WORKFLOWS}"]
+    if entries:
+        steps.append(f"printf '%s\\n' {shlex.quote(entries)} | git update-index --index-info")
+        steps.append(f"git checkout -q -- {WORKFLOWS}")
+    steps.append(f"git clean -fdq -- {WORKFLOWS}")
+    return " && ".join(steps)
 
 
 def start(sandbox: SandboxAdapter, ws: Workspace, *, as_the_bot: str) -> Started:
@@ -122,11 +165,9 @@ def start(sandbox: SandboxAdapter, ws: Workspace, *, as_the_bot: str) -> Started
     git exits 1 for a merge that stopped on conflicts and 0 for one that did not; anything else
     (no `FETCH_HEAD`, unrelated histories, a lock) is a refusal, and a conflict exit with no
     unmerged path is not a conflict at all — the same distinction the rebase makes (#276)."""
-    rc, sha = _in_the_box(sandbox, ws, "git rev-parse --verify FETCH_HEAD^{commit}",
-                   "read the base the rebase fetched")
-    base_sha = sha.strip().splitlines()[-1].strip() if rc == 0 and sha.strip() else ""
-    if not re.fullmatch(r"[0-9a-f]{40,64}", base_sha):
-        return Started(False, said=f"the base the rebase fetched could not be read: {_words(sha)}")
+    base_sha, unread = fetched_base(sandbox, ws)
+    if unread:
+        return Started(False, said=unread)
     rc, out = _in_the_box(sandbox, ws, f"{as_the_bot}{_MERGE}", "merge the base into the branch")
     if rc not in (0, 1):
         return Started(False, said=f"git merge exited {rc if rc is not None else 'without an exit'}"
@@ -136,7 +177,10 @@ def start(sandbox: SandboxAdapter, ws: Workspace, *, as_the_bot: str) -> Started
         return Started(False, said="git could not list the files in conflict")
     if rc == 1 and not left:
         return Started(False, said=f"git merge exited 1 with no file in conflict: {_words(out)}")
-    return Started(True, files=tuple(left), base_sha=base_sha)
+    workflows = workflow_entries(sandbox, ws)
+    if workflows is None:
+        return Started(False, said="git could not list the workflow files")
+    return Started(True, files=tuple(left), base_sha=base_sha, workflows=workflows)
 
 
 def what_is_left(sandbox: SandboxAdapter, ws: Workspace, files: tuple[str, ...]) -> list[str]:
@@ -159,18 +203,18 @@ def what_is_left(sandbox: SandboxAdapter, ws: Workspace, files: tuple[str, ...])
     return left
 
 
-def merged(sandbox: SandboxAdapter, ws: Workspace, tip: str, base_sha: str) -> bool:
+def merged(sandbox: SandboxAdapter, ws: Workspace, tip: str, started: Started) -> bool:
     """Whether the branch now ends in the merge of the base: a commit whose first parent is the
-    tip it had and whose second is the base that was fetched, with no merge left in progress. The
-    pass could have committed, reset or left the merge half done; only this says what the branch
-    is."""
+    tip it had and whose second is the base that was fetched, with no merge left in progress and
+    the workflow files as git merged them. The pass could have committed, reset or left the merge
+    half done; only this says what the branch is."""
     rc, _ = _in_the_box(
         sandbox, ws,
         f"test \"$(git rev-parse HEAD^1)\" = {shlex.quote(tip)} && "
-        f"test \"$(git rev-parse HEAD^2)\" = {shlex.quote(base_sha)} && "
+        f"test \"$(git rev-parse HEAD^2)\" = {shlex.quote(started.base_sha)} && "
         "! git rev-parse -q --verify MERGE_HEAD >/dev/null",
         "check that the branch ends in the merge of the base")
-    return rc == 0
+    return rc == 0 and workflow_entries(sandbox, ws) == started.workflows
 
 
 def put_back(sandbox: SandboxAdapter, ws: Workspace, tip: str) -> bool:

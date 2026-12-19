@@ -23,6 +23,7 @@ from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
 
 from beeverforge.adapters.forge.github import GitHubForge
+from beeverforge.adapters.forge.local import LocalForge
 from beeverforge.runtime.temporal import view
 from beeverforge.runtime.temporal.io import JobParams, MergeCheckInput
 from beeverforge.runtime.temporal.workflow import JobWorkflow
@@ -85,6 +86,88 @@ def test_github_merges_the_branch_as_it_stands_when_no_commit_was_given(monkeypa
     GitHubForge("acme/app", token="t").merge_pr(pr="7")
 
     assert "--match-head-commit" not in ran[0]
+
+
+def test_github_asks_again_while_the_push_does_not_show_on_the_pull_request(monkeypatch):
+    """The job merges right after it pushes, and GitHub can still show the commit before."""
+    shows, waited = ["b" * 40, HEAD], []
+    ran: list[list[str]] = []
+
+    def gh(self, args, timeout=120, *, stdin=None):
+        ran.append(list(args))
+        refused = len(waited) < 1
+        return subprocess.CompletedProcess(args, int(refused), "", "Head branch was modified"
+                                           if refused else "")
+
+    monkeypatch.setattr(GitHubForge, "_gh", gh)
+    monkeypatch.setattr(GitHubForge, "pr_head_sha", lambda self, *, pr: shows.pop(0))
+    monkeypatch.setattr("beeverforge.adapters.forge.github.time.sleep", waited.append)
+
+    GitHubForge("acme/app", token="t").merge_pr(pr="7", head=HEAD)
+
+    assert len(waited) == 1 and len(ran) == 3
+
+
+@pytest.mark.parametrize(("shows", "waits"), [(HEAD, 0), ("b" * 40, 2)],
+                         ids=["it shows the commit: refused for another reason", "it moved on"])
+def test_a_merge_github_keeps_refusing_is_raised(monkeypatch, shows, waits):
+    waited: list[int] = []
+    monkeypatch.setattr(GitHubForge, "_gh", lambda self, args, timeout=120, *, stdin=None:
+                        subprocess.CompletedProcess(args, 1, "", "not mergeable"))
+    monkeypatch.setattr(GitHubForge, "pr_head_sha", lambda self, *, pr: shows)
+    monkeypatch.setattr("beeverforge.adapters.forge.github.time.sleep", waited.append)
+
+    with pytest.raises(Exception, match="not mergeable"):
+        GitHubForge("acme/app", token="t").merge_pr(pr="7", head=HEAD)
+
+    assert len(waited) == waits
+
+
+# ── the local forge: the branch itself ──────────────────────────────────────────────────────────
+
+def _git(*args: str, cwd) -> str:
+    return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args],
+                          cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+
+
+@pytest.fixture
+def proposal(tmp_path):
+    """`(forge, pull request, repository)`: one change proposed against `main` on a bare one."""
+    bare, work = tmp_path / "shop.git", tmp_path / "work"
+    _git("init", "-q", "--bare", "-b", "main", str(bare), cwd=tmp_path)
+    _git("clone", "-q", str(bare), str(work), cwd=tmp_path)
+    _git("checkout", "-q", "-b", "main", cwd=work)
+    for branch, name in (("main", "README.md"), ("card", "card.txt")):
+        if branch != "main":
+            _git("checkout", "-q", "-b", branch, cwd=work)
+        (work / name).write_text("x\n")
+        _git("add", "-A", cwd=work)
+        _git("commit", "-qm", name, cwd=work)
+        _git("push", "-q", "origin", branch, cwd=work)
+    local = LocalForge("shop", str(bare), db_path=tmp_path / "board.db")
+    return local, local.open_pr(head="card", base="main", title="a card", body=""), bare
+
+
+def test_the_local_forge_merges_the_commit_that_was_checked(proposal):
+    local, pr, bare = proposal
+
+    local.merge_pr(pr=pr, head=_git("rev-parse", "card", cwd=bare))
+
+    assert local.pr_status(pr=pr) == "merged"
+
+
+@pytest.mark.parametrize("checked", [
+    lambda card, main: main,
+    lambda card, main: card[:7],
+], ids=["the branch moved past it", "a short name, which can match another commit"])
+def test_the_local_forge_refuses_any_other_commit(proposal, checked):
+    local, pr, bare = proposal
+    card, main = (_git("rev-parse", b, cwd=bare) for b in ("card", "main"))
+
+    with pytest.raises(RuntimeError, match="nothing was merged"):
+        local.merge_pr(pr=pr, head=checked(card, main))
+
+    assert _git("rev-parse", "main", cwd=bare) == main and local.pr_status(pr=pr) == "open"
 
 
 # ── Azure DevOps: the body of the completion ────────────────────────────────────────────────────

@@ -332,8 +332,9 @@ rejected, all validations pass, and no touched component is high-risk.
 
 Under `auto`, the bot **merges on the current base** (ADR-0003): right before merging it
 rebases the branch onto the latest base; if the base moved it re-runs every gate on the
-rebased result and re-pushes, then merges. A textual conflict or a failed re-validation
-holds for a human — it never crashes.
+rebased result and re-pushes, then merges. A textual conflict, or a rebase whose gates fail,
+gets one builder pass first. What that pass wrote is validated and reviewed again before it may
+merge; what it does not settle holds for a human — it never crashes.
 
 ### Branches the platform creates in a driven repo
 

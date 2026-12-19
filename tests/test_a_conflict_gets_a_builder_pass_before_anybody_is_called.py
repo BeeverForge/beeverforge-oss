@@ -29,6 +29,7 @@ THE RULE, SEVEN CASES:
 from __future__ import annotations
 
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -87,6 +88,7 @@ def _base_moves(origin: Path, tmp_path: Path, files: dict[str, str]) -> None:
     other = tmp_path / "other"
     _git("clone", "-q", str(origin), str(other), cwd=tmp_path)
     for name, text in files.items():
+        (other / name).parent.mkdir(parents=True, exist_ok=True)
         (other / name).write_text(text)
     _git("add", "-A", cwd=other)
     _git("-c", "user.name=A Person", "-c", "user.email=a@example.invalid", "commit", "-qm",
@@ -176,6 +178,10 @@ def stages_nothing(ws, box):
     (ws.path / "shared.py").write_text(BOTH)  # resolved in the file, never `git add`ed
 
 
+def gives_the_merge_up(ws, box):
+    _git("merge", "--abort", cwd=ws.path)  # no file unmerged, no marker, and no merge either
+
+
 def mends_the_gate(ws, box):
     (ws.path / "poison.txt").unlink()
 
@@ -241,7 +247,8 @@ def test_a_conflict_the_builder_resolves_is_merged_published_and_merged_by_the_p
     (stages_the_markers, ["conflict markers still in: `shared.py`"]),
     (stages_nothing, ["still unmerged: `shared.py`"]),
     (lambda ws, box: None, ["still unmerged: `shared.py`"]),
-], ids=["markers left", "markers staged", "nothing staged", "pass did nothing"])
+    (gives_the_merge_up, ["the branch does not end in the merge of the latest `main`"]),
+], ids=["markers left", "markers staged", "nothing staged", "pass did nothing", "merge given up"])
 def test_a_conflict_the_builder_does_not_resolve_pushes_nothing_and_holds_naming_the_files(
         tmp_path, world, how, says):
     runner, box, forge, tracker, origin = the_job(
@@ -252,7 +259,7 @@ def test_a_conflict_the_builder_does_not_resolve_pushes_nothing_and_holds_naming
     assert _held(result) and not forge.merged
     assert result.note.startswith("PR https://forge/pr/1 conflicts with main and cannot be "
                                   "auto-rebased — needs a human rebase")
-    assert "a builder pass was made and the conflict is not resolved" in result.note
+    assert "for a builder pass" in result.note
     for sentence in says:
         assert sentence in result.note, result.note
     assert result.pr_url == "https://forge/pr/1"
@@ -330,6 +337,22 @@ def test_a_rebase_that_validated_red_uses_the_builds_own_repair_bound(tmp_path, 
     assert "no repair pass was made: the job is at its pass limit (its 0 repair attempt(s) are " \
         "used)" in result.note
     assert "`test` exited 1" in result.note
+
+
+def test_a_rebase_red_on_tests_the_new_base_fails_too_gets_no_repair_pass(tmp_path, world):
+    """The base brought the red test: no change of this card's owes it a repair (#1143)."""
+    builder = Builder([mends_the_gate])
+    runner, box, forge, tracker, origin = the_job(
+        tmp_path, world, builder=builder,
+        base_files={"tests/test_a.py": "def test_a():\n    assert False, 'red'\n"},
+        validate={"test": f"! test -d tests || {sys.executable} -m pytest -q "
+                          "-p no:cacheprovider tests"})
+
+    result = runner.run("#41")
+
+    assert _held(result) and not forge.merged and builder.briefs == [], result.note
+    assert "no repair pass was made: these tests fail on `main` too" in result.note
+    assert "tests/test_a.py" in result.note
 
 
 # ── 5. a job at its pass limit ─────────────────────────────────────────────────────────────────
