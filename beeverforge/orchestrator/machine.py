@@ -6193,6 +6193,11 @@ class JobRunner:
                     log.warning("BEEVERFORGE_ATTEMPT_LOCK_KEPT %s — %s", ws.branch, said)
                     self._say_on_ticket(ticket.id, said)
                     return
+                # NO HALF MERGE IS KEPT: cut during the pass on a conflict, the workspace holds the
+                # base's merge with its marker lines, and the branch's own commits are what is kept
+                tip = getattr(self, "_before_the_merge", "")
+                if tip and not merge_conflict.put_back(self.sandbox, ws, tip):
+                    raise RuntimeError("the merge under way could not be undone")
                 if at is not None and not self._may_keep_on_the_pull_request(ticket, ws, at):
                     return
                 self._preserve_for_hold(ticket, ws, None)
@@ -6736,6 +6741,7 @@ class JobRunner:
             return hold("the branch's own commit could not be read in the box, so a merge could "
                         "not be undone.", put_back=False)
         self._unless_stopped("builder pass on a conflict")
+        self._before_the_merge = tip  # where an attempt that runs out of time in here goes back to
         started = merge_conflict.start(self.sandbox, ws, base=base,
                                        remote_url=self.forge.push_remote(),
                                        as_the_bot=_as_the_bot(self.bot))
@@ -6800,6 +6806,7 @@ class JobRunner:
             "its conflict resolved by a builder pass and " if passed else "merged in, and ")
             + "the merge re-validated", url=pr)
         ws.base_commit = started.base_sha  # the change is now this branch against the new base
+        self._before_the_merge = ""
         return None
 
     def _repair_a_rebase_that_validated_red(

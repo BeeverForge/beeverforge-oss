@@ -23,6 +23,9 @@ VERDICT = TEST + "::test_a_verdict_read_before_the_stop_is_not_written_after_it"
 KEPT = TEST + "::test_a_timed_out_ci_repair_keeps_its_work_with_the_merge_withdrawn_first"
 NOT_PUSHED = TEST + "::test_unfinished_work_that_may_not_reach_the_pull_request_is_said"
 NOTHING = TEST + "::test_a_timed_out_repair_that_wrote_nothing_leaves_the_pull_request_as_it_was"
+_CUT = "tests/test_a_conflict_gets_a_builder_pass_before_anybody_is_called.py::test_an_attempt"
+CONFLICT = _CUT + "_that_runs_out_of_time_in_the_pass_pushes_no_half_merge"
+FINISHED = _CUT + "_that_runs_out_of_time_after_the_merge_was_checked_keeps_it"
 
 
 def _unheard(which: str, says: str, test: str, comma: str = "") -> tuple:
@@ -102,4 +105,15 @@ MUTATIONS = [
     ("a pass that wrote nothing withdraws the merge", MACHINE,
      "        if at.head_before and self._head(ws) == at.head_before:\n", "        if False:\n",
      NOTHING),
+    ("a merge with its conflicts marked is kept and pushed", MACHINE,
+     "                if tip and not merge_conflict.put_back(self.sandbox, ws, tip):\n",
+     "                if False:\n", CONFLICT),
+    ("the pass on a conflict does not say where it started from", MACHINE,
+     "        self._before_the_merge = tip  # where an attempt that runs out of time in here goes "
+     "back to\n", "", CONFLICT),
+    ("a merge that could not be undone is pushed", MACHINE,
+     '                    raise RuntimeError("the merge under way could not be undone")\n',
+     "                    pass\n", CONFLICT + "_that_cannot_be_undone"),
+    ("a merge that was finished and checked is undone", MACHINE,
+     '        self._before_the_merge = ""\n', "", FINISHED),
 ]
