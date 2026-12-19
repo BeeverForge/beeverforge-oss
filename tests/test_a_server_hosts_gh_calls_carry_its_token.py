@@ -134,7 +134,7 @@ def test_on_github_com_the_environment_is_what_it_was(monkeypatch, named):
 # ── the App ─────────────────────────────────────────────────────────────────────────────────────
 
 BASES = [(None, "https://api.github.com"), ("www.github.com", "https://api.github.com"),
-         (SERVER, f"https://{SERVER}/api/v3"), ("GitHub.Example.COM", f"https://{SERVER}/api/v3"),
+         (SERVER, f"https://{SERVER}/api/v3"), ("GitHub.example.com", f"https://{SERVER}/api/v3"),
          ("acme.ghe.com", "https://api.acme.ghe.com")]
 
 
