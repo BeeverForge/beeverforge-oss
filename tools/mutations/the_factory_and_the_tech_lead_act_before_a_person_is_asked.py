@@ -57,7 +57,7 @@ MUTATIONS = [
     ("the hour a limit names is not waited for", WORKFLOW,
      "        named = _the_hour(expires, now)\n", "        named = None\n"),
     ("the box calls a person about what the job tries again", MACHINE,
-     "        if self._the_job_tries_again(reason, state,", "        if False and (reason, state,"),
+     "        elif self._the_job_tries_again(reason, state,", "        elif False and (reason, state,"),
     ("a box nothing tries again for calls nobody", MACHINE,
      '(getattr(self, "_tried_again", None) is not None and state == JobState.ON_HOLD',
      "(state == JobState.ON_HOLD"),

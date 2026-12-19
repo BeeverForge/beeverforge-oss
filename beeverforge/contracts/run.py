@@ -628,6 +628,10 @@ class RunResult(BaseModel):
     #: findings are and never suggests `skip` for it. Empty on every other hold, and on every
     #: result recorded before this field.
     declared_checks: list[str] = Field(default_factory=list)
+    #: THE MERGE STEP'S PASSES DID NOT SETTLE IT, and the job was asked to build the card again from
+    #: the current base before a person is called (#1303): nobody was called about this hold. False
+    #: on every other, and on one whose job was not asked (`JobRunner.run(may_start_over=…)`).
+    starts_over: bool = False
     # the manifest's declared environments (e.g. ["staging","prod"]) — lets the workflow
     # decide POST-PR promotion from the project's CONFIG, not a start-time flag (A2)
     environments: list[str] = Field(default_factory=list)
