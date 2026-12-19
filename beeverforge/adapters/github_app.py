@@ -16,6 +16,8 @@ from datetime import datetime
 import httpx
 import jwt
 
+from beeverforge.adapters import github_host
+
 log = logging.getLogger("beeverforge.github_app")
 
 
@@ -49,6 +51,12 @@ def _app_jwt(app_id: str, private_key: str) -> str:
                       algorithm="RS256")
 
 
+def _installation_url(installation_id: str) -> str:
+    """The installation's own record, on the API of the host this deployment's GitHub is on
+    (#151): the mint and both reads below ask it."""
+    return f"{github_host.api_base()}/app/installations/{installation_id}"
+
+
 class AppKeyDoesNotSign(Exception):
     """The App's private key could not sign the App JWT, so nothing was sent to GitHub (#217).
 
@@ -70,7 +78,7 @@ def mint_installation_token(
     except Exception as exc:  # every failure to sign is one answer: this key does not sign
         raise AppKeyDoesNotSign(type(exc).__name__) from exc
     r = httpx.post(
-        f"https://api.github.com/app/installations/{installation_id}/access_tokens",
+        _installation_url(installation_id) + "/access_tokens",
         headers={"Authorization": f"Bearer {app_jwt}", "Accept": "application/vnd.github+json"},
         timeout=30,
     )
@@ -97,7 +105,7 @@ def installation_permissions(
     try:
         app_jwt = _app_jwt(app_id, private_key)
         r = httpx.get(
-            f"https://api.github.com/app/installations/{installation_id}",
+            _installation_url(installation_id),
             headers={"Authorization": f"Bearer {app_jwt}",
                      "Accept": "application/vnd.github+json"},
             timeout=30,
@@ -138,7 +146,7 @@ def installation_account(
     except Exception as exc:  # noqa: BLE001 — a key that does not sign is a reason, not a crash
         log.info("the App's JWT could not be signed", exc_info=True)
         return None, f"the App's private key does not sign a JWT ({type(exc).__name__})"
-    url = f"https://api.github.com/app/installations/{installation_id}"
+    url = _installation_url(installation_id)
     try:
         r = httpx.get(url, headers={"Authorization": f"Bearer {app_jwt}",
                                     "Accept": "application/vnd.github+json"},

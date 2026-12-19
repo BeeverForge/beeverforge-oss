@@ -4115,6 +4115,7 @@ def bot_token(
     import httpx
 
     from beeverforge.adapters.github_app import AppKeyDoesNotSign, mint_installation_token
+    from beeverforge.adapters.github_host import api_address
 
     # A FAILED MINT IS A SENTENCE (#217): a key that cannot sign, GitHub's refusal and an
     # unreachable API each ended in a traceback. Branched on TYPE only, never on an exception's
@@ -4144,7 +4145,7 @@ def bot_token(
     except httpx.TransportError as exc:
         typer.echo(f"✗ GitHub could not be reached to mint a token for installation "
                    f"{installation_id} of App {app_id} ({type(exc).__name__}) — {ids}, and that "
-                   "api.github.com is reachable from here", err=True)
+                   f"{api_address()} is reachable from here", err=True)
         raise typer.Exit(1) from None
     # THE TOKEN ON STDOUT, THE MEANING ON STDERR — so `$(beeverforge bot-token)` still captures
     # exactly the token while a human at a terminal is told what they are looking at. Without

@@ -15,10 +15,10 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import re
 import subprocess
 
+from beeverforge.adapters import github_host
 from beeverforge.adapters.board.columns import column_names
 
 #: The neutral error every board-setup act raises, re-exported under the name this module's
@@ -64,13 +64,12 @@ def _missing_scopes(stderr: str) -> list[str]:
 
 
 def _gh_graphql(query: str, token: str | None, **variables: str) -> dict:
-    env = {**os.environ, "GH_TOKEN": token} if token else None
     cmd = ["gh", "api", "graphql", "-f", f"query={query}"]
     for key, value in variables.items():
         cmd += ["-f", f"{key}={value}"]
     try:
         p = subprocess.run(cmd, capture_output=True, text=True, timeout=_TIMEOUT,
-                           check=False, env=env)
+                           check=False, env=github_host.gh_env(token))
     except FileNotFoundError:
         raise BoardSetupError(
             "the `gh` CLI is not installed — board creation speaks through it. Install it "
@@ -88,15 +87,15 @@ def _gh_graphql(query: str, token: str | None, **variables: str) -> dict:
             raise BoardSetupError(
                 f"the tracker token is missing {', '.join('`' + s + '`' for s in missing)} — "
                 f"GitHub refused the query that needs it. Regenerate it at "
-                f"github.com/settings/tokens (classic) with `repo` + `project`, adding what is "
-                f"named here, never `workflow`; put it in BEEVERFORGE_TRACKER_TOKEN, recreate "
-                f"the stack with --env-file, and re-run — the board step is idempotent. "
-                f"GitHub said: {stderr[:200]}")
+                f"{github_host.host()}/settings/tokens (classic) with `repo` + `project`, "
+                f"adding what is named here, never `workflow`; put it in "
+                f"BEEVERFORGE_TRACKER_TOKEN, recreate the stack with --env-file, and re-run "
+                f"— the board step is idempotent. GitHub said: {stderr[:200]}")
         if "bad credentials" in low or "401" in low:
             raise BoardSetupError(
                 "GitHub refused the tracker token — it is wrong, revoked, or EXPIRED (a "
                 "classic token defaults to 30 days). Generate a new one at "
-                "github.com/settings/tokens with scopes `repo` + `project`, put it in "
+                f"{github_host.host()}/settings/tokens with scopes `repo` + `project`, put it in "
                 "BEEVERFORGE_TRACKER_TOKEN, recreate the stack with --env-file, and re-run. "
                 f"GitHub said: {stderr[:200]}")
         raise BoardSetupError(f"gh api graphql failed: {stderr[:300]}")
@@ -182,14 +181,17 @@ def create_board(*, owner: str, title: str, token: str | None = None) -> tuple[s
     way and silence would hide where the retry must start)."""
     # `gh`'s own variable is a deployment credential like any other (#742): read through the
     # store, and handed to every `gh` call below as the token, so one held in a file works too.
+    # It is the variable `gh` reads for THIS host (#524): on a GitHub Enterprise Server that is
+    # not `GH_TOKEN`, whose value is another host's and is not sent there.
     from beeverforge.adapters.credential_store.registry import lookup
 
-    found = lookup("GH_TOKEN") if not token else None
+    variable = github_host.token_variable()
+    found = lookup(variable) if not token else None
     if found is not None and found.refused:
         # SAID AS ITSELF (review of #822): "no credential is configured" would send the operator
         # to set a variable that is set, under a file the store will not trust.
         raise BoardSetupError(
-            f"the tracker credential `GH_TOKEN` is refused by the credential store — "
+            f"the tracker credential `{variable}` is refused by the credential store — "
             f"{found.refused}. Nothing is used in its place; fix what it names and re-run "
             f"`beeverforge project init` — the board step is idempotent")
     token = token or (found.value if found is not None else None)
