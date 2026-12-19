@@ -20,7 +20,8 @@
 # The download is checked against the SHA-256 below before a byte of it is unpacked, as
 # `docker/install-node.sh` does, so a registry of your own (`NPM_CONFIG_REGISTRY`, npm's own
 # variable) need not be trusted. Bumping it is two lines: the version, and the digest of
-# https://registry.npmjs.org/tar/-/tar-<version>.tgz.
+# https://registry.npmjs.org/tar/-/tar-<version>.tgz. Replacing a copy removes what is nested in it,
+# a `node_modules` of its own included: check that the new version asks for nothing the old did not.
 set -eu
 
 TAR_VERSION=7.5.24

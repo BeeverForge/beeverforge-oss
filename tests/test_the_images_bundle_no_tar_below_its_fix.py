@@ -216,6 +216,15 @@ def _in(image: str, script: str, network: str = "none") -> subprocess.CompletedP
         capture_output=True, text=True, timeout=300)
 
 
+def _a_daemon_answers() -> bool:
+    try:
+        daemon = subprocess.run(["docker", "version", "--format", "{{.Server.Version}}"],
+                                capture_output=True, timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return daemon.returncode == 0
+
+
 @pytest.mark.slow
 @pytest.mark.xdist_group("docker")
 @pytest.mark.parametrize("variable, asks", [("TEST_WORKER_IMAGE", WORKER_ASKS),
@@ -226,6 +235,8 @@ def test_the_built_image_packs_and_installs_with_the_replaced_copies(variable, a
     image = os.environ.get(variable)
     if not image:
         pytest.skip(f"set {variable} to a built image to pack and install in it")
+    if not _a_daemon_answers():
+        pytest.skip(f"no Docker daemon answers, so {variable}={image} cannot be run")
     # The script that ships, with no network: it passes only where there is nothing to replace.
     left = _in(image, "set -- /\n" + SCRIPT.read_text(encoding="utf-8"))
     assert left.returncode == 0, f"{image}: {left.stderr}"
