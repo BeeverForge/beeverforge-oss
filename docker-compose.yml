@@ -580,8 +580,10 @@ services:
     # THE GITHUB APP KEY AND THE MODEL CREDENTIAL INCLUDED, BECAUSE THIS PROCESS USES BOTH (#409).
     # Where a GitHub App is the forge credential, the pull request page, the board and the promote
     # dialog mint their token here; and a document filed from the panel is read here, by the model.
-    # So neither is blanked below, where `NAME: ""` would win over the file.
-    # `tests/test_the_panel_container_is_handed_what_it_uses.py` runs both.
+    # The model credential is `CLAUDE_CODE_OAUTH_TOKEN`, or `ANTHROPIC_API_KEY` where that is empty.
+    # So none of them is blanked below, where `NAME: ""` would win over the file.
+    # `tests/test_the_panel_container_is_handed_what_it_uses.py` runs both uses, and lists every
+    # credential that reaches this container: a new one fails there until it is written down.
     env_file:
       - path: .env.compose
         required: false
