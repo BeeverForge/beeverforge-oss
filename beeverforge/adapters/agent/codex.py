@@ -73,7 +73,7 @@ from beeverforge.adapters.agent.base import (
     wall_result,
 )
 from beeverforge.adapters.agent.roles import role_prompt
-from beeverforge.adapters.sandbox.base import SandboxAdapter, Workspace
+from beeverforge.adapters.sandbox.base import SandboxAdapter, Workspace, run_the_pass
 from beeverforge.adapters.sandbox.timeouts import AGENT_TIMEOUT, timed_out
 from beeverforge.contracts import AgentRunResult
 
@@ -292,7 +292,7 @@ class CodexAdapter:
         command = self._cli(prompt, harness=sandbox.harness_path("codex"),
                             model=model, sandbox_mode=sandbox_mode,
                             resume_session=resume_session, prompt_path=prompt_path)
-        code, out = sandbox.run(workspace=workspace, command=command, timeout=_TIMEOUT)
+        code, out = run_the_pass(sandbox, workspace=workspace, command=command, timeout=_TIMEOUT)
         if timed_out(code, out):
             # Codex has NO turn cap, so this wall is its only effort bound — see the module
             # docstring. Reported as an impediment with the cause named, never a bare failure.

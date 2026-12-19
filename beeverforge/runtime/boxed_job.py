@@ -30,6 +30,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from beeverforge import former_names, gitcredential, gitowner, gitpin
+from beeverforge.adapters.sandbox.stopping import Stop
 
 RESULT_PREFIX = "BEEVERFORGE_RESULT_JSON:"
 _DONE = {"pr_open", "merged", "done", "awaiting_prod_approval"}
@@ -329,7 +330,7 @@ def run_boxed(cfg: BoxConfig, *, workdir: Path, token: str | None) -> object:
     print("BEEVERFORGE_PHASE: running", flush=True)
     runner = build_runner(
         project, cfg.issue, sandbox="worktree", image="", review=cfg.review, events=events,
-        **_of_the_change(cfg),
+        stop=Stop(), **_of_the_change(cfg),
     )
     result = runner.run(cfg.issue, resume_handle=cfg.resume_handle,
                         spent_turns=cfg.spent_turns, decision=cfg.decision,
@@ -418,7 +419,7 @@ def run_ci_repair(cfg: BoxConfig, *, workdir: Path, token: str | None, human: bo
     print(f"BEEVERFORGE_PHASE: {'adjust' if human else 'ci-repair'}", flush=True)
     return build_runner(
         project, cfg.issue, sandbox="worktree", image="", review=cfg.review, events=events,
-        **_of_the_change(cfg),
+        stop=Stop(), **_of_the_change(cfg),
     ).repair_ci(cfg.issue, ci_log, pr_url=pr, human=human)
 
 
@@ -441,7 +442,7 @@ def run_review_pass(cfg: BoxConfig, *, workdir: Path, token: str | None):
     print("BEEVERFORGE_PHASE: review", flush=True)
     return build_runner(
         project, cfg.issue, sandbox="worktree", image="", review=True, events=events,
-        **_of_the_change(cfg),
+        stop=Stop(), **_of_the_change(cfg),
     ).review_pr(cfg.issue, pr_url=pr,
                 decided_from=_decided_from(os.environ.get("BEEVERFORGE_DECIDED_FROM")))
 

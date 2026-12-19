@@ -173,7 +173,9 @@ _CUTS = [
     ("the container box does not say whose wall it was", CONTAINER,
      "            return foundry.said_at_the_wall(run_and_stream(\n"
      "                proc, command=command, timeout=timeout, buffer=self._output, "
-     "on_output=on_output,\n            ), bound)\n",
+     "on_output=on_output,\n"
+     "                end=(lambda: self._end(started)) if started is not None else None,\n"
+     "            ), bound)\n",
      "            return run_and_stream(\n"
      "                proc, command=command, timeout=timeout, buffer=self._output, "
      "on_output=on_output,\n            )\n"),

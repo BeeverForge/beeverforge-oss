@@ -135,7 +135,7 @@ MUTATIONS = [
      "                _kill_group(pgid)\n            marked = (lambda _n: True)(", LEFT),
 
     ("a job's box does not mark its commands", WORKTREE,
-     "            env.update(stop.env(), TMPDIR=str(tmp))\n",
+     "            env.update(started.env(), TMPDIR=str(tmp))\n",
      "            env.update(TMPDIR=str(tmp))\n", LEFT),
 
     ("an emptied group is never let go of", STOPPING,
@@ -167,8 +167,8 @@ MUTATIONS = [
 
     # ── the job's temporary files (review of #453) ──
     ("a job's commands get no TMPDIR of their own", WORKTREE,
-     "            env.update(stop.env(), TMPDIR=str(tmp))\n",
-     "            env.update(stop.env())\n", TMP),
+     "            env.update(started.env(), TMPDIR=str(tmp))\n",
+     "            env.update(started.env())\n", TMP),
 
     ("the job's TMPDIR is not made before its first command", WORKTREE,
      "            tmp.mkdir(parents=True, exist_ok=True)\n",

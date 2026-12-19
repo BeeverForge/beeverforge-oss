@@ -123,6 +123,32 @@ def _rebuild_push_refused(message: str, branch: str) -> PushRefused:
     return PushRefused(message, branch=branch)
 
 
+class AgentStillRunning(RuntimeError):
+    """An agent's pass returned, and something it started could not be ended (#455). The job's
+    next step would run in the same tree beside it, so the step is not taken.
+
+    IN THE PORT MODULE, like `BranchHeldElsewhere`: the machine catches it whatever the box is,
+    and holds the job with this sentence."""
+
+
+def run_the_pass(sandbox: SandboxAdapter, *, workspace: Workspace, command: str,
+                 timeout: int) -> tuple[int, str]:
+    """Run an AGENT'S command in `sandbox` and end whatever it left running before handing its
+    result back (#455): a harness that returned can leave a process writing to the checkout, and
+    the next step reads, commits and validates that checkout.
+
+    AN AGENT'S, NOT EVERY COMMAND'S: what `setup:` starts in the background is what the gates run
+    against. The box is asked by `getattr`, as the machine asks it for a `stop`: a box of an
+    add-on, or one with no stop (a judging role's), ends nothing and runs as it did."""
+    answer = sandbox.run(workspace=workspace, command=command, timeout=timeout)
+    end = getattr(sandbox, "end_what_it_left", None)
+    left = end() if callable(end) else ""
+    if left:
+        raise AgentStillRunning(
+            f"the agent's pass is over, and something it started could not be ended: {left}")
+    return answer
+
+
 class DaemonTimedOut(RuntimeError):
     """A host command the box needed did not finish within its bound (#608): a `docker rm -f` the
     daemon did not complete even after one retry, or another step of starting the box. `name` is
@@ -408,7 +434,7 @@ class OutputBuffer:
 
 def run_and_stream(
     proc: subprocess.Popen, *, command: str, timeout: int, buffer: OutputBuffer | None = None,
-    on_output: Callable[[str], None] | None = None,
+    on_output: Callable[[str], None] | None = None, end: Callable[[], object] | None = None,
 ) -> tuple[int, str]:
     """Drive an already-started process to its end: `(exit_code, combined_output)`, with every
     complete line added to `buffer` and handed to `on_output` as it arrives.
@@ -433,6 +459,10 @@ def run_and_stream(
     of one, then every line of the other — because `capture_output=True` hands back two strings.
     Merging at the pipe means the order a reader sees is the order the process wrote, which is what
     a human reading a failed validation needs and what a live parser needs to be given at all.
+
+    `end` ENDS EVERYTHING THE COMMAND STARTED (#455), and a stoppable box passes it: it is called
+    at the wall, and when this thread is interrupted while it waits (Ctrl-C no longer reaches a
+    command in a group of its own).
     """
     # The buffer IS the accumulator, not a copy of one. A local `lines` list beside it would be a
     # second record of the same stream, and the two would disagree the first time one of them was
@@ -478,17 +508,24 @@ def run_and_stream(
         except subprocess.TimeoutExpired:
             walled = True
             proc.kill()
-            # The DIRECT child only — the same reach `subprocess.run(timeout=…)` has always had
-            # here. A process-group kill would also reach the harness the shell spawned, and it is
-            # deliberately NOT done: the boxes run in the worker's own process group, so a deploy's
-            # SIGTERM reaching the harness is what stops an orphaned agent from burning tokens
-            # after the worker dies. `start_new_session=True` would buy a tidier kill and pay for
-            # it by turning a bounded leak into an unbounded one. (The container box has its own
-            # answer — see `ContainerSandbox.run`.)
+            # A JOB'S BOX ENDS THE WHOLE COMMAND HERE (#455): `proc` is the shell, and the harness
+            # it started went on writing to the checkout while the next step read it.
+            if end is not None:
+                end()
+            # With no `end`, the DIRECT child only — the same reach `subprocess.run(timeout=…)` has
+            # always had here. A box with no stop (a judging role's) runs in the worker's own
+            # process group, so a deploy's SIGTERM reaching the harness is what stops an orphaned
+            # agent from burning tokens after the worker dies; killing its group would kill the
+            # worker, and `start_new_session=True` would pay for a tidier kill by turning a bounded
+            # leak into an unbounded one.
             try:
                 proc.wait(timeout=_DRAIN_SECONDS)
             except subprocess.TimeoutExpired:
                 log.warning("the sandboxed process ignored SIGKILL for %.0fs", _DRAIN_SECONDS)
+    except BaseException:
+        if end is not None:
+            end()
+        raise
     finally:
         thread.join(timeout=_DRAIN_SECONDS)
         if thread.is_alive():
