@@ -1306,7 +1306,7 @@ class GitHubForge(ForgeAdapter):
                           "-f", f"name={name}", "-F", f"number={number}",
                           *(["-f", f"after={after}"] if after else [])])
             if p.returncode != 0:
-                raise self._failure(p, f"gh pr checks failed: {_redact(p.stderr)}")
+                raise self._failure(p, f"the checks could not be read: {_redact(p.stderr)}")
             try:
                 commits = _json.loads(p.stdout)["data"]["repository"]["pullRequest"]["commits"]
                 rollup = commits["nodes"][0]["commit"]["statusCheckRollup"]
