@@ -900,6 +900,64 @@ def review_comments_of(forge: object, pr: str) -> list[ReviewComment] | Comments
     return rows
 
 
+class ThreadActFailed(RuntimeError):
+    """Why a forge did not reply on a review thread, or did not resolve it, in its own words
+    (#1272). Raised by a row, and handed on AS A VALUE by the two functions below."""
+
+
+@dataclass(frozen=True)
+class ThreadAct:
+    """What became of one act on a review thread (#1272).
+
+    `done`: the thread carries the reply, or is resolved, by this call or an earlier one.
+    `failed`: the forge was asked and it did not happen; `why` is the forge's reason.
+    `unsupported`: this forge has no such act. Nothing was asked and nothing failed."""
+
+    outcome: Literal["done", "failed", "unsupported"]
+    why: str = ""
+
+    @property
+    def done(self) -> bool:
+        return self.outcome == "done"
+
+
+def reply_to_thread_of(forge: object, *, pr: str, thread: str, body: str) -> ThreadAct:
+    """Leave `body` as a reply on the review thread `thread` of `pr` (#1272).
+
+    A ROW CAPABILITY, NOT A PORT METHOD, like `review_comments` and `rerun_failed`: a forge whose
+    threads the platform cannot answer has no `reply_to_thread`, and says `unsupported`.
+
+    REPEATING IT IS ONE REPLY. A row answers True for a thread that already carries this text
+    from this credential, and writes nothing: a pass that stopped halfway is run again."""
+    return _on_a_thread(forge, "reply_to_thread", "reply on", pr, thread, body=body)
+
+
+def resolve_thread_of(forge: object, *, pr: str, thread: str) -> ThreadAct:
+    """Mark the review thread `thread` of `pr` resolved (#1272), as `reply_to_thread_of` acts: a
+    thread already resolved, by anybody, is `done`."""
+    return _on_a_thread(forge, "resolve_thread", "resolve", pr, thread)
+
+
+def _on_a_thread(forge: object, method: str, verb: str, pr: str, thread: str,
+                 **also: str) -> ThreadAct:
+    """The one way both acts are asked. NEVER RAISES, AND NEVER A SUCCESS NOBODY GAVE: only `True`
+    is `done`, so a row that answered nothing, or a test double, is a failure with a reason."""
+    ask = getattr(forge, method, None)
+    if not callable(ask):
+        return ThreadAct("unsupported",
+                         f"{display_name(forge)} has no way to {verb} a review thread")
+    try:
+        said = ask(pr=pr, thread=thread, **also)
+        why = "" if said is True else "it did not say the act was done"
+    except Exception as exc:  # noqa: BLE001 — a thread nobody could answer is a value, not a crash
+        why = str(exc)[:300] or type(exc).__name__
+    if not why:
+        return ThreadAct("done")
+    log.warning("%s could not %s the review thread %s of %s: %s", display_name(forge), verb,
+                thread, pr, why)
+    return ThreadAct("failed", why)
+
+
 class RerunRefused(RuntimeError):
     """Why a forge did not re-run a pull request's failed jobs, in the forge's words (#756).
 
