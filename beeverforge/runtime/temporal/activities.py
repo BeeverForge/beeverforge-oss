@@ -6906,7 +6906,7 @@ async def scan_todo(inp: ScanInput) -> list[str]:
         try:
             return await asyncio.wait_for(
                 asyncio.to_thread(
-                    lambda: gate_reason(project, sandbox=default_sandbox(),
+                    lambda: gate_reason(project, sandbox=default_sandbox(), may_recheck=True,
                                         **({"repo": repo} if repo else {}))),
                 timeout=60)
         except Exception as exc:  # noqa: BLE001 — undecided (incl. timeout) is its own verdict

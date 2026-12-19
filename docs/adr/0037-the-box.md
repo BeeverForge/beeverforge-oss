@@ -247,12 +247,18 @@ component-gate results:
 
 - all harness stations pass: the proof is refreshed in place with the new harness line and `at`,
   logged with old and new versions, and pickup is not held;
-- any harness station fails: the proof expires naming the station and its remedy;
+- any harness station fails: the proof expires naming the station and its remedy, and nothing is
+  recorded: the worker proves the box again as it does for any expiry, which a proof saved as
+  failed would have kept for a person;
 - the re-check cannot start a box: today's expiry stands, never a fabricated pass;
 - any other moved fact — toolbox platform, `setup:`/`validate:` hash, or an image digest whose
   toolchain also moved — expires the whole proof unchanged;
 - an unreadable harness version on either side keeps today's "cannot say" behaviour;
-- the re-check runs at most once per new harness version, not on every tick.
+- the re-check runs at most once per new harness version, not on every tick, and a tick that
+  found a proof of the box running made no attempt;
+- only the poller (and the attended `poll`, which is the poller of a one-machine deployment)
+  re-checks: the doctor, `box status`, the panel and `env check` start no box, and say that the
+  stations are re-checked the next time the factory looks for work.
 
 `box prove` still records the toolbox harness versions in the proof so a later freshness check can
 tell that the harness, and only the harness, moved.

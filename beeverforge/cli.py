@@ -4489,7 +4489,7 @@ def poll(
     from beeverforge.box_prove import gate_reason
     from beeverforge.runtime.card_repo import _is_default_repo, _ref_repo
 
-    default_held = gate_reason(project, sandbox=box)
+    default_held = gate_reason(project, sandbox=box, may_recheck=True)
     held_by_repo: dict[str, str | None] = {}
     started = 0
     for num in queue:
@@ -4498,7 +4498,8 @@ def poll(
             held = default_held
         else:
             if card_repo not in held_by_repo:
-                held_by_repo[card_repo] = gate_reason(project, sandbox=box, repo=card_repo)
+                held_by_repo[card_repo] = gate_reason(project, sandbox=box, repo=card_repo,
+                                                     may_recheck=True)
             held = held_by_repo[card_repo]
         if held:
             typer.echo(f"  #{num} held — {held}")

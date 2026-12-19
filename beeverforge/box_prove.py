@@ -914,11 +914,6 @@ def recheck_harness(proof: Proof, p: Probes, *, at: str | None = None) -> Proof 
     return updated
 
 
-#: Names callers may use for the harness-only re-check.
-prove_harness = recheck_harness
-recheck_the_harness = recheck_harness
-
-
 def _harness_and_auth_findings(proof: Proof, p: Probes):
     """Append the `harness`, `harness auth` and `harness answer` findings; return the route."""
     # ── the harness: present, and reachable ─────────────────────────────────────────────────────
@@ -2800,6 +2795,21 @@ def _note_harness_recheck(proof: Proof, version: str) -> None:
                  proof.project, str(exc)[:120])
 
 
+def _forget_the_harness_recheck(proof: Proof) -> None:
+    """Take back the note of an attempt that did not happen: a proof of the box was running, so the
+    re-check was never made, and the next tick is to try it (#497)."""
+    try:
+        proof._harness_recheck_version = ""
+    except Exception as exc:  # noqa: BLE001 — see `_note_harness_recheck`
+        log.info("could not clear the harness re-check on the proof object of %s (%s)",
+                 proof.project, str(exc)[:120])
+    try:
+        _harness_recheck_file(proof.project).unlink(missing_ok=True)
+    except OSError as exc:
+        log.info("could not take back the harness re-check of %s (%s) — it stays noted",
+                 proof.project, str(exc)[:120])
+
+
 def _copy_the_proof(proof: Proof, updated: Proof) -> None:
     """Refresh `proof` IN PLACE from the harness-only re-check's answer."""
     proof.ok = updated.ok
@@ -2870,12 +2880,6 @@ def _freshness_reason(proof: Proof, *, digest: str, variant: str, commands: str 
         return Expired(f"this project's `setup:` or `validate:` changed since the box was proven "
                        f"— {run_it}")
     if proof.digest != digest:
-        # A HARNESS CHANGE TOGETHER WITH ANY OTHER MOVED FACT EXPIRES THE WHOLE PROOF (#497).
-        if harness_moved:
-            return Expired(
-                f"the harness changed ({_one_harness_line(old_harness)} → "
-                f"{_one_harness_line(new_harness)}) and the image {proof.image} changed "
-                f"({proof.digest[:19]}… → {digest[:19]}…) — {run_it}")
         # A REBUILD IS NOT A CHANGE, and on the free deployment it is the common case. A compose
         # install BUILDS its box image, so it has no registry digest and this compares the content
         # id — which moves on every `--build`, including the ones that carry only a new version of
@@ -2888,6 +2892,9 @@ def _freshness_reason(proof: Proof, *, digest: str, variant: str, commands: str 
         # asked once rather than every tick. Different, or unreadable on either side → today's
         # answer, because then this process genuinely cannot say the box is the one that was
         # proven.
+        #
+        # ASKED BEFORE THE HARNESS (#497): a harness change on a rebuilt image whose toolchain did
+        # not move is a harness-only change, and is re-checked below like any other.
         now = ""
         try:
             now = (_toolchain_of(proof.image) or "").strip()
@@ -2898,23 +2905,43 @@ def _freshness_reason(proof: Proof, *, digest: str, variant: str, commands: str 
                      proof.image, proof.digest[:19], digest[:19])
             proof.digest = digest
             save(proof)
-            return None
-        return Expired(f"the image {proof.image} changed ({proof.digest[:19]}… → "
-                       f"{digest[:19]}…) — {run_it}")
+        elif harness_moved:
+            # A HARNESS CHANGE TOGETHER WITH ANY OTHER MOVED FACT EXPIRES THE WHOLE PROOF (#497).
+            return Expired(
+                f"the harness changed ({_one_harness_line(old_harness)} → "
+                f"{_one_harness_line(new_harness)}) and the image {proof.image} changed "
+                f"({proof.digest[:19]}… → {digest[:19]}…) — {run_it}")
+        else:
+            return Expired(f"the image {proof.image} changed ({proof.digest[:19]}… → "
+                           f"{digest[:19]}…) — {run_it}")
     if not harness_moved:
         return None
     old_said, new_said = _one_harness_line(old_harness), _one_harness_line(new_harness)
     today = Expired(f"the harness changed ({old_said} → {new_said}), so the box is no longer "
                     f"the one that was proven — {run_it}")
-    if recheck is None:
-        return today
     if _harness_recheck_attempted(proof, new_harness):
         log.info("the harness of %s already re-checked %s — keeping today's answer",
                  proof.project, new_said)
         return today
+    if recheck is None:
+        # A READER'S ANSWER: the re-check is the poller's. A reader (`box status`, `doctor`, the
+        # panel, `env check`) starts no box, so it says what will happen, and not only that the
+        # whole box is to be proven
+        return Expired(f"the harness changed ({old_said} → {new_said}) and its stations have not "
+                       f"been re-checked yet: the factory does it the next time it looks for "
+                       f"work, and the proof stands if they pass — {run_it} proves the whole box "
+                       f"now")
     _note_harness_recheck(proof, new_harness)
     try:
         updated = recheck(proof)
+    except ProveBusy:
+        # A PROOF OF THIS BOX IS RUNNING, so nothing was asked: not an attempt, or this version
+        # would never be re-checked, and the proof that is running may be one that saves nothing
+        # (`box answer`, an onboarding)
+        _forget_the_harness_recheck(proof)
+        log.info("a proof of %s is running, so its harness is not re-checked now — trying again "
+                 "next tick", proof.project)
+        return today
     except Exception as exc:  # noqa: BLE001 — cannot run is today's answer, never a pass
         log.info("the harness re-check of %s could not run (%s) — leaving today's answer",
                  proof.project, str(exc)[:160])
@@ -2923,11 +2950,15 @@ def _freshness_reason(proof: Proof, *, digest: str, variant: str, commands: str 
         log.info("the harness re-check of %s could not start a box — leaving today's answer: %s",
                  proof.project, today)
         return today
+    if not updated.ok:
+        # NOT RECORDED: a proof saved as failed is held for a person, and the hold of a harness
+        # change is an expiry, which the worker proves again by itself — as it does today. The
+        # recorded proof stays as it was, and the next tick says the plain expiry.
+        failed = _the_failure_said(updated, run_it).removeprefix("the last box proof FAILED — ")
+        return Expired(f"the harness changed ({old_said} → {new_said}) and its re-check failed — "
+                       f"{failed}")
     _copy_the_proof(proof, updated)
     save(proof)
-    if not updated.ok:
-        return Expired(f"{_the_failure_said(proof, run_it)} — the harness changed "
-                       f"({old_said} → {new_said}) and only its stations were re-checked")
     log.info("the harness of %s changed (%s → %s) — only its stations were re-checked and passed; "
              "the proof is refreshed in place", proof.project, old_said, new_said)
     return None
@@ -3013,8 +3044,14 @@ def _the_failure_said(proof: Proof, run_it: str) -> str:
 
 
 def _recheck_in_a_box(project, view, *, key: str, sandbox: str, proof: Proof) -> Proof | None:
-    """Open the proof's box and run ONLY its harness stations (#497). Never raises: None when
-    the box cannot start, which `_freshness_reason` answers with today's expiry."""
+    """Open the proof's box and run ONLY its harness stations (#497). None when the box cannot
+    start, which `_freshness_reason` answers with today's expiry. `ProveBusy` is raised, not
+    answered: a proof of this box is running, and nothing was asked.
+
+    THE PROOF'S LOCK IS HELD while the stations run, and the proof on record is read again under
+    it: a `box prove` that finished after this tick read the proof recorded a newer one, and the
+    answer here, which is about the older, is not to be saved over it (None, and the next tick
+    reads the newer)."""
     from beeverforge.factory import resolve_box_image
     from beeverforge.runtime.temporal.io import default_sandbox
 
@@ -3022,14 +3059,21 @@ def _recheck_in_a_box(project, view, *, key: str, sandbox: str, proof: Proof) ->
     try:
         image = resolve_box_image(view, explicit=proof.image or None, sandbox=kind)
         with box_probes(view, image, key=key, sandbox=kind) as probes:
+            recorded = load(key)
+            if recorded is None or recorded.at != proof.at:
+                log.info("the proof of %s was recorded again while its harness was being "
+                         "re-checked — the newer one stands", key)
+                return None
             return recheck_harness(proof, probes)
+    except ProveBusy:
+        raise
     except Exception as exc:  # noqa: BLE001 — cannot start is today's answer, never a pass
         log.info("the harness re-check of %s could not run in a box (%s)",
                  key, str(exc)[:160])
         return None
 
 
-def gate_reason(project, *, sandbox: str, repo: str = "") -> str | None:
+def gate_reason(project, *, sandbox: str, repo: str = "", may_recheck: bool = False) -> str | None:
     """Why this project may NOT be picked up, or None when it may (ADR-0037 D5).
 
     Configuration is a declaration; a proof is a fact — and a fact about a world that moves. Three
@@ -3051,6 +3095,12 @@ def gate_reason(project, *, sandbox: str, repo: str = "") -> str | None:
     strength of a proof about a different codebase, which is the gate looking closed while
     standing open. The key is `_checkout_key(project, repo)` — the default repo keeps today's
     filename byte for byte, so no existing deployment re-proves anything.
+
+    `may_recheck` IS THE POLLER'S ALONE (#497). A harness-only change is re-checked by opening the
+    proof's box and asking the harness, once per new version of it: the doctor, `box status`, the
+    panel and `env check` ask this too and start no box, so they say what the poller will do. A
+    reader that re-checked would spend the one attempt, from a process with no toolbox or no
+    harness to ask, and leave the worker to prove the whole box.
     """
     from beeverforge import own_work
     from beeverforge.adapters.sandbox.registry import box_traits
@@ -3148,8 +3198,8 @@ def gate_reason(project, *, sandbox: str, repo: str = "") -> str | None:
     return _freshness_reason(
         proof, digest=digest, variant=variant, commands=commands, run_it=run_it,
         machine=machine, harness=harness,
-        recheck=lambda current: _recheck_in_a_box(
-            project, view, key=key, sandbox=sandbox, proof=current))
+        recheck=(lambda current: _recheck_in_a_box(
+            project, view, key=key, sandbox=sandbox, proof=current)) if may_recheck else None)
 
 
 def _announced_file(project: str, root: Path | None = None) -> Path:

@@ -208,7 +208,8 @@ def test_a_harness_change_with_commands_expires_whole_without_a_recheck(
 def test_an_image_harness_change_with_any_other_moved_fact_expires_whole(moved, over,
                                                                            monkeypatch, tmp_path):
     monkeypatch.setattr(bp, "PROOF_DIR", tmp_path)
-    bp._toolchain_of = lambda img: "os=debian 12\npython=Python 3.12"  # same toolchain only
+    # THE IMAGE'S TOOLCHAIN MOVED TOO: a rebuild that leaves it is not a change, and has its own test
+    monkeypatch.setattr(bp, "_toolchain_of", lambda img: "os=debian 13\npython=Python 3.13")
     proof = _image_proof()
     calls: list[int] = []
     why = bp._freshness_reason(
@@ -290,10 +291,10 @@ def test_the_toolbox_harness_version_is_recorded_and_reloaded(tmp_path, monkeypa
     assert json.loads((tmp_path / "acme.json").read_text())["harness"] == ""
 
 
-def test_the_gate_refreshes_a_host_proof_through_the_box_and_never_runs_the_gates(
-        tmp_path, monkeypatch):
-    from contextlib import contextmanager
-
+def _a_gated_host_project(tmp_path, monkeypatch):
+    """A project on the host box whose recorded proof pins `claude 2.1.0` and whose machine now
+    says `claude 2.1.1`: the harness is the only fact that moved. Returns the project and its
+    proof as recorded."""
     from beeverforge.contracts.project import Project
     from beeverforge.loader import load_manifest
     from beeverforge.orchestrator.validation import gate_commands
@@ -318,26 +319,185 @@ def test_the_gate_refreshes_a_host_proof_through_the_box_and_never_runs_the_gate
                              bp.Finding("harness", True, "claude 2.1.0")])
     bp.save(old)
     monkeypatch.setattr(bp, "_machine_version", lambda project: "claude 2.1.1")
-    ran: list[str] = []
-    probes = _probes(
+    return project, old
+
+
+def _the_box_opens_with(monkeypatch, probes, *, first=None):
+    """`box_probes` stands in with `probes`; `first` runs on entry, where the real one takes the
+    proof's lock (and raises `ProveBusy` when it is held)."""
+    from contextlib import contextmanager
+
+    opened: list[int] = []
+
+    @contextmanager
+    def fake_box_probes(*args, **kwargs):
+        opened.append(1)
+        if first is not None:
+            first()
+        yield probes
+
+    monkeypatch.setattr(bp, "box_probes", fake_box_probes)
+    return opened
+
+
+def _the_harness_answers(ran):
+    return _probes(
         machine_stamp=lambda: "claude 2.1.1",
         setup_commands=lambda: (_ for _ in ()).throw(AssertionError("ran setup:")),
         validate_commands=lambda: (_ for _ in ()).throw(AssertionError("ran validate:")),
         run_in_box=lambda cmd: (ran.append(cmd), (0, "claude 2.1.1\n"))[1])
 
-    @contextmanager
-    def fake_box_probes(*args, **kwargs):
-        yield probes
 
-    monkeypatch.setattr(bp, "box_probes", fake_box_probes)
+def test_the_gate_refreshes_a_host_proof_through_the_box_and_never_runs_the_gates(
+        tmp_path, monkeypatch):
+    project, old = _a_gated_host_project(tmp_path, monkeypatch)
+    ran: list[str] = []
+    _the_box_opens_with(monkeypatch, _the_harness_answers(ran))
 
-    assert bp.gate_reason(project, sandbox="worktree") is None
+    assert bp.gate_reason(project, sandbox="worktree", may_recheck=True) is None
 
     fresh = bp.load("acme")
     assert fresh.toolchain == "claude 2.1.1" and fresh.at != old.at
     assert ran == ["claude --version"]
-    assert bp.gate_reason(project, sandbox="worktree") is None
+    assert bp.gate_reason(project, sandbox="worktree", may_recheck=True) is None
     assert ran == ["claude --version"], "a second tick did not re-check the same version"
+
+
+def test_a_reader_says_what_the_poller_will_do_and_opens_no_box(tmp_path, monkeypatch):
+    """The doctor, `box status`, the panel and `env check` ask the gate and start no box: one that
+    did would spend the one attempt of this version from a process with no harness to ask, and the
+    worker would prove the whole box."""
+    project, old = _a_gated_host_project(tmp_path, monkeypatch)
+    ran: list[str] = []
+    opened = _the_box_opens_with(monkeypatch, _the_harness_answers(ran))
+
+    said = bp.gate_reason(project, sandbox="worktree")
+
+    assert opened == [] and ran == []
+    assert isinstance(said, bp.Expired)
+    assert "claude 2.1.0 → claude 2.1.1" in said and "not been re-checked yet" in said
+    assert "the factory does it the next time it looks for work" in said
+    assert not (tmp_path / "proofs" / "acme.harness-recheck").exists(), "a reader spent the attempt"
+    assert bp.load("acme").at == old.at
+    # and the poller's own gate still has the attempt
+    assert bp.gate_reason(project, sandbox="worktree", may_recheck=True) is None
+    assert ran == ["claude --version"]
+
+
+def test_box_status_says_the_same_as_the_gate_of_an_image_proof_whose_harness_moved(
+        tmp_path, monkeypatch):
+    from beeverforge.runtime import toolbox as tb
+
+    project, _ = _a_gated_host_project(tmp_path, monkeypatch)
+    stamp = {"variant": "linux-amd64-glibc", "harnesses": ["claude"],
+             "packages": {"@anthropic-ai/claude-code": "2.1.0"}}
+    newer = {**stamp, "packages": {"@anthropic-ai/claude-code": "2.1.1"}}
+    recorded = bp.load("acme")
+    image_proof = bp.Proof(
+        project="acme", image="acme/box:1", ok=True, digest="sha256:aaa",
+        toolbox="linux-amd64-glibc", commands_hash=recorded.commands_hash,
+        toolchain="os=debian 12", harness=bp.harness_version(stamp), at="2026-12-01T00:00:00Z",
+        findings=recorded.findings)
+    bp.save(image_proof)
+    monkeypatch.setattr(tb, "read_stamp", lambda: newer)
+    monkeypatch.setattr(bp, "_current_digest", lambda image: "sha256:aaa")
+
+    status = bp.status(project)
+    gate = bp.gate_reason(project, sandbox="container")
+
+    assert status.state == "expired" and "not been re-checked yet" in status.reason
+    assert str(gate) == status.reason, "the status and the gate say two things"
+
+
+def test_a_proof_that_is_running_is_not_an_attempt_and_the_next_tick_re_checks(
+        tmp_path, monkeypatch):
+    project, old = _a_gated_host_project(tmp_path, monkeypatch)
+    ran: list[str] = []
+    busy = [True]
+
+    def the_lock():
+        if busy[0]:
+            raise bp.ProveBusy("acme")
+
+    _the_box_opens_with(monkeypatch, _the_harness_answers(ran), first=the_lock)
+
+    held = bp.gate_reason(project, sandbox="worktree", may_recheck=True)
+
+    assert isinstance(held, bp.Expired) and ran == []
+    assert not (tmp_path / "proofs" / "acme.harness-recheck").exists()
+    assert bp.load("acme").at == old.at
+    busy[0] = False
+    assert bp.gate_reason(project, sandbox="worktree", may_recheck=True) is None
+    assert ran == ["claude --version"] and bp.load("acme").toolchain == "claude 2.1.1"
+
+
+def test_a_proof_recorded_while_the_stations_ran_is_not_saved_over(tmp_path, monkeypatch):
+    project, old = _a_gated_host_project(tmp_path, monkeypatch)
+    ran: list[str] = []
+
+    def a_proof_finishes():
+        """what `box prove` does between this tick's read and the lock: it records a newer one"""
+        newer = bp.load("acme")
+        newer.at, newer.toolchain, newer.harness = "2026-12-19T13:00:00Z", "claude 2.1.1", "claude 2.1.1"
+        newer.findings = [*newer.findings, bp.Finding("network", True, "recorded by the proof")]
+        bp.save(newer)
+
+    _the_box_opens_with(monkeypatch, _the_harness_answers(ran), first=a_proof_finishes)
+
+    held = bp.gate_reason(project, sandbox="worktree", may_recheck=True)
+
+    assert isinstance(held, bp.Expired), "this tick judged the older proof"
+    assert ran == [], "the stations were asked about a proof that was already replaced"
+    on_record = bp.load("acme")
+    assert on_record.at == "2026-12-19T13:00:00Z"
+    assert any(f.message == "recorded by the proof" for f in on_record.findings)
+    assert bp.gate_reason(project, sandbox="worktree", may_recheck=True) is None
+
+
+def test_a_repository_proof_is_refreshed_under_its_own_key(tmp_path, monkeypatch):
+    """The proof, its file and the note of the attempt are named by the proof's own `project`,
+    which `prove` sets to the key the gate reads it by."""
+    monkeypatch.setattr(bp, "PROOF_DIR", tmp_path)
+    proof = bp.prove("acme--org--web", "", _probes(machine_stamp=lambda: "claude 2.1.0",
+                                                   run_in_box=lambda cmd: (0, "claude 2.1.0\n")))
+    bp.save(proof)
+
+    why = bp._freshness_reason(
+        bp.load("acme--org--web", root=tmp_path), digest="", variant="",
+        commands=proof.commands_hash, run_it="run it", machine="claude 2.1.1",
+        recheck=lambda p: bp.recheck_harness(p, _probes(machine_stamp=lambda: "claude 2.1.1",
+                                                        run_in_box=lambda cmd: (0, "claude 2.1.1\n"))))
+
+    assert why is None, why
+    assert bp.load("acme--org--web", root=tmp_path).toolchain == "claude 2.1.1"
+    assert (tmp_path / "acme--org--web.harness-recheck").exists()
+    assert not (tmp_path / "acme.json").exists() and not (tmp_path / "acme.harness-recheck").exists()
+
+
+def test_a_rebuild_that_leaves_the_toolchain_does_not_stop_the_harness_being_re_checked(
+        tmp_path, monkeypatch):
+    """A harness change on an image rebuilt with the same toolchain is a harness-only change: the
+    issue lists the image digest WITH A DIFFERENT TOOLCHAIN as the other moved fact."""
+    monkeypatch.setattr(bp, "PROOF_DIR", tmp_path)
+    monkeypatch.setattr(bp, "_toolchain_of", lambda img: "os=debian 12\npython=Python 3.12")
+    stamp = {"variant": "linux-amd64-glibc", "harnesses": ["claude"],
+             "packages": {"@anthropic-ai/claude-code": "2.1.0"}}
+    newer = {**stamp, "packages": {"@anthropic-ai/claude-code": "2.1.1"}}
+    proof = _image_proof(harness=bp.harness_version(stamp))
+    bp.save(proof)
+    probes = _probes(honours_image=True, toolbox_stamp=lambda: newer, machine_stamp=lambda: "",
+                     run_in_box=lambda cmd: (0, "claude 2.1.1\n"))
+    calls: list[int] = []
+
+    why = bp._freshness_reason(
+        proof, digest="sha256:bbb", variant=proof.toolbox, commands=proof.commands_hash,
+        run_it="run it", harness=bp.harness_version(newer),
+        recheck=lambda p: calls.append(1) or bp.recheck_harness(p, probes))
+
+    assert why is None, why
+    assert calls == [1]
+    saved = bp.load("acme", root=tmp_path)
+    assert saved.digest == "sha256:bbb" and bp.harness_version(newer) in saved.harness
 
 
 def test_the_freshness_check_expires_with_the_failing_station_and_remedy(tmp_path, monkeypatch):
@@ -351,6 +511,71 @@ def test_the_freshness_check_expires_with_the_failing_station_and_remedy(tmp_pat
         recheck=lambda p: bp.recheck_harness(p, probes, at="2026-12-19T12:00:00Z"))
 
     assert isinstance(why, bp.Expired)
-    assert "the last box proof FAILED" in why
+    assert "the harness changed (claude 2.1.0 → claude 2.1.1) and its re-check failed" in why
     assert "harness answer" in why and "sign in" in why
-    assert bp.load("acme", root=tmp_path).ok is False
+    # NOT RECORDED: a failed proof is held for a person, and an expiry is proven again by the
+    # worker, as today. The proof on record is as it was, and the next tick says the plain expiry.
+    on_record = bp.load("acme", root=tmp_path)
+    assert on_record.ok and on_record.toolchain == "claude 2.1.0"
+    again = bp._freshness_reason(
+        proof, digest="", variant="", commands="c1", run_it="run it", machine="claude 2.1.1",
+        recheck=lambda p: pytest.fail("a second attempt for the same version"))
+    assert isinstance(again, bp.Expired) and "so the box is no longer the one that was proven" in again
+
+
+# ── who re-checks: the poller, and the attended driver that is the poller on one machine ────────
+
+def test_the_poller_asks_its_gate_with_the_right_to_re_check(monkeypatch):
+    import asyncio
+
+    import beeverforge.runtime.temporal.activities as acts
+    from beeverforge.contracts.project import Project
+    from beeverforge.runtime.temporal.io import ScanInput
+
+    project = Project(name="acme", repo_path="/nowhere")
+    monkeypatch.setattr(acts.ProjectRegistry, "get", lambda self, name: project)
+    asked: list[bool] = []
+    monkeypatch.setattr(
+        bp, "gate_reason",
+        lambda p, *, sandbox, repo="", may_recheck=False: asked.append(may_recheck) or "held")
+    monkeypatch.setattr(bp, "announce_gate", lambda *a, **k: None)
+    monkeypatch.setattr(bp, "foreign_proofs_recorded", lambda project: False)
+
+    async def _no_proof(*a, **k):
+        return None
+
+    monkeypatch.setattr(acts, "_prove_an_expired_box", _no_proof)
+
+    got = asyncio.run(acts.scan_todo(ScanInput(project="acme", board_owner="acme",
+                                               board_number="1", pickup_status="TO-DO")))
+
+    assert got == [] and asked == [True], asked
+
+
+def test_the_attended_driver_asks_its_gate_with_the_right_to_re_check(tmp_path, monkeypatch):
+    """`poll` is the only scheduler a one-machine deployment has: nobody else would re-check."""
+    import sys
+
+    from beeverforge import own_work
+
+    sys.path.insert(0, "tests")
+    import one_machine as om
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv(own_work.VARIABLE, "1")
+    asked: list[bool] = []
+    monkeypatch.setattr(
+        bp, "gate_reason",
+        lambda p, *, sandbox, repo="", may_recheck=False: asked.append(may_recheck) or "held")
+    repo = om.a_repository(tmp_path)
+    om.a_deployment(tmp_path, monkeypatch=monkeypatch)
+    om.register_the_harness(monkeypatch=monkeypatch)
+    assert om.cli("project", "init", "myapp", str(repo))[0] == 0
+    om.plug_the_project_in(repo, merge_policy="auto")
+    om.cli("act", "card_create", "-p", "myapp", "-P", "title=Add the feature",
+           "-P", f"body={om.CARD_BODY}")
+    om.cli("act", "card_move", "-p", "myapp", "-i", "1", "-P", "column=TO-DO")
+
+    code, out = om.cli("poll", "myapp")
+
+    assert asked and set(asked) == {True}, (asked, out)
