@@ -237,9 +237,10 @@ def test_a_job_stopped_before_it_opens_the_pull_request_is_stopped_and_not_held(
         unless(step)
 
     runner._unless_stopped = stopped_there
-    with pytest.raises(JobStopped):
+    with pytest.raises(JobStopped) as left:
         runner.run("#9")
 
+    assert left.value.step == "open_pr", "it was caught, and the hold's own step raised it again"
     assert job.forge.asked == 0 and JobState.ON_HOLD not in job.tracker.states
     assert not any("could not be opened" in c for c in job.tracker.comments)
 

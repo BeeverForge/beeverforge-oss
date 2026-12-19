@@ -539,6 +539,9 @@ LINE_LEVELS = {
      "BEEVERFORGE_RESUME: restored state lacks session "): NEVER_SILENT,
     ("beeverforge/adapters/agent/claude_code.py", "ClaudeCodeAdapter._resume_session_for",
      "BEEVERFORGE_RESUME: continuing "): SAID_FOR_THE_RECORD,
+    # a change whose pull request was left to open, unread: its box pays for the card again (#952)
+    ("beeverforge/runtime/boxed_job.py", "_finished",
+     "BEEVERFORGE_WARN: could not read the change left to open ("): NEVER_SILENT,
     ("beeverforge/observability/events.py", "StdoutEventSink.emit", ""): SAID_FOR_THE_RECORD,
     ("beeverforge/runtime/temporal/worker.py", "main",
      "beeverforge worker up · "): SAID_FOR_THE_RECORD,
