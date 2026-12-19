@@ -3199,7 +3199,8 @@ def _do_split(inp: SplitInput) -> str:
         from beeverforge.loader import load_manifest  # local: the tests' patch seam
         manifest = load_manifest(project)
         to_todo = manifest.split_to_todo
-        check_unmeetable = getattr(manifest.preflight, "unmeetable_criteria", "on") != "off"
+        check_unmeetable = getattr(getattr(manifest, "preflight", None),
+                                   "unmeetable_criteria", "on") != "off"
     except Exception as exc:  # noqa: BLE001 — config trouble → the safe default (autonomous flow)
         # THIS DEFAULT SPENDS MONEY: the children go straight to TO-DO and the poller picks them
         # up, on a project that may have asked for Backlog. Autonomy is the right default, and a
