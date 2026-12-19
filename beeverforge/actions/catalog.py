@@ -62,6 +62,7 @@ from beeverforge.actions.base import step as _step
 if TYPE_CHECKING:
     from beeverforge.adapters.board.base import BoardAdapter
     from beeverforge.contracts.project import Project
+    from beeverforge.identity.base import StepUp
 
 log = logging.getLogger("beeverforge.actions")
 
@@ -2012,6 +2013,44 @@ def _holds_the_approver_role(subject, allowed: list[str]) -> bool:
     return subject.id in names or any(group in names for group in subject.groups)
 
 
+def _step_up_now() -> float:
+    """The clock a step-up is held to its window by: epoch seconds, as the providers' own `at`."""
+    import time
+
+    return time.time()
+
+
+@dataclass(frozen=True)
+class _Approval:
+    """Who approves a production release, what the answer adds about how, and the step-up that
+    let them through — `None` when the deployment asks for none."""
+
+    approver: str
+    notice: str = ""
+    step_up: StepUp | None = None
+
+
+def _gone_stale(who: _Approval) -> Outcome | None:
+    """The refusal when `who`'s step-up no longer holds NOW, as the release is sent; `None` when
+    it does, or when none was asked.
+
+    HELD TO THE WINDOW AT THE ACT, NOT ONLY AT THE CHECK. The local provider's proof is the
+    password typed with this request, so when it is checked it is as fresh as anything can be
+    (review of the first pass, finding 5: "expired does not exist for local"). What separates
+    the check from the release is the engine's connection and the door, or, for `promote`,
+    building the release runner, and a short window can pass inside either. The approval is
+    the release, so that is the moment the window is read again (`StepUp.holds`)."""
+    if who.step_up is None or who.step_up.holds(_step_up_now()):
+        return None
+    within = who.step_up.within
+    log.warning("BEEVERFORGE_STEP_UP_EXPIRED %s's step-up was more than %d seconds old when the "
+                "release was sent; nothing was released", who.approver, within)
+    return refused(DENIED, f"production needs you to have proved who you are within the last "
+                           f"{within} seconds, and by the time the release was sent your proof "
+                           f"was more than {within} seconds old — nothing was released; prove it "
+                           f"is you again and approve again")
+
+
 def _signs_in_by_redirect(provider: object) -> bool:
     """Whether `provider` signs a person in by sending the browser to an issuer (the OIDC row) —
     the same question the panel's login routes ask (`api/app.py::_login_provider`). Such a
@@ -2019,9 +2058,11 @@ def _signs_in_by_redirect(provider: object) -> bool:
     return hasattr(provider, "begin_login") and hasattr(provider, "finish_login")
 
 
-def _step_up_refusal(by: Actor, *, proof: str) -> Outcome | None:
-    """`None` when this deployment asks for no step-up or the person satisfied it; otherwise the
-    refusal. A provider that cannot ask is a refusal too, never a wave-through.
+def _step_up_refusal(by: Actor, *, proof: str) -> StepUp | Outcome | None:
+    """`None` when this deployment asks for no step-up, the satisfied `StepUp` when the person
+    made one, otherwise the refusal. A provider that cannot ask is a refusal too, never a
+    wave-through, and an answer is read at once against the window (`at_time`): a provider's
+    satisfied answer older than the window is expired.
 
     ASKED THROUGH THE PORT'S OWN `ask_step_up` (`identity/base.py`), which never raises and turns
     a provider's failure or a wrong answer into `refused`. WHAT THE PROVIDER READS AS PROOF: the
@@ -2034,7 +2075,7 @@ def _step_up_refusal(by: Actor, *, proof: str) -> Outcome | None:
     if not window:
         return None
     from beeverforge.identity import build_identity
-    from beeverforge.identity.base import SATISFIED, ask_step_up
+    from beeverforge.identity.base import EXPIRED, SATISFIED, ask_step_up
 
     subject = by.subject
     if subject is None:
@@ -2054,8 +2095,13 @@ def _step_up_refusal(by: Actor, *, proof: str) -> Outcome | None:
         return refused(UNAVAILABLE, f"production needs a step-up within {window} seconds and "
                                     f"this deployment's identity provider cannot ask a person to "
                                     f"prove who they are again (tell the operator)")
+    answer = answer.at_time(_step_up_now())
     if answer.status == SATISFIED:
-        return None
+        return answer
+    if answer.status == EXPIRED:
+        return refused(DENIED, f"production needs you to have proved who you are within the last "
+                               f"{window} seconds, and your last proof is more than {window} "
+                               f"seconds old — {answer.reason}")
     return refused(DENIED, f"production needs you to prove who you are again within the last "
                            f"{window} seconds — {answer.reason}")
 
@@ -2077,9 +2123,9 @@ def _not_used(subject_id: str) -> str:
 
 
 def _who_approves(by: Actor, allowed: list[str], *, approver: str, password: str,
-                  proof: str) -> tuple[str, str, Outcome | None]:
-    """`(the approver to record, the deprecation notice for the answer or "", None)`, or
-    `("", "", the refusal)`.
+                  proof: str) -> _Approval | Outcome:
+    """Who approves, with the deprecation notice for the answer and the step-up that let them
+    through (`_Approval`), or the refusal.
 
     A SIGNED-IN PERSON IS THE APPROVER (#1231): they must hold the role, and anything typed into
     `approver`/`password` changes nothing — another person's name and password cannot rescue a
@@ -2116,24 +2162,24 @@ def _who_approves(by: Actor, allowed: list[str], *, approver: str, password: str
                         subject.id)
             words = (", and the approver name and password that were sent were not used: they do "
                      "not approve for somebody signed in as somebody else" if sent else "")
-            return "", "", refused(DENIED, f"{subject.id} is not an approver of this project"
-                                           f"{words} — ask whoever owns the host to grant the role")
-        bad = _step_up_refusal(by, proof=proof)
-        if bad is not None:
-            return "", "", bad
-        return subject.id, (_not_used(subject.id) if sent else ""), None
+            return refused(DENIED, f"{subject.id} is not an approver of this project{words} — "
+                                   f"ask whoever owns the host to grant the role")
+        step_up = _step_up_refusal(by, proof=proof)
+        if isinstance(step_up, Outcome):
+            return step_up
+        return _Approval(subject.id, _not_used(subject.id) if sent else "", step_up)
     if not (approver and password):
-        return "", "", refused(
+        return refused(
             DENIED, "a production release is approved by a named person — sign in with your own "
                     "credential and hold the approver role")
     window = _step_up_window()
     if isinstance(window, str):
-        return "", "", refused(UNAVAILABLE, window)
+        return refused(UNAVAILABLE, window)
     if window:
         log.warning("BEEVERFORGE_APPROVAL_STEP_UP_REQUIRED a production approval by name and "
                     "password was refused: %s=%d asks for a step-up, which only a signed-in "
                     "person can make", STEP_UP_WINDOW_ENV, window)
-        return "", "", refused(
+        return refused(
             DENIED, f"this deployment asks whoever approves production to have proved who they "
                     f"are within the last {window} seconds ({STEP_UP_WINDOW_ENV}), and a name "
                     f"and a password from the approver store cannot be asked that — sign in with "
@@ -2141,11 +2187,11 @@ def _who_approves(by: Actor, allowed: list[str], *, approver: str, password: str
     from beeverforge.approvals import verify_approver
 
     if not verify_approver(approver, password, allowed):
-        return "", "", _approval_denied(approver)
+        return _approval_denied(approver)
     log.warning("%s a production release was approved with a name and a password from the "
                 "approver store — sign in and approve with your own credential; this path is "
                 "removed in a later release", APPROVERS_DEPRECATED)
-    return approver, _DEPRECATED_NOTE, None
+    return _Approval(approver, _DEPRECATED_NOTE)
 
 
 # ── approve_prod — answer the durable release gate ──────────────────────────────────────────────
@@ -2170,10 +2216,11 @@ async def _approve_prod(*, project: str, issue: str, version: str, by: Actor,
     found, bad = _project(project)
     if bad:
         return bad
-    approver, notice, bad = _who_approves(by, _prod_allowlist(found), approver=approver,
-                                          password=password, proof=proof)
-    if bad:
-        return bad
+    who = _who_approves(by, _prod_allowlist(found), approver=approver, password=password,
+                        proof=proof)
+    if isinstance(who, Outcome):
+        return who
+    approver, notice = who.approver, who.notice
     client, bad = await _connected()
     if bad:
         return bad
@@ -2183,6 +2230,9 @@ async def _approve_prod(*, project: str, issue: str, version: str, by: Actor,
     async def signal() -> Outcome | None:
         from beeverforge import gate_seal
 
+        late = _gone_stale(who)
+        if late is not None:
+            return late
         try:
             await tv.approve_job(client, found.name, issue, version=version, approver=approver,
                                  comment=comment)
@@ -2232,10 +2282,11 @@ async def _promote(*, project: str, issue: str, version: str, by: Actor, approve
     if bad:
         return bad
     p, manifest, forge = _forge_and_manifest(project)
-    approver, notice, bad = _who_approves(by, manifest.prod_approvers, approver=approver,
-                                          password=password, proof=proof)
-    if bad:
-        return bad
+    who = _who_approves(by, manifest.prod_approvers, approver=approver, password=password,
+                        proof=proof)
+    if isinstance(who, Outcome):
+        return who
+    approver, notice = who.approver, who.notice
     # EACH AXIS ASKS ITS OWN (#162). `token_from_env()` was `BEEVERFORGE_BOT_TOKEN`, else a minted
     # GitHub App installation token — one vendor's credential, handed to a tracker and to an
     # observer on a path that names no vendor. It also OVERRODE a project's own PAT, because an
@@ -2256,6 +2307,9 @@ async def _promote(*, project: str, issue: str, version: str, by: Actor, approve
         events=journal_for(events_file(p, issue)),
         language=str(getattr(p, "language", "") or ""),  # #160: the release speaks the project's
     )
+    late = _gone_stale(who)
+    if late is not None:
+        return late
     result = runner.release_prod(f"#{issue.lstrip('#')}", version=version, approver=approver,
                                  comment=comment)
     # THE RELEASE HANDS ITS OUTCOME BACK (ADR-0055 D7, #414) — delivered, or parked on a rollback —
