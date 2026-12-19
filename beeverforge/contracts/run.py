@@ -603,6 +603,12 @@ class RunResult(BaseModel):
     #: it always was. The same rule as every field above: an old result cannot answer a question
     #: nobody asked it.
     hold_cause: str = ""
+    #: THE DECLARED REVIEW CHECKS THIS HOLD IS ABOUT (#1206): the merge watch spent its CI repairs
+    #: on their findings, which are in the comment the project declared for them (`checks:`), and
+    #: they are still red. Carried to the tech lead's diagnosis of the park, which is told where the
+    #: findings are and never suggests `skip` for it. Empty on every other hold, and on every
+    #: result recorded before this field.
+    declared_checks: list[str] = Field(default_factory=list)
     # the manifest's declared environments (e.g. ["staging","prod"]) — lets the workflow
     # decide POST-PR promotion from the project's CONFIG, not a start-time flag (A2)
     environments: list[str] = Field(default_factory=list)

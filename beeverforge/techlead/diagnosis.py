@@ -42,6 +42,7 @@ import logging
 import re
 import subprocess
 import tempfile
+from collections.abc import Sequence
 from pathlib import Path
 
 from beeverforge import gitcredential, gitowner, gitpin
@@ -52,14 +53,18 @@ log = logging.getLogger("beeverforge.techlead")
 
 
 def diagnose(project, *, issue: str, state: str = "", note: str = "", tracker=None,
-             branch: str = "", ci_log: str = ""):
+             branch: str = "", ci_log: str = "", declared_checks: Sequence[str] = ()):
     """The tech-lead's `HandOff` for a parked job, or None when it could not produce a readable one.
 
     Publishes NOTHING. The caller decides who should see it — see the module docstring.
 
     `branch` IS THE CARD'S OWN (#1022): a card parked on a failing pipeline is broken on ITS
     branch, and the main line the clone used to be is green — the diagnosis read the wrong code.
-    `ci_log` is the failing log the forge holds for its pull request, "" when there is none."""
+    `ci_log` is the failing log the forge holds for its pull request, "" when there is none.
+
+    `declared_checks` ARE THE REVIEW CHECKS A SPENT CI BUDGET IS ABOUT (#1206): their findings are
+    in the comment the project declared, not in a log, so the model is told where they are and a
+    `skip` it suggests anyway is dropped (`never_skip_findings`)."""
     from beeverforge.adapters.agent import build_techlead
     from beeverforge.adapters.sandbox.base import Workspace
     from beeverforge.adapters.sandbox.registry import judging_worktree
@@ -89,7 +94,9 @@ def diagnose(project, *, issue: str, state: str = "", note: str = "", tracker=No
         "The repository is checked out at the workspace root — OPEN the relevant files and "
         "verify what actually happened before concluding.\n\n" if cloned else
         "(The repo could not be checked out — reason from the failure + ticket.)\n\n"
-    ) + "Produce your HandOff json."
+    ) + (declared_findings_brief(
+        declared_checks, then="Recommend how they get acted on: they already say what to change.")
+         if declared_checks else "") + "Produce your HandOff json."
     try:
         res = build_techlead(project).diagnose(
             sandbox=judging_worktree(project, root=tmp),
@@ -98,7 +105,7 @@ def diagnose(project, *, issue: str, state: str = "", note: str = "", tracker=No
             situation=situation)
         # `issue=num`: any suggested command must target THIS ticket, or it is dropped — an
         # operator is never instructed, in the factory's voice, to act on a hallucinated ref.
-        return parse_handoff(_final_text(res), issue=num)
+        return never_skip_findings(parse_handoff(_final_text(res), issue=num), declared_checks)
     except Exception as exc:  # noqa: BLE001 — an unreadable handoff is no handoff
         log.warning("the tech-lead's diagnosis of %s could not be read (%s)", ref, str(exc)[:120])
         return None
@@ -108,6 +115,38 @@ def diagnose(project, *, issue: str, state: str = "", note: str = "", tracker=No
         # reason written at the twin of this line in `conversation.py`: the path arrives from a
         # seam, and this one deletes recursively.
         scratch.discard(tmp)
+
+
+def declared_findings_brief(names: Sequence[str], *, then: str) -> str:
+    """What the tech lead is told about a park for review checks whose findings the project
+    declared (#1206): where the findings are, that dropping the work is not the take, and `then`,
+    what the caller's answer should recommend instead. Platform words; the park's own text stays
+    data. One sentence for the diagnosis and the coordinator alike, so the two takes on the same
+    check cannot come to disagree about where its findings are."""
+    named = ", ".join(f"'{n}'" for n in names)
+    return (f"THE CHECK(S) {named} PUBLISH THEIR FINDINGS in the declared comment of the pull "
+            "request (the one the project declared for them in `checks:` of its manifest), not in "
+            "a build log: a person reads that comment, and the factory repairs from it. Never "
+            "recommend `skip` for this park: it would drop work whose review already says what to "
+            f"change. {then} Say where the findings are.\n\n")
+
+
+def never_skip_findings(ho, names: Sequence[str]):
+    """THE RULE IN CODE, NOT ONLY IN THE BRIEF (#1206): a `skip` the diagnosis suggests for a park
+    about declared review checks is dropped, and its recommendation says why first. A model's
+    reading of a brief is not a gate, and `suggested_command` is rendered as a one-word way out.
+    Every other answer — `None`, another command, a park about no declared check — is returned as
+    it came."""
+    from beeverforge.contracts.commands import parse_command
+
+    said = parse_command(ho.suggested_command) if ho is not None and names else None
+    if said is None or said[0] != "skip":
+        return ho
+    named = ", ".join(f"'{n}'" for n in names)
+    why = (f"`skip` would drop work: the findings of {named} are in the comment the project "
+           "declared for it, and they say what to change.")
+    return ho.model_copy(update={
+        "suggested_command": "", "recommendation": f"{why} {ho.recommendation}".strip()[:800]})
 
 
 #: How many of a ticket's comments the diagnosis reads. FOUR, which is what it read before the

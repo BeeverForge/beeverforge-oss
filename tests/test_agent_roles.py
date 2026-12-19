@@ -99,6 +99,26 @@ def test_readonly_cli_denies_mutating_tools():
         assert t in c.split("--disallowedTools", 1)[1]
 
 
+def test_the_deny_list_is_partial_and_tools_is_the_full_guard_against_the_pinned_cli():
+    """#459: measured on the pinned CLI's init event, the deny list does not name every tool
+    beyond `Read/Grep/Glob`; `--tools` is what confines a read-only role, and both the flags and
+    the role table must say so."""
+    from beeverforge.adapters.agent import claude_code, roles
+    from tests import claude_cli_output as cli
+
+    init_tools = set(cli.init_event()["tools"])
+    granted = set(claude_code._READONLY_TOOLS)
+    denied = set(claude_code._MUTATING_TOOLS)
+    command = ClaudeCodeAdapter()._cli("p", harness="claude", tools=claude_code._READONLY_TOOLS,
+                                       model="sonnet")
+    assert set(command.split("--tools ", 1)[1].split()[0].split(",")) == granted
+    assert set(command.split("--allowedTools ", 1)[1].split()[0].split(",")) == granted
+    assert denied <= init_tools
+    uncovered = init_tools - granted - denied
+    assert {"Workflow", "SendMessage", "CronCreate", "Skill", "WebFetch", "WebSearch"} <= uncovered
+    assert "`--tools Read,Grep,Glob` is the full guard" in roles.__doc__
+
+
 def test_executor_cli_does_not_deny_its_granted_mutating_tools():
     tools = ["Read", "Edit", "Write", "Bash", "Grep", "Glob"]
     c = ClaudeCodeAdapter()._cli("p", harness="claude", tools=tools, model="opus")
