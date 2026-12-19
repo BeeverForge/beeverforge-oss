@@ -1356,6 +1356,64 @@ def _sizer_result_text(res) -> str:
 
     return final_text(res)
 
+
+def _harness_failure_line(res) -> str:
+    """The first non-empty line of a sizer harness failure, for the card and the impediment (#247).
+
+    ONE LINE, because the degrade sentence is a single line on the card and the whole error is the
+    harness's output, which can run for pages."""
+    for line in (_sizer_result_text(res) or getattr(res, "summary", "") or "").splitlines():
+        if line.strip():
+            return line.strip()[:300]
+    return "the harness returned no error text"
+
+
+def _sizer_harness_where(project) -> str:
+    """The worker-side harness the sizing pass runs: its kind, binary path and version (#247).
+
+    THE SIZER RUNS THE WORKER'S OWN CLI on a judging worktree, not the toolbox's proven copy, so
+    the impediment names that binary and its version — the two facts that tell a drifted CLI from
+    a refused credential or model."""
+    import shutil
+    import subprocess
+
+    from beeverforge.adapters.agent.registry import harness_binary, harness_kind
+
+    kind = harness_kind(project, "techlead")
+    named = harness_binary(kind)
+    binary = shutil.which(named) or named
+    version = ""
+    try:
+        got = subprocess.run([binary, "--version"], capture_output=True, text=True, timeout=15,
+                             check=False)
+    except (OSError, subprocess.SubprocessError):
+        got = None
+    if got is not None:
+        first = ((got.stdout or "") + (got.stderr or "")).strip().splitlines()
+        version = first[0].strip()[:120] if first else ""
+    return f"{kind} at {binary}" + (f" ({version})" if version else "")
+
+
+def _the_sizer_harness_could_not_run(project, error: str) -> None:
+    """Report the sizer harness failure as a deployment-level impediment (#247), once per cause."""
+    from beeverforge.ops import impediment
+
+    try:
+        where = _sizer_harness_where(project)
+    except Exception:  # noqa: BLE001 — an unreadable binary path never hides the failure
+        where = "the worker's harness"
+    impediment.report(project, impediment.HARNESS_CANNOT_RUN,
+                      f"role sizer, {where}: {error}")
+
+
+def _the_sizer_harness_worked(project) -> None:
+    """Close the sizer-harness impediment on the next sizing that succeeds (#247)."""
+    from beeverforge.ops import impediment
+
+    impediment.resolved(project, impediment.HARNESS_CANNOT_RUN,
+                        evidence="the sizer harness answered and produced a verdict")
+
+
 def _parse_verdict(text: str) -> PreflightVerdict | None:
     """Extract the sizer's LAST fenced JSON block. None → caller degrades to fit. Tolerates
     prose around the block and minor sloppiness; never raises."""
@@ -1971,8 +2029,17 @@ def _do_preflight(inp: PreflightInput) -> PreflightVerdict:
                             **({"waits_unread": words} if words else {}),
                             explore=bool(manifest.preflight.code_check) and checkout is not None,
                             said_since=said)
-        if not res.ok and res.pause_reason:
-            return unsized(f"agent paused: {res.pause_reason}")
+        if not res.ok:
+            if res.pause_reason:
+                return unsized(f"agent paused: {res.pause_reason}")
+            # A HARNESS THAT FAILED NEVER RAN THE SIZER (#247): its error text is not a verdict
+            # nobody could parse, it is a deployment problem that arrives on every card. Say the
+            # cause on the card, and file one factory impediment for the whole deployment.
+            error = _harness_failure_line(res)
+            logs.announce(activity.logger, f"BEEVERFORGE_PREFLIGHT: harness failed — {error}",
+                          logging.WARNING)
+            _the_sizer_harness_could_not_run(project, error)
+            return unsized(f"harness failed: {error}")
         sizer_text = _sizer_result_text(res)
         verdict = _parse_verdict(sizer_text)
         if verdict is None:
@@ -1981,6 +2048,7 @@ def _do_preflight(inp: PreflightInput) -> PreflightVerdict:
                                            f"({len(sizer_text)} chars) "
                                            f"tail={sizer_text[-300:]!r}", logging.WARNING)
             return unsized("unparseable verdict")
+        _the_sizer_harness_worked(project)
     except NotImplementedError:
         return unsized("adapter has no sizer")
     except Exception as exc:  # noqa: BLE001
