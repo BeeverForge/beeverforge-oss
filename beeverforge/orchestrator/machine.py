@@ -118,15 +118,7 @@ from beeverforge.policy.protected import violations as protected_violations
 from beeverforge.product.delivery import BOTH, DOCUMENTS, OUTBOX, Delivery, Undecided
 from beeverforge.product.model import WITHHELD_CREDENTIAL, scrub_credentials
 from beeverforge.techlead import voice as tl_voice
-from beeverforge.techlead.classify import (
-    CODE,
-    ENVIRONMENT,
-    PROJECT,
-    REQUIREMENT,
-    TREE,
-    UNKNOWN,
-    classify,
-)
+from beeverforge.techlead.classify import CODE, ENVIRONMENT, PROJECT, REQUIREMENT, TREE, UNKNOWN
 
 _SETUP_TIMEOUT = 1800
 #: The census ENUMERATES; it does not build. `_SETUP_TIMEOUT` is sized for `dotnet restore`
@@ -4703,9 +4695,9 @@ class JobRunner:
             return validations, None, fixes, ()
         if compared and compared.settled:
             return validations, None, fixes, compared.base_red
-        other = _never_ran_reason(validations) or (
-            self._cost_reason(spent) if self._over_cost_ceiling(spent) else "")
-        reason = other or (
+        absent = _never_ran_reason(validations)
+        costly = "" if absent or not self._over_cost_ceiling(spent) else self._cost_reason(spent)
+        reason = absent or costly or (
             "the adjusted change fails the project's gates ("
             + ", ".join(f"`{v.name}` exit {v.exit_code}" for v in validations
                         if not v.passed and not v.advisory)
@@ -4716,9 +4708,10 @@ class JobRunner:
             # WHICH TESTS, under the sentence and never in it (#1250)
             + "".join(f"\n\n{said}" for said in [
                 _failing_gates_said(validations, self._in_the_gates_reach())] if said),
-            # THE CAUSE IS THE SENTENCE'S: left undeclared, a gate that printed "503 Service
-            # Unavailable" made this a service to wait for, and the job went on with nobody called
-            JobState.ON_HOLD, hold_cause=classify(other).cause if other else CODE,
+            # THE CAUSE IS WHAT THE SENTENCE WAS WRITTEN FROM, never its words: a gate that printed
+            # "503 Service Unavailable" made this a service to wait for, and a missing command says
+            # "not found" under one shell and "command not found" under another
+            JobState.ON_HOLD, hold_cause=PROJECT if absent else REQUIREMENT if costly else CODE,
             branch=branch, validations=validations, merge_refused=True), fixes, ()
 
     def review_pr(self, ticket_ref: str, pr_url: str = "",

@@ -89,12 +89,15 @@ MUTATIONS = [
      "                                              )\n"),
 
     ("an adjust pass's hold declares no cause, so what the project printed steers it", MACHINE,
-     "            JobState.ON_HOLD, hold_cause=classify(other).cause if other else CODE,\n",
+     "            JobState.ON_HOLD, hold_cause=PROJECT if absent else REQUIREMENT "
+     "if costly else CODE,\n",
      "            JobState.ON_HOLD,\n"),
 
-    ("an adjust pass held for its price or a missing tool is called the change's fault", MACHINE,
-     "            JobState.ON_HOLD, hold_cause=classify(other).cause if other else CODE,\n",
-     "            JobState.ON_HOLD, hold_cause=CODE,\n"),
+    ("an adjust pass held for a missing tool is called the change's fault", MACHINE,
+     "hold_cause=PROJECT if absent else REQUIREMENT", "hold_cause=CODE if absent else REQUIREMENT"),
+
+    ("an adjust pass held for its price is called the change's fault", MACHINE,
+     "else REQUIREMENT if costly else CODE,\n", "else CODE if costly else CODE,\n"),
 
     ("the park at the cost ceiling says the price and not the gate", MACHINE,
      "                    \"\\n\\n\".join(x for x in "

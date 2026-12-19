@@ -304,7 +304,9 @@ def test_an_adjust_pass_held_on_a_red_gate_names_the_test_and_its_own_cause(repo
 @pytest.mark.parametrize(("more", "opens", "cause"), [
     ({"max_cost_usd": 0.01}, "cost ceiling reached", REQUIREMENT),
     ({"security": "no-such-scanner"}, "a gate could not run", PROJECT),
-], ids=["the cost ceiling", "a gate that could not run"])
+    # what `dash` says of a missing command, which names no rule of `classify`, on any machine
+    ({"security": "echo 'sh: 1: scan: not found'; exit 127"}, "a gate could not run", PROJECT),
+], ids=["the cost ceiling", "a gate that could not run", "a shell that says only `not found`"])
 def test_an_adjust_pass_held_for_something_else_keeps_that_cause(repo, tmp_path, more, opens,
                                                                  cause):
     """Beside a gate that failed and printed: the sentence the park opens with says what it is."""
