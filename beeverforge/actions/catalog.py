@@ -11336,7 +11336,7 @@ def _verdict(raw: str) -> tuple[str, bool, bool]:
     return "", False, False
 
 
-async def _env_check(*, project: str, by: Actor) -> Outcome:
+async def _env_check(*, project: str, by: Actor, restore: bool = False) -> Outcome:
     """ONE verdict on whether this project can actually be picked up — with its provenance.
 
     THE PROBLEM IT REPLACES, measured live in the card that opened it: `doctor`, `conformance` and
@@ -11347,7 +11347,11 @@ async def _env_check(*, project: str, by: Actor) -> Outcome:
 
     `ok` IS ABOUT THE PLATFORM, NOT ABOUT THE ANSWER (see `actions/__init__.py`): checking a
     project and finding it not ready is a successful check. `data["ready"]` is the answer, and the
-    CLI's exit code maps from it — never from `ok`."""
+    CLI's exit code maps from it — never from `ok`.
+
+    `restore` ALSO RUNS THE PROJECT'S `setup:` IN THE BOX (#1289), IN THE SHELL ONLY: it runs the
+    repository's own commands for as long as they take, and this row asks for no authority. Any
+    other door reads what the recorded proof says of it."""
     import asyncio
 
     from beeverforge.util.causes import first_message
@@ -11356,6 +11360,10 @@ async def _env_check(*, project: str, by: Actor) -> Outcome:
     found, bad = _project(project)
     if bad:
         return bad
+    if restore is True and not (by.via == "cli" and by.admin):
+        return refused(INVALID, f"`setup:` is run for this check in a shell where the factory runs "
+                                f"— `beeverforge env check {found.name} --restore`. Nothing was "
+                                f"started.", project=found.name)
 
     try:
         from beeverforge.onboarding import readiness
@@ -11378,7 +11386,8 @@ async def _env_check(*, project: str, by: Actor) -> Outcome:
             f"`readiness_for(project)` — this transport does not know how to ask it. It exports: "
             f"{exports}")
     try:
-        result = await asyncio.to_thread(entry, found)
+        result = await asyncio.to_thread(entry, found,
+                                         **({"restore": True} if restore is True else {}))
     except Exception as exc:  # noqa: BLE001 — a probe that raises must not read as "ready"
         log.exception("env_check failed for %s", found.name)
         return refused(
@@ -16288,8 +16297,11 @@ CATALOG: dict[str, ActionSpec] = {
             name="env_check",
             summary="one verdict on whether a project can be picked up, and where it was measured",
             run=_env_check,
-            refuses=(NOT_FOUND, UNAVAILABLE, FAILED),
+            refuses=(INVALID, NOT_FOUND, UNAVAILABLE, FAILED),
             required=("project",),
+            optional=("restore",),
+            params={"restore": "also run the project's `setup:` in its box now — by the shell's "
+                               "own `env check` only; refused anywhere else"},
             needs_admin=False,
             # A QUESTION, ANSWERED FOR A PROJECT BEFORE ITS CODE TOO (#992): "not ready, it has no
             # code yet" is this row's answer, held on one `code` line with the doctor's report

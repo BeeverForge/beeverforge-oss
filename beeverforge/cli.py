@@ -5016,6 +5016,10 @@ def env_rehearse_cmd(
 @env_app.command("check")
 def env_check_cmd(
     name: str = typer.Argument(..., help="A registered project"),
+    restore: bool = typer.Option(False, "--restore",
+                                 help="Also run the project's `setup:` in the box now, and name "
+                                      "the package feed it could not read. Takes as long as the "
+                                      "install does, and records nothing"),
 ) -> None:
     """ONE verdict on whether this project can be picked up — and WHERE it was measured.
 
@@ -5024,7 +5028,9 @@ def env_check_cmd(
     pickup is genuinely unblocked — including when the verdict is one this CLI does not recognise,
     because an unrecognised verdict must never read as a green one.
     """
-    outcome = _perform("env_check", project=name)
+    if restore:
+        typer.echo("running the project's `setup:` in the box…")
+    outcome = _perform("env_check", project=name, **({"restore": True} if restore else {}))
     data = dict(outcome.data)
     if not outcome.ok:
         typer.echo(f"{outcome.code}: {outcome.message}")

@@ -113,8 +113,9 @@ def test_a_failing_command_is_said_by_its_first_failing_line_and_a_count(tmp_pat
     out = _a_solution_that_cannot_restore(tmp_path, monkeypatch, forge)
 
     body = forge.opened[0]["body"]
-    assert "`dotnet restore Acme.sln` exited 1. The first failure it printed: `/workspace/src/" \
-           "Acme.Module1/Acme.Module1.csproj : error NU1301" in body, body
+    assert "`dotnet restore Acme.sln` exited 1: the box could not read the feed https://" in body
+    assert ". The first failure it printed: `/workspace/src/Acme.Module1/Acme.Module1.csproj : " \
+           "error NU1301" in body, body
     assert f"({PROJECTS - 1} more lines say the same)" in body, body
     assert body.count("NU1301") == 1, body
     assert "/api/jobs/dsk/onboard/events" in body and "box prove dsk --repo acme/api" in body

@@ -875,6 +875,16 @@ measured**: a laptop is not the machine that runs your tickets, and a credential
 
 Exit code 0 only when pickup is genuinely unblocked.
 
+```bash
+beeverforge env check myapp --restore      # also runs your `setup:` in the box, now
+```
+
+The box proof says how your `setup:` went on the day it was taken, and a package feed can stop
+answering after that. With `--restore` the check runs it again, in the same box a job gets, and
+names a NuGet feed it could not read, or one that refused the box. It takes as long as your install
+does, records nothing, and hands the box nothing it does not already have. Without it, a failed
+proof's first reason is in the report.
+
 ---
 
 ## 7 · The rehearsal

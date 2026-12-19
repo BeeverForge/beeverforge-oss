@@ -28,8 +28,10 @@ MUTATIONS = [
      "        if False:"),
 
     ("setup is given a gate's limit and goes through the gate runner", SRC,
-     '        rc, out = _run(cmd, label=f"setup: {cmd}")',
-     '        rc, out = _run(cmd, label=f"setup: {cmd}", timeout=1800)'),
+     # RE-PINNED (#1289): the station is handed the runner, which is where a limit would enter.
+     "    ran = _setup_station(setup, image, _run, honours_image=p.honours_image)\n",
+     "    ran = _setup_station(setup, image, lambda cmd, label: _run(cmd, label=label, timeout=1800),"
+     "\n                         honours_image=p.honours_image)\n"),
 
     ("a watched gate is run blind: the gate runner never gets the line relay", SRC,
      '            relay = (lambda line: _say("line", line)) if watched else None',

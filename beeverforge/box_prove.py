@@ -749,6 +749,83 @@ def _record_the_red_set(proof: Proof, p: Probes, gates: dict[str, list[str]]) ->
         proof.red_gates, proof.red_commit, proof.red_image = gates, commit, proof.digest
 
 
+#: How NuGet names a source it could not read (`Strings.resx` of NuGet.Protocol:
+#: `Log_FailedToReadServiceIndex`, `Log_FailedToRetrievePackage`), and how .NET says, on the line
+#: after it, that the source answered and refused.
+_A_FEED = re.compile(r"(?:service index for source |from remote source ')(https?://[^\s']+?)'?\.?"
+                     r"(?=\s|$)")
+_IT_REFUSED = re.compile(r"does not indicate success: (40[13])\b")
+
+
+def _unread_feeds(out: str) -> dict[str, str]:
+    """The package feeds a restore says it could not read, each with the status it refused with
+    ("" when it gave none). Without what a source's address may carry before its host."""
+    feeds: dict[str, str] = {}
+    last = ""
+    for line in (out or "").splitlines():
+        if named := _A_FEED.search(line):
+            last = re.sub(r"//[^/@]*@", "//", named.group(1))
+            feeds.setdefault(last, "")
+        elif last and (refused := _IT_REFUSED.search(line)):
+            feeds[last] = refused.group(1)
+    return feeds
+
+
+def _feeds_said(feeds: dict[str, str]) -> tuple[str, str]:
+    """What happened with each feed, and what to do about it (#1289)."""
+    said = "; ".join(f"the feed {feed} refused the box ({status})" if status
+                     else f"the box could not read the feed {feed}"
+                     for feed, status in feeds.items())
+    remedy = []
+    if any(feeds.values()):
+        remedy.append("a feed that refuses wants a credential, and the box is handed none of this "
+                      "deployment's: name one scoped to reading that feed in the project's "
+                      "`box.env`, and have `setup:` hand it to the tool "
+                      "(docs/setup/azure-devops.md)")
+    if not all(feeds.values()):
+        remedy.append("a feed the box could not read has to answer from the box's own network: "
+                      "check its address, the proxy, the DNS and the certificates there, or take "
+                      "the source out of the configuration when the build does not need it")
+    return said, "; ".join(remedy)
+
+
+def _setup_station(setup: list[str], image: str, run: Callable[..., tuple[int, str]], *,
+                   honours_image: bool) -> Finding:
+    """The client's `setup:` in the box, up to the first command that fails. One station, asked by
+    the proof and by `restore`, so the two never say the same failure in two ways."""
+    for cmd in setup:
+        rc, out = run(cmd, label=f"setup: {cmd}")
+        if rc == 0:
+            continue
+        said = f"`{cmd}` exited {rc}"
+        # A FEED BEFORE A MISSING BINARY: one that answers `404 (Not Found)` carries the words a
+        # shell says of a command it has not got
+        feeds = _unread_feeds(out) if rc != 127 else {}
+        if feeds:
+            what, remedy = _feeds_said(feeds)
+            said = f"{said}: {what}"
+        elif _cannot_run(rc, out):
+            # A MISSING BINARY IS THE BOX'S BUSINESS, and its remedy is different in kind from
+            # a command that ran and failed: the second is the client's build, the first is a
+            # stack the image does not speak — and the platform cannot know the stack, so the
+            # remedy has to name the choice instead of leaking the shell's "not found"
+            remedy = _missing_tool_remedy(cmd, image, out, honours_image=honours_image)
+        else:
+            # ONE CAUSE WAS ASSERTED WHERE THREE ARE COMMON. This read "a private feed needing
+            # credentials is the usual cause" for EVERY setup failure — and the pilot's failure
+            # was a command that runs in a subdirectory of the client's own repository, whose
+            # output says so in the tool's own words. A remedy that names the wrong cause with
+            # confidence is worse than one that names the candidates (2026-08-14).
+            remedy = ("this is your `setup:` running in your image, from the repository ROOT. "
+                      "Three usual causes, and the output above says which: a command that "
+                      "expects a different working directory (your CI may `cd` first — give it "
+                      "the path, or declare that directory as a component); a file it needs "
+                      "that is not in the repository; or a private feed needing credentials, "
+                      "whose environment variables go in the registry's `box.env`")
+        return Finding("setup", False, f"{said}\n{_tail(out)}", remedy, brief=_in_brief(said, out))
+    return Finding("setup", True, f"{len(setup)} command(s)")
+
+
 def prove(project: str, image: str, p: Probes, *,
           on_stage: Callable[[str, str], None] | None = None) -> Proof:
     """Prove this box can build and test this project. No agent is given work: the harness is
@@ -951,31 +1028,10 @@ def prove(project: str, image: str, p: Probes, *,
     proof.findings.append(Finding("box", True, "the box starts and runs commands"))
 
     # ── the client's own setup, then their own gates ────────────────────────────────────────────
-    for cmd in setup:
-        rc, out = _run(cmd, label=f"setup: {cmd}")
-        if rc != 0:
-            # A MISSING BINARY IS THE BOX'S BUSINESS, and its remedy is different in kind from
-            # a command that ran and failed: the second is the client's build, the first is a
-            # stack the image does not speak — and the platform cannot know the stack, so the
-            # remedy has to name the choice instead of leaking the shell's "not found"
-            # ONE CAUSE WAS ASSERTED WHERE THREE ARE COMMON. This read "a private feed needing
-            # credentials is the usual cause" for EVERY setup failure — and the pilot's failure
-            # was a command that runs in a subdirectory of the client's own repository, whose
-            # output says so in the tool's own words. A remedy that names the wrong cause with
-            # confidence is worse than one that names the candidates (2026-08-14).
-            remedy = (_missing_tool_remedy(cmd, image, out, honours_image=p.honours_image)
-                      if _cannot_run(rc, out) else
-                      "this is your `setup:` running in your image, from the repository ROOT. "
-                      "Three usual causes, and the output above says which: a command that "
-                      "expects a different working directory (your CI may `cd` first — give it "
-                      "the path, or declare that directory as a component); a file it needs "
-                      "that is not in the repository; or a private feed needing credentials, "
-                      "whose environment variables go in the registry's `box.env`")
-            proof.findings.append(Finding(
-                "setup", False, f"`{cmd}` exited {rc}\n{_tail(out)}", remedy,
-                brief=_in_brief(f"`{cmd}` exited {rc}", out)))
-            return proof  # validating a broken environment stacks a second, misleading error
-    proof.findings.append(Finding("setup", True, f"{len(setup)} command(s)"))
+    ran = _setup_station(setup, image, _run, honours_image=p.honours_image)
+    proof.findings.append(ran)
+    if not ran.ok:
+        return proof  # validating a broken environment stacks a second, misleading error
 
     advisory = p.advisory_gates()
     failed_gates: list[str] = []
@@ -2022,6 +2078,27 @@ def prove_the_box(project, *, repo: str = "", ref: str = "", image: str = "",
     if not ref:
         _re_check_the_hold(key, proof)
     return Run(key=key, ref=ref, proof=proof, recorded_at=where)
+
+
+def restore(project) -> Finding | None:
+    """Run `project`'s `setup:` in its box now, and say how it went: the first half of a proof,
+    for whoever asks whether the feeds still answer (#1289). None when the manifest declares no
+    `setup:`. NOTHING IS RECORDED: the proof on record is what pickup reads, and this ran no gate.
+    Raises `ProveBusy` while a proof of the project runs, whose box it would take."""
+    from beeverforge.factory import resolve_box_image
+    from beeverforge.runtime.temporal.io import default_sandbox
+
+    box_kind = default_sandbox()
+    image = resolve_box_image(project, sandbox=box_kind)
+    with box_probes(project, image, key=project.name, sandbox=box_kind) as p:
+        setup = p.setup_commands()
+        if not setup:
+            return None
+        rc, out = p.run_in_box("true")
+        if rc != 0:
+            return _box_did_not_start(p, out)
+        return _setup_station(setup, image, lambda cmd, label: p.run_in_box(cmd),
+                              honours_image=p.honours_image)
 
 
 def _re_check_the_hold(key: str, proof: Proof) -> None:
