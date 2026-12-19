@@ -467,6 +467,13 @@ reporting it until the merge lands. What to look at while reviewing:
 - `setup:` — the proof in the PR body says whether it ran green in the box;
 - the questions in the body: they are the ones nothing in the repository could answer.
 
+**A pipeline that extends a template is read through it.** Where an Azure pipeline's steps are in a
+template, onboarding reads the template, with the parameters the pipeline passes. A template in
+another repository is read when the product declares that repository: one of the same run, the
+context repository, or one in the `sources:` of its declaration. What the product does not declare
+is never cloned. Each template that was not read is a question in the pull request, with the reason.
+Steps under `${{ if … }}` are not read: what they run depends on a value only the pipeline has.
+
 **A pipeline you switched off is not proposed as a gate.** On disk a retired workflow is
 byte-identical to a living one, so reading files alone cannot tell them apart — but `onboard` has
 your forge and asks it which CI definitions are disabled (GitHub workflow `state`, Azure Pipelines
