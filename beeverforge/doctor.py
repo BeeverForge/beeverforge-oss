@@ -2739,12 +2739,14 @@ def _post_merge(p: Probes) -> Finding:
 
 def _ci_read(p: Probes) -> list[Finding]:
     """The `ci_read` line (#963), or none when nothing is missing. A pass with a note: cards run,
-    and what they lose is said again in the closing verdict."""
-    said = p.ci_read() if p.ci_read else ""
-    if not said:
+    and what they lose is said again in the closing verdict. Red when it could not be asked: the
+    probe builds the forge, its credential and the checkout, and any of them can raise."""
+    if not p.ci_read:
         return []
-    return [Finding("ci_read", True, "the checks of a pull request are read without saying which "
-                    "are this repository's own", note=said)]
+    found = _guarded("ci_read", lambda: Finding(
+        "ci_read", True, "the checks of a pull request are read without saying which are this "
+        "repository's own", note=p.ci_read()))
+    return [found] if found.note or not found.ok else []
 
 
 def _merge_gates(p: Probes) -> Finding:

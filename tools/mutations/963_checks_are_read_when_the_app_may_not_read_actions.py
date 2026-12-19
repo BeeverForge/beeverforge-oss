@@ -67,4 +67,14 @@ MUTATIONS = [
     ("the doctor asks and prints nothing", DOCTOR,
      "        *_ci_read(probes),\n", "",
      f"{TEST}::test_the_doctor_warns_that_the_permission_is_missing"),
+
+    ("a forge that cannot be asked takes the whole report down", DOCTOR,
+     '    found = _guarded("ci_read", lambda: Finding(\n',
+     '    found = (lambda _, ask: ask())("", lambda: Finding(\n',
+     f"{TEST}::test_a_forge_that_cannot_be_asked_is_a_red_line_and_not_a_traceback"),
+
+    ("a check that could not be made is not printed", DOCTOR,
+     "    return [found] if found.note or not found.ok else []\n",
+     "    return [found] if found.note else []\n",
+     f"{TEST}::test_a_forge_that_cannot_be_asked_is_a_red_line_and_not_a_traceback"),
 ]

@@ -225,6 +225,19 @@ def test_a_repository_without_workflows_needs_no_such_permission(tmp_path):
     assert unread_checks_of(_app({"checks": "read"}), tmp_path) == ""
 
 
+def test_a_forge_that_cannot_be_asked_is_a_red_line_and_not_a_traceback(checkout):
+    from beeverforge import doctor
+    from beeverforge.contracts.project import Project, ProviderRef
+
+    probes = doctor.probes_for(Project(
+        name="p", repo_path=str(checkout), tracker=ProviderRef(kind="github", repo="acme/api"),
+        forge=ProviderRef(kind="nobodys_forge", repo="acme/api")))
+    report = doctor.diagnose(a_fully_pinned_probe_set(ci_read=probes.ci_read))
+
+    found = next(f for f in report.findings if f.check == "ci_read")
+    assert not found.ok and "nobodys_forge" in found.message
+
+
 def test_the_real_doctor_asks_the_projects_forge(checkout, monkeypatch):
     from beeverforge import doctor
     from beeverforge.adapters.forge import registry as forges
