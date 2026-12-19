@@ -2562,6 +2562,10 @@ class JobWorkflow:
                         # itself" about an impediment whose deadline skips it. State, no command,
                         # like the two lines above.
                         "at_deadline": default if timeout <= _HELD_UNTIL_ANSWERED else None,
+                        # …and what a skip of it leaves behind, for the row that settles the card
+                        # as the person decides (#938)
+                        "if_skipped": {"pr_url": self._pr_left_open(result),
+                                       "event_id": self._skip_event()},
                         # Carried so the tech-lead's ROUNDS see the same number the workflow has:
                         # they read this payload and nothing else, so without it the count exists
                         # on one side of the query and only as prose on the other (#124).
@@ -4008,7 +4012,7 @@ class JobWorkflow:
                 return await self._skip(params, RunResult(ticket_id=result.ticket_id,
                                                           state=JobState.ON_HOLD, pr_url=pr_url,
                                                           total_cost_usd=result.total_cost_usd),
-                                        said, by_a_person=True, pr_left_open=False)
+                                        said, by_a_person=True, pr_closed=True)
             return RunResult(
                 ticket_id=result.ticket_id, state=JobState.ON_HOLD, pr_url=pr_url, note=said,
             )
@@ -4489,8 +4493,25 @@ class JobWorkflow:
                                            paths=where), "merge")
         return result
 
+    def _pr_left_open(self, result: RunResult) -> str:
+        """The pull request a skip of `result`'s park leaves open for a person, or "" (#938).
+
+        ONE THE JOB NAMES IS NOT ONE THAT IS OPEN: a filing that failed is parked after its merge
+        (`documents_unfiled`), and one whose ending was seen was merged or closed (`_pr_end`). And
+        a park that names none still has the one an earlier pass opened (`_job_pr`)."""
+        if result.documents_unfiled or self._pr_end:
+            return ""
+        return result.pr_url or self._job_pr
+
+    @staticmethod
+    def _skip_event() -> str:
+        """The id of this job's skip in the card's record. TWO HANDS SETTLE IT — the action row as
+        the person decides, and this job's own ending — and one id makes them one transition: the
+        second is answered from the first one's row, so the card moves and is commented on once."""
+        return f"skipped-{workflow.info().run_id}"
+
     async def _skip(self, params: JobParams, result: RunResult, why: str, *,
-                    by_a_person: bool, pr_left_open: bool | None = None) -> RunResult:
+                    by_a_person: bool, pr_closed: bool = False) -> RunResult:
         """A person told the factory to stop. ONE ending for every place they can say it — five,
         and since #409 a sixth: the merge gate's `discard`.
 
@@ -4511,30 +4532,28 @@ class JobWorkflow:
         DEFAULT when the window elapses, and at the impediment gate that default is `"skip"` — so
         the first version of this recorded an expired deadline as somebody's decision, on the
         client's ticket, under a test of mine asserting it did not. Nobody acted there: the job is
-        `ON_HOLD` with the reason it was always going to have."""
+        `ON_HOLD` with the reason it was always going to have.
+
+        A PULL REQUEST STILL OPEN IS LEFT FOR A PERSON, AND SO IS ITS CARD (#938,
+        `_pr_left_open`); `pr_closed` is the discard's, which has just closed it."""
         if not by_a_person or not workflow.patched("a-skip-is-recorded"):
             return RunResult(ticket_id=result.ticket_id, state=JobState.ON_HOLD,
                              pr_url=result.pr_url, note=why)
-        left_open = bool(result.pr_url) if pr_left_open is None else pr_left_open
-        if left_open:
-            note = (
-                f"Skipped from the operator's surface — the factory has stopped working on this "
-                f"and the queue is free. The pull request {result.pr_url or 'is'} is left open "
-                f"for a person, and the card stays in the review column. What it was skipped "
-                f"from: {why[:400]}")
-        else:
-            note = (
-                f"Skipped from the operator's surface — the factory has stopped working on this "
-                f"and the queue is free. Nothing was delivered: the ticket stays open and goes "
-                f"back to the backlog. What it was skipped from: {why[:400]}")
-        await self._settle(params, JobState.SKIPPED, note, pr_left_open=left_open,
-                           pr_url=result.pr_url or "")
+        pr = "" if pr_closed else self._pr_left_open(result)
+        left = (f"The pull request {pr} is left open for a person, and the card waits for them."
+                if pr else "Nothing was delivered: the ticket stays open and goes back to the "
+                           "backlog.")
+        await self._settle(
+            params, JobState.SKIPPED,
+            f"Skipped from the operator's surface — the factory has stopped working on this and "
+            f"the queue is free. {left} What it was skipped from: {why[:400]}",
+            open_pr=pr, event_id=self._skip_event())
         return RunResult(ticket_id=result.ticket_id, state=JobState.SKIPPED,
                          pr_url=result.pr_url, note=why,
                          total_cost_usd=result.total_cost_usd)
 
     async def _settle(self, params: JobParams, state: JobState, note: str, *,
-                      pr_left_open: bool = False, pr_url: str = "") -> None:
+                      open_pr: str = "", event_id: str = "") -> None:
         """Record a job's terminal outcome on the tracker — the column and one comment.
 
         ONE HELPER, TWO ENDINGS. `_finish_at_the_merge` and the skip above both need exactly this,
@@ -4552,8 +4571,8 @@ class JobWorkflow:
                 settle_ticket,
                 HoldSyncInput(project=params.project, issue=params.issue,
                               state=state.value, note=note,
-                              pr_url=pr_url,
-                              pr_left_open=pr_left_open,
+                              pr_url=open_pr, pr_left_open=bool(open_pr),
+                              event_id=event_id,
                               merged_by=self._merged_by if state == JobState.MERGED else ""),
                 start_to_close_timeout=timedelta(minutes=2), retry_policy=_ONCE)
         except Exception:  # noqa: BLE001 — the outcome stands whatever the tracker says

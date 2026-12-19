@@ -18,6 +18,6 @@ MUTATIONS = [
      "            if False:"),
 
     ("the discard is recorded as nobody's decision", WORKFLOW,
-     "                                        said, by_a_person=True, pr_left_open=False)",
-     "                                        said, by_a_person=False, pr_left_open=False)"),
+     "                                        said, by_a_person=True, pr_closed=True)",
+     "                                        said, by_a_person=False, pr_closed=True)"),
 ]

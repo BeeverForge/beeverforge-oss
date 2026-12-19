@@ -1076,15 +1076,16 @@ class HoldSyncInput(BaseModel):
     #: The job's pull request, for the ending row `record_outcome` writes (#609). `""` for an input
     #: recorded before this field, or a job that opened none.
     pr_url: str = ""
-    #: THE SKIPPED JOB'S PULL REQUEST IS STILL OPEN FOR A PERSON (#938): the card stays in the
-    #: review column and the settle comment says so, instead of returning to Backlog. False for
-    #: a skip with no open pull request, for a discard (the PR was closed) and for an input
-    #: recorded before this field.
+    #: THE SKIPPED JOB'S PULL REQUEST (`pr_url`) IS STILL OPEN FOR A PERSON (#938): the card waits
+    #: in the review column and its comment says so, instead of returning to Backlog. False for a
+    #: skip with no open pull request, for a discard (which closed it) and for an input recorded
+    #: before this field.
     pr_left_open: bool = False
     #: THE PARK THE WORKER ALREADY APPLIED, when the box handed it back (ADR-0055 D7, #414): the
     #: id of its transition in the card's record, so this reconcile is answered from that row and
     #: the card is not parked a second time. `""` — a park the workflow made itself (a crash, a
-    #: timeout, the merge watch), or an input recorded before this field — decides afresh.
+    #: timeout, the merge watch), or an input recorded before this field — decides afresh. A SKIP
+    #: carries its own (`JobWorkflow._skip_event`, #938), which the action row may have applied.
     event_id: str = ""
     #: The card's own branch, for the diagnosis to read the code the pull request holds and not the
     #: main line (#1022). `""` for an input recorded before this field: the base, as before.

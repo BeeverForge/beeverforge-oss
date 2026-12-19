@@ -399,6 +399,14 @@ work is still possible, so nothing is cancelled. The loop stays open, labelled "
 backlog", until the card is delivered or cancelled. The requester is told, once, that the work
 stopped and where the card is.
 
+**One exception, a skip whose pull request is still open (#938):** the card waits in the review
+column, where a pull request a person decides waits, and not in the backlog, where the board would
+no longer show that one is open. Its comment and the requester's notice name the pull request.
+Two hands settle a skip, the action row as the person decides and the job's own ending, and both
+write it under the id the job published (`skipped-<run id>`), so the card moves once and is
+commented on once, whichever lands first. A pull request seen closed or merged, a merge whose
+documents were not filed and a discard are not left open.
+
 ### D11. The agenda shows what the person must do (amends ADR-0052)
 
 What the product role **owes** stays in its memory, the ledger. The panel shows it only as one line **on the card itself** (*"the product role will tell you in the conversation when this is delivered"*), because the person cannot act on it.

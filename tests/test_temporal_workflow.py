@@ -1658,7 +1658,7 @@ async def test_a_skip_with_an_open_pr_tells_the_settle_to_leave_the_card_in_revi
     assert result.state == JobState.SKIPPED
     [sent] = [s for s in _SETTLED_SKIPS if s.issue == "52"]
     assert sent.pr_left_open is True and sent.pr_url == "https://x/pr/77"
-    assert "left open for a person" in sent.note and "review column" in sent.note
+    assert "https://x/pr/77 is left open for a person" in sent.note, sent.note
 
 
 async def test_ci_repair_pause_is_visible_and_skippable(env: WorkflowEnvironment):

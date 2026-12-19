@@ -177,9 +177,10 @@ tracker:
 ```
 
 `columns` is what the poller reads and where a card is placed; `state_map` is what the tracker
-writes: a filed card is **created** in the `backlog` state, a stopped or skipped card goes back
-to it, and an answered question puts a card back in `todo`. Both are needed — without
-`state_map` the tracker has no state for the backlog at all.
+writes: a filed card is **created** in the `backlog` state, a stopped card goes back to it, and
+so does a skipped one unless its pull request is still open (that card waits in the state mapped
+for `needs_review`, for a person), and an answered question puts a card back in `todo`. Both are
+needed — without `state_map` the tracker has no state for the backlog at all.
 
 Your own state names are fine — declare them the same way and nothing else changes:
 

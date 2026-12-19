@@ -408,12 +408,35 @@ async def _back_to_the_queue(project: str, issue: str, *, by: Actor,
     return done(text, **data) if answer.get("ok") else refused(CONFLICT, text, **data)
 
 
+async def _what_a_skip_leaves(project: str, issue: str) -> dict[str, str]:
+    """What the parked job on `issue` says a skip of it leaves (`JobWorkflow.awaiting_action`,
+    `if_skipped`): the pull request it leaves open, and the id the job settles its own skip
+    under. `{}` for a job that could not be asked, which the signal asks again and refuses."""
+    from beeverforge.runtime.temporal import view as tv
+
+    client, bad = await _connected()
+    if bad:
+        return {}
+    try:
+        parked = await tv.job_handle(client, project, issue).query("awaiting_action")
+        return dict((parked or {}).get("if_skipped") or {})
+    except Exception as exc:  # noqa: BLE001 — the card is then settled as one with no pull request
+        log.info("BEEVERFORGE_SKIP_PR_UNREAD %s#%s — the job did not say what its skip leaves (%s)",
+                 project, issue, str(exc)[:160])
+        return {}
+
+
 async def _skip(*, project: str, issue: str, by: Actor) -> Outcome:
     """Answer a park with "stop working on this" — THROUGH THE CARD'S DOOR (ADR-0055), so the card
     goes back to the backlog with one comment saying who decided, its requester is told where it
     is, its preview comes down and the role's snapshot is forgotten. The engine's half — the
     signal, refused when the job is not parked — runs inside the door, after it asked whether the
     card may be skipped at all.
+
+    A PULL REQUEST STILL OPEN KEEPS THE CARD OUT OF THE BACKLOG (#938): it waits with the pull
+    request for a person, and the comment names it. The job says whether it leaves one, and the
+    job's own ending settles the same skip under the same id, so whichever lands second does
+    nothing again.
 
     A CARD THAT HAS LEFT THE BOARD HAS NO DOOR TO GO THROUGH, AND ITS JOB STILL HOLDS THE SLOT. A
     park whose card was closed or removed by hand (or whose tracker changed) is the orphan this row
@@ -456,9 +479,19 @@ async def _skip(*, project: str, issue: str, by: Actor) -> Outcome:
     # not start it again as it is
     ended = await asyncio.to_thread(_ended, proj, issue, tracker, "skipped", by=by,
                                     why=await asyncio.to_thread(_what_it_stood_at, proj, issue))
+    left = await _what_a_skip_leaves(proj.name, issue)
+    if left.get("pr_url"):
+        from beeverforge.product.voice import card_note
+
+        ended.update(pr_left_open=True, pr_url=left["pr_url"], note=card_note(
+            "skipped_pr_open", who=str(by), pr=left["pr_url"],
+            language=getattr(proj, "language", None)))
     moved = await _through_the_door(proj, issue, CardEvent.SKIPPED, by=by, act=signal,
-                                    tracker=tracker, board=board, facts=ended)
-    return _refusal_of(moved) or _after_the_door(moved, said["it"])
+                                    tracker=tracker, board=board, facts=ended,
+                                    event_id=left.get("event_id", ""))
+    return _refusal_of(moved) or _after_the_door(moved, said.get("it") or done(
+        f"#{issue}: this skip was already taken, and nothing was done again.",
+        project=project, issue=issue, action="skip"))
 
 
 async def _settle_stranded(*, project: str, by: Actor, apply: object = False,
