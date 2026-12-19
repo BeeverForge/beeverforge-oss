@@ -224,6 +224,12 @@ def _read(project, *, tracker, only: str, diagnosed: bool) -> dict[str, Parked] 
         wanted = canonical_ref(only)
         rows = [r for r in rows if canonical_ref(str(r.get("issue") or "")) == wanted]
     name = str(getattr(project, "name", "") or "")
+    silent = [str(r.get("issue")) for r in rows if r.get("unread") and r.get("project") == name]
+    if silent:
+        log.warning("BEEVERFORGE_PARKED_UNREADABLE — %s of %s did not answer, so whether they are "
+                    "parked is not known", ", ".join(silent), name)
+        if only:
+            return None
     return parked_of(rows, name, _thread_reader(project, tracker) if diagnosed else None)
 
 

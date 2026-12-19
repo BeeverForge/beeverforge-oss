@@ -147,7 +147,7 @@ _WAITING_ON = {
 _RENDERED = frozenset({
     "issue", "title", "state", "attention", "action", "deploy",
     "board", "board_unread", "ticket_state", "ticket_unread",
-    "verdict", "verdict_unread", "wedged", "refused",
+    "verdict", "verdict_unread", "wedged", "unread", "refused",
     # #448 slice 3: the requester's "that's it" at a merge gate a person is asked — asked "can I
     # merge this?", the one fact a reader of the diff cannot see is that its requester tried it
     "accepted",
@@ -1050,6 +1050,9 @@ def state_snapshot(jobs: list[dict]) -> str:
             parts.append(f" [ACCEPTED: {str(accepted['said']).strip()} — the person who asked for "
                          f"the card tried that head in its preview and said it is what they asked "
                          f"for]")
+        if j.get("unread"):
+            parts.append(" [UNREADABLE: its worker did not answer — it may be parked or at a gate, "
+                         "so do not say that it is working or that nobody is asked]")
         if j.get("wedged"):
             # A JOB NOTHING CAN ADVANCE, and the one state where `stop` is the right answer. The
             # tech-lead has to be able to tell it from a job that is merely slow, or it proposes

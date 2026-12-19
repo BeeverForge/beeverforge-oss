@@ -6422,6 +6422,17 @@
             ],
             "title": "Wedged"
           },
+          "unread": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unread"
+          },
           "need": {
             "anyOf": [
               {
@@ -6451,7 +6462,7 @@
         "additionalProperties": true,
         "type": "object",
         "title": "EngineJob",
-        "description": "One job as the durable engine lists it (`runtime.temporal.view.list_jobs`).\n\n`need` is why the job needs a person, one of the vocabulary's `needs`, and `options` the choices\noffered about it, as `/api/v1/inbox` gives them: `[]` where the ask carries no list (a decision\nhas its own in `action.decision`, an approval is a form, a rate limit waits). Both are `None`\non a job nobody is asked about."
+        "description": "One job as the durable engine lists it (`runtime.temporal.view.list_jobs`).\n\n`need` is why the job needs a person, one of the vocabulary's `needs`, and `options` the choices\noffered about it, as `/api/v1/inbox` gives them: `[]` where the ask carries no list (a decision\nhas its own in `action.decision`, an approval is a form, a rate limit waits). Both are `None`\non a job nobody is asked about.\n\n`unread` is true when the job did not answer, usually because its worker is gone: `state` is\nthen `running`, which is all the engine says of it, and whether it waits for a person is not\nknown."
       },
       "EngineJobsRead": {
         "properties": {

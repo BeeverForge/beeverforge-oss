@@ -3558,7 +3558,7 @@ async def _the_whole_failure_of(client, project: str, ref: str) -> str | None:
     from beeverforge.runtime.temporal.workflow import JobWorkflow
 
     try:
-        park = await tv._within(f"for the failure of #{ref}", tv.job_handle(
+        park = await tv.ask_a_job(tv.job_handle(
             client, project, ref).query(JobWorkflow.awaiting_action))
     except Exception as exc:  # noqa: BLE001 — the diagnosis goes on, and is told
         log.warning("BEEVERFORGE_FAILURE_TEXT_UNREAD could not ask #%s on %s for the whole text "
@@ -3608,6 +3608,11 @@ async def _diagnose(*, project: str, issue: str, by: Actor) -> Outcome:
                 if j.get("project") == found.name and str(j.get("issue")) == ref), None)
     if job is None:
         return refused(NOT_FOUND, f"no job for #{ref} on {found.name} — nothing to diagnose.")
+    if job.get("unread"):
+        return refused(
+            UNAVAILABLE,
+            f"#{ref} did not answer when it was asked what it is doing, usually because its worker "
+            f"is gone, so whether it is parked is not known. Ask again when the worker is back.")
     act = job.get("action") or {}
     if not (job.get("attention") or act.get("note") or act.get("decision")):
         return refused(
@@ -6715,12 +6720,14 @@ async def _waiting_on_a_human(project: str) -> list[dict] | None:
         client, bad = await _connected()
         if bad:
             return None  # the engine is unreachable — say so; do not report an empty floor
-        return [{"issue": str(j.get("issue") or ""),
-                 "pr_url": ((j.get("action") or {}).get("pr_url") or "")}
-                for j in await tv.list_jobs(client, temporal_namespace())
-                if j.get("project") == project
-                and (j.get("action") or {}).get("kind") == tv.MERGE_WAIT
-                and j.get("issue")]
+        mine = [j for j in await tv.list_jobs(client, temporal_namespace())
+                if j.get("project") == project]
+        waiting = [{"issue": str(j.get("issue") or ""),
+                    "pr_url": ((j.get("action") or {}).get("pr_url") or "")}
+                   for j in mine
+                   if (j.get("action") or {}).get("kind") == tv.MERGE_WAIT and j.get("issue")]
+        # none that answered, and one that did not (#145): it may be the one that waits
+        return None if not waiting and any(j.get("unread") for j in mine) else waiting
     except Exception:  # noqa: BLE001 — an unreadable floor is not a ticket number
         # EXCEPTION, AND AT WARNING. The previous line logged at INFO, which neither the panel nor
         # the worker prints, and without a traceback — so a `TypeError` in this function's own body
