@@ -6705,8 +6705,7 @@ class JobRunner:
         """
         had = set(getattr(self, "_inventory", None) or ()) - set(
             getattr(self, "_census_before", None) or ())
-        self._read_what_changed(ws)
-        result.touched_components = list(self._risk.touched)
+        result.touched_components, _ = self._validate(ws, ticket, only_read=True)
         self._record_risk(result)
         gone = sorted(had - set(self._inventory)) if self._inventory is not None else []
         result.review, held, unread = None, None, ""
@@ -7474,8 +7473,12 @@ class JobRunner:
             "worktree uncommitted; to commit one, name it in the card.",
         )
 
-    def _read_what_changed(self, ws: Workspace) -> None:
-        """What the gates and the merge ask of the change's paths, read into this runner."""
+    def _validate(self, ws: Workspace, ticket: Ticket, *,
+                  only_read: bool = False) -> tuple[list[str], list[ValidationResult]]:
+        """What the change touches, read into this runner, and the gates that answer for it.
+        `only_read` runs no gate: they ran already, and the base they are measured from moved."""
+        if not only_read:
+            self._set_state(ticket, JobState.VALIDATING)
         # THE DIFF IS READ ONCE AND ASKED BOTH QUESTIONS. `resolve_touched_components` answers
         # "which components did this match"; `assess` answers that AND "which paths matched none of
         # them", which nothing recorded — so the merge gate walked an empty list for a change
@@ -7503,10 +7506,8 @@ class JobRunner:
         # gates too, but it is not a finding about this change — kept apart so the record never
         # claims the client touched files they did not touch.
         self._floor_unreadable = protected_policy.floor_unreadable(self.manifest)
-
-    def _validate(self, ws: Workspace, ticket: Ticket) -> tuple[list[str], list[ValidationResult]]:
-        self._set_state(ticket, JobState.VALIDATING)
-        self._read_what_changed(ws)
+        if only_read:
+            return list(self._risk.touched), []
         # THE WORKSPACE, NOT THE CENSUS. `_validate` runs on the initial pass, the repair pass, the
         # review-repair pass and the post-rebase re-validation — five call sites — and a census
         # taken at each cost a full test-collection run apiece while `_record_risk` overwrote the
