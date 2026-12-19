@@ -29,7 +29,7 @@ from beeverforge.adapters.agent.base import (
     takes_instruction,
     tests_named_in,
 )
-from beeverforge.adapters.forge.base import ForgeAdapter, description_ceiling
+from beeverforge.adapters.forge.base import ForgeAdapter, description_ceiling, longest_that_fits
 from beeverforge.adapters.forge.base import display_name as forge_display_name
 from beeverforge.adapters.notify.base import Level, NullNotifier
 from beeverforge.adapters.notify.base import Notifier as NotifierT
@@ -1618,13 +1618,7 @@ def _fit_to_forge(before: list[str], account: _Account, after: list[str],
                 rows = composed(acct, 0)
                 notes_room = PR_NOTES_MAX
                 if not fits(rows) and notes is not None:
-                    lo, hi = 0, PR_NOTES_MAX
-                    while lo < hi:
-                        mid = (lo + hi + 1) // 2
-                        if fits(composed(acct, 0, mid)):
-                            lo = mid
-                        else:
-                            hi = mid - 1
+                    lo = longest_that_fits(lambda n: fits(composed(acct, 0, n)), PR_NOTES_MAX)
                     rows = composed(acct, 0, lo)
                     notes_room = lo
                 if not fits(rows):
@@ -1634,14 +1628,9 @@ def _fit_to_forge(before: list[str], account: _Account, after: list[str],
                         "heading and newest pass — the objective, the gates and the review alone "
                         "are too long, and the forge's own cut decides the rest",
                         measure("\n".join(rows)), limit)
-                else:  # the longest block that fits: the bisection only keeps a room it measured
-                    lo, hi = 0, AGENT_ACCOUNT_MAX
-                    while lo < hi:
-                        mid = (lo + hi + 1) // 2
-                        if fits(composed(acct, mid, notes_room)):
-                            lo = mid
-                        else:
-                            hi = mid - 1
+                else:  # the longest block that fits
+                    lo = longest_that_fits(lambda n: fits(composed(acct, n, notes_room)),
+                                           AGENT_ACCOUNT_MAX)
                     rows = composed(acct, lo, notes_room)
     cut = next((m for m in map(_CUT.match, rows) if m), None)
     if cut:  # a bound hit is logged
