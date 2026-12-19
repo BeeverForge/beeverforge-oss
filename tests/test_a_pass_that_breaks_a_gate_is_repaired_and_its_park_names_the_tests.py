@@ -38,7 +38,9 @@ repo = spine.repo
 #: The project's own gate, really run: no coverage, no cache, no plugin of this suite's
 PYTEST = f"{sys.executable} -m pytest -q -p no:cacheprovider -p no:randomly tests"
 
-RIGHT, WRONG = "VALUE = 42\n", "VALUE = 41\n"
+#: Of two lengths: python trusts a compiled file by its source's size and second, and these are
+#: written within one
+RIGHT, WRONG = "VALUE = 42\n", "VALUE = 41  # rewritten\n"
 TESTS = ("from feature import VALUE\n\n\n"
          "def test_the_value():\n    assert VALUE == 42\n")
 
@@ -149,7 +151,7 @@ def test_a_job_whose_repair_attempts_are_spent_gets_no_pass_and_says_so(repo, tm
 
     assert agent.gate_briefs == []
     assert result.state is JobState.ON_HOLD
-    assert "no repair pass was made" in result.note, result.note
+    assert "No repair pass was made" in result.note, result.note
 
 
 @both
@@ -158,7 +160,7 @@ def test_a_job_past_its_cost_ceiling_gets_no_pass(repo, tmp_path, broke, job):
     result, _, _, agent = _run(repo, tmp_path, job(), max_cost_usd=0.025)
 
     assert agent.gate_briefs == [] and result.state is JobState.ON_HOLD
-    assert "no repair pass was made" in result.note and "cost ceiling" in result.note, result.note
+    assert "No repair pass was made" in result.note and "cost ceiling" in result.note, result.note
 
 
 # ── the park names the gate and the tests, and guesses nothing ───────────────────────────────────
@@ -232,11 +234,11 @@ def test_the_proof_repairs_park_names_its_gate_too(repo, tmp_path):
     from test_the_plan_is_verified_not_judged import _Answers, _card, _Writes
 
     ticket = _card(("A refund posts an entry", "test"))
-    agent = _Writes({"refunds.py": "X = 1\n", "tests/__init__.py": ""},
+    agent = _Writes({"refunds.py": "X = 1\n"},
                     repaired={"tests/test_refunds.py": "def test_posts():\n    assert False\n"})
     runner = spine._runner(
         repo, spine.FakeTracker(ticket),
-        Manifest(validate={"test": f"{PYTEST} || test $? -eq 5", "security": "true"}), tmp_path,
+        Manifest(validate={"test": f"test ! -d tests || {PYTEST}", "security": "true"}), tmp_path,
         agent=agent, reviewer=_Answers({1: "passed"}))
     result = runner.run(ticket.id, names_tests=False)
 

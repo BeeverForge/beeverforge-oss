@@ -51,18 +51,18 @@ MUTATIONS = [
     # ── claim 1: what the note names ──────────────────────────────────────────────────────────
     ("the gate line drops the role, so the card says a gate failed and not which",
      MACHINE,
-     '        blocks.append(f"`{v.name}` exited {v.exit_code}:\\n\\n{body}")',
-     '        blocks.append(f"a gate exited {v.exit_code}:\\n\\n{body}")'),
+     '        blocks.append(f"`{v.name}` exited {v.exit_code}{failing_tests}:\\n\\n{body}")',
+     '        blocks.append(f"a gate exited {v.exit_code}{failing_tests}:\\n\\n{body}")'),
 
     ("the gate line drops the command",
      MACHINE,
-     "        lines = [without_mentions(ln) for ln in [*command, *printed]]",
-     "        lines = [without_mentions(ln) for ln in [*printed]]"),
+     "        lines = [without_mentions(ln) for ln in [*shown, *command, *printed]]",
+     "        lines = [without_mentions(ln) for ln in [*shown, *printed]]"),
 
     ("the gate line drops what the gate printed — the failing test names the issue measured",
      MACHINE,
-     "        lines = [without_mentions(ln) for ln in [*command, *printed]]",
-     "        lines = [without_mentions(ln) for ln in [*command]]"),
+     "        lines = [without_mentions(ln) for ln in [*shown, *command, *printed]]",
+     "        lines = [without_mentions(ln) for ln in [*shown, *command]]"),
 
     ("the advisory filter goes, so a gate that reports and never decides is named as the cause",
      MACHINE,
@@ -379,8 +379,8 @@ MUTATIONS = [
 
     ("a `#12` the gate printed reaches a tracker that links it",
      MACHINE,
-     "        lines = [without_mentions(ln) for ln in [*command, *printed]]",
-     "        lines = [ln for ln in [*command, *printed]]"),
+     "        lines = [without_mentions(ln) for ln in [*shown, *command, *printed]]",
+     "        lines = [ln for ln in [*shown, *command, *printed]]"),
 
     # ── claim 10: Resume ──────────────────────────────────────────────────────────────────────
     ("a Resume prepares from the base, so it continues nothing",
