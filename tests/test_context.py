@@ -392,6 +392,33 @@ def test_knowledge_comes_from_the_job_workspace_not_the_base_clone(tmp_path: Pat
     assert "THE BASE CLONE" not in ctx.knowledge_map
 
 
+def test_guidelines_and_decision_records_come_from_the_jobs_checkout_not_the_base_clone(
+        tmp_path: Path):
+    """#5: the shared base clone can be behind the forge's base branch; the job's own worktree is
+    cut from the forge's base, so the guideline and decision record it carries are the ones the
+    agent must be handed."""
+    from beeverforge.adapters.sandbox.base import Workspace
+
+    base = tmp_path / "base"
+    base.mkdir()
+    work = tmp_path / "work"
+    (work / "docs" / "adr").mkdir(parents=True)
+    (work / "docs" / "guidelines").mkdir(parents=True)
+    (work / "docs" / "guidelines" / "testing.md").write_text(
+        "# Testing\nRUN TARGETED TESTS WHILE WORKING.\n", encoding="utf-8")
+    (work / "docs" / "adr" / "0001.md").write_text(
+        "# Decision\nTHE DECISION RECORD TRAVELS WITH THE JOB TREE.\n", encoding="utf-8")
+    manifest = Manifest(docs={"guidelines": ["docs/guidelines/testing.md"],
+                              "constraints": "docs/adr/*.md"})
+    r = _runner(manifest, base)
+    ws = Workspace(path=Path("/work"), host_path=work, branch="b", base_branch="main")
+
+    ctx = r._build_context(_ticket(), ws)
+
+    assert any("TARGETED TESTS" in g for g in ctx.document_texts())
+    assert any("DECISION RECORD TRAVELS" in c for c in ctx.document_texts("docs.constraints"))
+
+
 def test_clean_pass_verdict_is_reused_once_the_workspace_is_dirty(tmp_path: Path):
     """Freshness is only meaningful on the clean checkout. Once the agent has edited the
     workspace, a repair/recovery context must REUSE the clean verdict — recomputing would flag

@@ -108,6 +108,8 @@ MISSING = "missing"
 EMPTY = "empty"
 #: The operator's `reference/` documents, when the box cannot open them and they are not indexed.
 UNREACHABLE = "unreachable"
+#: A document that could not be decoded as UTF-8 — left out, never a traceback (#427).
+UNREADABLE = "unreadable"
 
 #: The layers that are not a manifest key. A project's own entries are traced under the key that
 #: names them (`docs.guidelines`, `components.<name>.guidelines`, `docs.constraints`), the same key
@@ -138,10 +140,30 @@ class Traced:
 
 def _read(path: Path, *, source: str, name: str, open_at: str | None) -> InlinedDocument:
     """One document as a pass may inline it: cut at `_MAX_DOC_CHARS`, with the length it had on
-    disk so the cut can be named, and where the agent can open it (None: nowhere — pinned)."""
-    full = path.read_text()
+    disk so the cut can be named, and where the agent can open it (None: nowhere — pinned).
+
+    Decoded as `utf-8-sig` exactly as `_doc_summary` does (#427): the locale never decides whether
+    a document is readable, and a byte-order mark is not kept in the prompt."""
+    full = path.read_text(encoding="utf-8-sig")
     return InlinedDocument(source=source, path=name, open_at=open_at,
                            text=full[:_MAX_DOC_CHARS], chars_on_disk=len(full))
+
+
+def _not_utf8(name: str, exc: UnicodeDecodeError) -> str:
+    return f"{name} is not UTF-8 ({exc.reason}) — save it as UTF-8"
+
+
+def _read_or_dropped(path: Path, *, source: str, name: str, open_at: str | None,
+                     trace: list[Traced] | None, layer: str) -> InlinedDocument | None:
+    """`_read`, or a document left out and named (#427): a constraint or guideline that is not
+    UTF-8 costs itself, never the job — the agent runs without it and both the trace and the log
+    say which file, why and the remedy."""
+    try:
+        return _read(path, source=source, name=name, open_at=open_at)
+    except UnicodeDecodeError as exc:
+        _log.warning("%s — the agent runs WITHOUT it.", _not_utf8(name, exc))
+        _dropped(trace, layer, name, UNREADABLE, f"not UTF-8 ({exc.reason}) — save it as UTF-8")
+        return None
 
 
 def _kept(trace: list[Traced] | None, layer: str, name: str, doc: InlinedDocument, *,
@@ -170,9 +192,15 @@ def _nowhere(_path: Path) -> str | None:
 
 def _read_all(docs: list[Path], trace: list[Traced] | None, layer: str,
               open_at: OpenAt = _nowhere) -> list[InlinedDocument]:
-    """Every file of `docs`, truncated as the prompt carries it, each one traced KEPT."""
-    return [_kept(trace, layer, p.name, _read(p, source=layer, name=p.name, open_at=open_at(p)))
-            for p in docs]
+    """Every file of `docs`, truncated as the prompt carries it, each one traced KEPT — or dropped
+    and named when it is not UTF-8 (#427)."""
+    out: list[InlinedDocument] = []
+    for p in docs:
+        doc = _read_or_dropped(p, source=layer, name=p.name, open_at=open_at(p), trace=trace,
+                               layer=layer)
+        if doc is not None:
+            out.append(_kept(trace, layer, p.name, doc))
+    return out
 
 
 #: Why `resolve_inside` refuses an entry. The job's warning branches on them and the doctor's
@@ -328,10 +356,15 @@ def _resolve_tier(docs: list[Path], profile: ResolvedProfile | None,
             doc = _inside(repo_path, substitute)
             if doc is not None and doc.is_file():
                 at = None if layer == FRAMEWORK else substitute
-                out.append(_kept(trace, layer, p.name,
-                                 _read(doc, source=layer, name=p.name, open_at=at),
-                                 fate=REPLACED, detail=substitute))
-                continue
+                try:
+                    replacement = _read(doc, source=layer, name=p.name, open_at=at)
+                except UnicodeDecodeError as exc:
+                    _log.warning("%s — the %s %s is used instead; check the format.",
+                                 _not_utf8(substitute, exc), source, p.name)
+                else:
+                    out.append(_kept(trace, layer, p.name, replacement, fate=REPLACED,
+                                     detail=substitute))
+                    continue
             # THE ORIGINAL FILE STAYS. A replacement that is not there must not subtract: the
             # project asked for a different rule, not for no rule, and honouring half of that
             # would silently drop a standard on a bad path.
@@ -341,9 +374,10 @@ def _resolve_tier(docs: list[Path], profile: ResolvedProfile | None,
                 " → ".join(profile.names), p.name, substitute, source, p.name)
         # `detail` ON A KEPT FILE is the replacement a profile named and the checkout lacks — the
         # trace says why the original is still there, as the warning above does
-        out.append(_kept(trace, layer, p.name,
-                         _read(p, source=layer, name=p.name, open_at=open_at(p)),
-                         detail=substitute or ""))
+        original = _read_or_dropped(p, source=layer, name=p.name, open_at=open_at(p),
+                                    trace=trace, layer=layer)
+        if original is not None:
+            out.append(_kept(trace, layer, p.name, original, detail=substitute or ""))
     return out
 
 
@@ -407,8 +441,10 @@ def _org_defaults(profile: ResolvedProfile | None = None,
     for extra in profile.extra_guidelines():
         doc = _inside(repo_path, extra)
         if doc is not None and doc.is_file():
-            out.append(_kept(trace, PROFILE, extra,
-                             _read(doc, source=PROFILE, name=extra, open_at=extra)))
+            read = _read_or_dropped(doc, source=PROFILE, name=extra, open_at=extra, trace=trace,
+                                    layer=PROFILE)
+            if read is not None:
+                out.append(_kept(trace, PROFILE, extra, read))
         else:
             _log.warning(
                 "profile %s extends the guidelines with %r and no such file exists in the "
@@ -514,9 +550,10 @@ def _constraint_documents(manifest: Manifest, repo_path: Path,
             _dropped(trace, "docs.constraints", relative, REPLACED,
                      f"read from the product's context repository ({records.folder}/{p.name})")
             continue
-        documents.append(_kept(trace, "docs.constraints", relative,
-                               _read(p, source="docs.constraints", name=relative,
-                                     open_at=relative)))
+        read = _read_or_dropped(p, source="docs.constraints", name=relative, open_at=relative,
+                                trace=trace, layer="docs.constraints")
+        if read is not None:
+            documents.append(_kept(trace, "docs.constraints", relative, read))
     return documents
 
 
@@ -685,7 +722,9 @@ def _guideline_documents(manifest: Manifest, repo_path: Path) -> tuple[list[Inli
             documents.append(_read(inside, source=named_by, name=g, open_at=g))
         except FileNotFoundError:
             _left_out(named_by, g, "missing", unread)
-        except (OSError, UnicodeDecodeError) as exc:
+        except UnicodeDecodeError as exc:
+            _left_out(named_by, g, f"not UTF-8 ({exc.reason}) — save it as UTF-8", unread)
+        except OSError as exc:
             _left_out(named_by, g, type(exc).__name__, unread)
     return documents, unread
 
@@ -790,8 +829,10 @@ def build_context(
             _dropped(trace, named_by, g, REFUSED, _why_refused(repo_path, g))
             continue
         if doc.is_file():
-            guidelines.append(_kept(trace, named_by, g,
-                                    _read(doc, source=named_by, name=g, open_at=g)))
+            read = _read_or_dropped(doc, source=named_by, name=g, open_at=g, trace=trace,
+                                    layer=named_by)
+            if read is not None:
+                guidelines.append(_kept(trace, named_by, g, read))
         else:
             _dropped(trace, named_by, g, MISSING)
             # Same rule as the two globs above, which had the warning while this list dropped
@@ -932,10 +973,14 @@ def inlined_document_bytes(manifest: Manifest, repo_path: Path, *,
     here (`_constraint_documents`)."""
     repo = Path(repo_path)
     moved = records.names if records is not None else set()
-    constraints = [
-        p.read_text()[:_MAX_DOC_CHARS] for p in _md_files(repo, manifest.docs.constraints)
-        if p.name not in moved
-    ]
+    constraints: list[str] = []
+    for p in _md_files(repo, manifest.docs.constraints):
+        if p.name in moved:
+            continue
+        try:
+            constraints.append(p.read_text(encoding="utf-8-sig")[:_MAX_DOC_CHARS])
+        except UnicodeDecodeError:
+            continue
     operator = operator_guidelines.gather()
     framework = [d.text for d in
                  _org_defaults(profile, repo, {p.name for p in operator.guideline_docs})]
@@ -953,7 +998,10 @@ def inlined_document_bytes(manifest: Manifest, repo_path: Path, *,
         texts = by_source.setdefault(named_by, [])
         doc = _inside(repo, g, named_by=named_by)
         if doc is not None and doc.is_file():
-            texts.append(doc.read_text()[:_MAX_DOC_CHARS])
+            try:
+                texts.append(doc.read_text(encoding="utf-8-sig")[:_MAX_DOC_CHARS])
+            except UnicodeDecodeError:
+                continue
     return {
         "docs.constraints": _inlined_bytes(constraints),
         "framework baseline": _inlined_bytes(framework),

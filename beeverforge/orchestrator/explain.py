@@ -164,6 +164,9 @@ SAY: dict[str, dict[str, str]] = {
     "waived": {"en": "waived by {detail}", "pt-BR": "dispensado por {detail}"},
     "replaced": {"en": "replaced by {detail}", "pt-BR": "substituído por {detail}"},
     "refused": {"en": "refused — {detail}", "pt-BR": "recusado — {detail}"},
+    "unreadable": {
+        "en": "left out — {detail}",
+        "pt-BR": "deixado de fora — {detail}"},
     "missing": {
         "en": "missing — no such file in the checkout",
         "pt-BR": "ausente — esse arquivo não existe no checkout"},
