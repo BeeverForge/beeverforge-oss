@@ -27,6 +27,9 @@ from tests import the_git_bed
 
 git_bed = the_git_bed.git_bed
 
+# each compares a red gate with the base, in a checkout two workers would share (tests/conftest.py)
+pytestmark = pytest.mark.usefixtures("a_temp_directory_of_its_own")
+
 COMMIT = "a" * 40
 IDS = ["tests/test_a.py::test_one", "tests/test_b.py::test_two"]
 GATE = base_red.gate_key("test", "pytest -q")
