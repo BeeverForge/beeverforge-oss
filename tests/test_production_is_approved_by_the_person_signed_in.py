@@ -273,6 +273,74 @@ def _file_store(monkeypatch, tmp_path, **people: str) -> None:
     monkeypatch.delenv("BEEVERFORGE_APPROVERS", raising=False)
 
 
+def _anonymous() -> actions.Actor:
+    return actions.Actor(id="", display="somebody with the panel token", via="panel", admin=True)
+
+
+def _checks(monkeypatch) -> list[tuple]:
+    """Every question put to the approver store, recorded: a refusal that came before it asked
+    nothing, so no password can be guessed by the answer."""
+    asked: list[tuple] = []
+    real = approvals.verify_approver
+
+    def verify(*args, **kwargs):
+        asked.append(args)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(approvals, "verify_approver", verify)
+    return asked
+
+
+async def test_with_a_window_the_name_and_password_path_is_refused_by_name_and_checks_nothing(
+        signals, releases, monkeypatch, tmp_path, caplog):
+    """Finding 3 of the review: the break-glass named nobody to step up, so it skipped the window,
+    and a name and a password from the approver store approved where the deployment had asked for
+    a fresh proof from its identity provider. A window is the deployment saying a typed password
+    is not enough; the store's is one, so with a window that path is refused, before the password
+    is even checked, with the cause and the remedy in one sentence."""
+    _file_store(monkeypatch, tmp_path, **{"ana@acme.example": "ana-secret"})
+    monkeypatch.setenv(WINDOW_ENV, "300")
+    caplog.set_level(logging.DEBUG)
+    asked = _checks(monkeypatch)
+    shell = actions.Actor(id="ops", display="ops", via="cli", admin=True)
+
+    right = await _approve(_anonymous(), approver="ana@acme.example", password="ana-secret")
+    wrong = await _approve(_anonymous(), approver="ana@acme.example", password="nope")
+    cli = await _approve(shell, approver="ana@acme.example", password="ana-secret")
+    promoted = await _promote(shell, approver="ana@acme.example", password="ana-secret")
+
+    for out in (right, wrong, cli, promoted):
+        assert out.code == actions.DENIED, out
+        assert WINDOW_ENV in out.message and "300" in out.message
+        assert "sign in with your own credential" in out.message
+    assert right.message == wrong.message, "the password was not checked, so it says nothing"
+    assert asked == [] and signals == [] and releases == []
+    assert "ana-secret" not in caplog.text
+
+
+async def test_a_window_that_cannot_be_read_refuses_the_name_and_password_path_too(
+        signals, monkeypatch, tmp_path):
+    _file_store(monkeypatch, tmp_path, **{"ana@acme.example": "ana-secret"})
+    monkeypatch.setenv(WINDOW_ENV, "five")
+
+    out = await _approve(_anonymous(), approver="ana@acme.example", password="ana-secret")
+
+    assert out.code == actions.UNAVAILABLE and WINDOW_ENV in out.message and signals == []
+
+
+async def test_without_a_window_the_name_and_password_path_still_approves_both_rows(
+        signals, releases, monkeypatch, tmp_path):
+    _file_store(monkeypatch, tmp_path, **{"ana@acme.example": "ana-secret"})
+
+    approved = await _approve(_anonymous(), approver="ana@acme.example", password="ana-secret")
+    promoted = await _promote(_anonymous(), approver="ana@acme.example", password="ana-secret")
+
+    assert approved.ok and approved.data["deprecated"] is True
+    assert promoted.ok and promoted.data["deprecated"] is True
+    assert signals[0]["approver"] == "ana@acme.example"
+    assert releases[-1]["approver"] == "ana@acme.example"
+
+
 async def test_an_old_client_signed_in_as_themselves_approves_and_a_borrowed_login_does_not(
         signals, monkeypatch, tmp_path):
     """A panel client from before this release is signed in AND still sends the name and password
@@ -339,8 +407,12 @@ async def test_no_window_or_a_window_of_zero_asks_for_no_step_up(signals, monkey
 
 # ── promote ─────────────────────────────────────────────────────────────────────────────────────
 
-async def test_promote_is_allowed_to_the_signed_in_approver_and_not_to_anyone_else(
-        signals, monkeypatch):
+@pytest.fixture
+def releases(signals, monkeypatch):
+    """`promote`'s in-process release, recorded instead of run: what the runner was built with and
+    what it was asked to release. The project's manifest lists ana as its approver."""
+    from types import SimpleNamespace
+
     from beeverforge.actions import catalog
     from beeverforge.contracts.manifest import Manifest
 
@@ -352,24 +424,31 @@ async def test_promote_is_allowed_to_the_signed_in_approver_and_not_to_anyone_el
 
         def release_prod(self, ref, **kw):
             built.append({"ref": ref, **kw})
-            from types import SimpleNamespace
             return SimpleNamespace(note="released", state=SimpleNamespace(value="delivered"))
 
     manifest = Manifest(prod_approvers=["ana@acme.example"])
-    monkeypatch.setattr(catalog, "_forge_and_manifest", lambda name: (_project(), manifest, object()))
+    monkeypatch.setattr(catalog, "_forge_and_manifest",
+                        lambda name: (_project(), manifest, object()))
     monkeypatch.setattr("beeverforge.orchestrator.promotion.PromotionRunner", _Runner)
-    monkeypatch.setattr("beeverforge.adapters.tracker.registry.build_tracker", lambda *a, **k: object())
+    monkeypatch.setattr("beeverforge.adapters.tracker.registry.build_tracker",
+                        lambda *a, **k: object())
     monkeypatch.setattr("beeverforge.adapters.environment.registry.build_observer",
                         lambda *a, **k: object())
     monkeypatch.setattr("beeverforge.lifecycle.handed_back.apply", lambda *a, **k: None)
+    return built
 
-    other = await actions.perform("promote", by=_person("bruno@acme.example"), project="demo",
-                                  issue="7", version="1.2.0")
-    assert other.code == actions.DENIED and built == []
 
-    out = await actions.perform("promote", by=_person(), project="demo", issue="7",
-                                version="1.2.0")
-    assert out.ok and built[-1]["approver"] == "ana@acme.example"
+async def _promote(by, **params):
+    return await actions.perform("promote", by=by, project="demo", issue="7", version="1.2.0",
+                                 **params)
+
+
+async def test_promote_is_allowed_to_the_signed_in_approver_and_not_to_anyone_else(releases):
+    other = await _promote(_person("bruno@acme.example"))
+    assert other.code == actions.DENIED and releases == []
+
+    out = await _promote(_person())
+    assert out.ok and releases[-1]["approver"] == "ana@acme.example"
 
 
 def _project():
