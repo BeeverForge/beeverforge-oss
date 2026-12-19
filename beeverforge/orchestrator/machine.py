@@ -130,15 +130,7 @@ from beeverforge.product.delivery import BOTH, DOCUMENTS, OUTBOX, Delivery, Unde
 from beeverforge.product.model import WITHHELD_CREDENTIAL, scrub_credentials
 from beeverforge.review import threads
 from beeverforge.techlead import voice as tl_voice
-from beeverforge.techlead.classify import (
-    CODE,
-    ENVIRONMENT,
-    PROJECT,
-    REQUIREMENT,
-    TREE,
-    UNKNOWN,
-    classify,
-)
+from beeverforge.techlead.classify import CODE, ENVIRONMENT, PROJECT, REQUIREMENT, TREE, UNKNOWN
 from beeverforge.util.causes import describe, describe_whole
 
 _SETUP_TIMEOUT = 1800
@@ -4069,8 +4061,10 @@ class JobRunner:
         if _all_passed(delivered.validations):
             self._set_state(ticket, JobState.PR_OPEN, needs_person=True)
             return self._charged(delivered)
-        # THE FIRST SENTENCE SAYS WHAT THIS IS, and the cause is declared from it: what a gate
-        # printed ("503 Service Unavailable") would make it a service to wait for, nobody called
+        # THE FIRST SENTENCE SAYS WHAT THIS IS, and the cause is declared from what wrote it, never
+        # from words: what a gate printed ("503 Service Unavailable") would make it a service to
+        # wait for, and a missing command is "not found" under one shell, "command not found" under
+        # another
         absent = _never_ran_reason(delivered.validations)
         red = ", ".join(f"`{v.name}`" for v in _failing_gates(delivered.validations))
         first = (f"PR {pr}: {absent}" if absent else
@@ -4078,7 +4072,7 @@ class JobRunner:
         said = _failing_gates_said(delivered.validations, self._in_the_gates_reach())
         return self._with_its_red_gates(self._hold(
             ticket, owner, "\n\n".join(x for x in (first, said) if x), JobState.ON_HOLD,
-            hold_cause=classify(absent).cause if absent else CODE,
+            hold_cause=PROJECT if absent else CODE,
             branch=branch, pr_url=pr), delivered, left)
 
     def _still_as_reviewed(self, ticket: Ticket, ws: Workspace, finished: FinishedChange) -> bool:

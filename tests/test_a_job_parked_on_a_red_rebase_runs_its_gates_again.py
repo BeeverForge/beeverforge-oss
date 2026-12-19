@@ -168,7 +168,10 @@ def test_what_somebody_pushed_and_is_still_red_parks_again_naming_the_gate(repo,
 @pytest.mark.parametrize(("gate", "said", "cause"), [
     (f"{GATE} || {{ echo '503 Service Unavailable'; exit 1; }}", "503 Service Unavailable", CODE),
     ("no-such-tool", "a gate could not run", PROJECT),
-], ids=["a gate that prints an outage", "a gate that could not run"])
+    # what `dash` says of a missing command, which names no rule of `classify`, on any machine
+    ("echo 'sh: 1: tool: not found'; exit 127", "a gate could not run", PROJECT),
+], ids=["a gate that prints an outage", "a gate that could not run",
+        "a shell that says only `not found`"])
 def test_that_park_says_what_it_is_whatever_the_gate_printed(repo, tmp_path, monkeypatch, gate,
                                                              said, cause):
     """Read as a service that did not answer, the job tried it again with nobody called."""

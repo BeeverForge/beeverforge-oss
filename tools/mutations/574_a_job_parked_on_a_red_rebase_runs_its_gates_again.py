@@ -45,9 +45,12 @@ MUTATIONS = [
      "            landing = finished = self._left_to_open = None\n",
      "            landing = None\n"),
     ("what the gate printed decides what the park is", MACHINE,
-     "            hold_cause=classify(absent).cause if absent else CODE,\n"
+     "            hold_cause=PROJECT if absent else CODE,\n"
      "            branch=branch, pr_url=pr), delivered, left)\n",
      "            branch=branch, pr_url=pr), delivered, left)\n"),
+    ("a gate that could not run there is called the change's fault", MACHINE,
+     "            hold_cause=PROJECT if absent else CODE,\n",
+     "            hold_cause=CODE,\n"),
     ("a gate that could not run is a park that names no gate", MACHINE,
      "        absent = _never_ran_reason(delivered.validations)\n",
      "        absent = \"\"\n"),
