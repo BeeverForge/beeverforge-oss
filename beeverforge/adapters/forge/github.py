@@ -58,6 +58,7 @@ from beeverforge.adapters.github_cli import (
 )
 from beeverforge.adapters.rate_limit import rate_limited, redact
 from beeverforge.contracts.checks import OLDER_HEAD
+from beeverforge.util.bounded import BoundedDict
 
 log = logging.getLogger("beeverforge.forge.github")
 
@@ -300,16 +301,14 @@ _NO_ACTIONS_READ = (
     "Repository permissions and accept it on the installation (docs/setup/github.md)")
 
 #: The pull requests this process already said it about: a poll every two minutes builds a new
-#: adapter each time. Bounded, oldest out first.
-_SAID_NO_ACTIONS_READ: dict[str, None] = {}
+#: adapter each time.
+_SAID_NO_ACTIONS_READ: BoundedDict[str, bool] = BoundedDict(1000)
 
 
 def _say_no_actions_read(pr: str) -> None:
     if pr in _SAID_NO_ACTIONS_READ:
         return
-    while len(_SAID_NO_ACTIONS_READ) >= 1000:
-        del _SAID_NO_ACTIONS_READ[next(iter(_SAID_NO_ACTIONS_READ))]
-    _SAID_NO_ACTIONS_READ[pr] = None
+    _SAID_NO_ACTIONS_READ[pr] = True
     log.warning("BEEVERFORGE_GH_NO_ACTIONS_READ %s: %s", pr, _NO_ACTIONS_READ)
 
 

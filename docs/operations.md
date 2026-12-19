@@ -384,7 +384,7 @@ JSON
   a person instead of being repaired from its log. The worker's log says so once per pull request
   (`BEEVERFORGE_GH_NO_ACTIONS_READ`), and `beeverforge doctor` says it on a `ci_read` line. The
   full table, which asks for Actions at the level the re-run of a failed job needs, is in
-  [setup/github.md](setup/github.md).
+  [docs/setup/github.md](setup/github.md).
 - **Enable repo "Allow auto-merge"** — `gh api -X PATCH repos/<owner>/<repo> -f
   allow_auto_merge=true`. Without it, `gh pr merge --auto` cannot arm and the merge fails
   ("base branch policy prohibits the merge") the moment required CI is still pending — the job
