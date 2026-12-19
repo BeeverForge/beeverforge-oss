@@ -20,15 +20,15 @@ MUTATIONS = [
     # ── each vendor's shape ─────────────────────────────────────────────────────────────────────
     # re-pinned 2026-10-20 (#822): the owner is typed on the board's own credential first
     ("a user-owned GitHub board links to /orgs/ — the 404 this line already shipped", GH,
-     '        return f"https://{_gh_host()}/{kind}/{self.owner}/projects/{self.number}"',
-     '        return f"https://{_gh_host()}/orgs/{self.owner}/projects/{self.number}"'),
+     '        return f"https://{github_host.host()}/{kind}/{self.owner}/projects/{self.number}"',
+     '        return f"https://{github_host.host()}/orgs/{self.owner}/projects/{self.number}"'),
 
     ("…and the reverse: an org board links to /users/", GH,
-     "{_gh_host()}/{kind}/", "{_gh_host()}/users/"),
+     "{github_host.host()}/{kind}/", "{github_host.host()}/users/"),
 
+    # re-pinned 2026-12-19 (#524): every GitHub adapter asks `github_host.host` now
     ("a GitHub Enterprise board links to public github.com", GH,
-     '    return (os.environ.get("GH_HOST") or os.environ.get("GITHUB_HOST") '
-     'or "github.com").strip()', '    return "github.com"'),
+     "https://{github_host.host()}/{kind}/", "https://github.com/{kind}/"),
 
     ("an Azure board with no team invents one", ADO,
      "        if not self._team:\n            return base",

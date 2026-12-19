@@ -1886,18 +1886,28 @@ def _finding_of(res: AgentRunResult) -> RefinementFinding | None:
     """The builder's missing-material block in its FINAL message, or None — every credential in its
     words shown as withheld (#197), because the finding reaches the card and the hold note.
 
-    The final message whole (`final_text`). The raw output only for a harness whose stream is plain
-    text, which has no final message to read apart: in a stream of events, a block a tool printed
-    while the agent read a file is the file's, and never the builder's own."""
-    said = final_text(res)
-    texts = [said]
-    if said == (res.summary or ""):
-        texts.append(res.raw_output or "")
-    for text in texts:
+    Read where `_builders_words` says."""
+    for text in _builders_words(res):
         found = parse_missing_material(text, withhold=_without_credentials)
         if found is not None:
             return found
     return None
+
+
+def _decision_of(res: AgentRunResult) -> DecisionRequest | None:
+    """The question a stopped builder asked (`parse_decision`), or None: read where
+    `_builders_words` says, as its missing-material block is."""
+    return next(filter(None, map(parse_decision, _builders_words(res))), None)
+
+
+def _builders_words(res: AgentRunResult) -> list[str]:
+    """Where a block the builder wrote may be, best first.
+
+    The final message whole (`final_text`). The raw output only for a harness whose stream is plain
+    text, which has no final message to read apart: in a stream of events, a block a tool printed
+    while the agent read a file is the file's, and never the builder's own."""
+    said = final_text(res)
+    return [said, res.raw_output or ""] if said == (res.summary or "") else [said]
 
 
 def spec_verdict(ticket: Ticket) -> str:
@@ -3364,7 +3374,7 @@ class JobRunner:
             # push through a stop the executor made on purpose. ok=False only — a finished run
             # that happens to contain a fenced block is judged by its diff, not its prose.
             if not agent_result.ok and agent_result.pause_reason is None:
-                dr = parse_decision(agent_result.raw_output or agent_result.summary)
+                dr = _decision_of(agent_result)
                 if dr is not None:
                     dr = _decision_withheld(dr)  # the ticket, the result and the panel (#197)
                     dr.stage = dr.stage or "execute"
@@ -6769,11 +6779,13 @@ class JobRunner:
             # WHOLE, NOT CUT AT 120 CHARACTERS like the handler below: the remedy is at the end
             log.warning("BEEVERFORGE_KNOWLEDGE_GATE_SKIPPED ticket=%s (%s)", ticket.id, exc)
             result.knowledge_note = f"could not run — {exc}; nothing was judged"
+            result.knowledge_unreadable = True
             return
         except Exception as exc:  # noqa: BLE001 — the gate informs or parks; it never crashes a job
             log.warning("BEEVERFORGE_KNOWLEDGE_GATE_SKIPPED ticket=%s (%s)", ticket.id,
                         str(exc)[:160])
             result.knowledge_note = f"could not run ({str(exc)[:120]}) — nothing was judged"
+            result.knowledge_unreadable = True
             return
         finally:
             if bundle is not None:

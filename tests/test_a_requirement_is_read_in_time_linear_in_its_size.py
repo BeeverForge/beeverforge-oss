@@ -20,7 +20,6 @@ what machine load cannot move, so these tests run in the unit gate, with neighbo
 
 from __future__ import annotations
 
-import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -35,45 +34,11 @@ from beeverforge.product.corpus import (
 )
 from beeverforge.product.index import items
 from beeverforge.product.index.items import _HEADER_LINE
+from tests.linear_growth import linear as _linear
 
 #: the smaller size; the larger is four times it. The old patterns took 5–15 ms at this size and
 #: 60–200 ms at four times it, so a regression fails in well under a second of reading.
 N = 1_000
-#: linear work grows about 4×, quadratic about 16×
-LINEAR_AT_MOST = 8.0
-#: a reading shorter than this is mostly the clock; the small size is repeated until it is longer
-CALIBRATED = 0.02
-
-
-def _seconds(read: Callable[[str], object], text: str, reps: int) -> float:
-    """The processor time `reps` reads of `text` took."""
-    since = time.process_time()
-    for _ in range(reps):
-        read(text)
-    return time.process_time() - since
-
-
-def _growth(read: Callable[[str], object], make: Callable[[int], str], n: int) -> float:
-    """How many times longer `read` takes on `make(4 * n)` than on `make(n)`: the least of three
-    tries each, the larger stopping at its first try under `LINEAR_AT_MOST`, since a reading is
-    only ever made longer by what else the machine does, never shorter."""
-    small, large = make(n), make(4 * n)
-    reps = 1
-    while (first := _seconds(read, small, reps)) < CALIBRATED:
-        reps *= 2
-    base = max(min([first] + [_seconds(read, small, reps) for _ in range(2)]), 1e-9)
-    ratio = float("inf")
-    for _ in range(3):
-        ratio = min(ratio, _seconds(read, large, reps) / base)
-        if ratio < LINEAR_AT_MOST:
-            break
-    return ratio
-
-
-def _linear(read: Callable[[str], object], make: Callable[[int], str], n: int = N) -> None:
-    ratio = _growth(read, make, n)
-    assert ratio < LINEAR_AT_MOST, (
-        f"4× the input took {ratio:.1f}× the processor time; linear is about 4, quadratic 16")
 
 
 def _requirement(text: str):

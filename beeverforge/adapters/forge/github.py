@@ -1,19 +1,19 @@
 """GitHubForge — branches, PRs, reviews, merges via the `gh` CLI (v1).
 
-Runs as the bot when a token is provided (GH_TOKEN in the subprocess env); falls
-back to ambient `gh` auth otherwise (dev only).
+Runs as the bot when a token is provided (in the subprocess env, under the name `gh`
+reads for the host: `github_host.gh_env`); falls back to ambient `gh` auth otherwise (dev only).
 """
 
 from __future__ import annotations
 
 import logging
-import os
 import re
 import subprocess
 import time
 import urllib.parse
 from collections.abc import Callable
 
+from beeverforge.adapters import github_host
 from beeverforge.adapters.forge.base import (
     ADDED,
     CHANGED,
@@ -71,7 +71,8 @@ def discover_token() -> str | None:
     commit as them. The generator says so in its remaining-steps list rather than here, because
     this function's job is only to answer whether one exists."""
     try:
-        done = subprocess.run(["gh", "auth", "token"], capture_output=True, text=True, timeout=15)
+        done = subprocess.run(["gh", "auth", "token"], capture_output=True, text=True, timeout=15,
+                              env=github_host.gh_env(None))
     except (OSError, subprocess.SubprocessError):
         return None
     return (done.stdout or "").strip() or None if done.returncode == 0 else None
@@ -334,10 +335,7 @@ class GitHubForge(ForgeAdapter):
         return credential_of(self)
 
     def _env(self) -> dict[str, str]:
-        env = dict(os.environ)
-        if self.token:
-            env["GH_TOKEN"] = self.token
-        return env
+        return github_host.gh_env(self.token)
 
     def _env_or_refusal(
             self, args: list[str]) -> dict[str, str] | subprocess.CompletedProcess[str]:
@@ -402,7 +400,7 @@ class GitHubForge(ForgeAdapter):
         # GitHub scheme: the token is the password for the x-access-token user.
         if not self.token:
             return None
-        return f"https://x-access-token:{self.token}@github.com/{self.repo}.git"
+        return f"https://x-access-token:{self.token}@{self._host()}/{self.repo}.git"
 
     def authenticated_url(self, url: str) -> str:
         """`url` with this adapter's token as the x-access-token password — if it is on THIS
@@ -424,10 +422,7 @@ class GitHubForge(ForgeAdapter):
 
     def _host(self) -> str:
         """Which GitHub this adapter is talking to — github.com, or an Enterprise deployment."""
-        import os
-
-        return (os.environ.get("GH_HOST") or os.environ.get("GITHUB_HOST")
-                or "github.com").strip().lower()
+        return github_host.host()
 
     def clone_url(self, repo: str, *, token: str | None) -> str:
         """`https://x-access-token:<token>@<host>/<owner>/<name>.git`, or the plain URL.

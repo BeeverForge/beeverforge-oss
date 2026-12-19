@@ -516,6 +516,9 @@ names none. A provider that refuses a repository, its preview or the context rep
 that the failed step, with the remedy, and the rest still run. Anything else stops the run, and
 the journal's last line says where. A run where a repository or a preview failed and nothing
 else changed says so, and never that everything was already there.
+An onboarding on the worker has six hours. One that passes them, or is cancelled, ends the proof
+or the agent pass it is in, starts nothing else, and its journal's last line says what it did not
+reach. Ask again to go on.
 
 ### The manual session — when the developers are in the room
 

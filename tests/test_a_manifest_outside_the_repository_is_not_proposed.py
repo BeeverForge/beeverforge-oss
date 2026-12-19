@@ -208,7 +208,7 @@ def onboarding(tmp_path, monkeypatch):
     from contextlib import contextmanager
 
     @contextmanager
-    def _fake_probes(view, image, *, repo_path=None, manifest=None, key=None):
+    def _fake_probes(view, image, *, repo_path=None, manifest=None, key=None, **_kw):
         yield {"repo_path": repo_path, "key": key}
 
     class _Proof:

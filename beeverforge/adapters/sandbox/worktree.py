@@ -863,6 +863,9 @@ _FORGE_CRED_VARS = (
     "BEEVERFORGE_TRACKER_TOKEN",
     "GH_TOKEN",
     "GITHUB_TOKEN",
+    # …and the two names `gh` reads the same token under on a GitHub Enterprise Server (#524)
+    "GH_ENTERPRISE_TOKEN",
+    "GITHUB_ENTERPRISE_TOKEN",
     "BEEVERFORGE_GH_APP_KEY",
     "BEEVERFORGE_GH_APP_KEY_CONTENT",
     "BEEVERFORGE_GH_APP_ID",

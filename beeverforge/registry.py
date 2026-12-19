@@ -209,7 +209,8 @@ def installation_scope_line(by_owner: dict[str, list[str]],
                             installed: tuple[str | None, str] | None, *,
                             used_instead: tuple[str, ...] = (),
                             app_incomplete: bool = False) -> tuple[bool, str, str]:
-    """`(ok, message, remedy)` for `beeverforge doctor`'s `installation_scope` line (#743). Pure.
+    """`(ok, message, remedy)` for `beeverforge doctor`'s `installation_scope` line (#743). Asks
+    nobody: it reads what it is handed, and the GitHub host this deployment names (#151).
 
     `by_owner` is `owners_by_project` over the WHOLE registry, because the installation is the
     deployment's and not one project's. `installed` is `credentials.app_installation_account()`:
@@ -252,10 +253,12 @@ def installation_scope_line(by_owner: dict[str, list[str]],
                 "deployment, so no installation was asked which organisation it is on", "")
     login, reason = installed
     if login is None:
+        from beeverforge.adapters.github_host import api_address
+
         return (False, f"the GitHub App installation could not be read: {reason}",
                 "check that BEEVERFORGE_GH_APP_ID, the App's private key and "
                 "BEEVERFORGE_GH_APP_INSTALLATION_ID name one App and one of its installations, "
-                "and that this machine reaches api.github.com — docs/setup/github.md")
+                f"and that this machine reaches {api_address()} — docs/setup/github.md")
     if not by_owner:
         return (True, f"the GitHub App installation is on {login}; no project in this registry "
                 "names a GitHub organisation, so there was nothing to compare", "")
