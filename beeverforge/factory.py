@@ -710,7 +710,7 @@ def drain_queued_effects(project, *, tracker_for, clock=None) -> int:
 
 
 def build_runner(project, issue: str, *, sandbox: str, image: str, review: bool, events=None,
-                 repo_key: str | None = None, change: int = 0, stop=None):
+                 repo_key: str | None = None, change: int = 0, branch_prefix: str = "", stop=None):
     """Assemble a JobRunner for one ticket: tracker + forge + agent + sandbox +
     reviewer + manifest + bot identity, credentials from env. `events` overrides the
     default journal (e.g. a Tee that also streams to stdout in a Fargate task).
@@ -722,6 +722,8 @@ def build_runner(project, issue: str, *, sandbox: str, image: str, review: bool,
 
     `change` is which change of the card the runner builds (#448 slice 4, `JobRunner.change`) —
     the branch's name follows it, so every runner of one job must be handed the same number.
+    `branch_prefix` is the other half of that name (#742, `JobParams.branch_prefix`), for the same
+    reason the job's own and not read from the environment here; "" is the product's.
 
     `stop` is the job's `Stop`, which the runner and its box are told of (`JobRunner.hears`): the
     box then ends what each pass leaves running (#455). A driver that hands one ends the work when
@@ -782,6 +784,7 @@ def build_runner(project, issue: str, *, sandbox: str, image: str, review: bool,
     runner = JobRunner(
         project=project,  # ADR-0027: the gate needs to know whose board this is
         change=change,  # #448 slice 4: which change of the card — it names the branch
+        branch_prefix=branch_prefix,  # #742: the prefix this job was started under
         # what the journal says the pass runs in: nothing, for a box that runs no image (#694)
         box_image=image if installed_box_traits(sandbox).honours_image else "",
         # the REGISTRY decides which provider — the factory composes a runner, it does not pick

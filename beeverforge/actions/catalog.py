@@ -1214,6 +1214,8 @@ async def _scan(*, project: str, by: Actor) -> Outcome:
         return refused(INVALID, why, started=[], skipped=todo, todo=todo, running=running)
     try:
         scan_image = resolve_box_image(proj, sandbox=scan_sandbox)
+        # …and the prefix this deployment asks for its job branches is one (#742), before any card
+        namespace.job_branch_prefix()
     except ValueError as exc:
         return refused(INVALID, str(exc), started=[], skipped=todo, todo=todo, running=running)
 
@@ -1226,7 +1228,9 @@ async def _scan(*, project: str, by: Actor) -> Outcome:
     not_ready: list[str] = []
     #: …and the ones somebody took out of the queue while they were being checked
     taken_out: list[str] = []
-    from beeverforge.runtime import authorised
+    #: why a card was left for the next scan: its open pull request could not be asked about (#742)
+    unread_pull_requests: list[str] = []
+    from beeverforge.runtime import authorised, job_branch
     from beeverforge.runtime import ready as _ready
     try:
         for issue in todo:
@@ -1265,10 +1269,18 @@ async def _scan(*, project: str, by: Actor) -> Outcome:
                 taken_out.append(issue)
                 continue
             try:
+                prefix = await asyncio.to_thread(job_branch.for_a_new_job, proj, issue)
+            except job_branch.PullRequestUnread as exc:
+                log.warning("BEEVERFORGE_JOB_BRANCH_UNREAD %s#%s: %s", proj.name, issue, exc)
+                skipped.append(issue)
+                unread_pull_requests.append(str(exc))
+                continue
+            try:
                 await client.start_workflow(
                     "JobWorkflow",
                     JobParams(project=proj.name, issue=issue, sandbox=scan_sandbox,
                               image=scan_image, adjust_passes=proj.adjust_passes,
+                              branch_prefix=prefix,  # #742
                               shared_board=shared_board(proj)),  # #749
                     id=f"beeverforge-{proj.name}-{issue}", task_queue=TASK_QUEUE,
                 )
@@ -1297,12 +1309,15 @@ async def _scan(*, project: str, by: Actor) -> Outcome:
             msg += f" — {len(skipped)} left in TO-DO ({held})."
     elif turned_away or not_ready or taken_out or waiting_on_a_card or overlaps:
         msg = "Nothing was started."
+    elif unread_pull_requests:
+        msg = "Nothing was started."
     else:
         msg = "All TO-DO items are already running."
     unverified = ("" if not not_ready else
                   " Not started, not verified before the lane — each told why, or checked again "
                   "at the next pickup: " + ", ".join("#" + r.lstrip("#") for r in not_ready)
                   + ".")
+    held_said += "".join(f" {why}" for why in unread_pull_requests)
     return done(msg + away + unverified + held_said, started=started, skipped=skipped,
                 todo=todo, running=running, turned_away=turned_away, not_ready=not_ready,
                 overlaps={ref: {"behind": h.behind, "area": h.area, "unread": h.unread,
@@ -1556,8 +1571,11 @@ async def _the_lane_of_a_start(client, found, issue: str, *, by: Actor,
 async def _start_durable(found, issue: str, *, by: Actor, sandbox: str, promote: bool,
                          force: bool = False, as_it_is: str = "",
                          unverified: str = "") -> Outcome:
+    import asyncio
+
     from beeverforge.adapters.sandbox.registry import durable_refusal
     from beeverforge.factory import resolve_box_image
+    from beeverforge.runtime import job_branch
     from beeverforge.runtime.claims import shared_board
     from beeverforge.runtime.temporal.io import JobParams
 
@@ -1583,10 +1601,14 @@ async def _start_durable(found, issue: str, *, by: Actor, sandbox: str, promote:
     try:
         params = JobParams(project=found.name, issue=issue, sandbox=sandbox, promote=promote,
                            image=resolve_box_image(found, sandbox=sandbox),
+                           branch_prefix=await asyncio.to_thread(  # #742
+                               job_branch.for_a_new_job, found, issue),
                            adjust_passes=found.adjust_passes,
                            shared_board=shared_board(found))  # #749
     except ValueError as exc:
         return refused(INVALID, str(exc))
+    except job_branch.PullRequestUnread as exc:
+        return refused(UNAVAILABLE, str(exc))
     bad, forced_note = await _the_lane_of_a_start(client, found, issue, by=by, force=force)
     if bad is not None:
         return bad
@@ -2759,7 +2781,7 @@ async def _recheck(*, project: str, issue: str, by: Actor) -> Outcome:
     name rather than watching a deploy that has not happened."""
     import asyncio
 
-    from beeverforge.namespace import job_branch
+    from beeverforge.runtime.job_branch import pull_request_of
     from beeverforge.runtime.temporal import TASK_QUEUE
     from beeverforge.util.causes import first_message
 
@@ -2777,7 +2799,7 @@ async def _recheck(*, project: str, issue: str, by: Actor) -> Outcome:
         return refused(INVALID, f"{proj.name} declares no deploy to watch (`post_merge_deploy`), "
                                 f"so there is nothing to check again.")
     try:
-        pr = await asyncio.to_thread(forge.pr_for_head, job_branch(issue))
+        pr, _ = await asyncio.to_thread(pull_request_of, proj, issue, forge)
         merged = bool(pr) and await asyncio.to_thread(forge.pr_merged, pr=pr)
     except Exception as exc:  # noqa: BLE001 — the forge not answering is said, not guessed
         return refused(UNAVAILABLE, f"the forge did not answer about #{issue}'s pull request "
@@ -3654,7 +3676,8 @@ async def _diagnose(*, project: str, issue: str, by: Actor) -> Outcome:
             f"A diagnosis costs an agent pass and a checkout; ask when it parks.")
 
     # THE BRANCH OF THE CHANGE THAT PARKED, as the workflow clones it (`job_branch(issue,
-    # change=params.change)`): the job says which change it is on in its park, from the second on.
+    # change=params.change)`): the job says which change it is on in its park, from the second on,
+    # and the prefix it was started under when that is not the product's own (#742).
     try:
         change = int(act.get("change") or 0)
     except (TypeError, ValueError):
@@ -3666,7 +3689,8 @@ async def _diagnose(*, project: str, issue: str, by: Actor) -> Outcome:
                                  note=diagnosis.with_the_whole_cause(
                                      str(act.get("note") or ""),
                                      await _the_whole_failure_of(client, found.name, ref)),
-                                 branch=job_branch(ref, change=change))
+                                 branch=job_branch(ref, change=change,
+                                                   prefix=str(act.get("branch_prefix") or "")))
     if ho is None:
         return refused(
             FAILED,
@@ -9631,8 +9655,8 @@ async def _delivered_by_a_later_run(proj, tracker, board, issue: str, *,
 
     from beeverforge.contracts.refs import canonical_ref
     from beeverforge.lifecycle import CardEvent, reading
-    from beeverforge.namespace import job_branch
     from beeverforge.runtime import later_deploy
+    from beeverforge.runtime.job_branch import pull_request_of
     from beeverforge.util.causes import first_message
 
     ref = canonical_ref(issue)
@@ -9652,7 +9676,7 @@ async def _delivered_by_a_later_run(proj, tracker, board, issue: str, *,
     if watch is None:
         return {**out, "why": "the project declares no deploy to watch"}
     try:
-        pr = await asyncio.to_thread(forge.pr_for_head, job_branch(ref))
+        pr, _ = await asyncio.to_thread(pull_request_of, proj, ref, forge)
         merge = await asyncio.to_thread(forge.merge_commit_sha, pr=pr) if pr else None
     except Exception as exc:  # noqa: BLE001 — said; looked at again next round
         return {**out, "why": f"the forge did not answer about its pull request "

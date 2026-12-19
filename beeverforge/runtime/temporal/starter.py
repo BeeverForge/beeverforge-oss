@@ -120,6 +120,15 @@ async def main() -> None:
         ready.force(project, args.issue, by="the command line", digest=endings.digest(
             _tracker_for(project).get_ticket(args.issue)))
 
+    # THE PREFIX OF THE JOB'S BRANCH (#742), refused in a sentence and never in a traceback
+    from beeverforge.namespace import BadJobBranchPrefix
+    from beeverforge.runtime import job_branch
+
+    try:
+        prefix = job_branch.for_a_new_job(project, args.issue)
+    except (BadJobBranchPrefix, job_branch.PullRequestUnread) as exc:
+        raise logs.exiting(log, "starter: " + str(exc)) from None
+
     wf_id = f"beeverforge-{args.project}-{args.issue}"
     handle = await client.start_workflow(
         JobWorkflow.run,
@@ -130,6 +139,7 @@ async def main() -> None:
             image=resolve_box_image(ProjectRegistry().get(args.project), sandbox=args.sandbox),
             adjust_passes=ProjectRegistry().get(args.project).adjust_passes,  # #448
             shared_board=shared_board(ProjectRegistry().get(args.project)),  # #749
+            branch_prefix=prefix,
         ),
         id=wf_id,
         task_queue=TASK_QUEUE,

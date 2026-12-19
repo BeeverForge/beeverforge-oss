@@ -101,6 +101,8 @@ class BoxConfig:
     #: change of the card this box builds — it names the branch (`namespace.job_branch`)
     another_pass: str = ""
     change: int = 0
+    #: #742: the prefix of that branch, as the job was started under it; "" the product's own
+    branch_prefix: str = ""
     #: K7: what people said on the card since its last ending — `{author, created_at, body}` —
     #: read on the worker (`activities._the_said_env`), handed to the run's brief
     said_since: list = field(default_factory=list)
@@ -200,6 +202,9 @@ def config_from_env(env: dict[str, str]) -> BoxConfig:
         decision=env.get("BEEVERFORGE_DECISION") or "",
         another_pass=env.get("BEEVERFORGE_ANOTHER_PASS") or "",
         change=_a_count(env.get("BEEVERFORGE_CHANGE")),
+        # WHAT THE WORKER HANDED, never `BEEVERFORGE_JOB_BRANCH_PREFIX` from this machine's own
+        # environment: the job started under one prefix and every pass of it works on that branch
+        branch_prefix=env.get("BEEVERFORGE_BRANCH_PREFIX") or "",
         said_since=_said(env.get("BEEVERFORGE_SAID_SINCE")),
         names_tests=env.get("BEEVERFORGE_NAMES_TESTS") == "1",
         tried_again=(_a_count(env["BEEVERFORGE_TRIED_AGAIN"])
@@ -225,9 +230,12 @@ def _said(raw: str | None) -> list:
 
 
 def _of_the_change(cfg: BoxConfig) -> dict:
-    """`build_runner`'s change number, ONLY for a later change of the card (#448 slice 4): a box
+    """`build_runner`'s change number, ONLY for a later change of the card (#448 slice 4), and the
+    prefix of its branch, ONLY for a job that started under another than the product's (#742): a box
     building a card's first change calls the runner exactly as every box before it did."""
-    change = getattr(cfg, "change", 0)
+    change, prefix = getattr(cfg, "change", 0), getattr(cfg, "branch_prefix", "")
+    if prefix:
+        return {"change": change, "branch_prefix": prefix}
     return {"change": change} if change else {}
 
 

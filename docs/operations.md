@@ -338,7 +338,9 @@ merge; what it does not settle holds for a human — it never crashes.
 
 ### Branches the platform creates in a driven repo
 
-- `beeverforge/<issue>` — one per ticket, squash-merged then deleted. Expected.
+- `beeverforge/<issue>` — one per ticket, squash-merged then deleted. Expected. A deployment that sets
+  `BEEVERFORGE_JOB_BRANCH_PREFIX` has `<its prefix>/<issue>` instead
+  ([configuration](reference/configuration.md)).
 
 ### What the platform writes into a project's CONTEXT repository (never the driven repo)
 
