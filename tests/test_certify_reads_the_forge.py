@@ -35,6 +35,7 @@ from beeverforge.adapters.forge.github import GitHubForge
 from beeverforge.adapters.forge.local import LocalForge
 from beeverforge.certify import controls as c
 from beeverforge.certify import pack
+from beeverforge.contracts.forge_capabilities import can
 from tests import certify_bed as bed
 from tests.test_certify_controls_answer_from_what_was_read import (
     PROTECTED,
@@ -387,6 +388,7 @@ def test_azure_policies_that_could_not_be_read_are_no_answer():
 def test_azure_never_reads_a_credential_s_scopes_and_says_so_without_asking():
     f = _ado([])
 
+    assert not can(f, "credential_permissions"), "its adapter declares what it cannot read"
     assert base.credential_permissions_of(f) is None
     assert f.fake.calls == [], "a read was made that cannot answer"
 

@@ -62,6 +62,7 @@ def look(forge, *, run: str, expected, within: float = WITHIN,
          clock: Callable[[], float] = time.monotonic) -> Seen:
     """What `run` (its id) published, against `expected` (`contracts.run.ExpectedArtefact`s)."""
     from beeverforge.adapters.forge.base import lists_a_run
+    from beeverforge.contracts.forge_capabilities import cannot
 
     wanted = [(int(e.criterion), list(e.names)) for e in expected or ()]
     if not wanted:
@@ -73,7 +74,7 @@ def look(forge, *, run: str, expected, within: float = WITHIN,
     if not str(run or "").strip():
         return nobody_could_tell("the watch does not know which run went green")
     if not lists_a_run(forge):
-        return nobody_could_tell("this forge cannot list what a run published")
+        return nobody_could_tell(cannot(forge, "run_contents", instead=False))
     until = clock() + within
     try:
         rows = forge.run_artefacts(run=str(run))

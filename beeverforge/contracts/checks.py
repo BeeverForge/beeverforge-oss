@@ -78,6 +78,9 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from beeverforge.contracts.forge_capabilities import asked, can, cannot
+from beeverforge.contracts.forge_capabilities import declared as says_what_it_can_do
+
 log = logging.getLogger("beeverforge.checks")
 
 #: What a check is ABOUT. `code` can be fixed by editing files; `process` is settled by a person on
@@ -426,6 +429,13 @@ def read(forge: object, pr: str) -> list[Check]:
              and (c.kind == CODE if typed else c.kind != PROCESS)]
     declared = declared_checks(forge)
     ordinary = [c for c in blind if c.name not in declared]
+    if typed and says_what_it_can_do(forge) is not None and not can(forge, "check_findings"):
+        # A STATUS ANOTHER APP POSTED, on a forge that cannot read what it found (#1299): the stop
+        # names what is missing, not only that there is no log
+        for c in checks:
+            if (c.blocking and c.failing and c.kind == UNKNOWN and not c.evidence.strip()
+                    and not c.cause):
+                c.cause = cannot(forge, "check_findings", instead=False)
     for c in blind:
         if c.name in declared:
             c.declared = True
@@ -451,6 +461,13 @@ def declared_checks(forge: object) -> dict:
     return got if isinstance(got, dict) else {}
 
 
+def reads_findings(forge: object) -> bool:
+    """Whether `forge` can read the findings of a review check. Its class is asked too, because a
+    `MagicMock` answers every attribute and a test double can read nothing."""
+    return (callable(getattr(type(forge), "check_findings_why", None))
+            and can(forge, "check_findings"))
+
+
 def tell_declared_checks(forge: Any, manifest: object) -> Any:
     """`forge`, told which checks `manifest` declared a place for the findings of — the one door
     both readers of the checks go through, the worker's (`read_ci_checks`, the repair gate) and
@@ -459,7 +476,7 @@ def tell_declared_checks(forge: Any, manifest: object) -> Any:
     ONLY A FORGE THAT CAN READ FINDINGS (`check_findings_why`) IS TOLD, and only when the manifest
     declares one: every other forge, and every project with no `checks:`, is handed back exactly
     as it came, so its decisions are what they were."""
-    if not callable(getattr(type(forge), "check_findings_why", None)):
+    if not reads_findings(forge):
         return forge
     declared = {name: d for name, d in (getattr(manifest, "checks", None) or {}).items()
                 if getattr(d, "findings", "") == "comment"}
@@ -474,8 +491,8 @@ def _findings_of(forge: object, pr: str, name: str) -> tuple[str, str]:
     A forge that cannot read them answers `""` with no cause (Azure DevOps, the local forge), and
     the decision stays an ask. A forge READ THAT FAILS is not "no findings": it is said as what
     it is, so the card names the cause."""
-    reader = getattr(forge, "check_findings_why", None)
-    if not callable(reader):
+    reader = asked(forge, "check_findings_why")
+    if reader is None:
         return "", ""
     try:
         text, why = reader(pr=pr, name=name)
