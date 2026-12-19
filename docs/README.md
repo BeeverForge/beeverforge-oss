@@ -24,6 +24,7 @@ page — and a reader had to guess which one was current. There is now exactly o
 | [reference/cli.md](reference/cli.md) | every command, what it does, when you need it |
 | [reference/configuration.md](reference/configuration.md) | the manifest, the registry, the environment — who owns which setting |
 | [reference/health.md](reference/health.md) | `/api/v1/health` for a monitor: every check of the factory and of each project, its threshold, and what to do when it alarms |
+| [reference/limits.md](reference/limits.md) | every fixed bound that cuts a text or stops work: its value, what happens when it is reached, who is told, and the setting if there is one |
 | [reference/metrics.md](reference/metrics.md) | the `job` rows (attempt or ending) and the `card_transition` rows (transition or effect): what to count, and by which field |
 | [reference/product-role.md](reference/product-role.md) | switching on the product owner: context repo, per-person tokens, the release gate |
 | [reference/product-role-evaluation.md](reference/product-role-evaluation.md) | the product role's evaluation battery: writing its questions, running it, reading a score |
