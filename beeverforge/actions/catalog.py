@@ -2001,32 +2001,50 @@ def _holds_the_approver_role(subject, allowed: list[str]) -> bool:
     return subject.id in names or any(group in names for group in subject.groups)
 
 
+def _signs_in_by_redirect(provider: object) -> bool:
+    """Whether `provider` signs a person in by sending the browser to an issuer (the OIDC row) —
+    the same question the panel's login routes ask (`api/app.py::_login_provider`). Such a
+    provider's step-up reads the credential its own login left, not a word typed now."""
+    return hasattr(provider, "begin_login") and hasattr(provider, "finish_login")
+
+
 def _step_up_refusal(by: Actor, *, proof: str) -> Outcome | None:
     """`None` when this deployment asks for no step-up or the person satisfied it; otherwise the
-    refusal. A provider that cannot ask is a refusal too, never a wave-through."""
+    refusal. A provider that cannot ask is a refusal too, never a wave-through.
+
+    ASKED THROUGH THE PORT'S OWN `ask_step_up` (`identity/base.py`), which never raises and turns
+    a provider's failure or a wrong answer into `refused`. WHAT THE PROVIDER READS AS PROOF: the
+    `proof` the caller typed (the local row's password again); else, for a provider that signs
+    people in by redirect, the credential this person presented (the OIDC row's id_token, whose
+    `auth_time` says when they last signed in). Never a session token offered as a password."""
     window = _step_up_window()
     if not window:
         return None
     from beeverforge.identity import build_identity
-    from beeverforge.identity.base import StepUp
-    from beeverforge.util.causes import first_message
+    from beeverforge.identity.base import SATISFIED, ask_step_up
 
+    subject = by.subject
+    if subject is None:
+        return refused(DENIED, "a production release is approved by a named person — sign in "
+                               "with your own credential")
     try:
-        ask = getattr(build_identity(), "step_up", None)
-        answer = (ask(by.subject, credential=by.credential, within=window, proof=proof)
-                  if ask else StepUp("unavailable", "this deployment's identity provider cannot "
-                                                    "ask a person to prove who they are again"))
-    except Exception as exc:
-        log.warning("BEEVERFORGE_STEP_UP_FAILED %s", first_message(exc))
-        answer = StepUp("unavailable", "the identity provider could not be asked")
-    if answer.satisfied:
+        provider = build_identity()
+    except (ValueError, TypeError) as exc:
+        log.error("BEEVERFORGE_STEP_UP_UNAVAILABLE the identity provider could not be built: %s",
+                  exc)
+        return refused(UNAVAILABLE, f"production needs a step-up within {window} seconds and the "
+                                    f"identity provider could not be built — {exc} (tell the "
+                                    f"operator)")
+    presented = proof or (by.credential if _signs_in_by_redirect(provider) else "")
+    answer = ask_step_up(provider, subject, within=window, proof=presented)
+    if answer is None:
+        return refused(UNAVAILABLE, f"production needs a step-up within {window} seconds and "
+                                    f"this deployment's identity provider cannot ask a person to "
+                                    f"prove who they are again (tell the operator)")
+    if answer.status == SATISFIED:
         return None
-    if answer.state == "needed":
-        return refused(DENIED, f"production needs you to prove who you are again within the last "
-                               f"{window} seconds — {answer.how}")
-    return refused(UNAVAILABLE, f"production needs a step-up within {window} seconds and it "
-                                f"cannot be asked on this deployment — {answer.how} (tell the "
-                                f"operator)")
+    return refused(DENIED, f"production needs you to prove who you are again within the last "
+                           f"{window} seconds — {answer.reason}")
 
 
 def _who_approves(by: Actor, allowed: list[str], *, approver: str, password: str,

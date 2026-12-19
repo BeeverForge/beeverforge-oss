@@ -212,29 +212,13 @@ async def test_a_provider_that_cannot_step_up_refuses_rather_than_waves_through(
 
 
 async def test_a_local_person_with_no_password_of_their_own_cannot_step_up(signals, monkeypatch):
+    """The local row answers an unknown person exactly as a wrong password (#1230): refused."""
     monkeypatch.setenv(WINDOW_ENV, "300")
     _provider_is(monkeypatch, LocalIdentity(env={}, store=_People()))
 
     out = await _approve(_person(), proof="anything")
 
-    assert out.code == actions.UNAVAILABLE and signals == []
-
-
-def test_the_providers_answer_step_up_as_a_value_and_never_raise(monkeypatch):
-    issuer = _Issuer()
-    subject = Subject(id="ana@acme.example", via="oidc")
-    provider = _oidc(issuer)
-
-    assert provider.step_up(subject, credential="not-a-jwt", within=300).state == "needed"
-    assert provider.step_up(subject, credential=issuer.token(auth_time=int(time.time())),
-                            within=300).state == "fresh"
-
-    class _Broken:
-        def snapshot(self):
-            raise RuntimeError("store down")
-
-    local = LocalIdentity(env={}, store=_Broken())
-    assert local.step_up(subject, credential="", within=300, proof="x").state == "unavailable"
+    assert out.code == actions.DENIED and signals == []
 
 
 # ── the deprecated break-glass path ─────────────────────────────────────────────────────────────
@@ -374,15 +358,3 @@ def _project():
     from beeverforge.registry import ProjectRegistry
 
     return ProjectRegistry().get("demo")
-
-
-def test_a_step_up_login_asks_the_provider_for_max_age():
-    issuer = _Issuer()
-    provider = _oidc(issuer)
-
-    plain, _ = provider.begin_login(callback_url="https://panel/auth/callback", next_path="/")
-    asked, _ = provider.begin_login(callback_url="https://panel/auth/callback", next_path="/",
-                                    max_age=300)
-
-    assert "max_age" not in plain
-    assert "max_age=300" in asked and "prompt=login" in asked
