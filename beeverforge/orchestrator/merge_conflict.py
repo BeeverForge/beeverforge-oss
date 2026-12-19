@@ -32,7 +32,7 @@ _MARKER = r"^(<{7}|>{7})( |$)"
 _FILES_PER_COMMAND = 40
 
 #: What a hold quotes of git's own sentence.
-_SAID_CHARS = 300
+SAID_CHARS = 300
 
 #: The files no pass may change (`JobRunner._commit`): what the base changed there goes into the
 #: merge as git merged it, and nothing else does.
@@ -40,19 +40,20 @@ WORKFLOWS = ".github/workflows"
 
 
 def in_the_box(
-        sandbox: SandboxAdapter, ws: Workspace, command: str, what: str) -> tuple[int | None, str]:
+        sandbox: SandboxAdapter, ws: Workspace, command: str, what: str,
+        timeout: int = 120) -> tuple[int | None, str]:
     """One command in the box. `(None, why)` when the box raised (a timed-out daemon, a refused
     exec): the caller reads that as "could not", never as an answer."""
     try:
-        return sandbox.run(workspace=ws, command=command, timeout=120)
+        return sandbox.run(workspace=ws, command=command, timeout=timeout)
     except Exception as exc:  # noqa: BLE001 — a box that cannot answer is a step that failed
         log.warning("BEEVERFORGE_CONFLICT_GIT_FAILED could not %s in the box (%s)", what,
                     str(exc)[:160])
-        return None, str(exc)[:_SAID_CHARS]
+        return None, str(exc)[:SAID_CHARS]
 
 
-def _words(out: str) -> str:
-    return " ".join((out or "").split())[:_SAID_CHARS] or "no output"
+def words(out: str) -> str:
+    return " ".join((out or "").split())[:SAID_CHARS] or "no output"
 
 
 def unmerged(sandbox: SandboxAdapter, ws: Workspace) -> list[str] | None:
@@ -134,7 +135,7 @@ def latest_base(sandbox: SandboxAdapter, ws: Workspace, base: str, remote_url: s
         log.warning("BEEVERFORGE_CONFLICT_GIT_FAILED could not bring the base in (%s)",
                     str(exc)[:160])
         return Base(unread=f"the latest `{base}` could not be read: "
-                           f"{_words(str(exc).removeprefix('push failed: '))}")
+                           f"{words(str(exc).removeprefix('push failed: '))}")
 
 
 def workflow_entries(sandbox: SandboxAdapter, ws: Workspace) -> str | None:
@@ -183,15 +184,15 @@ def start(sandbox: SandboxAdapter, ws: Workspace, *, base: str, remote_url: str 
     if latest.unread:
         return Started(False, said=latest.unread)
     rc, out = in_the_box(sandbox, ws, f"{as_the_bot}{_MERGE}{latest.tip}",
-                          "merge the base into the branch")
+                         "merge the base into the branch")
     if rc not in (0, 1):
         return Started(False, said=f"git merge exited {rc if rc is not None else 'without an exit'}"
-                                   f": {_words(out)}")
+                                   f": {words(out)}")
     left = unmerged(sandbox, ws)
     if left is None:
         return Started(False, said="git could not list the files in conflict")
     if rc == 1 and not left:
-        return Started(False, said=f"git merge exited 1 with no file in conflict: {_words(out)}")
+        return Started(False, said=f"git merge exited 1 with no file in conflict: {words(out)}")
     workflows = workflow_entries(sandbox, ws)
     if workflows is None:
         return Started(False, said="git could not list the workflow files")
@@ -245,5 +246,5 @@ def put_back(sandbox: SandboxAdapter, ws: Workspace, tip: str) -> bool:
     if rc != 0:
         log.error("BEEVERFORGE_CONFLICT_TREE_NOT_CLEAN the branch could not be put back at %s "
                   "after a merge for a conflict pass (%s) — nothing was pushed", tip[:12],
-                  _words(out))
+                  words(out))
     return rc == 0

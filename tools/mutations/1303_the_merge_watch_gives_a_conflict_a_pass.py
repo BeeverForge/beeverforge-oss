@@ -75,7 +75,7 @@ MUTATIONS = [
      "        if False:\n"),
 
     ("the description is written again from what this job knows", MACHINE,
-     "        if watched:  # its description", "        if False:  # its description"),
+     "        elif watched:  # its description", "        elif False:  # its description"),
 
     ("a pass that pushed nothing is built again on a resume", PASS,
      "\"merge_refused\": not pushed}", "\"merge_refused\": False}"),

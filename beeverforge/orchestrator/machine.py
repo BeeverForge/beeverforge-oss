@@ -92,6 +92,7 @@ from beeverforge.observability import EventKind, EventSink, JobEvent, NullEventS
 from beeverforge.orchestrator import (
     base_red,
     base_red_hold,
+    derived_files,
     integration,
     merge_conflict,
     setup_failure,
@@ -6539,7 +6540,7 @@ class JobRunner:
 
         `watched` is a pull request the merge watch holds (`conflict_pass`): its automatic merge may
         be armed, and is withdrawn before anything no review has read is pushed under it."""
-        self._published_onto_the_base = False
+        self._published_onto_the_base, self._derived_rebuilt = False, ()
         read = len(result.agent_passes)  # the passes whose work the review that stands has read
         try:
             status = self.sandbox.rebase_onto_base(
@@ -6585,7 +6586,8 @@ class JobRunner:
                 return self._hold(ticket, owner, refused, JobState.ON_HOLD,
                                   branch=branch, pr_url=pr)
             self._published_onto_the_base = True
-            if (written := result.agent_passes[read:]) and (held := self._decided_again(
+            written = result.agent_passes[read:]
+            if (written or self._derived_rebuilt) and (held := self._decided_again(
                     ticket, owner, ws, pr, base, branch, result, written,
                     watched=watched)) is not None:
                 return held
@@ -6725,6 +6727,27 @@ class JobRunner:
                                        as_the_bot=_as_the_bot(self.bot))
         tried = (f"What was tried: the latest `{base}` merged into the branch for a builder pass"
                  " — ")
+        if started.ok and (commands := derived_files.commands_for(
+                self.manifest.derived_files, started.files)):
+            # ONLY DERIVED FILES: their commands settle it, with no model, before any pass is made
+            why = derived_files.settle(self, ticket, ws, tip, started, commands,
+                                       timeout=_VALIDATION_TIMEOUT)
+            ran = ", ".join(f"`{c}`" for c in commands)
+            if not why:
+                self._emit(ticket, "pr", f"{base} advanced and conflicts with this change only in "
+                           f"derived files, rebuilt by {ran} — the merge re-validated: "
+                           + ", ".join(f"`{f}`" for f in started.files), url=pr)
+                ws.base_commit = started.base_sha
+                return None
+            self._emit(ticket, "warning", f"the derived files in conflict were not settled by "
+                       f"{ran}: {why}", url=pr)
+            tried = (f"What was tried: the derived files rebuilt by {ran} ({why}), then the latest "
+                     f"`{base}` merged into the branch for a builder pass — ")
+            if not merge_conflict.put_back(self.sandbox, ws, tip):
+                return hold("the branch could not be put back between the two.")
+            started = merge_conflict.start(self.sandbox, ws, base=base,
+                                           remote_url=self.forge.push_remote(),
+                                           as_the_bot=_as_the_bot(self.bot))
         if not started.ok:
             return hold(f"that could not be done ({started.said}), and the branch is as it was.")
         passed = False
@@ -6867,13 +6890,17 @@ class JobRunner:
         published by now and its pull request says this reading, so a person judges what they open.
 
         WHERE A PERSON MERGES (`result.auto_merge` False on a watched pull request) the reading is
-        theirs to decide on, and only one that did not happen holds."""
+        theirs to decide on, and only one that did not happen holds.
+
+        NOTHING `written` IS A REBUILD OF DERIVED FILES (`derived_files`): the project's command
+        wrote it, so the verdict stands and no model is asked; every other question is."""
         had = set(getattr(self, "_inventory", None) or ()) - set(
             getattr(self, "_census_before", None) or ())
         result.touched_components, _ = self._validate(ws, ticket, only_read=True)
         self._record_risk(result)
         gone = sorted(had - set(self._inventory)) if self._inventory is not None else []
-        result.review, held, unread = None, None, ""
+        held, unread = None, ""
+        result.review = None if written else result.review
         diff = self._pr_diff(ws, base)
         if diff is None:
             result.diff_unreadable = True
@@ -6882,7 +6909,7 @@ class JobRunner:
             _what_the_diff_holds(result, diff)
             try:
                 held = self._read_again(ticket, owner, ws, branch, result, diff,
-                                        f"after {written[-1].kind}", pr)
+                                        f"after {written[-1].kind}", pr) if written else None
             except Exception as exc:  # a review that could not run admits nothing
                 result.review = None
                 unread = ("the new review could not run: "
@@ -6893,7 +6920,9 @@ class JobRunner:
             unread = "the new review stopped at a usage limit"
         self._charged(result)
         self._unless_stopped("set_pr_body after a new review")
-        if watched:  # its description says more than this job knows: only the reading is replaced
+        if not written:
+            pass  # its description says what was read, and that is what stands
+        elif watched:  # its description says more than this job knows: only the reading is replaced
             self._republish_review(pr, review=result.review, account_passes=written, ticket=ticket)
         elif self.forge.set_pr_body(pr=pr, body=self._pr_body(
                 ticket, result, card=card_reference_for(self, ticket))):
@@ -6904,7 +6933,7 @@ class JobRunner:
         if held is not None:
             held.pr_url = held.pr_url or pr  # a pause too: the pull request is open
             return held
-        if result.review is not None:
+        if written and result.review is not None:
             self.forge.review_pr(
                 pr=pr, event=review_event(result.review, self.manifest.review_mode),
                 body=format_review(result.review))
@@ -6920,8 +6949,9 @@ class JobRunner:
                                        unreadable_floor=result.floor_unreadable),
                _review_sentence(result).strip() if result.review is not None else ""]
         return self._hold(
-            ticket, owner, f"PR {pr} is on the latest {base}, and the pass that put it there wrote "
-            "code this job may not merge by itself — needs human review\n\n"
+            ticket, owner, f"PR {pr} is on the latest {base}, and "
+            + ("the pass that put it there" if written else "the rebuild of its derived files")
+            + " wrote code this job may not merge by itself — needs human review\n\n"
             + "\n\n".join(w for w in why if w)
             + f"\n\nIt is on branch `{branch}`, and the pull request says what was read.",
             JobState.ON_HOLD, branch=branch, pr_url=pr, validations=result.validations,

@@ -86,6 +86,11 @@ no setting to turn it on: a project that wants a person at every merge has `merg
   (no file unmerged, no marker line), commits the merge and re-runs every gate. The pass has a role
   of its own (`org_defaults/roles/integrator.md`) and is handed the conflicts with both sides and,
   for each commit of the base in those files, its title and the objective of the card it came from.
+- **A conflict only in derived files gets no pass at all.** A project may name the files a command
+  writes and the command (`derived_files`). Each is taken as the base has it, the commands run in the
+  box with the card merged in, and the result goes through every gate and the same scans. No model
+  wrote it, so the verdict stands and no review is asked. A command that fails, or that changes a
+  file the manifest does not name, or a red gate, leaves the conflict to the builder pass.
 - **A rebase whose gates fail gets one repair pass**, inside the build's own `repair_max_attempts`.
   It gets none when a gate could not run, or when the base fails the same tests.
 - **Code written after the verdict is not admitted by it.** What either pass wrote is measured from
@@ -99,8 +104,9 @@ no setting to turn it on: a project that wants a person at every merge has `merg
 - **The merge watch gives the same pass** when the forge reports an open pull request in conflict,
   at most twice a watch (a base that moves again is another pass). An automatic merge that was armed
   is withdrawn before anything is pushed under it, and asked for again when the new reading admits
-  it. Where a person merges (`merge_policy: human`, or a change held for one) the pass brings the
-  pull request back to mergeable and the person still merges. A job that was already parked on the
+  it. The watch merges by itself only a head that pass came back having read. Where a person
+  merges (`merge_policy: human`, or a change held for one) the pass brings the pull request back
+  to mergeable and the person still merges. A job that was already parked on the
   question when its worker was upgraded stays parked on it.
 
 What a pass leaves unresolved still holds for a person, with the branch as it was and the files

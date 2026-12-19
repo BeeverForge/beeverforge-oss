@@ -71,14 +71,17 @@ def _a_git_that_knows_nobody(world, tmp_path, monkeypatch):
     assert refused.returncode == 128, "this git knows somebody, and would hide what a box refuses"
 
 
-def _base_moves(origin: Path, tmp_path: Path, files: dict[str, str],
+def _base_moves(origin: Path, tmp_path: Path, files: dict[str, str | None],
                 message: str = "the base moves") -> None:
-    """A person merges to `main` while the card is built."""
+    """A person merges to `main` while the card is built (None: a file they delete)."""
     other = tmp_path / "other"
     _git("clone", "-q", str(origin), str(other), cwd=tmp_path)
     for name, text in files.items():
         (other / name).parent.mkdir(parents=True, exist_ok=True)
-        (other / name).write_text(text)
+        if text is None:
+            (other / name).unlink()
+        else:
+            (other / name).write_text(text)
     _git("add", "-A", cwd=other)
     _git("-c", "user.name=A Person", "-c", "user.email=a@example.invalid", "commit", "-qm",
          message, cwd=other)

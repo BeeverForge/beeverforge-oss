@@ -659,6 +659,20 @@ to the repository (`dir/**` covers the whole subtree; a path without glob charac
 and what is under it). Good candidates are files with a single head or a generated lock, such as
 migrations, a lock file or a schema snapshot.
 
+**A file a command writes** (a generated API description, a lock file, a snapshot) has nothing in it
+to resolve by hand. Name it with its command, and a conflict with the base only in such files is
+settled by running the command on the base and the change together, with no model:
+
+```yaml
+derived_files:
+  "openapi.json": "make openapi"
+  "package-lock.json": "npm install --package-lock-only"
+```
+
+The key is a path or a glob, read as `serial_paths` reads one. The command runs in the job's box,
+where the gates run, and every gate runs on what it wrote. A command that fails, that changes a file
+no row names, or whose result fails a gate leaves the conflict to a builder pass.
+
 Two cards that both touch a serial path never run together, whatever their areas; the second waits
 behind the first through the same hold, and starts by itself once the first card's pull request is
 merged or closed. A card touches a serial path when some file falls under both the serial path and
