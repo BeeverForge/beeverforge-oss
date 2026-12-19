@@ -1,0 +1,156 @@
+"""#1299: every capability an adapter declares is held by a contract test, on each forge.
+
+A declaration is a promise the core acts on, so each one names the test that drives the real adapter
+against a fake with the shape of its vendor's API: `gh` for GitHub, the REST client for Azure DevOps,
+the file and git itself for a local repository. A capability declared with no test here turns this
+file red, and so does a test that is renamed or removed while the declaration stays.
+"""
+
+from __future__ import annotations
+
+import ast
+from pathlib import Path
+
+import pytest
+
+from beeverforge.adapters.forge.azure_devops import AzureReposForge
+from beeverforge.adapters.forge.github import GitHubForge
+from beeverforge.adapters.forge.local import LocalForge
+from beeverforge.contracts.forge_capabilities import CAPABILITIES
+from tests.the_tree_read_once import parsed
+
+TESTS = Path(__file__).resolve().parent
+
+GATES = "test_the_doctor_names_the_gates_only_a_person_settles"
+HEADS = "test_every_forge_answers_the_head_commits_check_in_the_same_words"
+PINNED = "test_the_head_commits_check_is_read_from_the_forge"
+CHECKS = "test_a_required_review_check_is_repaired_from_its_findings"
+RERUN = "test_rerunning_failed_jobs_is_a_capability_a_forge_declares"
+RERUN_CHECK = "test_a_review_checks_repair_is_ci_and_waits_for_its_verdict"
+PAGE = "test_the_loop_tells_the_truth"
+RERUN_ADO = "test_a_failed_build_on_azure_devops_is_run_again_before_the_card_parks"
+COMMENTS = "test_a_reviewers_comments_reach_the_pass"
+THREADS = "test_a_review_thread_is_answered_through_the_forge"
+ENDED = "test_a_hold_at_the_merge_names_its_pull_request"
+CLAIM = "test_a_card_is_claimed_once_on_every_forge"
+UNCLAIM = "test_a_claim_is_released_on_every_forge"
+FILES = "test_a_delivered_document_is_announced_as_filed_at_its_file"
+DEPLOY = "test_a_merged_change_is_delivered_by_a_later_green_deploy"
+RUN = "test_confirmed_after_the_merge_looks_inside_the_run"
+EVIDENCE = "test_the_evidence_that_a_cards_tests_pass_is_given_with_its_run"
+RECORD = "test_every_forge_yields_the_same_change_request_and_release_fields"
+CREATE = "test_create_repository_survives_an_app_token"
+CREATE_ADO = "test_a_context_repository_is_creatable_on_azure_too"
+CREATE_LOCAL = "test_the_context_repository_exists_on_this_runtime"
+CERTIFY = "test_certify_reads_the_forge"
+
+HELD: dict[type, dict[str, tuple[tuple[str, str], ...]]] = {
+    GitHubForge: {
+        "merge_gates": ((GATES, "test_github_lists_the_rules_about_the_pull_request_and_only_those"),),
+        "named_check": ((HEADS, "test_github_answers_each_state_of_the_named_check_on_the_head"),
+                        (PINNED, "test_a_pinned_merge_tells_github_the_head_it_must_still_be")),
+        "check_findings": ((CHECKS, "test_the_adapter_reads_the_recorded_answer_as_it_reads_the_fakes"),),
+        "rerun_failed": (
+            (RERUN, "test_github_reruns_the_failed_jobs_of_the_runs_its_red_required_checks_link_to"),),
+        "rerun_check": (
+            (RERUN_CHECK, "test_the_declared_workflow_is_dispatched_with_the_pull_requests_number"),
+            (RERUN_CHECK, "test_without_a_declared_workflow_the_run_its_status_links_to_is_re_run")),
+        "review_comments": (
+            (COMMENTS, "test_github_lists_the_unresolved_threads_and_never_the_platforms_own"),),
+        "answer_threads": ((THREADS, "test_a_reply_is_left_on_the_thread_and_repeating_it_leaves_one"),
+                           (THREADS, "test_a_thread_is_resolved_and_resolving_it_again_is_done")),
+        "pr_ended_by": ((ENDED, "test_github_names_who_merged_a_pull_request"),),
+        "claims": (
+            (CLAIM, "test_a_github_claim_creates_the_claim_ref_at_an_annotated_tag_naming_the_holder"),
+            (CLAIM, "test_a_github_claim_is_read_back_and_an_absent_one_is_none")),
+        "release_claims": (
+            (UNCLAIM, "test_a_github_release_is_a_compare_and_delete_of_the_claims_own_object"),
+            (UNCLAIM, "test_a_deployment_lists_the_claims_held_in_a_repository")),
+        "changed_files": (
+            (FILES, "test_github_says_which_files_a_change_touched_and_where_each_is_read"),),
+        "file_link": (
+            (FILES, "test_github_says_which_files_a_change_touched_and_where_each_is_read"),),
+        "deploy_history": (
+            (DEPLOY, "test_github_lists_the_runs_and_answers_ancestry_by_compare"),),
+        "run_contents": (
+            (RUN, "test_github_lists_a_runs_artefacts_and_reads_the_names_inside_one"),),
+        "test_run": ((EVIDENCE, "test_github_gives_the_tests_a_run_published_as_a_report"),),
+        "change_requests": (
+            (RECORD, "test_github_yields_each_merged_change_request_from_one_graphql_page"),),
+        "releases": ((RECORD, "test_github_yields_each_cut_release_with_its_version"),),
+        "create_repository": ((CREATE, "test_an_organisation_owner_falls_back_to_REST_and_creates"),),
+        "branch_protection": ((CERTIFY, "test_github_reads_a_branch_its_rulesets_protect"),),
+        "credential_permissions": (
+            (CERTIFY, "test_a_classic_token_s_scopes_are_read_off_the_response_header"),),
+        "published_releases": (
+            (CERTIFY, "test_github_lists_the_published_releases_and_leaves_out_drafts_and_candidates"),),
+    },
+    AzureReposForge: {
+        "merge_gates": (
+            (GATES, "test_ado_lists_this_branchs_policies_typed_the_way_the_watch_will_meet_them"),),
+        "rerun_failed": (
+            (RERUN_ADO, "test_only_the_builds_whose_log_was_read_are_requeued_and_the_rest_are_left"),),
+        "review_comments": (
+            (COMMENTS, "test_azure_lists_the_active_threads_and_never_the_platforms_own"),),
+        "pr_ended_by": (
+            (ENDED, "test_azure_devops_names_who_completed_or_abandoned_a_pull_request"),),
+        "claims": (
+            (CLAIM, "test_an_azure_claim_creates_the_ref_with_an_old_object_id_of_zeroes"),
+            (CLAIM, "test_an_azure_claim_of_a_card_reads_its_own_ref_not_a_longer_one")),
+        "release_claims": (
+            (UNCLAIM, "test_an_azure_release_names_the_claims_own_commit_as_the_old_object"),
+            (UNCLAIM, "test_a_deployment_lists_the_claims_held_in_a_repository")),
+        "changed_files": (
+            (FILES, "test_azure_repos_says_which_files_a_change_touched_and_where_each_is_read"),),
+        "file_link": (
+            (FILES, "test_azure_repos_says_which_files_a_change_touched_and_where_each_is_read"),),
+        "deploy_history": (
+            (DEPLOY, "test_azure_devops_lists_the_builds_and_answers_ancestry_by_the_commit_diff"),),
+        "run_contents": (
+            (RUN, "test_azure_devops_lists_a_builds_artefacts_and_reads_the_names_inside_each_kind"),),
+        "test_run": ((EVIDENCE, "test_azure_devops_gives_a_builds_tests_with_their_results"),),
+        "change_requests": (
+            (RECORD, "test_azure_yields_each_completed_pull_request_a_page_at_a_time"),),
+        "create_repository": (
+            (CREATE_ADO, "test_it_creates_in_the_adapters_own_project_and_says_it_created"),),
+        "branch_protection": ((CERTIFY, "test_azure_reads_a_branch_its_policies_protect"),),
+    },
+    LocalForge: {
+        "merge_gates": ((GATES, "test_the_local_forge_was_asked_and_has_none"),),
+        "pr_history": ((PAGE, "test_the_review_events_reach_the_page"),
+                       (PAGE, "test_the_forges_own_refusal_is_what_the_page_shows")),
+        "claims": ((CLAIM, "test_a_local_claim_is_a_unique_insert"),),
+        "release_claims": (
+            (UNCLAIM, "test_a_local_release_names_the_holder_in_its_delete"),
+            (UNCLAIM, "test_a_deployment_lists_the_claims_held_in_a_repository")),
+        "changed_files": (
+            (FILES, "test_the_local_forge_says_which_files_a_change_touched_from_git"),),
+        "deploy_history": (
+            (DEPLOY, "test_the_local_forge_answers_ancestry_from_git_and_runs_nothing"),),
+        "create_repository": ((CREATE_LOCAL, "test_the_context_repository_is_made_AND_SEEDED"),),
+    },
+}
+
+
+@pytest.mark.parametrize("adapter", HELD, ids=lambda a: a.__name__)
+def test_every_declared_capability_names_its_contract_test(adapter):
+    assert set(HELD[adapter]) == adapter.capabilities
+    assert set(HELD[adapter]) <= set(CAPABILITIES)
+
+
+@pytest.mark.parametrize("adapter", HELD, ids=lambda a: a.__name__)
+def test_the_test_it_names_is_there(adapter):
+    gone = [f"{name}: {file}::{test}" for name, tests in HELD[adapter].items()
+            for file, test in tests if test not in _tests_of(file)]
+    assert not gone
+
+
+def test_every_adapter_of_this_tree_is_in_the_map():
+    from beeverforge.adapters.forge.registry import FORGES
+
+    assert len(HELD) == len(FORGES), "a forge was added and no contract test is named for it"
+
+
+def _tests_of(file: str) -> set[str]:
+    return {node.name for node in ast.walk(parsed(TESTS / f"{file}.py"))
+            if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)}
