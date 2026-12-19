@@ -22,7 +22,7 @@ from test_sso_is_a_row_the_core_ships import CLIENT, Issuer, flight_of, provider
 
 from beeverforge import actions, approvals
 from beeverforge.identity import oidc
-from beeverforge.identity.base import LOGIN_PATH, Subject
+from beeverforge.identity.base import LOGIN_PATH, SATISFIED, StepUp, Subject
 from beeverforge.identity.local import LocalIdentity
 from beeverforge.identity.people import Person, Snapshot
 from tests.the_card_at_its_last_gate import at_its_last_gate
@@ -238,6 +238,41 @@ async def test_a_step_up_refusal_names_how_to_make_one_on_each_provider(
     for out in (sso, sso_late):
         assert out.code == actions.DENIED and f"{LOGIN_PATH}?step_up=1" in out.message, out
     assert signals == []
+
+
+async def test_a_redirect_provider_reads_the_presented_credential_and_the_local_row_never_does(
+        signals, monkeypatch):
+    """What each provider is handed as proof. A provider that signs people in by redirect reads
+    the id_token its own login left, so it is handed the credential the person presented; any
+    other reads a password typed now, so a session token is never offered to it as one. A proof
+    the caller typed is handed over as typed, to either."""
+    monkeypatch.setenv(WINDOW_ENV, "300")
+    handed: list[str] = []
+
+    class _Asks:
+        def identify(self, *, credential, via=""):
+            return None
+
+        def step_up(self, subject, *, within, proof=""):
+            handed.append(proof)
+            return StepUp(SATISFIED, "", int(time.time()), within)
+
+    class _Redirects(_Asks):
+        def begin_login(self, **kwargs):
+            return "not used here"
+
+        def finish_login(self, **kwargs):
+            return None
+
+    _provider_is(monkeypatch, _Asks())
+    await _approve(_person(credential="session-tok-1"))
+    await _approve(_person(credential="session-tok-1"), proof="typed-now")
+    _provider_is(monkeypatch, _Redirects())
+    await _approve(_person(credential="id-token-1"))
+    await _approve(_person(credential="id-token-1"), proof="typed-now")
+
+    assert handed == ["", "typed-now", "id-token-1", "typed-now"]
+    assert len(signals) == 4
 
 
 async def test_promote_holds_the_step_up_to_its_window_when_it_releases(
