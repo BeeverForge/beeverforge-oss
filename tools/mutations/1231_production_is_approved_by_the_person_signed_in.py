@@ -161,9 +161,9 @@ MUTATIONS = [
 
     # ── what a person presented ─────────────────────────────────────────────────────────────
     ("the step-up logs the proof it hands the provider", CATALOG,
-     "    again = _how_to_step_up(provider)\n",
-     "    again = _how_to_step_up(provider)\n"
-     '    log.debug("step-up for %s with %s", subject.id, presented)\n'),
+     "    answer = ask_step_up(provider, subject, within=window, proof=presented)\n",
+     '    log.debug("step-up for %s with %s", subject.id, presented)\n'
+     "    answer = ask_step_up(provider, subject, within=window, proof=presented)\n"),
 
     ("a row reads the credential a second time, into its log line", CATALOG,
      "    who = _who_approves(by, _prod_allowlist(found), approver=approver, password=password,\n",
@@ -189,8 +189,8 @@ MUTATIONS = [
      '        return f"{self.approver} (via {self.via or APPROVERS_STORE})"\n'),
 
     ("the name-and-password path does not say it was the old way", CATALOG,
-     "    return _Approval(approver, _DEPRECATED_NOTE, via=APPROVERS_STORE)\n",
-     "    return _Approval(approver, _DEPRECATED_NOTE)\n"),
+     "is deprecated — {remedy}.\",\n                     via=APPROVERS_STORE)\n",
+     "is deprecated — {remedy}.\")\n"),
 
     ("approve_prod signals the login alone", CATALOG,
      "    approver, notice = who.recorded, who.notice\n    client, bad = await _connected()",
@@ -218,5 +218,6 @@ MUTATIONS = [
      '"%s production approval by %s via=%s: a name', '"%s production approval by %s (%s): a name'),
 
     ("the deprecation line names no remedy", CATALOG,
-     "approver, APPROVERS_STORE, _SIGN_IN_INSTEAD)", 'approver, APPROVERS_STORE, "deprecated")'),
+     "                login, APPROVERS_STORE, remedy)\n",
+     '                login, APPROVERS_STORE, "deprecated")\n'),
 ]

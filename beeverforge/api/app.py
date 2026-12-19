@@ -3441,7 +3441,8 @@ class PromoteBody(BaseModel):
     #: provider is the local one. Never the approver store's.
     proof: str = ""
     #: DEPRECATED break-glass for old clients: a name and a password from the approver
-    #: store, honoured only for a caller who is not signed in as a named person.
+    #: store, honoured for a caller who is not signed in as a named person, and for one who
+    #: is, under their own id, once their own step-up did not pass.
     approver: str = ""
     password: str = ""
 
