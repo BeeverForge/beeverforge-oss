@@ -72,6 +72,15 @@ MUTATIONS = [
      "    from beeverforge.approvals import verify_approver\n"),
 
     # ── the window ──────────────────────────────────────────────────────────────────────────
+    ("unset is no step-up, as it was before ADR-0057 D4 was followed", CATALOG,
+     "        return DEFAULT_STEP_UP_WINDOW\n", "        return 0\n"),
+
+    ("the default is longer than five minutes", CATALOG,
+     "DEFAULT_STEP_UP_WINDOW = 300\n", "DEFAULT_STEP_UP_WINDOW = 600\n"),
+
+    ("`0` does not turn the step-up off", CATALOG,
+     "    if not window:\n        _say_the_words(", "    if False:\n        _say_the_words("),
+
     ("a word in the window is read as no step-up", CATALOG,
      "        seconds = -1\n", "        seconds = 0\n"),
 
@@ -81,6 +90,30 @@ MUTATIONS = [
     ("the log tag names a variable other than the one read", CATALOG,
      'log.error("%s_UNREADABLE production approval refused — %s", STEP_UP_WINDOW_ENV, why)',
      'log.error("BEEVERFORGE_STEP_UP_UNREADABLE production approval refused — %s", why)'),
+
+    # ── the panel's dialog, signed in ───────────────────────────────────────────────────────
+    ("the dialog's password is never the person's own step-up", CATALOG,
+     '    typed = "" if proof or redirect else password\n', '    typed = ""\n'),
+
+    ("the dialog's password is a step-up under somebody else's name too", CATALOG,
+     '        own = approver in ("", subject.id)\n', "        own = True\n"),
+
+    ("the dialog's password is handed to a redirect provider as its proof", CATALOG,
+     '    typed = "" if proof or redirect else password\n',
+     '    typed = "" if proof else password\n'),
+
+    ("the approver store is asked about a signed-in person", CATALOG,
+     '        own = approver in ("", subject.id)\n',
+     '        own = approver in ("", subject.id)\n'
+     "        from beeverforge.approvals import verify_approver as _asked\n"
+     "        _asked(approver or subject.id, password, allowed)\n"),
+
+    ("the answer says the password was not used when it was the step-up", CATALOG,
+     '    notice = _read_as_step_up(subject.id) if typed else _not_used(subject.id) if sent else ""\n',
+     '    notice = _not_used(subject.id) if sent else ""\n'),
+
+    ("a refusal does not say what became of what was typed", CATALOG,
+     '{again}{_after(notice)}")\n\n\ndef _after(', '{again}")\n\n\ndef _after('),
 
     # ── the step-up ─────────────────────────────────────────────────────────────────────────
     ("a provider that cannot step anybody up waves the approval through", CATALOG,
