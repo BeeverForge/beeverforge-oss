@@ -117,6 +117,7 @@ from beeverforge.policy.census import vanished as census_vanished
 from beeverforge.policy.protected import violations as protected_violations
 from beeverforge.product.delivery import BOTH, DOCUMENTS, OUTBOX, Delivery, Undecided
 from beeverforge.product.model import WITHHELD_CREDENTIAL, scrub_credentials
+from beeverforge.review import threads
 from beeverforge.techlead import voice as tl_voice
 from beeverforge.techlead.classify import CODE, ENVIRONMENT, PROJECT, REQUIREMENT, TREE, UNKNOWN
 
@@ -4349,6 +4350,8 @@ class JobRunner:
                 # may sit beside them is still to be made to pass
                 brief = replace(brief, instruction=_FINDINGS_INSTRUCTION.format(
                     forge=forge_display_name(self.forge)))
+            if threads.carried_in(ci_log):  # beside whatever the pass is about (#1271)
+                brief = replace(brief, instruction=brief.instruction + threads.INSTRUCTION)
             rep = self._repair(ws, self._build_context(ticket, ws), brief)
             for action in rep.actions:
                 self._emit(ticket, "agent_action", _without_credentials(action), role="executor")

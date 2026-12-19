@@ -1120,7 +1120,8 @@ class AzureReposForge(ForgeAdapter):
                 out.append(ReviewComment(
                     author=str(author.get("uniqueName") or author.get("displayName") or "someone"),
                     body=str(c["content"]), path=path, line=line,
-                    url=f"{page}?discussionId={thread.get('id')}"))
+                    url=f"{page}?discussionId={thread.get('id')}",
+                    thread=str(thread.get("id") or "")))
         return out
 
     def _me(self, client: AzureDevOpsClient) -> str:

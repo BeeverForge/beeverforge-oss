@@ -341,11 +341,13 @@ def test_nothing_standing_launches_nothing_and_says_so_on_the_pull_request(monke
     assert "Adjust pass 2 did not run" in note and why in note
 
 
-def test_a_persons_own_words_still_take_the_old_road(monkeypatch):
+def test_a_persons_own_words_go_alone_when_no_thread_is_open(monkeypatch):
+    """The forge is read for the open threads since #1271, and with none the words are as typed."""
     from beeverforge.runtime.temporal import activities as acts
 
     ran: list[str] = []
-    monkeypatch.setattr(acts, "_forge_for", lambda project: pytest.fail("the forge was read"))
+    monkeypatch.setattr(acts, "_forge_for", lambda project: _Forge([]))
+    monkeypatch.setattr(acts, "ProjectRegistry", lambda: SimpleNamespace(get=lambda name: name))
     monkeypatch.setattr(acts, "_run_ci_repair", lambda inp, run_id=None, ci_log=None: (
         ran.append(ci_log), RunResult(ticket_id=inp.issue, state=JobState.PR_OPEN))[1])
     acts._run_adjust(AdjustInput(project="shop", issue="7", pr_url=PR, instruction=" blue "))

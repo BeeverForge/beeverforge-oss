@@ -36,6 +36,7 @@ from beeverforge.adapters.forge.base import (
     Reran,
     ReviewComment,
     ReviewEvent,
+    ThreadActFailed,
     card_of_key,
     claim_key,
     claim_ref,
@@ -1420,7 +1421,7 @@ class GitHubForge(ForgeAdapter):
     _COMMENTS_QUERY = (
         "query($owner: String!, $name: String!, $number: Int!) {"
         " repository(owner: $owner, name: $name) { pullRequest(number: $number) {"
-        " reviewThreads(first: 100) { nodes { isResolved path line"
+        " reviewThreads(first: 100) { nodes { id isResolved path line"
         " comments(first: 50) { nodes { author { login } body url viewerDidAuthor } } } }"
         " reviews(last: 100) { nodes { author { login } body state url viewerDidAuthor } }"
         " } } }")
@@ -1467,7 +1468,8 @@ class GitHubForge(ForgeAdapter):
                 out.append(ReviewComment(
                     author=str((c.get("author") or {}).get("login") or "someone"),
                     body=str(c["body"]), path=str(thread.get("path") or ""),
-                    line=int(thread.get("line") or 0), url=str(c.get("url") or "")))
+                    line=int(thread.get("line") or 0), url=str(c.get("url") or ""),
+                    thread=str(thread.get("id") or "")))
         standing: dict[str, dict] = {}
         for r in reviews:  # oldest first: a person's later review replaces their earlier one
             who = str((r.get("author") or {}).get("login") or "")
@@ -1479,6 +1481,76 @@ class GitHubForge(ForgeAdapter):
                 out.append(ReviewComment(author=who, body=str(r["body"]),
                                          url=str(r.get("url") or "")))
         return out
+
+    _THREAD_QUERY = (
+        "query($thread: ID!) { node(id: $thread) { ... on PullRequestReviewThread { isResolved"
+        " pullRequest { number repository { nameWithOwner } }"
+        " comments(last: 100) { nodes { body viewerDidAuthor } } } } }")
+    _REPLY = (
+        "mutation($thread: ID!, $body: String!) { addPullRequestReviewThreadReply("
+        "input: {pullRequestReviewThreadId: $thread, body: $body}) { comment { id } } }")
+    _RESOLVE = (
+        "mutation($thread: ID!) { resolveReviewThread(input: {threadId: $thread})"
+        " { thread { isResolved } } }")
+
+    def reply_to_thread(self, *, pr: str, thread: str, body: str) -> bool:
+        """`forge/base.py::reply_to_thread_of` (#1272). GitHub keeps every reply it is sent, so
+        the thread is read first, and one that already carries this text from this credential is
+        left as it is."""
+        body = marked(body).strip()
+        if not body:
+            raise ThreadActFailed("an empty reply was asked for")
+        found = self._thread(pr, thread)
+        if any(c.get("viewerDidAuthor") is True
+               and str(c.get("body") or "").replace("\r\n", "\n").strip() == body
+               for c in (found.get("comments") or {}).get("nodes") or [] if isinstance(c, dict)):
+            return True
+        said = self._thread_call(self._REPLY, "reply on", thread=thread, body=body)
+        if not ((said.get("addPullRequestReviewThreadReply") or {}).get("comment") or {}).get("id"):
+            raise ThreadActFailed("GitHub did not say the reply was written")
+        return True
+
+    def resolve_thread(self, *, pr: str, thread: str) -> bool:
+        """`forge/base.py::resolve_thread_of` (#1272), done only when GitHub says the thread is
+        resolved."""
+        if self._thread(pr, thread).get("isResolved") is True:
+            return True
+        said = self._thread_call(self._RESOLVE, "resolve", thread=thread)
+        now = (said.get("resolveReviewThread") or {}).get("thread") or {}
+        if now.get("isResolved") is not True:
+            raise ThreadActFailed("GitHub did not say the thread is resolved")
+        return True
+
+    def _thread(self, pr: str, thread: str) -> dict:
+        """The review thread, when it is one of `pr`'s. An id alone names a thread of any pull
+        request this credential reaches, and nothing but this read says whose it is."""
+        found = self._thread_call(self._THREAD_QUERY, "read", thread=thread).get("node")
+        of = (found.get("pullRequest") or {}) if isinstance(found, dict) else {}
+        repo = str((of.get("repository") or {}).get("nameWithOwner") or "")
+        number = pr.rstrip("/").rsplit("/", 1)[-1]
+        if (repo.lower(), str(of.get("number") or "")) != (self._repo_of_pr(pr).lower(), number):
+            raise ThreadActFailed(f"it is not a review thread of {pr}")
+        return found
+
+    def _thread_call(self, query: str, what: str, **fields: str) -> dict:
+        """The `data` of one GraphQL call about a thread, or `ThreadActFailed` with GitHub's
+        reason."""
+        import json as _json
+
+        got = self._gh_read(["api", "graphql", "-f", f"query={query}",
+                             *(a for k, v in fields.items() for a in ("-f", f"{k}={v}"))],
+                            f"{what} a review thread")
+        if got is None or got.returncode != 0:
+            why = _redact((got.stderr if got is not None else "") or "").strip()[-200:]
+            raise ThreadActFailed(f"GitHub did not {what} the thread"
+                                  + (f" ({why})" if why else ""))
+        try:
+            said = _json.loads(got.stdout or "")["data"]
+        except (ValueError, KeyError, TypeError):
+            said = None
+        if not isinstance(said, dict):
+            raise ThreadActFailed("GitHub answered something that is not a review thread")
+        return said
 
     def pr_diff(self, *, pr: str, repo: str = "", max_chars: int = 60000) -> str | None:
         """`gh pr diff` — the changes themselves, or None when the read failed.

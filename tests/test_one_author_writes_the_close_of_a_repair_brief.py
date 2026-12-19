@@ -413,6 +413,9 @@ def test_the_worker_hands_over_the_persons_words_and_nothing_around_them(
     ran: list[dict] = []
     project = SimpleNamespace(name="p")
     monkeypatch.setattr(acts, "ProjectRegistry", lambda: SimpleNamespace(get=lambda _n: project))
+    # the open review threads go after the words (#1271): a forge with none leaves them alone
+    monkeypatch.setattr(acts, "_forge_for",
+                        lambda _p: SimpleNamespace(review_comments=lambda *, pr: []))
     monkeypatch.setattr(acts, "_ref_repo", lambda _p, _i: ("acme/x", ""))
     monkeypatch.setattr(acts, "_runner_view", lambda _p, _i: (project, ""))
     monkeypatch.setattr(acts, "_resolved_image", lambda _p, sandbox: "")
