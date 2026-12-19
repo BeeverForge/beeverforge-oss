@@ -1647,6 +1647,13 @@ to match. Confirm?"* The yes corrects the card first, then sends one more pass o
   of the question's options is refused with that cause, and with `adjust` as the way to send words
   back while a pass is left. A job parked on such a question before this release does not hear
   **Adjust**; it is refused as before, and a person resumes or skips it.
+- **A pull request whose last gates were red (#574).** When the base moves before the merge and the
+  rebased change fails its gates, the job parks. **Resume** rebases again and runs the gates again.
+  `merge` is refused there, naming the gates that failed and the two ways out, unless it says
+  `override=yes`: the pull request then lands as it is. The override is a person's, never the Tech
+  Lead's, and it is not heard unless the panel sealed the answer. The answer and the job's own
+  history say which gates it was over and who asked. A job parked before this release does not hear
+  `merge`; it is refused as before.
 
 ### "That's it": accepting the change you tried (#448)
 

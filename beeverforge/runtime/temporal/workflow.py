@@ -421,9 +421,12 @@ _NOTHING_RAN_GRACE = timedelta(minutes=10)
 # this many times, then hand it to a human — never a silent forever-wait (owner invariant).
 _REBASE_MAX = 6
 #: What a park hears besides `resume` and `skip`: nothing, for every park but the merge watch's
-#: question about a pull request that went to people (#746, `_hears_adjust`). Read-only, because
-#: it is every park's default.
+#: question about a pull request that went to people (#746, `_hears_adjust`) and the one on a pull
+#: request whose last gates were red (#574, `_hears_merge`). Read-only, because it is every park's
+#: default.
 _HEARS_NOTHING: Mapping[str, object] = MappingProxyType({})
+#: The marker of the park on red gates that hears a `merge` (#574, `_hears_merge`).
+_RED_GATES_HEAR_A_MERGE = "a-park-on-red-gates-hears-a-merge"
 # After the PR has been open a while, WIDEN the merge-watch poll. A human-gated PR can sit for
 # days; at the 2-min poll that is ~11.6k Temporal history events/day, crossing the server's
 # hard ~51.2k-event ceiling around day ~4-5 — which TERMINATES the workflow before the 14-day
@@ -2188,16 +2191,19 @@ class JobWorkflow:
         ONE PARK HEARS `adjust` WITHOUT A GATE OPEN (#746): the merge watch's question about a
         pull request that went to people, which says so with `hears_adjust`. Only `adjust` is
         stored there; its `_decide_merge` wakes for it and the loop runs the one pass the gate
-        runs. Every other answer with no gate open is still dropped."""
+        runs. AND ONE HEARS `merge` (#574): the park on a pull request whose last gates were red,
+        which says so with `hears_merge` and names them. Every other answer with no gate open is
+        still dropped."""
         if self._hears(answer):
             self._gate = {"answer": answer, "instruction": instruction, "by": by, "seal": seal}
 
     def _hears(self, answer: str) -> bool:
         """Whether `human_merge_gate` stores this answer: any of the gate's while the gate is
-        open, and only `adjust` at a park that says it hears one (#746)."""
+        open, and only `adjust` (#746) or `merge` (#574) at a park that says it hears it."""
         if self._merge_wait is not None:
             return answer in ("merge", "adjust", "address", "discard", "review")
-        return answer == "adjust" and (self._paused or {}).get("hears_adjust") is True
+        return (answer in ("adjust", "merge")
+                and (self._paused or {}).get(f"hears_{answer}") is True)
 
     @workflow.query
     def awaiting_action(self) -> dict | None:
@@ -2650,7 +2656,8 @@ class JobWorkflow:
         `hears` (#746) is what a park in the merge watch adds to its payload when it hears the
         merge gate's `adjust` too. Such a park also wakes on a stored answer (`_gate`), and returns
         the act `adjust` — never `default`, which on a question is `skip` and would discard the
-        job. Its caller's loop consumes the answer. Empty is every other park, as before.
+        job. Its caller's loop consumes the answer. The park on red gates hears `merge` the same
+        way (#574). Empty is every other park, as before.
 
         `acting` is who acts on it by itself, since when and what is next (`_the_next_try`), or
         who it passed to and what was tried: published as it is, and absent when a person is
@@ -2767,16 +2774,51 @@ class JobWorkflow:
         return act, choice, answered
 
     def _answered(self, hears: Mapping[str, object]) -> bool:
-        """Whether a park has its answer: a resume or a skip, or — at a park that hears the merge
-        gate's `adjust` (#746) — a stored answer, which its caller's loop consumes."""
+        """Whether a park has its answer: a resume or a skip, or — at a park that hears one of the
+        merge gate's (#746, #574) — a stored answer, which its caller's loop consumes."""
         return self._action is not None or (bool(hears) and self._gate is not None)
 
     @staticmethod
     def _unasked(hears: Mapping[str, object], default: str) -> str:
         """The act a park returns when no resume or skip came: `adjust` at a park woken by one
-        (#746) — never `default`, which on a question is `skip` and would discard the job — and
-        `default` at every other, whose wait only ends that way on its timeout."""
-        return "adjust" if hears else default
+        (#746), `merge` at one that hears it (#574) — never `default`, which on a question is
+        `skip` and would discard the job — and `default` at every other, whose wait only ends that
+        way on its timeout."""
+        return "merge" if hears.get("hears_merge") else "adjust" if hears else default
+
+    async def _wait_at_the_park(
+        self, parked: RunResult, timeout: timedelta, default: str,
+        hears: Mapping[str, object], acting: dict | None,
+    ) -> tuple[str, str | None, bool]:
+        """`_wait_operator` for the impediment park, which lets a `merge` through only when it
+        carries the panel's seal (#574).
+
+        THE SEAL IS CHECKED AT THE PARK, NOT IN THE WATCH THE ANSWER GOES TO. There an answer that
+        fails its seal is dropped and the watch goes on: the job would have left its park, with
+        the gates that failed behind it, for an ordinary merge gate, because of a signal the panel
+        never made. Here it is dropped and the job stays parked, for what is left of its deadline,
+        and is published again, with the time it was waited at again as `parked_at`. A sealed one is
+        handed to the watch as an answer already judged (`_held_pass`), which is
+        acted on at once, and without asking the seal a second time: a seal is single-use."""
+        began = workflow.now()
+        while True:
+            act, choice, by_a_person = await self._wait_operator(
+                "impediment", parked, timeout - (workflow.now() - began), default,
+                hears=hears, acting=acting)
+            if act != "merge" or not hears.get("hears_merge"):
+                return act, choice, by_a_person
+            gate, self._gate = self._gate, None
+            if gate and await self._gate_sealed(
+                    "human_merge_gate",
+                    [gate.get("answer") or "", gate.get("instruction") or "",
+                     gate.get("by") or ""],
+                    gate.get("seal") or ""):
+                # A PERSON ANSWERED: what follows is theirs, not the Tech Lead's to precede
+                self._a_person_answered, self._lead, self._re_review_said = True, None, ""
+                self._held_pass = dict(gate)
+                return act, choice, by_a_person
+            if workflow.now() - began >= timeout:
+                return default, None, False
 
     def _a_service_stop_is_tried_soon(self) -> bool:
         """The marker of one stop on a service that did not answer, asked once per such stop."""
@@ -3373,6 +3415,21 @@ class JobWorkflow:
         return {"hears_adjust": True, "pr_url": result.pr_url,
                 "adjust_passes": params.adjust_passes,
                 "adjusts_left": max(0, params.adjust_passes - self._adjust_passes)}
+
+    def _hears_merge(self, parked: RunResult) -> Mapping[str, object]:
+        """What the park on a pull request whose last gates were red publishes (#574), or empty:
+        that it hears `merge`, and the gates. IT IS AN OVERRIDE THERE, and the seam
+        (`view.answer_merge_gate`) refuses one that does not say so, naming them. Before this the
+        park refused every merge as "not waiting on a merge", so a person who had read the failure
+        and judged it could only merge outside the factory.
+
+        PATCHED, at the park, for `_hears_adjust`'s reason: what a woken park does next is commands
+        a job parked before this never recorded. Asked only of a park it changes."""
+        red = [v.name for v in parked.validations if not v.passed and not v.advisory]
+        if not (red and parked.pr_url and parked.finished is not None
+                and workflow.patched(_RED_GATES_HEAR_A_MERGE)):
+            return _HEARS_NOTHING
+        return {"hears_merge": True, "pr_url": parked.pr_url, "red_gates": red}
 
     def _it_moves_soon(self) -> bool:
         """SOMETHING JUST HAPPENED THAT MAKES THE PULL REQUEST MOVE SOON — a pass pushed a new
@@ -4184,8 +4241,9 @@ class JobWorkflow:
             # `--admin` would ride straight through the client's own branch protection: their
             # required reviews, their required checks. The platform must not be the way somebody
             # gets around rules their own organisation set.
+            over = f" ({said})" if (said := gate.get("instruction")) else ""   # red gates (#574)
             self._merge_wait = {"pr_url": pr_url, "auto": False,
-                                "note": f"{who} approved the merge — landing it"}
+                                "note": f"{who} approved the merge{over} — landing it"}
             # THE FORGE'S OWN SENTENCE, WHERE THERE IS ONE (ADR-0049 D4). A SECOND activity rather
             # than a wider return on `merge_pr_now`: activity results are recorded in history, so
             # a job parked at this gate today holds a `false` that a `str`-shaped reader cannot
@@ -5875,9 +5933,9 @@ class JobWorkflow:
                 # always human — no timeout-default); a plain impediment keeps the deadline+skip.
                 deadline = timedelta(days=3650 if parked.decision else
                                      params.impediment_deadline_days)
-                act, choice, by_a_person = await self._wait_operator(
-                    "impediment", parked, deadline, "skip",
-                    acting=self._it_passed_to_the_operators() if self._given_up else None)
+                act, choice, by_a_person = await self._wait_at_the_park(
+                    parked, deadline, "skip", self._hears_merge(parked),
+                    self._it_passed_to_the_operators() if self._given_up else None)
                 # WHOEVER ANSWERED STARTS IT AGAIN: a service that stops it next has its own hours
                 self._tries, self._given_up = None, False
                 if act == "ended":
@@ -5891,6 +5949,14 @@ class JobWorkflow:
                     # is told here that it still merges this pull request, as before the conflict
                     if act == "resume" and not parked.merge_refused and parked.pr_url:
                         retrying_the_conflict = parked.pr_url
+                if act == "merge" and parked.finished is not None:
+                    # A MERGE OVER RED GATES (#574): its seal was checked at the park, and the
+                    # watch acts on the answer first — the forge's refusal and what follows a
+                    # merge are its own
+                    resume_into_merge = parked.finished.result.model_copy(update={
+                        "state": JobState.PR_OPEN, "pr_url": parked.pr_url, "auto_merge": False})
+                    finished, result = None, None
+                    continue
                 if act == "resume" and parked.documents_unfiled and self._unfiled is not None:
                     # THE PARK WAS THE FILING (T7): the resume files the documents again
                     resume_into_filing, result = True, None
