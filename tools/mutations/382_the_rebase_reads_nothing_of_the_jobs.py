@@ -13,7 +13,10 @@ THE CLAIMS, each held by a row:
      committed and an untracked file in the way, and does not take a stale index for a change.
   5. **"rebased" means the job's branch is at the replayed commit**, read back as data.
   6. **A helper a deployment set through the environment is not asked** for the forge's credential.
-  7. **A shallow clone's boundary is carried over.**
+  7. **A shallow clone's boundary is carried over**, and what a partial clone was never sent is
+     asked of the forge, with the forge's token in no file.
+  8. **A base's name is resolved on the host without opening its commit**, which git would fetch
+     through a program the job named.
 
 The guard is real git on both boxes, with real hooks and a real planted configuration, a decoy
 repository and a loopback https server as the addresses a job rewrites the forge to.
@@ -24,6 +27,7 @@ TEST = "tests/test_a_rebase_before_merge_never_reads_what_the_job_wrote_in_its_g
 BOX = "beeverforge/adapters/sandbox/worktree.py"
 CONTAINER = "beeverforge/adapters/sandbox/container.py"
 FETCH = "beeverforge/adapters/sandbox/host_fetch.py"
+BASE_RED = "beeverforge/orchestrator/base_red.py"
 
 
 def _t(name: str) -> str:
@@ -32,6 +36,7 @@ def _t(name: str) -> str:
 
 PLANTED = _t("test_the_rebase_takes_the_forges_base_and_runs_nothing_the_job_planted")
 CREDENTIAL = _t("test_the_credential_goes_to_the_forge_whatever_the_job_rewrote")
+NO_FILE = _t("test_what_a_partial_clone_misses_is_asked_for_with_the_credential_in_no_file")
 FROZEN = _t("test_the_container_is_frozen_for_the_hosts_half_and_no_host_git_starts_in_the_clone")
 
 
@@ -78,8 +83,8 @@ MUTATIONS = [
 
     # ── 2. the host's own configuration ────────────────────────────────────────────────────────
     ("the replay reads the worker's user's configuration", FETCH,
-     "mine = _as_the_bot(_own_configuration_only(scratch))",
-     "mine = _as_the_bot({**_own_configuration_only(scratch), **__import__('os').environ})",
+     "_as_the_bot(_own_configuration_only(scratch))",
+     "_as_the_bot({**_own_configuration_only(scratch), **__import__('os').environ})",
      PLANTED),
 
     # ── 3. the freeze ──────────────────────────────────────────────────────────────────────────
@@ -111,8 +116,12 @@ MUTATIONS = [
      _t("test_a_file_git_does_not_track_is_never_overwritten")),
 
     # ── 5. what "rebased" means ────────────────────────────────────────────────────────────────
-    ("a branch left behind is called rebased", FETCH,
+    ("a box that says it moved the workspace is believed", FETCH,
      "    if at != commit:", "    if False:",
+     _t("test_a_box_that_says_it_moved_the_workspace_and_did_not_is_not_believed")),
+    ("a workspace off its branch is moved, and refused only then", FETCH,
+     'command=(f"[ \\"$({git} symbolic-ref -q HEAD)\\" = {ref} ] || {{ "',
+     'command=(f"true || {{ "',
      _t("test_a_workspace_off_its_branch_is_refused_and_never_called_rebased")),
     ("commits the job's repository never received are called rebased", FETCH,
      "        if rc != 0:\n            raise RuntimeError(\n"
@@ -126,7 +135,8 @@ MUTATIONS = [
 
     # ── 6. the credential ──────────────────────────────────────────────────────────────────────
     ("a helper the deployment set is asked for the forge's credential", FETCH,
-     "            env = gitcredential.cleared_for(target, env)", "            pass",
+     "dict(env) if ambient_env is not None else gitcredential.cleared_for(target, env)",
+     "dict(env)",
      _t("test_a_helper_the_deployment_set_is_not_asked_for_the_forges_credential")),
 
     # ── 7. a clone made short ──────────────────────────────────────────────────────────────────
@@ -134,6 +144,28 @@ MUTATIONS = [
      "        _where_its_history_ends(git_dir, own)\n", "",
      _t("test_a_shallow_clone_is_rebased_and_one_that_lost_its_boundary_says_so")),
     ("a partial clone's missing version is asked of nobody", FETCH,
-     '    for key, value in (("url", target), ("promisor", "true")):', "    for key, value in ():",
+     '        for key, value in (("url", target), ("promisor", "true")):',
+     "        for key, value in ():",
      _t("test_a_partial_clone_is_rebased_over_a_version_it_never_received")),
+    ("the replay is not told where to ask for what a partial clone misses", FETCH,
+     "mine = _reaching(target, _as_the_bot(_own_configuration_only(scratch)), git_dir=git_dir,\n"
+     "                         ambient_env=ambient_env)",
+     "mine = _as_the_bot(_own_configuration_only(scratch))",
+     _t("test_a_partial_clone_is_rebased_over_a_version_it_never_received")),
+    ("the forge's token is written to the host's repository for a partial clone", FETCH,
+     "        rc, _ = git(own, \"merge-base\", \"--is-ancestor\", _BASE, commit)\n",
+     "        git(own, \"config\", \"remote.forge.url\", target)\n"
+     "        rc, _ = git(own, \"merge-base\", \"--is-ancestor\", _BASE, commit)\n", NO_FILE),
+    ("the replay's own asking shows the token to a helper the deployment set", FETCH,
+     "mine = _reaching(target, _as_the_bot(_own_configuration_only(scratch)), git_dir=git_dir,\n"
+     "                         ambient_env=ambient_env)",
+     "mine = _reaching(target, _as_the_bot(_own_configuration_only(scratch)), git_dir=git_dir,\n"
+     "                         ambient_env=env)", NO_FILE),
+
+    # ── 8. a name resolved after the job ───────────────────────────────────────────────────────
+    ("the host opens the commit a base's name stands for, in the job's checkout", BASE_RED,
+     '["git", "rev-parse", "--verify", "--quiet", name]',
+     '["git", "rev-parse", "--verify", "--quiet", name + "^{commit}"]',
+     "tests/test_box_prove_remembers_which_tests_are_red_on_base.py"
+     "::test_resolving_a_branch_after_a_job_runs_no_program_the_job_named"),
 ]

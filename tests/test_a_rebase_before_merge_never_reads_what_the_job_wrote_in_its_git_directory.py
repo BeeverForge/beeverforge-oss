@@ -37,6 +37,7 @@ from beeverforge.adapters.sandbox.worktree import WorktreeSandbox
 from tests import the_git_bed
 from tests.a_box_without_a_daemon import BOX_NAME, a_docker_that_runs_here
 from tests.test_744_a_platform_credential_never_asks_the_operators_helper import _serve
+from tests.test_744_every_credentialed_host_call_clears_the_helper import _backend
 
 git_bed = the_git_bed.git_bed
 
@@ -47,6 +48,8 @@ HOOKS = ("reference-transaction", "post-checkout", "post-rewrite", "pre-rebase",
          "post-index-change", "post-commit", "pre-auto-gc")
 #: The text file both sides change, far enough apart to merge without a driver.
 LINES = [f"line {n}\n" for n in range(1, 31)]
+#: A text no version of which packs small, so the forge sends a change of it as a difference.
+LONG = [hashlib.sha256(bytes([n])).hexdigest() + "\n" for n in range(200)]
 
 
 def _git(where: Path, *args: str, check: bool = True) -> str:
@@ -389,9 +392,25 @@ def test_a_workspace_off_its_branch_is_refused_and_never_called_rebased(job):
     branch stays behind, so "rebased" would validate one commit and push another."""
     _the_base_moves(job)
     _git(job.files, "checkout", "-q", "--detach")
+    head = _git(job.files, "rev-parse", "HEAD")
 
     with pytest.raises(RuntimeError, match="rebase failed: .*run the job again"):
         job.box.rebase_onto_base(workspace=job.ws, base="main", remote_url=str(job.forge))
+
+    assert _git(job.files, "rev-parse", "HEAD", BRANCH).split() == [head, head]
+    assert not (job.files / "newer.txt").exists(), "the workspace was moved before the refusal"
+
+
+def test_a_box_that_says_it_moved_the_workspace_and_did_not_is_not_believed(job, monkeypatch):
+    """The box's answer comes from where the job ran. The host reads the branch itself."""
+    _the_base_moves(job)
+    head = _git(job.files, "rev-parse", "HEAD")
+    monkeypatch.setattr(job.box, "run", lambda **_: (0, ""))
+
+    with pytest.raises(RuntimeError, match="rebase failed: .*not at the commit it was rebased to"):
+        job.box.rebase_onto_base(workspace=job.ws, base="main", remote_url=str(job.forge))
+
+    _the_job_is_untouched(job, head)
 
 
 # ── each box's own ──────────────────────────────────────────────────────────────────────────────
@@ -503,29 +522,85 @@ def test_a_shallow_clone_is_rebased_and_one_that_lost_its_boundary_says_so(tmp_p
     assert _git(Path(ws.path), "rev-parse", "HEAD~1") == moved
 
 
-def test_a_partial_clone_is_rebased_over_a_version_it_never_received(tmp_path, git_bed):
-    """`git clone --filter=blob:none`: the forge sends the base's file as a difference from the
-    version both branches started from, which this clone was never sent."""
+class Partial(NamedTuple):
+    box: WorktreeSandbox
+    ws: Workspace
+    repo: Path   # the person's partial clone
+    forge: Path
+    moved: str   # the base's new tip
+
+
+@pytest.fixture
+def partial(tmp_path, git_bed) -> Partial:
+    """A job on a `git clone --filter=blob:none`, which was never sent the two files as they were
+    before either side changed them. The forge sends the base's `long.txt` as a difference from
+    that version, so the FETCH misses it; `short.txt` is under the 50 bytes git sends whole, so
+    only the REPLAY, merging the two sides, does."""
     side = the_git_bed.a_hosted_door(git_bed, tmp_path / "side")
-    forge, seed, partial = side / "forge.git", side / "seed", tmp_path / "partial"
-    lines = [hashlib.sha256(bytes([n])).hexdigest() + "\n" for n in range(200)]
+    forge, seed, repo = side / "forge.git", side / "seed", tmp_path / "partial"
     _git(seed, "switch", "-q", "main")
-    _commit(seed, {"long.txt": "".join(lines)}, "a long file")
+    _commit(seed, {"long.txt": "".join(LONG), "short.txt": "a\nb\nc\nd\ne\n"}, "two files")
     _git(seed, "switch", "-q", "-c", BRANCH)
-    _commit(seed, {"long.txt": "".join([*lines[:-1], "the job's\n"])}, "the job's work")
+    _commit(seed, {"long.txt": "".join([*LONG[:-1], "the job's\n"]),
+                   "short.txt": "a\nb\nc\nd\njob\n"}, "the job's work")
     _git(seed, "push", "-q", str(forge), "main", BRANCH)
     for key in ("uploadpack.allowFilter", "uploadpack.allowAnySHA1InWant"):
         _git(forge, "config", key, "true")
     subprocess.run(["git", "clone", "-q", "--filter=blob:none", "--no-checkout", forge.as_uri(),
-                    str(partial)], check=True, capture_output=True)
+                    str(repo)], check=True, capture_output=True)
     box = WorktreeSandbox(root=tmp_path / "boxes")
-    ws = box.prepare(repo_path=partial, base_branch="main", branch=BRANCH, checkout_existing=True)
+    ws = box.prepare(repo_path=repo, base_branch="main", branch=BRANCH, checkout_existing=True)
     _git(seed, "switch", "-q", "main")
-    moved = _commit(seed, {"long.txt": "".join(["the base's\n", *lines[1:]])}, "the base's")
+    moved = _commit(seed, {"long.txt": "".join(["the base's\n", *LONG[1:]]),
+                           "short.txt": "base\nb\nc\nd\ne\n"}, "the base's")
     _git(seed, "push", "-q", str(forge), "main")
+    return Partial(box, ws, repo, forge, moved)
 
-    assert box.rebase_onto_base(workspace=ws, base="main",
-                                remote_url=forge.as_uri()) == "rebased"
-    assert _git(Path(ws.path), "rev-parse", "HEAD~1") == moved
-    assert (Path(ws.path) / "long.txt").read_text().splitlines(keepends=True) == [
-        "the base's\n", *lines[1:-1], "the job's\n"]
+
+def _both_sides_are_in(partial: Partial) -> None:
+    files = Path(partial.ws.path)
+    assert _git(files, "rev-parse", "HEAD~1") == partial.moved
+    assert (files / "long.txt").read_text().splitlines(keepends=True) == [
+        "the base's\n", *LONG[1:-1], "the job's\n"]
+    assert (files / "short.txt").read_text() == "base\nb\nc\nd\njob\n"
+
+
+def test_a_partial_clone_is_rebased_over_a_version_it_never_received(partial):
+    assert partial.box.rebase_onto_base(workspace=partial.ws, base="main",
+                                        remote_url=partial.forge.as_uri()) == "rebased"
+    _both_sides_are_in(partial)
+
+
+def test_what_a_partial_clone_misses_is_asked_for_with_the_credential_in_no_file(
+        partial, tmp_path, monkeypatch):
+    """Git asks for a missing version by itself, from an address its configuration names. In a
+    file, the forge's token would be there for a job's process of the same user to read for as
+    long as the rebase takes. A real https forge, which looks at each request it is sent."""
+    import tempfile
+
+    own = tmp_path / "own-tmp"
+    own.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(own))
+    helper = tmp_path / "helper-asked"
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", "credential.helper")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", f"!f() {{ echo \"$1\" >> '{helper}'; }}; f")
+    packs, in_a_file = [], set()
+
+    class Forge(_backend(partial.forge.parent)):
+        def do_POST(self) -> None:
+            packs.append(self.path)
+            for path in (*own.rglob("*"), *(partial.repo / ".git").rglob("*")):
+                if path.is_file() and TOKEN.encode() in path.read_bytes():
+                    in_a_file.add(path.name)
+            super().do_POST()
+
+    for port in _serve(Forge, tmp_path, monkeypatch):
+        url = f"https://x-access-token:{TOKEN}@127.0.0.1:{port}/forge.git"
+        assert partial.box.rebase_onto_base(workspace=partial.ws, base="main",
+                                            remote_url=url) == "rebased"
+
+    _both_sides_are_in(partial)
+    assert len(packs) >= 3, f"the base, then what each half missed: {packs}"
+    assert in_a_file == set(), f"the forge's token was written down: {in_a_file}"
+    assert not helper.exists(), helper.read_text()

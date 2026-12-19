@@ -8,8 +8,8 @@ HOLD = "tests/test_walking_skeleton.py"
 
 MUTATIONS = [
     ("the rebase runs with the host's own identity again", SRC,
-     'mine = _as_the_bot(_own_configuration_only(scratch))',
-     'mine = _own_configuration_only(scratch)'),
+     '_as_the_bot(_own_configuration_only(scratch))',
+     '_own_configuration_only(scratch)'),
 
     ("the bot is only the author, so the committer is still nobody", SRC,
      '"GIT_AUTHOR_NAME": bot.name, "GIT_AUTHOR_EMAIL": bot.email,\n'

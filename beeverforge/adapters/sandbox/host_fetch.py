@@ -30,6 +30,7 @@ replayed: what is validated and pushed next is that commit or nothing.
 
 from __future__ import annotations
 
+import shlex
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
@@ -67,13 +68,12 @@ def rebase_in_the_hosts_own_repository(*, git_dir: Path, branch: str, base: str,
     with _the_hosts_own_repository(git_dir=git_dir, branch=branch, run=run, redact=redact,
                                    ambient_env=ambient_env) as (own, env, _, commit):
         _where_its_history_ends(git_dir, own)
-        if ambient_env is None:  # the platform's credential is asked of no helper (#744)
-            env = gitcredential.cleared_for(target, env)
-        _where_its_missing_objects_are(git_dir, own, target, run=run, redact=redact, env=env)
+        env = _reaching(target, env, git_dir=git_dir, ambient_env=ambient_env)
         _fetch(own, target, f"+refs/heads/{base}:{_BASE}", run=run, redact=redact, env=env,
                what=f"fetching {base!r} to rebase onto it failed")
         scratch = own.parent
-        mine = _as_the_bot(_own_configuration_only(scratch))
+        mine = _reaching(target, _as_the_bot(_own_configuration_only(scratch)), git_dir=git_dir,
+                         ambient_env=ambient_env)
 
         def git(where: Path, *args: str, **more: str) -> tuple[int, str]:
             return run(["git", *_HOOKLESS, "-C", str(where), *args], timeout=180,
@@ -123,8 +123,9 @@ def rebase_in_the_hosts_own_repository(*, git_dir: Path, branch: str, base: str,
 def bring_the_workspace_to(commit: str, *, sandbox: SandboxAdapter, workspace: Workspace,
                            git_dir: Path, redact: Callable[[str], str]) -> None:
     """Move the job's branch, index and files to `commit`, by a command the box runs as the job,
-    and read the branch back. Refused, with the workspace as it was, when it holds a change that
-    is not committed (as `git rebase` refuses it) or git cannot move it.
+    and read the branch back. Refused, with the workspace as it was, when it is not on the job's
+    branch, holds a change that is not committed (as `git rebase` refuses it) or git cannot move
+    it. The box asks first and the host reads after: what a box says is no proof.
 
     `--keep` is the reset that refuses to overwrite a file rather than lose it. It judges a file by
     the times the index recorded, and the `diff` before it refreshes those, so a file a gate only
@@ -134,9 +135,12 @@ def bring_the_workspace_to(commit: str, *, sandbox: SandboxAdapter, workspace: W
     and older ask neither for `--quiet`)."""
     git = "git -c core.hooksPath=/dev/null -c core.fsmonitor="
     changed = f"{git} diff --no-ext-diff --ignore-submodules"
+    ref = shlex.quote(f"refs/heads/{workspace.branch}")
     rc, out = sandbox.run(
         workspace=workspace, timeout=_MOVE_TIMEOUT,
-        command=(f"{changed} --quiet HEAD -- || {{ "
+        command=(f"[ \"$({git} symbolic-ref -q HEAD)\" = {ref} ] || {{ "
+                 f"echo {shlex.quote(_off_its_branch(workspace.branch))}; exit 1; }}; "
+                 f"{changed} --quiet HEAD -- || {{ "
                  f"echo 'the workspace has changes that are not committed:'; "
                  f"{changed} --name-only HEAD --; exit 1; }}; {git} reset -q --keep {commit}"))
     if rc != 0:
@@ -145,8 +149,12 @@ def bring_the_workspace_to(commit: str, *, sandbox: SandboxAdapter, workspace: W
     if at != commit:
         raise RuntimeError(
             f"rebase failed: {workspace.branch!r} is at {at[:12]} and not at the commit it was "
-            f"rebased to, {commit[:12]} — the job left its workspace on something other than its "
-            "branch; switch it back to the branch, or run the job again")
+            f"rebased to, {commit[:12]} — {_off_its_branch(workspace.branch)}")
+
+
+def _off_its_branch(branch: str) -> str:
+    return (f"the job left its workspace on something other than its branch {branch!r}; switch it "
+            "back to the branch, or run the job again")
 
 
 @contextmanager
@@ -172,21 +180,25 @@ def _where_its_history_ends(git_dir: Path, own: Path) -> None:
         (own / "shallow").write_text("".join(f"{name}\n" for name in names))
 
 
-def _where_its_missing_objects_are(git_dir: Path, own: Path, target: str, *, run: Runner,
-                                   redact: Callable[[str], str], env: Mapping[str, str]) -> None:
-    """Tell the host's repository where to ask for what a PARTIAL clone left out (a person's `git
-    clone --filter`, known by the `.promisor` file beside its pack). The forge sends a changed file
-    as a difference from the version the clone's commits name, and a partial clone may never have
+def _reaching(target: str, env: Mapping[str, str], *, git_dir: Path,
+              ambient_env: Mapping[str, str] | None) -> dict[str, str]:
+    """`env`, for a git command that may ask `target` for something, through the push's door.
+
+    The platform's credential is asked of no helper (#744). And when the job's repository is a
+    PARTIAL clone (a person's `git clone --filter`, known by the `.promisor` file beside its pack),
+    git is told where to ask for what that clone left out. The forge sends a changed file as a
+    difference from the version the clone's commits name, and a partial clone may never have
     received that version: the fetch then ended in "unresolved deltas left after unpacking" (git
-    2.50.1). Git asks the remote named here for it, as it would in the clone itself."""
-    if not any((git_dir / "objects" / "pack").glob("*.promisor")):
-        return
-    for key, value in (("url", target), ("promisor", "true")):
-        rc, out = run(["git", *_HOOKLESS, "-C", str(own), "config", f"remote.forge.{key}", value],
-                      env=env)
-        if rc != 0:
-            raise RuntimeError(f"rebase failed: could not prepare the host's own repository for a "
-                               f"partial clone: {redact(out).strip()[:300]}")
+    2.50.1), and the replay needs it to merge the two sides.
+
+    NAMED IN THE ENVIRONMENT, NEVER IN A FILE. `target` carries the forge's token, and a job on the
+    worktree box runs as the worker's user: written to the host's repository's `config`, the token
+    was there for it to read for as long as the rebase took (review of #1361)."""
+    given = dict(env) if ambient_env is not None else gitcredential.cleared_for(target, env)
+    if any((git_dir / "objects" / "pack").glob("*.promisor")):
+        for key, value in (("url", target), ("promisor", "true")):
+            given.update(gitcredential.appended(given, f"remote.forge.{key}", value))
+    return given
 
 
 def _fetch(own: Path, target: str, refspec: str, *, run: Runner, redact: Callable[[str], str],
