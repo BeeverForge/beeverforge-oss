@@ -17,6 +17,8 @@ import pytest
 import test_a_person_gated_pull_request_hears_an_adjust as people
 import test_the_merge_gate_is_heard_on_every_path as gate
 from temporalio import activity
+from temporalio.contrib.pydantic import pydantic_data_converter
+from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
 
 from beeverforge import actions
@@ -93,7 +95,15 @@ def test_what_could_not_be_read_is_still_one_sentence():
 
 # ── 2. the job that waits for the answer ───────────────────────────────────────────────────────
 
-env = people.env
+@pytest.fixture
+async def env():
+    e = await WorkflowEnvironment.start_time_skipping(data_converter=pydantic_data_converter)
+    try:
+        yield e
+    finally:
+        await e.shutdown()
+
+
 _RUNS: list[RunJobInput] = []
 _PASSES: list[ConflictPassInput] = []
 _SAID: list[str] = []
