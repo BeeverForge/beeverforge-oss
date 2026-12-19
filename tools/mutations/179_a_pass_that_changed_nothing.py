@@ -28,10 +28,10 @@ MUTATIONS = [
      "beeverforge/orchestrator/machine.py",
      '                return as_left(self._hold(\n'
      '                    ticket, owner, f"ci-repair agent stopped: '
-     '{_without_credentials(rep.summary)}",',
+     '{_without_credentials(rep.summary)}"\n',
      '                return (self._hold(\n'
      '                    ticket, owner, f"ci-repair agent stopped: '
-     '{_without_credentials(rep.summary)}",'),
+     '{_without_credentials(rep.summary)}"\n'),
 
     ("the successful pass reports nothing about what it pushed",
      "beeverforge/orchestrator/machine.py",

@@ -38,6 +38,11 @@ becomes a **resumable hold**: the operator's (or recovery's) Resume **continues*
 attempt; a hold without a handle keeps today's fresh-restart semantics (spec refinement
 etc.). The handle's presence is the signal — no new state enum, no vendor leakage.
 
+> **Amended 2026-12-19 (#449).** The holds behind a repair pass keep the work too: the cost ceiling
+> reached in the gate repairs, a later repair that left a gate red, and a refused agent credential.
+> A pass on an open pull request that did not finish pushes nothing: the pull request stays the
+> commit its checks and its reviewer read, and the card says so.
+
 ### D2 — Pre-flight sizing gate on the WORKER, before any Fargate
 
 A new **preflight** step runs on the long-lived worker (cheap, no task spin-up) before

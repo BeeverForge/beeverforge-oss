@@ -84,11 +84,10 @@ MUTATIONS = [
 
     ("CI repair is asked whether it paused before it is counted — only the order guard sees it",
      MACHINE,
+     # RE-PINNED 2026-12-19 (#449): the pause says what became of an unfinished pass
      "            self._count(rep, \"ci_repair\")\n"
-     "            if rep.pause_reason:\n"
-     "                return as_left(self._paused(ticket, rep.pause_reason, rep.retry_at, "
-     "branch=branch,\n"
-     "                                            ws=ws, resume_handle=rep.resume_handle))\n",
+     "            # A PASS THAT STOPPED OR WAS REFUSED ITS CREDENTIAL PUSHES NOTHING HERE, unlike "
+     "the\n",
      "            if rep.pause_reason:\n"
      "                return as_left(self._paused(ticket, rep.pause_reason, rep.retry_at, "
      "branch=branch,\n"
