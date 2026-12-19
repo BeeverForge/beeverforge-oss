@@ -19,18 +19,27 @@ from datetime import timedelta
 import pytest
 from gate_answers import SEAL_CHECK, answer_merge_gate
 from temporalio import activity
-from temporalio.client import WorkflowExecutionStatus
+from temporalio.client import WorkflowExecutionStatus, WorkflowFailureError
 from temporalio.contrib.pydantic import pydantic_data_converter
-from temporalio.exceptions import ActivityError, ApplicationError, CancelledError, RetryState
+from temporalio.exceptions import (
+    ActivityError,
+    ApplicationError,
+    CancelledError,
+    RetryState,
+    TerminatedError,
+)
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Replayer, UnsandboxedWorkflowRunner, Worker
 
-from beeverforge.contracts import JobState, RunResult
+from beeverforge.contracts import JobState, ReviewResult, RunResult
 from beeverforge.contracts.checks import CiDecision
+from beeverforge.contracts.run import DeliveredDocument
 from beeverforge.runtime.temporal import workflow as wf
 from beeverforge.runtime.temporal.io import (
     AdjustInput,
     CiRepairInput,
+    FiledDocuments,
+    FileDocumentsInput,
     GatherVerdict,
     JobParams,
     MergeCheckInput,
@@ -51,7 +60,9 @@ CHECKS: list[str] = []
 PASSES: list[str] = []
 RUNS: list[RunJobInput] = []
 PASSED: list[object] = []
+ENDED: list[str] = []  # each time the forge was asked who merged the pull request
 STARTED: dict[str, asyncio.Event] = {}
+READ = ReviewResult(decision="approved", score=90, summary="reads well")
 
 
 def _gone() -> ApplicationError:
@@ -79,8 +90,10 @@ async def _run(inp: RunJobInput) -> RunResult:
     if what == "red":
         return RunResult(ticket_id=inp.issue, state=JobState.ON_HOLD, hold_cause="code",
                          note="validations failed after 2 repair attempt(s)")
+    record = DeliveredDocument(path="decisions/0001.md", text="# Why")
     return RunResult(ticket_id=inp.issue, state=JobState.PR_OPEN, pr_url="https://x/pr/1",
-                     branch="beeverforge/87")
+                     branch="beeverforge/87", review=READ if what == "reviewed" else None,
+                     documents=[record] if what == "with a record" else [])
 
 
 @activity.defn(name="check_pr_status")
@@ -126,6 +139,25 @@ async def _close(inp: MergeCheckInput) -> bool:
     return not await _the_forge_is_told("close")
 
 
+@activity.defn(name="review_pr")
+async def _review(inp: ReviewPassInput) -> RunResult:
+    read = await _pass_over_the_pull_request(inp)
+    return read.model_copy(update={"review": READ})
+
+
+@activity.defn(name="file_documents")
+async def _file(inp: FileDocumentsInput) -> FiledDocuments:
+    await _the_forge_is_told("file")
+    return FiledDocuments(ok=True, commit="c0ffee", repo="x/context",
+                          paths=[d.path for d in inp.documents])
+
+
+@activity.defn(name="pr_ended_by")
+async def _who(inp: MergeCheckInput) -> dict:
+    ENDED.append(inp.pr_url)
+    return {"who": "", "by_the_factory": None}
+
+
 async def _the_forge_is_told(what: str) -> str:
     PASSED.append(what)
     if PASSES.pop(0) == "gone":
@@ -145,13 +177,12 @@ QUIET = [SEAL_CHECK, *(_answers(name, answer) for name, answer in {
     "settle_ticket": "", "mark_needs_action": "",
     "diagnose_impediment": False, "fetch_ticket_title": "a ticket", "refresh_knowledge": "published",
     "notify_coordinator_say": None, "tell_the_requester": True, "record_outcome": "ok",
-    "tell_the_requester_it_merged": True, "record_job_metrics": None,
-    "pr_ended_by": {"who": "", "by_the_factory": None}}.items())]
+    "tell_the_requester_it_merged": True, "record_job_metrics": None}.items())]
 
 
 @pytest.fixture
 async def env():
-    for kept in (RUNS, CHECKS, PASSES, PASSED):
+    for kept in (RUNS, CHECKS, PASSES, PASSED, ENDED):
         kept.clear()
     STARTED["run"] = asyncio.Event()
     e = await WorkflowEnvironment.start_time_skipping(data_converter=pydantic_data_converter)
@@ -163,7 +194,8 @@ async def env():
 
 def _worker(env, **kw) -> Worker:
     return Worker(env.client, task_queue=TQ, workflows=[JobWorkflow],
-                  activities=[_run, _status, _checks, _repair_ci, _adjust, _merge, _close, *QUIET],
+                  activities=[_run, _status, _checks, _repair_ci, _adjust, _merge, _close,
+                              _review, _file, _who, *QUIET],
                   workflow_runner=UnsandboxedWorkflowRunner(), max_cached_workflows=0, **kw)
 
 
@@ -274,6 +306,43 @@ async def test_a_merge_and_a_discard_are_done_by_the_next_worker_too(env, answer
 
     assert PASSED == [told, told] and len(RUNS) == 1
     assert result.state is ending and "went away" not in (result.note or ""), result
+
+
+@pytest.mark.parametrize("answer, pass_", [("review", ReviewPassInput), ("address", AdjustInput)])
+async def test_a_fresh_review_and_the_comments_on_it_are_done_again_and_counted_once(
+        env, answer, pass_):
+    """The re-review a person asked for, and the pass on what people wrote on the pull request."""
+    CHECKS[:], PASSES[:] = ["pending"] * 12, ["gone", "done", "done"]
+    async with _worker(env):
+        h = await _start(env, "reviewed")
+        await _at_its_merge(env, h)
+        await answer_merge_gate(h, answer, "", "roberta")
+        result = await _ends(h)
+
+    assert result.state is JobState.MERGED, result
+    assert [type(p) for p in PASSED] == [pass_, pass_] and len(RUNS) == 1
+    assert [(p.attempt, p.done_again) for p in PASSED] == [(1, 0), (1, 1)]
+
+
+@pytest.mark.parametrize("checks, passes", [(["pending"], []),
+                                            (["failure", "pending"], ["gone"])])
+async def test_a_filing_that_lost_its_worker_is_a_filing_to_do_and_not_a_merge_to_watch(
+        env, checks, passes):
+    """The pull request merged, and the worker went while the card's documents were filed: in the
+    watch that followed the run, and in one a lost worker had already sent the job back to. The
+    job does not watch a merged pull request: it parks on the filing, and a resume files again."""
+    CHECKS[:], PASSES[:] = checks, [*passes, "gone", "done"]
+    async with _worker(env):
+        h = await _start(env, "with a record")
+        parked = await _parked(env, h)
+        assert ENDED == ["https://x/pr/1"] and PASSED[len(passes):] == ["file"], (
+            "the merge was settled twice")
+        await h.signal(JobWorkflow.act_on_impediment, args=["resume", ""])
+        result = await _ends(h)
+
+    assert "decisions/0001.md" in parked["note"] and "twice in a row" not in parked["note"]
+    assert result.state is JobState.MERGED, result
+    assert PASSED[len(passes):] == ["file", "file"] and len(ENDED) == len(RUNS) == 1
 
 
 async def test_an_answer_whose_watch_has_ended_is_not_acted_on_again(env):
@@ -405,6 +474,20 @@ async def test_a_job_a_person_cancelled_is_not_run_again(env):
     assert len(RUNS) == 1, "a job somebody cancelled was run again"
     assert result.state is JobState.ON_HOLD
     assert "Activity cancelled" in result.note and "twice in a row" not in result.note
+
+
+async def test_a_job_a_person_stopped_is_not_run_again(env):
+    """`stop` terminates the job (`actions.catalog._stop`), and nothing of it runs after that."""
+    async with _worker(env):
+        h = await _start(env, "silent", "done")
+        await asyncio.wait_for(STARTED["run"].wait(), timeout=30)
+        await h.terminate(reason="stopped by roberta")
+        with pytest.raises(WorkflowFailureError) as ended:
+            await _ends(h)
+
+    assert isinstance(ended.value.cause, TerminatedError), ended.value.cause
+    assert (await h.describe()).status is WorkflowExecutionStatus.TERMINATED
+    assert len(RUNS) == 1, "a job somebody stopped was run again"
 
 
 def _ended_by(cause: BaseException) -> ActivityError:

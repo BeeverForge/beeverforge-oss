@@ -24,6 +24,13 @@ MUTATIONS = [
     ("a watch that lost its worker runs the builder again", W,
      "                        resume_into_merge, result = watched, None\n",
      "                        resume_into_merge, result = None, None\n"),
+    ("a re-review done again is answered by the one that was lost", W,
+     "                                change=params.change,\n"
+     "                                done_again=self._done_again,\n",
+     "                                change=params.change,\n"),
+    ("a filing that lost its worker is taken for the watch before it", W,
+     "        except Exception as exc:  # noqa: BLE001 — a filing that could not run is one that",
+     "        except ZeroDivisionError as exc:  # noqa: BLE001 — a filing that could not run is"),
     ("what a person asked for goes with the worker", W,
      "            self._held_pass, self._review_passes, self._adjust_passes = self._in_hand\n", ""),
     ("a pass that was lost is counted as made", W,
