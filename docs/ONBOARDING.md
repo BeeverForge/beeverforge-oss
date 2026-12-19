@@ -769,6 +769,11 @@ then the first card dies on its first pass. A refused credential fails the proof
 harness's own words; a rate limit, a vendor or network failure, or no answer in time is a warning
 and leaves the proof standing.
 
+The passes that judge — the one that sizes a card first — run the **worker's own** copy of the
+harness, not the box's, and the two are updated apart. So the proof asks that copy the same word and
+names its path and version (`judging harness`). It is a warning when it does not answer, never a
+failure: your box is fine, and the cards would go unsized.
+
 **The command is the `box_prove` row**, so a screen of your own asks for the same proof with
 `POST /api/act/box_prove` and `{"params": {"project": "myapp"}}` (`repo`, `image` and `sandbox`
 are the command's flags). `beeverforge box prove` proves in place and answers the proof document:

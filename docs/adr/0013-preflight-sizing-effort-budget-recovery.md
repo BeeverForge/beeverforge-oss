@@ -168,6 +168,15 @@ UNSIZED") and logs it; only *intentional* skips (`enabled: false`, e2e tickets) 
 So a broken gate is always visible, never a silent "ran as fit." General rule: degrade-safe
 must be paired with degrade-VISIBLE, or a broken safety net looks identical to a working one.
 
+**Amended 2026-12-19 (#247): a harness that cannot run is said once, where an operator looks.** A
+failed pass used to be parsed as an answer, so an unsupported model read "unparseable verdict" on
+every card and nothing said the gate was off. A pass that failed without a pause reason now degrades
+as `harness failed: <first line of the error>`, and is never parsed. One failed pass does not show
+that the harness is broken (the turn cap fails one card), so the pre-flight then asks the same
+harness one word, as `box prove` does. Only when that fails too is the impediment
+`harness-cannot-run` filed for the project (`ops/impediment.py`); the next sizing that succeeds
+closes it.
+
 ### D7 — Implementation invariants (binding for the implementer)
 
 1. **Degrade-safe everywhere:** preflight activity error → log + run the ticket anyway

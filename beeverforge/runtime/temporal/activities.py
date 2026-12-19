@@ -1368,45 +1368,31 @@ def _harness_failure_line(res) -> str:
     return "the harness returned no error text"
 
 
-def _sizer_harness_where(project) -> str:
-    """The worker-side harness the sizing pass runs: its kind, binary path and version (#247).
+def _a_sizing_failed_in_the_harness(project, issue: str, error: str) -> None:
+    """File the impediment when the sizer's harness cannot run (#247), once for the project.
 
-    THE SIZER RUNS THE WORKER'S OWN CLI on a judging worktree, not the toolbox's proven copy, so
-    the impediment names that binary and its version — the two facts that tell a drifted CLI from
-    a refused credential or model."""
-    import shutil
-    import subprocess
-
-    from beeverforge.adapters.agent.registry import harness_binary, harness_kind
-
-    kind = harness_kind(project, "techlead")
-    named = harness_binary(kind)
-    binary = shutil.which(named) or named
-    version = ""
-    try:
-        got = subprocess.run([binary, "--version"], capture_output=True, text=True, timeout=15,
-                             check=False)
-    except (OSError, subprocess.SubprocessError):
-        got = None
-    if got is not None:
-        first = ((got.stdout or "") + (got.stderr or "")).strip().splitlines()
-        version = first[0].strip()[:120] if first else ""
-    return f"{kind} at {binary}" + (f" ({version})" if version else "")
-
-
-def _the_sizer_harness_could_not_run(project, error: str) -> None:
-    """Report the sizer harness failure as a deployment-level impediment (#247), once per cause."""
+    ONE FAILED SIZING DOES NOT SHOW THAT. A card can fail a harness that works: the turn cap, the
+    wall, a prompt too large to hand over (`agent.base.prompt_too_large_result`) all end `ok=False`
+    with no pause reason, as an unsupported model does. Filed for one of those, the impediment says
+    the harness cannot run, the next card closes it, and the two alternate. So the harness is asked
+    the proof's one word, as the sizer runs it (`judging_harness.ask`): one that answers can run,
+    and the failure stays on its card. One that is rate limited lifts by itself, as a paused pass
+    does. Nothing is asked when this process already filed it: the answer would add nothing."""
     from beeverforge.ops import impediment
+    from beeverforge.runtime import judging_harness
 
-    try:
-        where = _sizer_harness_where(project)
-    except Exception as exc:  # noqa: BLE001 — an unreadable binary path never hides the failure
-        activity.logger.warning("could not read the sizer harness path for %s (%s) — naming "
-                                "the worker's harness instead", getattr(project, "name", "?"),
-                                str(exc)[:120])
-        where = "the worker's harness"
+    if impediment.reported(project, impediment.HARNESS_CANNOT_RUN):
+        return
+    asked = judging_harness.ask(project)
+    if asked.answered or asked.cause == "rate_limit":
+        activity.logger.info("the sizing of %s failed and its harness (%s) %s: the failure is that "
+                             "card's, and no impediment is filed", issue, asked.where,
+                             "answers" if asked.answered else "is rate limited")
+        return
+    said = (asked.detail if error in asked.detail
+            else f"{error} — asked for one word: {asked.detail}")
     impediment.report(project, impediment.HARNESS_CANNOT_RUN,
-                      f"role sizer, {where}: {error}")
+                      f"role sizer, {asked.where}: {said}")
 
 
 def _the_sizer_harness_worked(project) -> None:
@@ -2035,13 +2021,13 @@ def _do_preflight(inp: PreflightInput) -> PreflightVerdict:
         if not res.ok:
             if res.pause_reason:
                 return unsized(f"agent paused: {res.pause_reason}")
-            # A HARNESS THAT FAILED NEVER RAN THE SIZER (#247): its error text is not a verdict
-            # nobody could parse, it is a deployment problem that arrives on every card. Say the
-            # cause on the card, and file one factory impediment for the whole deployment.
+            # A FAILED PASS ANSWERED NOTHING (#247): its text is the harness's error, not a verdict
+            # nobody could parse, so it is never parsed. The card says the cause; a harness that
+            # cannot run at all is filed once, where an operator looks
             error = _harness_failure_line(res)
             logs.announce(activity.logger, f"BEEVERFORGE_PREFLIGHT: harness failed — {error}",
                           logging.WARNING)
-            _the_sizer_harness_could_not_run(project, error)
+            _a_sizing_failed_in_the_harness(project, inp.issue, error)
             return unsized(f"harness failed: {error}")
         sizer_text = _sizer_result_text(res)
         verdict = _parse_verdict(sizer_text)

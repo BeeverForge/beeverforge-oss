@@ -96,10 +96,9 @@ PRODUCT_CANNOT_ANSWER = "product-cannot-answer"
 #: it holds every ticket that touches the same component, once each, until somebody fixes the
 #: image, which is precisely the shape that must not live only in a hold nobody counts.
 GATE_CANNOT_RUN = "gate-cannot-run"
-#: The pre-flight sizer's harness cannot run its model call — a worker-side CLI that is too old
-#: for the configured model, refused the credential, or crashed before answering (#247). It is a
-#: deployment-wide fact, not one card's: the same failure arrives on every card, so it is filed
-#: once on the factory's own board and closed by the next sizing that succeeds.
+#: The pre-flight sizer's harness cannot run its model call — the worker's own CLI is too old for
+#: the configured model, is not there, or crashes before it answers (#247). The same failure arrives
+#: on every card of the project, so it is filed once, and the next sizing that succeeds closes it.
 HARNESS_CANNOT_RUN = "harness-cannot-run"
 
 #: cause → what the ticket is called. Written for a person opening a board, not for a grep: the
@@ -310,6 +309,12 @@ def _tracker_for(project, tracker):
     return build_tracker(on_the_board, token=tok,
                          token_provider=None if tok else bot_token_provider_for(on_the_board,
                                                                                 "tracker"))
+
+
+def reported(project, cause: str) -> bool:
+    """Whether this process filed `cause`, or found it filed, and has not seen it work since: a
+    `report` now would add nothing. For a caller whose `detail` costs something to gather."""
+    return _LAST.get(f"{getattr(project, 'name', '?')}|{cause}") is False
 
 
 def report(project, cause: str, detail: str = "", *, tracker=None, recheck: bool = False) -> str:
