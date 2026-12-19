@@ -1,0 +1,60 @@
+"""Proven by breaking it — a job whose worker went away goes on, and does not park on it (#1125).
+
+Every install restarts the worker, and the card whose run it held parked as if it had failed.
+
+  1. The step that lost its worker is done again: the run as it was, or the open pull request.
+  2. The second such end in a row parks and names the cause. Two that are not in a row do not.
+  3. Everything else parks as it did, and a job in flight when this is installed replays.
+"""
+
+TEST = "tests/test_a_job_goes_on_when_its_worker_goes.py"
+
+W = "beeverforge/runtime/temporal/workflow.py"
+
+MUTATIONS = [
+    # ── 1: the step again ─────────────────────────────────────────────────────────────────────
+    ("a job parks when its worker goes, as it did", W,
+     "                if (step or watched is not None) and _the_job_lost_its_worker(exc) \\\n",
+     "                if False and _the_job_lost_its_worker(exc) \\\n"),
+    ("a watch that lost its worker parks", W,
+     "                if (step or watched is not None) and _the_job_lost_its_worker(exc) \\\n",
+     "                if step and _the_job_lost_its_worker(exc) \\\n"),
+    ("a watch that lost its worker runs the builder again", W,
+     "                        resume_into_merge, result = watched, None\n",
+     "                        resume_into_merge, result = None, None\n"),
+    ("what a person asked for goes with the worker", W,
+     "                        self._act_again_on_what_was_in_hand()\n", ""),
+    ("a pass that was lost is counted as made", W,
+     "self._held_pass, self._review_passes, self._adjust_passes = self._in_hand\n",
+     "self._held_pass = self._in_hand[0]\n"),
+    ("the second run is the first one to a launcher", W,
+     "                        attempt += 1 if step else 0", "                        attempt += 0"),
+    ("the decision and the handle are spent by the run that was lost", W,
+     "                    step = \"run\"\n",
+     "                    step, kept = \"run\", resume_handle\n"
+     "                    resume_handle = None if lost_in_a_row else kept\n"),
+
+    # ── 2: in a row ───────────────────────────────────────────────────────────────────────────
+    ("it goes on for ever", W,
+     "                    if lost_in_a_row == 1:\n", "                    if lost_in_a_row:\n"),
+    ("a run that finished between does not count", W,
+     '                    step, lost_in_a_row = "", 0\n', '                    step = ""\n'),
+    ("a watch of days is the same row", W,
+     "workflow.now() - began > _A_WATCH_THAT_HELD:\n", "False:\n"),
+    ("the park after the second reads as a failure of the job", W,
+     "                if lost_in_a_row > 1:\n", "                if False:\n"),
+
+    # ── 3: the rest ───────────────────────────────────────────────────────────────────────────
+    ("a harness error is run again", W,
+     "    return (isinstance(exc, ActivityError) and not isinstance(exc.cause, TimedOut)\n"
+     "            and _the_worker_went_away(exc))\n",
+     "    return isinstance(exc, ActivityError) and not isinstance(exc.cause, TimedOut)\n"),
+    ("a worker that fell silent is taken for one that stopped", W,
+     "    return (isinstance(exc, ActivityError) and not isinstance(exc.cause, TimedOut)\n",
+     "    return (isinstance(exc, ActivityError)\n"),
+    ("a job somebody cancelled is run again", W,
+     "        return task is None or task.cancelling() == 0\n", "        return True\n"),
+    ("a job in flight is changed under its history", W,
+     "                        and workflow.patched(_A_JOB_GOES_ON):\n",
+     "                        and True:\n"),
+]

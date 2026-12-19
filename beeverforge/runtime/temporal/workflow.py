@@ -691,6 +691,35 @@ def _the_worker_went_away(exc: ActivityError) -> bool:
     return False
 
 
+#: THE MARKER OF A JOB THAT GOES ON WHEN ITS WORKER GOES (#1125): asked only after such an end, so a
+#: job whose history parked there replays as it did.
+_A_JOB_GOES_ON = "a-job-whose-worker-went-away-goes-on"
+#: How long a watch of a pull request lasted to say its worker had stayed up.
+_A_WATCH_THAT_HELD = timedelta(hours=1)
+
+
+def _the_job_lost_its_worker(exc: BaseException) -> bool:
+    """Whether a step of a job ended because the worker running it was shut down, or because its
+    activity was cancelled while the job was not (`_the_worker_went_away`).
+
+    A HEARTBEAT THAT STOPPED IS NOT ONE OF THESE: that worker may still be there, with the agent
+    still writing, so it has the wait it always had before the job is run again
+    (`classify`'s `engine-interrupted`). One that was shut down ended its own work first."""
+    return (isinstance(exc, ActivityError) and not isinstance(exc.cause, TimedOut)
+            and _the_worker_went_away(exc))
+
+
+def _the_park_of_a_job_that_keeps_losing_its_worker(exc: BaseException,
+                                                    params: JobParams) -> RunResult:
+    """The second such end in a row. Declared ENVIRONMENT, not left to its words: nothing about
+    the card is wrong, and a third run on the same worker would be ended the same way."""
+    return RunResult(
+        ticket_id=params.issue, state=JobState.ON_HOLD, hold_cause=CAUSE_ENVIRONMENT,
+        note=f"the worker running this job went away twice in a row, so it was not run a third "
+             f"time: {describe(exc, limit=150)}. Resume it when the worker stays up",
+        failure=describe_whole(exc, limit=FAILURE_MAX))
+
+
 def _utc(epoch: float) -> str:
     return datetime.fromtimestamp(epoch, tz=UTC).strftime("%Y-%m-%d %H:%M:%SZ")
 
@@ -1929,6 +1958,9 @@ class JobWorkflow:
         # marker `a-tree-in-the-way-holds-the-pass`, so a history from before it never has one,
         # and consuming it needs no marker of its own.
         self._held_pass: dict | None = None
+        # THE ANSWER THE WATCH IS ACTING ON, with the passes counted before it (#1125): a worker
+        # that goes away in the middle of what a person asked for must not take the asking with it
+        self._in_hand: tuple[dict, int, int] | None = None
         #: A MERGE SOMEBODY ORDERED AND THE FORGE DID NOT ANSWER: ordered again when the job tries
         #: again by itself, never by a person's later `resume`
         self._ordered: dict | None = None
@@ -3297,6 +3329,7 @@ class JobWorkflow:
         rebases = 0  # times we've auto-updated a BEHIND PR (bounded by _REBASE_MAX)
         quiet_since = None  # since when no check has reported on the PR (#184), or None
         while workflow.now() < deadline:
+            self._in_hand = None  # whatever was asked for was acted on
             self._watch_the_ending(params, pr_url)
             status = await self._or_it_ended(self._pr_status(params, pr_url))
             if status == "merged":
@@ -3821,6 +3854,7 @@ class JobWorkflow:
                 return None
             # A PERSON ANSWERED: what is done from here is theirs, not the Tech Lead's to precede
             self._a_person_answered, self._lead = True, None
+        self._in_hand = (dict(gate), self._review_passes, self._adjust_passes)
         answer, who = gate.get("answer"), gate.get("by") or "somebody"
 
         if answer == "merge":
@@ -3973,6 +4007,7 @@ class JobWorkflow:
                 retry_policy=(_RETRY_REATTACHING
                               if params.traits().idempotent else _ONCE),
             )
+            self._in_hand = None
             if self._a_tree_holds_the_pass(read, result, gate):
                 self._review_passes -= 1  # nothing was read: the pass is not spent
                 return read
@@ -4018,6 +4053,7 @@ class JobWorkflow:
             heartbeat_timeout=timedelta(seconds=120),
             retry_policy=(_RETRY_REATTACHING if params.traits().idempotent else _ONCE),
         )
+        self._in_hand = None
         # AND THE VERDICT CATCHES UP WITH THE CODE (#155). The stale marker above went up before
         # the push, so a worker dying mid-pass leaves no confident reading; this replaces it with
         # the pass's own, when the pass had one to give.
@@ -4231,6 +4267,13 @@ class JobWorkflow:
         self._held_pass = dict(gate)
         self._refused_merge = result
         return True
+
+    def _act_again_on_what_was_in_hand(self) -> None:
+        """A worker that went away took a person's pass with it, not the asking (#1125): the next
+        look runs it again, as it does one a working tree held, and it is counted once."""
+        if self._in_hand is not None:
+            self._held_pass, self._review_passes, self._adjust_passes = self._in_hand
+            self._in_hand = None
 
     def _an_asked_pass_is_listed(self, passed: RunResult, who: str, asked: str) -> None:
         """The pass the gate's adjust act ran, said in the description's list of passes: who asked
@@ -4969,8 +5012,11 @@ class JobWorkflow:
         # A RESUME OF A PARK WHOSE CAUSE WAS THE FILING (T7): back to `_file_the_documents` with
         # the result it parked from (`_unfiled`)
         resume_into_filing = False
+        lost_in_a_row = 0       # steps that ended with their worker, none finished between (#1125)
         while True:
             began = workflow.now()      # what the run cost in time, for whoever runs it again
+            # the step this pass of the loop is at: the run, or the pull request it watches
+            step, watched = "", None
             try:
                 if self._unfiled is not None and resume_into_filing:
                     # FILE AGAIN, NOT THE AGENT (T7): the documents are written and reviewed, and
@@ -4983,8 +5029,11 @@ class JobWorkflow:
                     # said they cleared what was in the way. Running the agent again here re-does
                     # work that already exists, at full price, and only then re-attempts the merge.
                     pr_again, resume_into_merge = resume_into_merge, None
+                    watched = pr_again
                     result = await self._watch_to_merge(
-                        params, pr_again, note="resumed — trying the merge again")
+                        params, pr_again,
+                        note=("the worker was restarted — watching the pull request again"
+                              if lost_in_a_row else "resumed — trying the merge again"))
                 elif result is None and pre_pending:
                     pre_pending = False
                     result = await self._preflight(params)
@@ -5015,8 +5064,10 @@ class JobWorkflow:
                         # park below keeps the documents
                         result = ended
                 if result is None:
+                    step = "run"
                     result = await self._run_job_once(params, resume_handle, attempt,
                                                       spent_turns, decision)
+                    step, lost_in_a_row = "", 0
                     decision = ""  # consumed — a resumed choice applies to exactly one run
                     attempt += 1
                     spent_turns = max(spent_turns, result.spent_turns)
@@ -5039,6 +5090,7 @@ class JobWorkflow:
                     # Hold the floor until the PR actually MERGES — auto-merge (ADR-0004) and
                     # the human-review path (ADR-0007) both wait here, repairing red CI.
                     if result.state == JobState.PR_OPEN and result.pr_url:
+                        watched = result
                         result = await self._watch_to_merge(params, result)
                     # …AND FILE THE DOCUMENTS: now, for a card that delivers only documents; once
                     # its pull request merged, for one that also changes code
@@ -5059,6 +5111,24 @@ class JobWorkflow:
                 # can Resume (retry) or Skip. A determinism/replay error is not caught here (it is
                 # not an Exception at this scope) — only genuine job failures reach this.
                 await self._cleanup(params, shield=False)
+                # THE WORKER WENT, AND THE JOB DID NOT FAIL (#1125): an install restarts it, and the
+                # card parked on that as on a verdict. The job goes on from the step it was at: the
+                # pull request it was watching, or the run, with the same handle and the same
+                # decision. Once: a second such end in a row is something a person has to look at.
+                if (step or watched is not None) and _the_job_lost_its_worker(exc) \
+                        and workflow.patched(_A_JOB_GOES_ON):
+                    if not step and workflow.now() - began > _A_WATCH_THAT_HELD:
+                        lost_in_a_row = 0   # it waits for days: two installs are not one after one
+                    lost_in_a_row += 1
+                    if lost_in_a_row == 1:
+                        workflow.logger.warning(
+                            "BEEVERFORGE_JOB_GOES_ON #%s: the worker went away (%s); going on from "
+                            "%s", params.issue, describe(exc, limit=150),
+                            "the run" if step else "the open pull request")
+                        attempt += 1 if step else 0  # a launcher starts this one, not the last
+                        self._act_again_on_what_was_in_hand()
+                        resume_into_merge, result = watched, None
+                        continue
                 # `str(exc)` is `describe`'s fallback, not its first move: an exception raised
                 # inside an ACTIVITY arrives here as `ActivityError`, and `str(ActivityError)` is
                 # the temporalio SDK's fixed placeholder string `"Activity task failed"` — never
@@ -5069,6 +5139,9 @@ class JobWorkflow:
                 # own refusal — see activities.py's `_resolved_image`) were already doing the work
                 # to deserve, and were losing the moment they crossed this exact boundary.
                 result = _the_park_of_a_failed_run_job(exc, params)
+                if lost_in_a_row > 1:
+                    result = _the_park_of_a_job_that_keeps_losing_its_worker(exc, params)
+                lost_in_a_row = 0
             if result.pr_url:
                 self._job_pr = result.pr_url
             if result.state == JobState.MERGED or result.documents_unfiled:

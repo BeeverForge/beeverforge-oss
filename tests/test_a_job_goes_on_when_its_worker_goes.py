@@ -1,0 +1,336 @@
+"""#1125, part b — a job whose worker went away goes on from its step, and does not park on it.
+
+WHAT HAPPENED. Every install restarts the worker. The run it had in hand was ended as a stop and
+reported as failed, the job parked on that as on a verdict, and a card with nothing wrong in it
+waited for a person to press Resume.
+
+WHAT IS HELD HERE, on Temporal's own test server with the real `JobWorkflow`: the step that lost its
+worker is done again, with the handle and the decision it had; a second such end in a row parks and
+names the cause; everything else that ends a run parks as it did; and a job that had parked on it
+replays.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import uuid
+from datetime import timedelta
+
+import pytest
+from gate_answers import SEAL_CHECK, answer_merge_gate
+from temporalio import activity
+from temporalio.contrib.pydantic import pydantic_data_converter
+from temporalio.exceptions import ActivityError, ApplicationError, CancelledError, RetryState
+from temporalio.testing import WorkflowEnvironment
+from temporalio.worker import Replayer, UnsandboxedWorkflowRunner, Worker
+
+from beeverforge.contracts import JobState, RunResult
+from beeverforge.contracts.checks import CiDecision
+from beeverforge.runtime.temporal import workflow as wf
+from beeverforge.runtime.temporal.io import (
+    AdjustInput,
+    CiRepairInput,
+    GatherVerdict,
+    JobParams,
+    MergeCheckInput,
+    PreflightVerdict,
+    RunJobInput,
+)
+from beeverforge.runtime.temporal.workflow import JobWorkflow
+
+TQ = "test-a-job-goes-on"
+pytestmark = pytest.mark.owns_its_engine
+
+#: What each run answers, in order, the last one for all that follow; what each read of the pull
+#: request's checks says, the same way; and what each pass over the pull request does ("gone" or
+#: "done"). The pull request is merged once the last read of its checks is made.
+SCRIPT: list[str] = []
+CHECKS: list[str] = []
+PASSES: list[str] = []
+RUNS: list[RunJobInput] = []
+PASSED: list[object] = []
+STARTED: dict[str, asyncio.Event] = {}
+
+
+def _gone() -> ApplicationError:
+    """What the engine is told when a worker is shut down under an activity (measured in
+    `test_a_worker_restarted_in_the_middle_of_a_run…` below, which really does it)."""
+    return ApplicationError("Worker is shutting down", type="WorkerShutdown", non_retryable=True)
+
+
+@activity.defn(name="run_job")
+async def _run(inp: RunJobInput) -> RunResult:
+    RUNS.append(inp)
+    STARTED["run"].set()
+    what = SCRIPT[min(len(RUNS), len(SCRIPT)) - 1]
+    if what == "silent":
+        while True:  # at work until it is told to stop, which an activity hears by its heartbeat
+            activity.heartbeat()
+            await asyncio.sleep(0.05)
+    if what == "gone":
+        raise _gone()
+    if what == "error":
+        raise ApplicationError("the harness failed", non_retryable=True)
+    if what == "paused":
+        return RunResult(ticket_id=inp.issue, state=JobState.PAUSED, note="usage limit",
+                         resume_handle="s1", spent_turns=40)
+    if what == "red":
+        return RunResult(ticket_id=inp.issue, state=JobState.ON_HOLD, hold_cause="code",
+                         note="validations failed after 2 repair attempt(s)")
+    return RunResult(ticket_id=inp.issue, state=JobState.PR_OPEN, pr_url="https://x/pr/1",
+                     branch="beeverforge/87")
+
+
+@activity.defn(name="check_pr_status")
+async def _status(inp: MergeCheckInput) -> str:
+    return "open" if CHECKS else "merged"
+
+
+@activity.defn(name="read_ci_checks")
+async def _checks(inp: MergeCheckInput) -> CiDecision:
+    said = CHECKS.pop(0)
+    return CiDecision(verdict=said, action="repair" if said == "failure" else "wait",
+                      evidence="a test failed" if said == "failure" else "")
+
+
+async def _pass_over_the_pull_request(inp) -> RunResult:
+    PASSED.append(inp)
+    if PASSES.pop(0) == "gone":
+        raise _gone()
+    return RunResult(ticket_id=inp.issue, state=JobState.PR_OPEN, pr_url=inp.pr_url,
+                     code_changed=False)
+
+
+@activity.defn(name="repair_ci")
+async def _repair_ci(inp: CiRepairInput) -> RunResult:
+    return await _pass_over_the_pull_request(inp)
+
+
+@activity.defn(name="adjust_pr")
+async def _adjust(inp: AdjustInput) -> RunResult:
+    return await _pass_over_the_pull_request(inp)
+
+
+def _answers(name: str, answer):
+    async def it(inp) -> object:
+        return answer
+    return activity.defn(name=name)(it)
+
+
+QUIET = [SEAL_CHECK, *(_answers(name, answer) for name, answer in {
+    "preflight_check": PreflightVerdict(verdict="fit"), "stop_job": 1,
+    "gather_context": GatherVerdict(verdict="proceed"), "pr_mergeable_state": "blocked",
+    "settle_ticket": "", "mark_needs_action": "",
+    "diagnose_impediment": False, "fetch_ticket_title": "a ticket", "refresh_knowledge": "published",
+    "notify_coordinator_say": None, "tell_the_requester": True, "record_outcome": "ok",
+    "tell_the_requester_it_merged": True, "record_job_metrics": None,
+    "pr_ended_by": {"who": "", "by_the_factory": None}}.items())]
+
+
+@pytest.fixture
+async def env():
+    for kept in (RUNS, CHECKS, PASSES, PASSED):
+        kept.clear()
+    STARTED["run"] = asyncio.Event()
+    e = await WorkflowEnvironment.start_time_skipping(data_converter=pydantic_data_converter)
+    try:
+        yield e
+    finally:
+        await e.shutdown()
+
+
+def _worker(env, **kw) -> Worker:
+    return Worker(env.client, task_queue=TQ, workflows=[JobWorkflow],
+                  activities=[_run, _status, _checks, _repair_ci, _adjust, *QUIET],
+                  workflow_runner=UnsandboxedWorkflowRunner(), max_cached_workflows=0, **kw)
+
+
+async def _start(env, *script: str):
+    SCRIPT[:] = script
+    return await env.client.start_workflow(
+        JobWorkflow.run, JobParams(project="p", issue="87", promote=False), id=f"wf-{uuid.uuid4()}",
+        task_queue=TQ)
+
+
+async def _parked(env, h) -> dict:
+    for _ in range(120):
+        if said := await h.query(JobWorkflow.awaiting_action):
+            return said
+        await env.sleep(timedelta(seconds=1))
+    raise AssertionError("the job never parked")
+
+
+async def _ends(h) -> RunResult:
+    return await asyncio.wait_for(h.result(), timeout=60)
+
+
+# ── the step is done again ──────────────────────────────────────────────────────────────────────
+
+async def test_a_worker_restarted_in_the_middle_of_a_run_runs_it_again_on_the_new_one(env):
+    """The worker really is shut down, and another really comes up."""
+    async with _worker(env, graceful_shutdown_timeout=timedelta(0)):
+        h = await _start(env, "silent", "done")
+        await asyncio.wait_for(STARTED["run"].wait(), timeout=30)
+    async with _worker(env):
+        result = await _ends(h)
+
+    assert result.state is JobState.MERGED, result
+    assert [r.attempt for r in RUNS] == [0, 1], "a launcher would take the second for the first"
+
+
+async def test_the_run_goes_on_with_the_handle_it_had(env):
+    """A resumed run that lost its worker is the same resumed run: its session and its effort."""
+    async with _worker(env):
+        result = await _ends(await _start(env, "paused", "gone", "done"))
+
+    assert result.state is JobState.MERGED, result
+    assert [(r.resume_handle, r.spent_turns) for r in RUNS] == [(None, 0), ("s1", 40), ("s1", 40)]
+
+
+async def test_a_watch_that_lost_its_worker_goes_back_to_the_pull_request(env):
+    """The work is done and its pull request is open: the builder is not run again."""
+    CHECKS[:], PASSES[:] = ["failure", "failure", "pending"], ["gone", "done"]
+    async with _worker(env):
+        result = await _ends(await _start(env, "done"))
+
+    assert result.state is JobState.MERGED, result
+    assert len(RUNS) == 1 and len(PASSED) == 2
+
+
+async def test_what_a_person_asked_for_is_done_by_the_next_worker(env):
+    """The pass they asked for went with the worker, and the asking did not: their words are acted
+    on again, and it counts as the one pass it is."""
+    CHECKS[:], PASSES[:] = ["pending"] * 12, ["gone", "done"]
+    async with _worker(env):
+        h = await _start(env, "done")
+        for _ in range(120):
+            if (await h.query(JobWorkflow.awaiting_merge) or {}).get("pr_url"):
+                break
+            await env.sleep(timedelta(seconds=1))
+        await answer_merge_gate(h, "adjust", "make the button blue", "roberta")
+        result = await _ends(h)
+
+    assert result.state is JobState.MERGED, result
+    assert [(p.instruction, p.by, p.attempt) for p in PASSED] == [
+        ("make the button blue", "roberta", 1)] * 2
+    assert len(RUNS) == 1
+
+
+async def test_two_runs_that_lost_their_worker_with_one_that_finished_between_are_not_a_row(env):
+    async with _worker(env):
+        result = await _ends(await _start(env, "gone", "paused", "gone", "done"))
+
+    assert result.state is JobState.MERGED, result
+    assert len(RUNS) == 4
+
+
+async def test_an_open_pull_request_outlives_an_install_each_day(env, monkeypatch):
+    """A watch lasts days, and each install ends one: they are not two in a row."""
+    monkeypatch.setattr(wf, "_A_WATCH_THAT_HELD", timedelta(minutes=10))
+    a_while = ["pending"] * 7  # a look every two minutes
+    CHECKS[:] = ["failure", *a_while, "failure", *a_while, "failure", "pending"]
+    PASSES[:] = ["gone", "gone", "done"]
+    async with _worker(env):
+        result = await _ends(await _start(env, "done"))
+
+    assert result.state is JobState.MERGED, result
+    assert len(RUNS) == 1 and len(PASSED) == 3
+
+
+# ── the second in a row ─────────────────────────────────────────────────────────────────────────
+
+async def test_the_second_end_in_a_row_parks_and_names_the_cause(env):
+    async with _worker(env):
+        h = await _start(env, "gone")
+        parked = await _parked(env, h)
+        await h.terminate()
+
+    assert len(RUNS) == 2, "it was run a third time, or not a second"
+    assert "went away twice in a row" in parked["note"]
+    assert "Worker is shutting down" in parked["note"]
+
+
+async def test_two_lost_passes_over_one_pull_request_park_the_same_way(env):
+    CHECKS[:], PASSES[:] = ["failure", "failure", "failure"], ["gone", "gone", "done"]
+    async with _worker(env):
+        h = await _start(env, "done")
+        parked = await _parked(env, h)
+        await h.terminate()
+
+    assert len(RUNS) == 1 and len(PASSED) == 2
+    assert "went away twice in a row" in parked["note"]
+
+
+# ── what ends a run as it did ───────────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("what, says", [("error", "the harness failed"),
+                                        ("red", "validations failed after 2")])
+async def test_an_error_and_a_red_gate_park_at_once(env, what, says):
+    async with _worker(env):
+        h = await _start(env, what)
+        parked = await _parked(env, h)
+        await h.terminate()
+
+    assert len(RUNS) == 1 and says in parked["note"], parked
+
+
+async def test_a_job_a_person_cancelled_is_not_run_again(env):
+    # a heartbeat is sent at once, and the cancel comes back with its answer: no wait in real time
+    at_once = {f"{which}_heartbeat_throttle_interval": timedelta(milliseconds=20)
+               for which in ("max", "default")}
+    async with _worker(env, **at_once):
+        h = await _start(env, "silent")
+        await asyncio.wait_for(STARTED["run"].wait(), timeout=30)
+        await h.cancel()
+        result = await _ends(h)
+
+    assert len(RUNS) == 1, "a job somebody cancelled was run again"
+    assert result.state is JobState.ON_HOLD
+    assert "Activity cancelled" in result.note and "twice in a row" not in result.note
+
+
+def _ended_by(cause: BaseException) -> ActivityError:
+    error = ActivityError("the run ended", scheduled_event_id=1, started_event_id=2, identity="w",
+                          activity_type="run_job", activity_id="1",
+                          retry_state=RetryState.MAXIMUM_ATTEMPTS_REACHED)
+    error.__cause__ = cause
+    return error
+
+
+async def test_the_cause_alone_says_whether_the_job_lost_its_worker():
+    """An activity cancelled while its job was not counts too. A heartbeat that stopped does not:
+    that worker may still be writing, and `engine-interrupted` waits before it runs again."""
+    from temporalio.exceptions import TimeoutError as EngineTimeout
+    from temporalio.exceptions import TimeoutType
+
+    def timed_out(kind):
+        return EngineTimeout("gone", type=kind, last_heartbeat_details=[])
+
+    assert wf._the_job_lost_its_worker(_ended_by(_gone()))
+    assert wf._the_job_lost_its_worker(_ended_by(CancelledError("cancelled")))
+    assert not wf._the_job_lost_its_worker(_ended_by(timed_out(TimeoutType.HEARTBEAT)))
+    assert not wf._the_job_lost_its_worker(_ended_by(timed_out(TimeoutType.START_TO_CLOSE)))
+    assert not wf._the_job_lost_its_worker(_ended_by(ApplicationError("broke", type="OSError")))
+    assert not wf._the_job_lost_its_worker(_gone()), "not an activity's end at all"
+
+
+# ── a job in flight when this is installed ──────────────────────────────────────────────────────
+
+async def test_a_job_that_parked_on_it_before_this_replays(env, monkeypatch):
+    """A recording made without the marker, as a worker before this one wrote it."""
+    from temporalio import workflow as tw
+
+    real = tw.patched
+    with monkeypatch.context() as m:
+        m.setattr(tw, "patched",
+                  lambda name: False if name == wf._A_JOB_GOES_ON else real(name))
+        async with _worker(env):
+            h = await _start(env, "gone")
+            parked = await _parked(env, h)
+            old = await h.fetch_history()
+            await h.terminate()
+    assert len(RUNS) == 1 and "job errored after retries" in parked["note"], (
+        "the recording is not of the old way")
+
+    await Replayer(workflows=[JobWorkflow], data_converter=pydantic_data_converter,
+                   workflow_runner=UnsandboxedWorkflowRunner()).replay_workflow(old)
