@@ -1472,6 +1472,12 @@ AUTONOMY: dict[str, dict[str, str]] = {
     "parks.none": {
         "en": "No park recorded{window}.",
         "pt-BR": "Nenhuma parada registrada{window}."},
+    "conflicts": {
+        "en": "{count} time(s) a change did not fit its base at the merge{window}.",
+        "pt-BR": "{count} vez(es) em que uma mudança não coube na base na hora do merge{window}."},
+    "conflicts.none": {
+        "en": "Every change fitted its base at the merge{window}.",
+        "pt-BR": "Toda mudança coube na base na hora do merge{window}."},
     #: the store would not answer: said with its cause and what to check, never as an empty record
     "unread": {
         "en": "The card record could not be read, so nothing is measured: {cause}. Check that "
@@ -1495,6 +1501,9 @@ AUTONOMY: dict[str, dict[str, str]] = {
                     "pt-BR": "por que os cards pararam — classificado pela nota registrada"},
     "label.cause": {"en": "cause", "pt-BR": "causa"},
     "label.count": {"en": "parks", "pt-BR": "paradas"},
+    "label.conflicts": {"en": "conflicts with the base, and what ended each",
+                        "pt-BR": "conflitos com a base, e o que encerrou cada um"},
+    "label.ended": {"en": "ended by", "pt-BR": "encerrado por"},
     # ── the Cost panel's product section (#605): the product role's calls, apart from the board's ─
     "label.board": {"en": "board", "pt-BR": "board"},
     "label.product": {"en": "product owner — calls, not tasks",
@@ -1517,4 +1526,14 @@ AUTONOMY: dict[str, dict[str, str]] = {
     "cause.gate": {"en": "a check only a person settles",
                    "pt-BR": "uma verificação que só uma pessoa resolve"},
     "cause.unknown": {"en": "nobody could tell", "pt-BR": "ninguém soube dizer"},
+    # ── what ended a conflict with the base (`contracts.ConflictRecord.ended`) ───────────────────
+    "ended.merge": {"en": "git alone", "pt-BR": "o git sozinho"},
+    "ended.derived": {"en": "the files' own command", "pt-BR": "o comando dos próprios arquivos"},
+    "ended.pass": {"en": "a pass that kept both sides", "pt-BR": "uma passada que manteve os dois"},
+    "ended.repair": {"en": "a repair of the failing checks",
+                     "pt-BR": "um reparo das verificações que falharam"},
+    "ended.again": {"en": "building the card again", "pt-BR": "a construção do card de novo"},
+    "ended.stopped": {"en": "a usage limit, then tried again",
+                      "pt-BR": "um limite de uso, e depois tentado de novo"},
+    "ended.person": {"en": "a question to a person", "pt-BR": "uma pergunta a uma pessoa"},
 }

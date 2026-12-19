@@ -772,6 +772,11 @@ def _the_worker_applies(project_name: str, issue: str, event_id: str, result: Ru
     A RESULT WITH NOTHING HANDED BACK is applied as nothing: a box from before #414 wrote its own
     outcomes, and an older result in a job's history replays as it always did. NEVER RAISES — the
     job's result is the workflow's to act on whatever the door managed."""
+    if getattr(result, "conflicts", None):
+        from beeverforge.observability.job_record import record_conflicts
+
+        record_conflicts(project=project_name, issue=issue, conflicts=result.conflicts,
+                         event_id=event_id)
     if not getattr(result, "handed_back", None):
         return result
     try:

@@ -31,6 +31,8 @@ log = logging.getLogger("beeverforge.metrics")
 #: ever reads — which is exactly what an unlisted kind did, silently, until a sweep repeated its
 #: introduction because it could not remember having arrived.
 MetricKind = Literal["agent_run", "job", "product_sweep", "techlead_watch", "agent_loop",
+                     # One time a change met its base at the merge step, and how it ended (#1303)
+                     "conflict",
                      "message", "channel_message",
                      # A card's preview, live or ended (ADR-0050) — written by the worker that
                      # started it and read by the panel, which holds no docker socket.
