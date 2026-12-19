@@ -16,6 +16,8 @@ MACHINE = "beeverforge/orchestrator/machine.py"
 MERGE = "beeverforge/orchestrator/merge_conflict.py"
 GITHUB = "beeverforge/adapters/forge/github.py"
 LOCAL = "beeverforge/adapters/forge/local.py"
+HOST = "beeverforge/adapters/sandbox/host_base.py"
+BROUGHT = "tests/test_the_host_brings_the_base_in_for_a_conflict.py"
 
 MUTATIONS = [
     ("a file still unmerged is taken as resolved", MERGE,
@@ -58,7 +60,19 @@ MUTATIONS = [
      "        ws.base_commit = started.base_sha  #", "        pass  #"),
 
     ("after a repaired rebase the base's change is read as the card's", MACHINE,
-     "                ws.base_commit = onto  #", "                pass  #"),
+     "                ws.base_commit = onto.under  #", "                pass  #"),
+
+    ("the base is measured from its tip, not from where the branch stands", HOST,
+     "        under = said(\"git merge-base\", run([*here, \"merge-base\", tip, commit], env=env))\n",
+     "        under = tip\n", BROUGHT),
+
+    ("the base is fetched in the job's own repository", HOST,
+     "*_ONE_PACK, \"-C\", str(own), \"fetch\"", "*_ONE_PACK, \"-C\", str(git_dir), \"fetch\"",
+     BROUGHT),
+
+    ("the base's objects stay with the host", HOST,
+     "env={**env, \"GIT_OBJECT_DIRECTORY\": str(git_dir / \"objects\")}", "env=env",
+     BROUGHT),
 
     ("a red the new base has too is repaired", MACHINE,
      "                False)) and compared.settled:\n", "                False)) and False:\n",

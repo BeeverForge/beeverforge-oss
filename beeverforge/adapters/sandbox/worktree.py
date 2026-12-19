@@ -1841,6 +1841,18 @@ class WorktreeSandbox(SandboxAdapter):
             ambient_env=ambient_env)
         return kept
 
+    def bring_the_base(self, *, workspace: Workspace, base: str,
+                       remote_url: str | None = None) -> tuple[str, str]:
+        """The tip of `base` on the remote, and the commit of it the branch stands on, with their
+        objects in the job's repository (`host_base`, #1303), through the same door as the push.
+        OPTIONAL BY DESIGN, as `keep_remote_tip`: a box without it gets no pass on a conflict."""
+        from beeverforge.adapters.sandbox.host_base import bring_the_base_in
+
+        target, git_dir, ambient_env = self._push_from(workspace, remote_url)
+        return bring_the_base_in(
+            git_dir=git_dir, branch=workspace.branch, base=base, target=target, run=_run,
+            redact=_redact, ambient_env=ambient_env)
+
     def kept_after_cleanup(self, *, workspace: Workspace) -> Path | None:
         """The repository that still holds `workspace`'s branch once `cleanup` has run (#11): the
         one the worktree was added to. `cleanup` removes the worktree and not the branch, so the

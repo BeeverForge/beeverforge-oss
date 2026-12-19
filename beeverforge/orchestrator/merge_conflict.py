@@ -8,16 +8,14 @@ so the job asks one builder pass first (`JobRunner._a_conflict_gets_a_builder_pa
 THIS MODULE IS THE GIT THE PLATFORM RUNS ITSELF, never the builder's word for what it did: it puts
 the workspace in the state "the base merged into the branch, conflicts marked", reads back which
 files are left unresolved after the pass, and puts the tree back when the job gives up. Plain git
-through `SandboxAdapter.run`, so the port did not widen: `rebase_onto_base` leaves `FETCH_HEAD` on
-the base it fetched in every box that rebases (the worktree box in the worktree's own git
-directory, the container box in the host clone the container mounts), and the box's own git reads
-it. A box that does not leave it answers the merge with a refusal, and the job holds as it did.
+through `SandboxAdapter.run`, except for the base itself: the box has no credential to fetch it, so
+the host brings it in (`bring_the_base`, `adapters/sandbox/host_base.py`) and says which commit it
+is. A box that cannot leaves the job to hold as it did.
 """
 
 from __future__ import annotations
 
 import logging
-import re
 import shlex
 from dataclasses import dataclass
 
@@ -25,10 +23,10 @@ from beeverforge.adapters.sandbox.base import SandboxAdapter, Workspace
 
 log = logging.getLogger(__name__)
 
-#: The base the rebase fetched, merged into the branch and left uncommitted: the conflicts are
-#: marked in the files, and the platform makes the merge commit itself (`_commit`) once it has
-#: checked what the pass left.
-_MERGE = "git merge --no-commit --no-ff FETCH_HEAD"
+#: The base's tip merged into the branch and left uncommitted: the conflicts are marked in the
+#: files, and the platform makes the merge commit itself (`_commit`) once it has checked what the
+#: pass left.
+_MERGE = "git merge --no-commit --no-ff "
 
 #: A conflict marker as git writes it: a line that begins with seven `<` or seven `>` and then a
 #: space or its end. The `=======` line is not looked for alone: an underline of seven `=` is
@@ -117,18 +115,31 @@ class Started:
     said: str = ""
 
 
-def fetched_base(sandbox: SandboxAdapter, ws: Workspace) -> tuple[str, str]:
-    """`(the commit of the base the rebase fetched, "")`, or `("", why)` when the box's git would
-    not say it.
+@dataclass(frozen=True)
+class Base:
+    """The base's tip on the forge, and the commit of it the branch stands on; or why neither could
+    be read."""
 
-    READ BEFORE A PASS RUNS, NEVER AFTER: what the pass wrote is measured from this commit, and a
-    pass has the checkout and could point `FETCH_HEAD` at a commit that hides what it did."""
-    rc, sha = _in_the_box(sandbox, ws, "git rev-parse --verify FETCH_HEAD^{commit}",
-                          "read the base the rebase fetched")
-    found = sha.strip().splitlines()[-1].strip() if rc == 0 and sha.strip() else ""
-    if not re.fullmatch(r"[0-9a-f]{40,64}", found):
-        return "", f"the base the rebase fetched could not be read: {_words(sha)}"
-    return found, ""
+    tip: str = ""
+    under: str = ""
+    unread: str = ""
+
+
+def latest_base(sandbox: SandboxAdapter, ws: Workspace, base: str, remote_url: str | None) -> Base:
+    """The base as the forge holds it, its objects in the box's repository.
+
+    THE HOST'S WORD, AND NEVER A REF OF THE JOB'S REPOSITORY (`FETCH_HEAD`): what a pass wrote is
+    measured from this commit, and a pass could point a ref at one that hides what it did."""
+    bring = getattr(sandbox, "bring_the_base", None)
+    if not callable(bring):
+        return Base(unread=f"this box cannot bring the latest `{base}` in")
+    try:
+        return Base(*bring(workspace=ws, base=base, remote_url=remote_url))
+    except Exception as exc:  # noqa: BLE001 — git's own sentence, redacted by the box
+        log.warning("BEEVERFORGE_CONFLICT_GIT_FAILED could not bring the base in (%s)",
+                    str(exc)[:160])
+        return Base(unread=f"the latest `{base}` could not be read: "
+                           f"{_words(str(exc).removeprefix('push failed: '))}")
 
 
 def workflow_entries(sandbox: SandboxAdapter, ws: Workspace) -> str | None:
@@ -154,8 +165,9 @@ def workflows_as_merged(entries: str) -> str:
     return " && ".join(steps)
 
 
-def start(sandbox: SandboxAdapter, ws: Workspace, *, as_the_bot: str) -> Started:
-    """Merge the base the rebase fetched into the branch and stop before committing.
+def start(sandbox: SandboxAdapter, ws: Workspace, *, base: str, remote_url: str | None,
+          as_the_bot: str) -> Started:
+    """Merge the latest base into the branch and stop before committing.
 
     AS THE JOB'S BOT (`as_the_bot`, the environment its commits are made with): git asks who merges
     even when it is told not to commit, and a box has no git identity of its own. Without it the
@@ -163,12 +175,13 @@ def start(sandbox: SandboxAdapter, ws: Workspace, *, as_the_bot: str) -> Started
     conflict went to a person, as the rebase's once did (#276).
 
     git exits 1 for a merge that stopped on conflicts and 0 for one that did not; anything else
-    (no `FETCH_HEAD`, unrelated histories, a lock) is a refusal, and a conflict exit with no
+    (unrelated histories, a lock) is a refusal, and a conflict exit with no
     unmerged path is not a conflict at all — the same distinction the rebase makes (#276)."""
-    base_sha, unread = fetched_base(sandbox, ws)
-    if unread:
-        return Started(False, said=unread)
-    rc, out = _in_the_box(sandbox, ws, f"{as_the_bot}{_MERGE}", "merge the base into the branch")
+    latest = latest_base(sandbox, ws, base, remote_url)
+    if latest.unread:
+        return Started(False, said=latest.unread)
+    rc, out = _in_the_box(sandbox, ws, f"{as_the_bot}{_MERGE}{latest.tip}",
+                          "merge the base into the branch")
     if rc not in (0, 1):
         return Started(False, said=f"git merge exited {rc if rc is not None else 'without an exit'}"
                                    f": {_words(out)}")
@@ -180,7 +193,7 @@ def start(sandbox: SandboxAdapter, ws: Workspace, *, as_the_bot: str) -> Started
     workflows = workflow_entries(sandbox, ws)
     if workflows is None:
         return Started(False, said="git could not list the workflow files")
-    return Started(True, files=tuple(left), base_sha=base_sha, workflows=workflows)
+    return Started(True, files=tuple(left), base_sha=latest.tip, workflows=workflows)
 
 
 def what_is_left(sandbox: SandboxAdapter, ws: Workspace, files: tuple[str, ...]) -> list[str]:

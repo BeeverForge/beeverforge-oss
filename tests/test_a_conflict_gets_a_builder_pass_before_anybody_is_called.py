@@ -108,19 +108,25 @@ class Box(WorktreeSandbox):
         self.pushed_tips: list[str] = []
         self.at_the_end: dict[str, str] = {}
         self.tip_before_the_merge = ""
+        self.rebasing = False
 
     def rebase_onto_base(self, *, workspace, base, remote_url=None) -> str:
         self.calls.append("rebase_onto_base")
         if self.base_files is not None:
             _base_moves(self.origin, workspace.path.parent, self.base_files)
         self.tip_before_the_merge = _git("rev-parse", "HEAD", cwd=workspace.path)
+        self.rebasing = True
         said = super().rebase_onto_base(workspace=workspace, base=base, remote_url=remote_url)
+        self.rebasing = False
+        # the job can write this file, and a box may leave none: nothing after here may read it
+        Path(_git("rev-parse", "--path-format=absolute", "--git-path", "FETCH_HEAD",
+                  cwd=workspace.path)).write_text(f"{self.tip_before_the_merge}\t\tnobody's\n")
         if self.the_stop is not None and said == "conflict":
             self.the_stop.request("a person stopped it")
         return said
 
     def run(self, *, workspace, command, timeout, **kw):
-        if "rebase_onto_base" in self.calls:
+        if "rebase_onto_base" in self.calls and not self.rebasing:  # what it runs is its own
             self.calls.append(command.split("&&")[-1].strip()[:60] if "git commit" in command
                               else command[:60])
         return super().run(workspace=workspace, command=command, timeout=timeout, **kw)

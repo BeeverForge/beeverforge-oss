@@ -6644,7 +6644,9 @@ class JobRunner:
             return hold("the branch's own commit could not be read in the box, so a merge could "
                         "not be undone.", put_back=False)
         self._unless_stopped("builder pass on a conflict")
-        started = merge_conflict.start(self.sandbox, ws, as_the_bot=_as_the_bot(self.bot))
+        started = merge_conflict.start(self.sandbox, ws, base=base,
+                                       remote_url=self.forge.push_remote(),
+                                       as_the_bot=_as_the_bot(self.bot))
         tried = (f"What was tried: the latest `{base}` merged into the branch for a builder pass"
                  " — ")
         if not started.ok:
@@ -6726,7 +6728,6 @@ class JobRunner:
         said = ""
         validations = result.validations
         limit = self._why_no_more_passes()
-        onto, unread = merge_conflict.fetched_base(self.sandbox, ws)
         if _never_ran(validations):
             said = "no repair pass was made: " + _never_ran_reason(validations)
         elif result.repair_attempts >= self.manifest.repair_max_attempts:
@@ -6736,10 +6737,11 @@ class JobRunner:
             said = f"no repair pass was made: {limit}"
         elif self._failures_read_only_dropped_paths(ws, validations):
             said = "no repair pass was made: the failing tests read a path the commit drops"
-        elif unread:
-            said = f"no repair pass was made: {unread}"
+        elif (onto := merge_conflict.latest_base(
+                self.sandbox, ws, base, self.forge.push_remote())).unread:
+            said = f"no repair pass was made: {onto.unread}"
         elif (compared := self._compare_with_base(
-                ticket, ws.model_copy(update={"base_commit": onto}), base, validations,
+                ticket, ws.model_copy(update={"base_commit": onto.under}), base, validations,
                 False)) and compared.settled:
             said = f"no repair pass was made: these tests fail on `{base}` too"
         else:
@@ -6767,7 +6769,7 @@ class JobRunner:
             _, result.validations = self._validate(ws, ticket)
             validations = result.validations
             if _all_passed(validations):
-                ws.base_commit = onto  # the change is now this branch against the new base
+                ws.base_commit = onto.under  # the change is now this branch against the new base
                 return None
             said = "one repair pass was made and the gates still fail"
         return self._hold(

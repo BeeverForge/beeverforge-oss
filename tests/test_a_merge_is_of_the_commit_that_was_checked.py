@@ -27,6 +27,7 @@ from beeverforge.adapters.forge.local import LocalForge
 from beeverforge.runtime.temporal import view
 from beeverforge.runtime.temporal.io import JobParams, MergeCheckInput
 from beeverforge.runtime.temporal.workflow import JobWorkflow
+from tests import the_git_bed
 from tests.test_the_ado_forge import CONNECTION_DATA, PR_MERGED, forge
 from tests.test_the_merge_gate_is_heard_on_every_path import (  # noqa: F401
     MOCKS,
@@ -130,20 +131,20 @@ def _git(*args: str, cwd) -> str:
                           cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
 
 
+git_bed = the_git_bed.git_bed
+
+
 @pytest.fixture
-def proposal(tmp_path):
+def proposal(tmp_path, git_bed):
     """`(forge, pull request, repository)`: one change proposed against `main` on a bare one."""
     bare, work = tmp_path / "shop.git", tmp_path / "work"
-    _git("init", "-q", "--bare", "-b", "main", str(bare), cwd=tmp_path)
-    _git("clone", "-q", str(bare), str(work), cwd=tmp_path)
-    _git("checkout", "-q", "-b", "main", cwd=work)
-    for branch, name in (("main", "README.md"), ("card", "card.txt")):
-        if branch != "main":
-            _git("checkout", "-q", "-b", branch, cwd=work)
-        (work / name).write_text("x\n")
-        _git("add", "-A", cwd=work)
-        _git("commit", "-qm", name, cwd=work)
-        _git("push", "-q", "origin", branch, cwd=work)
+    the_git_bed.a_repository_with_files(git_bed, work, {"README.md": "x\n"})
+    _git("clone", "-q", "--bare", str(work), str(bare), cwd=tmp_path)
+    _git("checkout", "-q", "-b", "card", cwd=work)
+    (work / "card.txt").write_text("x\n")
+    _git("add", "-A", cwd=work)
+    _git("commit", "-qm", "card.txt", cwd=work)
+    _git("push", "-q", str(bare), "card", cwd=work)
     local = LocalForge("shop", str(bare), db_path=tmp_path / "board.db")
     return local, local.open_pr(head="card", base="main", title="a card", body=""), bare
 
