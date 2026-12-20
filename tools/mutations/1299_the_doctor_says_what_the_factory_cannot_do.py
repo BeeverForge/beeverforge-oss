@@ -3,6 +3,7 @@
 TEST = "tests/test_the_doctor_says_what_the_factory_cannot_do_on_this_forge.py"
 
 DOCTOR = "beeverforge/doctor.py"
+CONTRACT = "tests/test_every_forge_capability_is_held_by_a_contract_test.py"
 
 MUTATIONS = [
     ("the doctor prints no list", DOCTOR,
@@ -21,4 +22,12 @@ MUTATIONS = [
     ("the doctor never asks", DOCTOR, "        forge_limits=_forge_limits_probe,\n", ""),
     ("the table in the document is out of date", "docs/operations.md",
      "| run a failed build again | yes | yes |", "| run a failed build again | yes | no |"),
+    ("a named contract test is emptied while the map still names it",
+     "tests/test_the_doctor_names_the_gates_only_a_person_settles.py",
+     '    assert merge_gates_of(f, "main") == []\n', "    pass\n",
+     CONTRACT),
+    ("a named contract test is rewritten to assert a constant",
+     "tests/test_the_doctor_names_the_gates_only_a_person_settles.py",
+     '    assert merge_gates_of(f, "main") == []\n', "    assert True\n",
+     CONTRACT),
 ]

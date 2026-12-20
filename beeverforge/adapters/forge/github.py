@@ -835,11 +835,12 @@ class GitHubForge(ForgeAdapter):
         """The login of whoever merged `pr` — or, closed without merging, whoever closed it — or
         `""`: still open, or not readable (#766).
 
-        NOT ON THE PORT, ASKED THROUGH `getattr` like `pr_events`: it only NAMES the person in the
-        note a job leaves when its pull request was merged or closed outside it, and a forge that
-        cannot say leaves the note without a name rather than failing the ending. A pull request
-        has no field for who closed it without merging (`mergedBy` is the merge's): the actor of
-        its last `closed` event is that person, read from the issue's events
+        NOT ON THE PORT, BUT DECLARED, AS `pr_ended_by` (`contracts/forge_capabilities.py`), and
+        asked through `asked`: it only NAMES the person in the note a job leaves when its pull
+        request was merged or closed outside it, and a forge that cannot say leaves the note
+        without a name rather than failing the ending. A pull request has no field for who closed
+        it without merging (`mergedBy` is the merge's): the actor of its last `closed` event is
+        that person, read from the issue's events
         (`repos/<repo>/issues/<n>/events`), the same record the forge's own page shows."""
         import json as _json
 

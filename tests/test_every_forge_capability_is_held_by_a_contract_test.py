@@ -3,7 +3,8 @@
 A declaration is a promise the core acts on, so each one names the test that drives the real adapter
 against a fake with the shape of its vendor's API: `gh` for GitHub, the REST client for Azure DevOps,
 the file and git itself for a local repository. A capability declared with no test here turns this
-file red, and so does a test that is renamed or removed while the declaration stays.
+file red, and so does a test that is renamed, removed, emptied or rewritten to assert a constant
+while the declaration stays.
 """
 
 from __future__ import annotations
@@ -140,9 +141,17 @@ def test_every_declared_capability_names_its_contract_test(adapter):
 
 @pytest.mark.parametrize("adapter", HELD, ids=lambda a: a.__name__)
 def test_the_test_it_names_is_there(adapter):
-    gone = [f"{name}: {file}::{test}" for name, tests in HELD[adapter].items()
-            for file, test in tests if test not in _tests_of(file)]
-    assert not gone
+    gone, empty = [], []
+    for name, tests in HELD[adapter].items():
+        for file, test in tests:
+            node = _tests_of(file).get(test)
+            if node is None:
+                gone.append(f"{name}: {file}::{test}")
+            elif not _asserts_something_real(node):
+                empty.append(f"{name}: {file}::{test}")
+    assert not gone, "a named contract test is gone:\n  " + "\n  ".join(gone)
+    assert not empty, ("a named contract test asserts nothing real — emptied or rewritten to a "
+                       "constant:\n  " + "\n  ".join(empty))
 
 
 def test_every_adapter_of_this_tree_is_in_the_map():
@@ -151,6 +160,16 @@ def test_every_adapter_of_this_tree_is_in_the_map():
     assert len(HELD) == len(FORGES), "a forge was added and no contract test is named for it"
 
 
-def _tests_of(file: str) -> set[str]:
-    return {node.name for node in ast.walk(parsed(TESTS / f"{file}.py"))
+def _tests_of(file: str) -> dict[str, ast.FunctionDef | ast.AsyncFunctionDef]:
+    return {node.name: node for node in ast.walk(parsed(TESTS / f"{file}.py"))
             if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)}
+
+
+def _asserts_something_real(node: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
+    """Whether the test calls something and asserts about a value, not only a constant: an
+    emptied test or one rewritten to `assert True` is no longer a contract test."""
+    asserted = [found.test for found in ast.walk(node) if isinstance(found, ast.Assert)]
+    calls = any(isinstance(found, ast.Call) for found in ast.walk(node))
+    return calls and any(
+        any(isinstance(part, ast.Name | ast.Attribute | ast.Call | ast.Subscript)
+            for part in ast.walk(test)) for test in asserted)
