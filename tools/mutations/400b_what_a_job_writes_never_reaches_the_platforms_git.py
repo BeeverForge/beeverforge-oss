@@ -109,6 +109,14 @@ MUTATIONS = [
      '                master, auth, stdin="".join(f"{oid}\\n" for oid in wanted))\n',
      '                master, clean, stdin="".join(f"{oid}\\n" for oid in wanted))\n',
      SPARSE_FILTER),
+    ("the sparse master's object prefetch leaves its repository value before the end-of-options "
+     "marker", CACHE,
+     '                               "--recurse-submodules=no", "--filter=blob:none", "--stdin",\n'
+     '                               "--", "origin"]),\n',
+     '                               "--recurse-submodules=no", "--filter=blob:none", "--stdin",\n'
+     '                               "origin"]),\n',
+     "tests/test_a_value_reaches_git_behind_the_end_of_options_marker.py::"
+     "test_every_git_argv_for_a_remote_puts_its_values_behind_the_marker"),
 
     # ── 2. the local forge ─────────────────────────────────────────────────────────────────────
     ("the local forge's git runs in the worker's whole environment", LOCAL,

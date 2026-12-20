@@ -1147,7 +1147,7 @@ class SparseRepoCache(RepoCache):
                 gitpin.pinned(["-c", "maintenance.auto=false", "-c", "gc.auto=0",
                                "fetch", "--no-tags", "--no-write-fetch-head",
                                "--recurse-submodules=no", "--filter=blob:none", "--stdin",
-                               "origin"]),
+                               "--", "origin"]),
                 master, auth, stdin="".join(f"{oid}\n" for oid in wanted))
             if fetched.returncode != 0:
                 self.failure = _scrub(fetched.stderr or fetched.stdout)
