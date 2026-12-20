@@ -1,4 +1,4 @@
-"""#755: OCR is an optional build argument of the worker image, on by default, proven by breaking it.
+"""#755: OCR is an optional build argument of the worker image, on by default, held by breaking it.
 
 Run:  .venv/bin/python tools/mutate.py tools/mutations/755_ocr_is_optional_in_the_images.py
 
@@ -21,6 +21,8 @@ COMPOSE = "docker-compose.yml"
 EXAMPLE = ".env.compose.example"
 
 _WORKER_OCR_ARG = "ARG OCR=true"
+_APT_LINE = ("RUN apt-get update && apt-get install -y --no-install-recommends "
+             "git curl ca-certificates tini \\\n")
 _WORKER_FALSE = """      false) \\
         echo "OCR not installed: a scanned PDF reports OCR unavailable" ;; \\
 """
@@ -48,8 +50,7 @@ MUTATIONS = [
     ("a build that sets nothing leaves OCR out", WORKER,
      _WORKER_OCR_ARG, "ARG OCR=false"),
     ("an OCR package comes back into the unconditional apt install", WORKER,
-     "RUN apt-get update && apt-get install -y --no-install-recommends git curl ca-certificates tini \\\n",
-     "RUN apt-get update && apt-get install -y --no-install-recommends git curl ca-certificates tini tesseract-ocr \\\n"),
+     _APT_LINE, _APT_LINE.replace(" tini \\\n", " tini tesseract-ocr \\\n")),
     ("OCR=false still installs OCR packages", WORKER,
      _WORKER_FALSE,
      """      false) \\
