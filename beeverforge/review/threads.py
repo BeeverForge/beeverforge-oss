@@ -39,6 +39,7 @@ from beeverforge.adapters.forge.base import (
     resolve_thread_of,
     review_comments_of,
 )
+from beeverforge.contracts.forge_capabilities import can
 from beeverforge.contracts.review_threads import GivenThread, ThreadAnswer
 
 log = logging.getLogger("beeverforge.review.threads")
@@ -181,7 +182,7 @@ def beside(words: str, forge_of: Callable[[], object], pr: str, *,
     except Exception as exc:  # noqa: BLE001 — a credential that fails to mint is a failed read
         found = CommentsNotListed(f"the forge could not be asked: {str(exc)[:160]}")
     else:
-        if not callable(getattr(forge, "review_comments", None)):
+        if not can(forge, "review_comments"):
             return alone  # a forge that keeps no threads has none to miss
         found = review_comments_of(forge, pr)
     if isinstance(found, CommentsNotListed):

@@ -62,12 +62,12 @@ MUTATIONS = [
     ("the reclone reuses a name inferred from the tree it has just deleted", CACHE,
      # RE-PINNED 2026-11-25: a repository on this machine is served as its owner
      # RE-PINNED (#744): the clone carries the cleared credential helper as its env
-     '                rc, out = _git(gitpin.pinned(["clone", "--no-local", *read,\n'
-     '                                              *(["--branch", base_branch] if base_branch else []),\n'
-     '                                              "--", clone_url, str(master)]),',
-     '                rc, out = _git(gitpin.pinned(["clone", "--no-local", *read,\n'
-     '                                              *(["--branch", wanted] if wanted else []),\n'
-     '                                              "--", clone_url, str(master)]),'),
+     '                clone = gitpin.pinned(["clone", "--no-local", *read,\n'
+     '                                       *(["--branch", base_branch] if base_branch else []),\n'
+     '                                       "--", clone_url, str(master)])\n',
+     '                clone = gitpin.pinned(["clone", "--no-local", *read,\n'
+     '                                       *(["--branch", wanted] if wanted else []),\n'
+     '                                       "--", clone_url, str(master)])\n'),
 
     ("the symref answer is parsed as the whole line", CACHE,
      '            return line.split("refs/heads/", 1)[1].split()[0].strip()',

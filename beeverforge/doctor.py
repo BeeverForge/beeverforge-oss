@@ -585,6 +585,9 @@ class Probes:
     #: OpenFactory 0.7's names this deployment still uses (`former_in_use.StillInUse`), handed the
     #: checkout `diagnose` resolved once. None = an older Probes; the check is skipped.
     former_names: Callable[[pathlib.Path | None], list] | None = None
+    #: The prefix this deployment asks for its job branches (`namespace.job_branch_prefix`, #742),
+    #: which raises for a value that is none. None = an older Probes; the check is skipped.
+    job_branch_prefix: Callable[[], str] | None = None
     #: `(ok, sentence)` for a Jira project whose `scope_jql` does not select what the factory
     #: creates (#105, #810): not ok on a mismatch, ok with a sentence for a scope the doctor cannot
     #: read, `(True, "")` for every other project. None = an older Probes; the check is skipped.
@@ -607,6 +610,9 @@ class Probes:
     #: `unsupported`, `forge/base.claims_of`) and what the forge is called (#749). `(False, "", "")`
     #: when off: nothing is built. None = an older Probes; the lines are not printed.
     shared_board: Callable[[], tuple[bool, str, str]] | None = None
+    #: `(the forge's name, the capabilities it does not offer, whether its adapter declares them)`
+    #: (`contracts/forge_capabilities.py`, #1299). None = an older Probes; the check is skipped.
+    forge_limits: Callable[[], tuple[str, list[str], bool]] | None = None
     #: The cards whose claim the worker's deployment holds with NO JOB RUNNING (#750) — `[]` when
     #: every claim has its job, None when that could not be told (no worker answered its id, the
     #: engine or the forge did not answer). Asked only when `shared_board` is on. None = an older
@@ -710,6 +716,10 @@ def diagnose(probes: Probes) -> Report:
               else None)
     if former is not None and former.message:
         findings.append(former)
+    branches = (_guarded("job_branches", lambda: _job_branches(probes))
+                if probes.job_branch_prefix else None)
+    if branches is not None and branches.message:
+        findings.append(branches)
     scoped = (_guarded("jira_scope_create", lambda: _jira_scope_create(probes))
               if probes.jira_scope_create else None)
     if scoped is not None and scoped.message:
@@ -729,6 +739,8 @@ def diagnose(probes: Probes) -> Report:
             "api_budget", lambda: _api_budget(probes, pickup_held=_pickup_is_held(probes, gate))))
     findings.extend([
         _guarded("forge_access", lambda: _forge(probes)),
+        *([_guarded("forge_limits", lambda: _forge_limits(probes))]
+          if probes.forge_limits else []),
         # The forge credential's SCOPE, so it reads beside its presence (#743).
         *([_guarded(INSTALLATION_SCOPE, lambda: _installation_scope(probes))]
           if probes.installation_scope else []),
@@ -1531,6 +1543,28 @@ def _folder(p: Probes) -> Finding:
              f"never read")
 
 
+def _job_branches(p: Probes) -> Finding:
+    """What this deployment's job branches are called (#742) — and an empty message, which
+    `diagnose` leaves out, when it asks for nothing of its own.
+
+    A VALUE NO BRANCH CAN HAVE IS RED: every door that starts a job refuses on it, with this same
+    sentence, and nothing else on this report says why no job starts."""
+    assert p.job_branch_prefix is not None
+    try:
+        prefix = p.job_branch_prefix()
+    except namespace.BadJobBranchPrefix as exc:
+        return Finding(
+            "job_branches", False, f"no job starts here: {exc}",
+            f"set {namespace.JOB_BRANCH_PREFIX_ENV} to a prefix your repository's CI accepts, or "
+            f"remove it, where this deployment keeps its settings, then restart the worker and "
+            f"the panel")
+    if prefix == namespace.BRANCH_PREFIX:
+        return Finding("job_branches", True, "")
+    return Finding("job_branches", True,
+                   f"a new job's branch is `{prefix}/<card>` ({namespace.JOB_BRANCH_PREFIX_ENV}); "
+                   f"a card whose pull request is open keeps the branch it has")
+
+
 def _former_names(p: Probes) -> Finding:
     """OpenFactory 0.7's names this deployment still uses, each with the name to use (#266) — and
     an empty message, which `diagnose` leaves out, when there are none.
@@ -2199,6 +2233,39 @@ def _deployment(p: Probes) -> Finding:
     source = (f"from {DEPLOYMENT_VARIABLE}" if configured
               else "derived from its engine namespace and task queue")
     return Finding("deployment", True, f"this deployment's worker is {named} ({source})")
+
+
+def _forge_limits(p: Probes) -> Finding:
+    """What the factory cannot do on this project's forge, before a card finds out (#1299). Read
+    off the adapter's own table, which makes no call, so it is never a failure. A NOTE, which the
+    closing verdict repeats, when the project's manifest asks for something on the list."""
+    from beeverforge.contracts.forge_capabilities import CAPABILITIES
+
+    try:
+        forge, missing, declared = p.forge_limits() if p.forge_limits else ("", [], True)
+    except Exception as exc:  # noqa: BLE001 — a forge that cannot be built is `forge_access`'s
+        return Finding("forge_limits", True,
+                       f"not read: the project's forge could not be built ({str(exc)[:160]})")
+    said = (f"on {forge} the factory cannot: "
+            + "; ".join(CAPABILITIES[name].what for name in missing)
+            if missing else f"on {forge} the factory can do everything it knows how to do")
+    if not declared:
+        said += " (read off the adapter's methods: it declares no `capabilities`)"
+    try:
+        manifest = p.manifest()
+    except Exception as exc:  # noqa: BLE001 — a missing manifest is its own finding
+        log.debug("manifest unreadable while judging the forge's limits (%s)", str(exc)[:160])
+        manifest = None
+    wanted = {
+        "named_check": (getattr(manifest, "merge_policy", "") == "auto"
+                        and bool(getattr(manifest, "merge_verified_by", None))),
+        "check_findings": any(getattr(c, "findings", "") == "comment" for c in
+                              (getattr(manifest, "checks", None) or {}).values()),
+    }
+    asked_for = [CAPABILITIES[name] for name in missing if wanted.get(name)]
+    return Finding("forge_limits", True, said, note="; ".join(
+        f"this project's manifest asks the factory to {c.what}, which {forge} does not offer: "
+        f"{c.instead}" for c in asked_for))
 
 
 def _shared_board(p: Probes) -> Finding:
@@ -3361,6 +3428,15 @@ def probes_for(project) -> Probes:
             # permission, and "there is no PR #1 in this project" is a fine answer to it.
             return True, using
 
+    def _forge_limits_probe() -> tuple[str, list[str], bool]:
+        """Read off the forge's row, which is built and asked nothing."""
+        from beeverforge.adapters.forge.base import display_name
+        from beeverforge.adapters.forge.registry import build_forge
+        from beeverforge.contracts.forge_capabilities import declared, missing
+
+        forge = build_forge(project)
+        return display_name(forge), missing(forge), declared(forge) is not None
+
     def _forge_remedy(what: str) -> str:
         """The forge vendor's own words for `what`, from its credential row. A row that names its
         variable and no remedy still has the variable said to it; any other silence is `""`, and
@@ -3977,6 +4053,7 @@ def probes_for(project) -> Probes:
         open_proposal=_open_proposal,
         forge_reachable=_forge,
         forge_remedy=_forge_remedy,
+        forge_limits=_forge_limits_probe,
         board_columns=_columns,
         pickup_column=_pickup_column,
         board_intake=_intake,
@@ -4014,6 +4091,7 @@ def probes_for(project) -> Probes:
         checkout=_checkout,
         installation_scope=_installation_scope_probe,
         former_names=lambda checkout: _former_names_probe(project, checkout),
+        job_branch_prefix=namespace.job_branch_prefix,
         jira_scope_create=lambda: jira_scope_create_line(project),
         pickup_priority=lambda: list(getattr(project, "pickup_priority", None) or []),
         rounds=lambda: str(getattr(project, "rounds", "on") or "on"),

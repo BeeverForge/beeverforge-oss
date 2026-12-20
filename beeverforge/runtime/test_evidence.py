@@ -352,7 +352,7 @@ def may_be_run(manifest, runs) -> str:
 def of_card(project, card: str) -> Evidence:
     """Everything that can be read now of the runs of a card's tests. NEVER RAISES."""
     from beeverforge.contracts.refs import canonical_ref
-    from beeverforge.namespace import job_branch
+    from beeverforge.runtime.job_branch import pull_request_of
     from beeverforge.techlead.conversation import tracker_for
 
     ref, name = canonical_ref(card), str(getattr(project, "name", "") or "")
@@ -381,7 +381,7 @@ def of_card(project, card: str) -> Evidence:
     checked: list[Pipeline] = []
     try:
         forge, manifest = _the_forge(project)
-        pr = pr or str(forge.pr_for_head(job_branch(ref)) or "")
+        pr = pr or str(pull_request_of(project, ref, forge)[0] or "")
         merge = str(forge.merge_commit_sha(pr=pr) or "") if pr else ""
     except Exception as exc:  # noqa: BLE001 — said; the job's own run is still told
         could_not("forge", exc)

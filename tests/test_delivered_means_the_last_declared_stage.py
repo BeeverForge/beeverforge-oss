@@ -44,7 +44,7 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-from temporalio import activity
+from temporalio import activity, workflow
 
 import beeverforge.product.channel as pc
 from beeverforge import after_merge
@@ -68,11 +68,7 @@ from beeverforge.runtime.temporal.io import (
     RunJobInput,
     TicketRef,
 )
-from beeverforge.runtime.temporal.workflow import (
-    DeployWatchWorkflow,
-    JobWorkflow,
-    KnowledgeRefreshWorkflow,
-)
+from beeverforge.runtime.temporal.workflow import DeployWatchWorkflow, JobWorkflow
 from tests.the_chat_turn import chat_turn
 
 LANG, AGENT, ROOM = "en", "Nina", "acme"
@@ -267,11 +263,6 @@ async def _narrated(inp) -> None:
     return None
 
 
-@activity.defn(name="refresh_knowledge")
-async def _refreshed(inp) -> str:
-    return "published"
-
-
 @activity.defn(name="check_deploy_status")
 async def _probe(inp: DeployStatusInput) -> dict:
     seen = len([e for e in _LOG if e[0] == "probe"])
@@ -324,6 +315,21 @@ async def _journal(inp: HoldSyncInput) -> str:
     return await acts.record_outcome(inp)
 
 
+@workflow.defn(name="KnowledgeRefreshWorkflow", sandboxed=False)
+class _AMapRefreshThatNeverEnds:
+    """THE MAP'S REFRESH THE JOB STARTS AND LEAVES, stood in for: no test here asks about it, and
+    the real one stopped the engine's clock when it ended after the job. The time-skipping server
+    locks its clock when a child ends and leaves the unlocking to the parent, so a child whose
+    parent has closed locks it for good: the watch's minute between two looks was then a real one,
+    and `result()` gave up after the server's 20 seconds ("No completion event found": 3 of 300
+    runs on two loaded cores, and every run with a refresh that takes half a second). One that
+    never ends tells no parent, and it holds nothing while it waits."""
+
+    @workflow.run
+    async def run(self, project: str, after: str) -> None:
+        await workflow.wait_condition(lambda: False)
+
+
 def _the_box_writes(issue: str, state: JobState) -> None:
     """What the box's `PromotionRunner` reaches on the card as it promotes (`_state`): handed back,
     and applied by the worker through the card's door (`_the_worker_applies`, ADR-0055 D7, #414),
@@ -360,8 +366,8 @@ async def _released(inp: ReleaseInput) -> RunResult:
 def _activities():
     from gate_answers import SEAL_CHECK
 
-    return [SEAL_CHECK, _run_job, _green, _merged, _stop, _title, _narrated, _refreshed, _probe,
-            _notified, _settle, _journal, _promoted, _released, acts.tell_the_requester_it_merged]
+    return [SEAL_CHECK, _run_job, _green, _merged, _stop, _title, _narrated, _probe, _notified,
+            _settle, _journal, _promoted, _released, acts.tell_the_requester_it_merged]
 
 
 @pytest.fixture
@@ -398,7 +404,7 @@ async def _job(env, ref: str, *, approve: bool = False, watch: bool = True,
     from temporalio.worker import Worker
 
     async with Worker(env.client, task_queue=TQ,
-                      workflows=[JobWorkflow, DeployWatchWorkflow, KnowledgeRefreshWorkflow],
+                      workflows=[JobWorkflow, DeployWatchWorkflow, _AMapRefreshThatNeverEnds],
                       activities=_activities()):
         h = await env.client.start_workflow(
             JobWorkflow.run, JobParams(project=ROOM, issue=ref, merge_deadline_days=3650,

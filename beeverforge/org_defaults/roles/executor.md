@@ -53,7 +53,7 @@ Do not write a batch of code and tests at the end; go behaviour by behaviour.
   worse than the failure.
 - **Do not touch git or GitHub — ever, and never mention its absence.** The pipeline owns
   version control: after you stop, *it* commits your working tree (as the bot), pushes the
-  branch `beeverforge/<issue>`, and opens the PR — with its own credentials, which you do not have
+  job's own branch, and opens the PR — with its own credentials, which you do not have
   and are **not meant to have**. So never run `git` or `gh` (no `push`, `commit`, `checkout
   -b`, `pr create`, `auth status`): they are not your job, they will fail, and they waste
   turns. The missing credentials are **by design, not a problem** — do not investigate them,

@@ -2709,6 +2709,11 @@ def autonomy_cmd(
 
     Writes nothing and spends nothing. Beside the yield: the code-writing passes per card, how
     many repair passes each card took, and why cards parked, classified from the recorded note.
+    Beside them, `lane_history` reads the repository's history for what a second and a third lane
+    would have given (`observability/lane_history.py::reading`): how many neighbouring pairs of
+    changes share a file, how often a second lane would have waited and how often a third one
+    would have, with hot paths left out too. A short or unreadable history says so and is never an
+    error; no factory path reads it and a project with one lane runs as before.
 
     THE SECOND TRANSPORT, like `floor`: this and the cost dashboard's `autonomy` block are one
     function's answer over the same rows (`observability/autonomy.py`), so `--json` is that block.
@@ -2718,11 +2723,13 @@ def autonomy_cmd(
     from datetime import UTC, datetime, timedelta
 
     from beeverforge.api.metrics_view import scan_all_or_raise
+    from beeverforge.observability import lane_history
     from beeverforge.observability.autonomy import autonomy, unread
     from beeverforge.observability.query import StoreUnreadable
 
     try:
-        language = getattr(ProjectRegistry().get(project), "language", None)
+        found = ProjectRegistry().get(project)
+        language = getattr(found, "language", None)
     except KeyError:
         typer.echo(f"✗ no project named {project!r} — `beeverforge project list` shows what this "
                    f"deployment drives (and remember the worker has its own registry)", err=True)
@@ -2739,7 +2746,8 @@ def autonomy_cmd(
         typer.echo(f"✗ {unread(project, exc, language=language)['said']['headline']}", err=True)
         raise typer.Exit(2) from None
     since = datetime.now(UTC) - timedelta(days=days) if days else None
-    block = autonomy(records, project, since=since, language=language)
+    block = autonomy(records, project, since=since, language=language,
+                     lane_history=lane_history.reading(found, language=language))
     if as_json:
         typer.echo(_json.dumps(block, indent=2, ensure_ascii=False))
         return
@@ -2755,6 +2763,13 @@ def autonomy_cmd(
     typer.echo(f"  {said['parks']}")
     for cause, n in block["park_reasons"].items():
         typer.echo(f"    {said['causes'].get(cause, cause):<44} {n}")
+    reading = block.get("lane_history")
+    if reading:
+        rs = reading["said"]
+        typer.echo(f"  {rs['title']}")
+        for line in (rs["headline"], rs["second"], rs["third"], rs["hot"], rs["without_hot"]):
+            if line:
+                typer.echo(f"    {line}")
 
 
 # #266: the upgrade in place of a 0.7 compose deployment (`onboarding/upgrade_from_openfactory.py`).
@@ -4285,9 +4300,18 @@ def _drive_one(view, issue: str, *, sandbox: str, image: str, review: bool = Tru
 
     started = time.monotonic()
     from beeverforge.adapters.sandbox.stopping import Stop
+    from beeverforge.namespace import BadJobBranchPrefix
+    from beeverforge.runtime import job_branch
 
     stop = Stop()
-    runner = build_runner(view, issue, sandbox=sandbox, image=image, review=review, stop=stop)
+    # THIS DOOR STARTS A JOB TOO (#742): its branch's prefix is decided as the worker's doors do
+    try:
+        prefix = job_branch.for_a_new_job(view, issue)
+    except (BadJobBranchPrefix, job_branch.PullRequestUnread) as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from None
+    runner = build_runner(view, issue, sandbox=sandbox, image=image, branch_prefix=prefix,
+                          review=review, stop=stop)
     # WHAT PEOPLE SAID ON THE CARD SINCE ITS LAST RUN is this run's instruction here too (K7): a
     # card that ended needing refinement, then was commented on and requeued, runs on the one
     # machine with the comment, as the worker hands it (`endings.instruction_for`, never raises)

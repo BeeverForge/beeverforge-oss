@@ -56,11 +56,11 @@ MUTATIONS = [
      "        if not named:\n"
      "            return Reran()\n"),
     ("a row with no `rerun_check` re-runs its failed builds in the review's name", BASE,
-     "    if not callable(ask):\n"
+     "    if ask is None:\n"
      "        return None\n"
      "    try:\n"
      "        names = ask(pr=pr, name=name)\n",
-     "    if not callable(ask):\n"
+     "    if ask is None:\n"
      "        return rerun_failed_of(forge, pr)\n"
      "    try:\n"
      "        names = ask(pr=pr, name=name)\n"),

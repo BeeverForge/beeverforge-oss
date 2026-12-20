@@ -94,8 +94,10 @@ MUTATIONS = [
      "    return cost_dashboard(project=project)"),
 
     ("the CLI never hands the project's language over", CLI,
-     "    block = autonomy(records, project, since=since, language=language)",
-     "    block = autonomy(records, project, since=since, language=None)"),
+     "    block = autonomy(records, project, since=since, language=language,\n"
+     "                     lane_history=lane_history.reading(found, language=language))",
+     "    block = autonomy(records, project, since=since, language=None,\n"
+     "                     lane_history=lane_history.reading(found, language=language))"),
 
     # ── a store that will not answer ────────────────────────────────────────────────────────────
     ("THE DEFECT: the CLI reads an unreadable store as an empty one", CLI,
@@ -107,6 +109,10 @@ MUTATIONS = [
      "        found = _configured_sink()"),
 
     ("the dashboard's block reads a failed scan as an empty record", VIEW,
-     '    payload["autonomy"] = (unread(chosen, failed, language=language) if failed is not None',
-     '    payload["autonomy"] = (unread(chosen, failed, language=language) if False'),
+     '    payload["autonomy"] = (unread(chosen, failed, language=language, '
+     'lane_history=history_reading)\n'
+     '                           if failed is not None',
+     '    payload["autonomy"] = (unread(chosen, failed, language=language, '
+     'lane_history=history_reading)\n'
+     '                           if False'),
 ]

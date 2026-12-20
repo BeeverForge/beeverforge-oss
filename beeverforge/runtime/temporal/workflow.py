@@ -341,7 +341,7 @@ def _an_attempt_past_its_limit(exc: BaseException, params: JobParams) -> RunResu
         return None
     if params.traits().remote:
         return None
-    branch = job_branch(params.issue, change=params.change)
+    branch = job_branch(params.issue, change=params.change, prefix=params.branch_prefix)
     return RunResult(
         ticket_id=params.issue, state=JobState.ON_HOLD, branch=branch,
         note=(f"the agent pass ran past its {ACTIVITY_CEILING / 3600:g} h limit and was ended; "
@@ -2177,7 +2177,8 @@ class JobWorkflow:
 
         FROM THE SECOND CHANGE OF A CARD ON, `change` says which one this park is on (#448 slice 4),
         because the branch a reader must look at is `job_branch(issue, change=change)` and the
-        first change's name is the wrong code. The first change publishes what it always did."""
+        first change's name is the wrong code. The first change publishes what it always did.
+        `branch_prefix` is said beside it by a job whose branch is not the product's own (#742)."""
         return self._with_change(self._as_verified(self._paused))
 
     def _as_verified(self, wait: dict | None) -> dict | None:
@@ -2191,6 +2192,8 @@ class JobWorkflow:
 
     def _with_change(self, payload: dict | None) -> dict | None:
         change = self._params.change if self._params else 0
+        if payload and self._params and self._params.branch_prefix:
+            payload = {**payload, "branch_prefix": self._params.branch_prefix}
         return {**payload, "change": change} if payload and change else payload
 
     @workflow.query
@@ -2528,6 +2531,7 @@ class JobWorkflow:
                 # wrong with it, on every attempt of this run, and which change it is (the branch)
                 another_pass=params.another_pass,
                 change=params.change,
+                branch_prefix=params.branch_prefix,  # #742: …and what that branch starts with
                 # T7: what an earlier attempt wrote in its outbox, written back before the
                 # builder runs (an input, which replay records rather than compares)
                 outbox=list(self._documents),
@@ -3656,6 +3660,7 @@ class JobWorkflow:
                         project=params.project, issue=params.issue,
                         pr_url=pr_url, sandbox=params.sandbox, attempt=attempts,
                         change=params.change,  # #448 slice 4: the branch of this change
+                        branch_prefix=params.branch_prefix,
                     ),
                     start_to_close_timeout=timedelta(seconds=ACTIVITY_CEILING),
                     heartbeat_timeout=timedelta(seconds=120),
@@ -4241,6 +4246,7 @@ class JobWorkflow:
                 ReviewPassInput(project=params.project, issue=params.issue, pr_url=pr_url,
                                 sandbox=params.sandbox, attempt=self._review_passes,
                                 change=params.change,
+                                branch_prefix=params.branch_prefix,
                                 # what the first decision read, so the merge is asked again (K8)
                                 decided_from=result.decision_inputs() if decides else None),
                 start_to_close_timeout=timedelta(seconds=ACTIVITY_CEILING),
@@ -4288,6 +4294,7 @@ class JobWorkflow:
                         sandbox=params.sandbox, attempt=self._adjust_passes,
                         instruction=("" if threads else
                                      str(gate.get("instruction") or "")[:_ADJUST_CHARS]),
+                        branch_prefix=params.branch_prefix,
                         source=REVIEW_THREAD if threads else "", by=who,
                         change=params.change),
             start_to_close_timeout=timedelta(seconds=ACTIVITY_CEILING),
@@ -4459,7 +4466,8 @@ class JobWorkflow:
                 ReviewPassInput(project=params.project, issue=params.issue, pr_url=pr_url,
                                 sandbox=params.sandbox,
                                 attempt=_HEAD_READS_FROM + self._head_reads,
-                                change=params.change, decided_from=result.decision_inputs()),
+                                change=params.change, branch_prefix=params.branch_prefix,
+                                decided_from=result.decision_inputs()),
                 start_to_close_timeout=timedelta(seconds=ACTIVITY_CEILING),
                 heartbeat_timeout=timedelta(seconds=120),
                 retry_policy=(_RETRY_REATTACHING if params.traits().idempotent else _ONCE),
@@ -5645,6 +5653,8 @@ class JobWorkflow:
                     # IT SAYS WHAT IT TRIED, where the first try said it was trying
                     await self._say_who_acts(
                         "service.over", detail=silent.detail if silent else "throttled")
+                park_branch = job_branch(params.issue, change=params.change,
+                                         prefix=params.branch_prefix)
                 # TECH-LEAD DIAGNOSIS (ADR-0015): investigate the impediment against the real repo +
                 # ticket and post a humanized HandOff to the ticket AND Slack — so the human gets a
                 # diagnosis, not a raw stderr. Best-effort, generous timeout (clone + a read-only
@@ -5657,7 +5667,7 @@ class JobWorkflow:
                             HoldSyncInput(project=params.project, issue=params.issue,
                                           state=parked.state.value, note=parked.note or "",
                                           pr_url=parked.pr_url or "",
-                                          branch=job_branch(params.issue, change=params.change),
+                                          branch=park_branch,
                                           # THE WHOLE CAUSE, which `note` is the short sentence
                                           # of: only the input changes, so no new command
                                           failure=parked.failure or "",

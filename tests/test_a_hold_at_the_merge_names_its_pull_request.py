@@ -99,18 +99,42 @@ def test_github_names_who_merged_a_pull_request(monkeypatch, said, who):
     assert asked and "mergedBy" in asked[0], asked
 
 
-@pytest.mark.parametrize(("data", "who"), [
+class _Rest:
+    """The Azure DevOps REST client, answering the two pull-request routes by method and path."""
+
+    def __init__(self, routes: dict[tuple[str, str], dict]):
+        self.routes = routes
+        self.calls: list[tuple[str, str]] = []
+
+    def call(self, method, path, **_kw):
+        self.calls.append((method, path))
+        if (method, path) not in self.routes:
+            raise AssertionError(f"an unrouted Azure DevOps route: {method} {path}")
+        return self.routes[(method, path)]
+
+
+@pytest.mark.parametrize(("data", "full", "who"), [
     ({"status": "completed", "closedBy": {"displayName": "Hermes F", "uniqueName": "h@x"}},
-     "Hermes F"),
-    ({"status": "abandoned", "closedBy": {"uniqueName": "h@x"}}, "h@x"),
-    ({"status": "active", "closedBy": {"displayName": "Hermes F"}}, ""),
+     {}, "Hermes F"),
+    ({"status": "abandoned", "closedBy": {"uniqueName": "h@x"}}, {}, "h@x"),
+    ({"status": "active", "closedBy": {"displayName": "Hermes F"}}, {}, ""),
+    ({"status": "completed", "repository": {"id": "repo-id"}},
+     {"closedBy": {"displayName": "Hermes F"}}, "Hermes F"),
+    ({"status": "completed", "repository": {"id": "repo-id"}},
+     {"autoCompleteSetBy": {"displayName": "Hermes F"}}, "Hermes F"),
 ])
-def test_azure_devops_names_who_completed_or_abandoned_a_pull_request(monkeypatch, data, who):
+def test_azure_devops_names_who_completed_or_abandoned_a_pull_request(data, full, who):
     from beeverforge.adapters.forge.azure_devops import AzureReposForge
 
-    monkeypatch.setattr(AzureReposForge, "_pr", lambda self, pr, **_k: data)
-    forge = object.__new__(AzureReposForge)
+    routes = {("GET", "git/pullrequests/12"): data}
+    if full:
+        routes[("GET", "git/repositories/repo-id/pullrequests/12")] = full
+    client = _Rest(routes)
+    forge = AzureReposForge("r", organization="o", project="p", token="t")
+    forge._client = lambda: client
     assert forge.pr_ended_by(pr="https://dev.azure.com/o/p/_git/r/pullrequest/12") == who
+    if full:
+        assert ("GET", "git/repositories/repo-id/pullrequests/12") in client.calls
 
 
 @pytest.mark.parametrize(("login", "who", "mine"), [
