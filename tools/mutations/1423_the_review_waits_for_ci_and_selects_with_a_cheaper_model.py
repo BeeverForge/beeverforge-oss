@@ -45,10 +45,14 @@ MUTATIONS = [
     ("the status that says it waits names no check", REVIEW,
      '-f description="Waiting for ci to pass on ${head:0:12}"', '-f description="Pending"'),
     ("A COMMIT THAT PASSED THE REVIEW MERGES ON A RED CI", REVIEW,
-     '              if [[ "$held" == "failure "* && "|$VERDICTS|" == *"|${held#failure }|"* ]]; then\n',
-     '              if [[ "|$VERDICTS|" == *"|${held#* }|"* ]]; then\n'),
-    ("a red ci takes back a verdict that refuses the merge", REVIEW,
-     '              if [[ "$held" == "failure "* && ', '              if [[ "$held" == "none "* && '),
+     "              if ! gh api --method POST",
+     '              if [[ "$(latest_status "$head")" != pending* ]]; then :; elif ! gh api --method POST'),
+    ("a late start of ci takes back the verdict its end was given", REVIEW,
+     '            if [[ -z "$ci" ]]; then\n', '            if [[ -z "$RUN_HEAD_SHA" ]]; then\n'),
+    ("a verdict that cannot be given back is lost in silence", REVIEW,
+     '                    echo "::error::The verdict of ${head:0:12} could not be given back, '
+     'and it waits. Review it by hand: gh workflow run opus-semantic-review.yml -f pr=$pr"\n'
+     "                    exit 1\n", "                    break\n"),
     ("the verdict does not come back when ci is green again", REVIEW,
      '              if [[ "$held" == "pending "* && ', '              if [[ "$held" == "none "* && '),
     ("ANY VERDICT COMES BACK AS A PASS", REVIEW,

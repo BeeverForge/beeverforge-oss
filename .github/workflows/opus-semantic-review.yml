@@ -195,21 +195,20 @@ jobs:
           [[ -z "$why" ]] || skip "$why"
           if [[ "$WAITS_FOR_CI" == true ]]; then
             head="$(jq -r .head.sha "$RUNNER_TEMP/pr.json")"
-            if [[ -z "$RUN_HEAD_SHA" ]]; then
+            if [[ -z "$ci" ]]; then
               # No event says how `ci` ended: the newest `ci` run of the head does. Not ended (no
-              # conclusion yet, or no run) waits too: the end of that run starts the review.
+              # conclusion yet, or no run) waits too: the end of that run starts the review. ASKED
+              # FOR THE START OF `ci` AS WELL: this job may run long after the event, when that
+              # `ci` is green and its review published, and a wait said then would never end.
               ci="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$head&event=pull_request&per_page=1" \
                 --jq '.workflow_runs[0].conclusion // ""' 2> /dev/null || true)"
             fi
             if [[ "$ci" != success ]]; then
               # WHAT THE REQUIRED STATUS SAYS, NOT A VERDICT: `pending` keeps the merge waiting and
-              # names what for. `Passed` gives way to it, because a commit whose `ci` is red cannot
-              # merge, and comes back when `ci` is green. A verdict that refuses the merge already
-              # stays: it says what to fix.
-              held="$(latest_status "$head" 2> /dev/null || true)"
-              if [[ "$held" == "failure "* && "|$VERDICTS|" == *"|${held#failure }|"* ]]; then
-                echo "::notice::${head:0:12} has its verdict (${held#failure }): it stays."
-              elif ! gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$head" --silent \
+              # names what for. A verdict the head has gives way to it, whatever it is, because a
+              # commit whose `ci` is red cannot merge, and comes back when `ci` is green. The
+              # review's comment stays where it is.
+              if ! gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$head" --silent \
                   -f state=pending -f context="opus/semantic-review" \
                   -f description="Waiting for ci to pass on ${head:0:12}" \
                   -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"; then
@@ -219,15 +218,22 @@ jobs:
             fi
             if [[ -n "$RUN_HEAD_SHA" ]] && has_verdict "$pr" "$head"; then
               # THE VERDICT COMES BACK AS IT WAS PUBLISHED, from the commit's own statuses and
-              # never from a text: `ci` was red or running after it, and is green now. A status that
-              # cannot be written leaves `pending`, which `ensure` answers with a review.
+              # never from a text: `ci` was red or running after it, and is green now. Nobody else
+              # gives it back, so a status that cannot be written is tried again, and then is red.
               held="$(latest_status "$head")"
               was="$(latest_status "$head" published)"
               if [[ "$held" == "pending "* && "|$VERDICTS|" == *"|${was#* }|"* ]]; then
-                gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$head" --silent \
-                  -f state="${was%% *}" -f context="opus/semantic-review" -f description="${was#* }" \
-                  -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
-                  || echo "::warning::The verdict of ${head:0:12} could not be given back."
+                for try in 1 2 3; do
+                  if gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$head" --silent \
+                      -f state="${was%% *}" -f context="opus/semantic-review" -f description="${was#* }" \
+                      -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"; then
+                    break
+                  elif (( try == 3 )); then
+                    echo "::error::The verdict of ${head:0:12} could not be given back, and it waits. Review it by hand: gh workflow run opus-semantic-review.yml -f pr=$pr"
+                    exit 1
+                  fi
+                  sleep "${RETRY_PAUSE:-5}"
+                done
               fi
               skip "#$pr already has its verdict for ${head:0:12}"
             fi

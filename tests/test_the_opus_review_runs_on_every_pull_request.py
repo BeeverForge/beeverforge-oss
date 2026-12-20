@@ -70,7 +70,7 @@ while rest:
     elif path is None:
         path = word
 if method != "GET":
-    sys.exit(0)
+    sys.exit(1 if os.environ.get("NO_STATUS_CAN_BE_WRITTEN") else 0)
 answers = json.load(open(os.path.join(here, "answers.json"), encoding="utf-8"))
 if path not in answers:
     sys.stderr.write("gh: Not Found (HTTP 404)\\n")
@@ -2075,11 +2075,14 @@ def test_a_commit_whose_ci_did_not_pass_is_not_reviewed_and_says_what_it_waits_f
     assert _started(runner) == [], "the other pull request of this head is not started either"
 
 
+@pytest.mark.parametrize("verdict", VERDICTS)
 @pytest.mark.parametrize("ci", ["failure", "cancelled", ""])
-def test_a_commit_that_passed_the_review_cannot_merge_while_its_ci_is_not_green(runner, ci):
+def test_a_commit_that_has_its_verdict_waits_while_its_ci_is_not_green(runner, ci, verdict):
     """`ci` is not a required check here, so a `Passed` that stayed would let a commit merge whose
-    `ci` was run again and ended red. Newest first, as GitHub answers."""
-    runner.answers[STATUSES] = [_verdict("Passed"), _waiting()]
+    `ci` was run again and ended red. Every verdict gives way: the status says what is waited for,
+    and the review's comment stays. Newest first, as GitHub answers."""
+    runner.answers[STATUSES] = [_verdict(verdict), _waiting()]
+    runner.answers[CI_RUNS] = {"workflow_runs": [{"conclusion": None}]}
 
     ran = _resolve(runner, ci=ci)
 
@@ -2087,11 +2090,14 @@ def test_a_commit_that_passed_the_review_cannot_merge_while_its_ci_is_not_green(
     assert [status["state"] for status in _statuses_posted(runner)] == ["pending"]
 
 
-@pytest.mark.parametrize("verdict", ["Changes requested", "Inconclusive"])
-def test_a_verdict_that_refuses_the_merge_stays_when_ci_is_red(runner, verdict):
-    runner.answers[STATUSES] = [_verdict(verdict), _waiting()]
+def test_a_start_of_ci_read_after_its_end_takes_no_verdict_back(runner):
+    """The job of a `requested` event can wait for a machine until `ci` is green and the review is
+    published. It asks how `ci` stands now, not what the event said."""
+    runner.answers[STATUSES] = [_verdict("Passed"), _waiting()]
+    runner.answers[_comments(10)] = [_review_comment("Passed")]
+    runner.answers[CI_RUNS] = {"workflow_runs": [{"conclusion": "success"}]}
 
-    ran = _resolve(runner, ci="failure")
+    ran = _resolve(runner, ci="")
 
     assert ran.returncode == 0 and runner.outputs == {"eligible": "false"}
     assert _statuses_posted(runner) == []
@@ -2107,6 +2113,17 @@ def test_a_verdict_comes_back_when_ci_is_green_again_and_no_model_is_asked(runne
     assert ran.returncode == 0 and runner.outputs == {"eligible": "false"}
     [status] = _statuses_posted(runner)
     assert {key: status[key] for key in ("state", "context", "description")} == _verdict(verdict)
+
+
+def test_a_verdict_that_cannot_be_given_back_is_tried_again_and_then_is_red(runner):
+    """Nobody else gives it back, so the run says so, with the command that reviews by hand."""
+    runner.answers[STATUSES] = [_waiting(), _verdict("Passed"), _waiting()]
+    runner.answers[_comments(10)] = [_review_comment("Passed")]
+
+    ran = _resolve(runner, NO_STATUS_CAN_BE_WRITTEN="1", RETRY_PAUSE="0")
+
+    assert ran.returncode == 1 and len(_statuses_posted(runner)) == 3
+    assert "::error::" in ran.stdout and "opus-semantic-review.yml -f pr=10" in ran.stdout
 
 
 def test_a_pass_comes_back_from_the_commits_statuses_and_never_from_a_text(runner):
