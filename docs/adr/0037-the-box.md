@@ -235,6 +235,34 @@ it. That is what separates an onboarding checkbox from an invariant: a checkbox 
 in the channel and the panel, with the exact command. A gate that blocks without speaking is the
 platform's headline failure wearing a new hat.
 
+**Amended 2026-12-19 — a harness change is re-checked, not re-proven (#497).** The harness can
+break only what its own stations check: it answers from inside the box, it signs in, and it reaches
+its provider (`harness`, `harness auth`, `harness answer`, `network`). A version line cannot say
+what it broke — 2.1.219 was refused by current models and 2.1.309 refused a valid token — so the
+answer is to ask those stations again, not to trust a version bump or re-run the client's
+`setup:` and `validate:`. When the ONLY fact that moved is the harness (the host proof's
+`toolchain` line, or the toolbox's recorded harness versions on an image proof), the freshness
+check re-runs only those four stations and keeps the recorded `box`, `setup`, `validate` and
+component-gate results:
+
+- all harness stations pass: the proof is refreshed in place with the new harness line and `at`,
+  logged with old and new versions, and pickup is not held;
+- any harness station fails: the proof expires naming the station and its remedy, and nothing is
+  recorded: the worker proves the box again as it does for any expiry, which a proof saved as
+  failed would have kept for a person;
+- the re-check cannot start a box: today's expiry stands, never a fabricated pass;
+- any other moved fact — toolbox platform, `setup:`/`validate:` hash, or an image digest whose
+  toolchain also moved — expires the whole proof unchanged;
+- an unreadable harness version on either side keeps today's "cannot say" behaviour;
+- the re-check runs at most once per new harness version, not on every tick, and a tick that
+  found a proof of the box running made no attempt;
+- only the poller (and the attended `poll`, which is the poller of a one-machine deployment)
+  re-checks: the doctor, `box status`, the panel and `env check` start no box, and say that the
+  stations are re-checked the next time the factory looks for work.
+
+`box prove` still records the toolbox harness versions in the proof so a later freshness check can
+tell that the harness, and only the harness, moved.
+
 ## Consequences
 
 **Good.** Harness rotation and per-role mixing become configuration, with no image work. A client
@@ -355,7 +383,8 @@ either.
 - **A local box is not handed a minted token for `setup:`.** The same box runs agent-written
   code, and the identity's token reaches the forge and the tracker. A private package source on
   a deployment that stores no token is a question about how far a credential reaches, for
-  `SECURITY.md`, and is not decided here.
+  `SECURITY.md`, and is not decided here. (Decided since: the addendum of 2026-12-19 allows it,
+  for `setup:` alone, where a project turns it on.)
 
 ## Addendum (2026-12-02): the proof asks the harness one question
 
@@ -446,3 +475,43 @@ a one-line commit.
 
 Not chosen: letting the builder change `setup:` itself. The manifest is what checks the builder, and
 the protected paths keep it so.
+
+## Addendum (2026-12-19): `setup:` alone may be handed the machine's identity
+
+The addendum of 2026-11-16 left a repository with a private package source with no way to be
+installed in a local box on a deployment that stores no token. The product owner decided (#570): a
+local box may receive a credential minted from the machine's identity, for `setup:` only.
+
+- **Off by default, turned on by name.** `box.setup_identity_env` in the operator's registry names
+  the variable, and not the repository's manifest: what a credential reaches is the operator's to
+  decide. It is refused unless the forge declares `identity: workload`, and for a project with
+  `box.cache_volume`: an agent's pass writes into that volume, which every later box mounts, and a
+  `setup:` that holds the token could run what it wrote, which nobody merged.
+- **The narrowest token the vendor can mint.** A credential row may declare `packages`, a token for
+  its package service alone, and then that is the only one handed. None of the shipped rows does, so
+  the identity's own short-lived token is handed, which also reaches the forge and the tracker.
+- **It lives while `setup:` runs.** One function, `setup_credential.lent`, mints it, hands it to the
+  `setup:` commands and then looks for it in the box's files and processes. What it finds, or a look
+  it could not make, stops the job before any agent pass. The container box is looked through from a
+  container of the platform's own that shares its process namespace, because the box's own tools may
+  have been replaced by what `setup:` ran. Any process left running is a find, because it was started
+  with the token, so a project that turns this on cannot start a service for its gates in `setup:`.
+- **The proof and the job.** `factory.box_knobs` builds both boxes with it and both run `setup:`
+  inside `lent`, and so does the readiness check's restore (#1289). The rehearsal, whose box is not built from that function, is handed none, and
+  neither is a remote box, whose launcher has its own path.
+- **A job hands it over on merged code only**: one that starts fresh from the project's base branch. A
+  job resumed after a stop, a CI repair and a card stacked on another check out commits an agent wrote
+  and nobody merged, and `setup:` runs what the repository's files say, so they run it without the
+  token and the journal says so. The product owner decided this too, with its cost: on a project whose
+  `setup:` needs the private source, those attempts fail there and go to the operators. For the same
+  reason a `setup:` that fails with the token goes to the operators, not to the builder's one pass
+  (the amendment of 2026-12-13): the run after that pass could not be handed it again.
+- **The proof is different by the decision itself**: it hands the token to the `setup:` it is asked to
+  prove, which during onboarding, or with `box prove --ref`, nobody has merged yet.
+
+**The risk accepted.** `setup:` runs commands the repository declares, so whoever can change them can
+read the token while it lives, and a token sent away stays valid until it expires. `SECURITY.md` says
+what else can read it and what the check cannot see.
+
+**Not measured.** Whether a given vendor's package service accepts the identity's token. The tests mint
+a synthetic one, and nothing here claims it works with any vendor.

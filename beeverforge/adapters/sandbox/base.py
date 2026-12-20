@@ -54,6 +54,13 @@ class Workspace(BaseModel):
     # `<base_branch>..HEAD` against that stale local branch, is judged on the merged change as well
     # as its own. None → `base_branch` is where this checkout started, and the diff reads it.
     base_commit: str | None = None
+    # THE COMMIT THE PROJECT'S OWN RULES ARE READ AT (#5), pinned on the first pass when a box
+    # recorded no `base_commit` (a local forge): the base branch is resolved once and kept here,
+    # so a branch moved during the job cannot change the rules a later pass reads. A FIELD OF ITS
+    # OWN, NOT `base_commit`: `diff_base` reads that one, and a local-forge job rebased onto a
+    # moved base would otherwise be diffed from the old base and judged on the other cards' merges
+    # (#168).
+    rules_commit: str | None = None
     # WHAT THE NEXT PUSH MAY REPLACE (#11): the branch's tip on the remote as this box last saw it
     # — the tip `prepare` started from on a resume or a repair, the tip it pushed itself after
     # every push, and `""` on a fresh start, which says the branch must not be on the remote at
@@ -439,6 +446,7 @@ class OutputBuffer:
 def run_and_stream(
     proc: subprocess.Popen, *, command: str, timeout: int, buffer: OutputBuffer | None = None,
     on_output: Callable[[str], None] | None = None, end: Callable[[], object] | None = None,
+    clean: Callable[[str], str] | None = None,
 ) -> tuple[int, str]:
     """Drive an already-started process to its end: `(exit_code, combined_output)`, with every
     complete line added to `buffer` and handed to `on_output` as it arrives.
@@ -467,6 +475,9 @@ def run_and_stream(
     `end` ENDS EVERYTHING THE COMMAND STARTED (#455), and a stoppable box passes it: it is called
     at the wall, and when this thread is interrupted while it waits (Ctrl-C no longer reaches a
     command in a group of its own).
+
+    `clean` is what a line goes through BEFORE anything keeps it (#570): the buffer, the observer
+    and the returned output all hold what it answered, so a credential it withholds is in none.
     """
     # The buffer IS the accumulator, not a copy of one. A local `lines` list beside it would be a
     # second record of the same stream, and the two would disagree the first time one of them was
@@ -480,6 +491,7 @@ def run_and_stream(
         # `iter(readline, "")` rather than `for line in proc.stdout`: explicit about reading ONE
         # line per call, with no promise of read-ahead buffering to reason about.
         for line in iter(proc.stdout.readline, ""):
+            line = clean(line) if clean is not None else line
             # A reader this function gave up on (see `_DRAIN_SECONDS` below) is still blocked here
             # on an orphan's pipe. The moment the box starts its NEXT command this thread stops
             # being a reader and becomes a contaminant, so it stops at the first line it cannot
