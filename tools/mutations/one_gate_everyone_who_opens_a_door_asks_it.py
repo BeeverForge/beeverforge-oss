@@ -16,7 +16,7 @@ TEST = "tests/test_everyone_who_opens_a_door_asks_the_one_gate.py"
 
 APP = "beeverforge/api/app.py"
 
-_THE_ASK = ('    watch = _CredentialWatch(ws.url.path, _credential_of(ws))\n'
+_THE_ASK = ('    watch = _CredentialWatch(ws.url.path, _credential_of(ws), getattr(ws.url, "query", ""))\n'
             '    refused = await watch.asked()\n'
             '    if refused is not None:\n'
             '        await ws.close(code=_close_code(refused["why"]), reason=refused["why"])\n'
@@ -26,25 +26,25 @@ MUTATIONS = [
     # ── 1. the handshake's own copy of the rule ─────────────────────────────────────────────────
     ("THE DEFECT ITSELF: the handshake reads `?token=` then the cookie and never the header, so "
      "the two transports answer one presentation two ways", APP,
-     "    watch = _CredentialWatch(ws.url.path, _credential_of(ws))\n",
+     '    watch = _CredentialWatch(ws.url.path, _credential_of(ws), getattr(ws.url, "query", ""))\n',
      '    watch = _CredentialWatch(ws.url.path, ws.query_params.get("token")\n'
      '                             or ws.cookies.get("beeverforge_token") or "")\n'),
 
     ("it checks WHO and not WHAT THEY MAY SEE — asked about a path every credential may read",
      APP,
-     "    watch = _CredentialWatch(ws.url.path, _credential_of(ws))\n",
+     '    watch = _CredentialWatch(ws.url.path, _credential_of(ws), getattr(ws.url, "query", ""))\n',
      "    watch = _CredentialWatch(_UNSCOPED_ROUTES[0], _credential_of(ws))\n"),
 
     ("it forgets what the connection presented, as it did whenever the panel was open", APP,
-     "    watch = _CredentialWatch(ws.url.path, _credential_of(ws))\n",
+     '    watch = _CredentialWatch(ws.url.path, _credential_of(ws), getattr(ws.url, "query", ""))\n',
      '    watch = _CredentialWatch(ws.url.path, "")\n'),
 
     ("nobody is asked at all: the socket is open to a URL", APP, _THE_ASK,
-     "    watch = _CredentialWatch(ws.url.path, _credential_of(ws))\n"),
+     '    watch = _CredentialWatch(ws.url.path, _credential_of(ws), getattr(ws.url, "query", ""))\n'),
 
     ("it accepts first and asks after, so a refused client is a client that was let in", APP,
      _THE_ASK,
-     "    await ws.accept()\n" + _THE_ASK),
+     '    await ws.accept()\n' + _THE_ASK),
 
     ("…and the other way: the handshake refuses everybody, 'fixing' the copy by removing the "
      "socket", APP,
@@ -69,19 +69,22 @@ MUTATIONS = [
     ("the middleware goes back to asking on the event loop", APP,
      # RE-PINNED 2026-10-11 (#562): the gate is handed the query string too.
      "    refused = await _ask_the_gate(request.url.path, _credential_of(request), "
-     "request.url.query,\n                                  request.method)\n",
+     "request.url.query,\n                                  request.method, facts)\n",
      "    refused = _gate_verdict(request.url.path, _credential_of(request), request.url.query,\n"
-     "                            request.method)\n"),
+     "                            request.method, facts)\n"),
 
     ("…or the seam itself stops leaving it, which is everybody at once", APP,
-     "    return await asyncio.to_thread(_gate_verdict, path, credential, query, method)\n",
-     "    return _gate_verdict(path, credential, query, method)\n"),
+     "    return await asyncio.to_thread(_gate_verdict, path, credential, query, method, "
+     "facts)\n",
+     "    return _gate_verdict(path, credential, query, method, facts)\n"),
 
     ("every path takes a thread, so the shell and the login page queue behind the identity "
      "provider", APP,
      "    if not _gated(path):\n        return None\n"
-     "    return await asyncio.to_thread(_gate_verdict, path, credential, query, method)\n",
-     "    return await asyncio.to_thread(_gate_verdict, path, credential, query, method)\n"),
+     "    return await asyncio.to_thread(_gate_verdict, path, credential, query, method, "
+     "facts)\n",
+     "    return await asyncio.to_thread(_gate_verdict, path, credential, query, method, "
+     "facts)\n"),
 
     ("…and the other way: nothing is gated any more", APP,
      '    return path.startswith("/api/")\n',

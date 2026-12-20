@@ -109,8 +109,9 @@ MUTATIONS = [
 
     # ── the API-first property itself ───────────────────────────────────────────────────────────
     ("the route derives its own answer again", APP,
-     "    inputs = await floor.gather(want=floor.EVERYTHING)\n"
-     "    return floor.state(inputs, project).as_dict()",
+     "    answer = floor.state(inputs, project).as_dict()\n"
+     "    answer.update(_confined_field(actor))\n"
+     "    return answer\n",
      '    return {"word": "Armed", "rung": 9, "clause": "looks fine", "line": "Armed",\n'
      '            "short": "Armed", "level": "ok", "cause": "armed", "scope": project,\n'
      '            "detail": "", "cmd": "", "meta": "", "actions": [], "also": [],\n'

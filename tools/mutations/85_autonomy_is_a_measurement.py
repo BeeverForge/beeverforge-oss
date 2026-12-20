@@ -90,8 +90,8 @@ MUTATIONS = [
      "    return voice.say(voice.AUTONOMY, key, None, **params)"),
 
     ("the route never asks the project's language", APP,
-     "    return cost_dashboard(project=project, language_of=_project_language)",
-     "    return cost_dashboard(project=project)"),
+     "    answer = cost_dashboard(project=chosen, language_of=_project_language, only=confined)",
+     "    answer = cost_dashboard(project=chosen, only=confined)"),
 
     ("the CLI never hands the project's language over", CLI,
      "    block = autonomy(records, project, since=since, language=language,\n"

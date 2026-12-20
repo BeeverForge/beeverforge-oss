@@ -51,11 +51,11 @@ MUTATIONS = [
      T + "test_a_query_project_outside_the_confinement_is_refused_as_unregistered"),
 
     ("a whole-deployment figure is answered to a confined caller", APP,
-     '    if cls in (ROUTE_WHOLE_DEPLOYMENT_FIGURE, ROUTE_STREAM_OR_SOCKET):\n'
+     "    if cls == ROUTE_WHOLE_DEPLOYMENT_FIGURE:\n"
      "        return _confined_refusal(template, subject, 403, _WHOLE_DEPLOYMENT)",
-     "    if cls in (ROUTE_WHOLE_DEPLOYMENT_FIGURE, ROUTE_STREAM_OR_SOCKET):\n"
+     "    if cls == ROUTE_WHOLE_DEPLOYMENT_FIGURE:\n"
      "        return None",
-     T + "test_a_figure_a_stream_and_a_socket_answer_confined_and_log_without_the_project"),
+     T + "test_a_whole_deployment_figure_answers_confined_and_logs_without_the_project"),
 
     ("a preview host outside the confinement is served", APP,
      "            if projects is not None and record.project not in projects:",
@@ -68,7 +68,8 @@ MUTATIONS = [
      T + "test_a_registry_that_cannot_be_read_refuses_a_confined_project_path_with_503"),
 
     ("the route table loses the socket's class", APP,
-     '    _classes(ROUTE_STREAM_OR_SOCKET, ("WS", "/api/stream"), ("WS", "/api/product/stream"),\n',
-     '    _classes(ROUTE_STREAM_OR_SOCKET, ("WS", "/api/product/stream"),\n',
+     '    _classes(ROUTE_NAMES_PROJECT_IN_FRAME, ("WS", "/api/stream"), '
+     '("WS", "/api/product/stream"))\n',
+     '    _classes(ROUTE_NAMES_PROJECT_IN_FRAME, ("WS", "/api/product/stream"))\n',
      T + "test_the_route_table_classes_every_gated_route_and_the_ones_with_other_params_by_hand"),
 ]

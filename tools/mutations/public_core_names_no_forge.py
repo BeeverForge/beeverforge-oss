@@ -119,8 +119,8 @@ MUTATIONS = [
     # ── the neutral route and the panel ─────────────────────────────────────────────────────────
     ("the route invents ok",
      "beeverforge/api/app.py",
-     "    return {\"summary\": budget_summary(rows), \"rows\": rows}\n",
-     "    return {\"summary\": {\"state\": \"ok\"}, \"rows\": rows}\n"),
+     "    answer = {\"summary\": budget_summary(rows), \"rows\": rows}\n",
+     "    answer = {\"summary\": {\"state\": \"ok\"}, \"rows\": rows}\n"),
     ("the panel composes a budget line nothing reads",
      "beeverforge/api/panel.html",
      "  el.title=[fs.detail,fs.meta,budgetLine(_budget)].filter(Boolean).join(\" — \")||fs.clause;\n",

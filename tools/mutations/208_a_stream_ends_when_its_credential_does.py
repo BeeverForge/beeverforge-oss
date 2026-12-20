@@ -35,23 +35,56 @@ APP = "beeverforge/api/app.py"
 PAGE = "beeverforge/api/panel.html"
 
 _ASKED_BEFORE = (
+    "        pending = None\n"
+    "        while True:\n"
     "            if watch.due():\n"
+    "                before = watch.projects\n"
     "                ended = await watch.ended()\n"
     "                if ended is not None:\n"
     "                    yield f\"event: {STREAM_ENDED_EVENT}\\ndata: "
     "{json.dumps(ended, sort_keys=True)}\\n\\n\"\n"
     "                    return\n"
-    "            yield frame\n")
+    "                if watch.projects != before:\n"
+    "                    pending = None\n"
+    "            if pending is None:\n"
+    "                try:\n"
+    "                    pending = await frames.__anext__()\n"
+    "                except StopAsyncIteration:\n"
+    "                    return\n"
+    "                continue\n"
+    "            yield pending\n"
+    "            pending = None\n")
 
 MUTATIONS = [
     # ── 1. it is asked again, on its own clock ──────────────────────────────────────────────────
     ("THE DEFECT ITSELF: a stream is authorized at the open and never again", APP,
-     "            if watch.due():\n                ended = await watch.ended()\n",
-     "            if False:\n                ended = await watch.ended()\n"),
+     "    async with contextlib.aclosing(frames):\n" + _ASKED_BEFORE,
+     "    async with contextlib.aclosing(frames):\n"
+     "        async for frame in frames:\n"
+     "            yield frame\n"),
 
     ("it is asked AFTER the frame has left, so one more frame of the floor is delivered", APP,
-     _ASKED_BEFORE,
-     "            yield frame\n" + _ASKED_BEFORE.replace("            yield frame\n", "")),
+     "    async with contextlib.aclosing(frames):\n" + _ASKED_BEFORE,
+     "    async with contextlib.aclosing(frames):\n"
+     "        pending = None\n"
+     "        while True:\n"
+     "            if pending is None:\n"
+     "                try:\n"
+     "                    pending = await frames.__anext__()\n"
+     "                except StopAsyncIteration:\n"
+     "                    return\n"
+     "                continue\n"
+     "            yield pending\n"
+     "            pending = None\n"
+     "            if watch.due():\n"
+     "                before = watch.projects\n"
+     "                ended = await watch.ended()\n"
+     "                if ended is not None:\n"
+     "                    yield f\"event: {STREAM_ENDED_EVENT}\\data: "
+     "{json.dumps(ended, sort_keys=True)}\\n\\n\"\n"
+     "                    return\n"
+     "                if watch.projects != before:\n"
+     "                    pending = None\n"),
 
     ("it is asked on EVERY frame — a store read per tab per second", APP,
      "        return _stream_clock() >= self._due\n",
@@ -65,8 +98,10 @@ MUTATIONS = [
     ("it asks about a path every credential may read, so a narrowed scope is never noticed", APP,
      # RE-PINNED 2026-09-19: the watch asks through `_ask_the_gate`, the one seam that leaves
      # the loop, instead of hopping for itself.
-     "            refused = await _ask_the_gate(self.path, self._credential)",
-     "            refused = await _ask_the_gate(_UNSCOPED_ROUTES[0], self._credential)"),
+     "            refused = await _ask_the_gate(self.path, self._credential, self.query, "
+     "\"GET\", facts)",
+     "            refused = await _ask_the_gate(_UNSCOPED_ROUTES[0], self._credential, "
+     "self.query, \"GET\", facts)"),
 
     ("it forgets the credential it was opened with, and cuts a session that is still good", APP,
      "        self._credential = credential\n",
@@ -129,8 +164,9 @@ MUTATIONS = [
     ("the store is folded on the event loop", APP,
      # RE-PINNED 2026-09-19: the hop lives in `_ask_the_gate` now, for every caller.
      # RE-PINNED 2026-10-11 (#562): the gate is handed the query string too.
-     "    return await asyncio.to_thread(_gate_verdict, path, credential, query, method)\n",
-     "    return _gate_verdict(path, credential, query, method)\n"),
+     "    return await asyncio.to_thread(_gate_verdict, path, credential, query, method, "
+     "facts)\n",
+     "    return _gate_verdict(path, credential, query, method, facts)\n"),
 
     # ── 5. one seam, and a third stream cannot forget ───────────────────────────────────────────
     ("the job stream answers without the seam", APP,
@@ -140,7 +176,7 @@ MUTATIONS = [
      "    return StreamingResponse(gen(), media_type=\"text/event-stream\")"),
 
     ("the engine stream answers without the seam", APP,
-     "            await asyncio.sleep(2)\n\n    return _event_stream(request, gen())",
+     "            await asyncio.sleep(2)\n\n    return _event_stream(request, gen(), watch)",
      "            await asyncio.sleep(2)\n\n"
      "    return StreamingResponse(gen(), media_type=\"text/event-stream\")"),
 

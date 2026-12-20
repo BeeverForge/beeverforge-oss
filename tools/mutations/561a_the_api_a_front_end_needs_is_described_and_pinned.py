@@ -52,6 +52,6 @@ MUTATIONS = [
      '            sub.frames.put_nowait((sub.generation, {"kind": "resync"}))',
      '            sub.frames.put_nowait((sub.generation, {"kind": "refresh"}))', TEST),
     ("a stream ends with a word the contract does not name", APP,
-     '_ENDED_WHY = {401: "signed_out", 403: "not_allowed"}',
-     '_ENDED_WHY = {401: "logged_out", 403: "not_allowed"}'),
+     '_ENDED_WHY = {401: "signed_out", 403: "not_allowed", 404: "not_allowed"}',
+     '_ENDED_WHY = {401: "logged_out", 403: "not_allowed", 404: "not_allowed"}'),
 ]

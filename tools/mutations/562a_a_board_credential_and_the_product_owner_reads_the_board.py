@@ -64,10 +64,11 @@ MUTATIONS = [
      "    if not found:"),
     ("the middleware does not hand the gate the query", APP,
      "_ask_the_gate(request.url.path, _credential_of(request), request.url.query,\n"
-     "                                  request.method)",
+     "                                  request.method, facts)",
      "_ask_the_gate(request.url.path, _credential_of(request))"),
     ("the gate's thread is not handed the query", APP,
-     "    return await asyncio.to_thread(_gate_verdict, path, credential, query, method)",
+     "    return await asyncio.to_thread(_gate_verdict, path, credential, query, method, "
+     "facts)",
      "    return await asyncio.to_thread(_gate_verdict, path, credential)"),
     ("the product owner reads every route under the board's prefix", APP,
      '_PRODUCT_BOARD_READ = re.compile(r"^/api/board/([^/]+)$")',

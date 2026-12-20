@@ -19,7 +19,8 @@ MUTATIONS = [
     ("THE DEFECT ITSELF: the selector lists every row's key, so `_deployment_` is the default view",
      VIEW,
      '                       if (r.get("pk") or r.get("project"))\n'
-     '                       and r.get("kind") in DASHBOARD_KINDS})\n',
+     '                       and r.get("kind") in DASHBOARD_KINDS\n'
+     '                       and (only is None or str(r.get("pk") or r.get("project")) in only)})\n',
      '                       if (r.get("pk") or r.get("project"))})\n'),
 
     ("a key holding only `job` rows drops out of the selector", VIEW,

@@ -66,12 +66,12 @@ MUTATIONS = [
      '                frame = {"online": True, "address": addr, **_engine_ui(tv),'),
 
     ("E4: the floor's `hello` is renamed, and `STREAMS` still says the floor sends `hello`", APP,
-     '        await ws.send_text(json.dumps({"kind": "hello", "tick": _STREAM_TICK}))',
-     '        await ws.send_text(json.dumps({"kind": "hi", "tick": _STREAM_TICK}))'),
+     '        hello = {"kind": "hello", "tick": _STREAM_TICK}\n',
+     '        hello = {"kind": "hi", "tick": _STREAM_TICK}\n'),
 
     ("C9: `STREAMS` claims the floor's socket emits `presence`, which it never writes", EVENTS,
-     '    "/api/stream": ("hello", "update", "bye"),',
-     '    "/api/stream": ("hello", "update", "bye", "presence"),'),
+     '    "/api/stream": ("hello", "update", "bye", "refused"),',
+     '    "/api/stream": ("hello", "update", "bye", "refused", "presence"),'),
 
     # ── the fields the review found unnamed ────────────────────────────────────────────────────
     ("`JobsData` stops naming the engine UI's `ui_base` and `ui_hint`, which every connected "

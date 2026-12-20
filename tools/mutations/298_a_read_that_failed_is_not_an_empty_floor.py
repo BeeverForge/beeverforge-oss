@@ -50,8 +50,10 @@ MUTATIONS = [
      '                         "jobs": [], "build": _build_report()}'),
 
     ("…and on the frame of a deployment with no engine to ask", APP,
-     "'error': str(exc), 'jobs': None})}",
-     "'error': str(exc), 'jobs': []})}"),
+     '            frame = _confined_temporal({"connected": False, "error": str(exc), '
+     '"jobs": None},\n',
+     '            frame = _confined_temporal({"connected": False, "error": str(exc), '
+     '"jobs": []},\n'),
 
     ("a review timeline that could not be read reaches the page as one with no reviews", APP,
      'lambda **_: []))(pr=ref),\n                       default=None),',

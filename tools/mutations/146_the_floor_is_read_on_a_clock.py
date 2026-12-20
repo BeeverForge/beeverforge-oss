@@ -63,7 +63,7 @@ MUTATIONS = [
     # process-wide. Each cut puts one reader back on the raw read; §8 counts at `tv.intake`, so
     # either one takes the count from 1 to 2.
     ("a reader bypasses the memo — /api/temporal/jobs describes them all again", APP,
-     '            "intake": await _floor_reading.intake_cached(client),',
+     '            "intake": intake,',
      '            "intake": await tv.intake(client),'),
 
     ("a reader bypasses the memo — the stream keeps its own copy per connection", APP,
