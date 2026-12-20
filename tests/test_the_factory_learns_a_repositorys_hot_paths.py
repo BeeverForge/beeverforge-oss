@@ -4,8 +4,8 @@ With the knowledge refresh the factory records the paths changed in at least a s
 last N kept changes of the base branch — the numbers, filters and settings of the history reading
 (`observability/lane_history.py`) — deterministic, no model, any language and nothing to declare.
 A card is taken to touch the hot paths of the directories it predicts, so two cards in one
-directory meet on the file most changes pass through; the scan reads the record and the board
-shows the hot paths and how many cards waited behind each. A repository with too little history
+directory meet on the file most changes pass through; the scan reads the record and the board's
+lane reading carries the hot paths and how many cards waited behind each. A repository with too little history
 has none, a history that cannot be read gives none and says so, and neither is ever a refusal. A
 path the project declared as a derived file (#1303) holds no card at the start, hot or not, and a
 project with one lane reads and computes nothing new.
@@ -207,6 +207,51 @@ def test_a_one_lane_project_keeping_no_map_does_no_extra_sync_and_records_nothin
     assert hot_paths.read("p")["status"] == hot_paths.NONE
 
 
+def test_a_project_keeping_no_map_whose_declared_base_cannot_be_synced_still_is_off(
+        git_bed, tmp_path, monkeypatch):
+    """A second sync that fails for a project with no map skips the hot-path step and leaves the
+    round "off", never a failed refresh: there is no map to call behind (ADR-0063 §2, review N1)."""
+    import subprocess
+
+    from beeverforge.adapters.forge import registry as forge_registry
+    from beeverforge.contracts import Manifest
+    from beeverforge.knowledge import freshness
+    from beeverforge.runtime import ready
+    from beeverforge.runtime.repo_cache import RepoCache
+    from beeverforge.runtime.temporal import activities as acts
+    from beeverforge.runtime.temporal.io import KnowledgeRefreshInput
+    from tests.test_knowledge_pipeline import _Project
+
+    repo = the_git_bed.a_repository_with_a_lane_history(git_bed, tmp_path / "shop")
+    subprocess.run(["git", "-C", str(repo), "branch", "release"], check=True, capture_output=True)
+    monkeypatch.setenv("BEEVERFORGE_STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.setenv("BEEVERFORGE_REPO_CACHE", str(tmp_path / "cache"))
+    monkeypatch.setattr(forge_registry, "clone_url_for",
+                        lambda project, repo_id="", *, token=None: str(repo))
+    monkeypatch.setattr("beeverforge.loader.load_manifest",
+                        lambda project: Manifest(version=1, knowledge_map=False,
+                                                 base_branch="release"))
+    project = _Project("p", "owner/repo", repo_path=str(repo),
+                       docs_repo="owner/repo-context")
+    project.lane, project.hold_overlap = 2, None
+    monkeypatch.setattr(acts.ProjectRegistry, "get", lambda self, name: project)
+    monkeypatch.setattr(ready, "tell_the_operators", lambda *a, **k: True)
+    noted: list[str] = []
+    monkeypatch.setattr(freshness, "note_not_kept",
+                        lambda project, why: noted.append(why))
+    real_sync = RepoCache.sync
+
+    def spy(self, *args, **kwargs):
+        branch = args[2] if len(args) > 2 else kwargs.get("base_branch", "")
+        return None if branch == "release" else real_sync(self, *args, **kwargs)
+
+    monkeypatch.setattr(RepoCache, "sync", spy)
+
+    assert acts._do_refresh_knowledge(KnowledgeRefreshInput(project="p")) == "off"
+    assert noted == ["off"], "a project with no map did not record its round as off"
+    assert hot_paths.read("p")["status"] == hot_paths.NONE
+
+
 def test_the_no_context_route_of_the_refresh_records_the_hot_paths(
         git_bed, tmp_path, monkeypatch):
     import asyncio
@@ -319,6 +364,21 @@ def test_the_board_reads_no_hot_paths_when_the_hold_is_off(
     monkeypatch.setattr(hot_paths, "read", must_not_read)
     shown = board_view.lane_of(shop.project, [], language="en")
     assert "hot_paths" not in shown
+
+
+@pytest.mark.whole_tree
+def test_no_panel_front_end_draws_the_hot_paths():
+    """The tree's only board front end is the panel page, and it draws no `hot_paths`: the lane
+    reading that carries them is data in the board answer (`board_view.lane_of` through
+    `lanes.reading`). The guard reads the front-end files themselves, not a comment about them."""
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    fronts = sorted(p for p in (root / "beeverforge").rglob("*")
+                    if p.is_file() and p.suffix in {".html", ".js", ".mjs", ".ts", ".tsx",
+                                                    ".jsx", ".vue"})
+    assert fronts == [root / "beeverforge/api/panel.html"], [str(p) for p in fronts]
+    assert "hot_paths" not in fronts[0].read_text(encoding="utf-8")
 
 
 # ── a declared derived file does not hold a card at the start, hot or not ───────────────────────

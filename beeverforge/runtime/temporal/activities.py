@@ -9933,6 +9933,11 @@ def _do_refresh_knowledge(inp: KnowledgeRefreshInput) -> str:
     if declared and declared != current_branch(repo_path):
         repo_path = RepoCache().sync(key, url, declared)
         if repo_path is None:
+            if not manifest.knowledge_map:
+                # NO MAP TO CALL BEHIND: a failed sync costs only the hot-path step (#1304 review
+                # N1) — the round is "off", as ADR-0063 §2 says, never a failed refresh.
+                freshness.note_not_kept(project, "off")
+                return "off"
             return _not_checked_out(repo, declared)
     # THE HOT PATHS (#1304 part c): learned with the refresh, of the base branch's history, even
     # when the project keeps no code map — deterministic, no model, any language, nothing declared

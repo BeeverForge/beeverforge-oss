@@ -144,6 +144,6 @@ directory the card predicts adds its hot paths to its predicted paths, so two ca
 different files there meet on the file most changes pass through. A history too short has none, and
 a history that cannot be read gives none and says so; neither is a refusal, and the hold compares
 predicted paths alone. A path the project declared in its manifest's `derived_files` (#1303) holds
-no card at the start, hot or not. The board's lane reading shows the hot paths and how many cards
-waited behind each. A project with one lane, or with `hold_overlap: false`, reads and computes
+no card at the start, hot or not. The board's lane reading carries the hot paths and how many
+cards waited behind each. A project with one lane, or with `hold_overlap: false`, reads and computes
 nothing new.

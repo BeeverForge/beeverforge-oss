@@ -6,20 +6,21 @@ Run:  .venv/bin/python tools/mutate.py \
 The guards are in tests/test_the_factory_learns_a_repositorys_hot_paths.py: the history reading's
 own settings and threshold, too little or unreadable history giving none and saying so (never a
 refusal), the knowledge refresh recording it, the scan taking a card to touch the hot paths of the
-directories it predicts, the board showing them with how many cards waited behind each, a declared
-derived file holding no card at the start (hot or not), and a one-lane project reading and
-computing nothing. The claims, each a row:
+directories it predicts, the board's lane reading carrying them with how many cards waited behind
+each, a declared derived file holding no card at the start (hot or not), and a one-lane project
+reading and computing nothing. The claims, each a row:
 
   1. a hot path is changed in at least the share of the kept changes, with the history reading's
      settings and minimum;
   2. too little history has none and says so, and an unreadable history gives none and says so,
      the hold of (a) standing alone;
   3. the knowledge refresh records the hot paths after its checkout and on its no-context route,
-     and a one-lane project keeping no map does no extra sync and reads and computes nothing;
+     a one-lane project keeping no map does no extra sync and reads and computes nothing, and a
+     project keeping no map whose declared base cannot be synced is still `off`;
   4. the scan reads the record and a card is taken to touch the hot paths of the directories it
      predicts (a file's own directory, a predicted directory's subtree, never a nested one for a
-     root file), and the board shows them with the count behind each, reading none with
-     `hold_overlap: false`;
+     root file), the board's lane reading carries them with the count behind each, reading none
+     with `hold_overlap: false`, and no panel front end draws them;
   5. a path declared as a derived file holds no card at the start, hot or not;
   6. a one-lane scan reads no hot-path record.
 """
@@ -73,6 +74,14 @@ MUTATIONS = [
     ("a project with one lane reads and computes hot paths", HOT,
      "        if not overlap.is_on(project, lanes.lane_of(project)):\n",
      "        if False:\n"),
+    ("a project keeping no map whose declared base cannot be synced fails the refresh",
+     ACTIVITIES,
+     "        repo_path = RepoCache().sync(key, url, declared)\n"
+     "        if repo_path is None:\n"
+     "            if not manifest.knowledge_map:\n",
+     "        repo_path = RepoCache().sync(key, url, declared)\n"
+     "        if repo_path is None:\n"
+     "            if False:\n"),
 
     # 4. the scan reads the record and expands the predicted directories
     ("the scan does not take a card to touch the hot paths of the directories it predicts",
@@ -88,10 +97,12 @@ MUTATIONS = [
      '            if (is_dir and (clean == directory or '
      'clean.startswith(directory + "/"))) or \\\n',
      "            if (is_dir and False) or \\\n"),
-    ("the board shows no hot paths", LANES,
+    ("the board's lane reading carries no hot paths", LANES,
      '        shown["hot_paths"] = [{"path": str(p), "waited": behind.get(str(p), 0)}\n'
      '                              for p in learned.get("paths") or ()]\n',
      '        shown["hot_paths"] = []\n'),
+    ("a panel front end draws the hot paths", "beeverforge/api/panel.html", "",
+     "\n<!-- hot_paths -->\n"),
     ("the board reads the hot-path record with hold_overlap off", LANES,
      "    if int(lane) > 1 and _hold_overlap_of(project) is not False:\n",
      "    if int(lane) > 1:\n"),
