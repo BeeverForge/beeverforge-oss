@@ -48,6 +48,14 @@ MUTATIONS = [
      "",
      "\n\ndef test_a_synchronous_one(closing):\n    pass\n",
      ASYNC_ONLY),
+    ("a synchronous test takes the closing server by keyword", LOGS,
+     "",
+     "\n\ndef test_a_synchronous_one(*, closing):\n    pass\n",
+     ASYNC_ONLY),
+    ("a synchronous test asks for the closing server through usefixtures", LOGS,
+     "",
+     "\n\n@pytest.mark.usefixtures(\"closing\")\ndef test_another_synchronous_one():\n    pass\n",
+     ASYNC_ONLY),
     ("the split test asserts before the scheduled publication ran", SPLIT,
      "        threading.Timer(1.0, release_busy.set).start()\n"
      "        board_publication.drain()\n"

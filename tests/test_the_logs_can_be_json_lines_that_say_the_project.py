@@ -2140,12 +2140,34 @@ def test_only_async_tests_ask_for_the_closing_server():
     only while that loop runs. A synchronous test that took it would hold connections nobody
     closes."""
     tree = parsed(Path(__file__))
+
+    def usefixtures_closing(nodes) -> bool:
+        return any(
+            isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "usefixtures"
+            and any(isinstance(arg, ast.Constant) and arg.value == "closing" for arg in node.args)
+            for parent in nodes for node in ast.walk(parent))
+
+    def asks(node) -> bool:
+        names = [arg.arg for arg in (*node.args.posonlyargs, *node.args.args,
+                                     *node.args.kwonlyargs)]
+        return "closing" in names or usefixtures_closing(node.decorator_list)
+
     asking = [node for node in ast.walk(tree)
-              if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-              and "closing" in [arg.arg for arg in node.args.args]]
+              if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and asks(node)]
+    marked_at_module = any(
+        isinstance(node, ast.Assign)
+        and any(isinstance(target, ast.Name) and target.id == "pytestmark"
+                for target in node.targets)
+        and usefixtures_closing([node.value]) for node in tree.body)
+    sync_tests = ([node.name for node in ast.walk(tree)
+                   if isinstance(node, ast.FunctionDef) and node.name.startswith("test")]
+                  if marked_at_module else [])
 
     assert len(asking) >= 3, "the scan finds the tests that ask for `closing`"
     assert [node.name for node in asking if isinstance(node, ast.FunctionDef)] == []
+    assert sync_tests == [], (
+        f"a module-level usefixtures asks for `closing` of synchronous tests: {sync_tests}")
 
 #: The doors a process connects to its engine through, each asked as its callers ask it: the one
 #: client's own (`connection.connect` — the worker's tools, a release, a preview's stop), a worker's
