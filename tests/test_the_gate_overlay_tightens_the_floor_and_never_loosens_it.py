@@ -13,7 +13,6 @@ from __future__ import annotations
 import hashlib
 import io
 import logging
-import os
 import tarfile
 from pathlib import Path
 
@@ -75,7 +74,7 @@ def test_an_installation_with_no_overlay_is_what_it_was():
 
 def test_an_added_gate_reaches_the_map_the_job_executes_and_cannot_be_shadowed(monkeypatch,
                                                                              tmp_path):
-    root = _use(monkeypatch, _write_overlay(tmp_path / "overlay", """
+    _use(monkeypatch, _write_overlay(tmp_path / "overlay", """
 validate:
   secret-scan:
     command: "git grep -n 'BEGIN PRIVATE KEY' -- ."
