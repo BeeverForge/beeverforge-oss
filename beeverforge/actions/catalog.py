@@ -2497,7 +2497,7 @@ async def _answer_gate(*, project: str, issue: str, by: Actor, answer: str,
     found, bad = _project(project)
     if bad:
         return None, bad
-    if head and not re.fullmatch(r"[0-9a-f]{40,64}", head):
+    if head and not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", head):
         return None, refused(
             INVALID,
             f"{head!r} is not a commit's full name — a commit is 40 or 64 lowercase hexadecimal "

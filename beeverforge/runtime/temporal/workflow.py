@@ -3738,8 +3738,12 @@ class JobWorkflow:
                         start_to_close_timeout=timedelta(minutes=2), retry_policy=_RETRY)
                     # A REFUSED PINNED MERGE HOLDS (ADR-0003): the commit that was checked is no
                     # longer the head, or a rule holds it, so re-polling would wait out the merge
-                    # deadline on a refusal nobody reads.
+                    # deadline on a refusal nobody reads. A refusal because the pull request
+                    # already merged or closed in between is not that: the forge's own word wins,
+                    # and the top of the loop ends the job instead of holding it.
                     if not merged_ok and self_heal_head:
+                        if await self._pr_status(params, pr_url) != "open":
+                            continue  # it landed or ended meanwhile: top of the loop says so
                         return RunResult(
                             ticket_id=result.ticket_id, state=JobState.ON_HOLD,
                             pr_url=result.pr_url,

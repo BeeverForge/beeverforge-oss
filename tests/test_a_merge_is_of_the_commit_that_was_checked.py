@@ -318,8 +318,10 @@ def test_the_jobs_own_merge_holds_when_the_checked_commit_could_not_be_read(repo
     assert "commit" in (got.note or "") and "nothing was merged" in (got.note or "")
 
 
-@pytest.mark.parametrize("bad", ["c" * 7, "not-a-sha", "g" * 40, "c" * 39, "c" * 65],
-                         ids=["short", "words", "not hex", "too short", "too long"])
+@pytest.mark.parametrize("bad", ["c" * 7, "not-a-sha", "g" * 40, "c" * 39, "c" * 41,
+                                 "c" * 63, "c" * 65],
+                         ids=["short", "words", "not hex", "too short", "41 characters",
+                              "63 characters", "too long"])
 async def test_a_malformed_commit_is_refused_before_the_seal_is_spent(monkeypatch, bad):
     from beeverforge.actions import catalog
     from beeverforge.actions.base import FLOOR, INVALID, Actor
@@ -524,7 +526,7 @@ async def test_a_refused_pinned_self_heal_holds_instead_of_polling_to_the_deadli
     @activity.defn(name="check_pr_status")
     async def status(inp) -> str:
         statuses.append("status")
-        return "merged" if forced else "open"
+        return "merged" if len(statuses) > 2 else "open"
 
     @activity.defn(name="read_ci_checks")
     async def read(inp) -> CiDecision:
@@ -557,7 +559,52 @@ async def test_a_refused_pinned_self_heal_holds_instead_of_polling_to_the_deadli
     assert "mergeable but not landing" in (got.note or "")
     assert "nothing was merged" in (got.note or "")
     assert [ask.head for ask in forced] == [HEAD], "the checked commit wins over the pushed head"
-    assert len(statuses) == 1, "a refused pinned merge was re-polled instead of holding"
+    assert len(statuses) == 2, "a refused pinned merge was re-polled instead of holding"
+
+
+async def test_a_pinned_self_heal_refused_because_the_pull_request_already_merged_is_merged(env):
+    """A refusal after somebody merged the pull request meanwhile is not held on: the forge's
+    read says merged, and the top of the loop settles the job as merged."""
+    from tests import test_a_named_check_on_the_head_settles_not_verified_in_the_merge_loop as loop
+
+    forced: list[MergeCheckInput] = []
+    statuses: list[str] = []
+
+    @activity.defn(name="check_pr_status")
+    async def status(inp) -> str:
+        statuses.append("status")
+        return "merged" if len(statuses) > 1 else "open"
+
+    @activity.defn(name="read_ci_checks")
+    async def read(inp) -> CiDecision:
+        return CiDecision(verdict="success")
+
+    @activity.defn(name="pr_mergeable_state")
+    async def mergeable(inp) -> str:
+        return f"clean@{'d' * 40}"
+
+    @activity.defn(name="force_merge_pr")
+    async def force(inp: MergeCheckInput) -> bool:
+        forced.append(inp)
+        return False
+
+    @activity.defn(name="refresh_pr_description")
+    async def describe(inp) -> bool:
+        return True
+
+    activities = [*loop._mocks(loop._run_job_that_opens_a_pull_request_nobody_verified(
+                      auto_merge=True, merge_head=HEAD)), status, read, mergeable, force,
+                  describe, *loop._quiet_notifiers()]
+    async with Worker(env.client, task_queue=TQ, workflows=[JobWorkflow], activities=activities):
+        h = await env.client.start_workflow(
+            JobWorkflow.run, JobParams(project="p", issue="9", promote=False,
+                                       merge_deadline_days=14),
+            id=f"wf-{uuid.uuid4()}", task_queue=TQ)
+        got = await h.result()
+
+    assert got.state is JobState.MERGED
+    assert "mergeable but not landing" not in (got.note or "")
+    assert [ask.head for ask in forced] == [HEAD]
 
 
 async def test_a_github_pull_request_with_no_checks_still_lands_on_its_checked_commit(env):

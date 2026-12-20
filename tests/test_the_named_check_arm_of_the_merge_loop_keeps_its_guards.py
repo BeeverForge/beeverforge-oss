@@ -59,7 +59,7 @@ def _watch(*, mstate, ci=GREEN, lands=True, takes_effect=True):
 
     @activity.defn(name="check_pr_status")
     async def status(inp) -> str:
-        return "merged" if "merge" in seen and takes_effect else "open"
+        return "merged" if "merge" in seen and takes_effect and lands else "open"
 
     @activity.defn(name="read_ci_checks")
     async def read(inp) -> CiDecision:

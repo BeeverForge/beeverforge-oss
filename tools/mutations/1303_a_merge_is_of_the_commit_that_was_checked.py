@@ -95,8 +95,12 @@ MUTATIONS = [
      "            say ="),
 
     ("a malformed commit reaches the seal", CATALOG,
-     "    if head and not re.fullmatch(r\"[0-9a-f]{40,64}\", head):\n",
-     "    if False and not re.fullmatch(r\"[0-9a-f]{40,64}\", head):\n"),
+     "    if head and not re.fullmatch(r\"(?:[0-9a-f]{40}|[0-9a-f]{64})\", head):\n",
+     "    if False and not re.fullmatch(r\"(?:[0-9a-f]{40}|[0-9a-f]{64})\", head):\n"),
+
+    ("a name that is not a full 40- or 64-character commit is taken as one", CATALOG,
+     "    if head and not re.fullmatch(r\"(?:[0-9a-f]{40}|[0-9a-f]{64})\", head):\n",
+     "    if head and not re.fullmatch(r\"[0-9a-f]{40,64}\", head):\n"),
 
     ("the merge row does not declare the refusal its gate can answer", CATALOG,
      "            run=_merge,\n"
@@ -132,9 +136,18 @@ MUTATIONS = [
 
     ("a refused pinned self-heal is re-polled instead of holding", WORKFLOW,
      "                    if not merged_ok and self_heal_head:\n"
-     "                        return RunResult(\n",
+     "                        if await self._pr_status(params, pr_url) != \"open\":\n",
      "                    if False and self_heal_head:\n"
-     "                        return RunResult(\n"),
+     "                        if await self._pr_status(params, pr_url) != \"open\":\n"),
+
+    ("a pinned self-heal refused because the pull request merged meanwhile holds instead of "
+     "ending merged", WORKFLOW,
+     "                    if not merged_ok and self_heal_head:\n"
+     "                        if await self._pr_status(params, pr_url) != \"open\":\n"
+     "                            continue  # it landed or ended meanwhile: top of the loop says so\n",
+     "                    if not merged_ok and self_heal_head:\n"
+     "                        if False and await self._pr_status(params, pr_url) != \"open\":\n"
+     "                            continue  # it landed or ended meanwhile: top of the loop says so\n"),
 
     ("a forge that cannot arm a pinned merge still says one was armed", MACHINE,
      "        if merges_at_once:\n"
