@@ -69,7 +69,8 @@ MUTATIONS = [
      "                                 again, profile=profile)\n"),
 
     ("the first decision's gates are not handed on", RUN,
-     '            "validations": {"__all__": {"name", "command", "exit_code", "passed", "advisory",\n'
+     '            "validations": {"__all__": {"name", "command", "exit_code", "passed", '
+     '"advisory",\n'
      '                                        "unrunnable"}}})\n',
      "            })\n"),
 
@@ -97,8 +98,10 @@ MUTATIONS = [
      '                       why="")\n'),
 
     ("a card that cannot be told is not said", ACTIVITIES,
-     "            activity.logger.warning(\"BEEVERFORGE_TICKET_COMMENT_LOST %s#%s — the re-review's \"\n",
-     "            activity.logger.debug(\"BEEVERFORGE_TICKET_COMMENT_LOST %s#%s — the re-review's \"\n"),
+     "            activity.logger.warning(\"BEEVERFORGE_TICKET_COMMENT_LOST %s#%s — the "
+     "re-review's \"\n",
+     "            activity.logger.debug(\"BEEVERFORGE_TICKET_COMMENT_LOST %s#%s — the "
+     "re-review's \"\n"),
 
     # 5. the workflow
     # re-pinned 2026-12-12: the reading's outcome is `_the_reading_is_in`, the head reads' too
@@ -123,8 +126,8 @@ MUTATIONS = [
      "                        pass\n", WORKFLOW_TEST),
 
     ("the next answer does not clear the reason", WORKFLOW,
-     "            # THE NEXT ANSWER SAYS WHAT HAPPENS NOW (K8): the last re-review's reason has been "
-     "read\n            self._re_review_said = \"\"\n",
+     "            # THE NEXT ANSWER SAYS WHAT HAPPENS NOW (K8): the last re-review's reason has "
+     "been read\n            self._re_review_said = \"\"\n",
      "", WORKFLOW_TEST),
 
     ("the re-review is not handed what the first decision read", WORKFLOW,

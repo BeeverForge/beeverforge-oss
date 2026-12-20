@@ -85,14 +85,15 @@ MUTATIONS = [
     ("a stopped job launches its task", ACTIVITIES,
      '    _unless_stopped("launch on the remote box")\n', "", NO_LAUNCH),
     ("what a stopped task handed back is applied to the card", ACTIVITIES,
-     '    _unless_stopped("apply what the remote box handed back")  # its task was ended, or is void'
-     "\n", "", _REMOTE + "[run]"),
+     '    _unless_stopped("apply what the remote box handed back")'
+     '  # its task was ended, or is void\n', "", _REMOTE + "[run]"),
 
     # ── a repair that ran past its time limit ──
     ("a timed-out repair keeps nothing", MACHINE,
      "            self._keep_what_the_attempt_wrote(ticket, ws, at=at)\n", "", KEPT),
     ("it is pushed under an armed merge", MACHINE,
-     "                self.forge.disable_auto_merge(pr=at.pr_url)\n", "                pass\n", KEPT),
+     "                self.forge.disable_auto_merge(pr=at.pr_url)\n",
+     "                pass\n", KEPT),
     ("it is pushed although the merge could not be withdrawn", MACHINE,
      '                why = "armed"\n',
      "                return True\n", NOT_PUSHED + "[ci-repair-True-could not be withdrawn]"),

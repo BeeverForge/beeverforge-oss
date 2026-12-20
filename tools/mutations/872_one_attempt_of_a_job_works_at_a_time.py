@@ -34,9 +34,11 @@ MUTATIONS = [
 
     ("THE FINDING: a new attempt starts beside the earlier one", ACTIVITIES, _WAIT, "", ENDS),
     ("an attempt's thread is not seen at work", ACTIVITIES,
-     "        fn = _at_work(box, stop, fn)\n", "", TEST + "::test_this_file_sees_the_loops_own_work"),
+     "        fn = _at_work(box, stop, fn)\n", "",
+     TEST + "::test_this_file_sees_the_loops_own_work"),
     ("an attempt is let go of when it is told, not when it ended", ACTIVITIES,
-     "        if await asyncio.to_thread(earlier.over.wait, _A_LOOK):\n", "        if True:\n", TOLD),
+     "        if await asyncio.to_thread(earlier.over.wait, _A_LOOK):\n",
+     "        if True:\n", TOLD),
     ("the earlier attempt is not told to end", ACTIVITIES,
      "    if not earlier.stop.requested:\n", "    if False:\n", ENDS),
     ("it is told as a stop, and its work is lost", ACTIVITIES,
@@ -51,8 +53,8 @@ MUTATIONS = [
      "    stopped = False\n", STOPPED),
     ("one that will not end is worked beside", ACTIVITIES,
      "    raise ApplicationError(\n        \"an earlier attempt of this job is still at work",
-     "    return\n    raise ApplicationError(\n        \"an earlier attempt of this job is still at "
-     "work", REFUSES),
+     "    return\n    raise ApplicationError(\n        \"an earlier attempt of this job is still "
+     "at work", REFUSES),
     ("the engine tries the refused attempt again by itself", ACTIVITIES,
      'type="EarlierAttemptAtWork", non_retryable=True)', 'type="EarlierAttemptAtWork")', REFUSES),
     ("one card waits for another's", ACTIVITIES,
