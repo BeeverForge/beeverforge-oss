@@ -103,6 +103,10 @@ setup:
 # The platform runs these itself and reads the exit codes — it does NOT trust the agent to have
 # run them (this is what makes advisory review safe). Map them to your repo's own commands;
 # `test` is the minimum. Everything green = the change is sound.
+# The agent is told these test commands too, for the runs it makes while it works. Where they run
+# `pytest`, the smallest `-n` among them is also the most workers such a run gets in the box (none
+# named: the one in your pytest configuration, else 1), so name the number your box is known to hold.
+# It runs the tests of the files it changed and is refused the whole suite, which runs here.
 validate:
   test: "pytest -q"
   lint: "ruff check ."

@@ -235,7 +235,7 @@ KEEP_THE_TESTS = re.compile(r"(do not change|never silence)[^.]*\btests?\b", re.
 
 #: kind of words → (a piece of the stranger's words, a piece of the caller's close).
 WORDS = {
-    "gates": ("test -f fixed.txt", "validation gates FAILED on your change"),
+    "gates": ("$ test -f fixed.txt  (exit 1)", "validation gates FAILED on your change"),
     "check": (LOG, "FAILING on Azure DevOps"),
     "person": (COMMENT, "it is a review comment"),
     "suppression": ("feature.py: VALUE = 42", "ADDED gate-suppression comment(s)"),
