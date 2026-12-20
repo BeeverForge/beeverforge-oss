@@ -260,7 +260,8 @@ def test_a_solution_at_the_root_needs_no_gate_of_its_own():
 
 
 def test_env_apply_writes_the_gates_of_a_component(repo, tmp_path, monkeypatch):
-    """`env apply` writes field by field, and each gate of a component is a field of its own."""
+    """`env apply` gets one `components` field carrying each component's `validate` gates;
+    accepting it writes them with the component."""
     from beeverforge.actions.base import Actor
     from beeverforge.actions.catalog import _env_apply_impl
 
@@ -268,7 +269,7 @@ def test_env_apply_writes_the_gates_of_a_component(repo, tmp_path, monkeypatch):
     root = repo(POLYGLOT)
 
     out = asyncio.run(_env_apply_impl(project=str(root), by=Actor(id="tester", via="test"),
-                                      yes=True, accept=["all"]))
+                                      yes=True, accept=["components"]))
 
     assert out.ok, out.message
     written = Manifest.model_validate(

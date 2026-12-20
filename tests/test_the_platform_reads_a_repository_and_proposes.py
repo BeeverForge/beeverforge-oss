@@ -1064,21 +1064,38 @@ def test_the_real_toy_projects_get_the_command_their_humans_wrote(name, expected
 
 @pytest.mark.skipif(not REAL_FIXTURES.is_dir(), reason="the toy projects are not on this machine")
 def test_the_inexpressible_stacks_are_the_ones_conformance_actually_refuses():
-    """The `CANNOT EXPRESS` block is not a rhetorical flourish: `py-serverless` and `dotnet-func`
-    ship hand-written manifests that `conformance.check` REFUSES, for exactly the stacks this
-    module predicts. The prediction is checked against the refusal, not against an opinion."""
+    """The `CANNOT EXPRESS` block is not a rhetorical flourish: `py-serverless` ships a hand-written
+    manifest that `conformance.check` REFUSES, for exactly the stack this module predicts. The
+    prediction is checked against the refusal, not against an opinion. .NET was this case until
+    its preset shipped (#1289); `dotnet-func` is now expressible and conformance no longer refuses
+    its stack."""
     from beeverforge.policy.conformance import check
 
-    for name, stack in (("py-serverless", "sam"), ("dotnet-func", "dotnet")):
-        repo = REAL_FIXTURES / name
-        if not (repo / namespace.MANIFEST).is_file():
-            pytest.skip(f"{name} is not present")
-        proposal = infer(repo)
-        assert any(stack in entry for entry in proposal.cannot_express), (
-            f"{name}: {stack} was not declared inexpressible"
-        )
-        human = Manifest.model_validate(yaml.safe_load((repo / namespace.MANIFEST).read_text()))
-        errors = [i.message for i in check(human, repo).issues if i.level == "error"]
-        assert any(stack in message for message in errors), (
-            f"{name}: conformance did not actually refuse {stack} — the prediction is unfounded"
-        )
+    repo = REAL_FIXTURES / "py-serverless"
+    if not (repo / namespace.MANIFEST).is_file():
+        pytest.skip("py-serverless is not present")
+    proposal = infer(repo)
+    assert any("sam" in entry for entry in proposal.cannot_express), (
+        "py-serverless: sam was not declared inexpressible"
+    )
+    human = Manifest.model_validate(yaml.safe_load((repo / namespace.MANIFEST).read_text()))
+    errors = [i.message for i in check(human, repo).issues if i.level == "error"]
+    assert any("sam" in message for message in errors), (
+        "py-serverless: conformance did not actually refuse sam — the prediction is unfounded"
+    )
+
+
+@pytest.mark.skipif(not REAL_FIXTURES.is_dir(), reason="the toy projects are not on this machine")
+def test_dotnet_is_now_expressible_and_conformance_accepts_its_stack():
+    """The other half of the same fixture pair: `dotnet-func` was inexpressible before #1289, and
+    with the preset shipped its stack is accepted rather than refused as unknown."""
+    from beeverforge.policy.conformance import check
+
+    repo = REAL_FIXTURES / "dotnet-func"
+    if not (repo / namespace.MANIFEST).is_file():
+        pytest.skip("dotnet-func is not present")
+    proposal = infer(repo)
+    assert not any("dotnet" in entry for entry in proposal.cannot_express), proposal.cannot_express
+    human = Manifest.model_validate(yaml.safe_load((repo / namespace.MANIFEST).read_text()))
+    errors = [i.message for i in check(human, repo).issues if i.level == "error"]
+    assert not any("unknown stack" in message for message in errors), errors
