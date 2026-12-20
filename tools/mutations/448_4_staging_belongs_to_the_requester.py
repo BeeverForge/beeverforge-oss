@@ -437,7 +437,8 @@ MUTATIONS = [
      "        return namespace.job_branch(ticket.id, change=self.change)",
      "        return namespace.job_branch(ticket.id)", NOT_YET),
     ("the words never reach the agent's context", MACHINE,
-     "            ctx.another_pass = self._another_pass  # what the last change still got wrong "
+     # re-pinned 2026-12-19 (#451): set for every pass where each context is built
+     "        ctx.another_pass = getattr(self, \"_another_pass\", \"\")  # what is still wrong "
      "(#448)\n",
      "", NOT_YET + "::test_the_new_change_is_built_from_the_base_and_never_pushed_over_the_merged"
          "_one"),
@@ -446,8 +447,9 @@ MUTATIONS = [
      "    if False:\n        # A NEW CHANGE",
      NOT_YET + "::test_the_brief_carries_the_words_fenced_beside_the_card"),
     ("the run is built for the first change", ACTIVITIES,
-     "image=inp.image, review=inp.review,\n        repo_key=repo_key, change=inp.change,\n",
-     "image=inp.image, review=inp.review,\n        repo_key=repo_key,\n", WORKER),
+     # RE-PINNED (#694): the image is no longer the launch's on every pass
+     "        review=inp.review, repo_key=repo_key, change=inp.change,\n",
+     "        review=inp.review, repo_key=repo_key,\n", WORKER),
     # re-pinned 2026-12-11: the call now also hands the run what lifted the card's hold (K7)
     ("the run's words never reach the runner", ACTIVITIES,
      "                        another_pass=inp.another_pass,  # #448 slice 4: the card's next "

@@ -32,10 +32,10 @@ FORTY-FOUR CUTS, each required to go red:
      exit 1 like a repository that did not finish.
  14. The box an ask does not name is the deployment's: read as `container`, a deployment whose
      box is `worktree` would be asked about a box nothing proves in, and answered `running`.
- 15. The worker asks about its own box before it onboards: without the refusal, a worker whose
-     box bounds nothing would run every source's setup and gates on its host.
- 16. …and about the box it proves in, not the one the row stamped: asked about the stamp, a
-     `container` ask on a `worktree` worker would pass.
+ 15. The worker asks about the box again before it onboards: without the refusal, a worker that is
+     not its operator's own would run every source's setup and gates on its host.
+ 16. …and about the box it was asked for, which is the one it proves in (#587): asked about its own
+     default, a `container` ask on a `worktree` worker would be refused.
  17. The worker's refusal is the journal's last line: without it, a run that did not start reads
      as one still going.
  18. A run where every repository failed is not said already onboarded.
@@ -108,7 +108,16 @@ _ONBOARD_ROW = ("| `onboard` | `project`, [`sources`], [`with_preview`], [`sandb
                 "each of `sources`, then its context repository (`beeverforge onboard`) |\n")
 
 #: A repository's preview step as the loop asks for it, from `try:` to `steps.append(preview)`.
+_THE_STEPS = (
+    "        for done in steps:\n"
+    "            asked = {\"questions\": list(outcome.questions)} if done[\"step\"] == MANIFEST "
+    "and getattr(\n"
+    "                outcome, \"questions\", None) else {}\n"
+    "            journal.step(repo, done, **asked)\n")
 _THE_PREVIEW = (
+    "            _go_on(abandoned, f\"proposing the preview of {repo}\")\n"
+    "            record.at(repo, PREVIEW, ran=steps)\n"
+    "            record.doing(f\"{repo}: proposing its preview\")\n"
     "            try:\n"
     "                preview = _preview_step(project, repo, outcome, open_preview)\n"
     "            except Exception as exc:\n"
@@ -155,8 +164,8 @@ MUTATIONS = [
      TEST + "::test_the_worker_serves_the_onboarding"),
 
     ("the activity onboards without heartbeating", ACTIVITIES,
-     "    return await _turning(lambda _abandoned: _do_onboard(inp), "
-     "f\"onboarding {inp.project}\")",
+     "    return await _turning(lambda abandoned: _do_onboard(inp, abandoned),\n"
+     "                          f\"onboarding {inp.project}\")",
      "    return await asyncio.to_thread(_do_onboard, inp)",
      TEST + "::test_the_worker_s_run_heartbeats_while_it_goes"),
 
@@ -213,19 +222,21 @@ MUTATIONS = [
     ("the worker onboards in a box that bounds nothing", ACTIVITIES,
      "        return onboard.not_started(project, why)\n",
      "        pass\n",
-     TEST + "::test_the_worker_refuses_to_prove_in_its_own_unbounded_box"),
+     TEST + "::test_the_worker_refuses_to_prove_in_an_unbounded_box"),
 
-    ("the worker asks about the box the row stamped, not the one it proves in", ACTIVITIES,
-     "    why = durable_refusal(default_sandbox())\n    if why:\n"
-     "        activity.logger.warning(\"an onboarding of %s was not started on this worker: %s\",",
+    # RE-PINNED (#587): the box asked for is now the box proven in, so the cut is the other way round
+    ("the worker asks about its own default box, not the one it was asked for", ACTIVITIES,
      "    why = durable_refusal(inp.sandbox)\n    if why:\n"
      "        activity.logger.warning(\"an onboarding of %s was not started on this worker: %s\",",
-     TEST + "::test_the_worker_refuses_to_prove_in_its_own_unbounded_box"),
+     "    from beeverforge.runtime.temporal.io import default_sandbox\n"
+     "    why = durable_refusal(default_sandbox())\n    if why:\n"
+     "        activity.logger.warning(\"an onboarding of %s was not started on this worker: %s\",",
+     TEST + "::test_the_worker_onboards_in_the_box_asked_for_not_in_its_own_default"),
 
     ("an onboarding the worker did not start leaves no line in the journal", ONBOARD,
      "    journal.emit(\"error\", f\"the onboarding did not start: {detail}\")\n",
      "",
-     TEST + "::test_the_worker_refuses_to_prove_in_its_own_unbounded_box"),
+     TEST + "::test_the_worker_refuses_to_prove_in_an_unbounded_box"),
 
     ("a run where every repository failed is said already onboarded", ONBOARD,
      "    if not document.get(\"changed\") and failed:\n"
@@ -319,8 +330,9 @@ MUTATIONS = [
      CONTEXT_TEST + "::test_a_context_whose_source_moved_after_the_merge_is_proposed_again"),
 
     ("the events of a run carry no mark of it", ONBOARD,
-     "                                message=message, data={\"run\": self.mark, **data}))\n",
-     "                                message=message, data=dict(data)))\n",
+     # RE-PINNED (#206): what the event carries is scrubbed first
+     "                                data=as_typed({\"run\": self.mark, **data})))\n",
+     "                                data=as_typed(dict(data))))\n",
      TEST + "::test_two_runs_are_told_apart_in_the_journal"),
 
     ("the mark is the project's flight id, the same for every run", ONBOARD,
@@ -338,7 +350,7 @@ MUTATIONS = [
      "\"changed\": False,\n",
      "    return {\"project\": project.name, \"run\": None, \"ok\": False, "
      "\"changed\": False,\n",
-     TEST + "::test_the_worker_refuses_to_prove_in_its_own_unbounded_box"),
+     TEST + "::test_the_worker_refuses_to_prove_in_an_unbounded_box"),
 
     ("a defect is raised again with no word in the journal", ONBOARD,
      "        journal.emit(\"error\", f\"{subject}: the onboarding stopped — \"\n"
@@ -366,10 +378,10 @@ MUTATIONS = [
      TEST + "::test_the_verb_names_a_provider_s_refusal_and_its_remedy_wherever_it_strikes"),
 
     ("a repository's steps are journaled only after its preview", ONBOARD,
-     "        for done in steps:\n            journal.step(repo, done)\n"
-     "        if with_preview:\n" + _THE_PREVIEW + "            journal.step(repo, preview)\n",
+     _THE_STEPS + "        if with_preview:\n" + _THE_PREVIEW
+     + "            journal.step(repo, preview)\n",
      "        if with_preview:\n" + _THE_PREVIEW
-     + "        for done in steps:\n            journal.step(repo, done)\n",
+     + _THE_STEPS,
      TEST + "::test_a_defect_on_the_worker_after_the_repositories_ends_the_journal_with_an_"
             "error"),
 

@@ -46,11 +46,16 @@ from beeverforge.adapters.sandbox.base import (
     Workspace,
     run_and_stream,
 )
+from beeverforge.adapters.sandbox.host_fetch import (
+    bring_the_workspace_to,
+    rebase_in_the_hosts_own_repository,
+    said_of_the_rebase,
+)
 from beeverforge.adapters.sandbox.host_push import (
     keep_the_remote_tip,
     push_from_the_hosts_own_repository,
 )
-from beeverforge.adapters.sandbox.stopping import Stop, adopted, own_group
+from beeverforge.adapters.sandbox.stopping import Started, Stop, adopted, own_group
 from beeverforge.util.filelock import Waited
 
 log = logging.getLogger("beeverforge.sandbox.worktree")
@@ -863,6 +868,9 @@ _FORGE_CRED_VARS = (
     "BEEVERFORGE_TRACKER_TOKEN",
     "GH_TOKEN",
     "GITHUB_TOKEN",
+    # …and the two names `gh` reads the same token under on a GitHub Enterprise Server (#524)
+    "GH_ENTERPRISE_TOKEN",
+    "GITHUB_ENTERPRISE_TOKEN",
     "BEEVERFORGE_GH_APP_KEY",
     "BEEVERFORGE_GH_APP_KEY_CONTENT",
     "BEEVERFORGE_GH_APP_ID",
@@ -1103,7 +1111,7 @@ def _run(cmd: list[str], *, cwd: Path | None = None, timeout: int = 120,
 class WorktreeSandbox(SandboxAdapter):
     #: WHETHER A STOP ENDS EVERY PROCESS THE JOB STARTED (#259): it does here. The job's commands
     #: run on this host, in groups the stop kills and carrying the mark it sweeps for, and the kill
-    #: reports whether they all ended (`Stop.kill_clean`). See `ContainerSandbox`'s, which does not.
+    #: reports whether they all ended (`Stop.kill_clean`).
     stop_ends_its_processes = True
 
     def __init__(self, *, root: Path | str, extra_env: tuple[str, ...] = ()) -> None:
@@ -1138,6 +1146,7 @@ class WorktreeSandbox(SandboxAdapter):
         self._output = OutputBuffer()
         #: A job's stop (#44), set by `JobRunner.hears` on a job's box only; see `run`.
         self.stop: Stop | None = None
+        self._started: Started | None = None  # the last command, while a stop can end it (#455)
 
     def guidelines_path(self, host_dir: Path) -> str | None:
         """Where the operator's guidelines directory is readable FROM INSIDE THIS BOX (#318).
@@ -1299,8 +1308,11 @@ class WorktreeSandbox(SandboxAdapter):
         # `-b` CREATES the branch and fails when it already exists, which is exactly the case
         # `keep` describes: the branch is here and holds the work, so the worktree checks it out
         # rather than making a second one over the base.
+        # `--no-track`: cut from `origin/<branch>`, git would write the new branch's upstream into
+        # the configuration every job on this repository shares, where a read-only pass of another
+        # job is watched for changes (#525). Nothing here reads an upstream.
         add = (["worktree", "add", str(wt), branch] if keep
-               else ["worktree", "add", "-b", branch, str(wt), start])
+               else ["worktree", "add", "--no-track", "-b", branch, str(wt), start])
         # THE BOX MARKS ITS OWN ADD (#746, option A, chosen 2026-10-18). Git writes
         # `<admin>/locked` = `initializing\n` before the checkout and unlinks it after; a box killed
         # in between (SIGKILL of its process group, OOM, power loss, or `_run`'s timeout, which
@@ -1674,23 +1686,34 @@ class WorktreeSandbox(SandboxAdapter):
         where it always did.
         """
         stop = self.stop
+        started = self._started = Started(stop) if stop is not None else None
         env = _scrubbed_env(self.extra_env)
         # A PASS NEVER OUTLIVES THE TOKEN IT CARRIES (#1236): the harness reads it once, at start.
         timeout, bound = foundry.bound_pass(timeout, env.get(foundry.AUTH_TOKEN_ENV))
         if stop is not None:
             tmp = tmpdir_of(workspace, stop)
             tmp.mkdir(parents=True, exist_ok=True)
-            env.update(stop.env(), TMPDIR=str(tmp))
+            env.update(started.env(), TMPDIR=str(tmp))
         proc = subprocess.Popen(
                 command, shell=True, cwd=workspace.path,
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                 text=True, errors="replace", bufsize=1,
                 env=env, **own_group(stop),
         )
+        if started is not None:
+            started.proc = proc
         with adopted(stop, proc):
             return foundry.said_at_the_wall(run_and_stream(
                 proc, command=command, timeout=timeout, buffer=self._output, on_output=on_output,
+                end=started.end if started is not None else None,
             ), bound)
+
+    def end_what_it_left(self) -> str:
+        """End what the last command left running (#455, `base.run_the_pass`): "" when nothing of
+        it is, which is also every box with no stop, else what is wrong."""
+        if self._started is None or self._started.end():
+            return ""
+        return "a process was still there after it was killed"
 
     def tail(self) -> list[str] | None:
         """Never None: a local subprocess's pipe is the shortest read there is, and this box says
@@ -1818,6 +1841,18 @@ class WorktreeSandbox(SandboxAdapter):
             ambient_env=ambient_env)
         return kept
 
+    def bring_the_base(self, *, workspace: Workspace, base: str,
+                       remote_url: str | None = None) -> tuple[str, str]:
+        """The tip of `base` on the remote, and the commit of it the branch stands on, with their
+        objects in the job's repository (`host_base`, #1303), through the same door as the push.
+        OPTIONAL BY DESIGN, as `keep_remote_tip`: a box without it gets no pass on a conflict."""
+        from beeverforge.adapters.sandbox.host_base import bring_the_base_in
+
+        target, git_dir, ambient_env = self._push_from(workspace, remote_url)
+        return bring_the_base_in(
+            git_dir=git_dir, branch=workspace.branch, base=base, target=target, run=_run,
+            redact=_redact, ambient_env=ambient_env)
+
     def kept_after_cleanup(self, *, workspace: Workspace) -> Path | None:
         """The repository that still holds `workspace`'s branch once `cleanup` has run (#11): the
         one the worktree was added to. `cleanup` removes the worktree and not the branch, so the
@@ -1850,36 +1885,21 @@ class WorktreeSandbox(SandboxAdapter):
         # Framework-side (host creds), like publish_branch: fetch the latest base and, if the
         # branch is behind it, rebase onto it. Returns "up_to_date" (base already an ancestor
         # → nothing to do), "rebased" (moved onto newer base → caller must re-validate), or
-        # "conflict" (textual conflict → aborted, tree left clean for a human).
-        wp = str(workspace.path)
-        target = remote_url or "origin"
-        rc, out = _run(gitpin.argv(["-C", wp, "fetch", "--", target, base]), timeout=180,
-                       env=gitcredential.forge_env(remote_url))
-        if rc != 0:
-            raise RuntimeError(f"fetch failed: {_redact(out)}")
-        # already on top of the latest base? (fetched base is an ancestor of HEAD)
-        rc, _ = _run(["git", "-C", wp, "merge-base", "--is-ancestor", "FETCH_HEAD", "HEAD"])
-        if rc == 0:
-            return "up_to_date"
-        # AS THE JOB'S BOT (#276): a rebase replays commits as their committer, and a host with no
-        # git identity refused it — which this reported as a conflict.
-        from beeverforge.credentials import bot_identity
-        bot = bot_identity()
-        as_the_bot = {**os.environ,
-                      "GIT_AUTHOR_NAME": bot.name, "GIT_AUTHOR_EMAIL": bot.email,
-                      "GIT_COMMITTER_NAME": bot.name, "GIT_COMMITTER_EMAIL": bot.email}
-        rc, out = _run(["git", "-C", wp, "rebase", "FETCH_HEAD"], env=as_the_bot)
-        if rc != 0:
-            # A CONFLICT IS AN UNMERGED PATH, NOT A NONZERO EXIT (#276): a held `index.lock` or a
-            # full disk fails the same way, and a person asked to resolve a conflict that is not
-            # there finds nothing to resolve. The cause is read before the abort clears it.
-            unmerged_rc, unmerged = _run(
-                ["git", "-C", wp, "diff", "--name-only", "--diff-filter=U"])
-            _run(["git", "-C", wp, "rebase", "--abort"])
-            if unmerged_rc == 0 and unmerged.strip():
-                return "conflict"
-            raise RuntimeError(f"rebase failed: {_redact(out)}")
-        return "rebased"
+        # "conflict" (textual conflict → the workspace is as it was, for a human).
+        #
+        # NEVER IN THE WORKSPACE'S OWN GIT DIRECTORY (#400), for the reason `publish_branch` gives:
+        # the pass can write its config, and a fetch run there took the credential wherever its
+        # `insteadOf` said. The host replays the branch in a repository of its own, through the
+        # push's door, and the workspace is moved by a command run as the job.
+        with said_of_the_rebase():
+            target, git_dir, ambient_env = self._push_from(workspace, remote_url)
+            status, commit = rebase_in_the_hosts_own_repository(
+                git_dir=git_dir, branch=workspace.branch, base=base, target=target, run=_run,
+                redact=_redact, ambient_env=ambient_env)
+            if status == "rebased":
+                bring_the_workspace_to(commit, sandbox=self, workspace=workspace, git_dir=git_dir,
+                                       redact=_redact)
+        return status
 
     def cleanup(self, *, workspace: Workspace) -> None:
         # WHAT THIS BOX STAGED GOES WITH IT (review of #349). The docstring above said the prompt

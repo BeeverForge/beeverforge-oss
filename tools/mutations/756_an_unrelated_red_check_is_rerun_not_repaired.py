@@ -191,8 +191,10 @@ MUTATIONS = [
 
     ("the agent is handed a second read of the log, not the one the decision was made from",
      ACTIVITIES,
-     "            ci_log = evidence\n",
-     "            ci_log = str(_forge_for(project).failed_ci_logs(pr=inp.pr_url) or evidence)\n"),
+     # re-pinned for #1271: the open review threads go beside it
+     "            handed = threads.beside(evidence, ",
+     "            handed = threads.beside(\n"
+     "                str(_forge_for(project).failed_ci_logs(pr=inp.pr_url) or evidence), "),
 
     ("the re-run waits on a clock of its own before it returns", ACTIVITIES,
      "    # `code_changed=False`: nothing was pushed, so the reviewer's verdict on the head still"
@@ -333,8 +335,10 @@ MUTATIONS = [
 
     ("GitHub: checks it could not read answer `[]`, \"nothing to re-run\", not a refusal", GITHUB,
      "            raise RerunRefused(f\"the checks of this pull request could not be read \"\n"
-     "                               f\"({str(exc)[:160]})\") from exc\n",
-     "            return []\n",
+     "                               f\"({str(exc)[:160]})\") from exc\n"
+     "        rerun: list[str] = []\n",
+     "            return []\n"
+     "        rerun: list[str] = []\n",
      CAPABILITY),
 
     ("generic code calls the forge's CLI directly in the re-run helper", ACTIVITIES,

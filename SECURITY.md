@@ -102,6 +102,15 @@ interesting surface is well-defined:
   refused where the owner cannot be used (two owners, a directory the owner cannot enter, a git
   directory of group 0, no `setpriv`). Otherwise it runs as the worker, as before.
 
+  The **rebase before a merge** goes through the same two doors (`host_fetch.py`, #382). The host
+  fetches the base and replays the job's commits in a repository of its own, refusing the same
+  objects directories and with the container frozen, and reads none of the job's hooks, git
+  configuration or attributes. The commits are written into the job's objects, and the box then
+  moves the job's own workspace to them by a command run as the job, with hooks and
+  `core.fsmonitor` off. That step still runs a filter the job's configuration names, because a
+  file kept in Git LFS is written by one: it runs where the job's own commands run, with the
+  environment they have.
+
   The **worker image run as one container** (`beeverforge worker --with-panel`) starts the panel
   from the worker's own environment, so the panel's HTTP process holds the worker's credentials —
   the GitHub App key, the model credential — by design: the two run as one user in one container,
@@ -109,7 +118,11 @@ interesting surface is well-defined:
   separate nothing. That is why the command will not start an open panel off the loopback (it
   requires a panel sign-in token), and why
   [docs/operations.md](docs/operations.md) lists what to leave out of that container. The compose
-  stack runs them as separate containers, the Docker socket in the worker's alone.
+  stack runs them as separate containers, the Docker socket in the worker's alone. Both read the
+  whole of `.env.compose`, and the panel's process uses the App key or the forge and tracker tokens
+  (its pages read the forge and the board with them) and the model credential (it reads a document
+  filed from the panel; [docs/operations.md](docs/operations.md) says which of the model rows it
+  reads). Whoever controls that process holds them, and every other row of the file.
 
   Anything that lets workload code reach a credential outside that set is a vulnerability — a
   spelling a deny list misses, a credential in a log line or a diff, a name crossing the

@@ -236,7 +236,9 @@ async def test_a_job_list_that_ran_out_of_time_leaves_no_question_running(monkey
     concurrent one cancels every enrichment it started."""
     monkeypatch.setenv("BEEVERFORGE_ENGINE_DEADLINE", "0.3")
     monkeypatch.delenv(VARIABLE, raising=False)
-    client = _Busy(16, on_describe=_nothing, on_query=_sleeping(30))
+    # the DESCRIBE, which the engine answers: a query is a job's own silence since #145, and
+    # `test_a_job_whose_worker_is_gone_silences_only_itself.py` holds that none of those is left
+    client = _Busy(16, on_describe=_sleeping(30), on_query=_nothing)
 
     with pytest.raises(EngineUnreachable, match="BEEVERFORGE_ENGINE_DEADLINE"):
         await tv.list_jobs(client, "default")

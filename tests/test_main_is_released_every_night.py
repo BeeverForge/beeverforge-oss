@@ -1028,7 +1028,8 @@ def test_the_go_command_prints_the_environment_and_how_the_run_started(monkeypat
     monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
     assert NIGHT.main(["go", "--event", "workflow_dispatch", "--attempt", "2",
                        "--actor", "somebody"]) == 0
-    assert capsys.readouterr().out == "go=release-by-hand\nstarted=by hand, by somebody\n"
+    assert capsys.readouterr().out == (
+        "go=release-by-hand\nstarted=by hand, by somebody\nattempt=2\n")
     assert seen == {"event": "workflow_dispatch", "attempt": 2, "actor": "somebody", "repo": "o/r",
                     "merge": None, "trigger": ""}
     # #1136: the login `NIGHTLY_TRIGGER` names reaches `go` as it was given
@@ -1040,6 +1041,44 @@ def test_the_go_command_prints_the_environment_and_how_the_run_started(monkeypat
         assert NIGHT.main(["go", "--event", "workflow_dispatch", "--attempt", "1",
                            "--actor", "somebody", "--merge", given]) == 0
         assert seen["merge"] == merge
+
+
+def _rerun(asked: Asked, attempt: int, given: str) -> str:
+    return NIGHT.rerun(attempt, given, "somebody", repo="o/r", run=asked)
+
+
+def test_a_job_in_the_attempt_the_go_was_given_in_goes_on_and_asks_nobody():
+    """Whoever started it: `go` read that, and a release manager answered when it had to."""
+    for attempt in (1, 3):
+        asked = Asked(role="write")
+        assert f"attempt {attempt}" in _rerun(asked, attempt, str(attempt))
+        assert asked.calls == []
+
+
+def test_a_later_attempt_goes_on_when_an_admin_started_it():
+    asked = Asked(role="admin")
+    assert "somebody, an admin of this repository, started attempt 2" in _rerun(asked, 2, "1")
+    assert asked.calls == ["repos/o/r/collaborators/somebody/permission"]
+
+
+@pytest.mark.parametrize("role", ["write", "maintain", "triage", "read", None],
+                         ids=["write", "maintain", "triage", "read", "a role that cannot be read"])
+def test_a_later_attempt_anybody_else_started_has_no_go(role):
+    """#969's DEFECT: a re-run of the failed jobs reused the go of the first attempt, and the App
+    tagged for whoever started it."""
+    with pytest.raises(NIGHT.Stop) as stopped:
+        _rerun(Asked(role=role), 2, "1")
+    said = str(stopped.value)
+    assert "given in attempt 1, and this is attempt 2, which somebody started" in said
+    assert "Re-run ALL of this run's jobs, which asks whose go it has again" in said
+
+
+@pytest.mark.parametrize("attempt, given", [(1, ""), (2, " "), (1, "one"), (1, "-1"), (1, "2")])
+def test_an_attempt_that_is_missing_or_still_to_come_is_no_go_even_for_an_admin(attempt, given):
+    asked = Asked(role="admin")
+    with pytest.raises(NIGHT.Stop, match="Nothing was written as the release App"):
+        _rerun(asked, attempt, given)
+    assert asked.calls == []
 
 
 def _check(name: str, conclusion: str | None = "success", started: str = "2026-12-02T02:05:00Z",
@@ -1160,6 +1199,7 @@ class Forge:
         self.later, self.on_label, self.time = [], None, 0.0
         self.created = self.merged = self.patched = None
         self.reran, self.listed_when_labelled = [], None
+        self.asked, self.second_answer = [], "success"     # the review, asked again (#1142)
 
     def sleep(self, seconds: float) -> None:
         self.time += seconds
@@ -1200,6 +1240,12 @@ class Forge:
             return ""
         if command[:3] == ["gh", "run", "rerun"]:
             self.reran.append(command[3:])
+            return ""
+        if command[:3] == ["gh", "workflow", "run"]:
+            self.asked.append(command[3:])
+            # the review takes a while to answer, and its first answer stays listed
+            self.later += [lambda f: None,
+                           lambda f: f.statuses.append(_review(f.second_answer))]
             return ""
         if command[:2] == ["gh", "auth"]:
             return ""
@@ -1246,8 +1292,8 @@ class Forge:
 
     def open(self, version: str = "0.3.0", **more) -> str:
         return NIGHT.pull_request(
-            version, repo=self.REPO, today="2026-12-02", root=self.root, run=self,
-            sleep=self.sleep, clock=self.clock, **{"issue": "77", **more})
+            version, repo=self.REPO, today="2026-12-02", root=self.root,
+            sleep=self.sleep, clock=self.clock, **{"issue": "77", "run": self, **more})
 
     def said(self, *start: str) -> list[list[str]]:
         return [call for call in self.calls if call[:len(start)] == list(start)]
@@ -1433,7 +1479,7 @@ def test_it_is_not_merged_when_the_review_refuses_it(forge):
     forge.on_label = refused
     with pytest.raises(NIGHT.Stop, match="asked for changes"):
         forge.open()
-    assert forge.merged is None and forge.reran == []
+    assert forge.merged is None and forge.reran == [] and forge.asked == []
 
 
 def _one_fails(f: Forge) -> dict:
@@ -1462,6 +1508,85 @@ def test_a_failed_check_is_started_again_once(forge):
     assert forge.reran == [["555", "--repo", Forge.REPO, "--failed"]]
 
 
+def _fails_once(f: Forge, review: str, *, refused_first: bool = False) -> None:
+    """The suite of CI's first attempt fails one test and passes it on the rerun, and the review
+    answered `review` on that attempt: after the check failed, or while it still ran."""
+    _everything_passes(f)
+    f.statuses[:] = [_review(review)]
+    unit = _check("unit (3)", None, started="2026-12-02T02:02:00Z", run=555)
+    f.add(unit)
+
+    def failed(g: Forge) -> None:
+        unit.update(status="completed", conclusion="failure")
+
+    def started_again(g: Forge) -> None:
+        g.runs.remove(unit)
+        g.add(_check("unit (3)", None, started="2026-12-02T02:15:00Z"))
+
+    def passed(g: Forge) -> None:
+        g.runs[-1].update(status="completed", conclusion="success")
+
+    if not refused_first:
+        failed(f)
+    f.later = [*([lambda g: None, failed] if refused_first else []), started_again, passed]
+
+
+ASKED_AGAIN = [["opus-semantic-review.yml", "--repo", Forge.REPO, "--ref", "main", "-f", "pr=900"]]
+
+
+@pytest.mark.parametrize("refused_first", [False, True],
+                         ids=["refused after the check failed", "refused while it still ran"])
+def test_a_review_that_refused_the_attempt_a_rerun_mended_is_asked_again(forge, refused_first):
+    """#1142's DEFECT: the review answers CI's first attempt and no other, so the release stopped
+    on an answer given while a check was red, after the rerun it made to forgive that check."""
+    forge.on_label = lambda f: _fails_once(f, "failure", refused_first=refused_first)
+    assert forge.open() == "merged222"
+    assert len(forge.reran) == 1 and forge.asked == ASKED_AGAIN
+    # it was merged on the second answer, not while the first was the only one
+    assert [status["state"] for status in forge.statuses] == ["failure", "success"]
+
+
+@pytest.mark.parametrize("first", ["failure", "success"])
+def test_a_refusal_given_after_the_review_was_asked_again_stops_the_release(forge, first):
+    """The answer that counts is the one given on green checks, whatever the first one was."""
+    forge.on_label = lambda f: _fails_once(f, first)
+    forge.second_answer = "failure"
+    with pytest.raises(NIGHT.Stop, match="the review of #900 asked for changes"):
+        forge.open()
+    assert forge.merged is None and forge.asked == ASKED_AGAIN
+
+
+def test_a_review_that_is_never_answered_again_merges_nothing(forge):
+    """The pass given on the red attempt does not stand in for the answer that was asked for."""
+    forge.on_label = lambda f: _fails_once(f, "success")
+    forge.second_answer = "pending"
+    with pytest.raises(NIGHT.Stop, match="still waited for: opus/semantic-review"):
+        forge.open(timeout=600, poll=30)
+    assert forge.merged is None and forge.asked == ASKED_AGAIN
+
+
+def test_a_review_that_cannot_be_asked_again_stops_the_release_and_says_so(forge):
+    forge.on_label = lambda f: _fails_once(f, "failure")
+
+    def dropped(command: list[str]) -> str:
+        if command[:3] == ["gh", "workflow", "run"]:
+            raise NIGHT.Stop("`gh workflow run opus-semantic-review.yml` failed: HTTP 403")
+        return forge(command)
+
+    with pytest.raises(NIGHT.Stop, match="gh workflow run opus-semantic-review.yml"):
+        forge.open(run=dropped)
+    assert forge.merged is None
+
+
+def test_the_review_can_be_asked_for_by_hand_as_the_release_asks_for_it():
+    """Kept as a YAML read: a dispatch naming an input the review lost fails only at 02:00, and
+    one the workflow takes for its own (`only_if_missing`) reviews nothing twice (#1142)."""
+    asked = _on(_workflow(WORKFLOWS / NIGHT.REVIEW_FILE))["workflow_dispatch"]["inputs"]
+    assert asked["pr"]["required"] is True
+    assert [name for name, one in asked.items() if one.get("required")] == ["pr"]
+    assert asked["only_if_missing"]["default"] is asked["started_by_workflow"]["default"] is False
+
+
 def test_a_check_that_fails_again_stops_the_release(forge):
     def then(f: Forge) -> None:
         failed = _one_fails(f)
@@ -1474,7 +1599,17 @@ def test_a_check_that_fails_again_stops_the_release(forge):
     forge.on_label = then
     with pytest.raises(NIGHT.Stop, match=r"failed again after one rerun: unit \(3\)"):
         forge.open()
-    assert len(forge.reran) == 1 and forge.merged is None
+    assert len(forge.reran) == 1 and forge.merged is None and forge.asked == []
+
+
+def test_a_check_that_fails_again_under_a_refusal_stops_the_release_and_asks_nothing(forge):
+    def then(f: Forge) -> None:
+        _fails_once(f, "failure")
+        f.later[-1] = lambda g: g.runs[-1].update(status="completed", conclusion="failure")
+    forge.on_label = then
+    with pytest.raises(NIGHT.Stop, match=r"failed again after one rerun: unit \(3\)"):
+        forge.open()
+    assert len(forge.reran) == 1 and forge.merged is None and forge.asked == []
 
 
 def test_checks_that_never_answer_stop_the_release(forge):
@@ -2152,7 +2287,7 @@ def test_only_the_jobs_that_write_as_the_app_can_read_its_key():
     workflow = _workflow()
     assert workflow["permissions"] == {}
     for name, job in workflow["jobs"].items():
-        writes_as_the_app = name in ("version", "tag", "after")
+        writes_as_the_app = name in AS_THE_APP
         assert (job.get("environment") == "release") is writes_as_the_app, name
         assert ("environment" in job) is (writes_as_the_app or name == "go"), name
         assert ("RELEASE_APP_PRIVATE_KEY" in _text(job)) is writes_as_the_app, name
@@ -2167,6 +2302,60 @@ def test_only_the_jobs_that_write_as_the_app_can_read_its_key():
         for step in _steps(job):
             if writes_as_the_app and str(step.get("uses", "")).startswith("actions/checkout@"):
                 assert step["with"]["persist-credentials"] is False, name
+
+
+#: The jobs that can read the App's key, which write as the App.
+AS_THE_APP = ("version", "tag", "after")
+
+
+def test_each_job_that_holds_the_key_asks_whose_go_its_attempt_has_before_its_first_token():
+    """Kept as a YAML read: which jobs a re-run reaches and what it reuses are GitHub's (#969), so
+    the order of the steps and where the attempt comes from are the workflow's to keep. FROM THE
+    JOB `plan` ALONE: run again by itself, the job `go` passes on the reused answer."""
+    jobs = _workflow()["jobs"]
+    assert jobs["plan"]["outputs"]["attempt"] == "${{ steps.go.outputs.attempt }}"
+    holding = [name for name, job in jobs.items() if "RELEASE_APP_PRIVATE_KEY" in _text(job)]
+    assert holding == list(AS_THE_APP)
+    for name in holding:
+        job, steps = jobs[name], _steps(jobs[name])
+        ids = [step.get("id") for step in steps]
+        at = ids.index("rerun")
+        # only the checkout that brings the script comes before it: no token, and nothing written
+        assert [str(step.get("uses", "")).split("@")[0] for step in steps[:at]] == [
+            "actions/checkout"], name
+        assert set(steps[at]) == {"id", "name", "env", "run"}, f"{name}: it runs, and it stops"
+        assert steps[at]["env"] == {"GH_TOKEN": "${{ github.token }}",
+                                    "GIVEN": "${{ needs.plan.outputs.attempt }}"}, name
+        assert "plan" in job["needs"], name
+        # and why it stopped is written in the tracking issue
+        assert steps[-1]["env"]["STOPPED"].startswith("${{ steps.rerun.outputs.stopped || "), name
+
+
+@pytest.mark.parametrize("name", AS_THE_APP)
+@pytest.mark.parametrize("attempt, actor, given, code", [
+    ("1", "maintainer", "1", 0), ("2", "admin", "1", 0), ("2", "maintainer", "1", 1),
+    ("2", "a-stranger", "1", 1), ("2", "admin", "", 1)])
+def test_the_step_of_each_job_goes_on_or_stops_as_the_runner_runs_it(
+        tmp_path, name, attempt, actor, given, code):
+    job = _workflow()["jobs"][name]
+    bin_, _ = _a_fake_gh(tmp_path, {"repos/o/r/collaborators/admin/permission": {
+        "permission": "admin", "role_name": "admin"}})
+    values = {"github.token": "a-token", "needs.plan.outputs.attempt": given,
+              **{f"needs.plan.outputs.{one}": "x" for one in ("kind", "version", "issue", "tag")},
+              "needs.version.outputs.sha": "x"}
+    ended, said = _execute(job, _step(job, "rerun"), values, tmp_path, bin_, more={
+        "GITHUB_RUN_ATTEMPT": attempt, "GITHUB_TRIGGERING_ACTOR": actor,
+        "PYTHONPATH": str(_no_waiting(tmp_path))})
+    assert ended == code, said
+    assert ("stopped" in _outputs_of(tmp_path)) is bool(code)
+
+
+def _no_waiting(tmp_path: Path) -> Path:
+    """A directory whose `sitecustomize` makes every wait between two tries of a read none."""
+    where = tmp_path / "no-waiting"
+    where.mkdir()
+    (where / "sitecustomize.py").write_text("import time\ntime.sleep = lambda seconds: None\n")
+    return where
 
 
 def _usage(*command: str) -> str:
@@ -2275,8 +2464,10 @@ def test_a_go_that_is_refused_or_times_out_says_so_in_the_issue_and_closes_it(tm
         ["issue", "close", "12", "--repo", "o/r", "--reason", "not planned"]]
     assert comment.startswith("**Release 0.3.1 did not get its go, and nothing was tagged:** ")
     assert said in comment and "by hand, by someone" in comment
-    assert ("To release, start the release again, or re-run this run's failed jobs: that asks "
-            "for the go again, and reopens this issue once it is given") in comment  # the remedy
+    # the remedy: a re-run of the failed jobs alone goes on only when an admin starts it (#969)
+    assert ("To release, start the release again, or re-run all of this run's jobs: that asks for "
+            "the go again. An admin can re-run its failed jobs alone: that asks for the go again "
+            "too, and reopens this issue once it is given") in comment
     assert "https://github.com/o/r/actions/runs/1" in comment
 
 
@@ -2292,6 +2483,8 @@ def test_a_go_that_passed_says_a_re_run_of_failed_jobs_inherits_it(tmp_path):
     assert "Started by hand, by someone." in said
     assert ("\"Re-run failed jobs\" inherits this go: it runs neither the plan nor this job again, "
             "and tags the commit that already merged only once the rehearsal passed on it.") in said
+    assert ("That is for an admin's re-run alone (#969). Started by anybody else, it stops before "
+            "the release App writes anything: re-run all jobs, which asks for the go again.") in said
 
 
 def _the_reopen_step_runs(tmp_path: Path, state: str) -> list[list[str]]:

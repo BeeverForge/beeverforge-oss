@@ -87,8 +87,9 @@ MUTATIONS = [
      "    if scoped and boarded:\n        return refused(",
      "    if False:\n        return refused("),
     ("the shell drops `--board`", CLI,
-     '        board="yes" if board else ""))',
-     '        board=""))'),
+     # RE-PINNED (#204): the command goes through `_perform`, as every other verb does
+     'product="yes" if product else "", board="yes" if board else "")',
+     'product="yes" if product else "", board="")'),
 
     # 4. the readiness report
     ("a deployment with only board credentials is reported open", READINESS,

@@ -509,8 +509,8 @@ READERS: dict[str, Reader] = {
     # a product's requirement template, read from the requirements directory it sits in (#1001)
     "beeverforge/product/template.py::read_template":
         Reader(lambda tmp, t, mp: load_template(_put(tmp / TEMPLATE_FILE, t).parent)[1]),
-    "beeverforge/registry.py::ProjectRegistry._load_raw":
-        Reader(lambda tmp, t, mp: _raised(lambda: ProjectRegistry(_put(tmp / "p.yaml", t))._load_raw(),
+    "beeverforge/registry.py::ProjectRegistry._document":
+        Reader(lambda tmp, t, mp: _raised(lambda: ProjectRegistry(_put(tmp / "p.yaml", t))._document(),
                                       ValueError)),
     "beeverforge/registry.py::seed_registry": Reader(_seed, absent=False),
 }

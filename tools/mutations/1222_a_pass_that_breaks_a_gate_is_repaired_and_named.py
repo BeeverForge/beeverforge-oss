@@ -159,20 +159,20 @@ MUTATIONS = [
      "                    result.hold_cause = CODE\n"),
 
     ("the park after a rebase that failed a gate names no gate in its first line", MACHINE,
-     "                          + (f\": {gates}{more}\" if gates else \"\") + \" — needs a human\"\n",
-     "                          + \" — needs a human\"\n"),
+     "            + (f\": {gates}{more}\" if gates else \"\")\n",
+     "            + \"\"\n"),
 
     ("the park after a rebase that failed a gate names no tests", MACHINE,
-     "                said = \"\" if absent else _failing_gates_said(\n"
-     "                    result.validations, self._in_the_gates_reach())\n",
-     "                said = \"\"\n"),
+     "        shown = \"\" if absent else _failing_gates_said(validations, self._in_the_gates_reach())\n",
+     "        shown = \"\"\n"),
 
     ("the park after a rebase that failed a gate declares no cause", MACHINE,
-     "                    hold_cause=PROJECT if absent else CODE,\n",
-     ""),
+     "            JobState.ON_HOLD, branch=branch, pr_url=pr,\n"
+     "            hold_cause=PROJECT if absent else _cause_at_the_merge(said))\n",
+     "            JobState.ON_HOLD, branch=branch, pr_url=pr)\n"),
 
     ("the park after a rebase of a gate that could not run is called the change's fault",
      MACHINE,
-     "                    hold_cause=PROJECT if absent else CODE,\n",
-     "                    hold_cause=CODE,\n"),
+     "            hold_cause=PROJECT if absent else _cause_at_the_merge(said))\n",
+     "            hold_cause=CODE if absent else _cause_at_the_merge(said))\n"),
 ]

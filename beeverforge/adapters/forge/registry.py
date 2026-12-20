@@ -53,6 +53,20 @@ def repo_of(project) -> str:
     return (getattr(forge, "repo", None) or getattr(tracker, "repo", None) or "")
 
 
+def home_of(project) -> tuple[str, str]:
+    """The organisation and the project this deployment's forge reads a bare repository name in,
+    in lower case; `("", "")` for a forge whose repositories have no such home. ASKED HERE, so a
+    core module that compares repository names imports no vendor (docs/core/07-extensibility.md
+    §10)."""
+    forge = getattr(project, "forge", None)
+    if getattr(forge, "kind", "") != "azure_devops":
+        return "", ""
+    from beeverforge.adapters.azure_devops import coordinates
+
+    organization, home = coordinates(project, ref=forge)
+    return organization.lower(), home.lower()
+
+
 def _github(project, **kw):
     from beeverforge.adapters.forge.github import GitHubForge
     from beeverforge.credentials import github_refusal

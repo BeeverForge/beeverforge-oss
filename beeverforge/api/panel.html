@@ -1859,7 +1859,7 @@ function inboxQuestion(it){
   return it.note||it.state||"needs your attention";
 }
 // the kicker tag — WHAT KIND of ask this is, at a glance, before the question is even read.
-const _INBOX_KICKER={decision:"Decision",merge:"Pull request",approval:"Approval",rate_limit:"Paused"};
+const _INBOX_KICKER={decision:"Decision",merge:"Pull request",approval:"Approval",rate_limit:"Paused",unread:"Did not answer"};
 function inboxKicker(it){return _INBOX_KICKER[it.kind]||"Needs you"}
 // executable buttons per kind — EVERY route here already exists in the action layer (decide /
 // mergeGate / actJob / openPromote); this zone adds no capability of its own, only a first place

@@ -590,6 +590,29 @@ def test_a_short_id_with_no_host_checkout_is_no_commit_whatever_repository_the_p
     assert base_red.full_commit(head) == head  # a full id needs no checkout
 
 
+def test_resolving_a_branch_after_a_job_runs_no_program_the_job_named(git_bed, tmp_path,
+                                                                      monkeypatch):
+    """#382: the checkout's git configuration is the job's by then. A commit that is missing is
+    one git fetches by itself, through whatever program that configuration names."""
+    repo, head = _real_repo(git_bed, tmp_path)
+    ran, program = tmp_path / "ran", tmp_path / "planted"
+    program.write_text(f"#!/bin/sh\necho \"$BEEVERFORGE_FORGE_TOKEN\" >> '{ran}'\nexit 1\n")
+    program.chmod(0o755)
+    monkeypatch.setenv("BEEVERFORGE_FORGE_TOKEN", "the-workers-token")
+    for key, value in (("url", repo), ("promisor", "true"), ("uploadpack", program)):
+        subprocess.run(["git", "-C", str(repo), "config", f"remote.any.{key}", str(value)],
+                       check=True)
+    (repo / ".git" / "objects" / head[:2] / head[2:]).unlink()
+    opened = subprocess.run(["git", "-C", str(repo), "rev-parse", "--verify", "main^{commit}"],
+                            capture_output=True, check=False)
+    assert opened.returncode != 0 and ran.read_text().startswith("the-workers-token"), "control"
+    ran.unlink()
+
+    assert base_red.resolve_in_checkout("main", repo) == head
+    assert base_red.full_commit(head[:10], repo) == ""
+    assert not ran.exists(), "the job's program ran on the host"
+
+
 def test_the_host_resolves_a_branch_to_its_full_commit_and_nothing_else_to_one(git_bed, tmp_path):
     repo, head = _real_repo(git_bed, tmp_path)
 

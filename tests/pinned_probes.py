@@ -135,6 +135,8 @@ GREEN_ANSWERS: dict[str, Any] = {
     # `[]` is "the forge was asked and nothing gates a merge". `None` — "could not be listed" — is
     # also an `ok` finding, and it is a degraded read, which a baseline should not describe.
     "merge_gates": lambda: [],
+    # The credential reads everything about the checks (#963), so no `ci_read` line.
+    "ci_read": lambda: "",
     "box_gate": lambda: None,  # nothing holds pickup — the box is proven
     "foreign_proofs": lambda: False,  # a single-repo project: no foreign proof recorded
     "api_budget": _a_budget_with_room,
@@ -176,6 +178,10 @@ GREEN_ANSWERS: dict[str, Any] = {
     # set reads the machine. The `guidelines` line then reads the manifest's text and says so — an
     # `ok` finding. A test about a link committed in the repository builds a real one and names it.
     "checkout": lambda: None,
+    # The code registered by its clone URL (#937): nothing to look for on this machine. A test about
+    # a path builds a real repository, or takes it away, and names it.
+    "repo_path": lambda: doctor.Finding("repo_path", True, "the code is registered by its clone "
+                                                           "URL, which every job fetches"),
     # An App installation on the one organisation the registry names (#743) — the line reads the
     # account and compares. A test about no App, a spanning registry or another organisation
     # names its own scope.

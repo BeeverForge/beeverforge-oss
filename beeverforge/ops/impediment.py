@@ -96,6 +96,10 @@ PRODUCT_CANNOT_ANSWER = "product-cannot-answer"
 #: it holds every ticket that touches the same component, once each, until somebody fixes the
 #: image, which is precisely the shape that must not live only in a hold nobody counts.
 GATE_CANNOT_RUN = "gate-cannot-run"
+#: The pre-flight sizer's harness cannot run its model call — the worker's own CLI is too old for
+#: the configured model, is not there, or crashes before it answers (#247). The same failure arrives
+#: on every card of the project, so it is filed once, and the next sizing that succeeds closes it.
+HARNESS_CANNOT_RUN = "harness-cannot-run"
 
 #: cause → what the ticket is called. Written for a person opening a board, not for a grep: the
 #: title is what a supervisor scans, and "product-mount-empty" tells them nothing they can act on.
@@ -139,6 +143,9 @@ _TITLES_SAID = {
     GATE_CANNOT_RUN: {"en": "a gate this project declares cannot run in the box",
                       "pt-BR": "uma verificação que este projeto declara não consegue rodar no "
                                "box"},
+    HARNESS_CANNOT_RUN: {"en": "the pre-flight harness cannot run: its model call fails",
+                         "pt-BR": "o harness do pré-flight não consegue rodar: sua chamada ao "
+                                  "modelo falha"},
 }
 _TITLES = {cause: said["en"] for cause, said in _TITLES_SAID.items()}
 
@@ -302,6 +309,12 @@ def _tracker_for(project, tracker):
     return build_tracker(on_the_board, token=tok,
                          token_provider=None if tok else bot_token_provider_for(on_the_board,
                                                                                 "tracker"))
+
+
+def reported(project, cause: str) -> bool:
+    """Whether this process filed `cause`, or found it filed, and has not seen it work since: a
+    `report` now would add nothing. For a caller whose `detail` costs something to gather."""
+    return _LAST.get(f"{getattr(project, 'name', '?')}|{cause}") is False
 
 
 def report(project, cause: str, detail: str = "", *, tracker=None, recheck: bool = False) -> str:

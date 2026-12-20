@@ -332,8 +332,9 @@ rejected, all validations pass, and no touched component is high-risk.
 
 Under `auto`, the bot **merges on the current base** (ADR-0003): right before merging it
 rebases the branch onto the latest base; if the base moved it re-runs every gate on the
-rebased result and re-pushes, then merges. A textual conflict or a failed re-validation
-holds for a human — it never crashes.
+rebased result and re-pushes, then merges. A textual conflict, or a rebase whose gates fail,
+gets one builder pass first. What that pass wrote is validated and reviewed again before it may
+merge; what it does not settle holds for a human — it never crashes.
 
 ### Branches the platform creates in a driven repo
 
@@ -378,6 +379,13 @@ JSON
   happy path, never crashing — but the *repair* trigger stays dormant). Set it in the App's
   settings → Repository permissions → **Checks: Read-only**, then accept the permission on
   the installation.
+- **Grant it "Actions: Read" too** — GitHub says which checks are the repository's own workflows
+  only to an App that may read Actions. Without it the checks are still read as green or red, but
+  each one's kind is unknown and no workflow log can be read, so a red Actions check is handed to
+  a person instead of being repaired from its log. The worker's log says so once per pull request
+  (`BEEVERFORGE_GH_NO_ACTIONS_READ`), and `beeverforge doctor` says it on a `ci_read` line. The
+  full table, which asks for Actions at the level the re-run of a failed job needs, is in
+  [docs/setup/github.md](setup/github.md).
 - **Enable repo "Allow auto-merge"** — `gh api -X PATCH repos/<owner>/<repo> -f
   allow_auto_merge=true`. Without it, `gh pr merge --auto` cannot arm and the merge fails
   ("base branch policy prohibits the merge") the moment required CI is still pending — the job
@@ -677,7 +685,12 @@ the worker uses, and leave out what it does not:
 
 To keep the panel's process away from the worker's processes, its files and the Docker socket,
 run the compose stack, where the worker and the panel are separate containers and only the worker
-mounts the socket. Both of its containers still read every row of `.env.compose`.
+mounts the socket. Both of its containers still read every row of `.env.compose`, the GitHub App
+key and the model credential included: the panel's process mints the token its pages read the forge
+with, and reads a document filed from the panel with the model. For Claude Code that is the first of
+these that is set: a `BEEVERFORGE_AGENT_TOKENS` pool, `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY`.
+Blanking the row it uses, for the panel, breaks that. Any other row you add to the file, an add-on's
+credential for the worker included, reaches the panel's container too.
 
 `--panel-port` moves the panel off 8787. The two processes stop together: `docker stop` (a
 SIGTERM, which `tini` hands on) stops both and the container exits 0; when either one ends on its

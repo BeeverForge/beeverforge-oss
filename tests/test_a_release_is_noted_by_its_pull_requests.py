@@ -420,7 +420,7 @@ def test_the_notes_read_in_the_order_a_reader_looks(tree):
 def test_each_line_closes_with_its_reference_and_keeps_its_sub_items(tree):
     _fragment(tree, "531.fix.md", "A plain sentence.")
     _fragment(tree, "532.fix.md", "**A bold lead.**\n- one detail\n- another")
-    _fragment(tree, "533.fix.md", "- Written with its own dash.")
+    _fragment(tree, "9533.fix.md", "- Written with its own dash.")
     _fragment(tree, "534.fix.md", "The board's own columns. That covers:\n- Jira\n- GitHub")
 
     notes = _run(tree, "preview", "0.7.0").stdout
@@ -428,7 +428,7 @@ def test_each_line_closes_with_its_reference_and_keeps_its_sub_items(tree):
     # EACH FROM THE START OF ITS LINE: `- - Written…` holds `- Written…`
     assert "\n- A plain sentence (#531).\n" in notes
     assert "\n- **A bold lead.** (#532)\n  - one detail\n  - another\n" in notes
-    assert "\n- Written with its own dash (#533).\n" in notes
+    assert "\n- Written with its own dash (#9533).\n" in notes
     assert "\n- The board's own columns. That covers (#534):\n  - Jira\n" in notes
 
 

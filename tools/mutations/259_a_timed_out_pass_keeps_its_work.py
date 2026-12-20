@@ -82,12 +82,14 @@ MUTATIONS = [
 
     ("FOUND ON MAIN'S CI: the window opens while the kill still sweeps, and the keep's own commit "
      "is killed", STOPPING,
-     "        with self._killing, self._lock:\n            self._keeping = self.keep",
-     "        with self._lock:\n            self._keeping = self.keep", KILL_OVER),
+     "        with self._killing:\n            inside = self.inside if self.keep else None\n"
+     "        ended = inside is None or inside()\n        with self._killing, self._lock:\n",
+     "        inside = self.inside if self.keep else None\n"
+     "        ended = inside is None or inside()\n        with self._lock:\n", KILL_OVER),
 
     ("the kill does not hold its lock, so the window does not wait for it", STOPPING,
-     "        with self._killing:\n            with self._lock:\n",
-     "        if True:\n            with self._lock:\n", KILL_OVER),
+     "        with self._killing:\n            with self._lock:\n                if not",
+     "        if True:\n            with self._lock:\n                if not", KILL_OVER),
 
     ("the window opens for a stop that keeps nothing", STOPPING,
      "            self._keeping = self.keep\n", "            self._keeping = True\n", PERSON),
@@ -119,8 +121,7 @@ MUTATIONS = [
      "_SWEEPS)\n    return True\n", RAN_OUT),
 
     ("the stop calls every kill clean", STOPPING,
-     "            self.kill_clean = marked and _groups_gone(groups)\n",
-     "            self.kill_clean = True\n", UNCLEAN),
+     "        return marked and _groups_gone(groups)\n", "        return True\n", UNCLEAN),
 
     ("a zombie is read as running, so no kill of an unreaped child is ever clean", STOPPING,
      '    return state not in ("Z", "X")\n', "    return True\n", ZOMBIE),
@@ -137,8 +138,9 @@ MUTATIONS = [
      MACHINE, '        if not getattr(self.sandbox, "stop_ends_its_processes", False):\n',
      "        if False:\n", OUTLIVES_STOP),
 
-    ("the container box says its stop ends its processes", CONTAINER,
-     "    stop_ends_its_processes = False\n", "    stop_ends_its_processes = True\n", BOXES),
+    # since #506 it does, and `506_a_stop_ends_what_runs_in_the_container.py` holds that it does
+    ("the container box says its stop does not end its processes", CONTAINER,
+     "    stop_ends_its_processes = True\n", "    stop_ends_its_processes = False\n", BOXES),
 
     ("a box that does not say is trusted", MACHINE,
      '        if not getattr(self.sandbox, "stop_ends_its_processes", False):\n',

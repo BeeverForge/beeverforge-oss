@@ -85,7 +85,7 @@ def _runner_view(project, ref) -> tuple[object, str]:
             log.warning(
                 "could not compose a checkout URL for %s on %s (%s) — keeping the project's own, "
                 "so this card would run against the DEFAULT repository",
-                card_repo, getattr(project, "name", "?"), str(exc)[:140])
+                _without_userinfo(card_repo), getattr(project, "name", "?"), str(exc)[:140])
             repo_path = raw
     view = project.model_copy(update={
         "repo_path": repo_path,
@@ -157,7 +157,30 @@ def _checkout_key(project, repo: str) -> str:
 
     The project NAME for its default repo — byte-for-byte today's key, so no cache re-clones.
     A suffixed key for a card's foreign repo: two repositories must never share one checkout,
-    or a preflight against `…-api` reads `…-web`'s manifest and sizes the wrong world."""
+    or a preflight against `…-api` reads `…-web`'s manifest and sizes the wrong world.
+
+    THE KEY IS A DIRECTORY'S NAME, a proof's file name and a word in the log, so an address typed
+    with its credential gives the key of the same address without it (#206)."""
     if _is_default_repo(project, repo):
         return project.name
-    return f"{project.name}--{repo.replace('/', '--')}"
+    return f"{project.name}--{_without_userinfo(repo).replace('/', '--')}"
+
+
+def _without_userinfo(repo: str) -> str:
+    """`repo` without the `user:token@` a clone URL may carry; every other spelling as it came, so
+    the checkout it already has is found. `git@` stays: it is the user a forge's SSH address names.
+
+    NOT THE LOG'S SCRUB: that one reads the secrets of the process it runs in and writes a marker
+    with spaces, and a key must be one name in every process. Up to the LAST `@` before the path,
+    so a password with an `@` in it leaves nothing behind.
+
+    TYPED WITH NO SCHEME, only `user:secret@host/…` is one: `deploy@host:owner/name` is an SSH
+    address, and a path that holds an `@` has no host after it."""
+    scheme, there, rest = repo.partition("://")
+    if not there:
+        scheme, rest = "", repo
+    authority, slash, path = rest.partition("/")
+    user, at, host = authority.rpartition("@")
+    if not at or user == "git" or (not there and (":" not in user or not slash)):
+        return repo
+    return f"{scheme}{there}{host}{slash}{path}"

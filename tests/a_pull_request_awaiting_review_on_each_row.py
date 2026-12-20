@@ -53,6 +53,11 @@ class Landing:
     needs_action: str
 
 
+def _awaits_review(tracker, ref: str) -> None:
+    """The move the rows below are about; a caller of a TRACKER's row may hand another (#938)."""
+    tracker.set_state(ref, JobState.PR_OPEN, needs_person=True)
+
+
 def _local_board(db, *, maps_review: bool) -> None:
     from beeverforge.adapters.board_db import connect
 
@@ -63,7 +68,7 @@ def _local_board(db, *, maps_review: bool) -> None:
                          ("acme", key, name, position))
 
 
-def local_tracker(maps_review: bool, tmp_path, monkeypatch) -> Landing:
+def local_tracker(maps_review: bool, tmp_path, monkeypatch, *, move=_awaits_review) -> Landing:
     from beeverforge.adapters.board.local import LocalBoard
     from beeverforge.adapters.tracker.local import LocalTracker
 
@@ -72,7 +77,7 @@ def local_tracker(maps_review: bool, tmp_path, monkeypatch) -> Landing:
     tracker = LocalTracker("acme", db_path=db)
     ref = tracker.create_ticket(title="Export", body="")
 
-    tracker.set_state(ref, JobState.PR_OPEN, needs_person=True)
+    move(tracker, ref)
 
     landed = (LocalBoard(LocalTracker("acme", db_path=db)).columns() or {}).get("1", "")
     return Landing(landed, "Needs Review", "Needs Action")
@@ -96,9 +101,11 @@ def local_board(maps_review: bool, tmp_path, monkeypatch) -> Landing:
 
 # ── GitHub Projects v2: `gh` answered from a script, as `test_tracker_board_writes.py` does ─────
 
-def github_projects(maps_review: bool, tmp_path, monkeypatch) -> Landing:
+def github_projects(maps_review: bool, tmp_path, monkeypatch, *, move=None) -> Landing:
     """A Projects v2 board whose Status field has the platform's six options, plus the deployment's
-    review column when it maps one. The card lands on whichever option id the move mutation sends."""
+    review column when it maps one. The card lands on whichever option id the move mutation sends.
+    `move` is made on the GitHub tracker that writes this board."""
+    from beeverforge.adapters.tracker.github import GitHubIssuesTracker
     from beeverforge.adapters.tracker.github_project import GitHubProjectBoard
 
     options = [{"name": "Backlog", "id": "OPT_BACKLOG"}, {"name": "TO-DO", "id": "OPT_TODO"},
@@ -131,8 +138,13 @@ def github_projects(maps_review: bool, tmp_path, monkeypatch) -> Landing:
     columns = {"needs_review": AWAITING_REVIEW} if maps_review else None
     board = GitHubProjectBoard("org", "6", token="t", columns=columns)
 
-    board.set_status(issue="7", issue_url="https://github.com/o/r/issues/7",
-                     state=JobState.PR_OPEN, needs_person=True)
+    if move is not None:
+        tracker = GitHubIssuesTracker("o/r", token="t")
+        tracker.board = board
+        move(tracker, "7")
+    else:
+        board.set_status(issue="7", issue_url="https://github.com/o/r/issues/7",
+                         state=JobState.PR_OPEN, needs_person=True)
 
     moves = [argv for argv in calls if "updateProjectV2ItemFieldValue" in " ".join(argv)]
     sent = [a.split("=", 1)[1] for argv in moves for a in argv if a.startswith("option=")]
@@ -219,10 +231,10 @@ def _jira(maps_review: bool):
     return tracker, landed
 
 
-def jira_tracker(maps_review: bool, tmp_path, monkeypatch) -> Landing:
+def jira_tracker(maps_review: bool, tmp_path, monkeypatch, *, move=_awaits_review) -> Landing:
     tracker, landed = _jira(maps_review)
 
-    tracker.set_state("DAR-1", JobState.PR_OPEN, needs_person=True)
+    move(tracker, "DAR-1")
 
     return Landing(landed(), AWAITING_REVIEW, "Needs Action")
 
@@ -280,7 +292,7 @@ def _ado_client(*, states: list[dict], columns: list[str]):
     return Recorded()
 
 
-def azure_tracker(maps_review: bool, tmp_path, monkeypatch) -> Landing:
+def azure_tracker(maps_review: bool, tmp_path, monkeypatch, *, move=_awaits_review) -> Landing:
     """Mapped is `state_map`; unmapped is a process with no state for it, where `needs_action`
     is found the way it always was — by its parking name, since it has no category."""
     from beeverforge.adapters.tracker.azure_devops import AzureBoardsTracker
@@ -288,11 +300,11 @@ def azure_tracker(maps_review: bool, tmp_path, monkeypatch) -> Landing:
     states = [*_ADO_STATES, *([{"name": AWAITING_REVIEW, "category": "Resolved"}]
                               if maps_review else [])]
     client = _ado_client(states=states, columns=[])
-    state_map = {"needs_review": AWAITING_REVIEW} if maps_review else None
+    state_map = {"needs_review": AWAITING_REVIEW, "backlog": "To Do"} if maps_review else None
     tracker = AzureBoardsTracker(organization="acme-ai", project="factory", client=client,
                                  state_map=state_map)
 
-    tracker.set_state("3", JobState.PR_OPEN, needs_person=True)
+    move(tracker, "3")
 
     return Landing(client.patched[-1] if client.patched else "", AWAITING_REVIEW, "Needs Action")
 

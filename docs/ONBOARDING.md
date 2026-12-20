@@ -280,6 +280,30 @@ If the row is still empty: fill it now (subscription: `CLAUDE_CODE_OAUTH_TOKEN` 
 §0 — compose bakes the environment in at container creation, so editing the file alone changes
 nothing.
 
+### Which credential, for which door
+
+Both rows make a job run. They are not the same choice once other people depend on the deployment.
+This is what the project recommends:
+
+| how you run it | the credential we recommend | why |
+|---|---|---|
+| [one machine](setup/one-machine.md), on your own work | the login your agent already has on that machine | the agent runs as you, and there is no token to copy or to lose |
+| Docker, you alone, to try it | either row | nobody else depends on it yet; change it before somebody does |
+| Docker, several people on one panel, jobs that start with nobody at the keyboard | an API key your organisation owns: `ANTHROPIC_API_KEY` for Claude Code | whoever runs the deployment is billed for it, and it does not stop with one person's plan or the day that person leaves |
+| an organisation with a cloud account or a model gateway of its own | that route: Amazon Bedrock, Google Vertex AI, [Microsoft Foundry](setup/foundry.md) or the gateway | billing, access and network stay where the organisation already controls them; it is variables named in the project's `box.env`, not another build ([what Claude Code offers an organisation](https://code.claude.com/docs/en/third-party-integrations)) |
+
+**What a plan allows for automated or shared use is your provider's to say, not ours, and it
+changes.** Read your agent's row before you choose, for one machine too:
+
+| agent | signing in, and what each way is for | the terms |
+|---|---|---|
+| `claude_code` | [authentication and credential use](https://code.claude.com/docs/en/legal-and-compliance#authentication-and-credential-use) | [commercial](https://www.anthropic.com/legal/commercial-terms), [consumer](https://www.anthropic.com/legal/consumer-terms) |
+| `codex` | [authentication](https://learn.chatgpt.com/docs/auth) | [services agreement](https://openai.com/policies/services-agreement/), [terms of use](https://openai.com/policies/terms-of-use/) |
+| `kimi` | [Kimi Code community guidelines](https://www.kimi.com/code/docs/en/kimi-code/community-guidelines.html) | [Kimi Open Platform](https://platform.kimi.ai/docs/agreement/modeluse) |
+| `opencode` | [providers](https://opencode.ai/docs/providers/): it signs in to the provider your `model:` names, so that provider's terms apply too | [OpenCode](https://opencode.ai/legal/terms-of-service) |
+
+### What else there is to choose
+
 Four agents are supported behind one contract (`claude_code`, `codex`, `kimi`, `opencode`) and the
 choice is a value in your registry entry, not a code change — and so is **which model** each one
 runs (§11). If your security team requires model traffic to stay inside your own cloud account,
@@ -450,6 +474,13 @@ on the way, so a proof that failed for a reason you have since fixed (a missing 
 credential) clears without any other command. What re-running does not do is merge: that is
 the next step, and it is yours.
 
+**What you act on is at the top of the pull request.** The verdict, the questions and the
+instruction come first; what failed comes last, one line for each command, with its first failing
+line and how many lines repeat it. Where the forge limits a description (Azure DevOps accepts
+4,000 UTF-16 units) the explanations give way first, then the evidence, and the questions last, and
+each part that gave way says how much of it is shown. The whole of it is in the onboarding's
+journal, `/api/jobs/<project>/onboard/events`.
+
 ### Then YOUR step: review and merge
 
 **The factory never merges its own proposals, and that is the design, not a limitation.** The
@@ -466,6 +497,15 @@ reporting it until the merge lands. What to look at while reviewing:
   nothing is worse than none at all;
 - `setup:` — the proof in the PR body says whether it ran green in the box;
 - the questions in the body: they are the ones nothing in the repository could answer.
+
+**A pipeline that extends a template is read through it.** Where an Azure pipeline's steps are in a
+template, onboarding reads the template, with the parameters the pipeline passes. A template in
+another repository is read when the product declares that repository: one of the same run, the
+context repository, or one in the `sources:` of its declaration. What the product does not declare
+is never cloned. Each template that was not read is a question in the pull request, with the reason.
+Steps and templates under `${{ if … }}` or `${{ each … }}` are not read, and the pull request says
+so: what they run depends on a value only the pipeline has. The steps a pipeline hands to a template
+are read where the pipeline writes them.
 
 **A pipeline you switched off is not proposed as a gate.** On disk a retired workflow is
 byte-identical to a living one, so reading files alone cannot tell them apart — but `onboard` has
@@ -516,6 +556,21 @@ names none. A provider that refuses a repository, its preview or the context rep
 that the failed step, with the remedy, and the rest still run. Anything else stops the run, and
 the journal's last line says where. A run where a repository or a preview failed and nothing
 else changed says so, and never that everything was already there.
+An onboarding on the worker has six hours. One that passes them, or is cancelled, ends the proof
+or the agent pass it is in, starts nothing else, and its journal's last line says what it did not
+reach. Ask again to go on.
+
+**How it stands, from anywhere.** An onboarding of many repositories runs for hours. From any
+terminal where the factory runs, and whoever started it:
+
+```bash
+docker compose --env-file .env.compose exec worker beeverforge onboard status myapp
+```
+
+It says how long it has run, what it is doing now, each repository with the step it is at, and
+what the agent passes cost so far. It starts nothing. After the run ends, or its process is
+killed, it says how it ended. The last 20 are kept: give an id to read an older one,
+`beeverforge onboard status myapp <id>`. A screen asks the same of the `onboard_status` row.
 
 ### The manual session — when the developers are in the room
 
@@ -769,6 +824,11 @@ then the first card dies on its first pass. A refused credential fails the proof
 harness's own words; a rate limit, a vendor or network failure, or no answer in time is a warning
 and leaves the proof standing.
 
+The passes that judge — the one that sizes a card first — run the **worker's own** copy of the
+harness, not the box's, and the two are updated apart. So the proof asks that copy the same word and
+names its path and version (`judging harness`). It is a warning when it does not answer, never a
+failure: your box is fine, and the cards would go unsized.
+
 **The command is the `box_prove` row**, so a screen of your own asks for the same proof with
 `POST /api/act/box_prove` and `{"params": {"project": "myapp"}}` (`repo`, `image` and `sandbox`
 are the command's flags). `beeverforge box prove` proves in place and answers the proof document:
@@ -865,6 +925,16 @@ measured**: a laptop is not the machine that runs your tickets, and a credential
 
 Exit code 0 only when pickup is genuinely unblocked.
 
+```bash
+beeverforge env check myapp --restore      # also runs your `setup:` in the box, now
+```
+
+The box proof says how your `setup:` went on the day it was taken, and a package feed can stop
+answering after that. With `--restore` the check runs it again, in the same box a job gets, and
+names a NuGet feed it could not read, or one that refused the box. It takes as long as your install
+does, records nothing, and hands the box nothing it does not already have. Without it, a failed
+proof's first reason is in the report.
+
 ---
 
 ## 7 · The rehearsal
@@ -894,8 +964,9 @@ beeverforge env rehearse myapp --yes --no-gates
 
 Write an issue with an **objective** and **acceptance criteria** — a ticket with neither is
 refused by the spec gate before an agent is paid, and it says so on the card. Headings are
-matched by meaning, English or Portuguese (`## Objetivo`, `## Critérios de aceite` work), and a
-refusal names the headings it DID find:
+matched by meaning, English or Portuguese (`## Objetivo`, `## Critérios de aceite` work), at level
+2 only (Heading 2 in Jira's or Azure's editor), and a refusal names the headings it DID find, the
+ones at another level included:
 
 ```markdown
 ## Objective

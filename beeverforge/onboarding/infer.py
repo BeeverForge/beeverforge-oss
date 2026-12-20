@@ -96,6 +96,8 @@ import json
 import os
 import re
 import tomllib
+from collections.abc import Callable
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -542,6 +544,11 @@ class _Cmd(BaseModel):
     #: happened to type first: a `package.json` listing `test:watch` above `test` proposed
     #: `npm run test:watch`. The script whose NAME is the role gets 0; a variant we chose gets 1.
     precedence: int = 0
+    #: the pipeline that runs it, when a template holds it: a job whose steps are in three files is
+    #: one job still. And where in that pipeline: the line of each `template:` on the way to it,
+    #: then its own, so the steps of those files sort as they run.
+    pipeline: str = ""
+    order: tuple[int, ...] = ()
 
     def sort_key(self) -> tuple[int, int, str, int, str]:
         return (
@@ -662,97 +669,366 @@ def _ado_steps(node: Any) -> list[tuple[str, Any, str]]:
     `deployment:`'s `strategy: runOnce: deploy: steps:` — and a reader that handles three of them
     is a reader that reports "no test command" on the pipelines that use the fourth. Every fixture
     in this platform's own toy-project set uses the deepest of the four for its deploy stage.
-    """
-    found: list[tuple[str, Any, str]] = []
 
-    def walk(obj: Any, job: str) -> None:
+    AND STEPS HANDED TO A TEMPLATE, in the `parameters:` of its call (#1289): a pipeline that
+    `extends` one writes its own steps there, and they are read where they are written.
+    """
+    return [(job, script, name) for job, script, name, _origin in _ado_steps_with_origin(node)]
+
+
+def _ado_steps_with_origin(
+    node: Any,
+) -> list[tuple[str, Any, str, tuple[str, int] | None]]:
+    """`_ado_steps`, plus for each step the parameter it was handed in and that value's identity —
+    so a template's placement of the parameter can give those steps their job and their order."""
+    found: list[tuple[str, Any, str, tuple[str, int] | None]] = []
+
+    def walk(obj: Any, job: str, origin: tuple[str, int] | None) -> None:
         if isinstance(obj, list):
             for item in obj:
-                walk(item, job)
+                walk(item, job, origin)
             return
         if not isinstance(obj, dict):
             return
         name = str(obj.get("job") or obj.get("deployment") or obj.get("stage") or job)
-        for key in ("stages", "jobs", "steps"):
+        for key in ("extends", "stages", "jobs", "steps"):
             if key in obj:
-                walk(obj[key], name)
+                walk(obj[key], name, origin)
+        if isinstance(obj.get("parameters"), dict):
+            for key, value in obj["parameters"].items():
+                walk(value, name, origin or (str(key), id(value)))
         # `strategy: {runOnce|rolling|canary: {preDeploy|deploy|routeTraffic|postRouteTraffic: …}}`
         strategy = obj.get("strategy")
         if isinstance(strategy, dict):
             for phase in strategy.values():
                 if isinstance(phase, dict):
                     for hook in phase.values():
-                        walk(hook, name)
+                        walk(hook, name, origin)
         for key in _ADO_SCRIPT_KEYS:
             if key in obj:
-                found.append((name, obj[key], str(obj.get("displayName") or "")))
+                found.append((name, obj[key], str(obj.get("displayName") or ""), origin))
 
-    walk(node, "")
+    walk(node, "", None)
     return found
 
 
-def _read_azure(path: Path, rel: str, repo: Path, depth: int = 0) -> tuple[list[_Cmd], list[str]]:
-    """Commands, plus the repo-relative paths of any `- template:` files this pipeline delegates
-    to that we could NOT read. A real Azure repo puts its steps in templates; a reader that stops
-    at the entry file finds an empty pipeline and reports it as an empty pipeline."""
+class TemplateRepository(BaseModel):
+    """A repository a pipeline names under `resources: repositories:`, for its templates."""
+
+    alias: str
+    name: str
+    kind: str = ""
+    ref: str = ""
+
+
+#: Reads a template's repository: `(checkout, "")`, or `(None, why it cannot)`. This module never
+#: fetches; the onboarding hands one in, for the repositories the product declares
+#: (`onboarding/templates.py`).
+TemplateReader = Callable[[TemplateRepository], tuple[Path | None, str]]
+
+#: How deep templates are followed. A pipeline that `extends` a template whose stages, jobs and
+#: steps are templates of their own is four deep, and Azure's own limit is far beyond any real one.
+_TEMPLATE_DEPTH = 10
+
+
+@dataclass(frozen=True)
+class _Call:
+    """A template being read for a pipeline: what its call site passes its parameters, the job the
+    call is in, the `template:` lines that led to it, and the pipeline with its rank. A template
+    runs where the pipeline that includes it runs."""
+
+    pipeline: str
+    given: dict
+    job: str = ""
+    lines: tuple[int, ...] = ()
+    rank: int = 2
+
+
+@dataclass(frozen=True)
+class _Checkout:
+    """Where a pipeline file is read: the checkout, what its citations start with (nothing here,
+    `acme/templates:` in another repository), the repositories its aliases name, the reader of
+    those, and the repository the run began in (`@self`)."""
+
+    root: Path
+    cites: str = ""
+    aliases: tuple[tuple[str, TemplateRepository], ...] = ()
+    read: TemplateReader | None = None
+    home: _Checkout | None = None
+
+
+#: `${{ parameters.name }}` and `${{ parameters['name'] }}`
+_PARAMETER = re.compile(r"\$\{\{\s*parameters(?:\.([\w-]+)|\[\s*'([^']+)'\s*\])\s*\}\}")
+#: `parameters.name` or `parameters['name']` anywhere inside a template expression: an `each` key
+#: names the steps it loops over there, not as a whole `${{ … }}` string.
+_PARAMETER_NAME = re.compile(r"\bparameters(?:\.([\w-]+)|\[\s*'([^']+)'\s*\])")
+
+
+def _defaults(doc: dict) -> dict:
+    """The defaults of the parameters a pipeline file declares, in either way Azure writes them."""
+    declared = doc.get("parameters")
+    if isinstance(declared, list):
+        return {str(p["name"]): p["default"] for p in declared
+                if isinstance(p, dict) and "name" in p and "default" in p}
+    return dict(declared) if isinstance(declared, dict) else {}
+
+
+def _with_parameters(doc: dict, given: dict) -> dict:
+    """`doc` with each `${{ parameters.x }}` that has a scalar value written in: the value the call
+    site passes, or the template's default. A template's commands are written in its parameters,
+    and read as written they were dropped: no command runs with an expression in it. Anything this
+    cannot know (an object, a variable, a condition) stays as written, and so stays unproposed.
+
+    What is left under `parameters:` is the defaults nobody passed a value for: steps written as a
+    default run only then."""
+    values = {**_defaults(doc), **given}
+    scalars = {str(k): v for k, v in values.items() if isinstance(v, str | int | float | bool)}
+    doc = {**doc, "parameters": {k: v for k, v in _defaults(doc).items() if k not in given}}
+
+    def put(match: re.Match) -> str:
+        name = match[1] or match[2]
+        return str(scalars[name]) if name in scalars else match[0]
+
+    def walk(obj: Any, top: bool = False) -> Any:
+        if isinstance(obj, str):
+            text = _PARAMETER.sub(put, obj)
+            if text == obj:
+                return obj
+            located = _LocatedStr(text)  # the line it was written on, still
+            located.line, located.block = getattr(obj, "line", 0), getattr(obj, "block", False)
+            return located
+        if isinstance(obj, list):
+            return [walk(item) for item in obj]
+        if isinstance(obj, dict):
+            return {key: value if top and key == "parameters" else walk(value)
+                    for key, value in obj.items()}
+        return obj
+
+    return walk(doc, top=True)
+
+
+def _with_aliases(at: _Checkout, doc: dict) -> _Checkout:
+    """`at`, knowing the repositories `doc` declares under `resources: repositories:`."""
+    resources = doc.get("resources")
+    named = resources.get("repositories") if isinstance(resources, dict) else None
+    found = [(str(r["repository"]), TemplateRepository(
+                alias=str(r["repository"]), name=str(r.get("name") or ""),
+                kind=str(r.get("type") or ""), ref=str(r.get("ref") or "")))
+             for r in named or [] if isinstance(r, dict) and r.get("repository") and r.get("name")]
+    return replace(at, aliases=(*at.aliases, *found)) if found else at
+
+
+def _is_expression(key: Any) -> bool:
+    """`${{ if … }}`, `${{ each … }}` and the like, as the key of what is written under it."""
+    return isinstance(key, str) and key.lstrip().startswith("${{")
+
+
+def _under_a_condition(node: Any, handed: set[str]) -> bool:
+    """Whether a step or a template is written under `${{ if … }}` or `${{ each … }}`, which this
+    pass does not evaluate, so it is not read; or the steps of a parameter in `handed` are put
+    there, so they were read where they are written and may not run."""
+    if isinstance(node, list):
+        return any(_under_a_condition(item, handed) for item in node)
+    if not isinstance(node, dict):
+        return False
+
+    def puts_in(value: Any) -> bool:
+        found = [_PARAMETER.fullmatch(one.strip()) for one in
+                 (value if isinstance(value, list) else [value]) if isinstance(one, str)]
+        return any(m and (m[1] or m[2]) in handed for m in found)
+
+    def names_a_handed(key: Any) -> bool:
+        return _is_expression(key) and any(
+            (m[1] or m[2]) in handed for m in _PARAMETER_NAME.finditer(str(key)))
+
+    return any((_is_expression(key) and (names_a_handed(key) or _ado_steps(value)
+                                         or _template_refs(value) or puts_in(value)))
+               or _under_a_condition(value, handed) for key, value in node.items())
+
+
+def _placements(doc: dict, handed: set[str]) -> dict[str, tuple[str, int]]:
+    """The job and the line where `doc` inserts the steps of each parameter in `handed`.
+
+    A template's `${{ parameters.steps }}` or `${{ each step in parameters.steps }}` is where the
+    steps the caller wrote run: the caller has no job of its own, and the line in its file is not
+    where they sit in the pipeline (#1289). A `parameters:` declaration is skipped: a default
+    written there is not a job placement."""
+    found: dict[str, tuple[str, int]] = {}
+
+    def record(name: str, job: str, line: int) -> None:
+        if name in handed:
+            found[name] = (job, line)
+
+    def walk(obj: Any, job: str) -> None:
+        if isinstance(obj, str):
+            match = _PARAMETER.fullmatch(obj.strip())
+            if match:
+                record(match[1] or match[2], job, _line_of(obj) or 0)
+            return
+        if isinstance(obj, list):
+            for item in obj:
+                walk(item, job)
+            return
+        if not isinstance(obj, dict):
+            return
+        job = str(obj.get("job") or obj.get("deployment") or obj.get("stage") or job)
+        for key, value in obj.items():
+            if str(key) == "parameters":
+                continue
+            if _is_expression(key):
+                line = getattr(key, "line", 0) or 0
+                for match in _PARAMETER_NAME.finditer(str(key)):
+                    record(match[1] or match[2], job, line)
+            walk(value, job)
+
+    walk(doc, "")
+    return found
+
+
+def _template(ref: str, rel: str, at: _Checkout) -> tuple[tuple[Path, str, _Checkout] | None, str]:
+    """The file `- template: ref` in `rel` names, as `(path, its path in its repository, where it
+    is read)`, or `(None, why it was not read)`.
+
+    A path is the including file's neighbour, as Azure resolves it: `tests.yml` in `ci/main.yml`
+    is `ci/tests.yml`, and a leading `/` is the repository's root. The root is tried as well,
+    which is how this read them before. `name@alias` is in the repository `alias` names, from its
+    root, and `@self` is the one the run began in."""
+    if "${{" in ref:
+        return None, "its name is a template expression, which this pass does not evaluate"
+    name, _, alias = ref.partition("@")
+    there = at
+    if alias == "self":
+        there = at.home or at
+    elif alias:
+        repository = dict(at.aliases).get(alias)
+        if repository is None:
+            return None, (f"the pipeline declares no repository `{alias}` under "
+                          "`resources: repositories:`")
+        if at.read is None:
+            return None, (f"it is in the repository `{repository.name}`, and this read one "
+                          "checkout. `beeverforge onboard` reads it when the product declares "
+                          "that repository")
+        checkout, why = at.read(repository)
+        if checkout is None:
+            return None, why
+        there = _Checkout(root=checkout, cites=f"{repository.name}:", aliases=at.aliases,
+                          read=at.read, home=at.home or at)
+    if name.startswith("/") or alias:
+        tries = [name.lstrip("/")]
+    else:
+        tries = [os.path.normpath(os.path.join(os.path.dirname(rel), name)), name]
+    top = there.root.resolve()
+    for candidate in dict.fromkeys(tries):
+        target = (there.root / candidate).resolve()
+        if not target.is_relative_to(top) or not target.is_file():
+            continue
+        # A TEMPLATE THAT EXISTS AND DOES NOT PARSE IS STILL A TEMPLATE WE DID NOT READ: its
+        # `([], [])` is indistinguishable from a template that defines no commands
+        if not isinstance(_load_yaml(target), dict):
+            return None, "it is there, and it does not parse"
+        return (target, target.relative_to(top).as_posix(), there), ""
+    where = f"`{there.cites[:-1]}`" if there.cites else "this repository"
+    return None, f"it is not a file in {where}"
+
+
+def _read_azure(path: Path, rel: str, at: _Checkout,
+                call: _Call | None = None) -> tuple[list[_Cmd], list[str]]:
+    """Commands, plus a sentence for each template this pipeline delegates to that was NOT read,
+    saying why. A real Azure repository puts its steps in templates, often in a repository of their
+    own; a reader that stops at the entry file finds an empty pipeline and reports it as one."""
+    commands, unread, _placements = _read_azure_tree(path, rel, at, call)
+    return commands, unread
+
+
+def _read_azure_tree(
+    path: Path, rel: str, at: _Checkout, call: _Call | None = None,
+) -> tuple[list[_Cmd], list[str], dict[str, tuple[str, tuple[int, ...]]]]:
+    call = call or _Call(pipeline=rel, given={})
     doc = _load_yaml(path)
     if not isinstance(doc, dict):
-        return [], []
+        return [], [], {}
+    doc = _with_parameters(doc, call.given)
+    at = _with_aliases(at, doc)
     lines = (_read(path) or "").splitlines()
     # `pr:` is the pull-request trigger. Present (and not `none`) → this is the gate the team
     # already lives with, which is exactly what rank 0 means.
     pr = doc.get("pr")
-    rank = 0 if pr not in (None, "none", "None") else (1 if doc.get("trigger") else 2)
+    rank = min(call.rank,
+               0 if pr not in (None, "none", "None") else (1 if doc.get("trigger") else 2))
+    handed = {str(name) for name, value in {**doc["parameters"], **call.given}.items()
+              if _ado_steps(value) or _template_refs(value)}
+    here = _placements(doc, handed)
+    overrides = {(name, id(doc["parameters"][name])): spot
+                 for name, spot in here.items() if name in doc["parameters"]}
     out: list[_Cmd] = []
-    for job, script, step_name in _ado_steps(doc):
-        out += _cmds_from_script(
-            script, path=rel, job=job, rank=rank, source="azure_pipelines", lines=lines,
-            named=step_name,
-        )
+    pending: list[tuple[_Cmd, tuple[str, int] | None]] = []
+    for job, script, step_name, origin in _ado_steps_with_origin(doc):
+        for cmd in _cmds_from_script(
+            script, path=at.cites + rel, job=job or call.job, rank=rank,
+            source="azure_pipelines", lines=lines, named=step_name,
+        ):
+            cmd.pipeline, cmd.order = call.pipeline, (*call.lines, cmd.evidence.line or 0)
+            if origin in overrides:
+                spot_job, spot_line = overrides[origin]
+                cmd.job = spot_job or call.job
+                cmd.order = (*call.lines, spot_line or cmd.evidence.line or 0)
+            pending.append((cmd, origin))
+            out.append(cmd)
 
     unread: list[str] = []
-    if depth < 2:
-        for ref in _template_refs(doc):
-            target = (repo / ref).resolve()
-            try:
-                target_rel = target.relative_to(repo.resolve()).as_posix()
-            except ValueError:
-                unread.append(ref)
+    if _under_a_condition(doc, handed):
+        unread.append(f"`{at.cites}{rel}` has steps under a template condition (`${{{{ if … }}}}` "
+                      "or `${{ each … }}`), which this pass does not evaluate — commands and "
+                      "templates written there were NOT read, and steps the pipeline hands to it "
+                      "may not run")
+    for ref, values, job in _template_refs(doc):
+        found, why = ((None, f"it is more than {_TEMPLATE_DEPTH} templates deep")
+                      if len(call.lines) >= _TEMPLATE_DEPTH else _template(ref, rel, at))
+        if found is None:
+            unread.append(f"`{at.cites}{rel}` delegates to the template `{ref}`, which was not "
+                          f"read: {why} — commands defined there were NOT read")
+            continue
+        target, target_rel, there = found
+        nested, nested_unread, nested_placed = _read_azure_tree(target, target_rel, there, _Call(
+            pipeline=call.pipeline, given=values, job=job or call.job,
+            lines=(*call.lines, _line_of(ref) or 0), rank=rank))
+        out += nested
+        unread += nested_unread
+        for name, (spot_job, spot_order) in nested_placed.items():
+            if name not in values:
                 continue
-            if not target.is_file():
-                unread.append(ref)
-                continue
-            # A TEMPLATE THAT EXISTS AND DOES NOT PARSE IS STILL A TEMPLATE WE DID NOT READ.
-            # `_read_azure` returns `([], [])` for a document it cannot load, which is
-            # indistinguishable from a template that genuinely defines no commands — so without
-            # this the steps in it vanish and the report says the pipeline has none.
-            if not isinstance(_load_yaml(target), dict):
-                unread.append(ref)
-                continue
-            nested, nested_unread = _read_azure(target, target_rel, repo, depth + 1)
-            out += nested
-            unread += nested_unread
-    return out, unread
+            origin_key = (name, id(values[name]))
+            for cmd, origin in pending:
+                if origin == origin_key:
+                    cmd.job = spot_job
+                    cmd.order = spot_order
+    placed = {name: (spot_job or call.job, (*call.lines, line))
+              for name, (spot_job, line) in here.items()}
+    return out, unread, placed
 
 
-def _template_refs(node: Any) -> list[str]:
-    """Every `template:` path in an Azure document, in document order, de-duplicated."""
-    refs: list[str] = []
+def _template_refs(node: Any) -> list[tuple[str, dict, str]]:
+    """Every `template:` in an Azure document, with the parameters its call site passes and the job
+    the call is in (named as `_ado_steps` names it), in document order, each once. One under
+    `${{ if … }}` is not among them: whether it runs is what only the pipeline knows."""
+    refs: list[tuple[str, dict, str]] = []
 
-    def walk(obj: Any) -> None:
+    def walk(obj: Any, job: str) -> None:
         if isinstance(obj, list):
             for item in obj:
-                walk(item)
+                walk(item, job)
         elif isinstance(obj, dict):
+            job = str(obj.get("job") or obj.get("deployment") or obj.get("stage") or job)
             ref = obj.get("template")
-            # `template: file.yml@resourceRepo` points at ANOTHER repository — unreadable here by
-            # construction (we never fetch), and saying so is the honest answer.
-            if isinstance(ref, str) and ref not in refs:
-                refs.append(str(ref))
-            for value in obj.values():
-                walk(value)
+            values = obj.get("parameters")
+            called = (ref, dict(values) if isinstance(values, dict) else {}, job)
+            if isinstance(ref, str) and called not in refs:
+                refs.append(called)
+            for key, value in obj.items():
+                if not _is_expression(key):
+                    walk(value, job)
 
-    walk(node)
+    walk(node, "")
     return refs
 
 
@@ -1707,8 +1983,10 @@ def _ci_kind(rel: str) -> str:
     return ""
 
 
-def _collect_commands(repo: Path, tree: _Tree) -> _Collected:
-    """Every classified command the repository's own tooling contains.
+def _collect_commands(repo: Path, tree: _Tree,
+                      templates: TemplateReader | None = None) -> _Collected:
+    """Every classified command the repository's own tooling contains, and the templates in other
+    repositories that `templates` reads.
 
     Returns (commands, ci files read, ci files seen-but-unread, notes).
     """
@@ -1750,14 +2028,9 @@ def _collect_commands(repo: Path, tree: _Tree) -> _Collected:
         if kind == "github":
             commands += _read_github(path, rel)
         elif kind == "azure":
-            found, unread = _read_azure(path, rel, repo)
+            found, unread = _read_azure(path, rel, _Checkout(root=repo, read=templates))
             commands += found
-            for missing in unread:
-                notes.append(
-                    f"`{rel}` delegates to the template `{missing}`, which is not a readable file "
-                    "in this repository (an `@repo` resource lives in another repository, and this "
-                    "pass never fetches) — commands defined there were NOT read"
-                )
+            notes += unread
         elif kind == "gitlab":
             commands += _read_gitlab(path, rel)
         elif kind == "circleci":
@@ -2068,10 +2341,12 @@ def _setup_proposal(
         same_job = [
             c
             for c in installs
-            if c.evidence.path == test_cmd.evidence.path and c.job == test_cmd.job
+            if (c.pipeline or c.evidence.path) == (test_cmd.pipeline or test_cmd.evidence.path)
+            and c.job == test_cmd.job
         ]
         if same_job:
-            ordered = sorted(same_job, key=lambda c: (c.evidence.line or 0, c.command))
+            ordered = sorted(same_job,
+                             key=lambda c: (c.order, c.evidence.line or 0, c.command))
             # THE NOTE HAS TO NAME THE SOURCE IT ACTUALLY USED. An earlier build printed "taken
             # from the same CI job as the test command" over a `dotnet restore` derived from a
             # `<ProjectReference>` graph, in a repository with no CI file at all — a citation that
@@ -2313,8 +2588,11 @@ def _preview_reading(root: Path, tree: _Tree, setup: Proposal) -> dict[str, Any]
     }
 
 
-def infer(repo: str | Path, *, max_files: int = 20_000) -> ManifestProposal:
-    """Read `repo` and propose a manifest. Reads files; runs nothing; writes nothing.
+def infer(repo: str | Path, *, max_files: int = 20_000,
+          templates: TemplateReader | None = None) -> ManifestProposal:
+    """Read `repo` and propose a manifest. Reads files; runs nothing; writes nothing. A pipeline's
+    template in another repository is read through `templates` when one is handed in, and is
+    otherwise said to be unread.
 
     Deterministic: same repository state, same object.
 
@@ -2332,7 +2610,7 @@ def infer(repo: str | Path, *, max_files: int = 20_000) -> ManifestProposal:
         )
     tree = _tree(root, max_files)
     stacks = _detect_stacks(root, tree)
-    commands, ci_read, ci_seen, notes = _collect_commands(root, tree)
+    commands, ci_read, ci_seen, notes = _collect_commands(root, tree, templates)
 
     detected = {s.stack for s in stacks}
     dotnet_note = ""

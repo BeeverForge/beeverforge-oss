@@ -63,9 +63,10 @@ checksums, pulls the published images (`ghcr.io/beeverforge/beeverforge-worker`,
 sends nothing anywhere; there is no telemetry in this project.
 
 **Two credentials are irreducible for a real ticket** — the coding agent's
-(`CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token`, or `ANTHROPIC_API_KEY`) and a forge
-credential (a PAT to try things out, a GitHub App for real use). `beeverforge preflight` says what
-is still missing, one line each with a remedy. Register a project inside the worker:
+(`ANTHROPIC_API_KEY`, or `CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token`;
+[which one, for which door](https://github.com/BeeverForge/beeverforge-oss/blob/main/docs/ONBOARDING.md#which-credential-for-which-door))
+and a forge credential (a PAT to try things out, a GitHub App for real use). `beeverforge preflight`
+says what is still missing, one line each with a remedy. Register a project inside the worker:
 
 ```bash
 cd beeverforge && docker compose --env-file .env.compose exec worker \

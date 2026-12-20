@@ -749,7 +749,8 @@ def lanes_check(floor: Any, t: dict, now: datetime) -> Check:
     if floor.get("jobs") is None:
         return Check(name, UNKNOWN, "the job list could not be read", threshold=threshold)
     held = _running(floor)
-    working = [j for j in held if not waits_on_a_person(j)]
+    # A JOB NOBODY COULD ASK IS NOT KNOWN TO WORK (#145): it may be parked or at a gate.
+    working = [j for j in held if not waits_on_a_person(j) and not j.get("unread")]
     age, at = _oldest([str(j.get("start_time") or "") for j in working], now)
     value = {"in_use": len(held), "ceiling": floor.get("slots"), "oldest_running_s": age}
     if floor.get("slots") == 0:
@@ -758,6 +759,10 @@ def lanes_check(floor: Any, t: dict, now: datetime) -> Check:
     if any(j.get("wedged") for j in held):
         return Check(name, FAIL, "a job runs that nothing can advance (wedged): it holds a lane",
                      value, threshold)
+    silent = sum(1 for j in held if j.get("unread"))
+    if silent and age is None:
+        return Check(name, UNKNOWN, f"{silent} running job(s) did not answer, so the oldest "
+                                    f"running job is not known", value, threshold)
     status = _by_age(age, 3600 * t["job_running_warn_hours"], 3600 * t["job_running_fail_hours"])
     said = (f"{len(held)} of {floor.get('slots')} job slots in use"
             + (f"; the oldest running job started {_hours(age)} ago" if age is not None else ""))
@@ -776,6 +781,10 @@ def waiting_check(floor: Any, t: dict, now: datetime) -> Check:
     waiting = [j for j in floor["jobs"] if waits_on_a_person(j)]
     age, at = _oldest([str(j.get("start_time") or "") for j in waiting], now)
     value = {"jobs": len(waiting), "oldest_s": age}
+    silent = sum(1 for j in floor["jobs"] if j.get("unread"))
+    if not waiting and silent:
+        return Check(name, UNKNOWN, f"{silent} running job(s) did not answer, so whether one waits "
+                                    f"on a person is not known", value, threshold)
     if not waiting:
         return Check(name, OK, "no job waits on a person", value, threshold)
     status = _by_age(age, 3600 * t["waiting_warn_hours"], 3600 * t["waiting_fail_hours"])

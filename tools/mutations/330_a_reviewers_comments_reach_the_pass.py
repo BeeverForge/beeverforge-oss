@@ -84,8 +84,8 @@ MUTATIONS = [
      "        if False:\n"),
 
     ("one long comment crowds out the rest", BRIEF,
-     "        if len(body) > MAX_ONE:\n",
-     "        if False:\n"),
+     "    if len(body) <= MAX_ONE:\n",
+     "    if True:\n"),
 
     ("the verb is offered on a forge that keeps no comments", REG,
      '    return callable(getattr(forge, "review_comments", None))',

@@ -33,10 +33,10 @@ MUTATIONS = [
      '        return False\n    return True\n'),
 
     ("the body says 'before merging' again",
-     "beeverforge/onboarding/onboard.py",
-     '        lines.append("**What the factory could not derive from the code** — nothing waits '
+     "beeverforge/onboarding/pr_body.py",
+     '            rows.append("**What the factory could not derive from the code** — nothing waits '
      'on "\n',
-     '        lines.append("**Only your team can answer these — before merging:** nothing waits '
+     '            rows.append("**Only your team can answer these — before merging:** nothing waits '
      'on "\n'),
 
     ("the closing says YOUR STEP under a run that proposed nothing",

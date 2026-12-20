@@ -193,6 +193,13 @@ The registries are built to degrade rather than take a scheduled round down. **T
 platform, not your afternoon** — so read the warning, and see §5 for the check that would have
 caught it in one command.
 
+**A harness runs its CLI through `run_the_pass`, not `sandbox.run`.** It takes the same arguments,
+the sandbox first, and ends whatever the CLI left running before it answers, so nothing of yours
+writes to the checkout while the job validates and pushes it
+(`beeverforge/adapters/sandbox/base.py`). A row that calls `sandbox.run` for its pass keeps working
+and leaves such a process alive until the job ends. Short commands around the pass, such as reading
+a file back, stay on `sandbox.run`.
+
 **A harness's `repair` says nothing of its own about the words it is handed.** Six kinds of
 words reach `repair(failure_log=…)` — a gate's output, a forge check's failing log, a person's
 review comment, the reviewer's findings, a list of suppressions, an unfinished executor's last

@@ -53,6 +53,10 @@ _CAUSE = re.compile(
     r"##\[error\]", re.IGNORECASE)
 _STAMP = re.compile(r"^\d{4}-\d\d-\d\dT[\d:.]+Z\s*")
 GAP = "[...]"
+#: `user:secret@host/…`, typed with no scheme: the platform's scrub reads an address by its scheme.
+#: A user alone is left (`git@host:owner/name`), and so is an image's `name:tag@sha256:…`.
+_NO_SCHEME = re.compile(
+    r"(?<![^\s'\"(\[=,])[^\s/@:'\"(\[=,]+:[^\s/]+@(?=[^\s/@:]+(?::\d+)?/)")
 
 
 def clean(line: str, *, scrub: bool = True) -> str:
@@ -65,17 +69,38 @@ def clean(line: str, *, scrub: bool = True) -> str:
     return (scrubbed(line) if scrub else line)[:LINE_CHARS]
 
 
-def scrubbed(text: str) -> str:
-    """`text` with every credential withheld (`product.model.scrub_credentials`). A scrub that
-    cannot run withholds the whole text: a log is never shown on a guess that it is clean."""
+def scrubbed(text: str, *, userinfo: str = "") -> str:
+    """`text` with every credential withheld (`product.model.scrub_credentials`, whose `userinfo`
+    this is). A scrub that cannot run withholds the whole text: a log is never shown on a guess
+    that it is clean."""
     from beeverforge.product.model import scrub_credentials
 
     try:
-        return scrub_credentials(text)
+        return scrub_credentials(text, userinfo=userinfo)
     except Exception as exc:  # noqa: BLE001 — withheld whole, never passed through unread
         log.warning("a log line could not be scrubbed, so it is withheld whole (%s)",
                     str(exc)[:120])
         return "[withheld]"
+
+
+def as_typed(value: object) -> object:
+    """`value`, which somebody typed, as a log line or a journal may hold it: the same value, with
+    every credential in its text withheld.
+
+    AN ADDRESS CARRIES ONE (#206). A clone URL may be written `https://user:token@host/…`, and the
+    audit line, the registry's warning and an onboarding's journal printed it whole. The address is
+    what those lines are for, so it stays readable and the marker says that something was withheld;
+    `git@`, which every forge's SSH address names and is no credential, is left as written."""
+    if value is None or isinstance(value, (bool, int, float)):
+        return value
+    if isinstance(value, dict):
+        return {as_typed(k): as_typed(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [as_typed(v) for v in value]
+    from beeverforge.product.model import WITHHELD_CREDENTIAL
+
+    withheld = WITHHELD_CREDENTIAL + "@"
+    return _NO_SCHEME.sub(withheld, scrubbed(str(value), userinfo=withheld))
 
 
 def telling_lines(log: str, *, most_lines: int = MOST_LINES, most_chars: int = MOST_CHARS,

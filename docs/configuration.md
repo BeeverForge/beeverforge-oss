@@ -1127,6 +1127,14 @@ that hits it parks as an impediment with a diagnosis for the tech-lead — not a
 because a stuck run does not get better by waiting. Tunable with `BEEVERFORGE_AGENT_TIMEOUT` (seconds);
 the launcher and Temporal ceilings derive from it automatically, so don't set those by hand.
 
+**Nothing a pass started outlives it.** When a job's agent call ends, at the wall or on its own, the
+box ends every process it left running, a background one included, before the next step reads,
+validates or pushes the checkout. What `setup:` started stays: the gates run against it. A job whose
+box cannot confirm it parks and says why; it then ends everything it runs, and keeps the work on its
+branch. The `container` box looks for those processes with the image's own `tr` and `grep`: in an
+image with neither, every job parks so. On a worker that is not Linux, the `worktree` box cannot find
+a process that moved to a session of its own.
+
 ---
 
 ## 12. The product module (PO/BA/PM) — optional per client

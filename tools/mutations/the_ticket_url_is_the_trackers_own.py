@@ -32,22 +32,20 @@ MUTATIONS = [
     # ── 1. the row answers ─────────────────────────────────────────────────────────────────────
     ("the row stops honouring the host, so a GitHub Enterprise deployment links to public "
      "github.com where a same-named repository may belong to somebody else", GH,
-     '        host = (os.environ.get("GH_HOST") or os.environ.get("GITHUB_HOST") '
-     'or "github.com").strip()',
-     '        host = "github.com"', SLICE),
+     # re-pinned 2026-12-19 (#524): every GitHub adapter asks `github_host.host` now
+     '        return f"https://{github_host.host()}/{repo}/issues/{num}"',
+     '        return f"https://github.com/{repo}/issues/{num}"', SLICE),
 
     ("the row ignores the ref's own repository, so on a multi-repo board every card links into "
      "the default one", GH,
      "        repo, num = self._locate(ref)\n"
-     '        host = (os.environ.get("GH_HOST") or os.environ.get("GITHUB_HOST") '
-     'or "github.com").strip()',
+     '        return f"https://{github_host.host()}/{repo}/issues/{num}"',
      "        repo, num = self.repo, ref.lstrip('#')\n"
-     '        host = (os.environ.get("GH_HOST") or os.environ.get("GITHUB_HOST") '
-     'or "github.com").strip()', SLICE),
+     '        return f"https://{github_host.host()}/{repo}/issues/{num}"', SLICE),
 
     ("the `#` a person types is left in the URL", GH,
-     '        return f"https://{host}/{repo}/issues/{num}"',
-     '        return f"https://{host}/{repo}/issues/{ref}"', SLICE),
+     '        return f"https://{github_host.host()}/{repo}/issues/{num}"',
+     '        return f"https://{github_host.host()}/{repo}/issues/{ref}"', SLICE),
 
     # ── 2. the guess comes back ────────────────────────────────────────────────────────────────
     # RETIRED 2026-10-04 (#414): "the composed literal comes back at the split-child call site".

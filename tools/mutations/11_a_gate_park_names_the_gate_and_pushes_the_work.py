@@ -334,12 +334,10 @@ MUTATIONS = [
 
     ("the auto-merge's push after a rebase goes around `_publish`",
      MACHINE,
-     "            if (refused := self._publish(ticket, ws, branch)) is not None:\n"
-     "                return self._hold(ticket, owner, refused, JobState.ON_HOLD,\n"
-     "                                  branch=branch, pr_url=pr)",
-     "            if (refused := self.sandbox.publish_branch(workspace=ws)) is not None:\n"
-     "                return self._hold(ticket, owner, refused, JobState.ON_HOLD,\n"
-     "                                  branch=branch, pr_url=pr)"),
+     "                refused = self._publish(ticket, ws, branch)\n"
+     "            except RuntimeError as exc:  # a merge commit",
+     "                refused = self.sandbox.publish_branch(workspace=ws)\n"
+     "            except RuntimeError as exc:  # a merge commit"),
 
     ("the gate park's preserve goes around `_publish`",
      MACHINE,
