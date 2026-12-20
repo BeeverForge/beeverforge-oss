@@ -8,8 +8,9 @@ of the next one and the one after, as the script does, and a hot path is a file 
 error. It is deterministic, calls no model, works for any language, and runs no command from the
 repository: one `git log` with each change's names against its first parent, through
 `gitowner.run_git` as the repository's owner, hooks off and with no external diff. It reads the
-base branch, never whichever branch happens to be checked out, and a project registered by clone
-URL reads only a checkout already on disk — it never fetches or asks for a token.
+base branch (a named one, else `origin/HEAD`, else `main` or `master`; `HEAD` only when the
+repository names no default branch), and a project registered by clone URL reads only a checkout
+already on disk — it never fetches or asks for a token.
 
 THE PLAIN WORDS ARE THE POINT. For an operator deciding whether to raise a project's `lane`: how
 many of the neighbouring pairs hold share a file, how often a second lane would have waited on the
@@ -419,7 +420,7 @@ def _kept_changes(repo: Path | str, limits: Settings,
         if not parents.strip() or BOT.search(author):
             continue
         if rest.startswith("\x00\n"):
-            rest = rest[3:]
+            rest = rest[2:]
         elif rest.startswith("\x00"):
             rest = rest[1:]
         files = {path for path in rest.split("\x00") if path}

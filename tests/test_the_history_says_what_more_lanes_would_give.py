@@ -223,6 +223,19 @@ def test_history_is_read_from_the_first_parent_leaving_out_bots_huge_and_empty_c
     assert got["file"] == 32 and got["file_without_hot"] == 25
 
 
+def test_the_first_changed_path_of_a_change_keeps_its_first_character(git_bed, tmp_path):
+    repo = the_git_bed.a_repository_with_a_lane_history(git_bed, tmp_path / "shop")
+
+    kept, why = lane_history._kept_changes(repo, lane_history.Settings())
+
+    assert why == ("", "")
+    assert {"files/f0.txt", "hot.txt", "pairs/p0.txt"} in kept
+    assert {"side.txt"} in kept
+    for change in kept:
+        for path in change:
+            assert path.startswith(("files/", "pairs/", "hot.txt", "side.txt")), path
+
+
 def test_git_is_called_as_the_owner_with_hooks_off_and_no_external_diff(monkeypatch, git_bed,
                                                                         tmp_path):
     repo = the_git_bed.a_repository_with_a_lane_history(git_bed, tmp_path / "shop")

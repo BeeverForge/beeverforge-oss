@@ -632,7 +632,9 @@ project's own, in the registry and never the manifest (the agent edits the manif
   dependency and translation bot changes, empty changes and changes of more than 40 files left
   out, and a hot path a file changed in at least 10% of them. The reading is deterministic, calls
   no model, works for any language and runs no command from the repository. It reads the base
-  branch from a checkout already on disk and never fetches a repository. It says in plain words
+  branch (a named one, else `origin/HEAD`, else `main` or `master`; `HEAD` only when the repository
+  names no default branch) from a checkout already on disk and never fetches a repository. It says
+  in plain words
   how many neighbouring pairs share a file, how often a second lane would have waited on the change
   before it and how often a third lane would have waited on one of the two before it, with hot
   paths left out too. A history shorter than the configured minimum (40 changes by default), or one

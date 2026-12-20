@@ -14,6 +14,9 @@ METRICS = "beeverforge/api/metrics_view.py"
 PANEL = "beeverforge/api/panel.html"
 
 MUTATIONS = [
+    ("the first changed path of a change loses its first character", HISTORY,
+     '            rest = rest[2:]',
+     '            rest = rest[3:]'),
     ("a bot's change is counted as anybody else's", HISTORY,
      '        if not parents.strip() or BOT.search(author):',
      '        if not parents.strip():'),
