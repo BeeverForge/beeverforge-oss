@@ -94,6 +94,13 @@ where they are. A missing
 manifest, a profile that does not resolve and an address instead of a path are each refused in one
 sentence, exit 1. Walked in [the developer's guide](../developer-guide.md).
 
+### `beeverforge handoff check <source>`
+
+Check a handoff folder or `.zip` against the contract ([the handoff contract](handoff.md)). The
+verdict is `take`, `refuse` or `unreadable`; the command exits 0, 1 or 2 by verdict, 3 when the
+command is used wrongly and 4 when the check itself fails. Every finding names its file in one
+sentence. `--json` prints the verdict, its findings and any notes as one JSON document.
+
 ### `beeverforge conformance <project>`
 
 Whether the **manifest** is complete: the floor requires `validate.test` and `validate.security`.

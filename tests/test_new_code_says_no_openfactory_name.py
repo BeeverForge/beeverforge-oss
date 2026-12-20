@@ -82,6 +82,8 @@ PINNED = {
                                       "~/.openfactory/env"],
     "beeverforge/certify/schema.py": ["openfactory-documents", "openfactory.certify/1"],
     "beeverforge/certify/verify.py": ["openfactory.certify.thresholds/1"],
+    "beeverforge/contracts/handoff.py": ["openfactory-handoff",
+                                          "openfactory.handoff/1"],
     "beeverforge/cli.py": [".openfactory", ".openfactory/", "OPENFACTORY_*",
                            "upgrade-from-openfactory", "upgrade_from_openfactory",
                            "upgrade_from_openfactory_cmd"],
