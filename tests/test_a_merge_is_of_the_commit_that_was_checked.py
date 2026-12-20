@@ -11,6 +11,7 @@ and merges as it did.
 
 from __future__ import annotations
 
+import asyncio
 import subprocess
 import uuid
 from types import SimpleNamespace
@@ -24,10 +25,10 @@ from temporalio.worker import Worker
 from beeverforge import gate_seal
 from beeverforge.adapters.forge.github import GitHubForge
 from beeverforge.adapters.forge.local import LocalForge
-from beeverforge.contracts import JobState, Manifest
-from beeverforge.contracts.checks import WAIT, CiDecision
+from beeverforge.contracts import JobState, Manifest, RunResult
+from beeverforge.contracts.checks import REPAIR, WAIT, CiDecision
 from beeverforge.runtime.temporal import view
-from beeverforge.runtime.temporal.io import JobParams, MergeCheckInput
+from beeverforge.runtime.temporal.io import AdjustInput, CiRepairInput, JobParams, MergeCheckInput
 from beeverforge.runtime.temporal.workflow import JobWorkflow
 from tests import test_walking_skeleton as skeleton
 from tests import the_git_bed
@@ -276,16 +277,22 @@ def test_the_jobs_own_merge_on_a_forge_that_cannot_arm_a_pin_hands_the_watch_the
             asked.append((more, ""))
             super().merge_pr(pr=pr)
 
+    from beeverforge.observability import InMemoryEventSink
+
+    events = InMemoryEventSink()
     runner = skeleton._runner(
         repo, skeleton.FakeTracker(skeleton._sizing_ticket_id("#30")),
         Manifest(merge_policy="auto", validate={"test": "true", "security": "true"}), tmp_path,
-        forge=Forge())
+        forge=Forge(), events=events)
 
     got = runner.run("#30")
 
     assert got.state is JobState.PR_OPEN and got.auto_merge is True
     assert asked == []
     assert got.merge_head and len(got.merge_head) == 40
+    said = [e.message for e in events.events]
+    assert not any("armed" in m for m in said), said
+    assert any("merge handed to the watch" in m for m in said), said
 
 
 def test_the_jobs_own_merge_holds_when_the_checked_commit_could_not_be_read(repo, tmp_path):
@@ -503,3 +510,258 @@ async def test_the_self_heal_passes_the_head_the_clean_read_was_made_on(env):
 
     assert got.state == JobState.MERGED
     assert [ask.head for ask in forced] == [HEAD]
+
+
+async def test_a_refused_pinned_self_heal_holds_instead_of_polling_to_the_deadline(env):
+    """The job's own merge checked HEAD; a push moved the head; the pinned merge is refused, and
+    the job holds naming the refusal instead of re-polling to the deadline."""
+    from tests import test_a_named_check_on_the_head_settles_not_verified_in_the_merge_loop as loop
+
+    pushed = "d" * 40
+    forced: list[MergeCheckInput] = []
+    statuses: list[str] = []
+
+    @activity.defn(name="check_pr_status")
+    async def status(inp) -> str:
+        statuses.append("status")
+        return "merged" if forced else "open"
+
+    @activity.defn(name="read_ci_checks")
+    async def read(inp) -> CiDecision:
+        return CiDecision(verdict="success")
+
+    @activity.defn(name="pr_mergeable_state")
+    async def mergeable(inp) -> str:
+        return f"clean@{pushed}"
+
+    @activity.defn(name="force_merge_pr")
+    async def force(inp: MergeCheckInput) -> bool:
+        forced.append(inp)
+        return False
+
+    @activity.defn(name="refresh_pr_description")
+    async def describe(inp) -> bool:
+        return True
+
+    activities = [*loop._mocks(loop._run_job_that_opens_a_pull_request_nobody_verified(
+                      auto_merge=True, merge_head=HEAD)), status, read, mergeable, force,
+                  describe, *loop._quiet_notifiers()]
+    async with Worker(env.client, task_queue=TQ, workflows=[JobWorkflow], activities=activities):
+        h = await env.client.start_workflow(
+            JobWorkflow.run, JobParams(project="p", issue="9", promote=False,
+                                       merge_deadline_days=14),
+            id=f"wf-{uuid.uuid4()}", task_queue=TQ)
+        got = await h.result()
+
+    assert got.state is JobState.ON_HOLD
+    assert "mergeable but not landing" in (got.note or "")
+    assert "nothing was merged" in (got.note or "")
+    assert [ask.head for ask in forced] == [HEAD], "the checked commit wins over the pushed head"
+    assert len(statuses) == 1, "a refused pinned merge was re-polled instead of holding"
+
+
+async def test_a_github_pull_request_with_no_checks_still_lands_on_its_checked_commit(env):
+    """Nothing ran (`none`) is not a green check, but on GitHub the job's own merge was deferred
+    to the watch after the gates and the review passed; a clean pull request with no checks it
+    requires still lands at the commit that was checked."""
+    from tests import test_a_named_check_on_the_head_settles_not_verified_in_the_merge_loop as loop
+
+    forced: list[MergeCheckInput] = []
+    polls: list[str] = []
+
+    @activity.defn(name="check_pr_status")
+    async def status(inp) -> str:
+        if forced:
+            return "merged"
+        polls.append("status")
+        return "open" if len(polls) == 1 else "closed"
+
+    @activity.defn(name="read_ci_checks")
+    async def read(inp) -> CiDecision:
+        return CiDecision(verdict="none", action=WAIT)
+
+    @activity.defn(name="pr_mergeable_state")
+    async def mergeable(inp) -> str:
+        return f"clean@{HEAD}"
+
+    @activity.defn(name="force_merge_pr")
+    async def force(inp: MergeCheckInput) -> bool:
+        forced.append(inp)
+        return True
+
+    @activity.defn(name="refresh_pr_description")
+    async def describe(inp) -> bool:
+        return True
+
+    activities = [*loop._mocks(loop._run_job_that_opens_a_pull_request_nobody_verified(
+                      auto_merge=True, merge_head=HEAD)), status, read, mergeable, force,
+                  describe, *loop._quiet_notifiers()]
+    async with Worker(env.client, task_queue=TQ, workflows=[JobWorkflow], activities=activities):
+        h = await env.client.start_workflow(
+            JobWorkflow.run, JobParams(project="p", issue="9", promote=False,
+                                       merge_deadline_days=1),
+            id=f"wf-{uuid.uuid4()}", task_queue=TQ)
+        got = await h.result()
+
+    assert got.state is JobState.MERGED
+    assert [ask.head for ask in forced] == [HEAD]
+
+
+async def test_the_self_heal_follows_a_head_the_factory_updated_with_the_branch(env):
+    """`update_pr_branch` makes a new commit on GitHub: the self-heal pins to THAT head, not the
+    job's old merge_head, which the branch no longer has."""
+    from tests import test_a_named_check_on_the_head_settles_not_verified_in_the_merge_loop as loop
+
+    newer = "e" * 40
+    forced: list[MergeCheckInput] = []
+    states = iter(["behind", f"clean@{newer}"])
+
+    @activity.defn(name="check_pr_status")
+    async def status(inp) -> str:
+        return "merged" if forced else "open"
+
+    @activity.defn(name="read_ci_checks")
+    async def read(inp) -> CiDecision:
+        return CiDecision(verdict="success")
+
+    @activity.defn(name="pr_mergeable_state")
+    async def mergeable(inp) -> str:
+        return next(states)
+
+    @activity.defn(name="update_pr_branch")
+    async def update(inp) -> bool:
+        return True
+
+    @activity.defn(name="force_merge_pr")
+    async def force(inp: MergeCheckInput) -> bool:
+        forced.append(inp)
+        return True
+
+    @activity.defn(name="refresh_pr_description")
+    async def describe(inp) -> bool:
+        return True
+
+    activities = [*loop._mocks(loop._run_job_that_opens_a_pull_request_nobody_verified(
+                      auto_merge=True, merge_head=HEAD)), status, read, mergeable, update, force,
+                  describe, *loop._quiet_notifiers()]
+    async with Worker(env.client, task_queue=TQ, workflows=[JobWorkflow], activities=activities):
+        h = await env.client.start_workflow(
+            JobWorkflow.run, JobParams(project="p", issue="9", promote=False,
+                                       merge_deadline_days=1),
+            id=f"wf-{uuid.uuid4()}", task_queue=TQ)
+        got = await h.result()
+
+    assert got.state is JobState.MERGED
+    assert [ask.head for ask in forced] == [newer]
+
+
+async def test_the_self_heal_follows_a_head_a_person_s_adjust_pushed(env):
+    """A person's adjust pushed a new head while the machine merge was deferred: the self-heal
+    pins to the head the adjust pushed, not the one the job checked before it."""
+    from tests import test_a_named_check_on_the_head_settles_not_verified_in_the_merge_loop as loop
+
+    newer = "a" * 40
+    forced: list[MergeCheckInput] = []
+    states = iter(["blocked", f"clean@{newer}"])
+
+    @activity.defn(name="check_pr_status")
+    async def status(inp) -> str:
+        return "merged" if forced else "open"
+
+    @activity.defn(name="read_ci_checks")
+    async def read(inp) -> CiDecision:
+        return CiDecision(verdict="pending", action=WAIT)
+
+    @activity.defn(name="pr_mergeable_state")
+    async def mergeable(inp) -> str:
+        return next(states)
+
+    @activity.defn(name="adjust_pr")
+    async def adjust(inp: AdjustInput) -> RunResult:
+        return RunResult(ticket_id=inp.issue, state=JobState.PR_OPEN, pr_url=inp.pr_url,
+                         code_changed=True)
+
+    @activity.defn(name="card_adjusted")
+    async def adjusted(inp) -> str:
+        return "told"
+
+    @activity.defn(name="force_merge_pr")
+    async def force(inp: MergeCheckInput) -> bool:
+        forced.append(inp)
+        return True
+
+    @activity.defn(name="refresh_pr_description")
+    async def describe(inp) -> bool:
+        return True
+
+    activities = [*loop._mocks(loop._run_job_that_opens_a_pull_request_nobody_verified(
+                      auto_merge=True, merge_head=HEAD)), status, read, mergeable, adjust,
+                  adjusted, force, describe, *loop._quiet_notifiers()]
+    async with Worker(env.client, task_queue=TQ, workflows=[JobWorkflow], activities=activities):
+        h = await env.client.start_workflow(
+            JobWorkflow.run, JobParams(project="p", issue="9", promote=False,
+                                       merge_deadline_days=1),
+            id=f"wf-{uuid.uuid4()}", task_queue=TQ)
+        for _ in range(200):
+            gate = await h.query(JobWorkflow.awaiting_merge)
+            if gate and gate.get("gate_live") and not gate.get("working"):
+                break
+            await asyncio.sleep(0.05)
+        else:
+            await h.terminate("the gate never opened")
+            raise AssertionError("the merge gate never opened")
+        await answer_merge_gate(h, "adjust", "fix the button", "ana")
+        got = await h.result()
+
+    assert got.state is JobState.MERGED
+    assert [ask.head for ask in forced] == [newer]
+
+
+async def test_the_self_heal_follows_a_head_a_ci_repair_pushed(env):
+    """A CI repair pushes a new head: the self-heal pins to that head, not the stale one."""
+    from tests import test_a_named_check_on_the_head_settles_not_verified_in_the_merge_loop as loop
+
+    newer = "f" * 40
+    forced: list[MergeCheckInput] = []
+    decisions = iter([CiDecision(verdict="failure", action=REPAIR),
+                      CiDecision(verdict="success")])
+
+    @activity.defn(name="check_pr_status")
+    async def status(inp) -> str:
+        return "merged" if forced else "open"
+
+    @activity.defn(name="read_ci_checks")
+    async def read(inp) -> CiDecision:
+        return next(decisions)
+
+    @activity.defn(name="repair_ci")
+    async def repair(inp: CiRepairInput) -> RunResult:
+        return RunResult(ticket_id=inp.issue, state=JobState.PR_OPEN, pr_url=inp.pr_url,
+                         code_changed=True)
+
+    @activity.defn(name="pr_mergeable_state")
+    async def mergeable(inp) -> str:
+        return f"clean@{newer}"
+
+    @activity.defn(name="force_merge_pr")
+    async def force(inp: MergeCheckInput) -> bool:
+        forced.append(inp)
+        return True
+
+    @activity.defn(name="refresh_pr_description")
+    async def describe(inp) -> bool:
+        return True
+
+    mocks = [m for m in loop._mocks(loop._run_job_that_opens_a_pull_request_nobody_verified(
+                 auto_merge=True, merge_head=HEAD)) if m is not loop._repair_stops]
+    activities = [*mocks, status, read, repair, mergeable, force, describe,
+                  *loop._quiet_notifiers()]
+    async with Worker(env.client, task_queue=TQ, workflows=[JobWorkflow], activities=activities):
+        h = await env.client.start_workflow(
+            JobWorkflow.run, JobParams(project="p", issue="9", promote=False,
+                                       merge_deadline_days=1),
+            id=f"wf-{uuid.uuid4()}", task_queue=TQ)
+        got = await h.result()
+
+    assert got.state is JobState.MERGED
+    assert [ask.head for ask in forced] == [newer]

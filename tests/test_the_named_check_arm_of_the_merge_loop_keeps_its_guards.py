@@ -119,13 +119,19 @@ async def _waiting(env, activities, run_job, until):
 
 
 async def test_a_job_on_the_machine_merge_path_is_the_self_heals_not_the_named_checks(env):
-    """With the merge refused the job waits, and what it says it is doing names the arm that
-    tried: the self-heal's, because the named check settles what a PERSON would merge."""
+    """With the pinned merge refused the job holds, and what it says it tried names the arm that
+    ran: the self-heal's, because the named check settles what a PERSON would merge."""
     seen, acts_ = _watch(mstate=SETTLED, lands=False)
-    waiting = await _waiting(
-        env, acts_, _run_job_that_opens_a_pull_request_nobody_verified(auto_merge=True),
-        until=lambda w: "merge" in seen and "note" in w)
-    assert waiting and "mergeable but not landing" in waiting["note"], waiting
+    async with _start(env, acts_,
+                      _run_job_that_opens_a_pull_request_nobody_verified(auto_merge=True)):
+        h = await env.client.start_workflow(
+            JobWorkflow.run, JobParams(project="p", issue="9", promote=False,
+                                       merge_deadline_days=30),
+            id=f"wf-{uuid.uuid4()}", task_queue=TQ)
+        got = await h.result()
+    assert seen == ["describe", "merge", f"at {HEAD}"], seen
+    assert got.state is JobState.ON_HOLD
+    assert "mergeable but not landing" in (got.note or ""), got.note
 
 
 async def test_a_pull_request_no_check_has_reported_on_is_not_merged_on_a_named_pass(env):

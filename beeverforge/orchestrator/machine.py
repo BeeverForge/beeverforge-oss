@@ -6447,9 +6447,7 @@ class JobRunner:
         try:
             if can_arm:
                 self.forge.merge_pr(pr=pr, head=head)
-            elif merges_at_once:
-                result.merge_head = head
-            else:
+            elif not merges_at_once:
                 self.forge.merge_pr(pr=pr)
         except Exception as exc:  # e.g. a race re-drifted it, or the merge is truly blocked
             # THE WHOLE SENTENCE, AND THE ADDRESS (ADR-0049 D4). Truncating at 150 characters cut
@@ -6463,6 +6461,16 @@ class JobRunner:
                 f"PR {pr} could not be merged — needs a human:\n{exc}",
                 JobState.ON_HOLD, branch=branch, pr_url=pr,
             )
+        if merges_at_once:
+            # NO MERGE WAS CALLED AND NOTHING WAS ARMED: this forge cannot hold an armed merge to
+            # a named commit, so the watch lands the checked one when the forge reads it clean.
+            result.merge_head = head
+            result.state = JobState.PR_OPEN
+            result.auto_merge = True
+            self._emit(ticket, "pr", "merge handed to the watch — it lands the checked commit "
+                                      "when the forge reads it clean", url=pr)
+            self._set_state(ticket, JobState.PR_OPEN, needs_person=False)
+            return None
         # merge_pr either merged NOW (CI green / no required checks) or ARMED auto-merge
         # (required CI still pending). Only claim MERGED when it truly is; otherwise hand the
         # durable workflow the CI-watch/repair/merge loop (ADR-0004) — a red CI gets fixed,

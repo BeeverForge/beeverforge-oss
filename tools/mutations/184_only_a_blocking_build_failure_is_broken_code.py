@@ -97,8 +97,10 @@ MUTATIONS = [
     # ── claim 4: the watch ────────────────────────────────────────────────────────────────────
     ("THE DEFECT ITSELF, IN THE WATCH: the self-heal merges a pull request nothing verified",
      WORKFLOW,
-     '                      and workflow.patched("merge-self-heal-clean") and not unverified):\n',
-     '                      and workflow.patched("merge-self-heal-clean")):\n'),
+     '                      and workflow.patched("merge-self-heal-clean")\n'
+     '                      and (not unverified or bool(result.merge_head))):\n',
+     '                      and workflow.patched("merge-self-heal-clean")\n'
+     '                      and (True or bool(result.merge_head))):\n'),
 
     ("past the bound the merge is not handed to a person — the card still says the machine has it",
      WORKFLOW,

@@ -2042,6 +2042,11 @@ class JobWorkflow:
         self._quick_from: datetime | None = None
         self._moves = 0
         self._landing_itself = False
+        # THE FACTORY MOVED THE PULL REQUEST'S HEAD ITSELF (update_pr_branch, a CI repair or an
+        # adjust push): `result.merge_head` names a commit the branch no longer has, so the head
+        # of the next clean read replaces it. State, not a command, and False on every history
+        # recorded before it.
+        self._the_factory_moved_the_head = False
         # THE NAMED CHECK SAID THIS RESULT IS HELD BY WHAT NO CHECK SETTLES (#1200): the watch
         # stops handing its polls the word that it may settle, for the rest of the job. A person
         # merges it, as they would have; nothing is merged for want of asking again.
@@ -3612,6 +3617,7 @@ class JobWorkflow:
                 # A NEW HEAD ON A PULL REQUEST A PERSON HOLDS IS READ AND DECIDED ON (the stop of
                 # 2026-12-12) — the same path an adjust takes
                 if rep.code_changed:
+                    self._the_factory_moved_the_head = True
                     self._it_moves_soon()
                     answered = await self._a_new_head_is_read(
                         params, result, pr_url,
@@ -3666,6 +3672,7 @@ class JobWorkflow:
                         MergeCheckInput(project=params.project, pr_url=pr_url),
                         start_to_close_timeout=timedelta(minutes=2), retry_policy=_RETRY,
                     ):
+                        self._the_factory_moved_the_head = True
                         self._it_moves_soon()
                     await self._rest(_CI_POLL, heard)  # let the update re-trigger CI
                 elif mstate == "dirty":
@@ -3703,7 +3710,8 @@ class JobWorkflow:
                         return result
                     await self._rest(_CI_POLL, heard)  # not landed yet → re-poll (named check)
                 elif (mstate in ("clean", "unstable") and result.auto_merge
-                      and workflow.patched("merge-self-heal-clean") and not unverified):
+                      and workflow.patched("merge-self-heal-clean")
+                      and (not unverified or bool(result.merge_head))):
                     # SELF-HEAL — never leave a green, mergeable PR blocked. The PR is mergeable
                     # NOW (every required check passed) and this job is on the machine-merge path,
                     # yet it hasn't landed: `--auto` was never armed or got cleared (e.g. a worker
@@ -3717,12 +3725,30 @@ class JobWorkflow:
                     self._merge_wait = {"pr_url": pr_url, "auto": True,
                                         "note": "mergeable but not landing — merging it now"}
                     await self._the_description_is_current(params, result, pr_url)
+                    # A HEAD THE FACTORY MOVED ITSELF replaces the one the job checked: the
+                    # clean read is on the commit the factory pushed, and the old head is gone
+                    if self._the_factory_moved_the_head and state_head:
+                        result.merge_head = state_head
+                        self._the_factory_moved_the_head = False
                     self_heal_head = result.merge_head or state_head
                     merged_ok = await workflow.execute_activity(
                         force_merge_pr,
                         MergeCheckInput(project=params.project, pr_url=pr_url,
                                         **({"head": self_heal_head} if self_heal_head else {})),
                         start_to_close_timeout=timedelta(minutes=2), retry_policy=_RETRY)
+                    # A REFUSED PINNED MERGE HOLDS (ADR-0003): the commit that was checked is no
+                    # longer the head, or a rule holds it, so re-polling would wait out the merge
+                    # deadline on a refusal nobody reads.
+                    if not merged_ok and self_heal_head:
+                        return RunResult(
+                            ticket_id=result.ticket_id, state=JobState.ON_HOLD,
+                            pr_url=result.pr_url,
+                            note=(f"PR {pr_url} is mergeable but not landing — the forge refused "
+                                  f"the merge of the commit that was checked "
+                                  f"({self_heal_head[:12]}), so nothing was merged: the branch "
+                                  f"moved after the check, or a rule on the forge holds it. "
+                                  f"Check the pull request and continue the card."),
+                        )
                     # ACCEPTED IS NOT MERGED EITHER (#180): Done closes the card, so it follows
                     # the forge's READ of the pull request, never the request to merge it. On
                     # Azure DevOps this is a completion request, the one its `merge_pr` falls back
@@ -4131,6 +4157,7 @@ class JobWorkflow:
                 gate.get("said") or gate.get("instruction") or ""), passed)
         # …AND THE NEW HEAD IS READ AND DECIDED ON (the stop of 2026-12-12)
         if passed.code_changed is True:
+            self._the_factory_moved_the_head = True
             self._it_moves_soon()
             answered = await self._a_new_head_is_read(params, result, pr_url,
                                                       why=f"{who} {asked}",

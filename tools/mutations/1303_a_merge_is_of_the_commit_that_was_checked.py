@@ -34,8 +34,14 @@ MUTATIONS = [
      "        if False and not head:\n"),
 
     ("a forge that cannot arm a pinned merge does not hand the watch its checked head", MACHINE,
-     "            elif merges_at_once:\n                result.merge_head = head\n",
-     "            elif merges_at_once:\n                result.merge_head = \"\"\n"),
+     "        if merges_at_once:\n"
+     "            # NO MERGE WAS CALLED AND NOTHING WAS ARMED: this forge cannot hold an armed merge to\n"
+     "            # a named commit, so the watch lands the checked one when the forge reads it clean.\n"
+     "            result.merge_head = head\n",
+     "        if merges_at_once:\n"
+     "            # NO MERGE WAS CALLED AND NOTHING WAS ARMED: this forge cannot hold an armed merge to\n"
+     "            # a named commit, so the watch lands the checked one when the forge reads it clean.\n"
+     "            result.merge_head = \"\"\n"),
 
     ("the commit is not sent with the answer", VIEW,
      "    checked = [head] if head else []\n", "    checked = []\n"),
@@ -123,4 +129,35 @@ MUTATIONS = [
 
     ("an empty line of a diff raises again", "beeverforge/policy/loosened.py",
      "if raw and raw[0] in \"+- \" else", "if raw[:1] in \"+- \" else", LOOSENED),
+
+    ("a refused pinned self-heal is re-polled instead of holding", WORKFLOW,
+     "                    if not merged_ok and self_heal_head:\n"
+     "                        return RunResult(\n",
+     "                    if False and self_heal_head:\n"
+     "                        return RunResult(\n"),
+
+    ("a forge that cannot arm a pinned merge still says one was armed", MACHINE,
+     "        if merges_at_once:\n"
+     "            # NO MERGE WAS CALLED AND NOTHING WAS ARMED: this forge cannot hold an armed merge to\n",
+     "        if False:\n"
+     "            # NO MERGE WAS CALLED AND NOTHING WAS ARMED: this forge cannot hold an armed merge to\n"),
+
+    ("a GitHub pull request with no checks is withheld from its checked merge", WORKFLOW,
+     "                      and (not unverified or bool(result.merge_head))):\n",
+     "                      and not unverified):\n"),
+
+    ("the self-heal keeps the old head after the factory moved it", WORKFLOW,
+     "                    if self._the_factory_moved_the_head and state_head:\n"
+     "                        result.merge_head = state_head\n"
+     "                        self._the_factory_moved_the_head = False\n",
+     "                    if False and state_head:\n"
+     "                        result.merge_head = state_head\n"
+     "                        self._the_factory_moved_the_head = False\n"),
+
+    ("a person's adjust push does not replace the checked commit", WORKFLOW,
+     "        if passed.code_changed is True:\n"
+     "            self._the_factory_moved_the_head = True\n"
+     "            self._it_moves_soon()\n",
+     "        if passed.code_changed is True:\n"
+     "            self._it_moves_soon()\n"),
 ]

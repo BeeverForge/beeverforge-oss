@@ -20,25 +20,31 @@ MACHINE = "beeverforge/orchestrator/machine.py"
 MUTATIONS = [
     ("an adjust that pushed at the gate reads nothing", WORKFLOW,
      "        if passed.code_changed is True:\n"
+     "            self._the_factory_moved_the_head = True\n"
      "            self._it_moves_soon()\n"
      "            answered = await self._a_new_head_is_read(params, result, pr_url,\n",
      "        if False:\n"
+     "            self._the_factory_moved_the_head = True\n"
      "            self._it_moves_soon()\n"
      "            answered = await self._a_new_head_is_read(params, result, pr_url,\n"),
 
     ("an adjust that pushed nothing reads", WORKFLOW,
      "        if passed.code_changed is True:\n"
+     "            self._the_factory_moved_the_head = True\n"
      "            self._it_moves_soon()\n"
      "            answered = await self._a_new_head_is_read(params, result, pr_url,\n",
      "        if True:\n"
+     "            self._the_factory_moved_the_head = True\n"
      "            self._it_moves_soon()\n"
      "            answered = await self._a_new_head_is_read(params, result, pr_url,\n"),
 
     ("a repair that pushed on a person's pull request reads nothing", WORKFLOW,
      "                if rep.code_changed:\n"
+     "                    self._the_factory_moved_the_head = True\n"
      "                    self._it_moves_soon()\n"
      "                    answered = await self._a_new_head_is_read(\n",
      "                if False:\n"
+     "                    self._the_factory_moved_the_head = True\n"
      "                    self._it_moves_soon()\n"
      "                    answered = await self._a_new_head_is_read(\n"),
 
