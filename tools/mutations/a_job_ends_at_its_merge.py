@@ -65,25 +65,45 @@ MUTATIONS = [
      "        if not workflow.patched(f\"{_IT_MOVES_SOON}-1\"):\n", WATCH),
     ("a pass a person asked for pushes, and the watch stays slow", WORKFLOW,
      "        if passed.code_changed is True:\n"
-     "            self._the_factory_moved_the_head = True\n"
+     "            pushed = _the_head_a_pass_pushed(passed)\n"
+     "            if pushed:\n"
+     "                result.merge_head = pushed\n"
+     "                self._the_factory_moved_the_head = False\n"
+     "            else:\n"
+     "                self._the_factory_moved_the_head = True\n"
      "            self._it_moves_soon()\n",
      "        if passed.code_changed is True:\n"
-     "            self._the_factory_moved_the_head = True\n", WATCH),
+     "            pushed = _the_head_a_pass_pushed(passed)\n"
+     "            if pushed:\n"
+     "                result.merge_head = pushed\n"
+     "                self._the_factory_moved_the_head = False\n"
+     "            else:\n"
+     "                self._the_factory_moved_the_head = True\n", WATCH),
     ("a repair pushes, and the watch stays slow", WORKFLOW,
      "                if rep.code_changed:\n"
-     "                    self._the_factory_moved_the_head = True\n"
+     "                    pushed = _the_head_a_pass_pushed(rep)\n"
+     "                    if pushed:\n"
+     "                        result.merge_head = pushed\n"
+     "                        self._the_factory_moved_the_head = False\n"
+     "                    else:\n"
+     "                        self._the_factory_moved_the_head = True\n"
      "                    self._it_moves_soon()\n",
      "                if rep.code_changed:\n"
-     "                    self._the_factory_moved_the_head = True\n", WATCH),
+     "                    pushed = _the_head_a_pass_pushed(rep)\n"
+     "                    if pushed:\n"
+     "                        result.merge_head = pushed\n"
+     "                        self._the_factory_moved_the_head = False\n"
+     "                    else:\n"
+     "                        self._the_factory_moved_the_head = True\n", WATCH),
     ("a merge is ordered, and the watch stays slow", WORKFLOW,
      "                    self._it_moves_soon()\n                    result.auto_merge = True\n",
      "                    result.auto_merge = True\n", WATCH),
     ("the branch is updated, and the watch stays slow", WORKFLOW,
-     "                    ):\n"
-     "                        self._the_factory_moved_the_head = True\n"
+     "                        else:\n"
+     "                            self._the_factory_moved_the_head = True\n"
      "                        self._it_moves_soon()\n",
-     "                    ):\n"
-     "                        self._the_factory_moved_the_head = True\n"
+     "                        else:\n"
+     "                            self._the_factory_moved_the_head = True\n"
      "                        pass\n", WATCH),
     ("a person says the conflict is cleared, and the watch stays slow", WORKFLOW,
      "                    if act == \"resume\":\n                        self._it_moves_soon()",

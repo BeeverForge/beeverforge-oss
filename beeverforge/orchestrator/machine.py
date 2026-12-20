@@ -2549,6 +2549,10 @@ class JobRunner:
     #: requests it when the job's workflow is ended; `_unless_stopped` asks it before each step
     #: that reaches the forge or the board. None — every runner but a job's — asks nothing.
     stop: Stop | None = field(default=None, repr=False)
+    #: WHETHER A DURABLE WATCH FOLLOWS THIS RUN (`JobWorkflow`): True for the workflow's activity
+    #: and its remote box; False for the attended driver (`beeverforge run` and `poll`), which has
+    #: no workflow to land a merge a forge cannot arm pinned to a commit (#1303).
+    merge_watch: bool = True
 
     def hears(self, stop: Stop) -> None:
         """This runner, and its box, are told of `stop`. The box is given it only when it has a
@@ -6444,8 +6448,12 @@ class JobRunner:
                 f"workspace and continue the card.",
                 JobState.ON_HOLD, branch=branch, pr_url=pr,
             )
+        # NO DURABLE WATCH TO LAND A MERGE THE FORGE CANNOT ARM: the attended driver calls the
+        # forge in hand at the checked commit, so the pull request is not left open with nothing
+        # armed (#1303). A workflow hands it to the merge watch below instead.
+        merge_in_hand = merges_at_once and not self.merge_watch
         try:
-            if can_arm:
+            if can_arm or merge_in_hand:
                 self.forge.merge_pr(pr=pr, head=head)
             elif not merges_at_once:
                 self.forge.merge_pr(pr=pr)
@@ -6461,7 +6469,7 @@ class JobRunner:
                 f"PR {pr} could not be merged — needs a human:\n{exc}",
                 JobState.ON_HOLD, branch=branch, pr_url=pr,
             )
-        if merges_at_once:
+        if merges_at_once and self.merge_watch:
             # NO MERGE WAS CALLED AND NOTHING WAS ARMED: this forge cannot hold an armed merge to
             # a named commit, so the watch lands the checked one when the forge reads it clean.
             result.merge_head = head
@@ -6471,6 +6479,14 @@ class JobRunner:
                                       "when the forge reads it clean", url=pr)
             self._set_state(ticket, JobState.PR_OPEN, needs_person=False)
             return None
+        if merge_in_hand and not self.forge.pr_merged(pr=pr):
+            return self._hold(
+                ticket, owner,
+                f"PR {pr} merge was requested at the commit that was checked ({head[:12]}) and "
+                f"the forge has not completed it yet — check the pull request and continue the "
+                f"card.",
+                JobState.ON_HOLD, branch=branch, pr_url=pr,
+            )
         # merge_pr either merged NOW (CI green / no required checks) or ARMED auto-merge
         # (required CI still pending). Only claim MERGED when it truly is; otherwise hand the
         # durable workflow the CI-watch/repair/merge loop (ADR-0004) — a red CI gets fixed,

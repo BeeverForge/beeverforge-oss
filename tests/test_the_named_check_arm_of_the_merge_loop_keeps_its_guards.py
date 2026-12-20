@@ -10,7 +10,8 @@ merge-watch activities faked at the activity boundary:
   - a pull request no check has reported on (`unverified`) is not merged on the word of a check.
 
 Platform actions faked: head statuses (inside `pr_mergeable_state`), merge the pull request
-(`force_merge_pr`), update the description (`refresh_pr_description`).
+(`force_merge_pr`), read the head after a refusal (`pr_head_sha`), update the description
+(`refresh_pr_description`).
 """
 
 from __future__ import annotations
@@ -75,12 +76,16 @@ def _watch(*, mstate, ci=GREEN, lands=True, takes_effect=True):
         seen.append(f"at {inp.head}")
         return lands
 
+    @activity.defn(name="pr_head_sha")
+    async def head(inp) -> str:
+        return "c" * 40
+
     @activity.defn(name="refresh_pr_description")
     async def describe(inp) -> bool:
         seen.append("describe")
         return True
 
-    return seen, [status, read, mergeable, force, describe]
+    return seen, [status, read, mergeable, force, head, describe]
 
 
 def _start(env, activities, run_job):

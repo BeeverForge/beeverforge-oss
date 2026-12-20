@@ -1306,6 +1306,13 @@ class AzureReposForge(ForgeAdapter):
             opts["bypassReason"] = bypass
         return opts
 
+    #: A NAMED HEAD IS COMPLETED AT ONCE AND NEVER ARMED: auto-complete merges whatever the branch
+    #: holds when its policies pass, so a push after the check would go in unread. The job's own
+    #: merge therefore does not arm there either — the watch waits until this forge reads the
+    #: pull request clean and completes the checked commit pinned (`force_merge_pinned`).
+    arms_a_named_head = False
+    pins_its_merge_at_once = True
+
     def merge_pr(self, *, pr: str, repo: str = "", head: str = "") -> None:
         """Trigger the merge, on the `auto` policy only.
 

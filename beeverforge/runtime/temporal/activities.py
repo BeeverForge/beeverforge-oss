@@ -4633,12 +4633,45 @@ async def pr_mergeable_state(inp: MergeCheckInput) -> str:
 
 
 @activity.defn
-async def update_pr_branch(inp: MergeCheckInput) -> bool:
+async def update_pr_branch(inp: MergeCheckInput) -> str | bool:
     """Bring a BEHIND PR up to date with its base via GitHub's update-branch API, so auto-merge
     can proceed — the self-heal for a PR that keeps falling behind other developers' merges.
-    Best-effort: False on any error (the loop then escalates rather than looping forever)."""
+    Best-effort: `""` on any error (the loop then escalates rather than looping forever).
+
+    THE HEAD COMMIT THE UPDATE LEFT IS RETURNED when it can be read (`head_sha_of`), so the merge
+    watch pins the commit the factory itself pushed rather than whatever the forge reads on its
+    next poll (#1303); `"updated"` when the head could not be read. A history recorded before this
+    activity returned a string holds `True`/`False`, which the `bool` side of its annotation lets
+    Temporal decode; the workflow reads a truthy bool as "updated, head unknown", as it did."""
     forge = _forge_for(ProjectRegistry().get(inp.project))
-    return await asyncio.to_thread(lambda: forge.update_branch(pr=inp.pr_url))
+
+    def _do() -> str:
+        before = head_sha_of(forge, inp.pr_url)
+        if not forge.update_branch(pr=inp.pr_url):
+            return ""
+        # GITHUB'S UPDATE-BRANCH API ANSWERS WHEN ACCEPTED, NOT WHEN THE NEW COMMIT SHOWS: ask
+        # again while it still reads the head the update replaced, so a stale read never pins the
+        # commit the factory replaced (#1303).
+        for wait in (0, *getattr(forge, "_THE_PUSH_SHOWS", ())):
+            if wait:
+                time.sleep(wait)
+            left = head_sha_of(forge, inp.pr_url)
+            if left and (left != before or not before):
+                return left
+        return "updated"
+
+    return await asyncio.to_thread(_do)
+
+
+@activity.defn
+async def pr_head_sha(inp: MergeCheckInput) -> str:
+    """Read-only: the commit a pull request's head is at, or `""` when it cannot be read.
+
+    The merge watch asks this after a pinned merge was refused, to tell a branch that moved (the
+    commit checked is no longer the head: hold) from a passing refusal (a 502 or a rate limit: poll
+    again) (#1303). Worker (gh + creds)."""
+    forge = _forge_for(ProjectRegistry().get(inp.project))
+    return await asyncio.to_thread(head_sha_of, forge, inp.pr_url)
 
 
 @activity.defn

@@ -709,7 +709,7 @@ def drain_queued_effects(project, *, tracker_for, clock=None) -> int:
 
 
 def build_runner(project, issue: str, *, sandbox: str, image: str, review: bool, events=None,
-                 repo_key: str | None = None, change: int = 0):
+                 repo_key: str | None = None, change: int = 0, merge_watch: bool = True):
     """Assemble a JobRunner for one ticket: tracker + forge + agent + sandbox +
     reviewer + manifest + bot identity, credentials from env. `events` overrides the
     default journal (e.g. a Tee that also streams to stdout in a Fargate task).
@@ -814,6 +814,7 @@ def build_runner(project, issue: str, *, sandbox: str, image: str, review: bool,
         # to a NullNotifier and was dropped, silently, unless a global Telegram happened to be set.
         # The instruction was written down and not followed, in the file that wrote it.
         notifier=notifier_for_project(project),
+        merge_watch=merge_watch,
     )
 
 

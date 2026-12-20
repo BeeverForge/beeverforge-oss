@@ -70,6 +70,7 @@ from beeverforge.runtime.temporal.activities import (
     onboard_product,
     open_review_loop,
     pr_ended_by,
+    pr_head_sha,
     pr_mergeable_state,
     preflight_check,
     preview_down,
@@ -209,7 +210,7 @@ WORKER_ACTIVITIES = [
     # the poller's own pause, said out loud — an activity the workflow calls on a
     # tick nobody is watching, which is exactly the shape that must be registered
     announce_rate_pause,
-    pr_mergeable_state, update_pr_branch, force_merge_pr,
+    pr_mergeable_state, pr_head_sha, update_pr_branch, force_merge_pr,
     # #68 — the three answers to a human-gated merge. REGISTERED, not just defined:
     # an activity the worker does not know about fails at the moment a human finally
     # answers the gate, hours later, with an unknown-activity-type error.

@@ -124,6 +124,7 @@ with workflow.unsafe.imports_passed_through():
         onboard_product,
         open_review_loop,
         pr_ended_by,
+        pr_head_sha,
         pr_mergeable_state,
         preflight_check,
         preview_down,
@@ -280,6 +281,16 @@ with workflow.unsafe.imports_passed_through():
 # until the sandbox is externalized (Fargate) and the job is split into finer,
 # individually-idempotent activities. Fail loud instead.
 _ONCE = RetryPolicy(maximum_attempts=1)
+
+
+def _the_head_a_pass_pushed(passed: RunResult) -> str:
+    """The last commit a factory pass's own account names (`PassAccount.head`), or "" when the
+    pass names none — an older box, whose result falls back to the next clean read as before."""
+    for row in reversed(passed.agent_passes or []):
+        head = getattr(row, "head", "") or ""
+        if head:
+            return head
+    return ""
 
 
 def _who_is_named(parked: RunResult, author: str) -> str:
@@ -3617,7 +3628,12 @@ class JobWorkflow:
                 # A NEW HEAD ON A PULL REQUEST A PERSON HOLDS IS READ AND DECIDED ON (the stop of
                 # 2026-12-12) — the same path an adjust takes
                 if rep.code_changed:
-                    self._the_factory_moved_the_head = True
+                    pushed = _the_head_a_pass_pushed(rep)
+                    if pushed:
+                        result.merge_head = pushed
+                        self._the_factory_moved_the_head = False
+                    else:
+                        self._the_factory_moved_the_head = True
                     self._it_moves_soon()
                     answered = await self._a_new_head_is_read(
                         params, result, pr_url,
@@ -3667,12 +3683,22 @@ class JobWorkflow:
                     rebases += 1
                     self._merge_wait = {"pr_url": pr_url, "auto": bool(result.auto_merge),
                                         "note": f"behind the base — updating branch ({rebases})"}
-                    if await workflow.execute_activity(
+                    updated = await workflow.execute_activity(
                         update_pr_branch,
                         MergeCheckInput(project=params.project, pr_url=pr_url),
                         start_to_close_timeout=timedelta(minutes=2), retry_policy=_RETRY,
-                    ):
-                        self._the_factory_moved_the_head = True
+                    )
+                    if updated:
+                        # THE HEAD THE UPDATE LEFT IS PINNED NOW when the activity could name it;
+                        # an old history's `True`, or an unreadable head, falls back to the next
+                        # clean read's head as before (#1303)
+                        moved = (updated if isinstance(updated, str) and updated != "updated"
+                                 else "")
+                        if moved:
+                            result.merge_head = moved
+                            self._the_factory_moved_the_head = False
+                        else:
+                            self._the_factory_moved_the_head = True
                         self._it_moves_soon()
                     await self._rest(_CI_POLL, heard)  # let the update re-trigger CI
                 elif mstate == "dirty":
@@ -3736,23 +3762,29 @@ class JobWorkflow:
                         MergeCheckInput(project=params.project, pr_url=pr_url,
                                         **({"head": self_heal_head} if self_heal_head else {})),
                         start_to_close_timeout=timedelta(minutes=2), retry_policy=_RETRY)
-                    # A REFUSED PINNED MERGE HOLDS (ADR-0003): the commit that was checked is no
-                    # longer the head, or a rule holds it, so re-polling would wait out the merge
-                    # deadline on a refusal nobody reads. A refusal because the pull request
-                    # already merged or closed in between is not that: the forge's own word wins,
-                    # and the top of the loop ends the job instead of holding it.
+                    # A REFUSED PINNED MERGE HOLDS ONLY WHEN THE BRANCH MOVED (ADR-0003): a
+                    # passing forge error (a 502, a rate limit) is polled again within the
+                    # deadline, as the self-heal always did. A refusal because the pull request
+                    # already merged or closed in between is the forge's own word winning: the top
+                    # of the loop settles the job instead of holding it.
                     if not merged_ok and self_heal_head:
                         if await self._pr_status(params, pr_url) != "open":
                             continue  # it landed or ended meanwhile: top of the loop says so
-                        return RunResult(
-                            ticket_id=result.ticket_id, state=JobState.ON_HOLD,
-                            pr_url=result.pr_url,
-                            note=(f"PR {pr_url} is mergeable but not landing — the forge refused "
-                                  f"the merge of the commit that was checked "
-                                  f"({self_heal_head[:12]}), so nothing was merged: the branch "
-                                  f"moved after the check, or a rule on the forge holds it. "
-                                  f"Check the pull request and continue the card."),
-                        )
+                        now_head = await workflow.execute_activity(
+                            pr_head_sha,
+                            MergeCheckInput(project=params.project, pr_url=pr_url),
+                            start_to_close_timeout=timedelta(minutes=2), retry_policy=_RETRY)
+                        if now_head and now_head != self_heal_head:
+                            note = (f"PR {pr_url} is mergeable but not landing — the forge "
+                                    f"refused the merge of the commit that was checked "
+                                    f"({self_heal_head[:12]}), so nothing was merged: the branch "
+                                    f"moved after the check. Check the pull request and continue "
+                                    f"the card.")
+                            held = result.model_copy(update={"state": JobState.ON_HOLD,
+                                                             "note": note})
+                            held.merge_refused = True
+                            self._refused_merge = result
+                            return held
                     # ACCEPTED IS NOT MERGED EITHER (#180): Done closes the card, so it follows
                     # the forge's READ of the pull request, never the request to merge it. On
                     # Azure DevOps this is a completion request, the one its `merge_pr` falls back
@@ -4161,7 +4193,12 @@ class JobWorkflow:
                 gate.get("said") or gate.get("instruction") or ""), passed)
         # …AND THE NEW HEAD IS READ AND DECIDED ON (the stop of 2026-12-12)
         if passed.code_changed is True:
-            self._the_factory_moved_the_head = True
+            pushed = _the_head_a_pass_pushed(passed)
+            if pushed:
+                result.merge_head = pushed
+                self._the_factory_moved_the_head = False
+            else:
+                self._the_factory_moved_the_head = True
             self._it_moves_soon()
             answered = await self._a_new_head_is_read(params, result, pr_url,
                                                       why=f"{who} {asked}",

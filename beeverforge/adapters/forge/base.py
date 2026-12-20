@@ -437,8 +437,9 @@ class ForgeAdapter(Protocol):
         not held to a commit — GitHub checks `expectedHeadOid` when it is enabled, and a writer's
         later push keeps it armed — so `GitHubForge` says `arms_a_named_head = False` and
         `pins_its_merge_at_once = True`; the machine does not arm there, and the merge watch lands
-        the checked head at once when its checks pass. Azure DevOps arms no pinned head and the
-        watch's pinned merge completes at once there too.
+        the checked head at once when its checks pass. Azure DevOps cannot arm a pinned merge
+        either, so the machine does not arm auto-complete there and the watch completes the checked
+        head at once when the policies pass.
 
         `repo` DISAMBIGUATES A BARE REF, AND A PULL REQUEST THAT NAMES ITS OWN REPOSITORY WINS
         OVER IT. That is not a design choice, it is what both vendors do, measured on both

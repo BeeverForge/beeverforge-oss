@@ -26,22 +26,31 @@ ACT = "beeverforge/runtime/temporal/activities.py"
 
 MUTATIONS = [
     ("the job's merge names no commit", MACHINE,
-     "            if can_arm:\n                self.forge.merge_pr(pr=pr, head=head)\n",
-     "            if can_arm:\n                self.forge.merge_pr(pr=pr)\n"),
+     "            if can_arm or merge_in_hand:\n                self.forge.merge_pr(pr=pr, head=head)\n",
+     "            if can_arm or merge_in_hand:\n                self.forge.merge_pr(pr=pr)\n"),
 
     ("the job's merge silently merges unpinned when the commit cannot be read", MACHINE,
      "        if (can_arm or merges_at_once) and not head:\n",
      "        if False and not head:\n"),
 
     ("a forge that cannot arm a pinned merge does not hand the watch its checked head", MACHINE,
-     "        if merges_at_once:\n"
+     "        if merges_at_once and self.merge_watch:\n"
      "            # NO MERGE WAS CALLED AND NOTHING WAS ARMED: this forge cannot hold an armed merge to\n"
      "            # a named commit, so the watch lands the checked one when the forge reads it clean.\n"
      "            result.merge_head = head\n",
-     "        if merges_at_once:\n"
+     "        if merges_at_once and self.merge_watch:\n"
      "            # NO MERGE WAS CALLED AND NOTHING WAS ARMED: this forge cannot hold an armed merge to\n"
      "            # a named commit, so the watch lands the checked one when the forge reads it clean.\n"
      "            result.merge_head = \"\"\n"),
+
+    ("a runner with no durable watch leaves the checked commit unmerged", MACHINE,
+     "        merge_in_hand = merges_at_once and not self.merge_watch\n",
+     "        merge_in_hand = False\n"),
+
+    ("the attended driver keeps the durable watch it does not have", "beeverforge/cli.py",
+     "    runner = build_runner(view, issue, sandbox=sandbox, image=image, review=review,\n"
+     "                          merge_watch=False)",
+     "    runner = build_runner(view, issue, sandbox=sandbox, image=image, review=review)"),
 
     ("the commit is not sent with the answer", VIEW,
      "    checked = [head] if head else []\n", "    checked = []\n"),
@@ -112,6 +121,10 @@ MUTATIONS = [
      "        if head:\n            client.call(\"PATCH\", path, body={\n",
      "        if False:\n            client.call(\"PATCH\", path, body={\n"),
 
+    ("Azure DevOps arms auto-complete for the job's own merge instead of the watch", AZURE,
+     "    pins_its_merge_at_once = True\n",
+     "    pins_its_merge_at_once = False\n"),
+
     ("the job's whole log is read beside its failed step's", AZURE,
      "        chosen.extend(tasks or failed_in)\n",
      "        chosen.extend(failed_in)\n", LOG),
@@ -150,7 +163,7 @@ MUTATIONS = [
      "                            continue  # it landed or ended meanwhile: top of the loop says so\n"),
 
     ("a forge that cannot arm a pinned merge still says one was armed", MACHINE,
-     "        if merges_at_once:\n"
+     "        if merges_at_once and self.merge_watch:\n"
      "            # NO MERGE WAS CALLED AND NOTHING WAS ARMED: this forge cannot hold an armed merge to\n",
      "        if False:\n"
      "            # NO MERGE WAS CALLED AND NOTHING WAS ARMED: this forge cannot hold an armed merge to\n"),
@@ -169,8 +182,71 @@ MUTATIONS = [
 
     ("a person's adjust push does not replace the checked commit", WORKFLOW,
      "        if passed.code_changed is True:\n"
-     "            self._the_factory_moved_the_head = True\n"
+     "            pushed = _the_head_a_pass_pushed(passed)\n"
+     "            if pushed:\n"
+     "                result.merge_head = pushed\n"
+     "                self._the_factory_moved_the_head = False\n"
+     "            else:\n"
+     "                self._the_factory_moved_the_head = True\n"
      "            self._it_moves_soon()\n",
      "        if passed.code_changed is True:\n"
+     "            self._the_factory_moved_the_head = True\n"
      "            self._it_moves_soon()\n"),
+
+    ("a CI repair's pushed head does not replace the checked commit", WORKFLOW,
+     "                if rep.code_changed:\n"
+     "                    pushed = _the_head_a_pass_pushed(rep)\n"
+     "                    if pushed:\n"
+     "                        result.merge_head = pushed\n"
+     "                        self._the_factory_moved_the_head = False\n"
+     "                    else:\n"
+     "                        self._the_factory_moved_the_head = True\n",
+     "                if rep.code_changed:\n"
+     "                    self._the_factory_moved_the_head = True\n"),
+
+    ("the update-branch activity does not return the head it left", ACT,
+     "        for wait in (0, *getattr(forge, \"_THE_PUSH_SHOWS\", ())):\n"
+     "            if wait:\n"
+     "                time.sleep(wait)\n"
+     "            left = head_sha_of(forge, inp.pr_url)\n"
+     "            if left and (left != before or not before):\n"
+     "                return left\n"
+     "        return \"updated\"\n",
+     "        return \"updated\"\n"),
+
+    ("the update-branch head is not pinned by the self-heal", WORKFLOW,
+     "                        moved = (updated if isinstance(updated, str) and updated != \"updated\"\n"
+     "                                 else \"\")\n"
+     "                        if moved:\n"
+     "                            result.merge_head = moved\n"
+     "                            self._the_factory_moved_the_head = False\n",
+     "                        moved = \"\"\n"
+     "                        if moved:\n"
+     "                            result.merge_head = moved\n"
+     "                            self._the_factory_moved_the_head = False\n"),
+
+    ("a passing refusal on a pinned self-heal holds as if the branch moved", WORKFLOW,
+     "                        if now_head and now_head != self_heal_head:\n",
+     "                        if self_heal_head:\n"),
+
+    ("a moved branch on a pinned self-heal is re-polled instead of holding", WORKFLOW,
+     "                        if now_head and now_head != self_heal_head:\n",
+     "                        if now_head == self_heal_head:\n"),
+
+    ("the refused pinned hold drops the live result's branch and fields", WORKFLOW,
+     "                            held = result.model_copy(update={\"state\": JobState.ON_HOLD,\n"
+     "                                                             \"note\": note})\n",
+     "                            held = RunResult(ticket_id=result.ticket_id,\n"
+     "                                             state=JobState.ON_HOLD, pr_url=result.pr_url,\n"
+     "                                             note=note)\n"),
+
+    ("the refused pinned hold does not mark itself for the resume", WORKFLOW,
+     "                            held.merge_refused = True\n",
+     "                            held.merge_refused = False\n"),
+
+    ("the refused pinned hold drops the live result the resume re-enters with", WORKFLOW,
+     "                            self._refused_merge = result\n"
+     "                            return held",
+     "                            self._refused_merge = None\n"
+     "                            return held"),
 ]
