@@ -66,6 +66,9 @@ def _deployment(root: Path, monkeypatch) -> Path:
     for key, value in IDENTITY:
         monkeypatch.setenv(key, value)
     monkeypatch.setenv("BEEVERFORGE_REPO_CACHE", str(root / "checkouts"))
+    from beeverforge import box_prove
+
+    monkeypatch.setattr(box_prove, "PROOF_DIR", root / "proofs")
     return root
 
 
@@ -160,10 +163,13 @@ def _hosted_started(local_started: Path, monkeypatch, *, existing: bool = False,
     repository by the doubled forge."""
     forge = _CreatingForge(_context_bare(), existing=existing, refusal=refusal)
     from beeverforge.adapters.forge import registry as forges
-    from beeverforge.product import onboard
+    from beeverforge.product import before_code, onboard
 
     monkeypatch.setattr(forges, "build_forge", lambda *a, **kw: forge)
     monkeypatch.setattr(onboard, "_context_token", lambda _project: None)
+    # the code repository's URL is the doubled forge's; reading a manifest from it is not this
+    # test's question (there is no checkout behind the URL)
+    monkeypatch.setattr(before_code, "_waiting", lambda _project: ())
     row = _registry(local_started)["myapp"]
     row["repo_path"] = ""
     row["tracker"] = {"kind": "github", "repo": None, "options": {}}
@@ -229,6 +235,30 @@ def test_a_named_template_is_the_one_the_forge_is_asked_for(local_started, monke
     assert out.ok, out.message
     assert forge.calls[0]["template"] == "acme/service-template"
     assert out.data["template"] == "acme/service-template" and out.data["plan"]["empty"] is False
+
+
+def test_a_repository_in_another_organisation_is_refused_before_anything_is_created(
+        local_started, monkeypatch, onboarding):
+    forge = _hosted(local_started, monkeypatch, onboarding)
+
+    out = _act("product_first_source", project="myapp", repo_path="other/myapp", create=True,
+               language="Python", framework="FastAPI", build="pip install -e .")
+
+    assert out.code == base.INVALID and "organisation" in out.message, out.message
+    assert forge.calls == [] and _registry(local_started)["myapp"]["repo_path"] == ""
+
+
+def test_on_this_machine_create_makes_the_repository_at_the_path_named(
+        local_started, monkeypatch, onboarding):
+    where = local_started / "new-code"
+    assert not where.exists()
+
+    out = _act("product_first_source", project="myapp", repo_path=str(where), create=True,
+               language="Python", framework="FastAPI", build="pip install -e .")
+
+    assert out.ok and out.data["created"], out.message
+    assert (where / ".git").is_dir(), "no git repository was made at the path"
+    assert _registry(local_started)["myapp"]["repo_path"] == str(where)
 
 
 def test_a_credential_that_cannot_create_is_refused_by_name_and_nothing_is_recorded(
@@ -315,7 +345,7 @@ def test_the_person_names_only_what_the_document_does_not(tmp_path, monkeypatch,
     assert out.ok, out.message
     assert out.data["plan"]["holds"] == {"language": "Python", "framework": "FastAPI",
                                          "build": "pip install -e ."}
-    assert "document" in out.data["plan"]["sources"]["language"]
+    assert "architecture.md" in out.data["plan"]["sources"]["language"]
     assert "person" in out.data["plan"]["sources"]["framework"] or \
         "named" in out.data["plan"]["sources"]["framework"]
 
@@ -362,12 +392,16 @@ def test_the_breakdown_waits_for_the_box_proof_and_names_the_missing_step(
     assert breaking.start_now(project, 1, actor="ana", asked_for=True) == breaking.WAITS
 
     from beeverforge.box_prove import Proof, save
+    from beeverforge.registry import ProjectRegistry
 
     save(Proof(project="myapp", image="img:1", ok=True, findings=[]))
-    ready = _act("product_break_down", project="myapp", number="1", yes=True)
-    # the row still asks the corpus first through the real module; a refusal not about the box
-    # proves the box wait is gone
-    assert not (ready.code == base.CONFLICT and "box" in ready.message.lower()), ready.message
+    from beeverforge.product.before_code import onboarding_missing_step
+
+    project = ProjectRegistry().get("myapp")
+    assert onboarding_missing_step(project) == "", "a proven box still waits"
+    from beeverforge.product.before_code import breakdown_wait
+
+    assert breakdown_wait(project, 1, "en") == "", "the breakdown still waits after the proof"
 
 
 # ── 4. both transports ─────────────────────────────────────────────────────────────────────────
