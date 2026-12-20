@@ -59,6 +59,16 @@ def test_the_run_the_issue_measured_fits_and_a_crashed_job_still_holds_a_day():
     assert JOB_MARKER_MAX_AGE == 24 * HOUR
 
 
+def test_the_configuration_page_scopes_the_kept_run_to_a_local_box():
+    """A remote box's runner is not this worker's and keeps nothing this way
+    (`workflow._an_attempt_past_its_limit` returns None for it), so the page says so."""
+    page = (Path(__file__).parents[1] / "docs" / "configuration.md").read_text(encoding="utf-8")
+    paragraph = next(p for p in page.split("\n\n") if p.startswith("**A whole run has a limit"))
+    flat = " ".join(paragraph.split())
+    assert "A run on a local box that goes past it" in flat
+    assert "an attempt on a remote box is not kept this way" in flat
+
+
 @pytest.mark.owns_its_engine
 async def test_a_job_in_flight_at_the_upgrade_replays_under_the_new_ceiling(monkeypatch,
                                                                             _gate_fresh):

@@ -7,6 +7,7 @@ in the box its successor used. Each row undoes one term of the sum or one part o
 
 ACTIVITIES = "beeverforge/runtime/temporal/activities.py"
 TIMEOUTS = "beeverforge/adapters/sandbox/timeouts.py"
+DOCS = "docs/configuration.md"
 
 TEST = "tests/test_one_attempt_of_a_job_works_at_a_time.py"
 SUM = TEST + "::test_the_ceiling_is_the_sum_of_the_walls_the_run_really_gives_its_steps"
@@ -31,6 +32,9 @@ MUTATIONS = [
     ("the launcher gives up before the pipeline it waits for", TIMEOUTS,
      "LAUNCHER_TIMEOUT = pipeline_seconds() + _BOX_OVERHEAD\n",
      "LAUNCHER_TIMEOUT = AGENT_TIMEOUT + _BOX_OVERHEAD\n", SUM),
+    ("the page promises a kept run on a remote box too", DOCS,
+     "A run on a local box that goes past it is ended", "A run that goes past it is ended",
+     TEST + "::test_the_configuration_page_scopes_the_kept_run_to_a_local_box"),
 
     ("THE FINDING: a new attempt starts beside the earlier one", ACTIVITIES, _WAIT, "", ENDS),
     ("an attempt's thread is not seen at work", ACTIVITIES,
