@@ -1908,6 +1908,13 @@ def _changed_nothing(ticket: Ticket, branch: str, finding: RefinementFinding | N
             f"no reason, so “{title}” has no change delivered and no pull request.{left}")
 
 
+def _cut_twice(res: AgentRunResult) -> bool:
+    """Whether a pass's session was continued once after ending with no result event and ended
+    the same way again (#1125). A plan, a build or a repair cut twice says nothing about the work:
+    it is not continued again, and the card parks with the stream's note."""
+    return not res.ok and not res.walled and res.missed_results >= 2
+
+
 def _finding_of(res: AgentRunResult) -> RefinementFinding | None:
     """The builder's missing-material block in its FINAL message, or None — every credential in its
     words shown as withheld (#197), because the finding reaches the card and the hold note.
@@ -3361,6 +3368,21 @@ class JobRunner:
                         ticket, plan_result.pause_reason, plan_result.retry_at, branch=branch,
                         ws=ws, resume_handle=plan_result.resume_handle,
                     )
+                # A PLANNER CUT TWICE WITHOUT AN ANSWER IS NOT A PLAN (#1125): the adapter
+                # continued its session once and the harness died again, and its answer is the
+                # stream's note, not a plan to build from. Park as a failed executor pass does,
+                # keeping the session a person's Resume goes on from. A planner that reported an
+                # error, or exited non-zero on another harness, still builds from its summary as
+                # before; a walled planner on a harness whose CLI holds it read-only runs on, as
+                # on main (#788).
+                if _cut_twice(plan_result):
+                    handle = self._preserve_for_hold(ticket, ws, plan_result.resume_handle)
+                    why = (self._effort_reason() if self._over_effort()
+                           else f"agent stopped: {_without_credentials(plan_result.summary)}")
+                    return self._hold(
+                        ticket, owner, why, JobState.ON_HOLD, branch=branch,
+                        resume_handle=handle, spent_turns=self._turns,
+                    )
                 ctx.plan = (plan_result.summary or plan_result.raw_output or "").strip()
                 plan_cost = plan_result.cost_usd or 0.0
                 self._emit(ticket, "note", f"plan ready: {_without_credentials(ctx.plan)[:200]}",
@@ -3456,6 +3478,8 @@ class JobRunner:
             # decisions, not debugging (the BeeverForge essence).
             rec = 0
             while (not agent_result.ok and agent_result.pause_reason is None
+                   # its session was continued already, and the harness died again (#1125)
+                   and not _cut_twice(agent_result)
                    and rec < self.manifest.recovery_max_attempts
                    and not self._over_effort()):
                 rec += 1
@@ -3564,6 +3588,14 @@ class JobRunner:
                 if rep.pause_reason:
                     return self._paused(ticket, rep.pause_reason, rep.retry_at, branch=branch,
                                         ws=ws, resume_handle=rep.resume_handle)
+                if _cut_twice(rep):
+                    handle = self._preserve_for_hold(ticket, ws, rep.resume_handle)
+                    why = (self._effort_reason() if self._over_effort()
+                           else f"agent stopped: {_without_credentials(rep.summary)}")
+                    return self._hold(
+                        ticket, owner, why, JobState.ON_HOLD, branch=branch,
+                        resume_handle=handle, spent_turns=self._turns,
+                    )
                 self._commit(ws, ticket)
                 passes.append(PassAccount(kind=f"gate repair {attempts}", words=_pass_words(rep),
                                           head=self._head(ws)))
