@@ -12840,6 +12840,31 @@ async def _onboard(*, project: str, by: Actor, sources: object = None, with_prev
                 repositories=None if joined else repos, repos=None, context=None, run=None)
 
 
+async def _onboard_status(*, project: str, by: Actor, run: str = "") -> Outcome:
+    """How an onboarding of this project stands: the run named by `run`, or the latest (#215).
+
+    THE RECORD THE RUN KEEPS (`onboarding/job.py`), so it answers the same for a run in somebody's
+    shell and for one on the worker, while it runs and after its process is gone. It starts
+    nothing and asks no engine. A project never onboarded is an answer, `onboarding` null, and not
+    a refusal: a screen asks this of every project."""
+    import asyncio
+
+    from beeverforge.onboarding import job
+
+    found, bad = _project(project)
+    if bad:
+        return bad
+    asked = (run or "").strip()
+    said = await asyncio.to_thread(job.read_record, found, asked)
+    if said is None and asked:
+        return refused(NOT_FOUND, f"no onboarding {asked!r} of {found.name} is on record: the last "
+                                  f"{job.KEPT} are kept. Ask without one for the latest.",
+                       project=found.name)
+    if said is None:
+        return done(f"no onboarding of {found.name} is on record.", onboarding=None)
+    return done(job.sentence(said), onboarding=said)
+
+
 # ── a project's own settings, and its removal (#741) ────────────────────────────────────────────
 #
 # THE REGISTRY IS READ PER RUN, so each of these takes effect on the next job with no restart —
@@ -16844,6 +16869,18 @@ CATALOG: dict[str, ActionSpec] = {
                                "deployment runs",
                     "skip_context": "only the source repositories — leave the context "
                                     "repository and its backfill for later"},
+        ),
+        ActionSpec(
+            name="onboard_status",
+            summary="how an onboarding stands, while it runs and after — each repository's steps, "
+                    "what it is doing now, and what its agent passes cost",
+            run=_onboard_status,
+            refuses=(NOT_FOUND,),
+            required=("project",),
+            optional=("run",),
+            needs_admin=False,
+            needs_code=False,
+            params={"run": "which onboarding, by its id — default: the latest"},
         ),
     )
 }

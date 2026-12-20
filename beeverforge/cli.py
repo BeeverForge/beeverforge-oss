@@ -2277,7 +2277,39 @@ def _handover_lines(name: str, *, proposed: bool) -> list[str]:
             f"when a ticket can run."]
 
 
-@app.command("onboard")
+class _OnboardOrItsStatus(typer.core.TyperCommand):
+    """`onboard <project>` is the onboarding, and `onboard status <project>` reads how one stands:
+    a command of its own, `onboard-status`, so whatever walks the commands sees it. A project that
+    is itself named `status` is onboarded with an option first: `onboard --yes status`."""
+
+    def make_context(self, info_name, args, parent=None, **extra):
+        if args[:1] == ["status"]:
+            status = parent.command.get_command(parent, "onboard-status")
+            return status.make_context("onboard status", args[1:], parent=parent, **extra)
+        return super().make_context(info_name, args, parent=parent, **extra)
+
+
+@app.command("onboard-status", hidden=True)
+def onboard_status_cmd(
+    name: str = typer.Argument(..., help="the registered project"),
+    run: str = typer.Argument("", help="an onboarding's id (default: the latest)"),
+) -> None:
+    """How an onboarding stands, while it runs and after: `beeverforge onboard status <project>`.
+
+    Each repository with the step it is at, what is being done now, and what the agent passes cost
+    so far. It reads the record the run keeps and starts nothing."""
+    from beeverforge.onboarding import job
+
+    outcome = _perform("onboard_status", project=name, run=run)
+    if not outcome.ok:
+        typer.echo(f"✗ {outcome.message}")
+        raise typer.Exit(2)
+    said = outcome.data["onboarding"]
+    for line in job.lines(said) if said else [outcome.message]:
+        typer.echo(line)
+
+
+@app.command("onboard", cls=_OnboardOrItsStatus)
 @speaks_plainly("onboard that repository")
 def onboard_cmd(
     name: str,
@@ -2307,7 +2339,10 @@ def onboard_cmd(
 
     A product that spans repositories (front + back) names them with --source; each gets its
     own manifest, its own proof and its own pull request, which is exactly how the runtime
-    treats them (a card runs against ITS repository's box)."""
+    treats them (a card runs against ITS repository's box).
+
+    `beeverforge onboard status <project>` says from any terminal how it stands, while it runs
+    and after."""
     from beeverforge.actions.base import INVALID, NOT_FOUND
     from beeverforge.onboarding import onboard
 

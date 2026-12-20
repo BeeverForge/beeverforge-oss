@@ -61,19 +61,24 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import beeverforge.onboarding.job as job
 from beeverforge import gitpin, namespace
 from beeverforge.onboarding.starter import RECORDS_IN_CODE_SAID, RECORDS_IN_CONTEXT_SAID
 from beeverforge.util import yaml_io
 
 if TYPE_CHECKING:
     from beeverforge.onboarding.preview_propose import Outcome as PreviewOutcome
-    from beeverforge.onboarding.spend import Spend
+    from beeverforge.onboarding.spend import Pass, Spend
 
 log = logging.getLogger("beeverforge.onboarding.onboard")
 
 #: What the caller sees per stage: ("start"|"line"|"done", text). The CLI streams it; a test
-#: collects it. Same shape `box prove` already uses.
+#: collects it. Same shape `box prove` already uses. A repository also says which of its steps it
+#: is at, ("step", name), for the run's record (`job.py`).
 StageFn = Callable[[str, str], None]
+
+#: Who is told of each of the backfill's agent passes, as it starts and as it ends (`spend.Pass`).
+PassFn = Callable[["Pass"], None]
 
 
 @dataclass
@@ -187,6 +192,7 @@ def onboard_source_repo(project, repo: str, *, sandbox: str = "container",
     token = forge_token_for(view) or deployment_forge_token(view)
     forge = build_forge(view, token=token)
 
+    _say(stream, "step", READ)
     _say(stream, "start", f"{repo}: cloning")
     url = clone_url_for(view, repo, token=token)
     checkout, why = clone_for_proposal(clone_url=url)
@@ -195,6 +201,7 @@ def onboard_source_repo(project, repo: str, *, sandbox: str = "container",
         return out
     try:
         base = default_branch(checkout)
+        _say(stream, "step", MANIFEST)
 
         # WHERE THIS REPOSITORY KEEPS ITS FOLDER (#265): a repository on `.openfactory/` is
         # written — and proposed — there, never handed a second manifest under `.beeverforge/`.
@@ -264,6 +271,7 @@ def onboard_source_repo(project, repo: str, *, sandbox: str = "container",
                              default_flow_style=False), encoding="utf-8")
 
         _go_on(abandoned, f"proving {repo}'s box")
+        _say(stream, "step", PROOF)
         _say(stream, "start", f"{repo}: proving the box on its own manifest")
         stood = _on_record(key)
         out.proof, out.proof_failures, out.proof_advisories = _prove_in_box(
@@ -276,6 +284,7 @@ def onboard_source_repo(project, repo: str, *, sandbox: str = "container",
         # nothing
         out.proof_changed = _on_record(key) != stood
 
+        _say(stream, "step", MAP)
         _say(stream, "start", f"{repo}: measuring the module map")
         out.modules = _map_size(checkout)
         _go_on(abandoned, f"proposing anything to {repo}")
@@ -292,6 +301,7 @@ def onboard_source_repo(project, repo: str, *, sandbox: str = "container",
                           f"(proof: {out.proof})")
             return out
 
+        _say(stream, "step", PULL_REQUEST)
         _say(stream, "start", f"{repo}: opening the pull request")
         first, extras = wanted[0], wanted[1:]
         # `env apply --pr` proposes the manifest on its own branch; two open reviews declaring
@@ -494,7 +504,8 @@ class ContextOutcome:
 
 def onboard_product_context(project, *, sources: list[str], stream: StageFn | None = None,
                             records_folder: bool = False,
-                            abandoned: threading.Event | None = None) -> ContextOutcome:
+                            abandoned: threading.Event | None = None,
+                            passes: PassFn | None = None) -> ContextOutcome:
     """The context box: use the repository, backfill it, propose it — one PR.
 
     BOTH SHAPES, because a deployment has both at once — an enterprise organisation keeps a
@@ -585,7 +596,7 @@ def onboard_product_context(project, *, sources: list[str], stream: StageFn | No
 
         _say(stream, "start", "context: the backfill — reading the source repository")
         out.backfill, written = _backfill(project, docs_clone, stream=stream, sources=sources,
-                                          abandoned=abandoned)
+                                          abandoned=abandoned, passes=passes)
         out.documents = written
         _go_on(abandoned, f"proposing anything to {docs_repo}")
 
@@ -1189,7 +1200,8 @@ def _demoted(body: str) -> str:
 
 def _backfill(project, docs_clone: Path, *, stream: StageFn | None,
               sources: list[str] | None = None,
-              abandoned: threading.Event | None = None) -> tuple[str, list[str]]:
+              abandoned: threading.Event | None = None,
+              passes: PassFn | None = None) -> tuple[str, list[str]]:
     """Survey + the repository's own history + (when possible) one citation-checked agent pass —
     for EVERY source repository the product declares.
 
@@ -1206,7 +1218,10 @@ def _backfill(project, docs_clone: Path, *, stream: StageFn | None,
     over a repository it did not clone. A single-source product gets exactly what it got before —
     the same sentence, the same files — so the ordinary case pays nothing for the multirepo one.
     The documents are written BEFORE the maps and the concepts, as before: they are the contract,
-    the bundles are the richer half, and a failure in the second must never cost the first."""
+    the bundles are the richer half, and a failure in the second must never cost the first.
+
+    `passes` is told of each agent pass as it starts and as it ends (#215): these are the longest
+    part of an onboarding, and nothing was said while they ran."""
     import shutil as _shutil
 
     from beeverforge.adapters.forge.registry import clone_url_for, repo_of
@@ -1214,7 +1229,7 @@ def _backfill(project, docs_clone: Path, *, stream: StageFn | None,
     from beeverforge.onboarding import context as ctx
     from beeverforge.onboarding.history import read_history
     from beeverforge.onboarding.propose_manifest import clone_for_proposal
-    from beeverforge.onboarding.spend import Spend
+    from beeverforge.onboarding.spend import Spend, announced
 
     wanted = list(dict.fromkeys(s.strip() for s in (sources or []) if s and s.strip()))
     if not wanted:
@@ -1271,8 +1286,9 @@ def _backfill(project, docs_clone: Path, *, stream: StageFn | None,
             # language — right by accident wherever the two agreed, and wrong in silence
             # everywhere else (the operator, reading a Portuguese backfill, 2026-08-14). The
             # registry carries the decision; this reads it.
-            proposal = ctx.propose_context(survey, ask=ask_fn, docs_root=docs_clone,
-                                           language=language)
+            proposal = ctx.propose_context(
+                survey, ask=announced(ask_fn, spend, "the documents", passes),
+                docs_root=docs_clone, language=language)
             _carry_questions(project, proposal, surveyed=True, repo=repo)
             if not proposal.ok:
                 said[repo] = ((f"{repo}: " if several else "")
@@ -1288,8 +1304,8 @@ def _backfill(project, docs_clone: Path, *, stream: StageFn | None,
         for repo, source, spend, mode, ask_fn, survey, head, _proposal in read:
             _go_on(abandoned, f"describing {repo} for the context")
             wrote += _write_map(project, source, docs_clone, commit=head, repo=repo)
-            wrote += _write_concepts(project, survey, source, docs_clone, ask_fn=ask_fn,
-                                     commit=head, repo=repo)
+            wrote += _write_concepts(project, survey, source, docs_clone, commit=head, repo=repo,
+                                     ask_fn=announced(ask_fn, spend, "a concept", passes))
             # WHAT IT COST, IN THE SENTENCE THE OPERATOR READS — every pass was recorded as it
             # happened; this is the sum, so nobody has to open the dashboard to learn that an
             # onboarding spent money.
@@ -1318,6 +1334,7 @@ ONBOARDING = "onboard"
 #: follows them with `with_preview`.
 READ, MANIFEST, PROOF, MAP, PULL_REQUEST, PREVIEW = (
     "read", "manifest", "proof", "map", "pull_request", "preview")
+STEPS = (READ, MANIFEST, PROOF, MAP, PULL_REQUEST)
 
 #: How an asked onboarding stands: `ONBOARDED` ran where it was asked and the answer is its
 #: document; `RUNNING` is the worker's, and the answer is its handle.
@@ -1675,12 +1692,25 @@ def onboard_the_product(project, *, repos: list[str], with_preview: bool = False
     the one a person asked for next."""
     journal = _Journal(project, workflow_id(project.name))
     journal.emit("state", f"onboarding {', '.join(repos)}", repos=list(repos))
+    record = job.Job(project, journal.mark, repos=repos, context=not skip_context,
+                     steps=(*STEPS, PREVIEW) if with_preview else STEPS)
+    with record.running():
+        document = _walked(project, journal, record, repos=repos, with_preview=with_preview,
+                           sandbox=sandbox, skip_context=skip_context,
+                           create_context=create_context, open_preview=open_preview,
+                           abandoned=abandoned)
+        if not record.said["ended"]:
+            record.end(job.DONE if document["ok"] else job.FAILED, document["detail"])
+        return document
+
+
+def _walked(project, journal: _Journal, record: job.Job, *, repos: list[str],
+            abandoned: threading.Event | None, **asked) -> dict:
+    """The walk's document, or, for a run the worker gave up, the document of what had ended."""
     documents: list[dict] = []
     try:
-        return _each_step(project, journal, documents, repos=repos, with_preview=with_preview,
-                          sandbox=sandbox, skip_context=skip_context,
-                          create_context=create_context, open_preview=open_preview,
-                          abandoned=abandoned)
+        return _each_step(project, journal, record, documents, repos=repos, abandoned=abandoned,
+                          **asked)
     except Abandoned as gone:
         detail = (f"the onboarding of {project.name} was abandoned before {gone.step}: the worker "
                   f"gave it up, because its limit of {ONBOARD_CEILING.total_seconds() / 3600:g} "
@@ -1688,18 +1718,20 @@ def onboard_the_product(project, *, repos: list[str], with_preview: bool = False
                   f"repositories had ended, and nothing was started after that. Ask for the "
                   f"onboarding again to go on: what is already there is found, not repeated.")
         journal.emit("error", detail, ok=False)
+        record.end(job.STOPPED, detail)
         return {"project": project.name, "run": journal.mark, "ok": False,
                 "changed": any(d["changed"] for d in documents),
                 "proposed": any(d["ok"] and d["pr"] for d in documents),
                 "repos": documents, "context": None, "detail": detail}
 
 
-def _each_step(project, journal: _Journal, documents: list[dict], *, repos: list[str],
-               with_preview: bool, sandbox: str, skip_context: bool,
+def _each_step(project, journal: _Journal, record: job.Job, documents: list[dict], *,
+               repos: list[str], with_preview: bool, sandbox: str, skip_context: bool,
                create_context: Callable[[str], object], open_preview: PreviewOpener | None,
                abandoned: threading.Event | None) -> dict:
     """`onboard_the_product`'s walk. Each repository's document is added to `documents` as it ends,
-    so a run that is abandoned still answers the ones that did."""
+    so a run that is abandoned still answers the ones that did. `record` is told each stage as it
+    starts and each repository as it ends."""
     from beeverforge.actions.base import STEP_DONE, STEP_FAILED, step
 
     # A CONTEXT REPOSITORY IS DECLARED, OR IS ABOUT TO BE CREATED BELOW: the manifests proposed here
@@ -1709,9 +1741,22 @@ def _each_step(project, journal: _Journal, documents: list[dict], *, repos: list
     records_in_context = False
 
     def heard(kind: str, text: str) -> None:
+        if kind == "step":  # the record's alone: whoever watches reads the stage that follows
+            record.at(repo, text)
+            return
         _tell(kind, text)
         if kind == "start":
             journal.emit("note", text)
+            record.doing(text)
+
+    def heard_pass(one: Pass) -> None:
+        said = one.sentence()
+        _tell("start", said)
+        journal.emit("note", said, repo=one.repo, agent_pass=one.number, state=one.state,
+                     cost_usd=one.cost_usd)
+        if one.state != "started":
+            record.spent(one.cost_usd)
+        record.doing(said)
 
     for repo in repos:
         _go_on(abandoned, f"onboarding {repo}")
@@ -1737,6 +1782,8 @@ def _each_step(project, journal: _Journal, documents: list[dict], *, repos: list
             journal.step(repo, done)
         if with_preview:
             _go_on(abandoned, f"proposing the preview of {repo}")
+            record.at(repo, PREVIEW, ran=steps)
+            record.doing(f"{repo}: proposing its preview")
             try:
                 preview = _preview_step(project, repo, outcome, open_preview)
             except Exception as exc:
@@ -1749,10 +1796,12 @@ def _each_step(project, journal: _Journal, documents: list[dict], *, repos: list
             steps.append(preview)
             journal.step(repo, preview)
         documents.append(_repo_document(outcome, steps))
+        record.ended(repo, ok=outcome.ok, steps=steps, pr=documents[-1]["pr"])
 
     context = None
     if not skip_context:
         _go_on(abandoned, "the context repository")
+        record.context(state=job.RUNNING)
         _tell("said", "\n── the context repository")
         created = False
         try:
@@ -1761,7 +1810,7 @@ def _each_step(project, journal: _Journal, documents: list[dict], *, repos: list
                 made = (ContextOutcome(detail=not_made) if not_made
                         else onboard_product_context(project, sources=repos, stream=heard,
                                                      records_folder=records_in_context,
-                                                     abandoned=abandoned))
+                                                     abandoned=abandoned, passes=heard_pass))
         except Exception as exc:
             # THE CONTEXT ASKS THE FORGE TOO — for its token, its clone, the review it opens: a
             # provider that answered no is the context's failed step, as it is a repository's
@@ -1783,6 +1832,7 @@ def _each_step(project, journal: _Journal, documents: list[dict], *, repos: list
                    "pr": made.pr, "backfill": made.backfill, "documents": list(made.documents),
                    "todo": list(made.todo), "detail": made.detail,
                    "changed": bool(made.created or made.changed)}
+        record.context(repo=made.docs_repo, state=job.DONE if made.ok else job.FAILED, pr=made.pr)
         journal.step(made.docs_repo or "context",
                      step("context", STEP_DONE if made.ok else STEP_FAILED, made.detail))
 
@@ -1814,6 +1864,8 @@ def not_started(project, why: str) -> dict:
     detail = f"{as_a_whole_sentence(why)} Nothing was onboarded."
     journal = _Journal(project, workflow_id(project.name))
     journal.emit("error", f"the onboarding did not start: {detail}")
+    with job.Job(project, journal.mark, repos=[], steps=(), context=False).running() as record:
+        record.end(job.FAILED, f"it did not start: {detail}")
     return {"project": project.name, "run": journal.mark, "ok": False, "changed": False,
             "proposed": False, "repos": [], "context": None, "detail": detail}
 
