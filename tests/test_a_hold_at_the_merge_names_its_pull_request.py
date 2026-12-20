@@ -35,7 +35,7 @@ def _runner(rebase: str):
         _hold=hold, _emit=lambda *a, **k: None, _set_state=lambda *a, **k: None,
         _validate=lambda ws, ticket: (
             [], [SimpleNamespace(passed=False, advisory=False, unrunnable="", name="test",
-                                 command="t", exit_code=1, output_tail="boom")]),
+                                 command="t", exit_code=1, output_tail="boom", ran_only=[])]),
         _in_the_gates_reach=lambda: (), _reported_cost=lambda: None, _turns=0)
     for name in ("_a_conflict_gets_a_builder_pass", "_repair_a_rebase_that_validated_red",
                  "_why_no_more_passes", "_head", "_over_effort", "_over_cost_ceiling",
