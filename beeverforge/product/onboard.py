@@ -321,11 +321,11 @@ def seed_context_repository(project, docs: str, *, sources: list[str]) -> tuple[
     import subprocess
     import tempfile
 
-    from beeverforge.adapters.forge.base import RepositoryCreatingForge
     from beeverforge.adapters.forge.registry import build_forge
+    from beeverforge.contracts.forge_capabilities import can
 
     forge = build_forge(project)
-    if not isinstance(forge, RepositoryCreatingForge):
+    if not can(forge, "create_repository"):
         return False, ""
     _, created = forge.create_repository(name=docs)
     where = forge.clone_url(docs)
@@ -406,11 +406,11 @@ def create_context_repository(project, name: str) -> tuple[str, bool]:
     is the `product_init` row (#741), which `product init --create-context` and `onboard` both
     perform: recording the repository changes the installation, so no command calls this
     itself."""
-    from beeverforge.adapters.forge.base import RepositoryCreatingForge
+    from beeverforge.contracts.forge_capabilities import can
     from beeverforge.registry import ProjectRegistry
 
     forge = context_forge(project)
-    if not isinstance(forge, RepositoryCreatingForge):
+    if not can(forge, "create_repository"):
         raise ValueError(
             f"this deployment's forge ({type(forge).__name__}) cannot create a repository, so "
             f"make the context repository by hand and declare it: "

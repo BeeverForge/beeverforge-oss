@@ -1387,13 +1387,18 @@ def test_every_construction_point_asks_the_refusal_before_it_falls_back():
 @pytest.mark.whole_tree
 def test_the_construction_rule_sees_the_worker_and_every_builder(tmp_path):
     """Its verifiers: the points the review named are among those it reads, and a fall-back planted
-    without the question is seen while one that asks is not."""
+    without the question is seen while one that asks is not.
+
+    The tracker registry was one of them until #843: its Jira row read the vendor's variable itself.
+    It now asks `credentials.tracker_token_for`, the resolution, where a refusal is final, so it
+    composes no fall-back of its own (the consumer of it above still refuses)."""
     points = construction_points()
     for module in ("beeverforge/runtime/temporal/activities.py",
                    "beeverforge/runtime/temporal/view.py", "beeverforge/product/board.py",
                    "beeverforge/product/module.py", "beeverforge/ops/impediment.py",
-                   "beeverforge/factory.py", "beeverforge/adapters/tracker/registry.py"):
+                   "beeverforge/factory.py"):
         assert module in points, module
+    assert "beeverforge/adapters/tracker/registry.py" not in points
     assert len(points) > 20, sorted(points)
 
     pkg = tmp_path / "beeverforge"

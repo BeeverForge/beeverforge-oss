@@ -1859,7 +1859,7 @@ function inboxQuestion(it){
   return it.note||it.state||"needs your attention";
 }
 // the kicker tag — WHAT KIND of ask this is, at a glance, before the question is even read.
-const _INBOX_KICKER={decision:"Decision",merge:"Pull request",approval:"Approval",rate_limit:"Paused"};
+const _INBOX_KICKER={decision:"Decision",merge:"Pull request",approval:"Approval",rate_limit:"Paused",unread:"Did not answer"};
 function inboxKicker(it){return _INBOX_KICKER[it.kind]||"Needs you"}
 // executable buttons per kind — EVERY route here already exists in the action layer (decide /
 // mergeGate / actJob / openPromote); this zone adds no capability of its own, only a first place
@@ -4930,8 +4930,20 @@ function _renderAutonomy(a){
   const box=$("#dAuto"); if(!box)return;
   if(!a||!a.said){ box.innerHTML=""; return; }
   const s=a.said, L=s.labels||{};
+  const h=a.lane_history, hs=(h&&h.said)||{}, hl=hs.labels||{};
+  const lane=!h?"":(h.readable===false||h.enough===false
+    ?`<div class="chartbox"><div class="k">${esc(hl.title||"")}</div><div class="said" style="margin:0">${esc(hs.headline||"")}</div></div>`
+    :`<div class="chartbox"><div class="k">${esc(hl.title||"")}</div>
+      <div class="tiles">
+        <div class="tile"><div class="k">${esc(hl.second||"")}</div><div class="v">${esc(String(h.second_lane))}%</div></div>
+        <div class="tile"><div class="k">${esc(hl.third||"")}</div><div class="v">${esc(String(h.third_lane))}%</div></div>
+        <div class="tile"><div class="k">${esc(hl.hot||"")}</div><div class="v">${esc(String(h.hot||0))}</div></div>
+        <div class="tile"><div class="k">${esc(hl.changes||"")}</div><div class="v">${esc(String(h.changes||0))}</div></div>
+      </div>
+      <div class="said">${[hs.headline,hs.second,hs.third,hs.hot,hs.without_hot].filter(Boolean).map(t=>esc(t)+"<br>").join("")}</div>
+    </div>`);
   if(a.readable===false){
-    box.innerHTML=`<div class="chartbox"><div class="k">${esc(L.title||"")}</div><div class="said" style="margin:0">${esc(s.headline||"")}</div></div>`;
+    box.innerHTML=`<div class="chartbox"><div class="k">${esc(L.title||"")}</div><div class="said" style="margin:0">${esc(s.headline||"")}</div></div>${lane}`;
     return;
   }
   const pct=a.yield==null?"—":Math.round(a.yield*100)+"%";
@@ -4957,7 +4969,7 @@ function _renderAutonomy(a){
       <div class="chartbox"><div class="k">${esc(L.parks||"")}</div>
         <table><thead><tr><th>${esc(L.cause||"")}</th><th class="num">${esc(L.count||"")}</th></tr></thead>
         <tbody>${parks||`<tr><td colspan="2" class="sub" style="padding:12px">${esc(s.parks||"")}</td></tr>`}</tbody></table></div>
-    </div>`;
+    </div>${lane}`;
 }
 function _dashReset(){ ["fModel","fHarness","fRole","fKnow","fFrom","fTo"].forEach(id=>{$("#"+id).value=""}); _dashApply(); }
 function _mkChart(id,type,labels,data,color){

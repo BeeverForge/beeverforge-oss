@@ -430,6 +430,20 @@ class AzureReposForge(ForgeAdapter):
     #: What this forge is called in a sentence a person or an agent reads (`base.display_name`).
     display_name = "Azure DevOps"
 
+    #: WHAT THIS FORGE CAN DO BEYOND THE PORT (`contracts/forge_capabilities.py`, #1299). The core
+    #: asks for nothing that is not here, and a contract test holds each name.
+    #:
+    #: `credential_permissions` IS NOT HERE, and the reason is the vendor's. Azure DevOps answers a
+    #: personal access token's calls without saying what it was granted, the route that lists a
+    #: person's tokens takes an Entra ID token, and a machine identity has no scopes at all: what
+    #: it may do is its permissions on each repository. A pipeline here is a file in the
+    #: repository, so whether a credential may change it is `branch_protection`'s question.
+    capabilities = frozenset({
+        "merge_gates", "rerun_failed", "review_comments", "pr_ended_by", "claims",
+        "release_claims", "changed_files", "file_link", "deploy_history", "run_contents",
+        "test_run", "change_requests", "create_repository", "branch_protection",
+    })
+
     def __init__(self, repo: str, *, organization: str, project: str,
                  token: str | None = None, token_provider=None,
                  options: dict | None = None) -> None:
@@ -1120,7 +1134,8 @@ class AzureReposForge(ForgeAdapter):
                 out.append(ReviewComment(
                     author=str(author.get("uniqueName") or author.get("displayName") or "someone"),
                     body=str(c["content"]), path=path, line=line,
-                    url=f"{page}?discussionId={thread.get('id')}"))
+                    url=f"{page}?discussionId={thread.get('id')}",
+                    thread=str(thread.get("id") or "")))
         return out
 
     def _me(self, client: AzureDevOpsClient) -> str:
@@ -1716,20 +1731,6 @@ class AzureReposForge(ForgeAdapter):
         return BranchProtection(pr_required=pr_required, linear_history=linear,
                                 force_push_blocked=True if pr_required else None,
                                 auto_merge_enabled=None)
-
-    def credential_permissions(self) -> frozenset[str] | None:
-        """None, always — and the reason is the vendor's, not a read that failed.
-
-        A PERSONAL ACCESS TOKEN CANNOT READ ITS OWN SCOPES. Azure DevOps answers a PAT's calls
-        without saying what it was granted (there is no `X-OAuth-Scopes` here), and the route
-        that lists a person's tokens (`_apis/tokens/pats`) takes an Entra ID token, not a PAT. A
-        machine identity has no scopes at all: what it may do is its permissions on each
-        repository. And a pipeline here is a file in the repository, so a credential that can
-        push can change it — a question for the branch's policies, which `branch_protection`
-        reads, rather than for a scope. Saying `None` is what lets a certificate say `unknown`."""
-        log.info("Azure DevOps does not publish a credential's scopes to the credential, so what "
-                 "the credential of %s is granted is not read", self.repo)
-        return None
 
     def _build_page(self, pr_data: dict, build_id: object) -> str:
         """The portal page of one build, for a person. Composed, not read: the evaluation names
@@ -2478,11 +2479,15 @@ class AzureReposForge(ForgeAdapter):
 
         AND ONLY THIS REPOSITORY'S. An Azure DevOps project holds every repository's pipelines
         together, so a definition pointing at a sibling repo would otherwise disable a path that,
-        read relative to the checkout in hand, names a completely different file (C-18 again)."""
-        target = repo or self.repo
+        read relative to the checkout in hand, names a completely different file (C-18 again).
+
+        THE REF IS READ AS EVERY OTHER METHOD READS IT (#413): its last segment names the
+        repository and its qualifier the project whose pipelines are listed. Compared whole,
+        `Desk/api` was no pipeline's repository, and "none are disabled" was the answer."""
+        target = self._repo_or_self(repo)
         try:
-            found = self._client().values("build/definitions",
-                                          params={"queryOrder": "nameAscending"})
+            client = self._client_for(repo)
+            found = client.values("build/definitions", params={"queryOrder": "nameAscending"})
         except Exception as exc:  # noqa: BLE001 — an unreadable list is not an empty one
             log.info("could not list the pipelines of %s (%s) — the onboarding will not know "
                      "which are switched off", target, str(exc)[:160])
@@ -2500,7 +2505,7 @@ class AzureReposForge(ForgeAdapter):
                              "not know — treating it as live", target, row.get("name"), status)
                 continue
             try:
-                full = self._client().call("GET", f"build/definitions/{int(row['id'])}")
+                full = client.call("GET", f"build/definitions/{int(row['id'])}")
             except Exception as exc:  # noqa: BLE001 — one unreadable definition is not all of them
                 log.info("could not read pipeline %s of %s (%s)", row.get("id"), target,
                          str(exc)[:120])

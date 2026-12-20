@@ -184,8 +184,9 @@ Decisions, each with an ADR.
   under `.github/workflows/` is dropped before the commit, and the drop is recorded on the job
   rather than lost in silence (`orchestrator/machine.py`).
 - **Review is advisory by default** (`review_mode: advisory`). It comments and does not block
-  ([ADR-0014](adr/0014-single-agent-execution-and-advisory-review.md)). A rejection with concrete
-  findings triggers a repair pass; a vague one goes to a human.
+  ([ADR-0014](adr/0014-single-agent-execution-and-advisory-review.md)). A criterion the review
+  reads as not met earns one builder pass in either mode; in blocking mode a rejection with
+  concrete findings does too, and a vague one goes to a human.
 - **One job at a time, deployment-wide, by default.** The floor frees at merge, not when the agent
   finishes, so the next ticket builds on a base that contains the last one
   ([ADR-0007](adr/0007-floor-frees-at-merge.md)). The slot count is

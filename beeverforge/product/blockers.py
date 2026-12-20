@@ -384,6 +384,8 @@ def _jobs(f: Facts) -> Iterable[Blocker]:
     for row in f.jobs:
         if waits_on_a_person(row) or _acting(row):
             yield _a_job(f, row, need_kind(row))
+        elif row.get("unread"):  # it may wait, and nobody could ask it (#145)
+            f.could_not("jobs", f"#{row['issue']} did not answer")
 
 
 #: Who acts by itself, as a job says it, and the name each has in the list.

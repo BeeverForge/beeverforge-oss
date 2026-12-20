@@ -21,6 +21,7 @@ from pydantic import (
     model_validator,
 )
 
+from beeverforge.contracts.review_threads import ResolveReviewThreads
 from beeverforge.contracts.state import RiskLevel
 
 # A typo in `.beeverforge/project.yaml` must FAIL LOUD, not silently apply a default — a dropped
@@ -192,6 +193,18 @@ class PreflightConfig(BaseModel):
     #: `false` by default because a default that changes behaviour for a manifest that does not
     #: mention it is a schema bump (the compatibility rule below), and this one is not worth one.
     gather: bool = False
+    #: Criteria that ask for something no pass can produce (a live lane, a manual run, a result
+    #: recorded in the PR/card, a person's check) are stopped before the card is sized or split,
+    #: with a sentence saying to write a test CI runs. `off` skips that check and nothing else.
+    unmeetable_criteria: Literal["on", "off"] = "on"
+
+    @field_validator("unmeetable_criteria", mode="before")
+    @classmethod
+    def _unmeetable_criteria_in_yaml_spelling(cls, value):
+        # YAML 1.1 reads bare `on`/`off` as booleans; both spellings mean what they say.
+        if isinstance(value, bool):
+            return "on" if value else "off"
+        return value.strip().lower() if isinstance(value, str) else value
 
 
 class PreviewConfig(BaseModel):
@@ -575,19 +588,22 @@ class Manifest(BaseModel):
     planner_stage: bool = False
 
     # ADR-0014: review posture. "advisory" (default) — the review still runs and its findings are
-    # POSTED to the PR as a comment, but it NEVER triggers the repair loop, NEVER requests changes,
-    # and NEVER blocks auto-merge. The real quality floor is deterministic (tests · lint · type ·
-    # security · CI) plus the executor's own TDD; an LLM reviewing LLM output is a fuzzy, expensive
-    # layer, so it informs a human instead of gating autonomously. "blocking" — the old behaviour
-    # (bounded review-repair + request-changes + gates auto-merge), for teams that want it or a
-    # weaker model. "off" — skip the review entirely.
+    # POSTED to the PR as a comment. Findings that are not criteria NEVER trigger the repair loop,
+    # NEVER request changes, and NEVER block auto-merge. A criterion the review reads as not met
+    # does earn one builder pass with its finding (#1300), because the acceptance gate holds the
+    # merge for it anyway. The real quality floor is deterministic (tests · lint · type · security
+    # · CI) plus the executor's own TDD; an LLM reviewing LLM output is a fuzzy, expensive layer,
+    # so it informs a human instead of gating autonomously. "blocking" — the old behaviour (bounded
+    # review-repair + request-changes + gates auto-merge), for teams that want it or a weaker
+    # model. "off" — skip the review entirely.
     review_mode: Literal["advisory", "blocking", "off"] = "advisory"
 
-    # Bounded review-repair (ADR-0006): under review_mode="blocking", on a REJECTED review with
-    # actionable findings, feed them back to the executor for this many autonomous fix attempts (+
-    # an independent re-review) before handing the PR to a human. Default 1 — the review is
-    # subjective, so more rounds risk executor<->reviewer ping-pong. 0 disables. Ignored unless
-    # review_mode="blocking".
+    # Bounded review-repair (ADR-0006): a criterion the review reads as not met earns this many
+    # builder passes (+ an independent re-review) in either review mode; under
+    # review_mode="blocking", a REJECTED review with actionable findings also gets them. The
+    # findings go back to the executor before handing the PR to a human or the Tech Lead's pass.
+    # Default 1 — the review is subjective, so more rounds risk executor<->reviewer ping-pong.
+    # 0 disables.
     review_repair_max_attempts: int = Field(1, ge=0, le=10)
 
     # Suppression-repair (ADR-0011): when a diff ADDS a gate-suppression (# pragma: no cover /
@@ -692,6 +708,10 @@ class Manifest(BaseModel):
     # NOT VERIFIED goes to a person. It settles nothing else — a rejected blocking review, a hard
     # suppression, a protected path and a high-risk component still go to a person.
     merge_verified_by: str | None = Field(default=None, min_length=1, max_length=200)
+    # WHOSE REVIEW THREADS THE FACTORY RESOLVES once a pass it ran has answered them (#1273):
+    # `bots` (on) or `people` (off; and then only a thread the pass fixed). A thread still open is
+    # never resolved.
+    resolve_review_threads: ResolveReviewThreads = Field(default_factory=ResolveReviewThreads)
     reviewers: list[str] = Field(default_factory=list)  # requested on the human path
 
     # Bounded repair loop (ADR-0001 D-12): on failed validation the agent gets up to

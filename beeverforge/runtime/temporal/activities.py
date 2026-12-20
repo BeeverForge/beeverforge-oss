@@ -25,7 +25,7 @@ import re as _re_module
 import shutil
 import subprocess
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
@@ -34,7 +34,7 @@ from typing import TYPE_CHECKING, NamedTuple
 from temporalio import activity
 from temporalio.exceptions import ApplicationError, ApplicationErrorCategory
 
-from beeverforge import gitpin
+from beeverforge import gitpin, namespace
 from beeverforge.adapters.board.columns import CANONICAL_COLUMNS
 from beeverforge.adapters.channel.registry import channel_destination
 from beeverforge.adapters.forge.base import (
@@ -54,9 +54,11 @@ from beeverforge.contracts.checks import (
     decide,
     declares_no_checks,
     for_the_history,
+    reads_findings,
     tell_declared_checks,
 )
 from beeverforge.contracts.checks import read as read_checks
+from beeverforge.contracts.forge_capabilities import asked, can, cannot
 from beeverforge.contracts.refs import (
     SPLIT_CHILD_MARK,
     canonical_ref,
@@ -65,12 +67,20 @@ from beeverforge.contracts.refs import (
     ref_label,
     ref_sort_key,
 )
+from beeverforge.contracts.review_threads import GivenThread, ThreadAnswer
 from beeverforge.credentials import box_launch_credentials, box_options
 from beeverforge.factory import build_runner, resolve_box_image
 from beeverforge.observability import logs
 from beeverforge.orchestrator import child_criteria
 from beeverforge.registry import ProjectRegistry
-from beeverforge.runtime.card_repo import _checkout_key, _ref_repo, _runner_view
+from beeverforge.review import threads
+from beeverforge.runtime import job_branch
+from beeverforge.runtime.card_repo import (
+    _checkout_key,
+    _ref_repo,
+    _runner_view,
+    _without_userinfo,
+)
 from beeverforge.runtime.repairable import changed_paths, log_names_the_change, what_to_repair
 from beeverforge.runtime.temporal.io import (
     HELD_WHATEVER_A_CHECK_SAYS,
@@ -79,6 +89,7 @@ from beeverforge.runtime.temporal.io import (
     THE_NAMED_CHECK_PASSED,
     AdjustedInput,
     AdjustInput,
+    AnswerThreadsInput,
     AskInput,
     BoxProveInput,
     CiRepairInput,
@@ -168,6 +179,20 @@ def _resolved_image(project, *, sandbox: str, explicit: str | None = None) -> st
         return resolve_box_image(project, sandbox=sandbox, explicit=explicit)
     except ValueError as exc:
         raise ApplicationError(str(exc), non_retryable=True) from exc
+
+
+def _image_of_the_pass(project, inp: RunJobInput) -> str:
+    """The image this pass's box runs: the one stamped on the job at its launch, or, once the job
+    waited, the one this deployment uses now (#694).
+
+    A RESUME REPEATED THE FAILURE IT WAS RESUMED FROM. Measured: a job parked for two tools its box
+    lacked, the deployment was given an image that has them, and the resumed job ran a whole new
+    pipeline in the old one. HERE AND NOT IN THE WORKFLOW, because the answer reads the environment
+    and would replay differently; nor in the resume act, because the panel that performs it is not
+    given the worker's `BEEVERFORGE_SANDBOX_IMAGE` in the shipped stack, and would answer for the
+    framework's default. No job is launched with an `--image` of its own, so no one-run choice is
+    lost by asking again."""
+    return _resolved_image(project, sandbox=inp.sandbox) if inp.resumed else inp.image
 
 
 class NoEngineClientHere(ApplicationError):
@@ -965,9 +990,11 @@ def _do_run_job(inp: RunJobInput, run_id: str | None = None,
     # against that one repo, where a bare `#1` is unambiguous.
     view, repo_key = _runner_view(project, inp.issue)
     runner = build_runner(
-        view, inp.issue, sandbox=inp.sandbox, image=inp.image, review=inp.review,
-        repo_key=repo_key, change=inp.change,
+        view, inp.issue, sandbox=inp.sandbox, image=_image_of_the_pass(project, inp),
+        review=inp.review, repo_key=repo_key, change=inp.change,
+        branch_prefix=inp.branch_prefix,
     )
+    runner.launched_with = inp.image
     # THE HANDOFF, and it is the whole reason the watcher is reachable at all. The box is built
     # inside `build_runner`, three layers below this activity, and the agent adapter calls it three
     # layers further down — so a push callback would have had to be threaded through both. The
@@ -1085,6 +1112,13 @@ def _the_tries_env(tried_again: int | None) -> dict[str, str]:
     return {} if tried_again is None else {"BEEVERFORGE_TRIED_AGAIN": str(tried_again)}
 
 
+def _the_prefix_env(branch_prefix: str) -> dict[str, str]:
+    """The prefix of the branch a remote box works on, as the job STARTED under it (#742), for a job
+    whose prefix is not the product's own. In a variable of its own and never the deployment's
+    setting: the box's machine may carry that one too, and it may have changed since."""
+    return {"BEEVERFORGE_BRANCH_PREFIX": branch_prefix} if branch_prefix else {}
+
+
 def _the_change_env(change: int, another_pass: str = "") -> dict[str, str]:
     """WHICH CHANGE OF THE CARD, AND WHAT IS STILL WRONG WITH THE LAST ONE, for a remote box
     (#448 slice 4) — as variables the box reads itself (`boxed_job.config_from_env`), so they
@@ -1119,6 +1153,7 @@ def _run_remote(inp: RunJobInput, run_id: str | None = None) -> RunResult:
         project, inp.sandbox, lambda references: _box_for(inp, references=references),
         journal=journal, run_id=run_id,
         extra_env={**extra_env, **_the_change_env(inp.change, inp.another_pass),
+                   **_the_prefix_env(inp.branch_prefix),
                    **_the_names_env(inp.names_tests), **_the_tries_env(inp.tried_again),
                    **_the_said_env(_said_since(project, inp.issue,
                                                _tracker_for_the_card(project, inp.issue)))},
@@ -1260,7 +1295,6 @@ async def _what_each_card_touches_on_a_serial_path(
     None, never "touches nothing"; a forge that has no list of files is not asked."""
     from beeverforge import areas as _areas
     from beeverforge.adapters.forge.base import changed_files_of
-    from beeverforge.namespace import job_branch
 
     serials: dict[str, list[str] | None] = {}
     causes: dict[str, tuple[str, str]] = {}
@@ -1285,9 +1319,10 @@ async def _what_each_card_touches_on_a_serial_path(
             if forge is None:
                 raise RuntimeError(unreached)
             files: list[str] = []
-            pr = await asyncio.wait_for(
-                asyncio.to_thread(forge.pr_for_head, job_branch(ref.lstrip("#"))), timeout=30)
-            if pr and callable(getattr(forge, "changed_files", None)):
+            pr, _ = await asyncio.wait_for(
+                asyncio.to_thread(job_branch.pull_request_of, project, ref.lstrip("#"), forge),
+                timeout=30)
+            if pr and can(forge, "changed_files"):
                 step = "files"
                 changed = await asyncio.wait_for(
                     asyncio.to_thread(changed_files_of, forge, pr=str(pr)), timeout=60)
@@ -1362,6 +1397,53 @@ def _sizer_result_text(res) -> str:
     from beeverforge.adapters.agent.base import final_text
 
     return final_text(res)
+
+
+def _harness_failure_line(res) -> str:
+    """The first non-empty line of a sizer harness failure, for the card and the impediment (#247).
+
+    ONE LINE, because the degrade sentence is a single line on the card and the whole error is the
+    harness's output, which can run for pages."""
+    for line in (_sizer_result_text(res) or getattr(res, "summary", "") or "").splitlines():
+        if line.strip():
+            return line.strip()[:300]
+    return "the harness returned no error text"
+
+
+def _a_sizing_failed_in_the_harness(project, issue: str, error: str) -> None:
+    """File the impediment when the sizer's harness cannot run (#247), once for the project.
+
+    ONE FAILED SIZING DOES NOT SHOW THAT. A card can fail a harness that works: the turn cap, the
+    wall, a prompt too large to hand over (`agent.base.prompt_too_large_result`) all end `ok=False`
+    with no pause reason, as an unsupported model does. Filed for one of those, the impediment says
+    the harness cannot run, the next card closes it, and the two alternate. So the harness is asked
+    the proof's one word, as the sizer runs it (`judging_harness.ask`): one that answers can run,
+    and the failure stays on its card. One that is rate limited lifts by itself, as a paused pass
+    does. Nothing is asked when this process already filed it: the answer would add nothing."""
+    from beeverforge.ops import impediment
+    from beeverforge.runtime import judging_harness
+
+    if impediment.reported(project, impediment.HARNESS_CANNOT_RUN):
+        return
+    asked = judging_harness.ask(project)
+    if asked.answered or asked.cause == "rate_limit":
+        activity.logger.info("the sizing of %s failed and its harness (%s) %s: the failure is that "
+                             "card's, and no impediment is filed", issue, asked.where,
+                             "answers" if asked.answered else "is rate limited")
+        return
+    said = (asked.detail if error in asked.detail
+            else f"{error} — asked for one word: {asked.detail}")
+    impediment.report(project, impediment.HARNESS_CANNOT_RUN,
+                      f"role sizer, {asked.where}: {said}")
+
+
+def _the_sizer_harness_worked(project) -> None:
+    """Close the sizer-harness impediment on the next sizing that succeeds (#247)."""
+    from beeverforge.ops import impediment
+
+    impediment.resolved(project, impediment.HARNESS_CANNOT_RUN,
+                        evidence="the sizer harness answered and produced a verdict")
+
 
 def _parse_verdict(text: str) -> PreflightVerdict | None:
     """Extract the sizer's LAST fenced JSON block. None → caller degrades to fit. Tolerates
@@ -1630,6 +1712,47 @@ def _what_stops_it(project, ticket, manifest, checkout, *, reach=None,
 _REFS_LOOKED_UP = 8
 #: The most answers read about what a card waits for in words (`waits.Unread`), one per wait.
 _WORDS_READ = 30
+
+
+def _unmeetable_criterion(ticket) -> str | None:
+    """The sentence for the first criterion of `ticket` no pass can produce; None when all can."""
+    from beeverforge.orchestrator.unmeetable import said, unmeetable
+
+    for number, criterion in enumerate(getattr(ticket, "acceptance_criteria", None) or [], 1):
+        text = getattr(criterion, "text", criterion)
+        why = unmeetable(text)
+        if why:
+            return said(number, why, text)
+    return None
+
+
+def _unmeetable_child(children: list) -> str:
+    """Why a split child asks for what no pass can produce, naming it; "" when all can be met."""
+    from beeverforge.orchestrator.unmeetable import said, unmeetable
+
+    def said_texts(value):
+        if isinstance(value, str):
+            for line in value.splitlines():
+                yield line.strip()
+        elif isinstance(value, (list, tuple)):
+            for entry in value:
+                yield str(entry)
+        elif value is not None:
+            yield str(value)
+
+    for i, child in enumerate(children):
+        if not isinstance(child, dict):
+            continue
+        title = str(child.get("title") or f"child {i + 1}").strip()[:80]
+        for key in ("criteria", "upgrade", "failure_paths", "real_conditions", "release_note",
+                    "leftovers"):
+            # numbered within its own list, so the number names an entry a person can find
+            what = "criterion" if key == "criteria" else f"`{key}` entry"
+            for number, text in enumerate((t for t in said_texts(child.get(key)) if t), 1):
+                why = unmeetable(text)
+                if why:
+                    return f"{title!r} — {said(number, why, text, what=what)}"
+    return ""
 
 
 def _do_preflight(inp: PreflightInput) -> PreflightVerdict:
@@ -1906,6 +2029,19 @@ def _do_preflight(inp: PreflightInput) -> PreflightVerdict:
         return PreflightVerdict(verdict="not_ready", reasons=had.said, kind=had.kind,
                                 cause=had.cause, missing=list(had.missing))
 
+    # ── 2b. A CRITERION NO PASS CAN PRODUCE: STOP IT BEFORE IT IS SIZED ────────────────────────
+    # Holds even in shadow: the card's own words ask for a result no run can produce, so every
+    # pass would end held. Already-ready cards answered in step 2, and are not judged again.
+    if getattr(manifest.preflight, "unmeetable_criteria", "on") != "off":
+        why = _unmeetable_criterion(ticket)
+        if why:
+            activity.logger.warning("BEEVERFORGE_UNMEETABLE_CRITERION %s %s — %s",
+                                    inp.project, ticket.id, why)
+            _pf_emit(events, inp.project, inp.issue, "note", f"not ready — {why}",
+                     verdict="not_ready")
+            _return_unready(project, tracker, ticket, why, _lang)
+            return PreflightVerdict(verdict="not_ready", reasons=why)
+
     # ── 3. THE CONTRACT: deterministic, before any model ──────────────────────────────────────
     found: dict = {}
     stops = _what_stops_it(project, ticket, manifest, repo_path, reach=reach, found=found)
@@ -1978,8 +2114,17 @@ def _do_preflight(inp: PreflightInput) -> PreflightVerdict:
                             **({"waits_unread": words} if words else {}),
                             explore=bool(manifest.preflight.code_check) and checkout is not None,
                             said_since=said)
-        if not res.ok and res.pause_reason:
-            return unsized(f"agent paused: {res.pause_reason}")
+        if not res.ok:
+            if res.pause_reason:
+                return unsized(f"agent paused: {res.pause_reason}")
+            # A FAILED PASS ANSWERED NOTHING (#247): its text is the harness's error, not a verdict
+            # nobody could parse, so it is never parsed. The card says the cause; a harness that
+            # cannot run at all is filed once, where an operator looks
+            error = _harness_failure_line(res)
+            logs.announce(activity.logger, f"BEEVERFORGE_PREFLIGHT: harness failed — {error}",
+                          logging.WARNING)
+            _a_sizing_failed_in_the_harness(project, inp.issue, error)
+            return unsized(f"harness failed: {error}")
         sizer_text = _sizer_result_text(res)
         verdict = _parse_verdict(sizer_text)
         if verdict is None:
@@ -1988,6 +2133,7 @@ def _do_preflight(inp: PreflightInput) -> PreflightVerdict:
                                            f"({len(sizer_text)} chars) "
                                            f"tail={sizer_text[-300:]!r}", logging.WARNING)
             return unsized("unparseable verdict")
+        _the_sizer_harness_worked(project)
     except NotImplementedError:
         return unsized("adapter has no sizer")
     except Exception as exc:  # noqa: BLE001
@@ -3109,6 +3255,26 @@ def _split_refused(why: str) -> ApplicationError:
                             non_retryable=True)
 
 
+def _refuse_a_split(events, project_name: str, issue: str, parent_ref: str, refused: str) -> None:
+    """Refuse a proposed split before anything is written, naming why, and stop the activity."""
+    activity.logger.warning("BEEVERFORGE_SPLIT_REFUSED %s — %s", parent_ref, refused[:300])
+    _pf_emit(events, project_name, issue, "note", f"split refused: {refused[:300]}")
+    raise _split_refused(refused)
+
+
+def _the_split_policy_manifest(project, issue):
+    """The project's manifest for a split: read from the registry's path when that is a checkout,
+    else from the worker's own synced clone (on the worker the registry path names no directory)."""
+    from beeverforge.loader import load_manifest  # local: the tests' patch seam
+
+    try:
+        return load_manifest(project)
+    except FileNotFoundError:
+        # a placeholder path names no checkout on this worker: read the synced clone instead
+        repo, _ = _ref_repo(project, issue)
+        return _worker_checkout(project, repo)[1]
+
+
 def _do_split(inp: SplitInput) -> str:
     """Create the children, LINK them to the parent natively, and close it. IDEMPOTENT on two
     levels: (1) DECISION — if the tracker already records native children for this parent, the
@@ -3137,8 +3303,10 @@ def _do_split(inp: SplitInput) -> str:
     tracker = _tracker_for(project)
     events = journal_for(None, live=True)  # live split feed → panel (same card as the sizing)
     try:
-        from beeverforge.loader import load_manifest  # local: the tests' patch seam
-        to_todo = load_manifest(project).split_to_todo
+        manifest = _the_split_policy_manifest(project, inp.issue)
+        to_todo = manifest.split_to_todo
+        check_unmeetable = getattr(getattr(manifest, "preflight", None),
+                                   "unmeetable_criteria", "on") != "off"
     except Exception as exc:  # noqa: BLE001 — config trouble → the safe default (autonomous flow)
         # THIS DEFAULT SPENDS MONEY: the children go straight to TO-DO and the poller picks them
         # up, on a project that may have asked for Backlog. Autonomy is the right default, and a
@@ -3147,6 +3315,7 @@ def _do_split(inp: SplitInput) -> str:
             "could not read %s's split policy (%s) — sending the children straight to TO-DO",
             inp.project, str(exc)[:120])
         to_todo = True
+        check_unmeetable = True
     parent_ref = f"#{inp.issue.lstrip('#')}"
     n = len(inp.children)
 
@@ -3190,6 +3359,10 @@ def _do_split(inp: SplitInput) -> str:
     # BEFORE anything is written, so a refusal leaves nothing half-made: the workflow parks the
     # card with this sentence, and a retry finds the same thing to refuse (non-retryable).
     children = list(inp.children)
+    if check_unmeetable:
+        refused = _unmeetable_child(children)
+        if refused:
+            _refuse_a_split(events, inp.project, inp.issue, parent_ref, refused)
     if inp.child_criteria_required:
         refused = child_criteria.refusal(children)
         if refused:
@@ -3971,9 +4144,19 @@ def _write_the_answer_on_the_card(tracker, ref: str, *, question: str, answer: s
                                              who=who, lang=lang)
 
 
+async def _of_a_project_not_held(project_name: str) -> bool:
+    """Asked first by each of a project's four scheduled rounds: is it running for a project that
+    was removed? Then its schedules were just deleted, and there is nothing to do (#695)."""
+    from beeverforge.runtime.temporal import schedule
+
+    return await schedule.retire_the_rounds_of_a_project_not_held(project_name)
+
+
 @activity.defn
 async def card_question_sweep(project_name: str) -> str:
     """ADR-0048 §6 — the hourly sweep over the questions the factory asked on cards."""
+    if await _of_a_project_not_held(project_name):
+        return "no-project"
     return await asyncio.to_thread(_do_card_question_sweep, project_name)
 
 
@@ -4139,9 +4322,9 @@ async def pr_ended_by(inp: MergeCheckInput) -> dict:
     from beeverforge.credentials import bot_identity
 
     forge = _forge_for(ProjectRegistry().get(inp.project))
-    ask = getattr(forge, "pr_ended_by", None)
+    ask = asked(forge, "pr_ended_by")
     who = ""
-    if callable(ask):
+    if ask is not None:
         try:
             who = str(await asyncio.to_thread(lambda: ask(pr=inp.pr_url)) or "").strip()
         except Exception as exc:  # noqa: BLE001 — a name is a courtesy, never the ending's condition
@@ -4766,12 +4949,13 @@ def _run_adjust(inp: AdjustInput, run_id: str | None = None) -> RunResult:
     is about; and because what arrives there is the bare comment, an EMPTY one is finally refused
     by the door that says "the review comment was empty" — a briefing was never empty."""
     repair = CiRepairInput(project=inp.project, issue=inp.issue, pr_url=inp.pr_url,
+                           branch_prefix=inp.branch_prefix,
                            sandbox=inp.sandbox, attempt=inp.attempt, change=inp.change)
     if inp.source == REVIEW_THREAD:
-        words, held = _the_review_comments(inp)
-        if held is not None:
+        carried, held = _the_review_comments(inp)
+        if held is not None or carried is None:
             return held
-        result = _run_ci_repair(repair, run_id, ci_log=words)
+        result = _run_ci_repair(repair, run_id, ci_log=carried.words, given=carried.given)
         from beeverforge.techlead import TREE
 
         if result.state == JobState.ON_HOLD and result.hold_cause == TREE:
@@ -4787,11 +4971,15 @@ def _run_adjust(inp: AdjustInput, run_id: str | None = None) -> RunResult:
                 f"card's branch is checked out in another working tree. The card says which one "
                 f"and how to free it; the pass runs on resume.")
         return result
-    return _run_ci_repair(repair, run_id, ci_log=(inp.instruction or "").strip())
+    said = (inp.instruction or "").strip()
+    # the words reach a remote box in one environment variable, so the threads take what is left
+    handed = threads.beside(said, lambda: _forge_for(ProjectRegistry().get(inp.project)),
+                            inp.pr_url, room=threads.MAX_CHARS - len(said))
+    return _run_ci_repair(repair, run_id, ci_log=handed.words, given=handed.given)
 
 
-def _the_review_comments(inp: AdjustInput) -> tuple[str, RunResult | None]:
-    """`(the pass's words, None)`, or `("", a hold)` when there is nothing to carry (#330).
+def _the_review_comments(inp: AdjustInput) -> tuple[threads.Carried | None, RunResult | None]:
+    """`(what the pass carries, None)`, or `(None, a hold)` when there is nothing to (#330).
 
     READ HERE, WHEN THE PASS STARTS, not when the person pressed the button: the row checked a
     moment ago, and a thread resolved since then must not be sent to an agent.
@@ -4805,7 +4993,6 @@ def _the_review_comments(inp: AdjustInput) -> tuple[str, RunResult | None]:
     WHAT THE PASS TAKES IS SAID ON THE PULL REQUEST FIRST (`threads.what_was_carried`), by author
     and line, so a reader can tell which comments reached the agent."""
     from beeverforge.adapters.forge.base import CommentsNotListed, review_comments_of
-    from beeverforge.review import threads
 
     forge = _forge_for(ProjectRegistry().get(inp.project))
     found = review_comments_of(forge, inp.pr_url)
@@ -4815,13 +5002,13 @@ def _the_review_comments(inp: AdjustInput) -> tuple[str, RunResult | None]:
                "for changes is open")
         _say_on_the_pull_request(forge, inp.pr_url,
                                  f"Adjust pass {inp.attempt} did not run: {why}.")
-        return "", RunResult(
+        return None, RunResult(
             ticket_id=inp.issue, state=JobState.ON_HOLD, pr_url=inp.pr_url, merge_refused=True,
             code_changed=False, note=f"no review comment was sent to an agent — {why}")
     carried = threads.brief_of(found)
     _say_on_the_pull_request(forge, inp.pr_url, threads.what_was_carried(
         carried, by=inp.by, pass_number=inp.attempt))
-    return carried.words, None
+    return carried, None
 
 
 def _say_on_the_pull_request(forge, pr_url: str, body: str) -> None:
@@ -4832,6 +5019,14 @@ def _say_on_the_pull_request(forge, pr_url: str, body: str) -> None:
     except Exception as exc:  # noqa: BLE001 — the note is lost, the pass is not
         activity.logger.warning("could not comment on %s (%s): %s", pr_url, str(exc)[:160],
                                 body[:160])
+
+
+@activity.defn
+async def answer_review_threads(inp: AnswerThreadsInput) -> list[ThreadAnswer]:
+    """Reply on the review threads a pass answered, and resolve those that may be (#1273): what is
+    left to do comes back, for the merge watch's next poll (`review/threads.py::answer`)."""
+    return await asyncio.to_thread(lambda: threads.answer(
+        _forge_for(ProjectRegistry().get(inp.project)), inp.pr_url, inp.answers))
 
 
 @activity.defn
@@ -4862,6 +5057,7 @@ def _run_review_pass(inp: ReviewPassInput, run_id: str | None = None) -> RunResu
             view, inp.issue, sandbox=inp.sandbox,
             image=_resolved_image(project, sandbox=inp.sandbox), review=True,
             repo_key=repo_key, change=inp.change,
+            branch_prefix=inp.branch_prefix,
         ).review_pr(inp.issue, pr_url=inp.pr_url, decided_from=inp.decided_from)
 
     from beeverforge.observability.registry import journal_for
@@ -4884,6 +5080,7 @@ def _run_review_pass(inp: ReviewPassInput, run_id: str | None = None) -> RunResu
     return _remote_launch(
         project, inp.sandbox, box, variant="-review",
         extra_env={"BEEVERFORGE_PR": inp.pr_url, "BEEVERFORGE_REVIEW_PASS": "1",
+                   **_the_prefix_env(inp.branch_prefix),
                    **_the_change_env(inp.change), **_the_decided_env(inp.decided_from)},
         journal=journal, timeout=1800, run_id=run_id,
     )
@@ -5139,12 +5336,13 @@ def _forge_reading_declared_checks(project, pr_url: str):
     ONLY A FORGE THAT CAN READ FINDINGS (`check_findings_why`) IS TOLD: the others answer `""` for
     a declared check, so the decision stays an ask without a checkout being synced for it."""
     forge = _forge_for(project)
-    if not callable(getattr(type(forge), "check_findings_why", None)):
+    if not reads_findings(forge):
         return forge  # a forge that cannot read findings has nothing to be told (and no clone)
     try:
         import re as _re
 
-        named = _re.search(r"github\.com/([^/]+/[^/]+)/pull", pr_url or "")
+        # whatever the host: a GitHub Enterprise Server's pull request names its repository too
+        named = _re.match(r"https?://[^/]+/([^/]+/[^/]+)/pull/", pr_url or "")
         repo = named.group(1) if named else _ref_repo(project, "")[0]
         _path, manifest, _url, _token = _worker_checkout(project, repo)
     except Exception as exc:  # unreadable declarations: said, and the checks read as before
@@ -5202,7 +5400,7 @@ async def rerun_declared_check(inp: RerunCheckInput) -> str:
                                     str(exc)[:160])
             return f"'{inp.name}' could not be re-run ({scrubbed(str(exc))[:160]})"
         if reran is None:
-            return f"this forge has no re-run for '{inp.name}'"
+            return f"this forge has no re-run for '{inp.name}': {cannot(forge, 'rerun_check')}"
         if isinstance(reran, RerunRefused):
             return f"the forge refused to re-run '{inp.name}': {scrubbed(str(reran))[:240]}"
         if not reran:  # `Reran` is a list: empty is nothing re-run, whatever its `left`
@@ -5300,7 +5498,7 @@ def _rerun_what_the_change_does_not_touch(project, inp: CiRepairInput, repo: str
     from beeverforge.adapters.forge.base import RerunRefused, rerun_failed_of
 
     forge = _forge_for(project)
-    if not callable(getattr(forge, "rerun_failed", None)) or inp.attempt != 1:
+    if not can(forge, "rerun_failed") or inp.attempt != 1:
         return None
     try:
         diff = forge.pr_diff(pr=inp.pr_url, repo=repo)
@@ -5415,8 +5613,8 @@ def _rerun_after_a_pass_that_changed_nothing(forge_of, inp: CiRepairInput, resul
     return result.model_copy(update={"note": f"{result.note}; {added}" if result.note else added})
 
 
-def _run_ci_repair(inp: CiRepairInput, run_id: str | None = None,
-                   ci_log: str | None = None) -> RunResult:
+def _run_ci_repair(inp: CiRepairInput, run_id: str | None = None, ci_log: str | None = None,
+                   given: Sequence[GivenThread] = ()) -> RunResult:
     project = ProjectRegistry().get(inp.project)
     repo, _ = _ref_repo(project, inp.issue)  # C-18: the repair runs where the card's PR lives
     #: A person's own words fill the slot (#68) — not a red build, and never gated as one.
@@ -5448,7 +5646,8 @@ def _run_ci_repair(inp: CiRepairInput, run_id: str | None = None,
         # or empty — after the decision to launch was already taken.
         view, repo_key = _runner_view(project, inp.issue)  # C-18: the card's own repository
         if ci_log is None:
-            ci_log = evidence
+            handed = threads.beside(evidence, lambda: _forge_for(project), inp.pr_url)
+            ci_log, given = handed.words, handed.given
         # RESOLVED, not hard-coded. This built the runner with the framework's image while holding
         # the project — so a client who configured their own box got it everywhere EXCEPT the CI
         # repair, which is the shape of bug that surfaces on the second failure of the day and
@@ -5457,7 +5656,9 @@ def _run_ci_repair(inp: CiRepairInput, run_id: str | None = None,
             view, inp.issue, sandbox=inp.sandbox,
             image=_resolved_image(project, sandbox=inp.sandbox), review=False,
             repo_key=repo_key, change=inp.change,
-        ).repair_ci(inp.issue, ci_log, pr_url=inp.pr_url, human=human)
+            branch_prefix=inp.branch_prefix,
+        ).repair_ci(inp.issue, ci_log, pr_url=inp.pr_url, human=human,
+                    **({"given": given} if given else {}))
         # A PASS THAT CHANGED NOTHING RE-RUNS ONCE (#756), on this door and the box's alike.
         return _rerun_after_a_pass_that_changed_nothing(lambda: _forge_for(project), inp, passed,
                                                         human=human)
@@ -5486,9 +5687,11 @@ def _run_ci_repair(inp: CiRepairInput, run_id: str | None = None,
     extra["BEEVERFORGE_ADJUST" if human else "BEEVERFORGE_CI_REPAIR"] = "1"
     if human:
         extra["BEEVERFORGE_ADJUST_TEXT"] = ci_log
+        if given:
+            extra["BEEVERFORGE_ADJUST_THREADS"] = json.dumps([t.model_dump() for t in given])
     passed = _remote_launch(
         project, inp.sandbox, box, variant="-adjust" if human else "-ci-repair",
-        extra_env={**extra, **_the_change_env(inp.change)},
+        extra_env={**extra, **_the_change_env(inp.change), **_the_prefix_env(inp.branch_prefix)},
         journal=journal, timeout=1800, run_id=run_id,
     )
     # The box hands `code_changed` back on its result line (`boxed_job._emit` dumps the whole
@@ -6170,6 +6373,8 @@ async def settle_ticket(inp: HoldSyncInput) -> str:
                                 state.value, inp.issue)
         return "unknown-state"
     facts: dict = {"note": inp.note or "", "job_state": state.value}
+    if state is JobState.SKIPPED and inp.pr_left_open:
+        facts.update(pr_left_open=True, pr_url=inp.pr_url)
     why_it_failed = ""
     if inp.deploy:
         # THE WATCHED DEPLOY'S FACTS ON THE CARD'S RECORD (T3): which run failed, where, at which
@@ -6198,7 +6403,7 @@ async def settle_ticket(inp: HoldSyncInput) -> str:
         by, facts["merged_by"] = inp.merged_by, inp.merged_by
     moved = await asyncio.to_thread(lambda: transition(
         project, inp.issue, event, by=by, facts=facts, tracker=tracker,
-        why=why_it_failed, event_id=_this_activitys_event(event.value)))
+        why=why_it_failed, event_id=inp.event_id or _this_activitys_event(event.value)))
     if event in (CardEvent.MERGED, CardEvent.DELIVERED):
         # A CARD THE DOOR REFUSED, STARTED BY AN ADMIN'S FORCE UNCHANGED, AND BUILT: the refusal
         # was a FALSE HOLD (ready-before-the-lane §4), counted once per card and text
@@ -6806,11 +7011,11 @@ async def scan_todo(inp: ScanInput) -> list[str]:
         try:
             return await asyncio.wait_for(
                 asyncio.to_thread(
-                    lambda: gate_reason(project, sandbox=default_sandbox(),
+                    lambda: gate_reason(project, sandbox=default_sandbox(), may_recheck=True,
                                         **({"repo": repo} if repo else {}))),
                 timeout=60)
         except Exception as exc:  # noqa: BLE001 — undecided (incl. timeout) is its own verdict
-            which = repo or "the project"
+            which = _without_userinfo(repo) or "the project"
             return (f"the box gate could not decide for {which} within its budget "
                     f"({type(exc).__name__}) — holding this repo's cards; retrying next tick")
 
@@ -7284,7 +7489,6 @@ async def _not_while_a_prerequisite_is_open(project_name: str, open_refs: list[s
     `engine` is the client that lists the running jobs when the caller is not an activity (the
     panel's "Scan TO-DO now" button, which holds its own); an activity leaves it out and the
     worker's client is used."""
-    from beeverforge import namespace
     from beeverforge.contracts.refs import split_parent_of
     from beeverforge.runtime import circles, predecessors
     from beeverforge.runtime.card_repo import _is_default_repo, _ref_repo
@@ -7350,11 +7554,11 @@ async def _not_while_a_prerequisite_is_open(project_name: str, open_refs: list[s
         if dep not in delivery:
             verdict: str | None = None
             try:
-                repo, bare = _ref_repo(project, spelled)
+                repo, _bare = _ref_repo(project, spelled)
                 where = "" if _is_default_repo(project, repo) else repo
                 forge = _forge_for(project)
-                url = await asyncio.to_thread(forge.pr_for_head, namespace.job_branch(bare),
-                                              repo=where)
+                url, _ = await asyncio.to_thread(job_branch.pull_request_of, project, spelled,
+                                                 forge)
                 if url is not None:
                     state = (await asyncio.to_thread(forge.pr_status, pr=url, repo=where)
                              if url else "none")
@@ -7846,10 +8050,23 @@ async def start_jobs(inp: StartJobsInput) -> list[str]:
     claims_first = shared_board(project)
     started: list[str] = []
     for issue in inp.issues:
+        # THE PREFIX OF THE JOB'S BRANCH (#742), stamped as the image is. A setting that is no
+        # prefix is about the deployment: refused for every card, as the box is above. A card whose
+        # open pull request could not be asked about waits for the next tick, alone
+        try:
+            prefix = await asyncio.to_thread(job_branch.for_a_new_job, project, issue)
+        except namespace.BadJobBranchPrefix as exc:
+            activity.logger.warning("no job was started for %s — %s", inp.project, exc)
+            raise ApplicationError(str(exc), non_retryable=True) from exc
+        except job_branch.PullRequestUnread as exc:
+            activity.logger.warning("BEEVERFORGE_JOB_BRANCH_UNREAD %s#%s: %s", inp.project, issue,
+                                    exc)
+            continue
         try:
             await client.start_workflow(
                 "JobWorkflow",
                 JobParams(project=inp.project, issue=issue, sandbox=inp.sandbox, image=image,
+                          branch_prefix=prefix,
                           language=str(getattr(project, "language", "") or ""), box=traits,
                           adjust_passes=project.adjust_passes, shared_board=claims_first),
                 id=f"beeverforge-{inp.project}-{issue}",
@@ -9477,6 +9694,8 @@ async def refresh_knowledge(inp: KnowledgeRefreshInput) -> str:
     cancelled, and one that ran on published beside the attempt that replaced it."""
     from beeverforge.knowledge import rounds
 
+    if await _of_a_project_not_held(inp.project):
+        return "no-project"
     live = activity.in_activity()
     limit = (activity.info().start_to_close_timeout if live else None) or rounds.ROUND_CEILING
     round_ = rounds.Round(rounds.authoring_seconds(limit))
@@ -9711,13 +9930,16 @@ async def prove_box(inp: BoxProveInput) -> str:
                           f"proving the box of {inp.project}")
 
 
-def _do_onboard(inp: OnboardInput) -> dict:
+def _do_onboard(inp: OnboardInput, abandoned=None) -> dict:
     """One project's onboarding on the worker, because somebody asked through the `onboard` row
     (#237): `onboard.onboard_the_product`, the body the shell's own `onboard` runs, journaling every
     step where the panel's events route reads it. Returns the run's document — a project
     unregistered since the ask is said, never raised: the row already answered, and nobody is
     waiting on a raise. The context step performs `product_init` as whoever asked, and each
-    preview's proposal is opened in their name (`previews_opened_as`), never the worker's."""
+    preview's proposal is opened in their name (`previews_opened_as`), never the worker's.
+
+    `abandoned` is set by `_turning` when the engine gave the activity up, as `_do_prove_box`'s is:
+    the onboarding then starts no other step, and journals what it did not reach (#586)."""
     from beeverforge import actions
     from beeverforge.actions.catalog import previews_opened_as
     from beeverforge.onboarding import onboard
@@ -9730,15 +9952,13 @@ def _do_onboard(inp: OnboardInput) -> dict:
         return {"project": inp.project, "run": None, "ok": False, "changed": False,
                 "proposed": False, "repos": [], "context": None,
                 "detail": f"{inp.project} is not registered now — nothing was onboarded"}
-    # THE WORKER PROVES IN ITS OWN DEFAULT BOX, whatever the row stamped: `_prove_in_box` hands
-    # `box_probes` no box (#587). So that is the box asked about here — the row asked about the
-    # one it was given, in the panel's environment, and `BEEVERFORGE_SANDBOX=worktree` on this
-    # worker would run every source's `setup:` and gates on its host with nothing bounding them
-    # (ADR-0049 D3). Ask about `inp.sandbox` instead once the asked box is handed through
+    # THE BOX THE ROW STAMPED IS THE ONE EVERY REPOSITORY IS PROVEN IN (#587), and it is asked about
+    # again here: the row asked in the panel's environment, and whether this machine is its
+    # operator's own (`own_work`) is this worker's to say — a `worktree` box would run every
+    # source's `setup:` and gates on its host with nothing bounding them (ADR-0049 D3)
     from beeverforge.adapters.sandbox.registry import durable_refusal
-    from beeverforge.runtime.temporal.io import default_sandbox
 
-    why = durable_refusal(default_sandbox())
+    why = durable_refusal(inp.sandbox)
     if why:
         activity.logger.warning("an onboarding of %s was not started on this worker: %s",
                                 inp.project, why)
@@ -9749,7 +9969,8 @@ def _do_onboard(inp: OnboardInput) -> dict:
     document = onboard.onboard_the_product(
         project, repos=onboard.repositories(project, inp.sources), with_preview=inp.with_preview,
         sandbox=inp.sandbox, skip_context=inp.skip_context,
-        create_context=onboard.through_product_init(by), open_preview=previews_opened_as(by))
+        create_context=onboard.through_product_init(by), open_preview=previews_opened_as(by),
+        abandoned=abandoned, approved_by=by.display or by.id, resume=inp.resume)
     activity.logger.info("BEEVERFORGE_ONBOARD %s: %s", inp.project, document["detail"])
     return document
 
@@ -9759,7 +9980,8 @@ async def onboard_product(inp: OnboardInput) -> dict:
     """#237 — an asked onboarding, on the worker. It proves every repository in the box and may
     backfill with agent passes, so it HEARTBEATS while it runs (`_turning`): a worker that dies
     mid-onboarding is noticed within `onboard.ONBOARD_HEARTBEAT`, not at its ceiling."""
-    return await _turning(lambda _abandoned: _do_onboard(inp), f"onboarding {inp.project}")
+    return await _turning(lambda abandoned: _do_onboard(inp, abandoned),
+                          f"onboarding {inp.project}")
 
 
 #: How long one scheduled pass distils conversations for — each is a model call, so a few, and the
@@ -10099,6 +10321,9 @@ async def product_sweep(project_name: str) -> str:
     STAYS QUIET WHEN THERE IS NOTHING TO SAY. A daily message that says "nothing out of place" every
     day for three weeks trains people to skip it, and then it is invisible on the day it matters.
     """
+    if await _of_a_project_not_held(project_name):
+        return "no-project"
+
     def _do() -> str:
         from datetime import UTC, datetime
 
@@ -11276,6 +11501,9 @@ async def techlead_watch(project_name: str) -> str:
 
     Silent when there is nothing to say. A watcher that reports "all fine" every hour is one nobody
     reads on the hour that matters."""
+    if await _of_a_project_not_held(project_name):
+        return "no-project"
+
     from datetime import UTC, datetime
 
     from beeverforge.memory import store as loop_store

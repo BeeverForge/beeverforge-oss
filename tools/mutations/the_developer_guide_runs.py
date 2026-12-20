@@ -42,8 +42,10 @@ MUTATIONS = [
     ("a replaced file is traced as kept, so explain says the framework's rule applied when the "
      "project's did",
      CONTEXT,
-     "                                 fate=REPLACED, detail=substitute))",
-     "                                 detail=substitute))"),
+     "                    out.append(_kept(trace, layer, p.name, replacement, fate=REPLACED,\n"
+     "                                     detail=substitute))",
+     "                    out.append(_kept(trace, layer, p.name, replacement,\n"
+     "                                     detail=substitute))"),
 
     ("the trace stops carrying what was inlined, so its texts are no longer the context",
      CONTEXT,
@@ -61,7 +63,8 @@ MUTATIONS = [
     ("a guideline refused for leaving the repository is traced as missing, so an escape reads "
      "like a typo",
      CONTEXT,
-     "            _dropped(trace, named_by, g, REFUSED, _why_refused(repo_path, g))",
+     # re-pinned for #1008: the reason is read once, for the trace and for the prompt
+     "            _dropped(trace, named_by, g, REFUSED, why)",
      "            _dropped(trace, named_by, g, MISSING)"),
 
     ("a guideline the checkout lacks is not traced, so explain shows the project naming nothing",
@@ -90,8 +93,8 @@ MUTATIONS = [
 
     ("a framework file kept because its replacement is missing loses why it was kept",
      CONTEXT,
-     '                         detail=substitute or ""))',
-     '                         detail=""))'),
+     '                             detail="" if unreadable_replacement else (substitute or "")))',
+     '                             detail=""))'),
 
     # ── the role prompt's one layer ──────────────────────────────────────────────────────────────
     ("the role prompt's source stops finding the shipped file, so a shipped role reads as missing",
@@ -128,7 +131,8 @@ MUTATIONS = [
     # ── what it prints ───────────────────────────────────────────────────────────────────────────
     ("the operator's directory is not named, so its rows appear with no source",
      EXPLAIN,
-     '        lines.append(f"  {labels[1].ljust(width)}  {operator_guidelines.ENV_VAR}={directory}")\n',
+     '        lines.append(f"  {labels[1].ljust(width)}  '
+     '{operator_guidelines.ENV_VAR}={directory}")\n',
      "        pass\n"),
 
     ("`--full` prints nothing more than the table",
@@ -146,8 +150,10 @@ MUTATIONS = [
     # ── what it must never do ────────────────────────────────────────────────────────────────────
     ("explain reads the knowledge bundle, which can fetch a branch",
      EXPLAIN,
-     '        context = ctx.build_context(manifest, checkout, ctx._BLANK_CARD, knowledge_map="",',
-     "        context = ctx.build_context(manifest, checkout, ctx._BLANK_CARD, knowledge_map=None,"),
+     '        context = ctx.build_context(manifest, checkout, ctx._BLANK_CARD, '
+     'knowledge_map="",',
+     "        context = ctx.build_context(manifest, checkout, ctx._BLANK_CARD, "
+     "knowledge_map=None,"),
 
     ("a refusal escapes as a traceback",
      CLI,

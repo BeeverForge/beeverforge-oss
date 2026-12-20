@@ -39,8 +39,8 @@ MUTATIONS = [
      '    elif False:\n        host = ""'),
 
     ("a GitHub ENTERPRISE host stays foreign however the deployment declares it", DOORS,
-     '    github = {(os.environ.get("GH_HOST") or os.environ.get("GITHUB_HOST") or "github.com")\n'
-     '              .strip().lower(), "github.com"}',
+     # re-pinned 2026-12-19 (#524): every GitHub adapter asks `github_host.host` now
+     "    github = {github_host.host(), github_host.PUBLIC}",
      '    github = {"github.com"}'),
 
     ("the known-forge list is hand-written instead of read", DOORS,

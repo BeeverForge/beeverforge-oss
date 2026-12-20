@@ -27,6 +27,7 @@ from pathlib import Path
 import pytest
 
 from tests import the_git_bed
+from tests.a_box_without_a_daemon import BOX_NAME, a_docker_that_runs_here
 from tests.test_every_source_is_mounted import _certificate
 
 git_bed = the_git_bed.git_bed
@@ -49,6 +50,9 @@ def helper(tmp_path, monkeypatch) -> Path:
     config.write_text((f"[include]\n\tpath = {suites}\n" if suites else "")
                       + f"[credential]\n\thelper = !sh '{script}'\n")
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(config))
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", "credential.helper")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", f"!sh '{script}'")
     return record
 
 
@@ -307,11 +311,13 @@ def test_the_container_boxs_rebase_fetch_never_asks_the_operators_helper(helper,
 
     clone = the_git_bed.a_card_repository(git_bed, tmp_path / "clone")
     box = ContainerSandbox(image="img", project="p")
-    box._host_clone, box._repo_path = clone, clone   # what `prepare` leaves, without a container
+    # what `prepare` leaves, without a container
+    box._container, box._host_clone, box._repo_path = BOX_NAME, clone, clone
+    ws = Workspace(path=clone, branch=the_git_bed.CARD_BRANCH, base_branch="main")
 
-    with pytest.raises(RuntimeError, match=REFUSED):
-        box.rebase_onto_base(workspace=Workspace(path=clone, branch="sdlc/1", base_branch="main"),
-                             base="main", remote_url=_credentialed(forge))
+    with (a_docker_that_runs_here(tmp_path, clone),
+          pytest.raises(RuntimeError, match=REFUSED)):
+        box.rebase_onto_base(workspace=ws, base="main", remote_url=_credentialed(forge))
     assert _asked(helper) == []
 
 

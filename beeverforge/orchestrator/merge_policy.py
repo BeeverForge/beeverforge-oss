@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from beeverforge.adapters.forge.base import ReviewEvent
 from beeverforge.contracts import Manifest, ReviewResult, RunResult
+from beeverforge.contracts.forge_capabilities import can, cannot
 from beeverforge.contracts.review import not_a_verdict, unread_words
 from beeverforge.policy.profiles import ResolvedProfile
 
@@ -79,6 +80,7 @@ HOLDS_THE_MERGE: dict[str, str] = {
     "test_census_before":   "test_census_before",
     "profile":              "profile",
     "knowledge_stance":     "knowledge_stance",
+    "knowledge_unreadable": "knowledge_note",
     "preview_required":     "preview_required",
     "proofs":               "proofs",
 }
@@ -253,7 +255,11 @@ def should_auto_merge(manifest: Manifest, result: RunResult, *,
         return False
     # THE KNOWLEDGE GATE (ADR-0046). `enforce` sends an amber change to a person and refuses a dark
     # one an unattended merge; `advise` informs and moves nothing — the stance is in the body.
-    if manifest.okf_gate == "enforce" and result.knowledge_stance in {"amber", "dark"}:
+    # A GATE THAT COULD NOT RUN IS NOT A PASSING GATE (#457): under `enforce` an unread change
+    # holds the merge with the sentence `knowledge_note` carries, the same direction the unread
+    # diff takes (#251); under `advise` it stays informational.
+    if manifest.okf_gate == "enforce" and (
+            result.knowledge_stance in {"amber", "dark"} or result.knowledge_unreadable):
         return False
     # A LOOK BEFORE THE MERGE (ADR-0050 D9). The operator requires a person to see this project
     # running before a change lands, and the person who merges is that acknowledgement — so the
@@ -370,6 +376,15 @@ def a_check_may_settle(result: RunResult) -> bool:
         return the_plan_holds(result) and not the_plan_holds_for_a_person(result)
     return (result.review is not None and _not_verified(result.review)
             and not verified_in_its_kind(result))
+
+
+def named_check_unread(manifest: Manifest, result: RunResult, forge: object) -> str:
+    """Why the check `merge_verified_by` names does not settle a change that is NOT VERIFIED: the
+    forge cannot read it (#1299). "" when the forge can, or when no check could settle it."""
+    if (manifest.merge_policy != "auto" or not manifest.merge_verified_by
+            or not a_check_may_settle(result) or can(forge, "named_check")):
+        return ""
+    return f" ({cannot(forge, 'named_check')})"
 
 
 def _not_verified(review: ReviewResult) -> bool:

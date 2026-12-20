@@ -235,5 +235,9 @@ def test_and_it_is_TRIMMED_like_everything_else_that_crosses_the_wire():
     block = ast.unparse(value)
 
     assert "[:200]" in block, f"the criterion text is published untrimmed: {block}"
-    assert "evidence" not in block, "the evidence prose crosses the wire on every refresh"
+    # ONLY THE REASON A CRITERION WAS NOT PASSED, bounded: it is what says which criterion a hold
+    # is for and why. The prose of a criterion that passed stays on the closed job's result.
+    assert "'evidence': (getattr(c, 'evidence', None) or '')[:300]" in block and (
+        "c.status != 'passed'" in block and block.count("'evidence':") == 1), (
+        "the evidence prose crosses the wire on every refresh")
     assert "[:12]" in block, "an unbounded list of criteria crosses the wire"

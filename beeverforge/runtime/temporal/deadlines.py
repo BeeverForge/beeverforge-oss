@@ -69,6 +69,19 @@ def read_deadline() -> float:
     return _seconds("BEEVERFORGE_ENGINE_DEADLINE", 3.0)
 
 
+#: What ONE QUESTION TO A JOB may spend, and by when a read has asked all of its own (#145). A job's
+#: question is answered by its WORKER, so its silence is that job's and never the engine's: both
+#: end inside the read's deadline, and what is left of it is for what the engine itself answers.
+#: FRACTIONS OF THE ONE NUMBER, so a deployment whose network is slow raises one variable: 1.0 s
+#: and 2.4 s of the 3.0 s unset, where a job that answers takes milliseconds (above).
+def job_deadline() -> float:
+    return read_deadline() / 3
+
+
+def jobs_deadline() -> float:
+    return read_deadline() * 0.8
+
+
 #: How long an engine that did not answer is remembered as unreachable, so the NEXT read does not
 #: pay the same wait again. Short on purpose: an engine that came back must be picked up without a
 #: restart. With JSON lines it is also the first rest of a target whose connect failed after its

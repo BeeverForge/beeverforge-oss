@@ -321,9 +321,10 @@ MUTATIONS = [
      "        found = parse_missing_material(text)",
      LACKS),
 
-    ("the first block is taken, not the last", REFINEMENT,
-     "    for raw in reversed(_blocks(text)):",
-     "    for raw in _blocks(text):",
+    # RE-PINNED 2026-12-19: one reader for every block an agent writes (`json_objects`)
+    ("the first block is taken, not the last", "beeverforge/contracts/decision.py",
+     "    for raw in reversed(blocks):",
+     "    for raw in blocks:",
      LACKS),
 
     ("the builder's words are kept unbounded", REFINEMENT,

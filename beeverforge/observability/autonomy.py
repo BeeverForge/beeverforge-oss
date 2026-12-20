@@ -122,13 +122,16 @@ def _labels(language: str | None) -> dict:
 
 
 def autonomy(records: Iterable[dict], project: str, *, since: object = None,
-             language: str | None = None) -> dict:
+             language: str | None = None, lane_history: dict | None = None) -> dict:
     """The autonomy block for `project`, from `records` — the store's rows as a scan returns them,
     every project and every kind (it keeps its own).
 
     `since` (a moment, or an ISO time) narrows it to the cards whose first merge — and the parks —
     happened from then on; `None` is the whole record. `language` is the project's: the numbers
-    are numbers, and every sentence and label beside them is in it."""
+    are numbers, and every sentence and label beside them is in it. `lane_history` is the reading
+    from the repository's history a caller already made (`observability/lane_history.py::reading`),
+    which both operator surfaces hand in so `beeverforge autonomy --json` and `/api/metrics` stay
+    one answer."""
     from beeverforge.contracts.refs import canonical_ref, ref_sort_key
     from beeverforge.contracts.state import PAST_THE_MERGE
     from beeverforge.lifecycle import record
@@ -202,6 +205,7 @@ def autonomy(records: Iterable[dict], project: str, *, since: object = None,
         "before_the_record": sorted(set(before), key=ref_sort_key),
         "parks": parks,
         "park_reasons": dict(sorted(reasons.items(), key=lambda kv: (-kv[1], kv[0]))),
+        **({"lane_history": lane_history} if lane_history is not None else {}),
     }
     block["said"] = {
         "title": _said("title", language, project=project),
@@ -223,11 +227,13 @@ def autonomy(records: Iterable[dict], project: str, *, since: object = None,
     return block
 
 
-def unread(project: str, cause: object, *, language: str | None = None) -> dict:
+def unread(project: str, cause: object, *, language: str | None = None,
+           lane_history: dict | None = None) -> dict:
     """The block when the store would not answer: no number at all, and the sentence that says
     why and what to check. NEVER the empty record's block — "no card measured yet" from a store
     nobody could read is the factory claiming a fact it did not look at (#126)."""
     return {"project": project, "readable": False,
+            **({"lane_history": lane_history} if lane_history is not None else {}),
             "said": {"title": _said("title", language, project=project),
                      "headline": _said("unread", language, cause=str(cause).rstrip(".")),
                      "labels": _labels(language)}}

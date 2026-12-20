@@ -58,7 +58,7 @@ from beeverforge.adapters.agent.base import (
 from beeverforge.adapters.agent.roles import role_prompt
 from beeverforge.adapters.agent.stream import reading_of
 from beeverforge.adapters.credential import foundry
-from beeverforge.adapters.sandbox.base import SandboxAdapter, Workspace
+from beeverforge.adapters.sandbox.base import SandboxAdapter, Workspace, run_the_pass
 from beeverforge.adapters.sandbox.timeouts import AGENT_TIMEOUT, timed_out
 from beeverforge.contracts import AgentRunResult
 from beeverforge.observability import logs
@@ -127,7 +127,8 @@ _REPAIR = {
     "pool": (f"fix {POOL}: a JSON array with one {{\"id\": \"…\", \"token\": \"…\"}} per token "
              "(remove it to run on a single token instead)"),
     "none": ("run `claude setup-token` and put the result in CLAUDE_CODE_OAUTH_TOKEN (or "
-             "ANTHROPIC_API_KEY if you bill per token)"),
+             "ANTHROPIC_API_KEY if you bill per token; docs/ONBOARDING.md §1 says which one suits "
+             "which deployment)"),
 }
 
 
@@ -845,7 +846,7 @@ class ClaudeCodeAdapter(CodingAgentAdapter):
 
     def _executor_prompt(self, context: AgentContext, *, failures: str = "",
                          this_pass: str = "repair") -> str:
-        role = role_prompt("executor")
+        role = role_prompt(context.pass_role)
         if not role:
             # THE FALLBACK CARRIES THE FAILURES TOO. A deployment with no role files is the one
             # least likely to notice that a repair pass silently lost the gates' output.
@@ -1194,7 +1195,7 @@ class ClaudeCodeAdapter(CodingAgentAdapter):
                             system=system, system_path=system_path)
         timeout = _CHAT_TIMEOUT if phase == "chat" else _EXECUTE_TIMEOUT
         if listened is None:
-            rc, out = sandbox.run(workspace=workspace, command=command, timeout=timeout)
+            rc, out = run_the_pass(sandbox, workspace=workspace, command=command, timeout=timeout)
         else:
             rc, out = self._run_listened(sandbox, workspace, command, timeout, listened)
         if streamed:

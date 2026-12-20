@@ -88,7 +88,7 @@ def read_size_rule(manifest: Manifest, repo_path: Path | None) -> RuleRead:
                                     "checkout is missing")
         if not doc.is_file():
             return RuleRead(problem=f"docs.size_rule {named!r} names no file in the checkout")
-        text = doc.read_text().strip()
+        text = doc.read_text(encoding="utf-8-sig").strip()
     except Exception as exc:  # an unreadable rule degrades visibly, never raises
         _log.warning("docs.size_rule %r could not be read: %s", named, exc)
         return RuleRead(problem=f"docs.size_rule {named!r} could not be read: {str(exc)[:120]}")

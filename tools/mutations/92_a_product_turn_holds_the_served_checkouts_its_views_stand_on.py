@@ -17,8 +17,9 @@ WORKSPACE = "beeverforge/product/workspace.py"
 
 MUTATIONS = [
     ("M1 THE DEFECT ITSELF: the turn marks no view, and a sync swaps the tree under it", MODULE,
-     "                                    *hold_views(ws.sources.values(), holder=self._hold_token())]\n",
-     "                                    ]\n"),
+     # RE-PINNED 2026-12-19 (#454): each view is marked as it is placed
+     "hold=lambda view: held.extend(hold_views([view], holder=self._hold_token())))",
+     "hold=None)"),
     ("M2 the turn's end leaves the marks, so a view on disk holds its source's refresh",
      MODULE,
      '        release_views(self.__dict__.pop("_held_views", ()), holder=self._hold_token())\n',

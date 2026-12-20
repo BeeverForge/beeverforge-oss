@@ -207,8 +207,9 @@ MUTATIONS = [
 
     ("the worktree box leases a resume on nothing, so its push is refused over its own start",
      WORKTREE,
-     '                lease = _tip(repo_path, f"refs/remotes/origin/{branch}")\n',
-     "",
+     # RE-PINNED 2026-12-19 (#400): the fetch runs in the host's own repository and answers the tip
+     "                start, lease = self._tracked(repo_path, branch, tip), tip\n",
+     "                start = self._tracked(repo_path, branch, tip)\n",
      PUSH),
 
     # RE-PINNED 2026-11-09 (#450): the push and the keep run in `host_push` since #386
@@ -334,12 +335,10 @@ MUTATIONS = [
 
     ("the auto-merge's push after a rebase goes around `_publish`",
      MACHINE,
-     "            if (refused := self._publish(ticket, ws, branch)) is not None:\n"
-     "                return self._hold(ticket, owner, refused, JobState.ON_HOLD,\n"
-     "                                  branch=branch, pr_url=pr)",
-     "            if (refused := self.sandbox.publish_branch(workspace=ws)) is not None:\n"
-     "                return self._hold(ticket, owner, refused, JobState.ON_HOLD,\n"
-     "                                  branch=branch, pr_url=pr)"),
+     "                refused = self._publish(ticket, ws, branch)\n"
+     "            except RuntimeError as exc:  # a merge commit",
+     "                refused = self.sandbox.publish_branch(workspace=ws)\n"
+     "            except RuntimeError as exc:  # a merge commit"),
 
     ("the gate park's preserve goes around `_publish`",
      MACHINE,

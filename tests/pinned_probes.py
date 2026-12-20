@@ -99,6 +99,8 @@ GREEN_ANSWERS: dict[str, Any] = {
     # The vendor's own remedy is only asked for a forge that is NOT reachable; on this machine it
     # is, so the row says nothing and nothing here reads a registry.
     "forge_remedy": lambda what: "",
+    # a forge whose adapter declares every capability (#1299)
+    "forge_limits": lambda: ("the forge", [], True),
     "board_columns": lambda: ["Backlog", "TO-DO", "In progress", "In review", "Needs Action",
                               "Done"],
     "pickup_column": lambda: "TO-DO",
@@ -135,6 +137,8 @@ GREEN_ANSWERS: dict[str, Any] = {
     # `[]` is "the forge was asked and nothing gates a merge". `None` — "could not be listed" — is
     # also an `ok` finding, and it is a degraded read, which a baseline should not describe.
     "merge_gates": lambda: [],
+    # The credential reads everything about the checks (#963), so no `ci_read` line.
+    "ci_read": lambda: "",
     "box_gate": lambda: None,  # nothing holds pickup — the box is proven
     "foreign_proofs": lambda: False,  # a single-repo project: no foreign proof recorded
     "api_budget": _a_budget_with_room,
@@ -176,6 +180,10 @@ GREEN_ANSWERS: dict[str, Any] = {
     # set reads the machine. The `guidelines` line then reads the manifest's text and says so — an
     # `ok` finding. A test about a link committed in the repository builds a real one and names it.
     "checkout": lambda: None,
+    # The code registered by its clone URL (#937): nothing to look for on this machine. A test about
+    # a path builds a real repository, or takes it away, and names it.
+    "repo_path": lambda: doctor.Finding("repo_path", True, "the code is registered by its clone "
+                                                           "URL, which every job fetches"),
     # An App installation on the one organisation the registry names (#743) — the line reads the
     # account and compares. A test about no App, a spanning registry or another organisation
     # names its own scope.
@@ -188,6 +196,9 @@ GREEN_ANSWERS: dict[str, Any] = {
     # nothing here reads this machine's home, environment or add-ons. A test about an upgraded
     # deployment names what it still uses.
     "former_names": lambda checkout: [],
+    # The product's own job-branch prefix (#742), so no `job_branches` line. A test about that
+    # line names the prefix it is asked for, or one no branch can have.
+    "job_branch_prefix": lambda: "beeverforge",
     # No Jira scope that misses what the factory creates (#105, #810), so no `jira_scope_create`
     # line. A test about that line names its own `(ok, sentence)`.
     "jira_scope_create": lambda: (True, ""),

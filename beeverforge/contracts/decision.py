@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Iterator
 
 from pydantic import BaseModel, Field
 
@@ -52,6 +53,39 @@ class DecisionRequest(BaseModel):
         return rec.key if rec else (self.options[0].key if self.options else "")
 
 
+#: The two ends of a fenced json block, looked for one after the other (`json_objects`).
+_FENCE_OPENS = re.compile(r"```(?:json)?\s*(?=\{)")
+_FENCE_CLOSES = re.compile(r"\}\s*```")
+
+
+def json_objects(text: str) -> Iterator[dict]:
+    """The json objects an agent's output holds, the LAST first: those in its fenced ```json blocks,
+    or — when there is no fenced block — the one from the first `{` to the last `}`. What does not
+    parse is passed over, never raised.
+
+    READ IN TIME LINEAR IN ITS SIZE, because a pass that ends unfinished hands over its whole
+    stream, megabytes of it. One pattern with a greedy run on each side of a key's name searched to
+    the end of the text from EVERY `{`: 1.3 s for 200 KB, 5.4 s for 400 KB, minutes for 3 MB. `re`
+    holds the interpreter for the whole search, so the jobs beside it on the worker missed their
+    heartbeats and were ended (seen on 0.1.3). The first `{` and the last `}` are the only ends that
+    pattern could return, and after an opening fence with no closing one no later opening has one
+    either, so each is looked for once."""
+    blocks: list[str] = []
+    opened = _FENCE_OPENS.search(text)
+    while opened and (closed := _FENCE_CLOSES.search(text, opened.end() + 1)):
+        blocks.append(text[opened.end():closed.start() + 1])
+        opened = _FENCE_OPENS.search(text, closed.end())
+    if not blocks and (first := text.find("{")) >= 0:  # maybe a bare object
+        blocks = [text[first:text.rfind("}") + 1]]
+    for raw in reversed(blocks):  # last valid one wins
+        try:
+            found = json.loads(raw)
+        except (ValueError, RecursionError):
+            continue
+        if isinstance(found, dict):
+            yield found
+
+
 def parse_decision(text: str) -> DecisionRequest | None:
     """Pull a DecisionRequest out of an agent's output — the LAST fenced ```json block whose
     object has a `question` and `options` (agents think out loud; only the final block is the
@@ -59,16 +93,8 @@ def parse_decision(text: str) -> DecisionRequest | None:
     generic park) rather than raising, so a malformed decision can never crash the flow."""
     if not text:
         return None
-    blocks = re.findall(r"```(?:json)?\s*(\{.*?\})\s*```", text, re.DOTALL)
-    if not blocks:  # maybe a bare object
-        m = re.search(r"\{[\s\S]*\"options\"[\s\S]*\}", text)
-        blocks = [m.group(0)] if m else []
-    for raw in reversed(blocks):  # last valid one wins
-        try:
-            d = json.loads(raw)
-        except (ValueError, TypeError):
-            continue
-        if not isinstance(d, dict) or "options" not in d or not d.get("question"):
+    for d in json_objects(text):
+        if "options" not in d or not d.get("question"):
             continue
         opts = [
             DecisionOption(
@@ -114,16 +140,8 @@ def parse_advice(text: str) -> CoordinatorAdvice | None:
     `summary` or `recommend`. Degrades to None (caller just skips the advice), never raises."""
     if not text:
         return None
-    blocks = re.findall(r"```(?:json)?\s*(\{.*?\})\s*```", text, re.DOTALL)
-    if not blocks:
-        m = re.search(r"\{[\s\S]*\"(?:summary|recommend)\"[\s\S]*\}", text)
-        blocks = [m.group(0)] if m else []
-    for raw in reversed(blocks):
-        try:
-            d = json.loads(raw)
-        except (ValueError, TypeError):
-            continue
-        if not isinstance(d, dict) or not (d.get("summary") or d.get("recommend")):
+    for d in json_objects(text):
+        if not (d.get("summary") or d.get("recommend")):
             continue
         return CoordinatorAdvice(
             summary=str(d.get("summary", ""))[:600],
@@ -180,16 +198,8 @@ def parse_handoff(text: str, *, issue: str = "") -> HandOff | None:
     to act on an unrelated job. Unvalidated, it is the same silent rot it was meant to end."""
     if not text:
         return None
-    blocks = re.findall(r"```(?:json)?\s*(\{.*?\})\s*```", text, re.DOTALL)
-    if not blocks:
-        m = re.search(r"\{[\s\S]*\"(?:headline|what_happened)\"[\s\S]*\}", text)
-        blocks = [m.group(0)] if m else []
-    for raw in reversed(blocks):
-        try:
-            d = json.loads(raw)
-        except (ValueError, TypeError):
-            continue
-        if not isinstance(d, dict) or not (d.get("headline") or d.get("what_happened")):
+    for d in json_objects(text):
+        if not (d.get("headline") or d.get("what_happened")):
             continue
         return HandOff(
             headline=str(d.get("headline", ""))[:200],

@@ -89,8 +89,8 @@ hooks directory the ambient door's user config names, or a template hook it copi
 runs), and every call carries the transport pin (`gitpin.argv`).
 
 WHAT THIS DOES NOT COVER. With the local forge the target is a repository on this machine, and git
-starts its receiving side there, under that repository's own config and hooks: that is the local
-forge's reach, tracked with the other host-side calls in #400. When this process is root and
+starts its receiving side there, under that repository's own config and hooks, with no credential of
+the worker's in its environment (#400). When this process is root and
 another user owns that repository, the receiving side (and the side that serves the keep's fetch)
 runs as that user, in a short environment that is not the worker's (`gitowner`); its config and
 hooks still apply, as theirs.
@@ -109,7 +109,7 @@ from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
 
-from beeverforge import gitowner, gitpin
+from beeverforge import gitcredential, gitowner, gitpin
 from beeverforge.adapters.sandbox.base import LEASE_REFUSED, PushRefused
 
 #: The box's own door to the host: `(argv, timeout=…, env=…) -> (exit code, output)`.
@@ -163,6 +163,7 @@ def push_from_the_hosts_own_repository(*, git_dir: Path, branch: str, target: st
     with _the_hosts_own_repository(git_dir=git_dir, branch=branch, run=run, redact=redact,
                                    ambient_env=ambient_env) as (own, env, ref, commit), \
             _received(target) as received:
+        env = _asking_no_helper(target, env, ambient_env)
         # --no-verify beside the hooks override, as main's push had it (#182): a pre-push hook is
         # handed the authenticated URL
         rc, out = run(gitpin.argv([*_HOOKLESS, "-C", str(own), "push", *_force(ref, lease),
@@ -200,6 +201,7 @@ def keep_the_remote_tip(*, git_dir: Path, branch: str, target: str, run: Runner,
     with _the_hosts_own_repository(git_dir=git_dir, branch=branch, run=run, redact=redact,
                                    ambient_env=ambient_env) as (own, env, ref, _), \
             gitowner.upload_pack(target) as read, gitowner.receive_pack(target) as received:
+        env = _asking_no_helper(target, env, ambient_env)
         theirs = "refs/beeverforge/remote-tip"
         rc, out = run(gitpin.argv([*_HOOKLESS, "-c", "core.alternateRefsCommand=true", "-C",
                                    str(own), "fetch", "-q", "--no-tags", *read, "--", target,
@@ -220,6 +222,13 @@ def keep_the_remote_tip(*, git_dir: Path, branch: str, target: str, run: Runner,
             raise RuntimeError(f"could not keep {branch!r} on {kept!r}: "
                                f"{redact(out).strip()[:300]}")
         return kept, tip
+
+
+def _asking_no_helper(target: str, env: dict[str, str],
+                      ambient_env: Mapping[str, str] | None) -> dict[str, str]:
+    """The platform's credential is shown to no credential helper (#744). The forge door reads no
+    configuration file one could be in, but a deployment can set one through the environment."""
+    return env if ambient_env is not None else gitcredential.cleared_for(target, env)
 
 
 def _force(ref: str, lease: str | None) -> list[str]:
@@ -268,6 +277,7 @@ def _the_hosts_own_repository(*, git_dir: Path, branch: str, run: Runner,
                 "temporary directory is writable and has space")
         (own / "objects" / "info").mkdir(parents=True, exist_ok=True)
         (own / "objects" / "info" / "alternates").write_text(f"{git_dir / 'objects'}\n")
+        _where_its_history_ends(git_dir, own)
         rc, out = run(gitpin.argv([*_HOOKLESS, "-C", str(own), "update-ref", ref, commit]),
                       env=env)
         if rc != 0:
@@ -281,12 +291,28 @@ def _the_hosts_own_repository(*, git_dir: Path, branch: str, run: Runner,
         shutil.rmtree(scratch, ignore_errors=True)
 
 
+def _where_its_history_ends(git_dir: Path, own: Path) -> None:
+    """Tell the host's repository where a SHALLOW clone's history stops: a person's `git clone
+    --depth 1` registered by path. The commits below that line are in no object directory, and git
+    stops there only where `shallow` names it; without it every walk ended in "Could not read
+    <parent>". Read as data, plain object names or nothing."""
+    names = (_read_as_data(git_dir / "shallow", ref="shallow", git_dir=git_dir) or "").split()
+    if names and all(_OBJECT_NAME.fullmatch(name) for name in names):
+        (own / "shallow").write_text("".join(f"{name}\n" for name in names))
+
+
 def _own_configuration_only(scratch: Path) -> dict[str, str]:
-    """The forge door's environment: the host's, with no git or ssh configuration file the job
-    could write in reach. HOME is an empty directory of this push's own."""
+    """The forge door's environment: the host's without its credentials, with no git or ssh
+    configuration file the job could write in reach. HOME is an empty directory of this push's own.
+
+    THE URL CARRIES THE CREDENTIAL THIS DOOR NEEDS. With the local forge the URL is a repository on
+    this machine and git starts its receiving side there, under its own hooks and configuration,
+    which a job can have written: they run with no more than the job held (#400)."""
+    from beeverforge.adapters.sandbox.worktree import _scrubbed_env
+
     home = scratch / "home"
-    home.mkdir()
-    env = dict(os.environ)
+    home.mkdir(exist_ok=True)
+    env = _scrubbed_env()
     env.update({
         "GIT_CONFIG_NOSYSTEM": "1",
         "GIT_CONFIG_GLOBAL": os.devnull,

@@ -32,11 +32,12 @@ except ModuleNotFoundError as _exc:
     raise SystemExit(f"✗ the worker cannot start: {CLIENT_MISSING}") from None
 
 from beeverforge import former_names
-from beeverforge.namespace import operator_path
+from beeverforge.namespace import BadJobBranchPrefix, job_branch_prefix, operator_path
 from beeverforge.runtime.temporal import FORMER_TASK_QUEUE, TASK_QUEUE
 from beeverforge.runtime.temporal.activities import (
     adjust_pr,
     announce_rate_pause,
+    answer_review_threads,
     available_slots,
     back_up_product_state,
     card_adjusted,
@@ -216,6 +217,7 @@ WORKER_ACTIVITIES = [
     # …and #181's fourth: re-review. Same rule — a person presses it hours later, and an
     # unregistered activity fails at exactly that moment.
     merge_pr_now, merge_pr_saying_why, close_pr, adjust_pr, review_pr,
+    answer_review_threads,  # …and #1273's: the threads a pass answered, replied to and resolved
     # K8: what a re-review came to, said on the card — the same rule as the line above
     say_the_re_review,
     refresh_pr_description,
@@ -426,6 +428,12 @@ async def main() -> None:
     # …and an OpenFactory 0.7 `.env`'s names, read under the new ones (#264). `born` carried
     # the container's own environment before the log was set up; this carries the file's.
     former_names.warn(former_names.carry_over())
+    # A PREFIX NO JOB BRANCH CAN HAVE (#742) is said at boot and stops no boot: the jobs already
+    # running carry theirs, and each door that starts one refuses with this same sentence
+    try:
+        job_branch_prefix()
+    except BadJobBranchPrefix as exc:
+        log.error("BEEVERFORGE_JOB_BRANCH_PREFIX_REFUSED no job starts here: %s", exc)
     # NO KEY IS WRITTEN TO DISK AT BOOT (#742). An App key handed over as content used to be copied
     # into a temp file here; the minter takes the content (`credentials.app_private_key` reads it
     # first, through the credential store), so the copy was read by nothing.

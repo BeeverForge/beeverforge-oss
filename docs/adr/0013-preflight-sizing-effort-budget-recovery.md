@@ -151,6 +151,26 @@ minutes when nothing removes it, twice the longest a product turn runs, so a sou
 for the turns standing on it, and for half an hour at most behind a turn nobody released, never the
 day a job's marker lasts.
 
+**Amended (2026-12-19, #93):** each hold above ends, and the holds of overlapping jobs together did
+not: with two jobs running at once and more waiting, the served tree, and the manifest and the
+sizing read from it, stayed at the commit it had when the work began. Measured with 40 jobs of 10 to
+60 minutes waiting (`tools/measure_how_long_a_key_is_held.py`: virtual time, the real cache and
+worktree box), the oldest tree a new job was handed was behind the base by:
+
+| jobs at once | one served place | two served places |
+|---|---|---|
+| 2 | 587 min | 0 min |
+| 3 | 375 min | 25 min |
+| 8 | 125 min | 31 min |
+
+With one place the figure grows with the queue. So a key now has a second place,
+`<root>/.beside/<key>`, published and answered when jobs stand on the first. With jobs on both, new
+ones all go to the newer, so the other is free as soon as the jobs already on it end: a tree is
+behind for at most as long as the longest of those runs, or, behind a job that died without
+removing its worktree, for the day its marker lasts. The second place is made the first time a key
+is overlapped on, costs directory entries and no second copy of the files, and stays. The sparse
+cache of the product's sources keeps one place: a product turn's hold is minutes.
+
 ### D8 — A degraded gate must be LOUD (live lesson from #37)
 
 The gate is degrade-safe by design (D7-1) — any failure runs the ticket as before. But the
@@ -167,6 +187,15 @@ error-degrade (missing token, clone/sizer error, unparseable verdict) posts a �
 UNSIZED") and logs it; only *intentional* skips (`enabled: false`, e2e tickets) stay quiet.
 So a broken gate is always visible, never a silent "ran as fit." General rule: degrade-safe
 must be paired with degrade-VISIBLE, or a broken safety net looks identical to a working one.
+
+**Amended 2026-12-19 (#247): a harness that cannot run is said once, where an operator looks.** A
+failed pass used to be parsed as an answer, so an unsupported model read "unparseable verdict" on
+every card and nothing said the gate was off. A pass that failed without a pause reason now degrades
+as `harness failed: <first line of the error>`, and is never parsed. One failed pass does not show
+that the harness is broken (the turn cap fails one card), so the pre-flight then asks the same
+harness one word, as `box prove` does. Only when that fails too is the impediment
+`harness-cannot-run` filed for the project (`ops/impediment.py`); the next sizing that succeeds
+closes it.
 
 ### D7 — Implementation invariants (binding for the implementer)
 

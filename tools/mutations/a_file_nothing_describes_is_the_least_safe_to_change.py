@@ -66,7 +66,8 @@ MUTATIONS = [
 
     ("an enforced dark change merges unattended",
      "beeverforge/orchestrator/merge_policy.py",
-     '    if manifest.okf_gate == "enforce" and result.knowledge_stance in {"amber", "dark"}:',
+     '    if manifest.okf_gate == "enforce" and (\n'
+     '            result.knowledge_stance in {"amber", "dark"} or result.knowledge_unreadable):',
      '    if manifest.okf_gate == "enforce" and False:'),
 
     ("the station never runs",

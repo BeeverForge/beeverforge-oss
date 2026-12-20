@@ -130,4 +130,4 @@ def test_the_cause_is_redacted(tmp_path, cache, monkeypatch):
     monkeypatch.setattr(worktree, "_run", run)
     with pytest.raises(RuntimeError) as err:
         box.rebase_onto_base(workspace=ws, base="main")
-    assert "s3cret" not in str(err.value)
+    assert "s3cret" not in str(err.value) and "broke" in str(err.value)

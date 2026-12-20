@@ -59,15 +59,15 @@ MUTATIONS = [
 
     ("the source pull request stages the map again (D-2)",
      "beeverforge/onboarding/onboard.py",
-     '            branch="beeverforge/onboard", extra_paths=extras,\n',
-     '            branch="beeverforge/onboard", extra_paths=[*extras, "knowledge"],\n',
+     '            branch=PROPOSED_ON, extra_paths=extras,\n',
+     '            branch=PROPOSED_ON, extra_paths=[*extras, "knowledge"],\n',
      SOURCE_PR),
 
     ("the body still sends the reviewer to `knowledge/`",
-     "beeverforge/onboarding/onboard.py",
-     '        lines.append(f"The module map ({out.modules} modules) is not in this pull request '
+     "beeverforge/onboarding/pr_body.py",
+     '            rows += [f"The module map ({out.modules} modules) is not in this pull request '
      'and "\n',
-     '        lines.append(f"`knowledge/` is the module map ({out.modules} modules); it is not in '
+     '            rows += [f"`knowledge/` is the module map ({out.modules} modules); it is not in '
      'this pull request and "\n',
      SOURCE_PR),
 ]

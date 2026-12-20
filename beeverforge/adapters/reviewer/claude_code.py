@@ -34,7 +34,7 @@ from beeverforge.adapters.reviewer.base import (
     document_sections,
     guideline_sections,
 )
-from beeverforge.adapters.sandbox.base import SandboxAdapter, Workspace
+from beeverforge.adapters.sandbox.base import SandboxAdapter, Workspace, run_the_pass
 from beeverforge.contracts import ReviewResult
 
 _TIMEOUT = 1200
@@ -84,7 +84,8 @@ class ClaudeCodeReviewer(ReviewerAdapter):
                                        phase="review", project=review_input.ticket.repo)
         except PromptTooLarge as exc:
             return ReviewResult(decision="rejected", score=0, summary=str(exc))
-        rc, out = sandbox.run(
+        rc, out = run_the_pass(
+            sandbox,
             workspace=workspace,
             # THROUGH THE BOX'S SEAM, like the executor. `harness_path` (ADR-0037 D2a) exists
             # because PATH cannot be relied on inside a CLIENT's image — and this reviewer had

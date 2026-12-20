@@ -3,7 +3,8 @@
 - **Status:** **Accepted; shipped** (manifest flags `planner_stage`, `review_mode`).
 - **Date:** 2026-07-21
 - **Relates to / amends:** ADR-0001 [plan→execute two-stage, D-5 independent reviewer, D-12
-  merge posture], ADR-0006 (review-repair loop — now **blocking-mode only**).
+  merge posture], ADR-0006 (review-repair loop — blocking for findings, either mode for a
+  criterion read as not met).
 
 ## Context
 
@@ -48,9 +49,17 @@ Adopt **frontier-optimised defaults, keep the tool model-agnostic** via two mani
 
 2. **`review_mode: "advisory" | "blocking" | "off" = "advisory"`** — the review still runs and
    its findings are **posted to the PR as a comment** (informational, for a human), but it
-   **never** triggers the repair loop, **never** requests changes, and **never** blocks
-   auto-merge. `"blocking"` restores the ADR-0006 behaviour (repair loop + request-changes +
-   merge gate); `"off"` skips review entirely. Deterministic gates remain the merge floor.
+   **never** triggers the repair loop for findings that are not criteria, **never** requests
+   changes, and **never** blocks auto-merge. `"blocking"` restores the ADR-0006 behaviour
+   (repair loop + request-changes + merge gate); `"off"` skips review entirely. Deterministic
+   gates remain the merge floor.
+
+> **Amended 2026-12-20 (#1300).** A criterion the review reads as not met is no longer left to
+> the person waiting at the acceptance gate: it earns one builder pass with the reviewer's
+> finding whatever the review mode, since the merge was held for it anyway. What is still not
+> met after that pass goes to the Tech Lead's pass, not straight to the person who asked for the
+> card. Advisory review keeps its meaning for findings that are not criteria — they stay a
+> comment and trigger no repair.
 
 The **suppression guard is unchanged** (ADR-0011): a diff that silences a gate
 (`noqa`/`type: ignore`/`nosec`) is still human-gated regardless of review mode — that is a

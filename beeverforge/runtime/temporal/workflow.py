@@ -60,6 +60,7 @@ with workflow.unsafe.imports_passed_through():
         nothing_ran_note,
     )
     from beeverforge.contracts.project import ADJUST_PASSES
+    from beeverforge.contracts.review_threads import ThreadAnswer
     from beeverforge.contracts.run import (
         FAILURE_MAX,
         FROM_THE_FORGE,
@@ -97,6 +98,7 @@ with workflow.unsafe.imports_passed_through():
     from beeverforge.runtime import ci_park
     from beeverforge.runtime.temporal.activities import (
         adjust_pr,
+        answer_review_threads,
         back_up_product_state,
         card_adjusted,
         card_question_sweep,
@@ -186,6 +188,7 @@ with workflow.unsafe.imports_passed_through():
         THE_NAMED_CHECK_PASSED,
         AdjustedInput,
         AdjustInput,
+        AnswerThreadsInput,
         AskInput,
         BoxProveInput,
         CiRepairInput,
@@ -336,7 +339,7 @@ def _an_attempt_past_its_limit(exc: BaseException, params: JobParams) -> RunResu
         return None
     if params.traits().remote:
         return None
-    branch = job_branch(params.issue, change=params.change)
+    branch = job_branch(params.issue, change=params.change, prefix=params.branch_prefix)
     return RunResult(
         ticket_id=params.issue, state=JobState.ON_HOLD, branch=branch,
         note=(f"the agent pass ran past its {ACTIVITY_CEILING / 3600:g} h limit and was ended; "
@@ -426,6 +429,11 @@ _A_LATER_CHANGE_WATCHES_ITS_OWN_DEPLOY = "a-later-change-watches-its-own-deploy"
 #: request is known and the read could change what happens, so no other job records a marker.
 _ENDED_OUTSIDE_BEFORE_A_PASS = "a-pr-ended-outside-ends-the-next-pass"
 _A_CLOSE_ENDS_THE_WATCH = "a-pr-closed-outside-ends-the-watch"
+#: The patch the review threads a pass answered are answered under (#1273), asked only where there
+#: is one to answer, so a job whose passes answered none records no marker. A history written by a
+#: worker that did not have this step holds the pass's `threads` and no step for them, and is
+#: replayed without one.
+_ANSWER_THE_THREADS = "a-passs-review-threads-are-answered"
 #: The patch a job claims its card under, before anything else it does (#749). Asked only by a job
 #: whose input says its board is shared, so a job of a board nobody shares records no marker.
 _CLAIM_THE_CARD_FIRST = "claim-the-card-first"
@@ -1449,7 +1457,9 @@ class KnowledgeRefreshWorkflow:
                 start_to_close_timeout=timedelta(minutes=10),
                 retry_policy=_ONCE,
             )
-        if after:
+        # A PROJECT NOBODY HOLDS HAS NO MORE TO DO (#695). Not behind a `patched`: the refresh never
+        # answered this word before, so no recorded history takes another road here
+        if after or refreshed == "no-project":
             return refreshed    # a merge refreshes the map; the rest of the tick is the schedule's
         distilled = ""
         if workflow.patched("conversations-distilled"):
@@ -1917,6 +1927,8 @@ class JobWorkflow:
         # impediment (spec/cost/validation/review/e2e/merge/CI/auth/crash) or a rate-limit pause —
         # `_paused` carries the reason for the panel, and `_action` is the operator's decision.
         self._paused: dict | None = None
+        #: the job waited at least once since its launch (#694). State, never a command.
+        self._waited = False
         self._action: str | None = None  # "resume" | "skip"
         self._choice: str | None = None  # the DecisionRequest option key the operator picked
         # Set when the operator SKIPS from a park inside the merge loop — the outer impediment
@@ -1998,6 +2010,8 @@ class JobWorkflow:
         # pass is a paid agent run holding the single-slot floor, so an uncapped adjust is a
         # human-driven infinite loop with the 14-day deadline as its only backstop.
         self._adjust_passes = 0
+        #: the review threads a pass answered whose reply or resolve is still to be made (#1273)
+        self._threads_left: list[ThreadAnswer] = []
         #: THE PASSES ASKED THROUGH THE GATE'S ADJUST ACT (a person's, the Tech Lead's), each with
         #: who asked and what it changed or put back: the description lists them beside the
         #: machine's own (`result.agent_passes`), which never held them
@@ -2154,7 +2168,8 @@ class JobWorkflow:
 
         FROM THE SECOND CHANGE OF A CARD ON, `change` says which one this park is on (#448 slice 4),
         because the branch a reader must look at is `job_branch(issue, change=change)` and the
-        first change's name is the wrong code. The first change publishes what it always did."""
+        first change's name is the wrong code. The first change publishes what it always did.
+        `branch_prefix` is said beside it by a job whose branch is not the product's own (#742)."""
         return self._with_change(self._as_verified(self._paused))
 
     def _as_verified(self, wait: dict | None) -> dict | None:
@@ -2168,6 +2183,8 @@ class JobWorkflow:
 
     def _with_change(self, payload: dict | None) -> dict | None:
         change = self._params.change if self._params else 0
+        if payload and self._params and self._params.branch_prefix:
+            payload = {**payload, "branch_prefix": self._params.branch_prefix}
         return {**payload, "change": change} if payload and change else payload
 
     @workflow.query
@@ -2514,12 +2531,16 @@ class JobWorkflow:
                 # wrong with it, on every attempt of this run, and which change it is (the branch)
                 another_pass=params.another_pass,
                 change=params.change,
+                branch_prefix=params.branch_prefix,  # #742: …and what that branch starts with
                 # T7: what an earlier attempt wrote in its outbox, written back before the
                 # builder runs (an input, which replay records rather than compares)
                 outbox=list(self._documents),
                 names_tests=workflow.patched(_NAMES_ITS_TESTS),
                 # the job tries a service again by itself: the box puts such a stop to nobody
                 tried_again=self._tries["made"] if self._tries else 0,
+                # the image was stamped at the launch, and this pass is not the launch's (#694): the
+                # activity asks for the current one. An input, which replay does not compare
+                resumed=self._waited or params.change > 0,
             ),
             # strictly MORE than the agent's own wall, so the wall fires first and the
             # stop arrives as a diagnosis rather than a silent cancel — see timeouts.py
@@ -2598,6 +2619,7 @@ class JobWorkflow:
         # `workflow.now()` is replay-deterministic and neither line issues a command, so an
         # in-flight job replays unchanged and this needs no `workflow.patched()`.
         parked_at = workflow.now()
+        self._waited = True
         self._paused = {"kind": kind, "state": result.state.value, "note": result.note or "",
                         "retry_at": getattr(result, "retry_at", None),
                         "parked_at": parked_at.isoformat(),
@@ -2612,6 +2634,10 @@ class JobWorkflow:
                         # itself" about an impediment whose deadline skips it. State, no command,
                         # like the two lines above.
                         "at_deadline": default if timeout <= _HELD_UNTIL_ANSWERED else None,
+                        # …and what a skip of it leaves behind, for the row that settles the card
+                        # as the person decides (#938)
+                        "if_skipped": {"pr_url": self._pr_left_open(result),
+                                       "event_id": self._skip_event()},
                         # Carried so the tech-lead's ROUNDS see the same number the workflow has:
                         # they read this payload and nothing else, so without it the count exists
                         # on one side of the query and only as prose on the other (#124).
@@ -3331,6 +3357,33 @@ class JobWorkflow:
             await workflow.wait_condition(
                 lambda: bool(self._pr_end) or (heard and self._gate is not None), timeout=nap)
 
+    async def _answer_the_threads(self, params: JobParams, pr_url: str,
+                                  answers: Sequence[ThreadAnswer] = ()) -> None:
+        """The review threads a pass answered get their reply, and are resolved where they may be
+        (#1273). What the forge refused is kept for the next poll; nothing here stops the watch.
+
+        A LATER PASS'S ANSWER TO A THREAD REPLACES THE EARLIER ONE, an `open` one too: it carries no
+        reply, and a pass that was given the thread again and left it open takes back a "fixed" the
+        forge has not yet accepted.
+
+        UNDER A MARKER, asked only where there is an answer to make: a history whose passes carry
+        `threads` and which has no step for them was recorded by a worker that did not have this
+        one, and replays without it (the result alone would not tell the two apart)."""
+        latest = {a.id: a for a in (*self._threads_left, *answers)}
+        self._threads_left = [a for a in latest.values() if a.reply]
+        if not self._threads_left or not workflow.patched(_ANSWER_THE_THREADS):
+            return
+        try:
+            self._threads_left = await workflow.execute_activity(
+                answer_review_threads,
+                AnswerThreadsInput(project=params.project, pr_url=pr_url,
+                                   answers=self._threads_left),
+                start_to_close_timeout=timedelta(minutes=5), retry_policy=_RETRY)
+        except ActivityError as exc:
+            workflow.logger.warning("#%s: %d review thread(s) could not be answered (%s) — tried "
+                                    "again at the next poll", params.issue,
+                                    len(self._threads_left), exc)
+
     async def _the_mergeable_state(self, params: JobParams, result: RunResult, pr_url: str) -> str:
         """`pr_mergeable_state`, and the named check that rides on it (#1200).
 
@@ -3411,6 +3464,7 @@ class JobWorkflow:
                     ticket_id=result.ticket_id, state=JobState.ON_HOLD, pr_url=result.pr_url,
                     note="PR was closed without merging — needs a human",
                 )
+            await self._answer_the_threads(params, pr_url)  # what an earlier try left undone
             # WHAT THE CHECKS ARE, NOT ONLY THAT ONE IS RED (#184). `check_ci_status` answers one
             # word, and `failure` went straight to a repair below — so on a live Azure DevOps
             # deployment a rejected OPTIONAL policy (work-item linking, on a team that links none)
@@ -3608,6 +3662,7 @@ class JobWorkflow:
                         pr_url=pr_url, sandbox=params.sandbox, attempt=attempts,
                         done_again=self._done_again,
                         change=params.change,  # #448 slice 4: the branch of this change
+                        branch_prefix=params.branch_prefix,
                     ),
                     start_to_close_timeout=timedelta(seconds=ACTIVITY_CEILING),
                     heartbeat_timeout=timedelta(seconds=120),
@@ -3625,6 +3680,7 @@ class JobWorkflow:
                 }
                 self._reviewed_again(rep)  # the pass's own reading of what it pushed (#155)
                 self._the_reviewed_code_is_still_here(rep)  # …or nothing was pushed at all (#179)
+                await self._answer_the_threads(params, pr_url, rep.threads)
                 if rep.state == JobState.PAUSED:
                     # The agent hit a usage limit DURING the CI repair. SAME single-line
                     # semantics as the main path (ADR-0010): a VISIBLE park (awaiting_action)
@@ -4074,7 +4130,7 @@ class JobWorkflow:
                 return await self._skip(params, RunResult(ticket_id=result.ticket_id,
                                                           state=JobState.ON_HOLD, pr_url=pr_url,
                                                           total_cost_usd=result.total_cost_usd),
-                                        said, by_a_person=True)
+                                        said, by_a_person=True, pr_closed=True)
             return RunResult(
                 ticket_id=result.ticket_id, state=JobState.ON_HOLD, pr_url=pr_url, note=said,
             )
@@ -4113,6 +4169,7 @@ class JobWorkflow:
                                 sandbox=params.sandbox, attempt=self._review_passes,
                                 change=params.change,
                                 done_again=self._done_again,
+                                branch_prefix=params.branch_prefix,
                                 # what the first decision read, so the merge is asked again (K8)
                                 decided_from=result.decision_inputs() if decides else None),
                 start_to_close_timeout=timedelta(seconds=ACTIVITY_CEILING),
@@ -4161,6 +4218,7 @@ class JobWorkflow:
                         done_again=self._done_again,
                         instruction=("" if threads else
                                      str(gate.get("instruction") or "")[:_ADJUST_CHARS]),
+                        branch_prefix=params.branch_prefix,
                         source=REVIEW_THREAD if threads else "", by=who,
                         change=params.change),
             start_to_close_timeout=timedelta(seconds=ACTIVITY_CEILING),
@@ -4177,6 +4235,7 @@ class JobWorkflow:
         # act on the instruction (#178) is the commonest way to get here having changed nothing,
         # and it must not cost the person the verdict they came to the gate to read.
         self._the_reviewed_code_is_still_here(passed)
+        await self._answer_the_threads(params, pr_url, passed.threads)
         if self._a_tree_holds_the_pass(passed, result, gate):
             self._adjust_passes -= 1  # no agent ran: the pass is not spent
             return passed
@@ -4332,7 +4391,8 @@ class JobWorkflow:
                 ReviewPassInput(project=params.project, issue=params.issue, pr_url=pr_url,
                                 sandbox=params.sandbox,
                                 attempt=_HEAD_READS_FROM + self._head_reads,
-                                change=params.change, decided_from=result.decision_inputs()),
+                                change=params.change, branch_prefix=params.branch_prefix,
+                                decided_from=result.decision_inputs()),
                 start_to_close_timeout=timedelta(seconds=ACTIVITY_CEILING),
                 heartbeat_timeout=timedelta(seconds=120),
                 retry_policy=(_RETRY_REATTACHING if params.traits().idempotent else _ONCE),
@@ -4575,8 +4635,25 @@ class JobWorkflow:
                                            paths=where), "merge")
         return result
 
+    def _pr_left_open(self, result: RunResult) -> str:
+        """The pull request a skip of `result`'s park leaves open for a person, or "" (#938).
+
+        ONE THE JOB NAMES IS NOT ONE THAT IS OPEN: a filing that failed is parked after its merge
+        (`documents_unfiled`), and one whose ending was seen was merged or closed (`_pr_end`). And
+        a park that names none still has the one an earlier pass opened (`_job_pr`)."""
+        if result.documents_unfiled or self._pr_end:
+            return ""
+        return result.pr_url or self._job_pr
+
+    @staticmethod
+    def _skip_event() -> str:
+        """The id of this job's skip in the card's record. TWO HANDS SETTLE IT — the action row as
+        the person decides, and this job's own ending — and one id makes them one transition: the
+        second is answered from the first one's row, so the card moves and is commented on once."""
+        return f"skipped-{workflow.info().run_id}"
+
     async def _skip(self, params: JobParams, result: RunResult, why: str, *,
-                    by_a_person: bool) -> RunResult:
+                    by_a_person: bool, pr_closed: bool = False) -> RunResult:
         """A person told the factory to stop. ONE ending for every place they can say it — five,
         and since #409 a sixth: the merge gate's `discard`.
 
@@ -4597,20 +4674,28 @@ class JobWorkflow:
         DEFAULT when the window elapses, and at the impediment gate that default is `"skip"` — so
         the first version of this recorded an expired deadline as somebody's decision, on the
         client's ticket, under a test of mine asserting it did not. Nobody acted there: the job is
-        `ON_HOLD` with the reason it was always going to have."""
+        `ON_HOLD` with the reason it was always going to have.
+
+        A PULL REQUEST STILL OPEN IS LEFT FOR A PERSON, AND SO IS ITS CARD (#938,
+        `_pr_left_open`); `pr_closed` is the discard's, which has just closed it."""
         if not by_a_person or not workflow.patched("a-skip-is-recorded"):
             return RunResult(ticket_id=result.ticket_id, state=JobState.ON_HOLD,
                              pr_url=result.pr_url, note=why)
+        pr = "" if pr_closed else self._pr_left_open(result)
+        left = (f"The pull request {pr} is left open for a person, and the card waits for them."
+                if pr else "Nothing was delivered: the ticket stays open and goes back to the "
+                           "backlog.")
         await self._settle(
             params, JobState.SKIPPED,
             f"Skipped from the operator's surface — the factory has stopped working on this and "
-            f"the queue is free. Nothing was delivered: the ticket stays open and goes back to "
-            f"the backlog. What it was skipped from: {why[:400]}")
+            f"the queue is free. {left} What it was skipped from: {why[:400]}",
+            open_pr=pr, event_id=self._skip_event())
         return RunResult(ticket_id=result.ticket_id, state=JobState.SKIPPED,
                          pr_url=result.pr_url, note=why,
                          total_cost_usd=result.total_cost_usd)
 
-    async def _settle(self, params: JobParams, state: JobState, note: str) -> None:
+    async def _settle(self, params: JobParams, state: JobState, note: str, *,
+                      open_pr: str = "", event_id: str = "") -> None:
         """Record a job's terminal outcome on the tracker — the column and one comment.
 
         ONE HELPER, TWO ENDINGS. `_finish_at_the_merge` and the skip above both need exactly this,
@@ -4628,6 +4713,8 @@ class JobWorkflow:
                 settle_ticket,
                 HoldSyncInput(project=params.project, issue=params.issue,
                               state=state.value, note=note,
+                              pr_url=open_pr, pr_left_open=bool(open_pr),
+                              event_id=event_id,
                               merged_by=self._merged_by if state == JobState.MERGED else ""),
                 start_to_close_timeout=timedelta(minutes=2), retry_policy=_ONCE)
         except Exception:  # noqa: BLE001 — the outcome stands whatever the tracker says
@@ -5504,6 +5591,8 @@ class JobWorkflow:
                     # IT SAYS WHAT IT TRIED, where the first try said it was trying
                     await self._say_who_acts(
                         "service.over", detail=silent.detail if silent else "throttled")
+                park_branch = job_branch(params.issue, change=params.change,
+                                         prefix=params.branch_prefix)
                 # TECH-LEAD DIAGNOSIS (ADR-0015): investigate the impediment against the real repo +
                 # ticket and post a humanized HandOff to the ticket AND Slack — so the human gets a
                 # diagnosis, not a raw stderr. Best-effort, generous timeout (clone + a read-only
@@ -5516,7 +5605,7 @@ class JobWorkflow:
                             HoldSyncInput(project=params.project, issue=params.issue,
                                           state=parked.state.value, note=parked.note or "",
                                           pr_url=parked.pr_url or "",
-                                          branch=job_branch(params.issue, change=params.change),
+                                          branch=park_branch,
                                           # THE WHOLE CAUSE, which `note` is the short sentence
                                           # of: only the input changes, so no new command
                                           failure=parked.failure or "",

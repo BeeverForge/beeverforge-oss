@@ -232,6 +232,8 @@ _CACHES = {
     ("beeverforge/plugins.py", "_REPORTED_FORMER"):
         "one per installed distribution declaring rows under `openfactory.adapters` — bounded by "
         "what is installed, never by traffic",
+    # #963 — the pull requests the worker already said it about: an App may not read Actions.
+    ("beeverforge/adapters/forge/github.py", "_SAID_NO_ACTIONS_READ"): "BoundedDict(1000)",
     # #373 — one refresh machinery per machine identity the registry declares.
     ("beeverforge/adapters/azure_devops.py", "_WORKLOAD"):
         "one per identity client id a registry axis declares (the machine's own under '') — "
@@ -402,6 +404,9 @@ _CACHES = {
     ("beeverforge/adapters/extract/registry.py", "_SAID"):
         "one per malformed entry of BEEVERFORGE_EXTRACT_ROWS — the deployment's one variable, "
         "never traffic",
+    # #1304 — the reading from history the dashboard and the command share, kept a minute; an
+    # evicted entry costs one read of the repository's history again
+    ("beeverforge/observability/lane_history.py", "_READINGS"): "BoundedDict(128)",
     # #269 slice 2 — the embedder built once per process: keyed by the deployment's embedding
     # configuration (the row, the model's folder, the declared digest), never by a turn
     ("beeverforge/adapters/embed/registry.py", "_BUILT"):
