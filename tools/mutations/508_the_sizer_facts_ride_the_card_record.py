@@ -1,0 +1,52 @@
+"""Cut each place the sizer's judgment is put on the card's record, one at a time (#508).
+
+Run:  .venv/bin/python tools/mutate.py \
+      tools/mutations/508_the_sizer_facts_ride_the_card_record.py
+"""
+
+TEST = "tests/test_the_sizer_facts_ride_the_card_record.py"
+
+_ACTS = "beeverforge/runtime/temporal/activities.py"
+_CARD = "beeverforge/lifecycle/card.py"
+_METRICS = "docs/reference/metrics.md"
+
+MUTATIONS = [
+    ("the record is never written after the sizer answers",
+     _ACTS,
+     "        _the_sizer_harness_worked(project)\n"
+     "        _record_the_sizer(project, tracker, ticket, manifest, verdict)\n",
+     "        _the_sizer_harness_worked(project)\n"),
+    ("the verdict recorded is not the sizer's",
+     _ACTS,
+     '        "verdict": verdict.verdict,\n',
+     '        "verdict": "",\n'),
+    ("the number of paths is recorded as zero",
+     _ACTS,
+     '        "touches_count": len(verdict.touches),\n',
+     '        "touches_count": 0,\n'),
+    ("no component is recorded",
+     _ACTS,
+     '        "components": resolve_touched_components(list(verdict.touches), manifest),\n',
+     '        "components": [],\n'),
+    ("the paths are recorded instead of the components they fall in",
+     _ACTS,
+     '        "components": resolve_touched_components(list(verdict.touches), manifest),\n',
+     '        "components": list(verdict.touches),\n'),
+    ("the number of criteria is recorded as zero",
+     _ACTS,
+     '        "criteria_count": len(getattr(ticket, "acceptance_criteria", None) or []),\n',
+     '        "criteria_count": 0,\n'),
+    ("a split child's parent ref is not recorded",
+     _ACTS,
+     '        "from_parent": ref_label(parent) if parent else None,\n',
+     '        "from_parent": None,\n'),
+    ("the card's title, note and conversation reach the sized facts",
+     _CARD,
+     "        if event is not CardEvent.SIZED:\n",
+     "        if True:\n"),
+    ("the additive keys are no longer documented as additive",
+     _METRICS,
+     "additive: a reader ignores a key it does not know",
+     "unknown: a reader ignores a key it does not know",
+     TEST + "::test_the_new_fact_keys_are_documented_as_additive"),
+]
