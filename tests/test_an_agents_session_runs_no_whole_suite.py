@@ -1,0 +1,210 @@
+"""#1125 — inside an agent's session the whole suite is not run: the gate runs it.
+
+WHAT HAPPENED. Agents started the whole suite in their own session, where it was ended with the
+session's time (cards #653, #669, #699, #700), beside a gate that runs the same suite anyway. Two
+such runs in one box were also more memory than it has.
+
+HOW IT IS HELD HERE: the real pytest, with the real pytest-xdist, on a small project, in the box a
+coding pass is handed. A process of a run that starts leaves a file; a refused run leaves none. The
+cap is reached by calling what its timer calls, from inside the run: no test waits for it.
+"""
+# ruff: noqa: F811 — `repo` and `project` are fixtures, imported by the names the tests ask for
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from beeverforge.adapters.agent.registry import HARNESSES
+from beeverforge.adapters.sandbox.worktree import WorktreeSandbox
+from beeverforge.contracts import Manifest
+from beeverforge.orchestrator import session_tests
+from tests.a_session_in_a_box import (
+    PYTEST,
+    job_where_the_agent_types,
+    project,  # noqa: F401 — the fixture: a small pytest project whose processes sign in
+    prompt_handed,
+    section,
+)
+from tests.test_walking_skeleton import (
+    _git,
+    repo,  # noqa: F401 — the fixture `project` is built on
+)
+
+GATE = f"{PYTEST} -q -n 1 -m 'not slow'"
+SCOPED = f"{GATE} --tests-for <file or module>"
+
+SHOP = {
+    "shop/__init__.py": "", "shop/pricing.py": "TOTAL = 1\n", "shop/alone.py": "",
+    "tests/unit/test_total.py": "from shop.pricing import TOTAL\ndef test_total(): assert TOTAL\n",
+    "tests/unit/test_stock.py": "def test_stock(): pass\n",
+    "tests/slow/test_bill.py": "import shop.pricing\ndef test_bill(): pass\n",
+    "pytest.ini": "[pytest]\npythonpath = .\nmarkers =\n    slow: not here\n",
+}
+
+
+@pytest.fixture
+def session(project, tmp_path):
+    """`type(command, files)`: what a command typed in an agent's session answers, in a checkout
+    of the project with these files added. Its gate is `GATE`."""
+    def type_(command: str, files: dict[str, str] | None = None, gate: str = GATE):
+        for name, text in (files or {}).items():
+            (project / name).parent.mkdir(parents=True, exist_ok=True)
+            (project / name).write_text(text)
+        if files:
+            _git(["add", "-A"], project)
+            _git(["commit", "-m", "files"], project)
+        box = session_tests.for_the_agent(WorktreeSandbox(root=tmp_path / "wt"),
+                                          Manifest(validate={"test": gate}))
+        ws = box.prepare(repo_path=project, base_branch="main", branch=f"b{len(files or {})}")
+        return box.run(workspace=ws, command=command, timeout=120)
+    return type_
+
+
+def _started(tmp_path: Path) -> list[str]:
+    return sorted(p.name for p in (tmp_path / "seen").iterdir())
+
+
+# ═══ a run of everything is refused ═════════════════════════════════════════════════════════════
+
+@pytest.mark.parametrize("everything", ["", "-n 4", "-m 'not slow'", ".", "-k ''", "--maxfail 1", "-x -q"])
+def test_a_run_that_names_no_test_is_refused_and_starts_nothing(session, tmp_path, everything):
+    rc, out = session(f"{PYTEST} {everything}")
+
+    assert rc == 4, out
+    assert _started(tmp_path) == []
+    assert "the whole suite is not run in this session" in out
+    assert f"\n  {SCOPED}\n" in out, "the command to use instead is not printed"
+
+
+@pytest.mark.parametrize("some", ["test_1.py", "test_1.py::test_it", "-k test_it", "-n 1 ./test_1.py"])
+def test_a_run_that_names_its_tests_starts(session, tmp_path, some):
+    rc, out = session(f"{PYTEST} {some}")
+
+    assert rc == 0 and " passed" in out, out
+    assert "main" in _started(tmp_path)
+
+
+def test_the_gate_runs_the_whole_suite_after_an_agent_that_was_refused(
+        project, tmp_path):
+    agent = job_where_the_agent_types(project, tmp_path, PYTEST, gate=f"{PYTEST} -q -n 1")
+
+    assert agent.rc == 4, agent.out
+    assert _started(tmp_path) == ["gw0", "main"], "the gate did not run"
+
+
+# ═══ the scoped command ═════════════════════════════════════════════════════════════════════════
+
+@pytest.mark.parametrize("named", ["shop/pricing.py", "shop.pricing", "./shop/pricing.py"])
+def test_the_scoped_command_runs_the_tests_that_cover_a_file(session, named):
+    rc, out = session(SCOPED.replace("<file or module>", named).replace(" -q ", " -v "), SHOP)
+
+    assert rc == 0 and "2 passed" in out, out
+    assert "test_total" in out and "test_bill" in out and "test_stock" not in out
+
+
+def test_it_is_run_from_a_folder_of_the_project_too(session):
+    rc, out = session(f"cd shop && {PYTEST} --tests-for pricing.py", SHOP)
+
+    assert rc == 0 and "2 passed" in out, out
+
+
+def test_a_test_file_named_beside_it_runs_as_well(session):
+    rc, out = session(f"{PYTEST} tests/unit/test_stock.py --tests-for shop/pricing.py", SHOP)
+
+    assert rc == 0 and "3 passed" in out, out
+
+
+def test_a_folder_the_gate_names_is_where_the_tests_are_looked_for(session):
+    """`pytest tests/unit` is a gate of the unit tests: its scoped command finds those alone."""
+    gate = f"{PYTEST} tests/unit"
+    rc, out = session(f"{gate} --tests-for shop/pricing.py", SHOP, gate=gate)
+
+    assert rc == 0 and "1 passed" in out, out
+
+
+@pytest.mark.parametrize("named, because", [
+    ("shop/alone.py", "no test file is known to cover shop/alone.py"),
+    ("shop/nothing.py", "there is no such file or module"),
+    ("pytest.ini", "no test file is known to cover pytest.ini")])
+def test_a_file_no_test_is_known_to_cover_runs_nothing_and_says_so(
+        session, tmp_path, named, because):
+    rc, out = session(f"{PYTEST} --tests-for {named}", SHOP)
+
+    assert rc == 4 and because in out, out
+    assert _started(tmp_path) == []
+
+
+@pytest.mark.parametrize("gate, scoped", [
+    ("pytest -q -n 1 -m 'a or (b|c)'", "pytest -q -n 1 -m 'a or (b|c)' --tests-for"),
+    ("cd api && pytest -q && ./more", "cd api && pytest --tests-for"),
+    ("pytest --cov=x --cov-fail-under=80", "pytest --cov=x --cov-fail-under=80 --no-cov --tests-for"),
+    ("uv run pytest -q \\\n  -n 1\n", "uv run pytest -q \\\n  -n 1 --tests-for"),
+    ("npm test", "")])
+def test_the_scoped_command_is_the_gates_own(gate, scoped):
+    assert session_tests.scoped_command(gate) == (scoped and f"{scoped} <file or module>")
+
+
+# ═══ the cap ════════════════════════════════════════════════════════════════════════════════════
+
+TIME_IS_UP = ("import threading\n"
+              "def _time_is_up():\n"
+              "    timer, = (t for t in threading.enumerate() if isinstance(t, threading.Timer))\n"
+              "    timer.function(*timer.args)\n")
+
+
+def test_a_run_past_its_cap_is_ended_and_the_next_one_starts(session, tmp_path, monkeypatch):
+    """Ended from inside a test, with pytest's capture on, which is where it finds the process. The
+    test leaves a process behind, with its copy of the lock, until the next run tells it to go."""
+    monkeypatch.setattr(session_tests, "SESSION_TEST_SECONDS", 4321)
+
+    rc, out = session(f"{PYTEST} test_0.py; echo it exited $?; {PYTEST} -q test_next.py", {
+        "test_0.py": f"{TIME_IS_UP}import os, time\ndef test_it():\n    if not os.fork():\n"
+                     "        for _ in range(400):\n"
+                     "            os.path.exists('go') or time.sleep(0.05)\n"
+                     "        os._exit(0)\n    _time_is_up()\n",
+        "test_next.py": "def test_it():\n    open('go', 'w').close()\n"})
+
+    assert "it exited 124" in out and "ended at its cap of 4321 seconds" in out, out
+    assert rc == 0 and "1 passed" in out, "the run that was ended still holds the session"
+
+
+def test_a_run_past_its_cap_takes_its_workers_with_it(session, tmp_path, monkeypatch):
+    """The worker is inside a test that never returns. `cat` ends when nobody holds the other end
+    of its pipe, which is when the worker is gone: so the command itself is the wait."""
+    monkeypatch.setattr(session_tests, "SESSION_TEST_SECONDS", 4321)
+    rc, out = session(f"({PYTEST} -n 1 test_0.py; echo it exited $?) 2>&1 | cat", {
+        "test_0.py": "import signal\ndef test_it():\n    while True:\n        signal.pause()\n",
+        "conftest.py": f"{TIME_IS_UP}def pytest_runtest_logstart():\n    import os\n"
+                       f"    if 'PYTEST_XDIST_WORKER' not in os.environ:\n        _time_is_up()\n"})
+
+    assert rc == 0 and "it exited 124" in out and "cap of 4321 seconds" in out, out
+
+
+def test_the_session_has_ten_minutes_and_the_timer_is_put_away(session):
+    rc, out = session(f"{PYTEST} test_0.py", {
+        "test_0.py": "import threading\ndef test_it():\n"
+                     "    timer, = (t for t in threading.enumerate() if isinstance(t, threading.Timer))\n"
+                     "    assert timer.interval == 600 and timer.daemon\n"})
+
+    assert rc == 0, out
+
+
+# ═══ what the agent is told ═════════════════════════════════════════════════════════════════════
+
+@pytest.mark.parametrize("door", ["execute", "repair"])
+@pytest.mark.parametrize("kind", sorted(HARNESSES))
+def test_the_role_and_the_brief_name_the_scoped_command(repo, tmp_path, kind, door):
+    manifest = Manifest(validate={"lint": "ruff check .", "suite": "pytest -q -n 1 -m 'not slow'"})
+
+    prompt = prompt_handed(kind, door, manifest, repo, tmp_path)
+
+    said = section(prompt)
+    assert "`pytest -q -n 1 -m 'not slow' --tests-for <file or module>`" in said
+    assert "The platform runs that itself, whole, when you have finished" in said
+    assert "Do not run it here" in said and "run that command exactly" not in said
+    assert "is ended after 10 minutes" in said
+    role = prompt.replace(said, "")
+    assert "(`--tests-for <file or module>`)" in role
+
