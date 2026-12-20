@@ -46,7 +46,12 @@ def settle(job: JobRunner, ticket: Ticket, ws: Workspace, tip: str,
     """Rebuild the files in conflict, commit the merge and run every gate on it. "" when that ended
     green, with the merge commit on the branch; else why not, for the caller to put the tree
     back."""
-    from beeverforge.orchestrator.machine import _all_passed, _withheld
+    from beeverforge.orchestrator.machine import (
+        _TESTS_NAMED,
+        _all_passed,
+        _tests_named_failing,
+        _withheld,
+    )
 
     said = _rebuilt(job.sandbox, ws, job.manifest.derived_files, started, commands, timeout)
     if said:
@@ -59,8 +64,14 @@ def settle(job: JobRunner, ticket: Ticket, ws: Workspace, tip: str,
         return "the branch then did not end in the merge of the base"
     _, validations = job._validate(ws, ticket)
     if not _all_passed(validations):
-        red = ", ".join(f"`{v.name}`" for v in validations if not v.passed and not v.advisory)
-        return f"the gates then failed: {red or 'none ran'}"
+        # THE TESTS TOO (#1250): the park names them when no builder pass may follow
+        red = []
+        for v in validations:
+            if not v.passed and not v.advisory:
+                tests, _ = _tests_named_failing(_withheld(v.output_tail, job._in_the_gates_reach()))
+                named = ", ".join(f"`{test}`" for test in tests[:_TESTS_NAMED])
+                red.append(f"`{v.name}`" + (f" on {named}" if named else ""))
+        return f"the gates then failed: {'; '.join(red) or 'none ran'}"
     job._derived_rebuilt = started.files
     return ""
 

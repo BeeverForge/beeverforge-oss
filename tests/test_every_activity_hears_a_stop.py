@@ -14,6 +14,7 @@ from __future__ import annotations
 import ast
 import asyncio
 import contextvars
+import inspect
 import os
 import shlex
 import signal
@@ -37,6 +38,7 @@ from beeverforge.runtime.temporal import activities as acts
 from beeverforge.runtime.temporal.io import (
     AdjustInput,
     CiRepairInput,
+    ConflictPassInput,
     PromoteInput,
     ReleaseInput,
     ReviewPassInput,
@@ -125,7 +127,8 @@ class _RecordingBox(_Box):
 
 class _Pass:
     """The builder of a repair and the reviewer of a re-review: it writes a file, then blocks in
-    its box until it is ended when it was given a `fifo`, and reports success either way."""
+    its box until it is ended when it was given a `fifo`, and reports success either way. Sent to a
+    merge with a conflict, it settles `feature.py` too."""
 
     def __init__(self, hooks, fifo: Path | None, wrote: str) -> None:
         self.hooks, self.fifo, self.wrote, self.rc = hooks, fifo, wrote, None
@@ -133,6 +136,9 @@ class _Pass:
     def _work(self, sandbox, workspace) -> None:
         if self.wrote:
             (Path(workspace.path) / "fix.py").write_text(self.wrote)
+            if "<<<<<<<" in (text := Path(workspace.path) / "feature.py").read_text():
+                text.write_text("VALUE = 49\n")
+                subprocess.run(["git", "-C", str(workspace.path), "add", "feature.py"], check=True)
         if self.fifo is not None:
             self.rc, _ = sandbox.run(workspace=workspace, timeout=60,
                                      command=f"sleep 600 & echo $! > {self.fifo}; wait")
@@ -180,7 +186,13 @@ def a_pass(origin_and_repo, tmp_path, monkeypatch):  # noqa: F811 — the fixtur
     git("branch", "-q", "-D", BRANCH)
 
     def make(*, at: str = "", blocks: bool = False, wrote: str = "FIXED = 1\n",
-             review: bool = False, refuses_the_disarm: bool = False) -> SimpleNamespace:
+             review: bool = False, refuses_the_disarm: bool = False,
+             conflicts: bool = False) -> SimpleNamespace:
+        if conflicts:  # another card merged a `feature.py` of its own
+            (repo_path / "feature.py").write_text("VALUE = 7\n")
+            git("add", "-A")
+            git("commit", "-qm", "another card")
+            git("push", "-q", "origin", "main")
         hooks, writes, fifo = _Ask(at), [], tmp_path / "pid.fifo"
         if blocks:
             os.mkfifo(fifo)
@@ -219,6 +231,7 @@ PASSES = {
     "ci-repair": (acts.repair_ci, CiRepairInput(**_LOCAL, attempt=2)),
     "adjust": (acts.adjust_pr, AdjustInput(**_LOCAL, instruction="rename it")),
     "re-review": (acts.review_pr, ReviewPassInput(**_LOCAL)),
+    "conflict": (acts.settle_conflict, ConflictPassInput(**_LOCAL, auto=True)),
 }
 
 
@@ -246,7 +259,7 @@ async def _cut_by(details, made, which: str) -> None:
 
 @pytest.mark.parametrize("which", PASSES)
 async def test_a_stop_during_a_pass_ends_it_and_publishes_nothing(a_pass, which):
-    made = a_pass(blocks=True, review=which == "re-review")
+    made = a_pass(blocks=True, review=which == "re-review", conflicts=which == "conflict")
 
     await _cut_by(STOPPED, made, which)
 
@@ -330,6 +343,22 @@ def test_a_repair_stopped_during_its_pass_is_not_pushed(a_pass):
     with pytest.raises(JobStopped, match="publish_branch"):
         made.runner.repair_ci("#1", "FAILED test_x", pr_url=PR)
     assert made.writes == []
+
+
+@pytest.mark.parametrize(("at", "before", "wrote"), [
+    ("pass", "validating", []), ("disarm", "publish_branch", ["disarm"]),
+    ("publish_branch", "", ["disarm", "push"])])
+def test_a_conflict_pass_merges_nothing_after_the_stop(a_pass, monkeypatch, at, before, wrote):
+    """Nothing is pushed once the stop is there, and a head pushed just before it is not merged:
+    the automatic merge was withdrawn first, and is not asked for again."""
+    made = a_pass(at=at, conflicts=True, review=True)
+    made.worker.review = lambda **kw: skeleton.FakeReviewer().review(**kw)
+    merged: list[str] = []
+    monkeypatch.setattr(made.forge, "merge_pr", lambda **kw: merged.append(kw["pr"]))
+    _heard_at(made)
+    with pytest.raises(JobStopped, match=before):
+        made.runner.settle_a_conflict("#1", PR, auto=True, decided_from={"validations": []})
+    assert made.writes == wrote and merged == []
 
 
 @pytest.mark.parametrize("at", ["publish_branch", "disarm"])
@@ -495,6 +524,7 @@ REMOTE = {
     "ci-repair": (acts.repair_ci, CiRepairInput(**_REMOTE, pr_url=PR, attempt=2)),
     "adjust": (acts.adjust_pr, AdjustInput(**_REMOTE, pr_url=PR, instruction="rename it")),
     "re-review": (acts.review_pr, ReviewPassInput(**_REMOTE, pr_url=PR)),
+    "conflict": (acts.settle_conflict, ConflictPassInput(**_REMOTE, pr_url=PR)),
     "staging": (acts.promote_staging, PromoteInput(**_REMOTE)),
     "release": (acts.release_prod, ReleaseInput(**_REMOTE, version="1.0.0", approver="a")),
 }
@@ -711,18 +741,51 @@ async def test_the_earlier_attempt_ends_when_its_own_run_was_terminated_and_a_la
 
 WORKFLOW = (Path(__file__).resolve().parents[1] / "beeverforge" / "runtime" / "temporal"
             / "workflow.py")
-#: The activities that do a job's work and carry its box: all six hand `_heartbeat_while` a `Stop`
+#: The activities that do a job's work and carry its box: all seven hand `_heartbeat_while` a `Stop`
 #: and a `box`, and `_end_the_remote_box` ends the job's task when one is cancelled.
 _JOB_WORK = frozenset({
-    "run_job", "repair_ci", "adjust_pr", "review_pr", "promote_staging", "release_prod",
+    "run_job", "repair_ci", "settle_conflict", "adjust_pr", "review_pr", "promote_staging",
+    "release_prod",
 })
+
+
+def _calls(node, name: str) -> list[ast.Call]:
+    return [call for call in ast.walk(node) if isinstance(call, ast.Call)
+            and getattr(call.func, "id", getattr(call.func, "attr", "")) == name]
+
+
+def test_a_new_pass_cannot_be_written_without_the_stop():
+    """#1303's pass on a conflict was written beside #452 and merged after it, with no stop at any
+    of its three doors. Read from the source: each activity whose input names a box hands its loop
+    the stop and the box, and each runner built for one, here or inside a remote box, hears it."""
+    runtime = Path(acts.__file__).resolve().parents[1]
+    tree = parsed(Path(acts.__file__))
+    functions = {f.name: f for f in tree.body
+                 if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))}
+    carry_a_box = {
+        name for name, fn in vars(acts).items()
+        if hasattr(fn, "__temporal_activity_definition") and name in functions
+        and any("sandbox" in getattr(p.annotation, "model_fields", {})
+                for p in inspect.signature(fn, eval_str=True).parameters.values())
+        and _calls(functions[name], "_heartbeat_while")}
+    assert _JOB_WORK == carry_a_box, "an activity that carries a box is not named here"
+    for name in sorted(_JOB_WORK):
+        for loop in _calls(functions[name], "_heartbeat_while"):
+            assert {"stop", "box"} <= {k.arg for k in loop.keywords}, name
+    deaf = [name for name, fn in functions.items() if _calls(fn, "build_runner")
+            and not _calls(fn, "_hearing_the_stop") and not _calls(fn, "hears")]
+    assert deaf == [], "a runner of the worker's that hears no stop"
+    built = _calls(parsed(runtime / "boxed_job.py"), "build_runner")
+    assert len(built) >= 4
+    assert [c.lineno for c in built if "stop" not in {k.arg for k in c.keywords}] == [], (
+        "a runner inside a remote box that hears no stop")
 
 
 def test_the_workflow_cancels_no_jobs_work_activity_while_the_job_goes_on():
     """The workflow's own cancel is the read-only pull-request watch, never a job's activity (#452).
 
     `_end_the_remote_box` ends the job's task on a remote box when an activity is cancelled with
-    `cancel_requested`; if the workflow cancelled one of the six job-work activities while the job
+    `cancel_requested`; if the workflow cancelled one of the seven job-work activities while the job
     went on, that stop would end the task the job still owns. Every `.cancel()` in `workflow.py` is
     read from the source: `_watch_the_ending` cancels only `_see_it_end` (which runs only
     `the_pr_ending`, read-only and no box), and `_or_it_ended` cancels only its `wait_condition`

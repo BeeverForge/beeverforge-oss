@@ -453,7 +453,7 @@ def run_conflict_pass(cfg: BoxConfig, *, workdir: Path, token: str | None):
     print("BEEVERFORGE_PHASE: conflict", flush=True)
     return build_runner(
         project, cfg.issue, sandbox="worktree", image="", review=cfg.review, events=events,
-        **_of_the_change(cfg),
+        stop=Stop(), **_of_the_change(cfg),
     ).settle_a_conflict(cfg.issue, os.environ.get("BEEVERFORGE_PR", ""),
                         auto=os.environ.get("BEEVERFORGE_CONFLICT") == "auto",
                         decided_from=decided)

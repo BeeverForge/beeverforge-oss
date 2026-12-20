@@ -203,9 +203,11 @@ MUTATIONS = [
      "beeverforge/runtime/temporal/activities.py",
      "            repo_key=repo_key, change=inp.change,\n"
      "            branch_prefix=inp.branch_prefix,\n"
-     "        ).settle_a_conflict(",
+     "        ))\n"
+     "        return runner.settle_a_conflict(",
      "            repo_key=repo_key, change=inp.change,\n"
-     "        ).settle_a_conflict(",
+     "        ))\n"
+     "        return runner.settle_a_conflict(",
      T + "test_the_worker_builds_every_runner_with_the_jobs_prefix"),
     ("an adjust repairs on the product's name",
      "beeverforge/runtime/temporal/activities.py",

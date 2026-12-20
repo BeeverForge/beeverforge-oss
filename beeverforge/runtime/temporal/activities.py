@@ -5690,12 +5690,12 @@ async def settle_conflict(inp: ConflictPassInput) -> RunResult:
     """One pass on an open pull request that conflicts with its base (#1303): the branch put on the
     latest base, validated and reviewed. Idempotent by job tag, one task per attempt, as
     `repair_ci`."""
-    run_id = f"{activity.info().workflow_run_id}-c{inp.attempt}"
+    run_id = _the_pass_is_called("c", inp)
     applied = _this_activitys_event("handed-back")
     return await _heartbeat_while(
         lambda: _the_worker_applies(inp.project, inp.issue, applied,
                                     _run_conflict_pass(inp, run_id)),
-        f"{inp.project}#{inp.issue} conflict"
+        f"{inp.project}#{inp.issue} conflict", stop=Stop(), box=inp
     )
 
 
@@ -5703,12 +5703,14 @@ def _run_conflict_pass(inp: ConflictPassInput, run_id: str | None = None) -> Run
     project = ProjectRegistry().get(inp.project)
     if not installed_box_traits(inp.sandbox).remote:
         view, repo_key = _runner_view(project, inp.issue)
-        return build_runner(
+        runner = _hearing_the_stop(build_runner(
             view, inp.issue, sandbox=inp.sandbox,
             image=_resolved_image(project, sandbox=inp.sandbox), review=inp.review,
             repo_key=repo_key, change=inp.change,
             branch_prefix=inp.branch_prefix,
-        ).settle_a_conflict(inp.issue, inp.pr_url, auto=inp.auto, decided_from=inp.decided_from)
+        ))
+        return runner.settle_a_conflict(inp.issue, inp.pr_url, auto=inp.auto,
+                                        decided_from=inp.decided_from)
 
     from beeverforge.observability.registry import journal_for
     from beeverforge.paths import events_file
