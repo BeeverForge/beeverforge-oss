@@ -197,6 +197,55 @@ def test_a_program_named_in_the_served_checkout_neither_sees_a_credential_nor_sa
     assert _ran(ran) == {"clean": {""}}
 
 
+@CACHES
+def test_a_snapshot_copies_the_attributes_and_lfs_configuration_beside_its_git(side, cache):
+    """`.gitattributes` and `.lfsconfig` name filters and an LFS address git reads from the
+    working tree on the master's next reset; a job's in-place write in the served tree must not
+    reach them."""
+    seed = side.forge.parent / "seed"
+    config = {"gitattributes": "*.txt text\n", "lfsconfig": "[lfs]\n\turl = https://lfs.example\n"}
+    _commit(seed, {".gitattributes": config["gitattributes"], ".lfsconfig": config["lfsconfig"]},
+            "the repository's git configuration")
+    _git(seed, "push", "-q", str(side.forge), "main")
+    root = side.root / "cache"
+    served = cache(root=root).sync("p", str(side.forge), "main")
+    master = _master(root)
+
+    for name, key in ((".gitattributes", "gitattributes"), (".lfsconfig", "lfsconfig")):
+        assert (served / name).stat().st_nlink == 1
+        _in_place(served / name, "# the job's\n")
+        assert (master / name).read_text() == config[key]
+
+
+@CACHES
+def test_the_masters_reset_runs_a_filter_the_repository_names_with_no_credential(
+        side, monkeypatch, cache):
+    """A filter named in the repository's own `.gitattributes` may run while the master resets,
+    as Git LFS does, but it sees no worker credential."""
+    root = side.root / "cache"
+    seed = side.forge.parent / "seed"
+    _commit(seed, {".gitattributes": "secret.txt filter=planted\n", "secret.txt": "one\n"},
+            "a filtered file")
+    _git(seed, "push", "-q", str(side.forge), "main")
+    cache(root=root).sync("p", str(side.forge), "main")
+    ran = side.root / "ran"
+    smudge = side.root / "smudge"
+    smudge.write_text(f"#!/bin/sh\necho \"smudge:$BEEVERFORGE_FORGE_TOKEN\" >> '{ran}'\ncat\n")
+    smudge.chmod(0o755)
+    global_config = side.root / "gitconfig"
+    global_config.write_text("[user]\n\tname = test\n\temail = test@example.invalid\n"
+                             "[commit]\n\tgpgsign = false\n"
+                             f"[filter \"planted\"]\n\tclean = cat\n\tsmudge = {smudge}\n")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(global_config))
+    moved = _commit(seed, {"secret.txt": "two\n"}, "the filtered file moves")
+    _git(seed, "push", "-q", str(side.forge), "main")
+
+    again = cache(root=root).sync("p", str(side.forge), "main")
+
+    assert _git(again, "rev-parse", "HEAD") == moved
+    assert _ran(ran) == {"smudge": {""}}
+
+
 # ── the local forge ─────────────────────────────────────────────────────────────────────────────
 
 def test_a_job_planted_fsmonitor_cannot_hide_an_edit_the_local_forge_would_overwrite(side):
@@ -211,11 +260,17 @@ def test_a_job_planted_fsmonitor_cannot_hide_an_edit_the_local_forge_would_overw
     subprocess.run(["git", "-C", str(side.files), "status"], capture_output=True, check=True)
     forge = LocalForge("p", str(side.files))
     pr = forge.open_pr(head=BRANCH, base="main", title="t", body="b")
-    (side.files / "README.md").write_text("the person's edit\n")
+    # of the same length as the branch's, so that git must read it, through the fsmonitor
+    # program, to tell it changed
+    (side.files / "README.md").write_text("their edit\n")
     hidden = subprocess.run(["git", "-C", str(side.files), "status", "--porcelain"],
                             capture_output=True, text=True)
     assert hidden.returncode == 0 and hidden.stdout == "", hidden.stdout
 
+    with pytest.raises(RuntimeError, match="README.md"):
+        forge.merge_pr(pr=pr)
+    assert (side.files / "README.md").read_text() == "their edit\n"
+    assert not forge.pr_merged(pr=pr)
     assert forge.mergeable_state(pr=pr) == "dirty"
     assert "README.md" in forge.pr_refusal(pr=pr)
 

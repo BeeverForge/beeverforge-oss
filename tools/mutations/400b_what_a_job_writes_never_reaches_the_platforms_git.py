@@ -45,20 +45,21 @@ HISTORY_READ = _t("test_the_history_of_a_checkout_runs_a_planted_program_with_no
 PROPOSED = _t("test_a_proposal_reaches_the_forge_and_runs_no_hook_the_proof_left")
 CREDENTIAL = _t("test_a_proposals_credential_goes_to_the_forge_whatever_the_proof_rewrote")
 REPLACED = _t("test_a_checkout_whose_git_directory_was_replaced_is_not_pushed")
+WORKTREE_CONFIG = _t("test_a_snapshot_copies_the_attributes_and_lfs_configuration_beside_its_git")
+RESET_FILTER = _t("test_the_masters_reset_runs_a_filter_the_repository_names_with_no_credential")
 
 MUTATIONS = [
     # ── 1. the cache ───────────────────────────────────────────────────────────────────────────
     ("the master's configuration is linked into the snapshot again", CACHE,
      "copy_function=_link_or_copy(master))", "copy_function=os.link)", SHARED),
     ("the objects are copied into each snapshot too", CACHE,
-     '        if source.startswith(f"{git_dir}{os.sep}") and (\n'
-     '                not source.startswith(shared) or source.startswith(object_metadata)):\n',
-     '        if source.startswith(f"{git_dir}{os.sep}"):\n', SHARED),
+     "            if not source.startswith(shared) or source.startswith(object_metadata):\n",
+     "            if True:\n", SHARED),
     ("the object metadata beside the objects is linked into the snapshot", CACHE,
-     "                not source.startswith(shared) or source.startswith(object_metadata)):",
-     "                not source.startswith(shared)):", OBJECT_INFO),
+     "            if not source.startswith(shared) or source.startswith(object_metadata):\n",
+     "            if not source.startswith(shared):\n", OBJECT_INFO),
     ("a rewrite written in the served checkout is the master's, and nothing looks for it", CACHE,
-     '    def take(source: str, target: str) -> object:\n        if source.startswith(f"{git_dir}{os.sep}") and (\n                not source.startswith(shared) or source.startswith(object_metadata)):\n            return shutil.copy2(source, target)\n        return os.link(source, target)\n\n    return take\n\n\ndef _mark_the_master(master: Path) -> None:\n    """Record that `master` was cloned after #400. A mark that cannot be written costs a reclone at\n    the next sync, said in the log."""\n    try:\n        (master / ".git" / _OWN_CONFIGURATION_MARK).write_text("created after #400\\n")\n    except OSError as exc:\n        log.warning("BEEVERFORGE_CACHE: could not mark %s as holding its own configuration (%s) — "\n                    "it will be cloned again at its next sync", master, _one_reason(exc))\n\n\ndef _a_snapshot_holds_its_configuration(master: Path) -> bool:\n    """Whether `master` may share its configuration with a snapshot: a version before #400 linked\n    it there, so a job may have written it. A master cloned since then carries\n    `_OWN_CONFIGURATION_MARK`; one without the mark is cloned again, once, even where a rewrite\n    since (a `remote set-url` by rename) broke the hardlink and left the job\'s keys behind."""\n    git_dir = master / ".git"\n    if (git_dir / _OWN_CONFIGURATION_MARK).exists():\n        try:\n            shared = (git_dir / "config").stat().st_nlink > 1\n        except OSError:\n            return False\n    else:\n        shared = True\n    if shared:\n        log.info("BEEVERFORGE_CACHE: %s shares its git configuration with a checkout jobs could "\n                 "write, as earlier versions left it, so it is cloned again", master)\n    return shared\n',
+     '    def take(source: str, target: str) -> object:\n        if source.startswith(f"{git_dir}{os.sep}"):\n            if not source.startswith(shared) or source.startswith(object_metadata):\n                return shutil.copy2(source, target)\n        elif Path(source).name in _WORKTREE_CONFIGURATION:\n            return shutil.copy2(source, target)\n        return os.link(source, target)\n\n    return take\n\n\ndef _mark_the_master(master: Path) -> None:\n    """Record that `master` was cloned after #400. A mark that cannot be written costs a reclone at\n    the next sync, said in the log."""\n    try:\n        (master / ".git" / _OWN_CONFIGURATION_MARK).write_text("created after #400\\n")\n    except OSError as exc:\n        log.warning("BEEVERFORGE_CACHE: could not mark %s as holding its own configuration (%s) — "\n                    "it will be cloned again at its next sync", master, _one_reason(exc))\n\n\ndef _a_snapshot_holds_its_configuration(master: Path) -> bool:\n    """Whether `master` may share its configuration with a snapshot: a version before #400 linked\n    it there, so a job may have written it. A master cloned since then carries\n    `_OWN_CONFIGURATION_MARK`; one without the mark is cloned again, once, even where a rewrite\n    since (a `remote set-url` by rename) broke the hardlink and left the job\'s keys behind."""\n    git_dir = master / ".git"\n    if (git_dir / _OWN_CONFIGURATION_MARK).exists():\n        try:\n            shared = (git_dir / "config").stat().st_nlink > 1\n        except OSError:\n            return False\n    else:\n        shared = True\n    if shared:\n        log.info("BEEVERFORGE_CACHE: %s shares its git configuration with a checkout jobs could "\n                 "write, as earlier versions left it, so it is cloned again", master)\n    return shared\n',
      '    def take(source: str, target: str) -> object:\n        return os.link(source, target)\n\n    return take\n\n\ndef _mark_the_master(master: Path) -> None:\n    """Record that `master` was cloned after #400. A mark that cannot be written costs a reclone at\n    the next sync, said in the log."""\n    try:\n        (master / ".git" / _OWN_CONFIGURATION_MARK).write_text("created after #400\\n")\n    except OSError as exc:\n        log.warning("BEEVERFORGE_CACHE: could not mark %s as holding its own configuration (%s) — "\n                    "it will be cloned again at its next sync", master, _one_reason(exc))\n\n\ndef _a_snapshot_holds_its_configuration(master: Path) -> bool:\n    """Whether `master` may share its configuration with a snapshot: a version before #400 linked\n    it there, so a job may have written it. A master cloned since then carries\n    `_OWN_CONFIGURATION_MARK`; one without the mark is cloned again, once, even where a rewrite\n    since (a `remote set-url` by rename) broke the hardlink and left the job\'s keys behind."""\n    return False\n', REWRITE),
     ("a master without the mark of a clone after #400 is taken as one cloned after it", CACHE,
      "    if (git_dir / _OWN_CONFIGURATION_MARK).exists():\n",
@@ -76,6 +77,17 @@ MUTATIONS = [
      "                   base=_scrubbed_env())", "                   base=None)", SERVED),
     ("the program a job named says whether the served tree is clean", CACHE,
      '"-c", "core.fsmonitor=", "status"', '"status"', SERVED),
+    ("a job's write in place to .gitattributes or .lfsconfig reaches the master", CACHE,
+     "        elif Path(source).name in _WORKTREE_CONFIGURATION:\n"
+     "            return shutil.copy2(source, target)\n",
+     "", WORKTREE_CONFIG),
+    ("the master's reset runs a filter the tree names in the worker's whole environment", CACHE,
+     "                rc, _ = _git(args, cwd=path, env=env, base=clean)\n",
+     "                rc, _ = _git(args, cwd=path, env=env, base=None)\n", RESET_FILTER),
+    ("the sparse master's checkout runs a filter in the worker's whole environment", CACHE,
+     "                          timeout=_GIT_TIMEOUT, env={**_scrubbed_env(), **env}, check=False)",
+     "                          timeout=_GIT_TIMEOUT, env={**os.environ, **env}, check=False)",
+     RESET_FILTER),
 
     # ── 2. the local forge ─────────────────────────────────────────────────────────────────────
     ("the local forge's git runs in the worker's whole environment", LOCAL,
@@ -98,6 +110,9 @@ MUTATIONS = [
      '"--untracked-files=all",\n                      cwd=where)\n',
      '        p = self._git("status", "--porcelain", "--untracked-files=all", cwd=where)\n',
      FSMONITOR),
+    ("the local forge's merge trusts a program a job named for what changed", LOCAL,
+     '            p = self._git("-c", "core.fsmonitor=", "merge", "--ff-only", head, cwd=where)\n',
+     '            p = self._git("merge", "--ff-only", head, cwd=where)\n', FSMONITOR),
 
     # ── 3. a proposal ──────────────────────────────────────────────────────────────────────────
     ("a proposal is pushed from the checkout again, credential in hand", PROPOSAL,

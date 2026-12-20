@@ -875,8 +875,9 @@ class LocalForge:
             raise RuntimeError(blocked)
         if _same(self._worktree_of(base, where), where):
             # The base is THIS tree's own HEAD: the fast-forward writes their working files, and
-            # it is the one act they asked for.
-            p = self._git("merge", "--ff-only", head, cwd=where)
+            # it is the one act they asked for. `core.fsmonitor` is off (empty), as on the status
+            # that judged the tree: the overwrite check must see the edits, not a job's program.
+            p = self._git("-c", "core.fsmonitor=", "merge", "--ff-only", head, cwd=where)
         else:
             # Nobody has it out: move the ref without touching any tree. `fetch . <head>:<base>`
             # is the one command that fast-forwards a branch that is not checked out.

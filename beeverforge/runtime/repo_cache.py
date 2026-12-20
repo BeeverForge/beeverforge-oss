@@ -118,6 +118,10 @@ _LEFT_OUT_FILE = "beeverforge-left-out"
 #: (#400), and a master without this mark may have shared it before that, even if a later rewrite
 #: of the file (by rename, as git does) broke the hardlink and left a job's keys behind.
 _OWN_CONFIGURATION_MARK = "beeverforge-own-configuration"
+#: Working-tree files git reads as configuration. They are copied into a snapshot, never linked:
+#: written in place in the served tree they would otherwise name a filter or an LFS address for
+#: the master's next reset (#400).
+_WORKTREE_CONFIGURATION = frozenset({".gitattributes", ".lfsconfig"})
 
 _MASTERS_DIRNAME = ".masters"
 _STAGING_DIRNAME = ".staging"
@@ -343,14 +347,18 @@ def _link_or_copy(master: Path) -> Callable[[str, str], object]:
     `info/`, hooks) is as small, and nothing a job writes there should reach the master either.
     `objects/info` holds alternates and commit-graph, metadata about objects rather than the
     objects themselves, and is copied with the rest of `.git`. Git LFS keeps its objects under
-    `.git/lfs`, by content, as git does its own."""
+    `.git/lfs`, by content, as git does its own. `.gitattributes` and `.lfsconfig` in the working
+    tree are configuration git reads on the master's next reset, so they are copied too: a job
+    writing one in place in the served tree must not change what the master's checkout runs."""
     git_dir = master / ".git"
     shared = tuple(f"{git_dir / name}{os.sep}" for name in ("objects", "lfs"))
     object_metadata = f"{git_dir / 'objects' / 'info'}{os.sep}"
 
     def take(source: str, target: str) -> object:
-        if source.startswith(f"{git_dir}{os.sep}") and (
-                not source.startswith(shared) or source.startswith(object_metadata)):
+        if source.startswith(f"{git_dir}{os.sep}"):
+            if not source.startswith(shared) or source.startswith(object_metadata):
+                return shutil.copy2(source, target)
+        elif Path(source).name in _WORKTREE_CONFIGURATION:
             return shutil.copy2(source, target)
         return os.link(source, target)
 
@@ -628,16 +636,19 @@ class RepoCache:
         stored remote deliberately carries no credential (see the module docstring). The explicit
         refspec keeps `origin/<base>` meaning what it always did — without it the fetch would only
         move FETCH_HEAD and the reset below would silently use a stale ref."""
+        from beeverforge.adapters.sandbox.worktree import _scrubbed_env
+
+        clean = _scrubbed_env()
         spec = f"+refs/heads/{base_branch}:refs/remotes/origin/{base_branch}"
         with gitowner.upload_pack(clone_url) as served:
             fetch = (gitpin.pinned(["fetch", *served, "--", clone_url, spec]) if clone_url
                      else gitpin.pinned(["fetch", "--", "origin", base_branch]))
-            steps = ((fetch, gitcredential.forge_env(clone_url)),
+            steps = ((fetch, gitcredential.forge_env(clone_url, clean)),
                      (["checkout", "-f", base_branch], None),
                      (["reset", "--hard", f"origin/{base_branch}"], None),
                      (["clean", "-fdx"], None))
             for args, env in steps:
-                rc, _ = _git(args, cwd=path, env=env)
+                rc, _ = _git(args, cwd=path, env=env, base=clean)
                 if rc != 0:
                     return False
         # a checkout cloned before this was fixed still holds a token in .git/config
@@ -776,10 +787,16 @@ def _credential_env(clone_url: str) -> tuple[str, dict[str, str]]:
 def _git_out(args: list[str], cwd: Path | None, env: dict[str, str],
              stdin: str | None = None) -> subprocess.CompletedProcess:
     """One git command with its streams apart — a listing read from stdout must not carry a warning
-    git wrote to stderr."""
+    git wrote to stderr.
+
+    IN THE ENVIRONMENT A JOB HAS, NOT THE WORKER'S (#400): the master's checkout and clean can
+    run a filter the tree's `.gitattributes` names, as Git LFS does, and it must not see a
+    credential."""
+    from beeverforge.adapters.sandbox.worktree import _scrubbed_env
+
     return subprocess.run(["git", *gitpin.HOOKLESS, *args], cwd=cwd, capture_output=True,
                           text=True, input=stdin,
-                          timeout=_GIT_TIMEOUT, env={**os.environ, **env}, check=False)
+                          timeout=_GIT_TIMEOUT, env={**_scrubbed_env(), **env}, check=False)
 
 
 def _remote_tip(public: str, base_branch: str, env: dict[str, str],

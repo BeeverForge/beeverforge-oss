@@ -107,7 +107,7 @@ MUTATIONS = [
      '                                              "--", clone_url, str(master)]))', CLONE),
 
     ("the cache's fetch asks the operator's helper", CACHE,
-     "            steps = ((fetch, gitcredential.forge_env(clone_url)),",
+     "            steps = ((fetch, gitcredential.forge_env(clone_url, clean)),",
      "            steps = ((fetch, None),", FETCH),
 
     ("the cache's remote probe asks the operator's helper", CACHE,
