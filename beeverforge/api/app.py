@@ -3892,7 +3892,7 @@ async def _event_card_once(feed, project: str, ref: str) -> None:
 @app.get(EVENTS_STREAM_PATH)
 async def events_stream(request: Request, product: str = "", card: str = "",
                         cursor: str = "") -> StreamingResponse:
-    """Every event the four streams push today, on one typed, resumable stream (`#529`).
+    """Every event the four streams push today, on one typed, resumable stream.
 
     Each frame is the envelope of `docs/reference/events.schema.json` (`kind`, `id`, `at`,
     `project`, `product`, `data`), sent as an unnamed server-sent event with `id: <n>`; a client
@@ -3907,7 +3907,8 @@ async def events_stream(request: Request, product: str = "", card: str = "",
     if last_id:
         if not last_id.isdigit():
             raise HTTPException(status_code=400,
-                                detail=f"that event id is not one this stream gave: {last_id!r}")
+                                detail=f"that event id is not one this stream gave: "
+                                       f"{last_id[:80]!r}")
         start = int(last_id)
     card_project = card_ref = ""
     if card:
@@ -3947,7 +3948,8 @@ async def events_stream(request: Request, product: str = "", card: str = "",
             sent = False
             if expired and not resynced:
                 resynced = True
-                yield f"data: {json.dumps(feed.resync_frame(), sort_keys=True)}\n\n"
+                resync = feed.resync_frame()
+                yield (f"id: {resync['id']}\ndata: {json.dumps(resync, sort_keys=True)}\n\n")
                 seen = feed.latest()
                 sent = True
             else:
