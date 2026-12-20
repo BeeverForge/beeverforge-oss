@@ -43,10 +43,8 @@ STORED = _t("test_a_call_that_authenticates_never_asks_the_operators_helper_to_s
 WT_BASE = _t("test_the_worktree_boxs_forge_fetch_never_asks_the_operators_helper")
 WT_RESUME = _t("test_the_worktree_boxs_resume_fetch_never_asks_the_operators_helper")
 WT_REVIEW = _t("test_the_worktree_boxs_review_fetch_never_asks_the_operators_helper")
-WT_REBASE = _t("test_the_worktree_boxs_rebase_fetch_never_asks_the_operators_helper")
 CT_BASE = _t("test_the_container_boxs_forge_fetch_never_asks_the_operators_helper")
 CT_BRANCH = _t("test_the_container_boxs_branch_fetch_never_asks_the_operators_helper")
-CT_REBASE = _t("test_the_container_boxs_rebase_fetch_never_asks_the_operators_helper")
 MODULE_ENV = _e("test_a_modules_own_environment_is_kept_beside_the_cleared_helper")
 AUTHORING = _e("test_the_product_roles_direct_write_never_asks_the_operators_helper")
 CAPABILITY = _e("test_a_capabilitys_confirmation_never_asks_the_operators_helper")
@@ -159,11 +157,9 @@ MUTATIONS = [
      "                                timeout=180, env=gitcredential.forge_env(remote_url))",
      "                                timeout=180)", WT_REVIEW),
 
-    ("the worktree box's rebase fetch asks the operator's helper", WORKTREE,
-     '        rc, out = _run(gitpin.argv(["-C", wp, "fetch", "--", target, base]), timeout=180,\n'
-     "                       env=gitcredential.forge_env(remote_url))",
-     '        rc, out = _run(gitpin.argv(["-C", wp, "fetch", "--", target, base]), timeout=180)',
-     WT_REBASE),
+    # RETIRED 2026-12-19 (#382): the rebase's fetch, both boxes', runs in the host's own repository
+    # and reads no configuration file a helper could be in. The one a deployment sets through the
+    # environment is the row "a helper the deployment set is asked" of the #382 plan.
 
     # ── the container box ──────────────────────────────────────────────────────────────────────
     ("the container box's forge door drops the environment it built", CONTAINER,
@@ -183,14 +179,6 @@ MUTATIONS = [
     ("a checked step of the container box forgets the forge it reaches", CONTAINER,
      "    rc, out = _from_the_forge(args, remote_url)",
      "    rc, out = _from_the_forge(args, None)", CT_BRANCH),
-
-    ("the container box's rebase fetch asks the operator's helper", CONTAINER,
-     '            rc, out = _from_the_forge(gitpin.argv(["-C", hc, "fetch", *served, "--", target, '
-     "base]),\n"
-     "                                      remote_url)",
-     '            rc, out = _from_the_forge(gitpin.argv(["-C", hc, "fetch", *served, "--", target, '
-     "base]),\n"
-     "                                      None)", CT_REBASE),
 
     # ── a runner reads the forge off the command line it runs ──────────────────────────────────
     ("no command line is read as reaching a forge with a credential", BUILDER,

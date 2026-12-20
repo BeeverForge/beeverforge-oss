@@ -23,6 +23,7 @@ OWNER = "beeverforge/gitowner.py"
 FORGE = "beeverforge/adapters/forge/local.py"
 BOX = "beeverforge/adapters/sandbox/container.py"
 PUSH = "beeverforge/adapters/sandbox/host_push.py"
+FETCH = "beeverforge/adapters/sandbox/host_fetch.py"
 CACHE = "beeverforge/runtime/repo_cache.py"
 PROVE = "beeverforge/box_prove.py"
 
@@ -203,9 +204,13 @@ MUTATIONS = [
     ("the forge's base is served as root", BOX,
      "    with gitowner.upload_pack(remote_url) as served:",
      "    with gitowner.upload_pack('') as served:"),
-    ("the rebase before a merge is served as root", BOX,
-     "        with gitowner.upload_pack(target) as served:",
-     "        with gitowner.upload_pack('') as served:"),
+    # RE-PINNED 2026-12-19 (#382): the rebase's fetch left the box for the host's own repository
+    ("the rebase before a merge is served as root", FETCH,
+     "    with gitowner.upload_pack(target) as served:",
+     "    with gitowner.upload_pack('') as served:"),
+    ("the rebase's refusal does not lead with git's words", FETCH,
+     '        raise gitowner.Refused(words, detail=f"{what} ({rc})")',
+     '        raise gitowner.Refused(f"{what} ({rc})", words)'),
     ("a progress line comes before git's reason", BOX,
      '    return ["--quiet", *served] if served else []', "    return list(served)"),
     ("every clone is quiet", BOX,
@@ -221,8 +226,8 @@ MUTATIONS = [
      TEST + "::test_a_switched_read_that_said_nothing_says_what_failed"),
     ("an unswitched failure is not cut", BOX,
      '{words[:300]}")', '{words}")'),
-    ("the rebase's unswitched failure is worded anew", BOX,
-     '                          f"fetch failed: {_redact(out)}")', '                          "")'),
+    ("the rebase's unswitched failure is worded anew", FETCH,
+     'raise RuntimeError(f"fetch failed: {redact(out)}")', 'raise RuntimeError(redact(out))'),
 
     # 7. the push and the keep
     ("the push is received as root", PUSH,
