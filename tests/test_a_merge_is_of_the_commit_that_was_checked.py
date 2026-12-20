@@ -898,11 +898,13 @@ async def test_the_self_heal_pins_the_head_the_factory_updated_with_the_branch_a
 
     pushed, later = "e" * 40, "d" * 40
     forced: list[MergeCheckInput] = []
+    statuses: list[str] = []
     states = iter(["behind", f"clean@{later}"])
 
     @activity.defn(name="check_pr_status")
     async def status(inp) -> str:
-        return "open"
+        statuses.append("status")
+        return "merged" if len(statuses) > 20 else "open"
 
     @activity.defn(name="read_ci_checks")
     async def read(inp) -> CiDecision:
@@ -951,11 +953,13 @@ async def test_the_self_heal_pins_the_head_a_person_s_adjust_pushed_and_refuses_
 
     pushed, later = "a" * 40, "b" * 40
     forced: list[MergeCheckInput] = []
+    statuses: list[str] = []
     states = iter(["blocked", f"clean@{later}"])
 
     @activity.defn(name="check_pr_status")
     async def status(inp) -> str:
-        return "open"
+        statuses.append("status")
+        return "merged" if len(statuses) > 20 else "open"
 
     @activity.defn(name="read_ci_checks")
     async def read(inp) -> CiDecision:
@@ -1019,12 +1023,14 @@ async def test_the_self_heal_pins_the_head_a_ci_repair_pushed_and_refuses_a_late
 
     pushed, later = "f" * 40, "e" * 40
     forced: list[MergeCheckInput] = []
+    statuses: list[str] = []
     decisions = iter([CiDecision(verdict="failure", action=REPAIR),
                       CiDecision(verdict="success")])
 
     @activity.defn(name="check_pr_status")
     async def status(inp) -> str:
-        return "open"
+        statuses.append("status")
+        return "merged" if len(statuses) > 20 else "open"
 
     @activity.defn(name="read_ci_checks")
     async def read(inp) -> CiDecision:
