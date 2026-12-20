@@ -1,0 +1,66 @@
+"""#507 — forwarded job and card-record telemetry keeps an explicit allowlist and a job's numbers.
+
+The allowlist (rows 1-4): `title` on a job row, `why` on a card record, a new local field sent
+before it is added to the allowlist, and an effect outcome row sent as a transition.
+`queue_position` absent (row 5): a position nobody read sent as 0. The numbers (rows 6-13): repair
+passes counting recovery, a zero repair pass becoming None, review rounds, recoveries, turns
+total taken from one attempt instead of the ticket, effort budget, lanes and queue position missing
+or zero. The local store (rows 14-15): the cell's store and panel losing the title or `why`.
+Other kinds (row 16): an `agent_run` row forwarded as if it were a job row.
+"""
+
+TEST = "tests/test_forwarded_telemetry_carries_the_jobs_numbers_and_no_free_text.py"
+FORWARDING = "beeverforge/observability/forwarding.py"
+JOB_RECORD = "beeverforge/observability/job_record.py"
+CARD_RECORD = "beeverforge/lifecycle/record.py"
+
+MUTATIONS = [
+    ("a job row's title is on the allowlist", FORWARDING,
+     '    "state", "wall_s", "total_cost_usd", "knowledge",\n',
+     '    "state", "title", "wall_s", "total_cost_usd", "knowledge",\n'),
+    ("a card record's why is on the allowlist", FORWARDING,
+     '    "event", "before", "after", "effects",\n',
+     '    "event", "why", "before", "after", "effects",\n'),
+    ("a new local field is copied without being on the allowlist", FORWARDING,
+     "    for field in fields:\n",
+     "    for field in plain:\n"),
+    ("a card transition is sent with no field read from extra", FORWARDING,
+     "        elif field in extra:\n            value = extra[field]\n",
+     "        elif False:\n            value = None\n"),
+    ("an unread queue_position is sent as None instead of being absent", FORWARDING,
+     '        if field == "queue_position" and value is None:\n            continue\n',
+     "        if False:\n            continue\n"),
+    ("a recovery counts as a repair pass", JOB_RECORD,
+     '    return role == "repair" or role.endswith("_repair")\n',
+     '    return role in {"repair", "recovery"} or role.endswith("_repair")\n'),
+    ("a job with no repair pass records None instead of 0", JOB_RECORD,
+     '        "repair_passes": sum(1 for role in roles if _is_repair_pass(role)),\n',
+     '        "repair_passes": sum(1 for role in roles if _is_repair_pass(role)) or None,\n'),
+    ("review rounds are counted from the wrong role", JOB_RECORD,
+     '        "review_rounds": sum(1 for role in roles if role == "review"),\n',
+     '        "review_rounds": sum(1 for role in roles if role == "planner"),\n'),
+    ("recoveries are not counted as their own passes", JOB_RECORD,
+     '        "recoveries": sum(1 for role in roles if role == "recovery"),\n',
+     '        "recoveries": sum(1 for role in roles if role == "planner"),\n'),
+    ("turns_total is one attempt's turns, not the ticket's spent turns", JOB_RECORD,
+     '        "turns_total": _whole(spent_turns) if spent_turns is not None else turns,\n',
+     '        "turns_total": turns,\n'),
+    ("the job row drops the effort budget it ran against", JOB_RECORD,
+     "            **numbers, effort_budget_turns=int(effort_budget_turns), lanes=int(lanes),\n",
+     "            **numbers, effort_budget_turns=None, lanes=int(lanes),\n"),
+    ("the job row drops its lane", JOB_RECORD,
+     "            **numbers, effort_budget_turns=int(effort_budget_turns), lanes=int(lanes),\n",
+     "            **numbers, effort_budget_turns=int(effort_budget_turns), lanes=None,\n"),
+    ("the job row drops the position the pickup placed it at", JOB_RECORD,
+     "            queue_position=None if queue_position is None else int(queue_position)))\n",
+     "            queue_position=None))\n"),
+    ("the local store loses the title the panel shows", JOB_RECORD,
+     "            state=state, title=title, wall_s=wall_s, total_cost_usd=total_cost_usd,\n",
+     '            state=state, title="", wall_s=wall_s, total_cost_usd=total_cost_usd,\n'),
+    ("the card record loses the why the panel shows", CARD_RECORD,
+     '        extra={"event_id": row.event_id, "event": row.event, "by": row.by, "why": row.why,\n',
+     '        extra={"event_id": row.event_id, "event": row.event, "by": row.by, "why": "",\n'),
+    ("an agent_run row is forwarded as a job row", FORWARDING,
+     "    else:\n        return None\n    extra = plain.get(\"extra\")\n",
+     "    else:\n        return {**plain}\n    extra = plain.get(\"extra\")\n"),
+]

@@ -177,8 +177,11 @@ MUTATIONS = [
      T + "test_the_versions_seen_are_the_job_rows_stamps_and_an_old_row_is_unstamped"),
 
     ("a job row is not stamped with the platform that ran it", JOB_RECORD,
-     '            pr_url=pr_url, knowledge=knowledge, extra={"platform": platform_stamp()}))',
-     "            pr_url=pr_url, knowledge=knowledge))",
+     # re-pinned 2026-12-20: the job's numbers ride after the platform stamp (#507)
+     '            pr_url=pr_url, knowledge=knowledge, extra={"platform": platform_stamp()},\n'
+     "            **numbers,",
+     '            pr_url=pr_url, knowledge=knowledge,\n'
+     "            **numbers,",
      T + "test_every_job_row_carries_the_platform_that_ran_it"),
 
     ("every prove pass ever made is a re-proof in the window", QUERY,

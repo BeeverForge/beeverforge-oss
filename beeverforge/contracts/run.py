@@ -396,6 +396,11 @@ class RunResult(BaseModel):
     # recoveries + resumes) — the workflow carries it into each resume so the effort budget
     # (ADR-0013 D4) governs the TICKET, not one invocation.
     spent_turns: int = 0
+    #: THE BUDGET THOSE TURNS ARE MEASURED AGAINST, stamped from the manifest the run was sized
+    #: by (`JobRunner._charged`), so the job row says `turns_total` beside `effort_budget_turns`
+    #: without the metrics writer re-reading the project's manifest (#507). None on a result from
+    #: before the field, or one built without a manifest; the row then falls back to the default.
+    effort_budget_turns: int | None = None
     # Source of truth for which components were touched is the DIFF, not any label
     # (ADR-0001 D-6). Resolved after execution by mapping the diff to component paths.
     touched_components: list[str] = Field(default_factory=list)

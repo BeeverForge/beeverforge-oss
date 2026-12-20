@@ -33,7 +33,8 @@ MUTATIONS = [
      '            project=project, ticket=issue, ts=ts, kind="job", role="_job_",', TEST),
 
     ("the per-pass rows are dropped, and spend by model or harness cannot be read", REC,
-     "        for entry in agent_runs:", "        for entry in ():", TEST),
+     # re-pinned 2026-12-20: the runs are materialised before the job numbers read them (#507)
+     "        for run in runs:", "        for run in ():", TEST),
 
     # re-pinned 2026-10-09 (#551): the state is read once, for the row and the journal's ending
     ("the attempt stops saying how it ended", CLI,

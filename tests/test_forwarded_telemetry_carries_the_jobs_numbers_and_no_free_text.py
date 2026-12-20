@@ -91,6 +91,11 @@ def test_a_new_local_field_is_not_forwarded_until_it_is_added_to_the_allowlist(
                         (*forwarding.JOB_FIELDS, "new_local_field"))
     (job,) = [row for row in forwarding.forward_rows(stored) if row["kind"] == "job"]
     assert job["new_local_field"] == "added after the allowlist"
+    monkeypatch.setattr(forwarding, "CARD_RECORD_FIELDS",
+                        (*forwarding.CARD_RECORD_FIELDS, "new_local_field"))
+    (card,) = [row for row in forwarding.forward_rows(stored)
+               if row["kind"] == "card_transition"]
+    assert card["new_local_field"] == "added after the allowlist"
 
 
 def test_the_local_store_and_panel_still_show_titles_and_why(tmp_path, monkeypatch):

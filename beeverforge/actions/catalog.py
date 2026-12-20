@@ -1289,7 +1289,8 @@ async def _scan(*, project: str, by: Actor) -> Outcome:
                     JobParams(project=proj.name, issue=issue, sandbox=scan_sandbox,
                               image=scan_image, adjust_passes=proj.adjust_passes,
                               branch_prefix=prefix,  # #742
-                              shared_board=shared_board(proj)),  # #749
+                              shared_board=shared_board(proj),
+                              queue_position=len(started) + 1),  # #507, #749
                     id=f"beeverforge-{proj.name}-{issue}", task_queue=TASK_QUEUE,
                 )
                 started.append(issue)
