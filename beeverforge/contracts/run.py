@@ -14,6 +14,7 @@ from beeverforge.contracts.decision import DecisionRequest
 from beeverforge.contracts.manifest import PostMergeDeploy
 from beeverforge.contracts.refinement import RefinementFinding
 from beeverforge.contracts.review import ReviewResult
+from beeverforge.contracts.review_threads import ThreadAnswer
 from beeverforge.contracts.state import JobState
 
 
@@ -187,7 +188,7 @@ AGENT_PASSES_SHOWN = 10
 #: Every kind of later pass a line can name. A label is followed by its ordinal where a run can
 #: hold several (`gate repair 2`); any other kind is refused — an unknown kind raises.
 PASS_KINDS = ("recovery", "gate repair", "suppression repair", "review repair", "adjust",
-              "CI repair", "adjust gate repair", "proof repair", "setup repair")
+              "CI repair", "adjust gate repair", "proof repair", "setup repair", "conflict repair")
 
 
 class PassAccount(BaseModel):
@@ -444,6 +445,11 @@ class RunResult(BaseModel):
     #: ADR-0046 — the knowledge gate's stance on this change (`green`/`amber`/`dark`, "" when it
     #: did not run), the question a dark stance asks, one line for the body, and the verdicts.
     knowledge_stance: str = ""
+    #: THE KNOWLEDGE GATE COULD NOT RUN (#457): `git diff` failed or the gate raised, so no
+    #: stance was recorded. Under `okf_gate: enforce` that holds the merge — an enforcing gate
+    #: that passes whenever it cannot run enforces nothing — and `knowledge_note` says why.
+    #: Under `advise` it stays informational.
+    knowledge_unreadable: bool = False
     knowledge_question: str = ""
     #: ADR-0050 D9 — the operator requires a person to look at a preview of this project before a
     #: merge (`preview.required` in the registry), so the factory never merges it on its own.
@@ -534,6 +540,10 @@ class RunResult(BaseModel):
     pr_notes: str | None = None
     pr_notes_chars: int = 0
     agent_passes: list[PassAccount] = Field(default_factory=list)
+    #: WHAT BECAME OF EACH REVIEW THREAD A PUSHING PASS WAS GIVEN (#1273): the merge watch leaves
+    #: the replies and resolves what may be resolved. Empty for a pass that was given none or
+    #: pushed nothing, and on every result from before it, so an old history answers no thread.
+    threads: list[ThreadAnswer] = Field(default_factory=list)
     #: THE WORKSPACE'S REPAIR BEFORE ANY WORK BEGAN, when there was one (`SetupRepair`): what
     #: failed, what it changed, its commit — said in the pull request's body and on the card's
     #: record. None for a run that needed none, and for a result written before it.
@@ -603,6 +613,12 @@ class RunResult(BaseModel):
     #: it always was. The same rule as every field above: an old result cannot answer a question
     #: nobody asked it.
     hold_cause: str = ""
+    #: THE DECLARED REVIEW CHECKS THIS HOLD IS ABOUT (#1206): the merge watch spent its CI repairs
+    #: on their findings, which are in the comment the project declared for them (`checks:`), and
+    #: they are still red. Carried to the tech lead's diagnosis of the park, which is told where the
+    #: findings are and never suggests `skip` for it. Empty on every other hold, and on every
+    #: result recorded before this field.
+    declared_checks: list[str] = Field(default_factory=list)
     # the manifest's declared environments (e.g. ["staging","prod"]) — lets the workflow
     # decide POST-PR promotion from the project's CONFIG, not a start-time flag (A2)
     environments: list[str] = Field(default_factory=list)
@@ -699,7 +715,8 @@ class RunResult(BaseModel):
             "touched_components": True,
             "undeclared_paths": True, "undeclared_count": True, "protected_hits": True,
             "floor_unreadable": True, "diff_unreadable": True, "test_census_before": True,
-            "test_census_after": True, "knowledge_stance": True, "preview_required": True,
+            "test_census_after": True, "knowledge_stance": True,
+            "knowledge_unreadable": True, "preview_required": True,
             "named_tests": True,
             "validations": {"__all__": {"name", "command", "exit_code", "passed", "advisory",
                                         "unrunnable"}}})

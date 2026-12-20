@@ -453,6 +453,8 @@ WRITES_THE_CARD = (Column, Place, Close, Remove, Reopen, Comment)
 #: that the pass is ready to try; for a pull request a person decides, that the change is theirs
 #: to try (#401, `events.ready_to_try`).
 STOPPED_WORK, WILL_NOT_BE_BUILT, BACK_ON_THE_BOARD = "stopped_work", "will_not_be_built", "back"
+#: …and that the work stopped with its pull request left open for a person (#938).
+STOPPED_PR_OPEN = "stopped_pr_open"
 PASS_READY = "pass_ready"
 READY_FOR_YOU = "ready_for_you"
 #: The requester's loop past the pull request (#448 slice 6): the change went in (`merged`), it is
@@ -493,6 +495,12 @@ def consequences(event: CardEvent, facts: Mapping[str, object] | None = None) ->
 
 def _row(event: CardEvent, facts: Mapping[str, object]) -> tuple[Effect, ...]:
     """The row of `consequences` for a change made through the platform."""
+    if event is CardEvent.SKIPPED and facts.get("pr_left_open"):
+        # A SKIP WHOSE PULL REQUEST IS STILL OPEN LEAVES IT FOR A PERSON (#938): the card waits
+        # where a pull request a person decides does, instead of in the backlog, where the board
+        # no longer shows that one is open
+        return (Column("pr_open", needs_person=True), Comment(), Tell(STOPPED_PR_OPEN),
+                Preview("stop"), Forget())
     if event in _BACK_TO_THE_BACKLOG:
         # the promise stays open, and the requester is told the card is back in the backlog (D10)
         return (Column("backlog"), Comment(), Tell(STOPPED_WORK), Preview("stop"), Forget())
@@ -689,6 +697,8 @@ def after(event: CardEvent, facts: Mapping[str, object] | None = None) -> State 
     if event in MOVES_NOTHING:
         before = str(facts.get("before") or "")
         return State(before) if before else None
+    if event is CardEvent.SKIPPED and facts.get("pr_left_open"):
+        return State.WAITING_ON_A_PERSON
     if event in _BACK_TO_THE_BACKLOG or event is CardEvent.REOPENED:
         return State.BACKLOG
     if event is CardEvent.CLOSED and facts.get("delivered"):

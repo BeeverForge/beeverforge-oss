@@ -19,6 +19,12 @@ merge_policy: human
 #   # that commit passed), pinned to that commit; a pass on an older commit does not count. A rejected
 #   # blocking review, a hard suppression, a protected path or a high-risk component still go to a
 #   # person. Omit it and NOT VERIFIED always goes to a person.
+# resolve_review_threads: { bots: true, people: false }
+#   # Whose review threads the factory resolves after a pass it ran has answered them, each with a
+#   # one-line reply (the commit that fixed it, or why it does not apply). `bots` is on, so a
+#   # repository that requires resolved conversations does not hold a ready PR on an automated
+#   # reviewer's note. `people` is off: their threads get the reply and stay theirs to close. Turned
+#   # on, only a person's thread that the pass FIXED is resolved. One still open never is.
 
 # ── ADR-0014 knobs (safe defaults shown — omit to accept them) ───────────────
 # planner_stage: false   # false = SINGLE agent (investigate+plan+implement in one pass). Set
@@ -116,11 +122,26 @@ validate:
 # otherwise a person is asked, with the cause. `author` is required: anybody can comment on a pull
 # request, and the findings are what the repair agent is told to change. Accepted `findings`:
 # `comment` (GitHub).
+# After a repair pushes, the watch waits (up to 45 minutes) for the comment to name the new head.
+# `inconclusive` lists the status descriptions that mean the review reached NO verdict: it is
+# re-run once, with `rerun_workflow` dispatched (`gh workflow run <file> -f <rerun_input>=<pr>`,
+# `rerun_input` is `pr` unless said) or, with none, by re-running whole the workflow run its status
+# links to (`gh run rerun <id>`), and the watch waits up to 45 minutes for the verdict; then a
+# person is asked with the reason. A status that links to no workflow run of the repository is not
+# re-run: the person is asked at once, told so. Declare `rerun_workflow` when re-running the run
+# would not review again (a workflow that skips a head it already gave a status, for one).
+# A required check may also say `pending` while the review waits for the tests (the `ci` of its
+# commit has not passed): that is neither a verdict nor a refusal, the merge watch keeps waiting,
+# and it is not re-run: the end of `ci` starts the review.
+# A person's `resume` on such a question starts the wait over: the review of the head is waited for
+# again, and an inconclusive one is re-run once more. No agent runs for a verdict with no findings.
 # checks:
 #   opus/semantic-review:
 #     findings: comment
 #     marker: "<!-- beeverforge-opus-semantic-review -->"
 #     author: github-actions
+#     inconclusive: [Inconclusive, Review unavailable]
+#     rerun_workflow: opus-semantic-review.yml
 
 # ── Preview: the product, assembled for a change, before its PR merges (ADR-0050) ──
 # Default: none — no preview of this project, and nothing changes. Declared, a card whose pull

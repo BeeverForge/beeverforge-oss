@@ -105,9 +105,9 @@ MUTATIONS = [
      "                    failure_log=_failure_log(validations))\n"),
 
     ("the worker glues its own framing around the person's words again", ACTIVITIES,
-     '    return _run_ci_repair(repair, run_id, ci_log=(inp.instruction or "").strip())\n',
-     '    return _run_ci_repair(repair, run_id, ci_log="A HUMAN REVIEWED THIS PULL REQUEST.\\n"\n'
-     '                          + (inp.instruction or "").strip())\n'),
+     # re-pinned for #1271: the open review threads go beside them
+     "    handed = threads.beside(said, ",
+     '    handed = threads.beside("A HUMAN REVIEWED THIS PULL REQUEST.\\n" + said, '),
 
     ("the recovery-as-a-repair brief loses the order a machine's brief carries", MACHINE,
      "    \"you cut). Never widen scope; never discard the existing work. \" + _FIX_THE_CODE_NOT_THE_TEST",

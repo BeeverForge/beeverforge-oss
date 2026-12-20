@@ -18,6 +18,9 @@ from and read in `Desk`. Rows 10 to 14 put `self._client()` back, one path each:
 `pr_status`, `merge_pr`, `pr_body`, `set_pr_body`, `pr_diff`), `delete_branch`, and the write
 `merge_pr`, `set_pr_body` and `pr_diff` make after the read. Row 15 keeps a qualifier's padding,
 the survivor the review noted.
+
+#413: `disabled_ci_paths` compared the ref whole. Row 16 puts that back; rows 17 and 18 list, and
+then read, `Docs/web`'s pipelines in `Desk`.
 """
 
 TEST = "tests/test_an_azure_ref_qualified_with_the_wrong_project_reads_where_it_clones.py"
@@ -104,4 +107,21 @@ MUTATIONS = [
      "        return head.strip() if (head.strip() and not own) else self.project\n",
      "        return head if (head.strip() and not own) else self.project\n",
      f"{TEST}::test_a_qualifier_padded_with_spaces_names_the_project_without_them"),
+
+    ("the pipelines compare the ref whole, so `Desk/api` has none disabled", FORGE,
+     "        target = self._repo_or_self(repo)\n        try:\n"
+     "            client = self._client_for(repo)\n            found = ",
+     "        target = repo or self.repo\n        try:\n"
+     "            client = self._client_for(repo)\n            found = ",
+     f"{TEST}::test_a_pipeline_of_a_qualified_ref_is_found_by_the_repository_it_names"),
+
+    ("the pipelines of `Docs/web` are listed in `Desk`", FORGE,
+     "            client = self._client_for(repo)\n            found = ",
+     "            client = self._client()\n            found = ",
+     f"{TEST}::test_the_pipelines_of_a_ref_are_listed_in_the_project_it_clones_from"),
+
+    ("a pipeline of `Docs/web` is read in `Desk`", FORGE,
+     "                full = client.call(\"GET\", f\"build/definitions/",
+     "                full = self._client().call(\"GET\", f\"build/definitions/",
+     f"{TEST}::test_the_pipelines_of_a_ref_are_listed_in_the_project_it_clones_from"),
 ]

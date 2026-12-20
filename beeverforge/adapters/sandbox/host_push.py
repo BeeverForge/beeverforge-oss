@@ -285,7 +285,7 @@ def _own_configuration_only(scratch: Path) -> dict[str, str]:
     """The forge door's environment: the host's, with no git or ssh configuration file the job
     could write in reach. HOME is an empty directory of this push's own."""
     home = scratch / "home"
-    home.mkdir()
+    home.mkdir(exist_ok=True)
     env = dict(os.environ)
     env.update({
         "GIT_CONFIG_NOSYSTEM": "1",

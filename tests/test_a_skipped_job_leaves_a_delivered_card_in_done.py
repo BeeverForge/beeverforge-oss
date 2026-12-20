@@ -46,10 +46,12 @@ def tracker(project):
     return build_tracker(project)
 
 
-def _settle(card: str, state: JobState, note: str) -> str:
+def _settle(card: str, state: JobState, note: str, *, pr_left_open: bool = False,
+            pr_url: str = "") -> str:
     return asyncio.run(ActivityEnvironment().run(
         acts.settle_ticket,
-        HoldSyncInput(project=ROOM, issue=card, state=state.value, note=note)))
+        HoldSyncInput(project=ROOM, issue=card, state=state.value, note=note,
+                      pr_left_open=pr_left_open, pr_url=pr_url)))
 
 
 def _where(project, card: str) -> tuple[str, str]:
@@ -83,4 +85,50 @@ def test_a_skip_settled_on_a_card_under_its_job_sends_it_to_the_backlog(project,
     assert tracker.set_state(card, JobState.ON_HOLD) is True
 
     assert _settle(card, JobState.SKIPPED, "Skipped from the operator's surface") == "skipped"
+    assert _where(project, card) == ("open", "backlog")
+
+
+def test_a_skip_with_an_open_pr_leaves_the_card_in_review_for_a_person(project, tracker):
+    """#938: the skip's stated consequence is to free the floor and leave the PR for a person.
+    Going to Backlog hides the waiting PR; the card stays in the review column instead."""
+    ref = tracker.create_ticket(title="Export the report", body="## Objective\n\nExport it\n")
+    card = ref.lstrip("#")
+    assert tracker.set_state(card, JobState.ON_HOLD) is True
+    pr = "https://forge/acme/app/pull/140"
+
+    said = _settle(card, JobState.SKIPPED,
+                   f"Skipped from the operator's surface — the pull request {pr} is left open "
+                   f"for a person, and the card stays in the review column.",
+                   pr_left_open=True, pr_url=pr)
+
+    assert said == "skipped"
+    assert _where(project, card) == ("open", "needs_review")
+    comments = [c.body for c in tracker.comments(card) or []]
+    assert any(pr in body and "left open for a person" in body for body in comments), comments
+
+
+def test_a_skip_without_an_open_pr_still_goes_to_the_backlog(project, tracker):
+    ref = tracker.create_ticket(title="Export the report", body="## Objective\n\nExport it\n")
+    card = ref.lstrip("#")
+    assert tracker.set_state(card, JobState.ON_HOLD) is True
+
+    assert _settle(card, JobState.SKIPPED, "Skipped from the operator's surface") == "skipped"
+
+    assert _where(project, card) == ("open", "backlog")
+
+
+def test_a_settle_input_written_before_the_open_pr_flag_still_goes_to_the_backlog(
+        project, tracker):
+    """A job history recorded before `pr_left_open` existed carries no field; it must keep the
+    old skip behaviour and return the card to Backlog."""
+    ref = tracker.create_ticket(title="Export the report", body="## Objective\n\nExport it\n")
+    card = ref.lstrip("#")
+    assert tracker.set_state(card, JobState.ON_HOLD) is True
+
+    said = asyncio.run(ActivityEnvironment().run(
+        acts.settle_ticket,
+        HoldSyncInput(project=ROOM, issue=card, state=JobState.SKIPPED.value,
+                      note="Skipped from the operator's surface")))
+
+    assert said == "skipped"
     assert _where(project, card) == ("open", "backlog")

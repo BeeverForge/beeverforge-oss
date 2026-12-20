@@ -268,10 +268,11 @@ MUTATIONS = [
      '    outcome = _perform("poller_resume", note=reason)  # the',
      GUARD),
     ("`people invite` mints the invitation itself", CLI,
-     "    voucher = by.strip() or getpass.getuser()\n",
-     "    voucher = by.strip() or getpass.getuser()\n"
+     # RE-PINNED (#204): the voucher is the shell login, taken by `_perform`
+     '    outcome = _perform("people_invite", person=person, display=display,\n',
      "    from beeverforge.identity import people as _people\n"
-     "    _people.PeopleStore().invite(person, by=voucher)\n",
+     "    _people.PeopleStore().invite(person, by=_shell_user())\n"
+     '    outcome = _perform("people_invite", person=person, display=display,\n',
      GUARD),
     ("`people revoke` withdraws the person itself", CLI,
      '    outcome = _perform("people_revoke", person=person)\n',
@@ -312,12 +313,10 @@ MUTATIONS = [
     # RE-PINNED (#237): `onboard` is a mapping onto the `onboard` row, whose body asks
     # `product_init` for the repository — so the command doing it itself is cut beside that call
     ("`onboard` creates the context repository itself", CLI,
-     '        outcome = _perform("onboard", project=name, sources=list(source or []), '
-     'sandbox=sandbox,\n',
+     '        outcome = _perform("onboard", project=name, sources=list(source or []),\n',
      "        from beeverforge.product.onboard import create_context_repository\n"
      "        create_context_repository(project, name)\n"
-     '        outcome = _perform("onboard", project=name, sources=list(source or []), '
-     'sandbox=sandbox,\n',
+     '        outcome = _perform("onboard", project=name, sources=list(source or []),\n',
      GUARD),
     # RE-PINNED (#237): the command no longer calls the onboarding module; the `onboard` row's
     # body does, so this cut is a ROW writing the installation undeclared — rule 1's, not the walk's

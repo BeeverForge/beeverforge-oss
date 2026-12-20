@@ -124,6 +124,11 @@ def _default_of(name: str, monkeypatch) -> str:
 
         return str(cap._declared(name, cap.DEFAULT_PER_PRODUCT if name == cap.PER_PRODUCT_ENV
                                  else cap.DEFAULT_PER_DEPLOYMENT))
+    if name in ("BEEVERFORGE_REVIEW_DOCUMENT_MAX", "BEEVERFORGE_REVIEW_DOCUMENTS_MAX"):
+        from beeverforge.runtime import product_material as pm
+
+        return str(pm.REVIEW_DOCUMENT_MAX if name.endswith("DOCUMENT_MAX")
+                   else pm.REVIEW_DOCUMENTS_MAX)
     if name == "BEEVERFORGE_STATE_DIR":
         from beeverforge.namespace import _state_dir
 

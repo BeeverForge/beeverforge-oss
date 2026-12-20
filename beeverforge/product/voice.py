@@ -7622,6 +7622,9 @@ _CARD_NOTE = {
                       "cartão voltou para o backlog, e o branch e os commits dele estão intactos."),
         "skipped": ("_Pulado {by_who}._{why} A fábrica parou de trabalhar nele e a fila está "
                     "livre. Nada foi entregue: o cartão voltou para o backlog."),
+        "skipped_pr_open": ("_Pulado {by_who}._{why} A fábrica parou de trabalhar nele e a fila "
+                            "está livre. O pull request {pr} fica aberto para uma pessoa, e o "
+                            "cartão espera por ela."),
         "stopped": ("_Parado {by_who}._{why} O workflow dele foi encerrado no motor, e o worker "
                     "que o roda é avisado para encerrar o agente e não publicar mais nada; nenhum "
                     "branch foi apagado. O cartão voltou para o backlog e pode ser retomado."),
@@ -7656,6 +7659,9 @@ _CARD_NOTE = {
                       "untouched."),
         "skipped": ("_Skipped {by_who}._{why} The factory stopped working on it and the queue is "
                     "free. Nothing was delivered: the card is back in the backlog."),
+        "skipped_pr_open": ("_Skipped {by_who}._{why} The factory stopped working on it and the "
+                            "queue is free. The pull request {pr} is left open for a person, and "
+                            "the card waits for them."),
         "stopped": ("_Stopped {by_who}._{why} Its workflow was ended in the engine, and the "
                     "worker running it is told to end the agent and publish nothing more; no "
                     "branch was deleted. The card is back in the backlog and can be picked up "
@@ -7689,8 +7695,10 @@ _CARD_NOTE = {
 _CARD_NOTE_WHY = {"pt-BR": " Motivo: {why}", "en": " Reason: {why}"}
 
 
-def card_note(event: str, *, who: str, why: str = "", language: str | None = None) -> str:
-    """The comment the door leaves on a card for `event`, saying who decided and why."""
+def card_note(event: str, *, who: str, why: str = "", language: str | None = None,
+              pr: str = "") -> str:
+    """The comment the door leaves on a card for `event`, saying who decided and why — and, for a
+    skip that leaves one open (`skipped_pr_open`), which pull request (`pr`)."""
     why = (why or "").strip()
     if event in ("closed", "withdrawn", "removed"):
         return card_close_note(who=who, reason=why, language=language)
@@ -7698,7 +7706,8 @@ def card_note(event: str, *, who: str, why: str = "", language: str | None = Non
         return card_reopen_note(who=who, language=language)
     said = _pick(_CARD_NOTE_WHY, language).format(why=why) if why else ""
     return _pick(_CARD_NOTE, language)[event].format(
-        who=actor(who, language=language), by_who=by_actor(who, language=language), why=said)
+        who=actor(who, language=language), by_who=by_actor(who, language=language), why=said,
+        pr=pr)
 
 
 #: What the requester's conversation is told when the work on their card stopped, and when a card
@@ -7707,6 +7716,9 @@ _CARD_MOVED = {
     "pt-BR": {
         "stopped_work": ("{sig}O trabalho no cartão {ref}{title} parou e nada dele foi entregue: "
                          "o cartão voltou para o backlog até alguém retomá-lo."),
+        "stopped_pr_open": ("{sig}O trabalho no cartão {ref}{title} parou e nada dele foi "
+                            "entregue: o pull request dele continua aberto, à espera de uma "
+                            "pessoa."),
         "back": "{sig}O cartão {ref}{title} foi reaberto e voltou para o backlog.",
         "pass_ready": ("{sig}A passagem {pass_number} do {ref}{title} está pronta para você "
                        "experimentar: {link}\n\nMe diga se agora é o que você pediu, ou o que "
@@ -7715,6 +7727,8 @@ _CARD_MOVED = {
     "en": {
         "stopped_work": ("{sig}The work on {ref}{title} stopped, and nothing of it was delivered: "
                          "the card is back in the backlog until somebody picks it up again."),
+        "stopped_pr_open": ("{sig}The work on {ref}{title} stopped, and nothing of it was "
+                            "delivered: its pull request is still open, waiting for a person."),
         "back": "{sig}{ref}{title} was reopened and is back in the backlog.",
         "pass_ready": ("{sig}Pass {pass_number} of {ref}{title} is ready for you to try: {link}"
                        "\n\nTell me whether it is what you asked for now, or what is still "

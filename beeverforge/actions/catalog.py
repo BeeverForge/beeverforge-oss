@@ -408,12 +408,35 @@ async def _back_to_the_queue(project: str, issue: str, *, by: Actor,
     return done(text, **data) if answer.get("ok") else refused(CONFLICT, text, **data)
 
 
+async def _what_a_skip_leaves(project: str, issue: str) -> dict[str, str]:
+    """What the parked job on `issue` says a skip of it leaves (`JobWorkflow.awaiting_action`,
+    `if_skipped`): the pull request it leaves open, and the id the job settles its own skip
+    under. `{}` for a job that could not be asked, which the signal asks again and refuses."""
+    from beeverforge.runtime.temporal import view as tv
+
+    client, bad = await _connected()
+    if bad:
+        return {}
+    try:
+        parked = await tv.job_handle(client, project, issue).query("awaiting_action")
+        return dict((parked or {}).get("if_skipped") or {})
+    except Exception as exc:  # noqa: BLE001 — the card is then settled as one with no pull request
+        log.info("BEEVERFORGE_SKIP_PR_UNREAD %s#%s — the job did not say what its skip leaves (%s)",
+                 project, issue, str(exc)[:160])
+        return {}
+
+
 async def _skip(*, project: str, issue: str, by: Actor) -> Outcome:
     """Answer a park with "stop working on this" — THROUGH THE CARD'S DOOR (ADR-0055), so the card
     goes back to the backlog with one comment saying who decided, its requester is told where it
     is, its preview comes down and the role's snapshot is forgotten. The engine's half — the
     signal, refused when the job is not parked — runs inside the door, after it asked whether the
     card may be skipped at all.
+
+    A PULL REQUEST STILL OPEN KEEPS THE CARD OUT OF THE BACKLOG (#938): it waits with the pull
+    request for a person, and the comment names it. The job says whether it leaves one, and the
+    job's own ending settles the same skip under the same id, so whichever lands second does
+    nothing again.
 
     A CARD THAT HAS LEFT THE BOARD HAS NO DOOR TO GO THROUGH, AND ITS JOB STILL HOLDS THE SLOT. A
     park whose card was closed or removed by hand (or whose tracker changed) is the orphan this row
@@ -456,9 +479,19 @@ async def _skip(*, project: str, issue: str, by: Actor) -> Outcome:
     # not start it again as it is
     ended = await asyncio.to_thread(_ended, proj, issue, tracker, "skipped", by=by,
                                     why=await asyncio.to_thread(_what_it_stood_at, proj, issue))
+    left = await _what_a_skip_leaves(proj.name, issue)
+    if left.get("pr_url"):
+        from beeverforge.product.voice import card_note
+
+        ended.update(pr_left_open=True, pr_url=left["pr_url"], note=card_note(
+            "skipped_pr_open", who=str(by), pr=left["pr_url"],
+            language=getattr(proj, "language", None)))
     moved = await _through_the_door(proj, issue, CardEvent.SKIPPED, by=by, act=signal,
-                                    tracker=tracker, board=board, facts=ended)
-    return _refusal_of(moved) or _after_the_door(moved, said["it"])
+                                    tracker=tracker, board=board, facts=ended,
+                                    event_id=left.get("event_id", ""))
+    return _refusal_of(moved) or _after_the_door(moved, said.get("it") or done(
+        f"#{issue}: this skip was already taken, and nothing was done again.",
+        project=project, issue=issue, action="skip"))
 
 
 async def _settle_stranded(*, project: str, by: Actor, apply: object = False,
@@ -3558,7 +3591,7 @@ async def _the_whole_failure_of(client, project: str, ref: str) -> str | None:
     from beeverforge.runtime.temporal.workflow import JobWorkflow
 
     try:
-        park = await tv._within(f"for the failure of #{ref}", tv.job_handle(
+        park = await tv.ask_a_job(tv.job_handle(
             client, project, ref).query(JobWorkflow.awaiting_action))
     except Exception as exc:  # noqa: BLE001 — the diagnosis goes on, and is told
         log.warning("BEEVERFORGE_FAILURE_TEXT_UNREAD could not ask #%s on %s for the whole text "
@@ -3608,6 +3641,11 @@ async def _diagnose(*, project: str, issue: str, by: Actor) -> Outcome:
                 if j.get("project") == found.name and str(j.get("issue")) == ref), None)
     if job is None:
         return refused(NOT_FOUND, f"no job for #{ref} on {found.name} — nothing to diagnose.")
+    if job.get("unread"):
+        return refused(
+            UNAVAILABLE,
+            f"#{ref} did not answer when it was asked what it is doing, usually because its worker "
+            f"is gone, so whether it is parked is not known. Ask again when the worker is back.")
     act = job.get("action") or {}
     if not (job.get("attention") or act.get("note") or act.get("decision")):
         return refused(
@@ -6715,12 +6753,14 @@ async def _waiting_on_a_human(project: str) -> list[dict] | None:
         client, bad = await _connected()
         if bad:
             return None  # the engine is unreachable — say so; do not report an empty floor
-        return [{"issue": str(j.get("issue") or ""),
-                 "pr_url": ((j.get("action") or {}).get("pr_url") or "")}
-                for j in await tv.list_jobs(client, temporal_namespace())
-                if j.get("project") == project
-                and (j.get("action") or {}).get("kind") == tv.MERGE_WAIT
-                and j.get("issue")]
+        mine = [j for j in await tv.list_jobs(client, temporal_namespace())
+                if j.get("project") == project]
+        waiting = [{"issue": str(j.get("issue") or ""),
+                    "pr_url": ((j.get("action") or {}).get("pr_url") or "")}
+                   for j in mine
+                   if (j.get("action") or {}).get("kind") == tv.MERGE_WAIT and j.get("issue")]
+        # none that answered, and one that did not (#145): it may be the one that waits
+        return None if not waiting and any(j.get("unread") for j in mine) else waiting
     except Exception:  # noqa: BLE001 — an unreadable floor is not a ticket number
         # EXCEPTION, AND AT WARNING. The previous line logged at INFO, which neither the panel nor
         # the worker prints, and without a traceback — so a `TypeError` in this function's own body
@@ -9789,8 +9829,18 @@ class _Stage:
     ref: str = ""
 
 
-def _reopen_refusal(proj, board, issue: str) -> str:
-    """Why `issue` may not be reopened from `proj`, or `""`: what the board's `holds` answers.
+#: What a row that asks the slice alone did not do, and what it sends the person to the tracker's
+#: own screen for, when the board could not be asked (`_slice_refusal`).
+_NOT_DONE = {"reopen": ("it was not reopened", "reopen it"),
+             "comment": ("nothing was said on it", "comment on it")}
+
+
+def _slice_refusal(proj, board, issue: str, *, act: str) -> str:
+    """Why `issue` may not be reopened, or commented on (#377), from `proj`, or `""`: what the
+    board's `holds` answers. `act` is a key of `_NOT_DONE`.
+
+    A COMMENT IS HELD TOO: it moves no column, but it writes on a card this project does not see,
+    and the people who read that card cannot tell it came from another project.
 
     A REOPEN ASKS ONE QUESTION, whether the card is in the slice — not where it sits, which is
     what `_stage` reads `columns()` for (#378's review). Through `_stage` every reopen paid a full
@@ -9811,9 +9861,10 @@ def _reopen_refusal(proj, board, issue: str) -> str:
                                       within=named() if callable(named) else "",
                                       language=getattr(proj, "language", None))
     if inside is None:
+        undone, instead = _NOT_DONE[act]
         return (f"{proj.name}'s board could not be asked whether {issue} is in this project's "
-                f"slice, so it was not reopened. Nothing was changed — try again, and if the "
-                f"board stays unreadable, reopen it from the tracker's own screen.")
+                f"slice, so {undone}. Nothing was changed — try again, and if the "
+                f"board stays unreadable, {instead} from the tracker's own screen.")
     return ""
 
 
@@ -10555,7 +10606,7 @@ async def _card_reopen(*, project: str, issue: str, by: Actor) -> Outcome:
     # openfactory-core#884 point 3). The door reaches a closed card by key, and this row went to it
     # without asking the slice, so a board that reads only its project's slice (Jira's `scope_jql`,
     # Azure's `scope_epic`) was never asked `holds`: api reopened web's closed card.
-    refusal = await asyncio.to_thread(_reopen_refusal, proj, _board, issue)
+    refusal = await asyncio.to_thread(_slice_refusal, proj, _board, issue, act="reopen")
     if refusal:
         return refused(CONFLICT, refusal)
     # THROUGH THE CARD'S DOOR (ADR-0055). Its table allows a reopen of a CLOSED card only: this row
@@ -10667,6 +10718,11 @@ async def _card_comment(*, project: str, issue: str, message: str, by: Actor) ->
     said = (message or "").strip()
     if not said:
         return refused(INVALID, "an empty comment says nothing — write what you want to say.")
+    # ANOTHER PROJECT'S CARD IS NOT COMMENTED ON FROM THIS ONE (#377): a comment reaches a card by
+    # key, so under a Jira `scope_jql` or an Azure `scope_epic` it reached every card there is
+    refusal = await asyncio.to_thread(_slice_refusal, proj, _board, issue, act="comment")
+    if refusal:
+        return refused(CONFLICT, refusal)
 
     def _say() -> None:
         # IN THE PERSON'S NAME WHERE THE ROW CAN, and as the platform otherwise. The answer sweep
@@ -10941,8 +10997,9 @@ def _semantic_pass(project, checkout: Path, ctx):
         # measured inside the running panel container, `claude` is at `/usr/local/bin/claude`,
         # because `docker-compose.yml` builds the panel from `docker/worker.Dockerfile` and that
         # ends in `npm install -g @anthropic-ai/claude-code`. The binary is present on the process
-        # this was meant to stop; what is absent there is `CLAUDE_CODE_OAUTH_TOKEN` and the docker
-        # socket. The product conversation dispatches to the worker (#98; `product_say` since
+        # this was meant to stop; what is absent there is the docker socket and, on a cloud
+        # deployment, `CLAUDE_CODE_OAUTH_TOKEN` (compose hands the panel the row of `.env.compose`,
+        # #409). The product conversation dispatches to the worker (#98; `product_say` since
         # #266 slice 2) so the question cannot arise.
         #
         # IT IS STILL RIGHT HERE, for the narrower thing it actually says: `env context --ask` is a
@@ -11320,7 +11377,7 @@ def _verdict(raw: str) -> tuple[str, bool, bool]:
     return "", False, False
 
 
-async def _env_check(*, project: str, by: Actor) -> Outcome:
+async def _env_check(*, project: str, by: Actor, restore: bool = False) -> Outcome:
     """ONE verdict on whether this project can actually be picked up — with its provenance.
 
     THE PROBLEM IT REPLACES, measured live in the card that opened it: `doctor`, `conformance` and
@@ -11331,7 +11388,11 @@ async def _env_check(*, project: str, by: Actor) -> Outcome:
 
     `ok` IS ABOUT THE PLATFORM, NOT ABOUT THE ANSWER (see `actions/__init__.py`): checking a
     project and finding it not ready is a successful check. `data["ready"]` is the answer, and the
-    CLI's exit code maps from it — never from `ok`."""
+    CLI's exit code maps from it — never from `ok`.
+
+    `restore` ALSO RUNS THE PROJECT'S `setup:` IN THE BOX (#1289), IN THE SHELL ONLY: it runs the
+    repository's own commands for as long as they take, and this row asks for no authority. Any
+    other door reads what the recorded proof says of it."""
     import asyncio
 
     from beeverforge.util.causes import first_message
@@ -11340,6 +11401,10 @@ async def _env_check(*, project: str, by: Actor) -> Outcome:
     found, bad = _project(project)
     if bad:
         return bad
+    if restore is True and not (by.via == "cli" and by.admin):
+        return refused(INVALID, f"`setup:` is run for this check in a shell where the factory runs "
+                                f"— `beeverforge env check {found.name} --restore`. Nothing was "
+                                f"started.", project=found.name)
 
     try:
         from beeverforge.onboarding import readiness
@@ -11362,7 +11427,8 @@ async def _env_check(*, project: str, by: Actor) -> Outcome:
             f"`readiness_for(project)` — this transport does not know how to ask it. It exports: "
             f"{exports}")
     try:
-        result = await asyncio.to_thread(entry, found)
+        result = await asyncio.to_thread(entry, found,
+                                         **({"restore": True} if restore is True else {}))
     except Exception as exc:  # noqa: BLE001 — a probe that raises must not read as "ready"
         log.exception("env_check failed for %s", found.name)
         return refused(
@@ -12823,6 +12889,31 @@ async def _onboard(*, project: str, by: Actor, sources: object = None, with_prev
                 repositories=None if joined else repos, repos=None, context=None, run=None)
 
 
+async def _onboard_status(*, project: str, by: Actor, run: str = "") -> Outcome:
+    """How an onboarding of this project stands: the run named by `run`, or the latest (#215).
+
+    THE RECORD THE RUN KEEPS (`onboarding/job.py`), so it answers the same for a run in somebody's
+    shell and for one on the worker, while it runs and after its process is gone. It starts
+    nothing and asks no engine. A project never onboarded is an answer, `onboarding` null, and not
+    a refusal: a screen asks this of every project."""
+    import asyncio
+
+    from beeverforge.onboarding import job
+
+    found, bad = _project(project)
+    if bad:
+        return bad
+    asked = (run or "").strip()
+    said = await asyncio.to_thread(job.read_record, found, asked)
+    if said is None and asked:
+        return refused(NOT_FOUND, f"no onboarding {asked!r} of {found.name} is on record: the last "
+                                  f"{job.KEPT} are kept. Ask without one for the latest.",
+                       project=found.name)
+    if said is None:
+        return done(f"no onboarding of {found.name} is on record.", onboarding=None)
+    return done(job.sentence(said), onboarding=said)
+
+
 # ── a project's own settings, and its removal (#741) ────────────────────────────────────────────
 #
 # THE REGISTRY IS READ PER RUN, so each of these takes effect on the next job with no restart —
@@ -12846,13 +12937,38 @@ async def _project_remove(*, project: str, by: Actor) -> Outcome:
     THE REGISTRY REFUSES AN UNKNOWN NAME (#138), and this says so rather than reporting a removal
     nobody made: a shell loop with a quoting mistake once removed nothing, one call per project,
     and every call said it had. NOTHING ELSE ABOUT THE PROJECT IS TOUCHED — its board, its
-    repositories, what the product role remembers; `project forget` is the verb for the last."""
+    repositories, what the product role remembers; `project forget` is the verb for the last.
+
+    ITS SCHEDULED ROUNDS GO WITH IT (#695): they stayed on the engine, and each logged an error
+    every hour for a project nobody held. After the registry and not before it, so a worker that
+    boots in between schedules nothing again. The registry write is the removal and it stands; an
+    engine that could not be asked is said, with how the rounds end. So is an install without the
+    engine's library, which is why its import is below the write."""
     from beeverforge.registry import ProjectRegistry
 
     try:
         ProjectRegistry().remove(project)
     except KeyError:
         return _no_such_project(project, so="nothing was removed")
+    try:
+        from beeverforge.runtime.temporal import schedule
+    except ImportError as exc:
+        from beeverforge.runtime.host import why_the_engine_cannot_be_read
+
+        log.warning("removed %s, and its rounds could not be deleted (%s)", project, exc)
+        return done(f"removed {project!r} — its scheduled rounds, if an engine has them, were not "
+                    f"deleted: they delete themselves the next time they run. "
+                    f"{why_the_engine_cannot_be_read(exc)}", project=project)
+    try:
+        await schedule.retire_removed_rounds(project)
+    except Exception as exc:  # the removal stands; a round that fires for nobody ends itself
+        log.warning("removed %s, and its rounds could not be deleted (%s)", project, exc)
+        # the first sentence: an engine nobody declared goes on to say why nothing is assumed
+        why = str(exc).split(". ")[0]
+        return done(f"removed {project!r} — its scheduled rounds were not deleted (the engine "
+                    f"said: {why}): they delete themselves the next time they run, and `temporal "
+                    f"schedule delete --schedule-id <id>` deletes one now: "
+                    f"{', '.join(schedule.rounds_of(project))}", project=project)
     return done(f"removed {project!r}", project=project)
 
 
@@ -13272,8 +13388,11 @@ def _board_columns_of(proj: Project) -> tuple[BoardAdapter | None, list[str] | N
     from beeverforge.adapters.board.factory import build_board
     from beeverforge.credentials import deployment_tracker_token, tracker_token_for
 
+    # `token` AS WELL AS THE PROVIDER (#843): the Jira row takes no caller's provider, so a project
+    # whose `token_env` names its credential was read anonymously
     board = build_board(
-        proj, token_provider=lambda: tracker_token_for(proj) or deployment_tracker_token(proj))
+        proj, token=tracker_token_for(proj),
+        token_provider=lambda: tracker_token_for(proj) or deployment_tracker_token(proj))
     if board is None:
         return None, None
     return board, board.column_names()
@@ -13546,7 +13665,8 @@ async def _project_set_board_columns(*, project: str, by: Actor, columns: object
     trial = found.model_copy(deep=True)
     trial.tracker.options = {**options, **write}
     after = build_board(
-        trial, token_provider=lambda: tracker_token_for(trial) or deployment_tracker_token(trial))
+        trial, token=tracker_token_for(trial),
+        token_provider=lambda: tracker_token_for(trial) or deployment_tracker_token(trial))
     if after is None:
         return no("this board cannot be built from the options it would hold")
     seen = _board_mapping(after, names)
@@ -15064,7 +15184,7 @@ CATALOG: dict[str, ActionSpec] = {
             name="card_comment",
             summary="say something on a card, in your own name",
             run=_card_comment,
-            refuses=(INVALID, NOT_FOUND, UNAVAILABLE),
+            refuses=(INVALID, NOT_FOUND, CONFLICT, UNAVAILABLE),
             required=("project", "issue", "message"),
         ),
         ActionSpec(
@@ -16272,8 +16392,11 @@ CATALOG: dict[str, ActionSpec] = {
             name="env_check",
             summary="one verdict on whether a project can be picked up, and where it was measured",
             run=_env_check,
-            refuses=(NOT_FOUND, UNAVAILABLE, FAILED),
+            refuses=(INVALID, NOT_FOUND, UNAVAILABLE, FAILED),
             required=("project",),
+            optional=("restore",),
+            params={"restore": "also run the project's `setup:` in its box now — by the shell's "
+                               "own `env check` only; refused anywhere else"},
             needs_admin=False,
             # A QUESTION, ANSWERED FOR A PROJECT BEFORE ITS CODE TOO (#992): "not ready, it has no
             # code yet" is this row's answer, held on one `code` line with the doctor's report
@@ -16409,7 +16532,8 @@ CATALOG: dict[str, ActionSpec] = {
         ),
         ActionSpec(
             name="project_remove",
-            summary="unregister a project — nothing else about it is touched",
+            summary="unregister a project and delete its scheduled rounds — nothing else about "
+                    "it is touched",
             run=_project_remove,
             refuses=(NOT_FOUND,),
             required=("project",),
@@ -16797,6 +16921,18 @@ CATALOG: dict[str, ActionSpec] = {
                                "deployment runs",
                     "skip_context": "only the source repositories — leave the context "
                                     "repository and its backfill for later"},
+        ),
+        ActionSpec(
+            name="onboard_status",
+            summary="how an onboarding stands, while it runs and after — each repository's steps, "
+                    "what it is doing now, and what its agent passes cost",
+            run=_onboard_status,
+            refuses=(NOT_FOUND,),
+            required=("project",),
+            optional=("run",),
+            needs_admin=False,
+            needs_code=False,
+            params={"run": "which onboarding, by its id — default: the latest"},
         ),
     )
 }

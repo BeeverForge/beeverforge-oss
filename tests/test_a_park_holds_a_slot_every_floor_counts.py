@@ -206,6 +206,7 @@ async def test_a_park_carries_what_its_deadline_does(monkeypatch, kind, timeout,
                                                       at_deadline):
     job = wf.JobWorkflow.__new__(wf.JobWorkflow)
     job._paused = job._action = job._choice = job._params = None
+    job._pr_end = job._job_pr = ""       # what a skip of the park would leave open (#938): none
     seen: dict = {}
 
     async def _wait(_condition, timeout=None):
@@ -215,12 +216,14 @@ async def test_a_park_carries_what_its_deadline_does(monkeypatch, kind, timeout,
     monkeypatch.setattr(wf.workflow, "now", lambda: NOW)
     monkeypatch.setattr(wf.workflow, "wait_condition", _wait)
     monkeypatch.setattr(wf.workflow, "logger", logging.getLogger("test.the_park"))
+    monkeypatch.setattr(wf.workflow, "info", lambda: SimpleNamespace(run_id="run-1"))
     parked = SimpleNamespace(state=SimpleNamespace(value="needs_refinement"), note="spec unclear",
-                             decision=None, failure="")
+                             decision=None, failure="", pr_url="", documents_unfiled=False)
 
     act, _choice, answered = await job._wait_operator(kind, parked, timeout, default)
 
     assert seen["at_deadline"] == at_deadline, seen
+    assert seen["if_skipped"] == {"pr_url": "", "event_id": "skipped-run-1"}, seen
     assert (act, answered) == (default, False)
 
 

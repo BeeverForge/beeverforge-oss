@@ -38,8 +38,8 @@ MUTATIONS = [
      "        if not token or carries_credentials(url) or True:"),
 
     ("an Enterprise deployment's host stops being read — github.com again", GH,
-     '        return (os.environ.get("GH_HOST") or os.environ.get("GITHUB_HOST")\n'
-     '                or "github.com").strip().lower()',
+     # re-pinned 2026-12-19 (#524): every GitHub adapter asks `github_host.host` now
+     "        return github_host.host()",
      '        return "github.com"'),
 
     ("Azure stops checking the host", ADO,

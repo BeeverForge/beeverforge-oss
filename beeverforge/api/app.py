@@ -2220,7 +2220,7 @@ async def inbox() -> list[dict]:
         raise HTTPException(
             status_code=503, detail=f"durable engine unreachable: {str(exc)[:150]}"
         ) from exc
-    from beeverforge.floor.ladder import answers_offered, need_kind, waits_on_a_person
+    from beeverforge.floor.ladder import UNREAD, answers_offered, need_kind, waits_on_a_person
 
     out: list[dict] = []
     waiting: list[tuple[dict, dict]] = []  # (the job, its item's `review`), filled after the loop
@@ -2234,6 +2234,13 @@ async def inbox() -> list[dict]:
         # its own row said `attention: false` and the floor said Armed. Driven through the real
         # `view.list_jobs` with both runs listed (2026-10-01): one such item before this line,
         # none after, and the live run of the same ticket still listed when there is one.
+        if j.get("unread"):
+            # WHETHER IT WAITS IS WHAT NOBODY COULD ASK (#145), and a feed that left it out would
+            # say that nothing needs anybody. An item with no `answer`: there is nothing to POST.
+            out.append({"project": j.get("project"), "issue": j.get("issue"),
+                        "title": j.get("title"), "state": j.get("state"), "kind": UNREAD,
+                        "note": tv.DID_NOT_ANSWER, "options": []})
+            continue
         if not waits_on_a_person(j):
             continue
         state, act = j.get("state"), (j.get("action") or {})
@@ -3792,12 +3799,17 @@ async def decisions() -> list[dict]:
             status_code=503, detail=f"durable engine unreachable: {str(exc)[:150]}"
         ) from exc
     out: list[dict] = []
-    for j in await tv.list_jobs(client, ns):
+    jobs = await tv.list_jobs(client, ns)
+    for j in jobs:
         act = j.get("action") or {}
         if act.get("decision"):
             out.append({"project": j.get("project"), "issue": j.get("issue"),
                         "title": j.get("title"), "state": j.get("state"),
                         "decision": act["decision"]})
+    if not out and any(j.get("unread") for j in jobs):
+        # none that answered, and one that did not (#145): it may be the one that asks
+        raise HTTPException(status_code=503, detail="a running job did not answer, so whether it "
+                                                    "waits for a decision is not known")
     return out
 
 

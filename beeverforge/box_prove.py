@@ -14,7 +14,8 @@ that the toolbox can even execute in that image; run the client's own `setup:` a
 against untouched `main`; check the harness endpoint is reachable through whatever network the box
 has. Green means *your tests passed inside the factory* — and it costs **no agent work**: nothing
 here asks an agent to do anything. The one model call it makes is a one-word smoke (`_ONE_WORD`)
-inside the box, on every box kind, to show the harness accepts the credential it has there (#740).
+inside the box, on every box kind, to show the harness accepts the credential it has there (#740);
+the same word is asked of the worker's own copy, which the judging passes run (#247).
 
 ORDER MATTERS AND STOPPING MATTERS. An unpullable image would make the next six checks fail for the
 same reason and report it six different ways; a `setup:` that fails makes `validate:` a second,
@@ -60,6 +61,7 @@ from beeverforge.util.filelock import FileLock, Waited
 
 if TYPE_CHECKING:
     from beeverforge.adapters.agent.base import DocumentFit
+    from beeverforge.runtime.judging_harness import Answer
 
 log = logging.getLogger("beeverforge.box_prove")
 
@@ -278,6 +280,10 @@ class Finding:
     #: A gate the PROJECT declared advisory. Not-ok and not a failure: recorded, rendered and
     #: reported, and deliberately unable to hold a pickup. See `Proof.failures`.
     advisory: bool = False
+    #: `message` without the commands' output: one line per command that failed, saying what its
+    #: output says first and how often (`_in_brief`). For a place with no room for the output.
+    #: Not recorded: it is read while the proof is at hand, and the record keeps `message`.
+    brief: str = ""
 
     @property
     def mark(self) -> str:
@@ -463,6 +469,11 @@ class Probes:
     #: failed. The adapters already draw this line (`pause_reason` ∈ {rate_limit, auth}); this
     #: reads it instead of flattening it.
     harness_answers: Callable[[], tuple[bool, str, str] | None] | None = None
+    #: THE SAME QUESTION, ASKED OF THE OTHER COPY (#247): the passes that judge — the pre-flight's
+    #: sizer first — run the worker's own CLI and not the box's, so a box that answers says nothing
+    #: of them. One `judging_harness.Answer` per harness and model those roles run. None = an older
+    #: Probes; the station is skipped rather than invented.
+    judging_harnesses: Callable[[], list[Answer]] | None = None
     #: WHAT THIS MACHINE OFFERS THE CLIENT'S COMMANDS when the box runs no image: the harness's own
     #: version, which is what `toolchain` is for an image. It is the fact that can move underneath
     #: a host proof — an upgraded CLI is the same shape of change as a rebuilt image — and it is
@@ -698,6 +709,7 @@ def _box_did_not_start(p: Probes, out: str) -> Finding:
         "this is the container itself, before any of your commands ran — a name collision "
         "with a leftover container, an image that cannot keep alive, or a daemon that refused "
         "the run. `docker ps -a` and remove anything named beeverforge-<project>-*",
+        brief=_in_brief("the box did not start", out),
     )
 
 
@@ -744,11 +756,93 @@ def _record_the_red_set(proof: Proof, p: Probes, gates: dict[str, list[str]]) ->
         proof.red_gates, proof.red_commit, proof.red_image = gates, commit, proof.digest
 
 
+#: How NuGet names a source it could not read (`Strings.resx` of NuGet.Protocol:
+#: `Log_FailedToReadServiceIndex`, `Log_FailedToRetrievePackage`), and how .NET says, on the line
+#: after it, that the source answered and refused.
+_A_FEED = re.compile(r"(?:service index for source |from remote source ')(https?://[^\s']+?)'?\.?"
+                     r"(?=\s|$)")
+_IT_REFUSED = re.compile(r"does not indicate success: (40[13])\b")
+#: A source the restore went on without: NuGet says it in the same sentence, as a warning (NU1801),
+#: and what failed the command is something else.
+_WENT_ON = re.compile(r"\bwarning(?:\s+NU\d+)?\s*:", re.IGNORECASE)
+
+
+def _unread_feeds(out: str) -> dict[str, str]:
+    """The package feeds that FAILED a restore, each with the status it refused with ("" when it
+    gave none). Without what a source's address may carry before its host."""
+    feeds: dict[str, str] = {}
+    last = ""
+    for line in (out or "").splitlines():
+        if _WENT_ON.search(line):
+            continue
+        if named := _A_FEED.search(line):
+            last = re.sub(r"//[^/@]*@", "//", named.group(1))
+            feeds.setdefault(last, "")
+        elif last and (refused := _IT_REFUSED.search(line)):
+            feeds[last] = refused.group(1)
+    return feeds
+
+
+def _feeds_said(feeds: dict[str, str]) -> tuple[str, str]:
+    """What happened with each feed, and what to do about it (#1289)."""
+    said = "; ".join(f"the feed {feed} refused the box ({status})" if status
+                     else f"the box could not read the feed {feed}"
+                     for feed, status in feeds.items())
+    remedy = []
+    if any(feeds.values()):
+        remedy.append("a feed that refuses wants a credential, and the box is handed none of this "
+                      "deployment's: name one scoped to reading that feed in the project's "
+                      "`box.env`, and have `setup:` hand it to the tool "
+                      "(docs/setup/azure-devops.md)")
+    if not all(feeds.values()):
+        remedy.append("a feed the box could not read has to answer from the box's own network: "
+                      "check its address, the proxy, the DNS and the certificates there, or take "
+                      "the source out of the configuration when the build does not need it")
+    return said, "; ".join(remedy)
+
+
+def _setup_station(setup: list[str], image: str, run: Callable[..., tuple[int, str]], *,
+                   honours_image: bool) -> Finding:
+    """The client's `setup:` in the box, up to the first command that fails. One station, asked by
+    the proof and by `restore`, so the two never say the same failure in two ways."""
+    for cmd in setup:
+        rc, out = run(cmd, label=f"setup: {cmd}")
+        if rc == 0:
+            continue
+        said = f"`{cmd}` exited {rc}"
+        # A FEED BEFORE A MISSING BINARY: one that answers `404 (Not Found)` carries the words a
+        # shell says of a command it has not got
+        feeds = _unread_feeds(out) if rc != 127 else {}
+        if feeds:
+            what, remedy = _feeds_said(feeds)
+            said = f"{said}: {what}"
+        elif _cannot_run(rc, out):
+            # A MISSING BINARY IS THE BOX'S BUSINESS, and its remedy is different in kind from
+            # a command that ran and failed: the second is the client's build, the first is a
+            # stack the image does not speak — and the platform cannot know the stack, so the
+            # remedy has to name the choice instead of leaking the shell's "not found"
+            remedy = _missing_tool_remedy(cmd, image, out, honours_image=honours_image)
+        else:
+            # ONE CAUSE WAS ASSERTED WHERE THREE ARE COMMON. This read "a private feed needing
+            # credentials is the usual cause" for EVERY setup failure — and the pilot's failure
+            # was a command that runs in a subdirectory of the client's own repository, whose
+            # output says so in the tool's own words. A remedy that names the wrong cause with
+            # confidence is worse than one that names the candidates (2026-08-14).
+            remedy = ("this is your `setup:` running in your image, from the repository ROOT. "
+                      "Three usual causes, and the output above says which: a command that "
+                      "expects a different working directory (your CI may `cd` first — give it "
+                      "the path, or declare that directory as a component); a file it needs "
+                      "that is not in the repository; or a private feed needing credentials, "
+                      "whose environment variables go in the registry's `box.env`")
+        return Finding("setup", False, f"{said}\n{_tail(out)}", remedy, brief=_in_brief(said, out))
+    return Finding("setup", True, f"{len(setup)} command(s)")
+
+
 def prove(project: str, image: str, p: Probes, *,
           on_stage: Callable[[str, str], None] | None = None) -> Proof:
     """Prove this box can build and test this project. No agent is given work: the harness is
-    asked one read-only, one-word question (the `harness answer` station), and nothing else here
-    reaches a model.
+    asked one read-only, one-word question (the `harness answer` station), the worker's own copy of
+    it is asked the same (`judging harness`), and nothing else here reaches a model.
 
     `on_stage(kind, text)` REPORTS WHILE IT HAPPENS, and it is not decoration. This command pulls
     an image, installs a client's dependencies and runs their whole test suite — up to 1800s per
@@ -946,30 +1040,10 @@ def prove(project: str, image: str, p: Probes, *,
     proof.findings.append(Finding("box", True, "the box starts and runs commands"))
 
     # ── the client's own setup, then their own gates ────────────────────────────────────────────
-    for cmd in setup:
-        rc, out = _run(cmd, label=f"setup: {cmd}")
-        if rc != 0:
-            # A MISSING BINARY IS THE BOX'S BUSINESS, and its remedy is different in kind from
-            # a command that ran and failed: the second is the client's build, the first is a
-            # stack the image does not speak — and the platform cannot know the stack, so the
-            # remedy has to name the choice instead of leaking the shell's "not found"
-            # ONE CAUSE WAS ASSERTED WHERE THREE ARE COMMON. This read "a private feed needing
-            # credentials is the usual cause" for EVERY setup failure — and the pilot's failure
-            # was a command that runs in a subdirectory of the client's own repository, whose
-            # output says so in the tool's own words. A remedy that names the wrong cause with
-            # confidence is worse than one that names the candidates (2026-08-14).
-            remedy = (_missing_tool_remedy(cmd, image, out, honours_image=p.honours_image)
-                      if _cannot_run(rc, out) else
-                      "this is your `setup:` running in your image, from the repository ROOT. "
-                      "Three usual causes, and the output above says which: a command that "
-                      "expects a different working directory (your CI may `cd` first — give it "
-                      "the path, or declare that directory as a component); a file it needs "
-                      "that is not in the repository; or a private feed needing credentials, "
-                      "whose environment variables go in the registry's `box.env`")
-            proof.findings.append(Finding(
-                "setup", False, f"`{cmd}` exited {rc}\n{_tail(out)}", remedy))
-            return proof  # validating a broken environment stacks a second, misleading error
-    proof.findings.append(Finding("setup", True, f"{len(setup)} command(s)"))
+    ran = _setup_station(setup, image, _run, honours_image=p.honours_image)
+    proof.findings.append(ran)
+    if not ran.ok:
+        return proof  # validating a broken environment stacks a second, misleading error
 
     advisory = p.advisory_gates()
     failed_gates: list[str] = []
@@ -979,6 +1053,7 @@ def prove(project: str, image: str, p: Probes, *,
     cannot_run: list[tuple[str, str]] = []
     #: BLOCKING gates the box stopped at their limit: they did not fail, they ran out of time
     stopped: list[str] = []
+    briefs: dict[str, str] = {}  # each line above, with its output said in brief
     # EACH GATE GETS THE LIMIT A JOB GIVES IT (#70): its `timeout_minutes`, else the job's own
     # default — one formula, `gate_timeout`, shared with `machine`. A name the probe set did not
     # declare a gate for keeps the box's limit, as an older probe set always did.
@@ -1026,6 +1101,7 @@ def prove(project: str, image: str, p: Probes, *,
                         "no gate is declared for it, so it ran with the box's own limit")
             line = (f"{name}: `{cmd}` was stopped at its limit of {stopped_at}s "
                     f"(exit {rc}); {raise_it}\n{_tail(out)}")
+        briefs[line] = _in_brief(line, out)
         # A COMMAND THE BOX CANNOT EXECUTE IS NOT ADVISORY, whatever the project declared. The
         # flag says "a finding here should not stop the work"; it cannot say "this image has the
         # tool" when the shell just said it does not. That is the same asymmetry the per-component
@@ -1053,7 +1129,7 @@ def prove(project: str, image: str, p: Probes, *,
             "declared `advisory: true`, so this does NOT hold pickup and does NOT block a merge — "
             "it is debt this project has chosen to carry visibly. Fix it or drop the gate; leaving "
             "it is a decision, not an oversight",
-            advisory=True))
+            advisory=True, brief="\n".join(briefs[said] for said in advisory_gates_failed)))
     if failed_gates:
         remedy = ("these are YOUR gates, on untouched `main`, inside the box. Failing here "
                   "means the box cannot reproduce your build — fix that before a ticket does "
@@ -1072,7 +1148,8 @@ def prove(project: str, image: str, p: Probes, *,
             remedy = _missing_tool_remedy(cannot_run[0][0], image, cannot_run[0][1],
                                           honours_image=p.honours_image)
         proof.findings.append(Finding(
-            "validate", False, "\n".join(failed_gates), remedy))
+            "validate", False, "\n".join(failed_gates), remedy,
+            brief="\n".join(briefs[said] for said in failed_gates)))
         return proof
     # THE COUNT SAYS WHAT WAS ACTUALLY GREEN, never the total. Reporting "12 gate(s) green" when
     # one of them failed advisorily is the sentence a reader trusts and should not.
@@ -1095,6 +1172,7 @@ def prove(project: str, image: str, p: Probes, *,
         rc, out = _run(cmd, label=f"{label}: {cmd}")
         if _cannot_run(rc, out):
             missing.append(f"{label}: `{cmd}` exited {rc}\n{_tail(out)}")
+            briefs[missing[-1]] = _in_brief(missing[-1], out)
     if missing:
         proof.findings.append(Finding(
             "component gates", False, "\n".join(missing),
@@ -1102,6 +1180,7 @@ def prove(project: str, image: str, p: Probes, *,
             "untouched main, so nothing had ever checked the tools existed. Install them in "
             "`setup:` (a `stack:` opts the component into that stack's preset gates, tools "
             "included) or drop the gate from the component",
+            brief="\n".join(briefs[said] for said in missing),
         ))
         return proof
     proof.findings.append(Finding(
@@ -1254,6 +1333,32 @@ def prove(project: str, image: str, p: Probes, *,
                  "re-run this when the harness answers again; nothing about this box changed, "
                  "and everything else here was proven"),
                 advisory=True))
+
+    # ── and the OTHER copy: the one the judging passes run, on the worker ─────────────────────────
+    #
+    # THE BOX'S HARNESS IS NOT THE SIZER'S (#247). Everything above is about the copy a job is
+    # given; the pre-flight sizes a card on the worker's own. Measured 2026-10-23: the proof passed,
+    # the worker's copy was too old for the model, and 23 of 23 cards went unsized.
+    #
+    # ADVISORY, WHATEVER IT SAID. A pickup is held by what a job needs, and the box just proved it
+    # can build and test. Where the sizer cannot run, the door before the lane already decides
+    # whether a card waits or starts unsized; holding every card here too would stop a deployment
+    # that works today, for a pass no job makes.
+    for asked in (p.judging_harnesses() if p.judging_harnesses is not None else []):
+        who = f"{asked.where}, which the worker runs for: {', '.join(asked.roles)}"
+        if asked.answered:
+            proof.findings.append(Finding("judging harness", True, f"{who} — answered"))
+            continue
+        proof.findings.append(Finding(
+            "judging harness", False, f"{who} — did not answer: {_tail(asked.detail)}",
+            ("wait for the window to reset and re-run this if you want the answer; those passes "
+             "pause on the same limit until then"
+             if asked.cause == "rate_limit" else
+             "this is the worker's own copy of the CLI, not the one the box runs: update it or "
+             "sign it in on the worker, or give the role a model it can run (`beeverforge project "
+             "set-model <project> <model> --role <role>`). Until it answers, those passes fail the "
+             "same way: the tech lead's is the one that sizes a card"),
+            advisory=True))
 
     # ── the trust store the harness will actually load ───────────────────────────────────────────
     #
@@ -1576,6 +1681,49 @@ def _image_auth_remedy(route: str) -> str:
 
 def _tail(out: str, lines: int = 20) -> str:
     return "\n".join((out or "").splitlines()[-lines:])
+
+
+#: The words the usual tools say a failure with; and a count of none (`0 Error(s)`), no failure.
+_A_FAILURE = re.compile(r"\b(?:error|errors|failed|failure|fatal|exception|denied|refused|cannot|"
+                        r"could not|unable to|not found|no such)\b", re.I)
+_NO_FAILURE = re.compile(r"\b0 (?:errors?|failed|failures?)\b|\b(?:errors?|failed|failures?): 0\b",
+                         re.I)
+#: What is kept of one line of a command's output, and of the command itself, in a finding's brief.
+_BRIEF_LINE = 240
+
+
+def _what_failed(line: str) -> str:
+    """The part of a failing line two projects of one solution share: from the word that says the
+    failure on, without MSBuild's trailing `[project]`. The path before it is each project's own."""
+    said = _A_FAILURE.search(line)
+    return re.sub(r"\s*\[[^\]]*\]$", "", line[said.start():] if said else line)
+
+
+def _in_brief(line: str, out: str) -> str:
+    """A finding's `line` with the command's output, which it ends with, said in one line: the first
+    line of the WHOLE output that says a failure, how many lines repeat it, and how many say
+    another. A restore that cannot reach its source says the same thing once per project, and the
+    twenty lines `message` keeps are twenty copies of it."""
+    def short(text: str) -> str:
+        text = " ".join(text.split()).replace("`", "'")
+        return text if len(text) <= _BRIEF_LINE else text[:_BRIEF_LINE - 1] + "…"
+
+    head = " ".join(line.removesuffix("\n" + _tail(out)).split())
+    head = head if len(head) <= 2 * _BRIEF_LINE else head[:2 * _BRIEF_LINE - 1] + "…"
+    printed = [row for row in (out or "").splitlines() if row.strip()]
+    if not printed:
+        return f"{head}. It printed nothing"
+    failing = [row for row in printed if _A_FAILURE.search(row) and not _NO_FAILURE.search(row)]
+    if not failing:
+        return f"{head}. The last line it printed: `{short(printed[-1])}`"
+    said = [_what_failed(row) for row in failing]
+    same = said.count(said[0]) - 1
+    others = len(said) - 1 - same
+    more = [f"{same} more line{'' if same == 1 else 's'} say{'s' if same == 1 else ''} the same"
+            ] * bool(same) + [f"{others} other line{'' if others == 1 else 's'} "
+                              f"say{'s' if others == 1 else ''} a failure"] * bool(others)
+    return (f"{head}. The first failure it printed: `{short(failing[0])}`"
+            + (f" ({', and '.join(more)})" if more else ""))
 
 
 def _killed_after(out: str) -> str:
@@ -1970,6 +2118,27 @@ def prove_the_box(project, *, repo: str = "", ref: str = "", image: str = "",
     return Run(key=key, ref=ref, proof=proof, recorded_at=where)
 
 
+def restore(project) -> Finding | None:
+    """Run `project`'s `setup:` in its box now, and say how it went: the first half of a proof,
+    for whoever asks whether the feeds still answer (#1289). None when the manifest declares no
+    `setup:`. NOTHING IS RECORDED: the proof on record is what pickup reads, and this ran no gate.
+    Raises `ProveBusy` while a proof of the project runs, whose box it would take."""
+    from beeverforge.factory import resolve_box_image
+    from beeverforge.runtime.temporal.io import default_sandbox
+
+    box_kind = default_sandbox()
+    image = resolve_box_image(project, sandbox=box_kind)
+    with box_probes(project, image, key=project.name, sandbox=box_kind) as p:
+        setup = p.setup_commands()
+        if not setup:
+            return None
+        rc, out = p.run_in_box("true")
+        if rc != 0:
+            return _box_did_not_start(p, out)
+        return _setup_station(setup, image, lambda cmd, label: p.run_in_box(cmd),
+                              honours_image=p.honours_image)
+
+
 def _re_check_the_hold(key: str, proof: Proof) -> None:
     """A proof of the base takes off the project's red-base hold the tests it measured green
     (#1145). Never raises: a hold that cannot be re-checked stays up."""
@@ -2260,6 +2429,16 @@ def box_probes(project, image: str, *, repo_path: Path | None = None, manifest=N
                            f"stopped"), ""
         return what_one_answer_means(got)
 
+    def _judges() -> list[Answer]:
+        """The worker's own harness, asked for each group of roles that judge on it (#247) — and
+        not for a proof the worker gave up on: this question does not go through `_in_box`."""
+        from beeverforge.runtime import judging_harness
+
+        if abandoned is not None and abandoned.is_set():
+            return []
+        return [judging_harness.ask(project, roles)
+                for roles in judging_harness.roles_on_this_worker(project)]
+
     def _trust_files() -> dict[str, int | None] | None:
         """Ask the box to count, and parse `NAME <count>` lines. Anything it did not print is a
         variable that is not set there — which is the correct answer, not a missing one."""
@@ -2392,6 +2571,7 @@ def box_probes(project, image: str, *, repo_path: Path | None = None, manifest=N
             run_streaming=lambda cmd, on_line: _in_box(cmd, on_line),
             harness_reachable=_reachable,
             harness_answers=_answers,
+            judging_harnesses=_judges,
             setup_commands=lambda: list(manifest.setup),
             validate_commands=lambda: gate_commands(manifest.validation),
             advisory_gates=lambda: advisory_gates(manifest.validation),
@@ -2605,11 +2785,20 @@ def foreign_proofs_recorded(project: str, *, root: Path | None = None) -> bool:
     `<project>--<owner>--<repo>.json`, while the default repo keeps `<project>.json` — so the
     default's own proof never matches this glob, which is the whole point of asking.
 
+    A PROOF FILED WITH A CREDENTIAL IN ITS NAME, by a release before #206, is no card's any more:
+    the key is made without it, and counting the file would have the board read for nothing.
+
     NEVER RAISES: it runs on the poller's tick, and an unreadable proof directory must answer
     "none recorded" rather than stop the tick for every other project.
     """
+    from beeverforge.runtime.card_repo import _without_userinfo
+
+    def is_a_key(proof: Path) -> bool:
+        repo = proof.stem.removeprefix(f"{project}--").replace("--", "/")
+        return _without_userinfo(repo) == repo
+
     try:
-        return any((root or _proof_dir()).glob(f"{project}--*.json"))
+        return any(map(is_a_key, (root or _proof_dir()).glob(f"{project}--*.json")))
     except OSError as exc:
         log.warning("could not list the proof directory for %s (%s)", project, exc)
         return False
@@ -2680,15 +2869,18 @@ def gate_reason(project, *, sandbox: str, repo: str = "") -> str | None:
     except ValueError:
         return None  # an unknown box is the registry's error to report, not a silent pickup halt
 
-    from beeverforge.runtime.card_repo import _checkout_key, _runner_view
+    from beeverforge.runtime.card_repo import _checkout_key, _runner_view, _without_userinfo
 
     name = getattr(project, "name", "?")
     key = _checkout_key(project, repo) if repo else name
-    run_it = (f"run `beeverforge box prove {name} --repo {repo}`" if repo and key != name
+    # THE REASON GOES TO THE LOG AND TO A CHANNEL, so it names the address as the key does: without
+    # the credential somebody may have typed in it (#206). The command proves the same box
+    said = _without_userinfo(repo)
+    run_it = (f"run `beeverforge box prove {name} --repo {said}`" if repo and key != name
               else f"run `beeverforge box prove {name}`")
     proof = load(key)
     if proof is None:
-        subject = f"the box for {repo}" if repo and key != name else "the box"
+        subject = f"the box for {said}" if repo and key != name else "the box"
         return f"{subject} has never been proven — {run_it}"
     if not proof.ok:
         return _the_failure_said(proof, run_it)
@@ -2724,7 +2916,7 @@ def gate_reason(project, *, sandbox: str, repo: str = "") -> str | None:
         # Onboarding deliberately mints this state (proof saved while the manifest rides an
         # un-merged PR), and degrading to the proof's own hash admitted the card into a job
         # whose first act is to fail loading this exact file (adversarial review, 2026-08-13).
-        subject = f"{repo}'s manifest" if repo and key != name else "the manifest"
+        subject = f"{said}'s manifest" if repo and key != name else "the manifest"
         return (f"{subject} is not on the base branch yet — the box is proven, and pickup "
                 f"starts when the pull request declaring it merges")
     except Exception as exc:  # noqa: BLE001 — an unreadable manifest is a state, not a crash

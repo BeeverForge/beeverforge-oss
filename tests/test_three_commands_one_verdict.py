@@ -460,7 +460,7 @@ def test_an_empty_role_prompt_is_named():
     f = by_check(R.assess(probes(
         role_prompt=lambda role: "" if role in ("sizer", "product") else "x")))["roles"]
     assert not f.ok
-    assert "2 of 8" in f.message and "sizer" in f.message and "product" in f.message
+    assert "2 of 9" in f.message and "sizer" in f.message and "product" in f.message
     assert "INSTALLATION is incomplete" in f.remedy
     assert "pyproject" not in f.remedy.lower()
 
@@ -469,7 +469,7 @@ def test_a_whitespace_only_role_prompt_counts_as_empty():
     """A file that exists and says nothing degrades exactly like a file that is not there, and
     `role_prompt` returns both without distinction."""
     f = by_check(R.assess(probes(role_prompt=lambda role: "  \n ")))["roles"]
-    assert not f.ok and "8 of 8" in f.message
+    assert not f.ok and "9 of 9" in f.message
 
 
 def test_the_roles_check_says_which_installation_it_read():
@@ -964,7 +964,8 @@ def test_every_probe_is_reached_by_some_check():
                   {"product_enabled": lambda: True},                       # the client's surface
                   {"environ": lambda: {}},                                 # the store is asked
                   {"box_env_names": lambda: ["ANTHROPIC_FOUNDRY_AUTH_TOKEN"],  # a minted name
-                   "environ": lambda: {}, "foundry_token": lambda: "a-token"}):
+                   "environ": lambda: {}, "foundry_token": lambda: "a-token"},
+                  {"restore": lambda: None}):                              # asked with --restore
         R.assess(watched(**world))
 
     every = {f.name for f in dataclasses.fields(R.Probes) if f.name != "project_name"}

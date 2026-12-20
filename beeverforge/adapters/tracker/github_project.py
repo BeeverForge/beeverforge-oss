@@ -10,13 +10,13 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-import os
 import subprocess
 import threading
 import time
 from collections.abc import Callable
 from datetime import datetime
 
+from beeverforge.adapters import github_host
 from beeverforge.adapters.board.columns import CANONICAL_COLUMNS, legacy_spellings
 from beeverforge.adapters.github_cli import LoginRefused, credential_of, nothing_named, refused
 from beeverforge.adapters.rate_limit import RateLimited, rate_limited
@@ -79,13 +79,6 @@ STATUS_MAP: dict[JobState, str] = {
     # A human took it off the floor. Open work nobody is working on — not shipped, not waiting.
     JobState.SKIPPED: "Backlog",
 }
-
-
-def _env(token: str | None) -> dict[str, str]:
-    env = dict(os.environ)
-    if token:
-        env["GH_TOKEN"] = token
-    return env
 
 
 #: What `gh` says when it cannot decide whether a `--owner` login is a user or an organisation.
@@ -247,7 +240,7 @@ def _run_gh(args: list[str], token: str | None):
         return held
     try:
         p = subprocess.run(["gh", *args], capture_output=True, text=True, timeout=60,
-                           env=_env(token))
+                           env=github_host.gh_env(token))
     except FileNotFoundError:
         raise RuntimeError(
             "the `gh` CLI is not installed — the GitHub board speaks through it. Install it "
@@ -260,7 +253,7 @@ def _run_gh(args: list[str], token: str | None):
                      "account's board needs no organisation scope)")
             try:
                 second = subprocess.run(["gh", *retry], capture_output=True, text=True,
-                                        timeout=60, env=_env(token))
+                                        timeout=60, env=github_host.gh_env(token))
             except FileNotFoundError:  # pragma: no cover — the first call would have raised
                 return p
             if second.returncode == 0:
@@ -377,13 +370,6 @@ def github_rate(token: str | None = None) -> Budget:
 _OWNER_KIND: dict[str, str] = {}
 
 
-def _gh_host() -> str:
-    """github.com, or an Enterprise deployment's own host — the same question `clone_url` asks."""
-    import os
-
-    return (os.environ.get("GH_HOST") or os.environ.get("GITHUB_HOST") or "github.com").strip()
-
-
 def _owner_kind(owner: str, credential: Callable[[], str | None] = lambda: None) -> str:
     """`"orgs"` or `"users"` for a GitHub login — asked, never assumed.
 
@@ -403,7 +389,7 @@ def _owner_kind(owner: str, credential: Callable[[], str | None] = lambda: None)
 
         out = subprocess.run(["gh", "api", f"users/{owner}", "--jq", ".type"],
                              capture_output=True, text=True, timeout=15, check=False,
-                             env=_env(token))
+                             env=github_host.gh_env(token))
         if out.returncode == 0 and (out.stdout or "").strip().lower() == "organization":
             kind = "orgs"
     except Exception as exc:  # noqa: BLE001 — a link is never worth failing a page over
@@ -566,9 +552,10 @@ class GitHubProjectBoard:
         not exist yet."""
         import re as _re
 
-        m = _re.search(r"github\.com/([^/]+)/([^/]+)/issues/(\d+)", issue_url or "")
+        m = _re.match(r"([^/]+)/([^/]+)/issues/(\d+)", github_host.path_here(issue_url))
         if not m:
-            raise RuntimeError(f"{issue_url!r} is not a GitHub issue URL")
+            raise RuntimeError(f"{issue_url!r} is not an issue URL on {github_host.host()}, the "
+                               f"GitHub this deployment talks to")
         owner, repo, number = m.groups()
         data = _gh_json(["api", "graphql", "-f", "query=" + """
             query($owner:String!, $repo:String!, $number:Int!) {
@@ -833,7 +820,7 @@ class GitHubProjectBoard:
 
 
     def url(self) -> str:
-        """`https://github.com/{orgs|users}/{owner}/projects/{n}` — see `BoardAdapter.url`.
+        """`https://<host>/{orgs|users}/{owner}/projects/{n}` — see `BoardAdapter.url`.
 
         `/orgs/` OR `/users/`, ASKED. A user-owned board lives at `/users/<login>/projects/<n>`
         and the `/orgs/` URL 404s: an operator clicked the panel's Board button and landed on a
@@ -850,7 +837,7 @@ class GitHubProjectBoard:
             log.info("the board's credential is refused (%s) — linking %r as a user", exc,
                      self.owner)
             kind = "users"
-        return f"https://{_gh_host()}/{kind}/{self.owner}/projects/{self.number}"
+        return f"https://{github_host.host()}/{kind}/{self.owner}/projects/{self.number}"
 
     #: The client's own names arrive in `columns` on this axis (C-14) — see
     #: `board/base.py::Staged` for why the row names the option rather than generic code assuming

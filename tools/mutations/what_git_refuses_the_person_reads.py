@@ -69,7 +69,8 @@ MUTATIONS = [
     ("the worktree is created with `-b` even when the branch is already here, so the resume fails "
      "on 'branch already exists'", BOX,
      '        add = (["worktree", "add", str(wt), branch] if keep\n'
-     '               else ["worktree", "add", "-b", branch, str(wt), start])',
+     # re-pinned 2026-12-19 (#525): the add writes no upstream
+     '               else ["worktree", "add", "--no-track", "-b", branch, str(wt), start])',
      '        add = ["worktree", "add", "-b", branch, str(wt), start]', SLICE),
 
     ("an unreachable remote reads as an absent branch again — 'could not ask' becoming 'it is not "

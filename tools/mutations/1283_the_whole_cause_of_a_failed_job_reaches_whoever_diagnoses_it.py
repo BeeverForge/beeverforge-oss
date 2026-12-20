@@ -38,8 +38,8 @@ MUTATIONS = [
      '                             failure=_scrubbed_failure(state.get("failure"))))\n',
      '                             failure=""))\n'),
     ("the diagnosis a park triggers is handed the note alone", WORKFLOW,
-     '                                          failure=parked.failure or ""),\n',
-     '                                          failure=""),\n'),
+     '                                          failure=parked.failure or "",\n',
+     '                                          failure="",\n'),
     ("the diagnosis a park triggers reads the note alone", ACTIVITIES,
      "with_the_whole_cause(inp.note, inp.failure),",
      'with_the_whole_cause(inp.note, ""),'),
@@ -81,7 +81,7 @@ MUTATIONS = [
      "        text = _PEM_BLOCK.sub(WITHHELD_CREDENTIAL, text)\n",
      "        text = text\n", "tests/test_a_private_key_is_withheld_wherever_credentials_are.py"),
     ("a key whose begin was cut away is not withheld up to its end line", MODEL,
-     "        text = _PEM_TAIL.sub(WITHHELD_CREDENTIAL, text)\n",
+     "        text = _PEM_TAIL.sub(_key_tail_withheld, text)\n",
      "        text = text\n", "tests/test_a_private_key_is_withheld_wherever_credentials_are.py"),
     ("a run of base64 lines is not withheld", MODEL,
      '    text = _BASE64_LINES.sub(WITHHELD_CREDENTIAL + "\\n", text)\n',
@@ -94,7 +94,8 @@ MUTATIONS = [
      "{0,2}[ \\t]*(?:\\r?\\n|\\Z)){3,}", "{0,2}[ \\t]*(?:\\n|\\Z)){3,}",
      "tests/test_a_private_key_is_withheld_wherever_credentials_are.py"),
     ("the on-demand read of the failure waits for ever", CATALOG,
-     '        park = await tv._within(f"for the failure of #{ref}", tv.job_handle(\n'
+     # RE-PINNED (#145): bounded as a job's question, whose silence is not the engine's
+     "        park = await tv.ask_a_job(tv.job_handle(\n"
      "            client, project, ref).query(JobWorkflow.awaiting_action))\n",
      "        park = await tv.job_handle(client, project, ref).query("
      "JobWorkflow.awaiting_action)\n"),

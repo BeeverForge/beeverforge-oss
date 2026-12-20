@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 from beeverforge.adapters.sandbox.registry import DEFAULT_BOX_IMAGE, BoxTraits, box_traits
 from beeverforge.contracts.project import ADJUST_PASSES
 from beeverforge.contracts.review import ReviewResult
+from beeverforge.contracts.review_threads import ThreadAnswer
 from beeverforge.contracts.run import (
     DeliveredDocument,
     ExpectedArtefact,
@@ -207,6 +208,10 @@ class RunJobInput(BaseModel):
     #: (`JobRunner._the_job_tries_again`). None is a run nothing tries again for: one of a job
     #: begun before this, or by hand.
     tried_again: int | None = None
+    #: THE JOB WAITED SINCE `image` WAS STAMPED ON IT (#694): it was parked and goes on, or this is
+    #: a later change of its card. The activity then asks again which image the deployment uses
+    #: (`activities._image_of_the_pass`). False is the pass that follows the launch.
+    resumed: bool = False
 
 
 class PreflightInput(BaseModel):
@@ -328,6 +333,14 @@ THE_NAMED_CHECK_PASSED = "passed"
 HELD_WHATEVER_A_CHECK_SAYS = "held"
 
 
+class RerunCheckInput(BaseModel):
+    """Run a declared check of a pull request again (`rerun_declared_check`, #1206)."""
+
+    project: str
+    pr_url: str
+    name: str
+
+
 class MergeCheckInput(BaseModel):
     project: str
     pr_url: str
@@ -426,6 +439,14 @@ class AdjustInput(BaseModel):
     by: str = ""
     #: which change of the card the pull request is (#448 slice 4) — it names the branch
     change: int = 0
+
+
+class AnswerThreadsInput(BaseModel):
+    """The review threads of one pull request that a pass answered (#1273)."""
+
+    project: str
+    pr_url: str
+    answers: list[ThreadAnswer] = Field(default_factory=list)
 
 
 #: `AdjustInput.source` for a pass whose words are the pull request's review comments (#330).
@@ -610,9 +631,10 @@ class ProductAskInput(BaseModel):
     THAT CHECK PASSES ON THE PANEL. Measured in the running container rather than read off the
     docstring: `docker-compose.yml` builds the panel from `docker/worker.Dockerfile`, which ends
     in `npm install -g @anthropic-ai/claude-code`, so `claude` is at `/usr/local/bin/claude` on
-    exactly the process the guard was written to stop. What the panel has not got is the
-    CREDENTIAL (`CLAUDE_CODE_OAUTH_TOKEN` is unset there, by design) and the docker socket —
-    neither of which was being measured. So the guard would have waved the request through to an
+    exactly the process the guard was written to stop. What the panel has not got is the docker
+    socket and, on a cloud deployment, the CREDENTIAL (`CLAUDE_CODE_OAUTH_TOKEN` is unset there, by
+    design; on compose it holds the row of `.env.compose`, #409) — neither of which was being
+    measured. So the guard would have waved the request through to an
     unauthenticated agent and returned its "Not logged in · Please run /login" as the product
     role's own answer, which is the LATEST-48 defect verbatim, in a new capability.
 
@@ -1067,10 +1089,16 @@ class HoldSyncInput(BaseModel):
     #: The job's pull request, for the ending row `record_outcome` writes (#609). `""` for an input
     #: recorded before this field, or a job that opened none.
     pr_url: str = ""
+    #: THE SKIPPED JOB'S PULL REQUEST (`pr_url`) IS STILL OPEN FOR A PERSON (#938): the card waits
+    #: in the review column and its comment says so, instead of returning to Backlog. False for a
+    #: skip with no open pull request, for a discard (which closed it) and for an input recorded
+    #: before this field.
+    pr_left_open: bool = False
     #: THE PARK THE WORKER ALREADY APPLIED, when the box handed it back (ADR-0055 D7, #414): the
     #: id of its transition in the card's record, so this reconcile is answered from that row and
     #: the card is not parked a second time. `""` — a park the workflow made itself (a crash, a
-    #: timeout, the merge watch), or an input recorded before this field — decides afresh.
+    #: timeout, the merge watch), or an input recorded before this field — decides afresh. A SKIP
+    #: carries its own (`JobWorkflow._skip_event`, #938), which the action row may have applied.
     event_id: str = ""
     #: The card's own branch, for the diagnosis to read the code the pull request holds and not the
     #: main line (#1022). `""` for an input recorded before this field: the base, as before.
@@ -1079,6 +1107,10 @@ class HoldSyncInput(BaseModel):
     #: diagnosis to read after the note, which is the short sentence. `""` for an input recorded
     #: before this field and for every park that has none.
     failure: str = ""
+    #: The declared review checks the park is about (`RunResult.declared_checks`, #1206), for the
+    #: diagnosis to say their findings are in the declared comment and never to suggest `skip`.
+    #: Empty for every other park, and on an input recorded before this field.
+    declared_checks: list[str] = []
     #: WHAT THE BUILDER SAID IT LACKED, part by part (`RunResult.refinement_finding`, as a mapping),
     #: and WHY THE RUN DELIVERED NOTHING (`refinement.cause_of`) — for the end of a run that found
     #: its card needs refinement (`end_for_refinement`), which routes it by that cause and builds
@@ -1264,6 +1296,10 @@ class CoordinatorItem(BaseModel):
     context: str = ""
     options: list[dict] = []  # [{key,label,consequence,recommended}]
     note: str = ""
+    #: The declared checks (`checks:` in the manifest) the park is about, whose findings are in the
+    #: comment the project declared for them (#1206). Empty for every other park, and on every
+    #: item recorded before it.
+    declared_checks: list[str] = []
 
 
 class CoordinatorSayInput(BaseModel):

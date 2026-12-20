@@ -152,8 +152,7 @@ MUTATIONS = [
 
     ("a branch that does not resolve is taken as the proven commit",
      BASE,
-     "    return normalised_commit(done.stdout) if done.returncode == 0 else \"\"\n\n\n"
-     "def stored_red_set(",
-     "    return normalised_commit(done.stdout) or normalised_commit(\"a\" * 40)\n\n\n"
-     "def stored_red_set("),
+     "    return _named_in(cwd, name)\n",
+     "    return _named_in(cwd, name) or normalised_commit(\"a\" * 40)\n",
+     TEST + "::test_the_host_resolves_a_branch_to_its_full_commit_and_nothing_else_to_one"),
 ]

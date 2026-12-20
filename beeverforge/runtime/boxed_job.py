@@ -30,6 +30,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from beeverforge import former_names, gitcredential, gitowner, gitpin
+from beeverforge.adapters.sandbox.stopping import Stop
 
 RESULT_PREFIX = "BEEVERFORGE_RESULT_JSON:"
 _DONE = {"pr_open", "merged", "done", "awaiting_prod_approval"}
@@ -329,7 +330,7 @@ def run_boxed(cfg: BoxConfig, *, workdir: Path, token: str | None) -> object:
     print("BEEVERFORGE_PHASE: running", flush=True)
     runner = build_runner(
         project, cfg.issue, sandbox="worktree", image="", review=cfg.review, events=events,
-        **_of_the_change(cfg),
+        stop=Stop(), **_of_the_change(cfg),
     )
     result = runner.run(cfg.issue, resume_handle=cfg.resume_handle,
                         spent_turns=cfg.spent_turns, decision=cfg.decision,
@@ -393,10 +394,14 @@ def run_ci_repair(cfg: BoxConfig, *, workdir: Path, token: str | None, human: bo
     a person's review comment, framed as one by the workflow — and NO log is fetched: a green PR
     has no failed logs to read, and the fetch would be a wasted forge call in the best case and a
     misleading empty string in the worst."""
+    import json
+
     from beeverforge.adapters.forge.registry import build_forge
+    from beeverforge.contracts.review_threads import GivenThread
     from beeverforge.factory import build_runner
     from beeverforge.observability.registry import journal_for
     from beeverforge.paths import events_file
+    from beeverforge.review import threads
     from beeverforge.runtime.repairable import what_to_repair
 
     project = _register(cfg, workdir, token)
@@ -404,6 +409,8 @@ def run_ci_repair(cfg: BoxConfig, *, workdir: Path, token: str | None, human: bo
     pr = os.environ.get("BEEVERFORGE_PR", "")
     if human:
         ci_log = os.environ.get("BEEVERFORGE_ADJUST_TEXT", "")
+        given = tuple(GivenThread.model_validate(t) for t in json.loads(
+            os.environ.get("BEEVERFORGE_ADJUST_THREADS") or "[]"))
     else:
         # THE SAME GATE THE WORKER ASKS, INSIDE THE BOX TOO (#184). This fetched its own log and
         # ran the agent whatever came back, an empty string included — the blind repair, on the
@@ -415,11 +422,14 @@ def run_ci_repair(cfg: BoxConfig, *, workdir: Path, token: str | None, human: bo
         if held is not None:
             print("BEEVERFORGE_PHASE: ci-repair (nothing to repair)", flush=True)
             return held
+        # the open review threads, as the worker puts them beside a local box's log (#1271)
+        handed = threads.beside(ci_log, lambda: build_forge(project, token=token), pr)
+        ci_log, given = handed.words, handed.given
     print(f"BEEVERFORGE_PHASE: {'adjust' if human else 'ci-repair'}", flush=True)
     return build_runner(
         project, cfg.issue, sandbox="worktree", image="", review=cfg.review, events=events,
-        **_of_the_change(cfg),
-    ).repair_ci(cfg.issue, ci_log, pr_url=pr, human=human)
+        stop=Stop(), **_of_the_change(cfg),
+    ).repair_ci(cfg.issue, ci_log, pr_url=pr, human=human, **({"given": given} if given else {}))
 
 
 def run_review_pass(cfg: BoxConfig, *, workdir: Path, token: str | None):
@@ -441,7 +451,7 @@ def run_review_pass(cfg: BoxConfig, *, workdir: Path, token: str | None):
     print("BEEVERFORGE_PHASE: review", flush=True)
     return build_runner(
         project, cfg.issue, sandbox="worktree", image="", review=True, events=events,
-        **_of_the_change(cfg),
+        stop=Stop(), **_of_the_change(cfg),
     ).review_pr(cfg.issue, pr_url=pr,
                 decided_from=_decided_from(os.environ.get("BEEVERFORGE_DECIDED_FROM")))
 

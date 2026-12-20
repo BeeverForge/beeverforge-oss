@@ -113,6 +113,11 @@ rules this codebase learned the hard way:
   or nested too) is a flat `- ` line, as the Azure DevOps converter already draws it, a list ends
   on a blank line, and an empty paragraph is a blank line, so a body the factory wrote reads back
   as it wrote it. Panels, tables and unknown nodes are still walked for their blocks.
+  **Amended (2026-12-19, #95):** the write is the inverse for those two shapes. A `## ` line goes
+  back as a `heading` and a run of `- ` lines as a `bulletList`; they were sent as literal
+  paragraphs, so the first rewrite of a card written in Jira's editor lost its headings and lists.
+  What the read has already flattened (numbers, nesting, bold, links, tables) is not restored, and
+  a body still reads back as it was written.
 - **JQL is escaped.** The splitter's idempotency runs through `find_ticket`; a title containing a
   quote would break the query or, worse, match a different issue and make a re-run reuse the wrong
   child.

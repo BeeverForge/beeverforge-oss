@@ -12,8 +12,10 @@ So the round knows its own time, and everything that spends it asks:
   `Round`     when the authoring must stop (`left`), one pass's own bound (`passing`), the step it
               is on (`at`, for the heartbeat and the log), and whether it was given up (`give_up`).
   `running`   installs it for the refresh's thread, as `product/stop.holding` does for a turn, so
-              the authoring deep inside asks `current()` with no parameter threaded to it. An
-              onboarding and a job's own authoring run outside a round, unbounded as before.
+              the authoring deep inside asks `current()` with no parameter threaded to it. A
+              job's own authoring and a shell's onboarding run outside a round, unbounded as
+              before; the worker's onboarding runs in one as long as its own ceiling, so a run the
+              engine gave up on ends its pass (`onboard._passes_end_with`).
   `alone`     one refresh of a project at a time, in a checkout of its own (`cache_key`).
 
 WHAT IS NOT REACHED IS NOT LOST: the renewal records each concept it left as a `stale` gap, and
@@ -153,7 +155,7 @@ _CURRENT: ContextVar[Round | None] = ContextVar("beeverforge_knowledge_round", d
 
 
 def current() -> Round | None:
-    """The refresh this thread runs inside, or None (an onboarding, a job's own authoring)."""
+    """The round this thread runs inside, or None (a job's own authoring, a shell's onboarding)."""
     return _CURRENT.get()
 
 

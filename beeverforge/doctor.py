@@ -461,6 +461,10 @@ class Probes:
     #: method: it answered False on every deployment and only a test's lambda ever said True. A
     #: required review is one of these rows — a blocking `process` gate — so it is read from them.
     merge_gates: Callable[[], list[dict] | Exception | None] | None = None
+    #: What the forge's credential may not read of this repository's checks, in the forge row's
+    #: words (`forge/base.py::unread_checks_of`, #963), or "" for nothing: then no line is
+    #: printed. None = an older Probes; the check is skipped.
+    ci_read: Callable[[], str] | None = None
     #: What the forge's VENDOR says to do about its credential — asked with `"when_missing"` or
     #: `"when_refused"`, answered from the vendor's credential row (`plugins.sentence`), `""`
     #: when the row says nothing. A PROBE for `pickup_column`'s reason: only the provider knows,
@@ -608,16 +612,19 @@ class Probes:
     #: engine or the forge did not answer). Asked only when `shared_board` is on. None = an older
     #: Probes; the line is not printed.
     held_claims: Callable[[], list[str] | None] | None = None
+    #: Whether a job can clone the code from where the project is registered (#937). None = an
+    #: older Probes; the line is not printed.
+    repo_path: Callable[[], Finding] | None = None
 
 
 #: The lines `diagnose` does not ask of a project whose product started before its code (#992):
 #: each reads its checkout, its manifest, its board or its proof, and none exists yet. Every other
 #: line — the harness the product role runs on, the forge its context is read through, the link,
 #: the product's reading and search — is asked as for any project.
-NEEDS_THE_CODE = frozenset({"manifest", "guidelines", "quality_floor", "ci_declared", "box_proof",
-                            "api_budget", "box_identity", "board_columns", "board_stages",
-                            "board_intake", "merge_gates", "post_merge", "documents",
-                            "knowledge_bundle"})
+NEEDS_THE_CODE = frozenset({"repo_path", "manifest", "guidelines", "quality_floor", "ci_declared",
+                            "box_proof", "api_budget", "box_identity", "board_columns",
+                            "board_stages", "board_intake", "merge_gates", "ci_read",
+                            "post_merge", "documents", "knowledge_bundle"})
 
 
 #: The remedy every check inherits when it could not run because the manifest is not written yet.
@@ -693,6 +700,8 @@ def diagnose(probes: Probes) -> Report:
         findings.append(_guarded(
             "launcher_credentials",
             lambda: Finding("launcher_credentials", *probes.launcher_credentials())))
+    if probes.repo_path:
+        findings.append(_guarded("repo_path", probes.repo_path))
     findings.append(_guarded("manifest", lambda: _manifest(probes)))
     stale = _guarded("folder", lambda: _folder(probes)) if probes.checkout else None
     if stale is not None and stale.message:
@@ -740,6 +749,7 @@ def diagnose(probes: Probes) -> Report:
         *_board_stages(probes),
         *_pid_findings(probes),
         *([_guarded("merge_gates", lambda: _merge_gates(probes))] if probes.merge_gates else []),
+        *_ci_read(probes),
         _guarded("post_merge", lambda: _post_merge(probes)),
         _guarded("product_link", lambda: _product(probes)),
         *([_guarded("knowledge_source",
@@ -2727,6 +2737,18 @@ def _post_merge(p: Probes) -> Finding:
     )
 
 
+def _ci_read(p: Probes) -> list[Finding]:
+    """The `ci_read` line (#963), or none when nothing is missing. A pass with a note: cards run,
+    and what they lose is said again in the closing verdict. Red when it could not be asked: the
+    probe builds the forge, its credential and the checkout, and any of them can raise."""
+    if not p.ci_read:
+        return []
+    found = _guarded("ci_read", lambda: Finding(
+        "ci_read", True, "the checks of a pull request are read without saying which are this "
+        "repository's own", note=p.ci_read()))
+    return [found] if found.note or not found.ok else []
+
+
 def _merge_gates(p: Probes) -> Finding:
     """Name the repository's own merge gates that no change to the code settles (#184).
 
@@ -2972,6 +2994,61 @@ def floor_is_enforced() -> bool:
     ever revisited, and so `Probes.floor_enforced` — which exists to be swapped in a test — keeps
     the shape every other probe on this object has."""
     return True
+
+
+def repo_path_line(project, *, in_container: bool | None = None,
+                   mounts: pathlib.Path = pathlib.Path("/proc/self/mountinfo")) -> Finding:
+    """Whether a job can clone the code from where the project is registered (#937).
+
+    EVERY JOB CLONES `repo_path`, and the lines that read the checkout (`guidelines`, `documents`)
+    pass when there is none. A project whose manifest is named by an absolute path loads it without
+    the checkout too, so one whose directory had been deleted "can run a ticket" and its next job
+    parked on the clone. What counts as a repository is what git clones: the top of a work tree, a
+    linked worktree or a bare repository, not a directory inside one.
+
+    A CLONE URL IS NOT LOOKED FOR HERE: a job fetches it, and `forge_access` says whether the forge
+    answers. It is not printed either, since one can carry a credential."""
+    import shlex
+
+    from beeverforge import gitowner
+    from beeverforge.factory import looks_like_a_clone_url
+
+    raw = str(getattr(project, "repo_path", "") or "").strip()
+    if looks_like_a_clone_url(raw):
+        return Finding("repo_path", True, "the code is registered by its clone URL, which every "
+                                          "job fetches")
+    path = pathlib.Path(raw).expanduser()
+    register = (f"`beeverforge project update {shlex.quote(str(project.name))} --repo-path <path "
+                f"or clone URL>`")
+    if not gitowner.is_repository(path):
+        what = ("is not a git repository that can be read" if path.exists() else "does not exist")
+        return Finding(
+            "repo_path", False,
+            f"the project is registered at {raw}, which {what} on this machine, and every job "
+            f"starts by cloning it",
+            f"register where the code is now: {register}. A path is one on the machine the worker "
+            f"runs on, so run this check there")
+    contained = in_a_pids_cgroup() if in_container is None else in_container
+    note = (f"{raw} is in this container's own layer and not on a mounted volume, so recreating "
+            f"the container deletes it and every job after that fails to clone it. Keep the "
+            f"repository on a volume, or register its clone URL: {register}"
+            if contained and not _on_a_mount(path, mounts) else "")
+    return Finding("repo_path", True, f"the code is the git repository at {raw}", note=note)
+
+
+def _on_a_mount(path: pathlib.Path, mounts: pathlib.Path) -> bool:
+    """Whether `path` is on something mounted into this container rather than in its own layer,
+    read from the kernel's table of mounts (`mountinfo`, whose fifth field is the mount point with
+    its spaces written `\\040`). A table that cannot be read says nothing, and nothing is warned."""
+    try:
+        lines = mounts.read_text(encoding="utf-8", errors="surrogateescape").splitlines()
+    except OSError as exc:
+        log.debug("could not read %s (%s)", mounts, exc)
+        return True
+    points = (re.sub(r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), line.split()[4])
+              for line in lines if len(line.split()) > 4)
+    real = pathlib.Path(os.path.realpath(path))
+    return any(point != "/" and real.is_relative_to(point) for point in points)
 
 
 def load_manifest_quietly(project):
@@ -3403,6 +3480,20 @@ def probes_for(project) -> Probes:
 
         base = getattr(load_manifest_quietly(project), "base_branch", "") or "main"
         return merge_gates_of(build_forge(project, token=forge_token_for(project)), base)
+
+    def _ci_read_probe() -> str:
+        """Asked of the credential the JOBS use, a minting App included: its grants are read with
+        the App's own signature, so nothing is minted to ask."""
+        from beeverforge.adapters.forge.base import unread_checks_of
+        from beeverforge.adapters.forge.registry import build_forge
+        from beeverforge.credentials import forge_token_for
+        from beeverforge.factory import bot_token_provider_for
+
+        token = forge_token_for(project)
+        return unread_checks_of(build_forge(
+            project, token=token,
+            token_provider=None if token else bot_token_provider_for(project, "forge")),
+            _checkout())
 
     def _processes_probe() -> dict[str, tuple[bool, str]]:
         """Does anything answer where the engine, its UI and the panel should be? A TCP connect and
@@ -3892,6 +3983,7 @@ def probes_for(project) -> Probes:
         board_stages=_stages,
         pid_counts=pid_counts,
         merge_gates=_merge_gates_probe,
+        ci_read=_ci_read_probe,
         floor_enforced=floor_is_enforced,
         harness_kind=lambda: harness_kind(project, "executor"),
         product_link=lambda: _resolve_link(project),
@@ -3929,6 +4021,7 @@ def probes_for(project) -> Probes:
         pickup_held=lambda: _pickup_held_probe(project),
         shared_board=lambda: _shared_board_probe(project),
         held_claims=lambda: _held_claims_probe(project),
+        repo_path=lambda: repo_path_line(project),
     )
 
 

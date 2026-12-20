@@ -37,6 +37,7 @@ from beeverforge.runtime.temporal import FORMER_TASK_QUEUE, TASK_QUEUE
 from beeverforge.runtime.temporal.activities import (
     adjust_pr,
     announce_rate_pause,
+    answer_review_threads,
     available_slots,
     back_up_product_state,
     card_adjusted,
@@ -104,6 +105,7 @@ from beeverforge.runtime.temporal.activities import (
     release_prod,
     remember_conversations,
     repair_ci,
+    rerun_declared_check,
     review_pr,
     run_contents,
     run_job,
@@ -188,6 +190,7 @@ log = logging.getLogger("beeverforge.worker")
 # registration guard holds it: the workflows' referenced activities must all be here.
 WORKER_ACTIVITIES = [
     run_job, stop_job, check_pr_merged, check_pr_status, check_ci_status, read_ci_checks,
+    rerun_declared_check,
     pr_ended_by,  # #766: who merged a pull request outside the job, for its note
     the_pr_ending,  # …and whether it ended, asked on its own for as long as the job waits
     repair_ci, check_deploy_status, deploy_failure_detail, notify_deploy, fetch_ticket_title,
@@ -214,6 +217,7 @@ WORKER_ACTIVITIES = [
     # …and #181's fourth: re-review. Same rule — a person presses it hours later, and an
     # unregistered activity fails at exactly that moment.
     merge_pr_now, merge_pr_saying_why, close_pr, adjust_pr, review_pr,
+    answer_review_threads,  # …and #1273's: the threads a pass answered, replied to and resolved
     # K8: what a re-review came to, said on the card — the same rule as the line above
     say_the_re_review,
     refresh_pr_description,

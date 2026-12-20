@@ -205,6 +205,13 @@ stamped into the job input. Resolving inside a workflow body would replay differ
 started with different configuration — the determinism rule `adapters/sandbox/registry.py` already
 states.
 
+**A job that waited asks again** (2026-12-19, #694). The stamp is what the pass after the launch
+runs. A pass that starts after the job was parked, or that builds a later change of its card,
+resolves the image again in the activity that runs it, by the same precedence, and runs in the
+answer: a job parked for a tool its box lacked otherwise resumed in the box that lacked it. The
+resume act cannot decide it, because the panel is not given the worker's environment. Each pass
+writes the image it runs in into the job's journal, and one line names both when they differ.
+
 **Defaults preserve the pilot exactly**: no `box:` declared → today's image, today's behaviour, zero
 migration.
 
@@ -399,6 +406,22 @@ and reads a computed answer back, once after an install or an upgrade.
 
 Not decided here: a setting that pins or upgrades the harness version separately from the worker
 image, which #740 also asked for.
+
+### Amended 2026-12-19: the worker's own copy is asked too
+
+The question above is asked inside the box, and the passes that judge do not run there: the
+pre-flight's sizer, the tech lead, the product role and the judge of its cards run the worker's own
+CLI, in a host worktree. The two copies are upgraded apart. Issue #247 measured a deployment whose
+toolbox had been upgraded and whose worker still had 2.1.219, which refuses the project's model: the
+proof passed and 23 of 23 cards went unsized.
+
+- **The `judging harness` station** asks the worker's copy the same word, through the sandbox and the
+  adapter those passes use (`runtime/judging_harness.py`), and names its path and version. It is
+  asked once for each harness and model those roles run, with the same 120 seconds and the same
+  record of spend.
+- **It is always advisory.** A pickup is held by what a job needs. Where the sizer cannot run, the
+  door before the lane already decides whether a card waits or starts unsized
+  ([ADR-0013](0013-preflight-sizing-effort-budget-recovery.md)).
 
 ## Amended 2026-12-13 — a preparation the repository's own files break is the builder's, once
 

@@ -13,6 +13,9 @@ the removal and the correction then ask the board's `holds` and refuse it by nam
 could not be asked — `holds` answering `None`, or a board that could not be built — is a failure,
 never "inside", answered as `promote` answers it; a card still in the slice is acted on as before,
 and so is a card on a project with no board at all (tickets only).
+
+THE REFINE AND THE ALIGNMENT TOO (#377). Both rewrite a card of the same snapshot by key and
+comment on it, so both ask before the model is called and before the person is asked for a yes.
 """
 
 from __future__ import annotations
@@ -20,11 +23,15 @@ from __future__ import annotations
 import pytest
 
 from beeverforge.adapters.tracker.base import TicketSummary
+from beeverforge.contracts import AgentRunResult
 from beeverforge.contracts.product import ProductConfig
 from beeverforge.contracts.project import Project, ProviderRef
 from beeverforge.ops import impediment
 from beeverforge.product import board as board_module
 from beeverforge.product.authoring import NOT_REFUSED, NOT_WAITING, ticket_body
+from beeverforge.product.config import ProductLink
+from beeverforge.product.corpus import Corpus, Requirement
+from beeverforge.product.loader import ProductContext
 from beeverforge.product.module import ProductModule
 from beeverforge.product.triage import Ticket
 from beeverforge.product.voice import board_move_said
@@ -311,3 +318,119 @@ def test_a_board_that_has_no_slice_acts_as_before(world, monkeypatch, act):
     res = act(module, "DAR-9")
 
     assert res.ok, res.detail
+
+
+# ── the refine and the alignment rewrite a card by key too (#377) ───────────────────────────────
+
+class _Agent:
+    """The model: answers one set of criteria, and counts the calls somebody would have paid for."""
+
+    name = "counting"
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def ask(self, **_kw):
+        self.calls += 1
+        return AgentRunResult(ok=True, summary='{"criteria": ["o total confere"]}')
+
+
+@pytest.fixture
+def writer(world, tmp_path):
+    """`world`, with a product context and a model, which the refine and the alignment need."""
+    project, tracker, board, _ = world
+    agent = _Agent()
+    promise = Requirement(number=6, slug="notas", path="0006-notas.md", title="Notas",
+                          status="accepted", body="# REQ-0006 — Notas\n\no total confere\n")
+    ctx = ProductContext(
+        link=ProductLink(active=True, docs_repo="acme/docs", kind="ok", reason="fine"),
+        corpus=Corpus(requirements=[promise]), docs_path=str(tmp_path), docs_commit="c0ebc3c6620a",
+        requirements_dir="requirements")
+
+    def build(**how) -> ProductModule:
+        return ProductModule(project, context=ctx, agent=agent, tracker=tracker, **how)
+
+    return project, tracker, board, agent, build
+
+
+def _refine(module, ref):
+    return module.refine(ref, actor=ADMIN)
+
+
+def _align(module, ref):
+    return module.align_card(ref, requirement=6, actor=ADMIN)
+
+
+REWRITES = [pytest.param(_refine, id="refine"), pytest.param(_align, id="align")]
+
+
+@pytest.mark.parametrize("act", REWRITES)
+def test_a_rewrite_of_a_card_relabelled_out_of_the_slice_is_refused_before_the_next_sweep(
+        writer, act):
+    """Refused by name, with nothing written and no model call paid for."""
+    project, tracker, board, agent, build = writer
+    _relabelled_between_two_reads(project, tracker)
+
+    res = act(build(board=board), "DAR-1")
+
+    assert not res.ok
+    assert res.refusal == NOT_WAITING
+    assert res.detail == board_move_said("outside_the_slice", ref="DAR-1", project="api")
+    assert agent.calls == 0
+    assert _nothing_written(tracker)
+
+
+@pytest.mark.parametrize("act", REWRITES)
+def test_a_rewrite_whose_slice_cannot_be_asked_is_a_failure_not_inside(writer, act):
+    project, tracker, board, agent, build = writer
+    _relabelled_between_two_reads(project, tracker)
+    board.unreadable = True
+
+    res = act(build(board=board), "DAR-1")
+
+    assert not res.ok
+    assert res.refusal == NOT_REFUSED
+    assert res.detail == board_move_said("unreachable")
+    assert agent.calls == 0
+    assert _nothing_written(tracker)
+
+
+@pytest.mark.parametrize("act", REWRITES)
+def test_a_card_still_in_the_slice_is_rewritten(writer, act):
+    """The guard is not a blanket refusal: `DAR-9` stayed `bf-api`."""
+    project, tracker, board, _, build = writer
+    _relabelled_between_two_reads(project, tracker)
+
+    res = act(build(board=board), "DAR-9")
+
+    assert res.ok, res.detail
+    assert [ref.lstrip("#") for ref, _ in tracker.bodies] == ["DAR-9"]
+    assert "o total confere" in tracker.bodies[0][1]
+
+
+@pytest.mark.parametrize("act", REWRITES)
+def test_a_project_with_no_board_at_all_rewrites_as_before(writer, monkeypatch, act):
+    """Tickets only: there is no slice to leave."""
+    project, tracker, _, _, build = writer
+    _relabelled_between_two_reads(project, tracker)
+    monkeypatch.setattr("beeverforge.adapters.board.build_board", lambda project, **kw: None)
+
+    res = act(build(), "DAR-9")
+
+    assert res.ok, res.detail
+
+
+@pytest.mark.parametrize("staged", ["_a_refine_staged", "_an_align_staged"])
+def test_the_yes_is_not_asked_for_a_rewrite_of_another_projects_card(writer, staged):
+    """Asked before the question is put, so the person never agrees to a rewrite that is then
+    refused."""
+    project, tracker, board, _, build = writer
+    _relabelled_between_two_reads(project, tracker)
+    ask = getattr(build(board=board), staged)
+
+    outside = ask({"number": "DAR-1", "requirement": 6})
+    inside = ask({"number": "DAR-9", "requirement": 6})
+
+    assert outside is not None and outside.refusal == NOT_WAITING
+    assert outside.detail == board_move_said("outside_the_slice", ref="DAR-1", project="api")
+    assert inside is None

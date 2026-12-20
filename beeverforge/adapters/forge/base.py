@@ -12,6 +12,7 @@ import logging
 import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Literal, Protocol, runtime_checkable
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -855,13 +856,18 @@ class ReviewComment:
     """One thing a person wrote on a pull request that still stands (#330).
 
     `path` and `line` are where it was written, or `""` and `0` for a comment on the whole pull
-    request. `url` is where a reader can find it on the forge."""
+    request. `url` is where a reader can find it on the forge. `thread` is the forge's id of the
+    review thread it was written in (#1271), which `reply_to_thread_of` and `resolve_thread_of`
+    act on, or `""` for a comment in no thread. `bot` is True only where the forge says a program
+    wrote it (#1273): a row that cannot tell leaves it a person's."""
 
     author: str
     body: str
     path: str = ""
     line: int = 0
     url: str = ""
+    thread: str = ""
+    bot: bool = False
 
 
 class CommentsNotListed(RuntimeError):
@@ -898,6 +904,64 @@ def review_comments_of(forge: object, pr: str) -> list[ReviewComment] | Comments
     if not isinstance(rows, list) or not all(isinstance(r, ReviewComment) for r in rows):
         return CommentsNotListed(f"{name} answered something that is not a list of comments")
     return rows
+
+
+class ThreadActFailed(RuntimeError):
+    """Why a forge did not reply on a review thread, or did not resolve it, in its own words
+    (#1272). Raised by a row, and handed on AS A VALUE by the two functions below."""
+
+
+@dataclass(frozen=True)
+class ThreadAct:
+    """What became of one act on a review thread (#1272).
+
+    `done`: the thread carries the reply, or is resolved, by this call or an earlier one.
+    `failed`: the forge was asked and it did not happen; `why` is the forge's reason.
+    `unsupported`: this forge has no such act. Nothing was asked and nothing failed."""
+
+    outcome: Literal["done", "failed", "unsupported"]
+    why: str = ""
+
+    @property
+    def done(self) -> bool:
+        return self.outcome == "done"
+
+
+def reply_to_thread_of(forge: object, *, pr: str, thread: str, body: str) -> ThreadAct:
+    """Leave `body` as a reply on the review thread `thread` of `pr` (#1272).
+
+    A ROW CAPABILITY, NOT A PORT METHOD, like `review_comments` and `rerun_failed`: a forge whose
+    threads the platform cannot answer has no `reply_to_thread`, and says `unsupported`.
+
+    REPEATING IT IS ONE REPLY. A row answers True for a thread that already carries this text
+    from this credential, and writes nothing: a pass that stopped halfway is run again."""
+    return _on_a_thread(forge, "reply_to_thread", "reply on", pr, thread, body=body)
+
+
+def resolve_thread_of(forge: object, *, pr: str, thread: str) -> ThreadAct:
+    """Mark the review thread `thread` of `pr` resolved (#1272), as `reply_to_thread_of` acts: a
+    thread already resolved, by anybody, is `done`."""
+    return _on_a_thread(forge, "resolve_thread", "resolve", pr, thread)
+
+
+def _on_a_thread(forge: object, method: str, verb: str, pr: str, thread: str,
+                 **also: str) -> ThreadAct:
+    """The one way both acts are asked. NEVER RAISES, AND NEVER A SUCCESS NOBODY GAVE: only `True`
+    is `done`, so a row that answered nothing, or a test double, is a failure with a reason."""
+    ask = getattr(forge, method, None)
+    if not callable(ask):
+        return ThreadAct("unsupported",
+                         f"{display_name(forge)} has no way to {verb} a review thread")
+    try:
+        said = ask(pr=pr, thread=thread, **also)
+        why = "" if said is True else "it did not say the act was done"
+    except Exception as exc:  # noqa: BLE001 — a thread nobody could answer is a value, not a crash
+        why = str(exc)[:300] or type(exc).__name__
+    if not why:
+        return ThreadAct("done")
+    log.warning("%s could not %s the review thread %s of %s: %s", display_name(forge), verb,
+                thread, pr, why)
+    return ThreadAct("failed", why)
 
 
 class RerunRefused(RuntimeError):
@@ -969,6 +1033,31 @@ def rerun_failed_of(forge: object, pr: str) -> Reran | RerunRefused | None:
     return Reran(names, left=left)
 
 
+def rerun_check_of(forge: object, pr: str, name: str) -> Reran | RerunRefused | None:
+    """Run the declared check `name` of `pr` again (#1206): the names re-run, why the forge
+    refused, or `None` when the row has no `rerun_check`. Answered as `rerun_failed_of` answers: a
+    refusal is a value, never an exception; an answer that is not a list of names is a refusal;
+    and `[]` is "asked, and nothing could be re-run", which the caller says as such.
+
+    NOT `rerun_failed_of` WHEN THE ROW HAS NO `rerun_check` (review of #1334): that re-runs the
+    failed jobs of the pull request's red BUILDS, which a declared check is not, so it re-ran
+    nothing of the review — or other checks, answered under the review's name as its re-run."""
+    ask = getattr(forge, "rerun_check", None)
+    if not callable(ask):
+        return None
+    try:
+        names = ask(pr=pr, name=name)
+    except RerunRefused as said:
+        return said
+    except Exception as exc:  # a re-run that raised is a refusal, not "nothing"
+        return RerunRefused(f"{display_name(forge)} could not re-run '{name}' "
+                            f"({str(exc)[:300]})")
+    if not isinstance(names, list) or not all(isinstance(n, str) for n in names):
+        return RerunRefused(f"{display_name(forge)} answered something that is not a list of "
+                            "re-run checks")
+    return Reran(names)
+
+
 def description_ceiling(forge: object) -> tuple[int, Callable[[str], int]] | None:
     """The longest description `forge` accepts, and how it counts — or None: no declared limit.
 
@@ -987,6 +1076,52 @@ def description_ceiling(forge: object) -> tuple[int, Callable[[str], int]] | Non
         return None
     measure = getattr(forge, "description_length", None)
     return limit, measure if callable(measure) else len
+
+
+def longest_that_fits(fits: Callable[[int], bool], most: int) -> int:
+    """The largest room up to `most` whose text `fits`, or 0. Only a room it measured is answered,
+    so a text a cut line makes longer than the one above it is never handed over the limit."""
+    lo, hi = 0, most
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if fits(mid):
+            lo = mid
+        else:
+            hi = mid - 1
+    return lo
+
+
+def fitted(compose: Callable[..., list[str]], most: list[int],
+           ceiling: tuple[int, Callable[[str], int]] | None, *, what: str) -> list[str]:
+    """`compose(*rooms)`, the rows of a description, within `ceiling`: THE ONE PLACE A BODY GIVES
+    WAY to the limit its forge declares (#627, #216). Each composer says which of its parts give
+    way, and in which order, by the order of its rooms.
+
+    Each room starts at its `most`. One is taken to nothing before the next is touched, and the
+    last one touched is given back the most that fits. Over the limit with every room at nothing,
+    `what` is said by name in the log and the adapter's own cut decides the rest."""
+    rooms = list(most)
+    if ceiling is None:
+        return compose(*rooms)
+    limit, measure = ceiling
+
+    def fits(tried: list[int]) -> bool:
+        return measure("\n".join(compose(*tried))) <= limit
+
+    for i, whole in enumerate(most):
+        if fits(rooms):
+            return compose(*rooms)
+        rooms[i] = 0
+        if fits(rooms):
+            rooms[i] = longest_that_fits(
+                lambda n, i=i: fits([*rooms[:i], n, *rooms[i + 1:]]), whole)
+            return compose(*rooms)
+    rows = compose(*rooms)
+    if not fits(rooms):
+        log.warning("BEEVERFORGE_PR_BODY_OVER_LIMIT %s is %d of the %d its forge accepts with "
+                    "everything that gives way left out — the forge's own cut decides the rest",
+                    what, measure("\n".join(rows)), limit)
+    return rows
 
 
 def display_name(forge: object) -> str:
@@ -1088,6 +1223,22 @@ def branch_protection_of(forge: object, branch: str, *, repo: str = "") -> Branc
                  str(exc)[:160])
         return None
     return said if isinstance(said, BranchProtection) else None
+
+
+def unread_checks_of(forge: object, checkout: Path | None) -> str:
+    """What `forge`'s credential may not read of the checks of the repository in `checkout`, as
+    one sentence with its cost and its remedy, or "" (#963): nothing is missing, it could not be
+    told, or the row has nothing to say. The words are the row's."""
+    ask = getattr(forge, "unread_checks", None)
+    if not callable(ask) or checkout is None:
+        return ""
+    try:
+        said = ask(checkout)
+    except Exception as exc:  # noqa: BLE001 — a diagnostic, never the caller's failure
+        log.info("%s could not tell which checks it may not read (%s)", type(forge).__name__,
+                 str(exc)[:160])
+        return ""
+    return said if isinstance(said, str) else ""
 
 
 def credential_permissions_of(forge: object) -> frozenset[str] | None:

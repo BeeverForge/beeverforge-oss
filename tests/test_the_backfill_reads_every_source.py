@@ -11,6 +11,7 @@ Measured before the fix, on this file's own fixture: `.okf/repos/acme--web/` did
 from __future__ import annotations
 
 import subprocess
+import threading
 from pathlib import Path
 
 import pytest
@@ -233,3 +234,52 @@ def test_a_document_without_a_title_line_gets_one_from_its_title():
     b = _proposal("b/b", {"d.md": "texto b\n"})
     (doc,) = ob._merge_documents([a, b]).documents
     assert doc.body.startswith("# d.md\n\n## a/a\n\ntexto a\n\n## b/b\n\ntexto b"), doc.body
+
+
+# ── a backfill the worker gave up on (#586) ─────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("step,before,cloned", [
+    ("_carry_questions", "reading acme/web for the context", ["acme/api"]),
+    ("_merge_documents", "describing acme/api for the context", ["acme/api", "acme/web"]),
+    ("_front_door", "describing acme/web for the context", ["acme/api", "acme/web"]),
+])
+def test_an_abandoned_backfill_reads_no_other_source_and_publishes_nothing(
+        wired, monkeypatch, step, before, cloned):
+    """The ceiling passes inside `step`, with no clock: what comes after it is not started, and the
+    context repository, born empty, gets no commit."""
+    gone, real = threading.Event(), getattr(ob, step)
+    read: list[str] = []
+    real_survey = ctx.survey
+
+    def ceiling_passes(*args, **kwargs):
+        gone.set()
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(ob, step, ceiling_passes)
+    monkeypatch.setattr(ctx, "survey",
+                        lambda *a, **kw: read.append(kw["label"]) or real_survey(*a, **kw))
+
+    with pytest.raises(ob.Abandoned, match=before):
+        ob.onboard_product_context(_project(), sources=["acme/api", "acme/web"], abandoned=gone)
+
+    assert read == cloned
+    heads = subprocess.run(["git", "for-each-ref"], cwd=wired["acme/dsk-context"],
+                           capture_output=True, text=True, check=True).stdout
+    assert heads == "", f"an abandoned backfill published {heads}"
+
+
+def test_a_backfill_abandoned_at_its_end_is_not_published(wired, monkeypatch):
+    gone, real = threading.Event(), ob._write_concepts
+
+    def ceiling_passes(*args, **kwargs):
+        gone.set()
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(ob, "_write_concepts", ceiling_passes)
+
+    with pytest.raises(ob.Abandoned, match="proposing anything to acme/dsk-context"):
+        ob.onboard_product_context(_project(), sources=["acme/api"], abandoned=gone)
+
+    heads = subprocess.run(["git", "for-each-ref"], cwd=wired["acme/dsk-context"],
+                           capture_output=True, text=True, check=True).stdout
+    assert heads == ""
