@@ -79,9 +79,16 @@ def _named(manifest: Manifest, profile: ResolvedProfile | None) -> set[str]:
 
 
 def _base_of(ws: Workspace, host: Path) -> str:
-    commit = ws.base_commit or base_red.resolve_in_checkout(ws.base_branch, host)
+    if ws.base_commit:
+        return ws.base_commit
+    commit = base_red.resolve_in_checkout(ws.base_branch, host)
     if not commit:
         raise _Unread(f"{ws.base_branch!r} names no commit in {host}")
+    # RESOLVED ONCE, ON THE FIRST PASS, AND KEPT ON THE WORKSPACE (#5): with a local forge the box
+    # records no commit, and the branch can move between passes — another card merges, or the
+    # agent runs `git branch -f` in its clone — so a later pass would read its rules from wherever
+    # the branch now points instead of the commit the job started from.
+    ws.base_commit = commit
     return commit
 
 

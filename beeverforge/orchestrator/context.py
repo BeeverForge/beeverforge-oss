@@ -552,9 +552,15 @@ def _constraint_documents(manifest: Manifest, repo_path: Path,
                 text=record.text, chars_on_disk=len(record.text), cited=True)))
     for p in _md_files(repo_path, manifest.docs.constraints):
         relative = p.relative_to(repo_path).as_posix()
-        if p.name in moved:
+        name = p.name
+        p = _inside(repo_path, relative, named_by="docs.constraints")
+        if p is None:
+            _dropped(trace, "docs.constraints", relative, REFUSED,
+                     _why_refused(repo_path, relative))
+            continue
+        if name in moved:
             _dropped(trace, "docs.constraints", relative, REPLACED,
-                     f"read from the product's context repository ({records.folder}/{p.name})")
+                     f"read from the product's context repository ({records.folder}/{name})")
             continue
         read = _read_or_dropped(p, source="docs.constraints", name=relative, open_at=relative,
                                 trace=trace, layer="docs.constraints")
@@ -991,8 +997,11 @@ def inlined_document_bytes(manifest: Manifest, repo_path: Path, *,
     for p in _md_files(repo, manifest.docs.constraints):
         if p.name in moved:
             continue
+        doc = _inside(repo, p.relative_to(repo).as_posix(), named_by="docs.constraints")
+        if doc is None or not doc.is_file():
+            continue
         try:
-            constraints.append(p.read_text(encoding="utf-8-sig")[:_MAX_DOC_CHARS])
+            constraints.append(doc.read_text(encoding="utf-8-sig")[:_MAX_DOC_CHARS])
         except UnicodeDecodeError:
             continue
     operator = operator_guidelines.gather()

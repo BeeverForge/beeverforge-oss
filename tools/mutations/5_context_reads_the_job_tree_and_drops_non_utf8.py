@@ -19,24 +19,33 @@ MUTATIONS = [
     ("a job's rules come from the operator's base clone again", MACHINE,
      "        with base_rules.as_the_base_has_them(ws, self.manifest, getattr(self, \"_profile\", "
      "None),\n"
-     "                                             otherwise=tree) as rules:\n",
+     "                                             otherwise=self.repo_path) as rules:\n",
      "        with base_rules.as_the_base_has_them(None, self.manifest, "
      "getattr(self, \"_profile\", None),\n"
      "                                             otherwise=self.repo_path) as rules:\n"),
+    ("a checkout git cannot read is read from the job's working tree", MACHINE,
+     "        with base_rules.as_the_base_has_them(ws, self.manifest, getattr(self, \"_profile\", "
+     "None),\n"
+     "                                             otherwise=self.repo_path) as rules:\n",
+     "        with base_rules.as_the_base_has_them(ws, self.manifest, getattr(self, \"_profile\", "
+     "None),\n"
+     "                                             otherwise=tree) as rules:\n"),
     ("a job's rules come from its working tree, where the change rewrites them", MACHINE,
      "            return self._context_under(rules, tree, ticket, ws, sizing=sizing)\n",
      "            return self._context_under(tree, tree, ticket, ws, sizing=sizing)\n"),
-    ("a checkout git cannot read is read as the base clone", MACHINE,
+    ("the tree the agent opens is read as the base clone", MACHINE,
      "        tree = ws.host_path if ws is not None and ws.host_path is not None else "
      "self.repo_path\n",
-     "        tree = self.repo_path\n",
-     CONTEXT_TEST),
+     "        tree = self.repo_path\n"),
     ("the review goes on reading the base clone", MACHINE,
      "                getattr(self, \"_job_tree\", None), self.manifest, None,\n",
      "                None, self.manifest, None,\n"),
     ("the review is never told which workspace is the job's", MACHINE,
      "        self._job_tree = ws  # whose base commit the project's own rules are read at (#5)\n",
      ""),
+    ("a constraint link out of the repository is read", CONTEXT,
+     "        p = _inside(repo_path, relative, named_by=\"docs.constraints\")\n",
+     "        p = p\n"),
     ("the index names the base commit's documents, not the ones the agent opens", CONTEXT,
      "    indexed = index_path or repo_path\n", "    indexed = repo_path\n"),
     ("a size rule the base dropped is taken from the base clone", MACHINE,
@@ -45,12 +54,24 @@ MUTATIONS = [
      "        elif not ctx.size_rule:\n"
      "            ctx.size_rule = build_context(\n"
      "                self.manifest, self.repo_path, ticket).size_rule\n"),
+    ("the planner's size-rule gate reads the rule from the job's working tree again", MACHINE,
+     "        with base_rules.as_the_base_has_them(\n"
+     "                ws, self.manifest, getattr(self, \"_profile\", None),\n"
+     "                otherwise=self.repo_path) as rules:\n"
+     "            read = read_size_rule(self.manifest, rules)\n",
+     "        read = read_size_rule(self.manifest, (ws.host_path if ws else None) "
+     "or self.repo_path)\n",
+     "tests/test_size_rule.py"),
     ("the base is the local branch, which is behind the forge", RULES,
-     "    commit = ws.base_commit or base_red.resolve_in_checkout(ws.base_branch, host)\n",
+     "    if ws.base_commit:\n        return ws.base_commit\n"
+     "    commit = base_red.resolve_in_checkout(ws.base_branch, host)\n",
      "    commit = base_red.resolve_in_checkout(ws.base_branch, host)\n"),
     ("a base named only by its branch is not read", RULES,
-     "    commit = ws.base_commit or base_red.resolve_in_checkout(ws.base_branch, host)\n",
-     "    commit = ws.base_commit\n"),
+     "    if ws.base_commit:\n        return ws.base_commit\n"
+     "    commit = base_red.resolve_in_checkout(ws.base_branch, host)\n",
+     "    commit = ws.base_commit or \"\"\n"),
+    ("a base named only by its branch is resolved again on every pass", RULES,
+     "    ws.base_commit = commit\n", "    pass\n"),
     ("a replacement ref the agent wrote is read as the base commit", RULES,
      "options=[*gitpin.HOOKLESS, \"--no-replace-objects\"],",
      "options=[*gitpin.HOOKLESS],"),
@@ -128,9 +149,9 @@ MUTATIONS = [
      "                    _dropped(trace, layer, substitute, MISSING, substitute)\n",
      UTF8_TEST),
     ("the doctor's sizing reads a non-UTF-8 constraint and crashes", CONTEXT,
-     "            constraints.append(p.read_text(encoding=\"utf-8-sig\")[:_MAX_DOC_CHARS])\n"
+     "            constraints.append(doc.read_text(encoding=\"utf-8-sig\")[:_MAX_DOC_CHARS])\n"
      "        except UnicodeDecodeError:\n",
-     "            constraints.append(p.read_text(encoding=\"utf-8-sig\")[:_MAX_DOC_CHARS])\n"
+     "            constraints.append(doc.read_text(encoding=\"utf-8-sig\")[:_MAX_DOC_CHARS])\n"
      "        except LookupError:\n",
      UTF8_TEST),
 ]

@@ -287,16 +287,26 @@ def test_a_local_forge_names_the_base_by_its_branch(git_bed, tmp_path: Path):
     _each_rule_is(OLD, _said(_runner(place.clone)._build_context(_ticket(), ws, sizing=True)))
 
 
-def test_rules_git_cannot_read_come_from_the_jobs_tree_and_the_log_says_so(tmp_path: Path, caplog):
+def test_rules_git_cannot_read_come_from_the_base_clone_for_builder_and_review_and_the_log_says_so(
+        tmp_path: Path, caplog):
+    """One fallback for both callers, and never the tree the agent edits (#5)."""
+    clone = tmp_path / "clone"
+    _rules(clone, OLD)
     _rules(tmp_path / "work", NEW)
     ws = Workspace(path=Path("/work"), host_path=tmp_path / "work", branch="b", base_branch="main")
+    runner = _runner(clone)
+    runner._the_box_opens_the_product(_ticket(), ws)
 
     with caplog.at_level(logging.WARNING):
-        ctx = _runner(tmp_path / "clone")._build_context(_ticket(), ws, sizing=True)
+        ctx = runner._build_context(_ticket(), ws, sizing=True)
+        handed = runner._review_constraints(_ticket(), "+x", [])
 
-    _each_rule_is(NEW, _said(ctx))
+    _each_rule_is(OLD, _said(ctx))
+    assert NEW not in _said(ctx)
+    handed_text = "\n".join([*handed["guidelines"], *handed["constraints"]])
+    _each_rule_is(OLD, handed_text, ["docs/adr/0001-kiln.md", "docs/testing.md", "docs/api.txt"])
     assert "could not be read from the commit this job started from" in caplog.text
-    assert f"they are read from {tmp_path / 'work'}" in caplog.text
+    assert f"they are read from {clone}" in caplog.text
 
 
 def test_a_rule_git_lost_costs_the_job_nothing_but_a_line_in_the_log(git_bed, tmp_path, caplog):
@@ -338,3 +348,48 @@ def test_the_folder_of_rules_is_gone_after_the_pass_is_built(behind: _Place):
         assert rules != behind.clone and (rules / "docs/testing.md").is_file()
         assert not (rules / "app.py").exists(), "the whole repository was copied"
     assert not rules.exists()
+
+
+def test_a_constraint_link_out_of_the_repository_is_refused(git_bed, tmp_path: Path, caplog):
+    """The `docs.constraints` glob follows links within the rules folder and refuses one out."""
+    place = _Place(git_bed, tmp_path)
+    (tmp_path / "outside.md").write_text("NOT THE PROJECT'S\n")
+    _write(place.seed, "docs/adr/0002-inside.md", "# inside\nINSIDE RECORD\n")
+    (place.seed / "docs/adr/outside.md").symlink_to(tmp_path / "outside.md")
+    place.merge("a record and a link out")
+    manifest = Manifest(docs={"constraints": "docs/adr/**"})
+
+    with caplog.at_level(logging.WARNING):
+        ctx = _runner(place.clone, manifest)._build_context(_ticket(), place.job())
+
+    texts = ctx.document_texts("docs.constraints")
+    assert any("INSIDE RECORD" in text for text in texts)
+    assert not any("NOT THE PROJECT'S" in text for text in texts)
+    assert "docs/adr/outside.md" in caplog.text
+    assert "resolves outside the checkout — REFUSED" in caplog.text
+
+
+def test_the_base_commit_is_resolved_once_when_the_box_recorded_none(git_bed, tmp_path: Path):
+    """A local forge records no commit: the branch is resolved on the first pass and kept, so a
+    later pass does not read the rules wherever `main` has moved to (#5)."""
+    place = _Place(git_bed, tmp_path)
+    ws = WorktreeSandbox(root=tmp_path / "wt").prepare(
+        repo_path=place.clone, base_branch="main", branch="sdlc/10")
+    assert ws.base_commit is None
+    runner = _runner(place.clone)
+    first = runner._build_context(_ticket(), ws, sizing=True)
+    _each_rule_is(OLD, _said(first))
+
+    _the_agent_rewrites_the_rules(ws.host_path)
+    _commit(ws.host_path, "main moves under the job")
+    _git(place.clone, "reset", "--hard", "sdlc/10")
+    assert _git(ws.host_path, "rev-parse", "main") == _git(ws.host_path, "rev-parse", "HEAD")
+
+    second = runner._build_context(_ticket(), ws, sizing=True)
+    assert OWN not in _said(second)
+    assert second.document_texts() == first.document_texts()
+    assert second.size_rule == first.size_rule
+    runner._job_tree = ws
+    handed = runner._review_constraints(_ticket(), "+x", [])
+    handed_text = "\n".join([*handed["guidelines"], *handed["constraints"]])
+    assert OWN not in handed_text

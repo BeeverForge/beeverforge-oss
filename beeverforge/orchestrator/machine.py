@@ -6291,10 +6291,12 @@ class JobRunner:
         # THE PROJECT'S OWN SIZE RULE (#1146): a plan whose estimate is over its number is held the
         # way a SPLIT verdict is. A rule that cannot be read holds nothing — said once, and the
         # plan runs, as the pre-flight does for the same fault.
-        # READ WHERE THE JOB'S REPO REALLY IS: `ws.host_path` is the job's own checkout on this
-        # machine (a container box's `ws.path` is the in-container mount, not a path here), and
-        # `repo_path` is the shared base clone, which on a remote box is not the checkout at all.
-        read = read_size_rule(self.manifest, (ws.host_path if ws else None) or self.repo_path)
+        # FROM THE COMMIT THE JOB STARTED FROM (#5), as the planner's brief reads it — never from
+        # the working tree the agent edits, which a repair or a second pass could have rewritten.
+        with base_rules.as_the_base_has_them(
+                ws, self.manifest, getattr(self, "_profile", None),
+                otherwise=self.repo_path) as rules:
+            read = read_size_rule(self.manifest, rules)
         if read.problem:
             self._emit(ticket, "warning", f"size rule not applied — {read.problem}")
             return None
@@ -6702,10 +6704,12 @@ class JobRunner:
                        sizing: bool = False) -> AgentContext:
         """One pass's context. THE PROJECT'S RULES COME FROM THE COMMIT THE JOB STARTED FROM (#5):
         not from the shared base clone, which can be behind the forge, and not from the job's
-        working tree, where a repair pass would read what the change itself wrote (`base_rules`)."""
+        working tree, where a repair pass would read what the change itself wrote (`base_rules`).
+        When git cannot read that commit both this and `_review_constraints` fall back to the same
+        operator clone, never to the agent-writable tree, and the log says so."""
         tree = ws.host_path if ws is not None and ws.host_path is not None else self.repo_path
         with base_rules.as_the_base_has_them(ws, self.manifest, getattr(self, "_profile", None),
-                                             otherwise=tree) as rules:
+                                             otherwise=self.repo_path) as rules:
             return self._context_under(rules, tree, ticket, ws, sizing=sizing)
 
     def _context_under(self, rules: Path, tree: Path, ticket: Ticket, ws: Workspace | None, *,

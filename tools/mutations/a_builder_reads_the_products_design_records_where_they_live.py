@@ -104,7 +104,7 @@ MUTATIONS = [
 
     # ── 5. moved, read once ──────────────────────────────────────────────────────────────────────
     ("a record moved to the context repository is read twice", CONTEXT,
-     "        if p.name in moved:\n"
+     "        if name in moved:\n"
      "            _dropped(trace, \"docs.constraints\", relative, REPLACED,\n",
      "        if False:\n"
      "            _dropped(trace, \"docs.constraints\", relative, REPLACED,\n"),
