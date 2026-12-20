@@ -640,6 +640,25 @@ def build_trigger(project=None):
     return AcmeTrigger()
 
 
+# ── document source ──────────────────────────────────────────────────────────────────────────────
+
+class AcmeDocumentSource:
+    """A stranger's document source row: it ingests nothing and says so."""
+
+    kind = "acme"
+
+    def ingest(self, project, *, root=None, **kw):
+        from beeverforge.product.documents.ingest import Report
+        from beeverforge.product.key import product_key
+
+        return Report(product=product_key(project))
+
+
+def build_document_source(project=None, config=None, **_kw):
+    BUILT.append(("document_source", "acme"))
+    return AcmeDocumentSource()
+
+
 def make_identity():
     return AcmeIdentity()
 
@@ -798,6 +817,7 @@ ENTRY_POINTS = {
     "embed.acme": "build_embedder",
     "knowledge_source.acme": "build_knowledge_source",
     "trigger.acme": "build_trigger",
+    "document_source.acme": "build_document_source",
     "preview.acme": "preview_row",
 }
 

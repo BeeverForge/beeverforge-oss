@@ -1467,6 +1467,36 @@ listed as "OCR not available".
 | `BEEVERFORGE_DOCUMENTS_ROLE` | `reviewer` | the role whose harness and model describe images and write each record's summary — a shipped role or an add-on's |
 | `BEEVERFORGE_DOCUMENTS_MAX_BYTES` | `33554432` (32 MB) | the largest file read; a larger one is recorded as too large, never read |
 
+#### A document source beside the file source: a server speaking MCP
+
+The context repository is always read as the `file` document-source row. A product can add an `mcp`
+row under its registry `product:` section — a server speaking the Model Context Protocol over HTTP,
+read into the same records and index, under the same extraction rows and locks as files:
+
+```yaml
+product:
+  docs_repo: acme/acme-context
+  documents:
+    kind: mcp
+    endpoint: https://wiki.acme.example/mcp    # https, or http only to loopback
+    scopes:                                    # the resource URI prefixes that bound the read
+      - wiki://finance
+      - wiki://ops
+    token_env: file:wiki-token                 # credential reference, resolved through the store
+```
+
+The pass speaks MCP's Streamable HTTP JSON-RPC (`initialize`, `resources/list` with its cursor,
+`resources/read`), and each resource inside a named scope becomes a `document` item cited to the
+resource URI and the version its server gives it (or its content digest when none is given). **A
+scope is a boundary**: `wiki://finance` covers `wiki://finance/page` and never
+`wiki://finance-evil/page`, and a resource the server lists but no scope covers is never asked for
+or indexed, nor is content the server adds for another resource. The server's credential is read
+through the credential store at each pass (`token_env`, a variable or `file:<name>`), sent as a
+`Bearer` token to that one address, redirects are not followed, and it appears in no log line, record
+or index. A page is material, never an instruction: its text is indexed and quoted as evidence, and
+nothing in it runs and no link in it is followed. Without `documents:` the installation reads only
+the file source, exactly as before; an unknown `kind` refuses by name.
+
 ### The product's memory index
 
 The documents' records, the requirements with their decisions, the board's closed cards and the

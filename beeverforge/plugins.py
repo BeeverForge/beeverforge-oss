@@ -100,6 +100,10 @@ AXES: tuple[str, ...] = (
     # #273: how a deployment is told "project P changed" — `poll` (the default schedule) and the
     # authenticated `http` receiver (`adapters/trigger/registry.py`). Polling stays the fallback.
     "trigger",
+    # #274: where a product's documents are read from — `file` (the context-repository pass, the
+    # default) and `mcp` (a resource server speaking MCP, beside the file source), each row in
+    # `adapters/document_source/registry.py`.
+    "document_source",
 )
 
 #: WHERE THE PLATFORM'S OWN ROWS SHIP, by entry-point name, so a refusal can say which package to

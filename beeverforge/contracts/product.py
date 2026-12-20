@@ -45,6 +45,24 @@ class ProductKnowledge(BaseModel):
     names_person: bool = False
 
 
+class ProductDocuments(BaseModel):
+    """`product.documents:` — the document source beside the file source (#274).
+
+    The context repository is always read as the `file` row. A product that reads another document
+    source configures it here: `kind: mcp` names a server speaking MCP over HTTP, `endpoint` its
+    address, `scopes` the resource URI prefixes that bound what may be read (nothing outside them
+    is read, even when the server lists it), and `token_env` the credential reference for the
+    server's bearer token, resolved through the credential store at each pass and never written to
+    a log, a record or an index."""
+
+    model_config = ConfigDict(frozen=True)
+
+    kind: str = "file"
+    endpoint: str = ""
+    scopes: list[str] = Field(default_factory=list)
+    token_env: str = ""
+
+
 class ProductConfig(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
@@ -149,6 +167,7 @@ class ProductConfig(BaseModel):
     #: the deployment switched the `beeverforge-knowledge` row on; None, and that row is not asked
     #: for this product, which its facts say in one line.
     knowledge: ProductKnowledge | None = None
+    documents: ProductDocuments | None = None
 
     @model_validator(mode="before")
     @classmethod
@@ -167,6 +186,8 @@ class ProductConfig(BaseModel):
         written = handler(self)
         if isinstance(written, dict) and written.get("knowledge", "") is None:
             written.pop("knowledge")
+        if isinstance(written, dict) and written.get("documents") is None:
+            written.pop("documents", None)
         return written
 
 

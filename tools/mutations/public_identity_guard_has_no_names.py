@@ -223,10 +223,9 @@ MUTATIONS = [
     # loader for is written into it.
     # re-pinned 2026-10-18 (#742): `credential_store` joined the sentence and it reflowed
     ("the document claims an axis the registries do not ask the loader for", DOC,
-     # re-pinned 2026-12-20: `trigger` (#273) joined the sentence and moved its line breaks
-     "  `notifier`, `preview`, `role`, `session_store`, `token_pool`, `tracker` and `trigger` — spelled",
-     "  `notifier`, `preview`, `role`, `sandbox`, `session_store`, `token_pool`, `tracker` and "
-     "`trigger` — spelled",
+     # re-pinned 2026-12-20: `trigger` (#273) and `document_source` (#274) joined the sentence
+     "  `knowledge_source`, `metrics`, `notifier`, `preview`, `role`, `session_store`, `token_pool`,\n  `tracker` and `trigger` — spelled exactly so in the entry-point name.",
+     "  `knowledge_source`, `metrics`, `notifier`, `preview`, `role`, `sandbox`, `session_store`, `token_pool`,\n  `tracker` and `trigger` — spelled exactly so in the entry-point name.",
      DOCGUARD),
 
     ("the doctrine exclusion grows to swallow the extensibility document", DOCGUARD,

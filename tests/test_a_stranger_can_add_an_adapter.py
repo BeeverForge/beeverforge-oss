@@ -380,6 +380,10 @@ PROBES = {
     # #273: a stranger's way of being told "project P changed".
     "trigger": lambda p: __import__("beeverforge.adapters.trigger.registry", fromlist=["x"])
     .build_trigger("acme", project=p),
+    # #274: a stranger's document source beside the file source.
+    "document_source": lambda p: __import__("beeverforge.adapters.document_source.registry",
+                                            fromlist=["x"]).build_document_source("acme",
+                                                                                   project=p),
 }
 
 

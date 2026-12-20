@@ -87,6 +87,7 @@ two*. Where an axis has one implementation, the table says so.
 | telemetry | SQLite, null, in-memory | SQLite when `BEEVERFORGE_METRICS_SINK=sqlite` (the compose file sets it), null otherwise; DynamoDB is an add-on row |
 | events | file journal, stdout, tee, in-memory, null | the file journal is the local default |
 | trigger | poll, http | `poll` is the default three-minute schedule; `http` adds an authenticated `POST /hooks/project-changed` receiver for "project P changed" and keeps polling as the fallback |
+| document source | file, mcp | `file` reads the context repository (the default); `mcp` reads resources of the named `product.documents.scopes` from a server speaking MCP over HTTP, beside the file source, into the same document store and index |
 
 The Jira and Azure DevOps adapters have each run against a live instance, under the former
 name. Jira, on 2026-08-05: a ticket

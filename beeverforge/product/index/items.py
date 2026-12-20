@@ -210,7 +210,16 @@ def from_record(record: DocumentRecord) -> list[Item]:
     grp = f"doc:{record.path}"
     distilled = distillate_of(record.path)
     kind = DOCUMENT if distilled is None else DISTILLATE
-    base = dict(grp=grp, product=record.product, source=record.path,
+    # A RESOURCE SERVER'S DOCUMENT IS CITED TO ITS RESOURCE AND VERSION (#274): its `path` is the
+    # store's key, its `source_uri` the address the reader can name, and every locator carries the
+    # version so a chunk is never cited without it. A file document has neither and reads as before.
+    citation = record.source_uri or record.path
+    version = f"version {record.source_version}" if record.source_version else ""
+
+    def _located(locator: str) -> str:
+        return ", ".join(part for part in (version, locator) if part)
+
+    base = dict(grp=grp, product=record.product, source=citation,
                 audience=narrowest(record.audience), title=record.title or record.path,
                 date=record.date, date_from=record.date_from,
                 requirements=tuple(record.requirements), cards=tuple(record.cards))
@@ -222,11 +231,12 @@ def from_record(record: DocumentRecord) -> list[Item]:
         # not be read, which is the answer, rather than nothing
         words = " ".join(re.split(r"[/_.\-]+", record.path))
         return [Item(id=f"{grp}#0", kind=kind, status=UNREADABLE, origin="not read",
+                     locator=_located(""),
                      text=f"{record.title or record.path} ({words}) — this document exists in the "
                           f"context repository and could not be read: {record.reason}",
                      **base)]
     origin = _read_by(record) if distilled is None else DISTILLED
-    items = [Item(id=f"{grp}#{n}", kind=kind, locator=locator, text=text, origin=origin,
+    items = [Item(id=f"{grp}#{n}", kind=kind, locator=_located(locator), text=text, origin=origin,
                   **base)
              for n, (locator, text) in enumerate(chunks(record.text))]
     if distilled is not None:
@@ -237,7 +247,7 @@ def from_record(record: DocumentRecord) -> list[Item]:
         said = str(decision.text or "").strip()
         if not said:
             continue
-        items.append(Item(id=f"{grp}!d{n}", kind=DECISION, locator=f"decision {n + 1}",
+        items.append(Item(id=f"{grp}!d{n}", kind=DECISION, locator=_located(f"decision {n + 1}"),
                           text=said, origin=f"a model's reading of {origin.split(',')[0]} — not "
                                             f"the document's own words",
                           **{**base, "date": str(decision.date or "") or record.date,

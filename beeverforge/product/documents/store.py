@@ -49,6 +49,10 @@ DIRNAME = "documents"
 RECORDS = "records"
 INDEX = "index.json"
 
+#: The `path` prefix of a document read from a remote resource server (#274) — the one key space
+#: that is not a file under the context repository, so the file pass never prunes it as gone.
+MCP_PREFIX = "mcp/"
+
 #: How long a pass waits for the index's lock — a merge and a write, never a model call.
 INDEX_WAIT_SECONDS = 30.0
 
