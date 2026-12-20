@@ -317,10 +317,10 @@ environments: {}          # map of name → target; e.g. {staging: {...}, prod: 
 # while believing it had one. The loader now says so out loud when a manifest declares them.
 # Use `max_cost_usd` for a real ceiling.
 
-# Bounded review-repair (ADR-0006). On a REJECTED review with actionable findings, the
-# executor gets this many autonomous fix attempts (+ an independent re-review) before the PR
-# is handed to a human. Default 1 (the review is subjective — more rounds risk ping-pong);
-# 0 disables (straight to human). Tune per project.
+# Bounded review-repair (ADR-0006). A criterion the review reads as not met earns this many
+# autonomous builder passes (+ an independent re-review) in either review mode; on a REJECTED
+# review with actionable findings, blocking mode earns them too. Default 1 (the review is
+# subjective — more rounds risk ping-pong); 0 disables (straight to human). Tune per project.
 review_repair_max_attempts: 1
 
 # On-demand e2e (ADR-0008). A ticket with the `e2e_label` isn't implemented — the platform
@@ -343,11 +343,13 @@ post_merge_deploy:
 > a human, so the common case (a fixable rejection) self-heals and the floor-at-merge queue
 > keeps flowing. The cap is the anti-ping-pong mechanism; raise it only if usage shows it helps.
 >
-> **It requires `review_mode: blocking`, and the default is `advisory`.** Under `advisory` the
-> review is reported and never gates, so a rejection has nothing to react to and this loop never
-> runs — on default settings, no ticket has ever self-healed from a rejected review. Documenting
-> the attempt count without the mode that reaches it described a behaviour no default deployment
-> has.
+> **An unmet criterion gets that pass in either review mode (#1300).** A criterion the review
+> reads as not met earns one builder pass with the reviewer's finding even under `advisory`,
+> because the acceptance gate holds the merge for it anyway; what is still not met after it goes
+> to the Tech Lead's pass, not straight to the person who asked for the card. `advisory` keeps
+> its meaning for findings that are not criteria: those stay a comment and trigger no repair.
+> Under `review_mode: blocking`, a rejected review with actionable findings gets the loop as
+> before.
 
 > **`e2e_workflow` — deliberate e2e, not every-PR (ADR-0008).** e2e is heavy, so it comes off
 > the PR CI and runs when you drop an `e2e`-labelled ticket: the platform dispatches the

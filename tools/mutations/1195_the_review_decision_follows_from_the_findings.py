@@ -53,19 +53,19 @@ MUTATIONS = [
      "    for c in _failed_criteria(review):\n"
      "        found.append(f\"- [criterion not met] {c}\")\n",
      ""),
-    ("a review rejected only on a failed criterion is not actionable (the job escalates)",
-     _MACHINE,
-     "    return bool(review.findings) or bool(_failed_criteria(review))",
-     "    return bool(review.findings)"),
+    # RETIRED 2026-12-20: #1300 makes a failed criterion earn a repair pass in either mode;
+    # `_actionable_review` no longer decides that case, so the cut has no failing test here
+    # (the claim is carried by `1300_a_criterion_read_as_not_met_gets_a_pass.py`).
     ("a model-rejected review with only out-of-scope findings is not actionable",
      _MACHINE,
      "    return bool(review.findings) or bool(_failed_criteria(review))",
      "    return any(f.in_scope for f in review.findings) or bool(_failed_criteria(review))"),
     ("the review repair runs in advisory mode too",
      _MACHINE,
-     "                    not advisory\n"
-     "                    and result.review.decision == \"rejected\"",
-     "                    result.review.decision == \"rejected\""),
+     "    if advisory:\n"
+     "        return False\n",
+     "    if advisory:\n"
+     "        return review.decision == \"rejected\"\n"),
     ("the body does not show the model's word beside a different computed decision",
      _MACHINE,
      "        differs = bool(r.model_decision) and r.model_decision != r.decision",

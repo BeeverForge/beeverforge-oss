@@ -1726,6 +1726,21 @@ def _failed_criteria(review: ReviewResult) -> list[str]:
     return [c.criterion for c in review.acceptance if c.status == "failed"]
 
 
+def _a_review_earns_a_repair(review: ReviewResult, *, advisory: bool) -> bool:
+    """Whether the review-repair loop runs (ADR-0006): in blocking mode a rejection with
+    something actionable, and in either mode a criterion the review read as not met (#1300).
+
+    Advisory review still keeps its meaning for findings that are not criteria: a rejection made
+    only of those is a comment a person reads, not a builder pass."""
+    if not_a_verdict(review):
+        return False
+    if _failed_criteria(review):
+        return True
+    if advisory:
+        return False
+    return review.decision == "rejected" and _actionable_review(review)
+
+
 # The bot marks a ticket it is actively working with this label (a GitHub App can't be an issue
 # assignee). Added on pickup; removed the moment the job leaves a working state (parked/done).
 #
@@ -3735,17 +3750,18 @@ class JobRunner:
                 if not_a_verdict(result.review):
                     return self._unfinished_review_hold(ticket, owner, ws, branch, result)
                 # ADR-0014: in ADVISORY mode the findings are posted to the PR (below) as a comment
-                # for a human — they never trigger the repair loop or block the merge. The
-                # deterministic gates + the executor's own TDD are the quality floor.
-                # Review-repair loop (ADR-0006, BLOCKING only): a REJECTED review with actionable
-                # findings earns a bounded autonomous fix — feed the findings to the executor,
-                # re-run every gate, and take an INDEPENDENT re-review — before handing to a human.
+                # for a human — they never block the merge, and findings that are not criteria
+                # never trigger the repair loop. The deterministic gates + the executor's own TDD
+                # are the quality floor.
+                # Review-repair loop (ADR-0006, and #1300): a REJECTED review with actionable
+                # findings earns a bounded autonomous fix in blocking mode; a criterion the
+                # review read as not met earns one in either mode — feed the findings to the
+                # executor, re-run every gate, and take an INDEPENDENT re-review — before handing
+                # to a human (or to the Tech Lead's pass at the merge gate).
                 rev_attempts = 0
                 while (
-                    not advisory
-                    and result.review.decision == "rejected"
+                    _a_review_earns_a_repair(result.review, advisory=advisory)
                     and rev_attempts < self.manifest.review_repair_max_attempts
-                    and _actionable_review(result.review)
                     and not self._over_cost_ceiling(total_cost)
                 ):
                     rev_attempts += 1
