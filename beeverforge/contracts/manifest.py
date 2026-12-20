@@ -695,6 +695,11 @@ class Manifest(BaseModel):
     e2e_label: str = "e2e"
     e2e_workflow: str | None = None  # e.g. "e2e.yml"
 
+    #: THE NAME OF THE DATE FIELD `card_forecast` WRITES ON THE PROJECT'S BOARD (#511): a GitHub
+    #: Projects date field, named by the project, never created by the platform. Absent (the
+    #: default) turns the action off — it writes nothing and says why.
+    forecast_field: str | None = None
+
     # PR merge posture (ADR-0001 D-12). Default is human-on-PR: the bot opens the PR,
     # posts the review, requests reviewers, and stops. `auto` lets the bot merge when
     # the review is not rejected, all validations pass, and no touched component is

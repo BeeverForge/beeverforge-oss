@@ -284,6 +284,10 @@ components: {}
 # A ticket labelled `e2e` makes the platform DISPATCH this workflow, watch it, and report
 # pass/fail on the ticket — instead of running heavy e2e on every PR. Omit if not used.
 # e2e_workflow: e2e.yml
+# forecast_field: "Expected finish"
+#   # default none — the name of a DATE field on this project's GitHub Projects board that the
+#   # `card_forecast` action writes an expected date into. Absent, the action writes nothing and
+#   # says why; it never creates the field and never posts a comment.
 
 # ── Docs fed to the agent as context ─────────────────────────────────────────
 docs:

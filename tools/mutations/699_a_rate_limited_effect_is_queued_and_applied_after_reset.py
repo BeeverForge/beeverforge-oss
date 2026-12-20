@@ -260,6 +260,8 @@ MUTATIONS = [
      "(test_a_rate_limited_board_move_on_the_github_row_is_queued, and "
      "test_the_doors_move_a_limited_board_refuses_is_a_failed_effect_and_nothing_else_is_written)",
      "beeverforge/adapters/tracker/github_project.py",
+     '            limited = rate_limited(p, f"the board move of issue {issue_number} to {name!r} met "\n'
+     "                                      \"the forge's rate limit\")\n"
      "            if limited is not None:\n                raise limited\n",
      ""),
 
