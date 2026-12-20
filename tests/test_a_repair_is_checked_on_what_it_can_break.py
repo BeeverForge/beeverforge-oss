@@ -269,11 +269,13 @@ def test_a_gate_that_stayed_green_waits_for_the_whole_run(shop, tmp_path):
 def test_a_park_after_a_scoped_check_says_what_was_run(shop, tmp_path):
     agent = _Agent(_pricing(7), _pricing(8))
 
-    result, ran, _, _ = _job(shop, tmp_path, agent, repair_max_attempts=1)
+    result, ran, _, sink = _job(shop, tmp_path, agent, repair_max_attempts=1)
 
     assert ran == ["whole", ["tests/test_pricing.py"]], "a red on its own tests needs no more"
     assert result.state is JobState.ON_HOLD
-    assert "`test` exited 1, on 1 of its tests and test files, 1 failing test:" in result.note
+    assert "`test` exited 1:\n\n" in result.note and ", on " not in result.note, result.note
+    assert result.validations[0].ran_only == ["tests/test_pricing.py"]
+    assert "only the tests the repair can have changed" in _said(sink)[-1]
 
 
 def test_a_job_gives_a_repair_five_tries_unless_the_project_says_otherwise(shop, tmp_path):

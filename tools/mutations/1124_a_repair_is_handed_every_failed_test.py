@@ -19,7 +19,7 @@ MUTATIONS = [
     ("the brief carries the last 40 lines", MACHINE,
      "{v.failures or v.output_tail}", "{v.output_tail}"),
     ("the journal keeps the tail alone", MACHINE,
-     '                    kept["failures"] = whole\n', "                    pass\n"),
+     '                kept["failures"] = whole\n', "                pass\n"),
     ("the failures cross the engine with the result", RUN,
      'failures: str = Field(default="", exclude=True, repr=False)',
      'failures: str = Field(default="", repr=False)'),
@@ -46,7 +46,12 @@ MUTATIONS = [
      '    said = (f"[cut to {MOST_CHARS} characters: every failed test',
      '    said = (f"[every failed test'),
     ("with a thousand failures the names are cut too", SAID,
-     "    if most >= _LEAST_OF_ONE:\n", "    if True:\n"),
+     "    if most >= _LEAST_OF_ONE:\n"
+     "        fitted = [_without_its_middle(t, most) for t in texts]\n"
+     "        if all(len(one) <= most for one in fitted):\n",
+     "    if True:\n"
+     "        fitted = [_without_its_middle(t, most) for t in texts]\n"
+     "        if True:\n"),
     ("with a thousand failures not one is shown", SAID,
      "if i < whole_ones else name", "if False else name"),
     ("the names that overflow are sliced off the end of the text, the summary with them", SAID,
@@ -58,4 +63,10 @@ MUTATIONS = [
      "_and_more(failed - named), summary])", "_and_more(0), summary])"),
     ("a long summary takes the room of the failures", SAID,
      "    if len(summary) > MOST_CHARS // 4:\n", "    if False:\n"),
+    ("a test name longer than its share pushes the output past the cap", SAID,
+     "        if all(len(one) <= most for one in fitted):\n",
+     "        if True:\n"),
+    ("the card's gate line counts its failed tests, so its format changes", MACHINE,
+     '        blocks.append(f"`{v.name}` exited {v.exit_code}:\\n\\n{body}")',
+     '        blocks.append(f"`{v.name}` exited {v.exit_code}, 1 failing test:\\n\\n{body}")'),
 ]

@@ -69,7 +69,11 @@ def _fitted(told: list[str], summary: str) -> str:
     room = MOST_CHARS - len(summary) - len(said) - 2 - len(texts)
     most = _the_most_of_one(texts, room)
     if most >= _LEAST_OF_ONE:
-        return "\n".join([said, *(_without_its_middle(t, most) for t in texts), summary])
+        fitted = [_without_its_middle(t, most) for t in texts]
+        if all(len(one) <= most for one in fitted):
+            return "\n".join([said, *fitted, summary])
+        # a test's name longer than the share it was given cannot be cut to it: the names are
+        # fitted by count instead, as they are when there are too many of them
     # so many failed that a piece of each says nothing: each by its name, and some of the first
     names = [t.partition("\n")[0] for t in texts]
     if sum(map(len, names)) > room:

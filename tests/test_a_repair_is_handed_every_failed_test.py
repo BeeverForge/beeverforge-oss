@@ -88,6 +88,8 @@ def test_the_card_still_gets_the_short_tail(repo, tmp_path):  # noqa: F811
     assert result.state is JobState.ON_HOLD
     assert len(result.validations[0].output_tail.splitlines()) == 40
     assert len(result.note.splitlines()) < 30
+    assert "`test` exited 1:\n\n    $ " in result.note, result.note
+    assert ", on " not in result.note and "failing test" not in result.note, result.note
 
 
 def test_the_failures_do_not_cross_the_engine(repo, tmp_path):  # noqa: F811
@@ -204,6 +206,24 @@ def test_so_many_failures_that_their_names_overflow_keep_the_summary_and_count_w
     assert len(named) + left_out == total
     assert "every failed test is named" not in said
     assert f"{' short test summary info ':=^80}" in said
+    assert said.endswith(f"{last:=^80}"), "the run's last line is gone"
+
+
+def test_a_test_name_longer_than_its_share_never_pushes_the_output_past_the_cap():
+    """The first line of a failure is kept whole; when the names alone overflow, they are cut by
+    count and the summary and last line stay."""
+    name = "test_{:04}_" + "x" * 700
+    parts = [f"____ {name.format(n)} ____\n\nboom\n"
+             f"E   assert {name.format(n)} is the last line\n" for n in range(60)]
+    summary = "".join(f"FAILED test_a.py::{name.format(n)} - assert 0\n" for n in range(60))
+    last = " 60 failed in 1.00s "
+
+    said = failures_said(_output(*parts, summary=summary, last=last))
+
+    named = [n for n in range(60) if f" {name.format(n)} " in said]
+    left_out = int(re.search(r"and (\d+) more failed tests are not named", said).group(1))
+    assert len(said) <= MOST_CHARS
+    assert 0 < len(named) < 60 and len(named) + left_out == 60
     assert said.endswith(f"{last:=^80}"), "the run's last line is gone"
 
 

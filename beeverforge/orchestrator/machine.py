@@ -389,12 +389,6 @@ _GATES_NAMED = 3
 _GATE_TAIL_LINES = 5
 _GATE_LINE_CHARS = 160
 _GATE_TAIL_CHARS = 400
-#: How many failing tests a park note names for one gate; the rest are counted.
-_TESTS_NAMED = 3
-#: What the journal keeps of a gate that failed (#1250): so many test names, and so many characters
-#: of the end of what it printed, which is where a runner says why.
-GATE_EVENT_TESTS = 50
-GATE_EVENT_TAIL_CHARS = 4000
 
 
 def _failing_gates(validations: list[ValidationResult]) -> list[ValidationResult]:
@@ -424,22 +418,11 @@ def _gate_tail(v: ValidationResult, secrets: tuple[str, ...] = ()) -> list[str]:
     return lines
 
 
-def _tests_named_failing(output: str) -> tuple[list[str], int]:
-    """`(the failing tests a gate's output names, in its order; how many it says failed)` (#1250).
-
-    FOR A READER, so a partial list is worth having and its count says how partial. What DECIDES
-    something on the failing tests reads `_failing_tests`, which refuses a list that may be cut."""
-    named = list(dict.fromkeys(base_red.test_id(m.group(1), m.group(2) or "")
-                               for m in _FAILED_TEST.finditer(output)))
-    return named, max(len(named), sum(int(n) for n in _COUNTED.findall(output))) if named else 0
-
-
 def _failing_gates_said(validations: list[ValidationResult],
                         secrets: tuple[str, ...] = ()) -> str:
-    """Each failing blocking gate for a park note (#11): its role, its exit code, the tests it names
-    as failing (#1250), its command and the last lines it printed, as an indented code block — so an
-    `@name` or a `#12` in the output notifies nobody on a forge that renders markdown, and a
-    backtick in it cannot end a span.
+    """Each failing blocking gate for a park note (#11): its role, its exit code, its command and
+    the last lines it printed, as an indented code block — so an `@name` or a `#12` in the output
+    notifies nobody on a forge that renders markdown, and a backtick in it cannot end a span.
 
     AND EVERY `#12` IS WRITTEN `card 12` (`without_mentions`): the card may be a Jira or an Azure
     Boards item, whose comment does not read an indent as code, and on Azure `#12` links a work
@@ -450,15 +433,9 @@ def _failing_gates_said(validations: list[ValidationResult],
         command = [f"$ {ln}"[:_GATE_LINE_CHARS] for ln in
                    (_withheld(v.command, secrets).splitlines() or [""])]
         printed = _gate_tail(v, secrets) or ["(it printed nothing)"]
-        tests, count = _tests_named_failing(_withheld(v.output_tail, secrets))
-        shown = [test[:_GATE_LINE_CHARS] for test in tests[:_TESTS_NAMED]]
-        if count > len(shown) and shown:
-            shown.append(f"…and {count - len(shown)} more")
-        lines = [without_mentions(ln) for ln in [*shown, *command, *printed]]
+        lines = [without_mentions(ln) for ln in [*command, *printed]]
         body = "\n".join(f"    {ln}" for ln in lines)
-        failing_tests = f", {count} failing test{'s' if count > 1 else ''}" if shown else ""
-        blocks.append(f"`{v.name}` exited {v.exit_code}{_ran_only_said(v)}{failing_tests}:"
-                      f"\n\n{body}")
+        blocks.append(f"`{v.name}` exited {v.exit_code}:\n\n{body}")
     if len(failing) > _GATES_NAMED:
         blocks.append(f"…and {len(failing) - _GATES_NAMED} more failing gate(s); the journal "
                       f"holds every one.")
@@ -8009,17 +7986,10 @@ class JobRunner:
                 advisory=advisory, unrunnable=unrunnable,
             )
             results.append(vr)
-            # WHAT A RED GATE SAID, KEPT (#1250): the command and `exit_code: 1` named nothing a
-            # person could act on, and the branch may never be pushed, so nobody could run it again
+            # THE FAILED SECTION, KEPT: whole, withheld before any cut splits a credential
             kept = {}
-            if rc != 0:
-                said = _withheld(out, reach())   # whole, before any cut splits a credential
-                tests, count = _tests_named_failing(said)
-                kept = {"output_tail": "\n".join(said.splitlines()[-40:])[-GATE_EVENT_TAIL_CHARS:],
-                        **({"failing_tests": tests[:GATE_EVENT_TESTS], "failing_count": count}
-                           if tests else {})}
-                if whole := failures_said(said):
-                    kept["failures"] = whole
+            if rc != 0 and (whole := failures_said(_withheld(out, reach()))):
+                kept["failures"] = whole
             self._emit(
                 ticket, "validation",
                 f"{name}: {'PASS' if vr.passed else ('COULD NOT RUN' if unrunnable else 'FAIL')}"
