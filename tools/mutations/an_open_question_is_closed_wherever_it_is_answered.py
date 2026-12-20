@@ -54,13 +54,12 @@ MUTATIONS = [
      "    return said\n"),
 
     ("the form's row records the answer and leaves the question", CATALOG,
-     "                proj, by.id, via=getattr(module, \"_via\", \"api\")) else ([], {})\n",
-     "                proj, by.id, via=getattr(module, \"_via\", \"api\")) and False else ([], {})\n"),
+     '            proj, module, num, said, language=lang) if _a_product_admin(proj, by) else ([], {})\n',
+     '            proj, module, num, said, language=lang) if _a_product_admin(proj, by) and False else ([], {})\n'),
 
     ("somebody who may not decide spends a model call", CATALOG,
-     "            proj, module, num, said, language=lang) if may_act(\n"
-     "                proj, by.id, via=getattr(module, \"_via\", \"api\")) else ([], {})\n",
-     "            proj, module, num, said, language=lang)\n"),
+     '            proj, module, num, said, language=lang) if _a_product_admin(proj, by) else ([], {})\n',
+     '            proj, module, num, said, language=lang)\n'),
 
     ("the form's row leaves the needs-action conversation as it was", CATALOG,
      "                                                  by=by.id) if settles and result.ok else \"\")\n",

@@ -80,7 +80,7 @@ MUTATIONS = [
      "frozenset({\"box_gate\", \"box_proof\", \"quality_floor\"})",
      TEST + "::test_a_project_before_its_code_has_no_restore"),
     ("any door may run the repository's commands", ROWS,
-     "    if restore is True and not (by.via == \"cli\" and by.admin):\n", "    if False:\n",
+     '    if restore is True and not (by.via == "cli" and by.has_role("admin")):\n', '    if False:\n',
      SHELL),
     ("a word that is not true or false runs nothing and says nothing", ROWS,
      "by: Actor, restore: bool = False) -> Outcome:\n",
