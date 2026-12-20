@@ -13891,6 +13891,7 @@ def _options_asked(options: object) -> dict[str, object]:
         else:
             raise ValueError("`options` is a mapping, a JSON object or key=value items")
         pairs = []
+        seen: set[str] = set()
         for place, item in enumerate((str(i).strip() for i in items), start=1):
             if not item:
                 continue
@@ -13902,8 +13903,153 @@ def _options_asked(options: object) -> dict[str, object]:
                                      f"environment or the credential store and name it with "
                                      f"token_env")
                 raise ValueError(f"item {place} in `options` is not key=value")
+            key = str(key).strip()
+            if key in seen:
+                raise ValueError(f"`options` names {key!r} twice, and only one value can be kept")
+            seen.add(key)
             pairs.append((key, value))
     return {str(k).strip(): v for k, v in pairs}
+
+
+def _clearing(value: object) -> bool:
+    """Whether an option value asks for the key to be REMOVED: the literal spelling `null` from a
+    shell (`token_env=null`), so a project switches between a token and the workload identity
+    without editing the registry file (#213). A JSON `null` in a mapping stays what it was — too
+    often a missing form field — and is refused as an empty value."""
+    return isinstance(value, str) and value.strip().lower() == "null"
+
+
+def _axis_options_write(kind: str, axis: str, asked: dict[str, object],
+                        held: dict[str, str]) -> tuple[dict[str, str | None], list[str]]:
+    """Validate and shape an options mapping for one axis of a tracker or forge `kind` (#213).
+
+    Returns `(write, cleared)`: `write` maps each key to the string the registry holds, or `None`
+    when the key is to be removed; `cleared` lists those keys. Raises `ValueError` naming the key
+    and never repeating a credential-shaped value."""
+    import json
+
+    from beeverforge.adapters.tracker.registry import settable_options as tracker_options
+
+    accepted = (tracker_options(kind) if axis == "tracker" else
+                __import__("beeverforge.adapters.forge.registry", fromlist=["settable_options"])
+                .settable_options(kind))
+    for key, value in asked.items():
+        said = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+        if _A_CREDENTIAL.search(key):
+            raise ValueError("an option's name has the shape of a credential, and the registry "
+                             "never holds one — keep it in the environment or the credential "
+                             "store and name it with token_env")
+        if _A_CREDENTIAL.search(said):
+            raise ValueError(f"the value given for {key!r} has the shape of a credential, and "
+                             f"the registry never holds one — keep it in the environment or the "
+                             f"credential store and name it with token_env")
+    if not accepted:
+        raise ValueError(f"the {kind} {axis} declares no options this action sets")
+    write: dict[str, str | None] = {}
+    cleared: list[str] = []
+    for key, value in asked.items():
+        if key != "token_env" and _CREDENTIAL_KEY.search(key):
+            raise ValueError(f"{key!r} would hold a credential, and the registry never holds "
+                             f"one — keep it in the environment or the credential store and "
+                             f"name it with token_env")
+        if key not in accepted:
+            raise ValueError(f"{key!r} is not an option the {kind} {axis} reads (it reads "
+                             f"{', '.join(sorted(accepted))})")
+        if _clearing(value):
+            write[key] = None
+            cleared.append(key)
+            continue
+        write[key] = _option_value(key, accepted[key], value, held)
+    return write, cleared
+
+
+def _box_env_names(value: object) -> list[str]:
+    """`box.env` from a list, a JSON list or a comma-separated string — trimmed names, no
+    duplicates; raises `ValueError` naming what is wrong without repeating a credential."""
+    import json as _json
+
+    if isinstance(value, str):
+        text = value.strip()
+        if text.startswith("["):
+            try:
+                value = _json.loads(text)
+            except ValueError:
+                raise ValueError("`env` is not a JSON list of environment variable names") from None
+        else:
+            value = [part for part in text.split(",")]
+    if not isinstance(value, list | tuple):
+        raise ValueError("`env` is a list of environment variable NAMES, or names separated by "
+                         "commas")
+    out: list[str] = []
+    for item in value:
+        name = str(item).strip()
+        if not name:
+            continue
+        if _A_CREDENTIAL.search(name) or not _A_VARIABLE.fullmatch(name):
+            raise ValueError("`env` must name environment variable NAMES — letters, digits and "
+                             "_ only, never a value")
+        if name not in out:
+            out.append(name)
+    return out
+
+
+def _box_options_write(held: object, asked: dict[str, object], *,
+                       allow_image: bool = False) -> tuple[dict[str, object], list[str]]:
+    """Validate and shape box options for `project_set_box_options` and `project_add` (#213).
+
+    `held` is the `BoxConfig` in force (or None). Returns `(values, cleared)`: `values` are the
+    values to write into the `box:` block, `cleared` the keys to remove. Raises `ValueError`
+    naming the key and never echoing a credential-shaped value."""
+    import json
+
+    from beeverforge.project_options import BOX_OPTION_FIELDS
+
+    keys = set(BOX_OPTION_FIELDS) | ({"image"} if allow_image else set())
+    old = (held.model_dump(mode="json") if held is not None else {})
+    values: dict[str, object] = {}
+    cleared: list[str] = []
+    for key, value in asked.items():
+        said = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+        if _A_CREDENTIAL.search(key):
+            raise ValueError("an option's name has the shape of a credential, and the registry "
+                             "never holds one — keep it in the environment or the credential "
+                             "store and name it with token_env")
+        if _A_CREDENTIAL.search(said):
+            raise ValueError(f"the value given for {key!r} has the shape of a credential, and "
+                             f"the registry never holds one — keep it in the environment or the "
+                             f"credential store and name it with token_env")
+        if key == "image" and not allow_image:
+            raise ValueError("`image` has its own verb — project_set_box_image — and is not an "
+                             "option of project_set_box_options")
+        if key not in keys:
+            raise ValueError(f"{key!r} is not an option a project's box has (it takes "
+                             f"{', '.join(sorted(keys))})")
+        if key == "env":
+            if _clearing(value) or value == "" or value == [] or value == ():
+                if old.get("env"):
+                    cleared.append(key)
+                continue
+            values[key] = _box_env_names(value)
+            continue
+        if _clearing(value) or (isinstance(value, str) and not value.strip()):
+            cleared.append(key)
+            continue
+        if not isinstance(value, str):
+            raise ValueError(f"`{key}` is text, not a {type(value).__name__}")
+        text = value.strip()
+        if any(ord(ch) < 32 for ch in text):
+            raise ValueError(f"`{key}` must be text without control characters")
+        if key == "setup_identity_env":
+            if not _A_VARIABLE.fullmatch(text):
+                raise ValueError("`setup_identity_env` must be an environment variable NAME")
+        if key == "pull_credential":
+            if not (_A_VARIABLE.fullmatch(text) or _A_STORED_NAME.fullmatch(text)):
+                raise ValueError("`pull_credential` names a stored secret as a bare variable "
+                                 "name, `env:<NAME>` or `file:<name>` — never a value")
+        if key == "pull_username" and not text:
+            raise ValueError("`pull_username` is empty — give it a user name")
+        values[key] = text
+    return values, cleared
 
 
 def _held_stage_map(key: str, held: object) -> dict[str, str]:
@@ -14039,10 +14185,18 @@ def _option_value(key: str, shape: str, value: object, held: dict[str, str]) -> 
     return text
 
 
+def _wants_dry_run(value: object) -> bool:
+    """`dry_run` as a yes or no — `False` when omitted; `ValueError` for anything else."""
+    said = _either(value)
+    return bool(said) if said is not None else False
+
+
 async def _project_set_tracker_options(*, project: str, by: Actor, options: object = None,
-                                       ) -> Outcome:
+                                       dry_run: object = False) -> Outcome:
     """Set a project's tracker options — the ones its tracker's row declares it reads — merged
-    into what is held, and answering which were set. A stage map is merged stage by stage.
+    into what is held, and answering which were set. A stage map is merged stage by stage; a
+    value of `null` (or nothing) removes that option, so a credential can be switched without
+    editing the file; `dry_run` shows the diff and writes nothing (#213).
 
     DECIDED BEFORE ANYTHING IS WRITTEN, AND EVERY REFUSAL IS `INVALID`, ONE SENTENCE ENDING
     "nothing was changed". FIRST, ANYTHING WITH A CREDENTIAL'S SHAPE, in a key or a value, before
@@ -14071,43 +14225,24 @@ async def _project_set_tracker_options(*, project: str, by: Actor, options: obje
 
     kind = (found.tracker.kind or "").strip().lower()
     try:
+        dry = _wants_dry_run(dry_run)
         asked = _options_asked(options)
     except ValueError as exc:
         return no(str(exc))
     if not asked:
         return no("say at least one in `options`, as key=value")
-    for key, value in asked.items():
-        said = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
-        if _A_CREDENTIAL.search(key):
-            return no("an option's name has the shape of a credential, and the registry never "
-                      "holds one — keep it in the environment or the credential store and name it "
-                      "with token_env")
-        if _A_CREDENTIAL.search(said):
-            return no(f"the value given for {key!r} has the shape of a credential, and the "
-                      f"registry never holds one — keep it in the environment or the credential "
-                      f"store and name it with token_env")
-    accepted = settable_options(kind)
-    if not accepted:
-        return no(f"the {kind} tracker declares no options this action sets")
     held = dict(found.tracker.options or {})
-    write: dict[str, str] = {}
-    for key, value in asked.items():
-        if key != "token_env" and _CREDENTIAL_KEY.search(key):
-            return no(f"{key!r} would hold a credential, and the registry never holds one — keep "
-                      f"it in the environment or the credential store and name it with token_env")
-        if key not in accepted:
-            return no(f"{key!r} is not an option the {kind} tracker reads (it reads "
-                      f"{', '.join(sorted(accepted))})")
-        try:
-            write[key] = _option_value(key, accepted[key], value, held)
-        except ValueError as exc:
-            return no(str(exc))
+    try:
+        write, cleared = _axis_options_write(kind, "tracker", asked, held)
+    except ValueError as exc:
+        return no(str(exc))
+    accepted = settable_options(kind)
 
     # THE QUEUE IS ONE COLUMN UNDER TWO NAMES (`board/factory.py::with_the_queue`): a held
     # `pickup_status` wins over a map's `todo`, so a map that disagrees would lose in silence
     queue = str(held.get("pickup_status") or "").strip()
     for key, value in write.items():
-        if accepted[key] != "stage_map" or not queue:
+        if value is None or accepted[key] != "stage_map" or not queue:
             continue
         todo = str(json.loads(value).get("todo") or "").strip()
         if todo and todo.casefold() != queue.casefold():
@@ -14116,7 +14251,10 @@ async def _project_set_tracker_options(*, project: str, by: Actor, options: obje
                       f"project_set_board_columns")
 
     trial = found.model_copy(deep=True)
-    trial.tracker.options = {**held, **write}
+    merged = {**held, **{k: v for k, v in write.items() if v is not None}}
+    for key in cleared:
+        merged.pop(key, None)
+    trial.tracker.options = merged
     from beeverforge.adapters.credential.registry import declared_identity
 
     _, problem = declared_identity(trial.tracker.options)
@@ -14127,7 +14265,15 @@ async def _project_set_tracker_options(*, project: str, by: Actor, options: obje
     except ValueError as exc:
         return no(" ".join(str(exc).split()).rstrip("."))
 
-    changed = any(held.get(k) != v for k, v in write.items())
+    differing = {k: v for k, v in write.items() if held.get(k) != v}
+    changed = bool(differing)
+    diff = {f"tracker.options.{k}": {"from": held.get(k), "to": v}
+            for k, v in sorted(differing.items())}
+    names = sorted(write)
+    if dry:
+        return done(f"{project}: would {'set ' if changed else 'leave '}{', '.join(names)} on its "
+                    f"{kind} tracker — nothing was changed", project=project, changed=False,
+                    would_change=changed, dry_run=True, diff=diff, options=names, kind=kind)
     if changed:
         try:
             ProjectRegistry().set_tracker_options(project, dict(write))
@@ -14135,11 +14281,153 @@ async def _project_set_tracker_options(*, project: str, by: Actor, options: obje
             return _no_such_project(project)
         except ValueError as exc:
             return no(" ".join(str(exc).split())[:300])
-    names = sorted(write)
     return done(f"{project}: {', '.join(names)} on its {kind} tracker"
                 + (" — set; the next pass reads them, no restart needed (the registry is read per "
                    "run)" if changed else " — already so, nothing was changed"),
-                project=project, changed=changed, options=names, kind=kind)
+                project=project, changed=changed, diff=diff, options=names, kind=kind)
+
+
+async def _project_set_forge_options(*, project: str, by: Actor, options: object = None,
+                                     dry_run: object = False) -> Outcome:
+    """Set a project's forge options — the workload identity, its client id and the credential
+    variable its forge row declares it reads — through the forge's own row (#213). `dry_run`
+    shows the diff and writes nothing; `null` removes an option so the credential can be switched
+    without editing the registry."""
+    from beeverforge.adapters.credential.registry import declared_identity
+    from beeverforge.adapters.forge.registry import build_forge, forge_kind
+    from beeverforge.registry import ProjectRegistry
+
+    found, bad = _project(project)
+    if bad:
+        return bad
+
+    def no(why: str) -> Outcome:
+        return refused(INVALID, f"{project}'s forge options were not set: {why} — nothing was "
+                                f"changed", project=project)
+
+    kind = (forge_kind(found) or "").strip().lower()
+    try:
+        dry = _wants_dry_run(dry_run)
+        asked = _options_asked(options)
+    except ValueError as exc:
+        return no(str(exc))
+    if not asked:
+        return no("say at least one in `options`, as key=value")
+    held = dict(getattr(found.forge, "options", None) or {})
+    try:
+        write, cleared = _axis_options_write(kind, "forge", asked, held)
+    except ValueError as exc:
+        return no(str(exc))
+
+    trial = found.model_copy(deep=True)
+    from beeverforge.contracts.project import ProviderRef
+
+    if trial.forge is None:
+        trial.forge = ProviderRef(kind=kind, repo=found.tracker.repo, options={})
+    merged = {**held, **{k: v for k, v in write.items() if v is not None}}
+    for key in cleared:
+        merged.pop(key, None)
+    trial.forge.options = merged
+    _, problem = declared_identity(trial.forge.options)
+    if problem:
+        return no(problem)
+    try:
+        build_forge(trial)
+    except ValueError as exc:
+        return no(" ".join(str(exc).split()).rstrip("."))
+
+    differing = {k: v for k, v in write.items() if held.get(k) != v}
+    changed = bool(differing)
+    diff = {f"forge.options.{k}": {"from": held.get(k), "to": v}
+            for k, v in sorted(differing.items())}
+    names = sorted(write)
+    if dry:
+        return done(f"{project}: would {'set ' if changed else 'leave '}{', '.join(names)} on its "
+                    f"{kind} forge — nothing was changed", project=project, changed=False,
+                    would_change=changed, dry_run=True, diff=diff, options=names, kind=kind)
+    if changed:
+        try:
+            ProjectRegistry().set_forge_options(project, dict(write))
+        except KeyError:
+            return _no_such_project(project)
+        except ValueError as exc:
+            return no(" ".join(str(exc).split())[:300])
+    return done(f"{project}: {', '.join(names)} on its {kind} forge"
+                + (" — set; the next pass reads them, no restart needed (the registry is read per "
+                   "run)" if changed else " — already so, nothing was changed"),
+                project=project, changed=changed, diff=diff, options=names, kind=kind)
+
+
+async def _project_set_box_options(*, project: str, by: Actor, options: object = None,
+                                   dry_run: object = False) -> Outcome:
+    """Set a project's box options besides `image` — `env`, `cache_volume`, `network`, `cpus`,
+    `memory`, `pull_credential`, `pull_username`, `setup_identity_env` — validated against
+    `BoxConfig` and the rules the box actually applies (#213). `dry_run` shows the diff and writes
+    nothing; an empty value or `null` clears the option."""
+    from beeverforge.contracts.project import BoxConfig
+    from beeverforge.registry import ProjectRegistry
+
+    found, bad = _project(project)
+    if bad:
+        return bad
+
+    def no(why: str) -> Outcome:
+        return refused(INVALID, f"{project}'s box options were not set: {why} — nothing was "
+                                f"changed", project=project)
+
+    try:
+        dry = _wants_dry_run(dry_run)
+        asked = _options_asked(options)
+    except ValueError as exc:
+        return no(str(exc))
+    if not asked:
+        return no("say at least one in `options`, as key=value")
+    held = found.box or BoxConfig()
+    try:
+        values, cleared = _box_options_write(held, asked)
+    except ValueError as exc:
+        return no(str(exc))
+
+    trial_box = held.model_copy(update={**values, **{k: ([] if k == "env" else None)
+                                                     for k in cleared}})
+    trial = found.model_copy(deep=True)
+    trial.box = trial_box
+    from beeverforge.credentials import setup_credential_of
+
+    try:
+        setup_credential_of(trial)
+    except ValueError as exc:
+        return no(" ".join(str(exc).split())[:300])
+
+    old = held.model_dump(mode="json")
+    new = trial_box.model_dump(mode="json")
+    differing = {}
+    for key in sorted(set(values) | set(cleared) | {"env", "cache_volume", "network", "cpus",
+                                                     "memory", "pull_credential", "pull_username",
+                                                     "setup_identity_env"}):
+        before = old.get(key)
+        after = new.get(key) if key in values or key in cleared else before
+        if before != after:
+            differing[key] = (before, after)
+    changed = bool(differing)
+    diff = {f"box.{k}": {"from": before, "to": after}
+            for k, (before, after) in differing.items()}
+    names = sorted(differing)
+    if dry:
+        return done(f"{project}: would {'set ' if changed else 'leave '}{', '.join(names)} on "
+                    f"its box — nothing was changed", project=project, changed=False,
+                    would_change=changed, dry_run=True, diff=diff, options=names)
+    if changed:
+        try:
+            ProjectRegistry().set_box_options(project, values, clear=cleared)
+        except KeyError:
+            return _no_such_project(project)
+        except ValueError as exc:
+            return no(" ".join(str(exc).split())[:300])
+    return done(f"{project}: {', '.join(names)} on its box"
+                + (" — set; the next job reads them, no restart needed (the registry is read per "
+                   "run)" if changed else " — already so, nothing was changed"),
+                project=project, changed=changed, diff=diff, options=names)
 
 
 # ── registering a project, and making it ready to move a ticket (#741) ──────────────────────────
@@ -14188,12 +14476,79 @@ def _differs(held, asked) -> list[str]:
     return out
 
 
+def _add_options_asked(options: object) -> dict[str, dict[str, object]]:
+    """`{axis: {key: value}}` from `project add`'s `options`: a list of `axis.key=value` items or
+    a mapping of `axis.key` to value, for the axes `tracker`, `forge` and `box` (#213).
+
+    Refuses a malformed item by its place (never repeating a credential-shaped value), an axis
+    that has no options, and a key named twice."""
+    from collections.abc import Mapping as _Mapping
+
+    from beeverforge.project_options import PROJECT_AXES
+
+    if options in (None, "", [], (), {}):
+        return {}
+    if isinstance(options, _Mapping):
+        pairs = [(str(k), v) for k, v in options.items()]
+    else:
+        if isinstance(options, str):
+            items: Sequence[object] = [options]
+        elif isinstance(options, list | tuple):
+            items = options
+        else:
+            raise ValueError("`options` is a list of axis.key=value items or a mapping of "
+                             "axis.key to value")
+        pairs = []
+        for place, item in enumerate((str(i).strip() for i in items), start=1):
+            if not item:
+                continue
+            if _A_CREDENTIAL.search(item):
+                raise ValueError(f"item {place} in `options` has the shape of a credential, and "
+                                 f"the registry never holds one — keep it in the environment or "
+                                 f"the credential store and name it with token_env")
+            path, eq, value = item.partition("=")
+            if not eq:
+                raise ValueError(f"item {place} in `options` is not axis.key=value")
+            pairs.append((path, value))
+    out: dict[str, dict[str, object]] = {}
+    for path, value in pairs:
+        path = str(path).strip()
+        if "." not in path:
+            raise ValueError(f"{path!r} is not axis.key=value — say `tracker.<key>=…`, "
+                             f"`forge.<key>=…` or `box.<key>=…`")
+        axis, _, key = path.partition(".")
+        axis, key = axis.strip().lower(), key.strip()
+        if axis not in PROJECT_AXES or not key:
+            raise ValueError(f"{axis!r} is not an option axis (one of {', '.join(PROJECT_AXES)})"
+                             if axis not in PROJECT_AXES else
+                             f"{path!r} names no option key")
+        if key in out.setdefault(axis, {}):
+            raise ValueError(f"`options` names {axis}.{key} twice, and only one value can be kept")
+        out[axis][key] = value
+    return out
+
+
+def _axis_ref_with_options(ref, *, kind: str, asked: dict[str, object], axis: str):
+    """`ref` with `asked` validated and merged over its options for a tracker or forge `axis`;
+    a `null` value removes the held option. Raises `ValueError` naming what is wrong."""
+    from beeverforge.contracts.project import ProviderRef
+
+    held = dict(getattr(ref, "options", None) or {})
+    write, cleared = _axis_options_write(kind, axis, asked, held)
+    merged = {**held, **{k: v for k, v in write.items() if v is not None}}
+    for key in cleared:
+        merged.pop(key, None)
+    return ProviderRef(kind=getattr(ref, "kind", None) or kind,
+                       repo=getattr(ref, "repo", None), options=merged)
+
+
 async def _project_add(*, project: str, repo_path: str, by: Actor, provider: object = "",
                        repo: object = "", board_owner: object = "", board_number: object = "",
                        organization: object = "", ado_project: object = "",
                        repository: object = "", work_item_type: object = "",
                        token_env: object = "", model: object = "",
-                       language: object = "", tracker: object = "") -> Outcome:
+                       language: object = "", tracker: object = "",
+                       options: object = None) -> Outcome:
     """Register a project with every axis its address and its options say — one write.
 
     `tracker` IS THE TRACKER'S KIND WHEN IT IS NOT THE FORGE'S (#1010): code on GitHub, cards in
@@ -14248,6 +14603,46 @@ async def _project_add(*, project: str, repo_path: str, by: Actor, provider: obj
         return refused(INVALID, f"{name} was not registered: {', '.join(missing)} could not be "
                                 f"read from {where!r}, and a project of this kind needs {them} — "
                                 f"pass {them}", project=name, missing=missing)
+    try:
+        extra = _add_options_asked(options)
+    except ValueError as exc:
+        return refused(INVALID, f"{name} was not registered — {exc}", project=name)
+    try:
+        if extra.get("tracker"):
+            ref = fields.get("tracker")
+            kind = (getattr(ref, "kind", "") or "").strip().lower()
+            fields["tracker"] = _axis_ref_with_options(
+                ref, kind=kind, asked=extra["tracker"], axis="tracker")
+        if extra.get("forge"):
+            from beeverforge.contracts.project import ProviderRef
+
+            ref = fields.get("forge")
+            tracker_ref = fields.get("tracker")
+            fallback = (getattr(tracker_ref, "kind", "") or "").strip().lower()
+            if ref is None:
+                ref = ProviderRef(kind=fallback, repo=getattr(tracker_ref, "repo", None),
+                                  options={})
+            kind = (getattr(ref, "kind", "") or fallback).strip().lower()
+            fields["forge"] = _axis_ref_with_options(
+                ref, kind=kind, asked=extra["forge"], axis="forge")
+        if extra.get("box"):
+            from beeverforge.contracts.project import BoxConfig
+
+            box_asked = dict(extra["box"])
+            if "image" in box_asked and not _clearing(box_asked["image"]):
+                from beeverforge.factory import image_refused
+
+                why = image_refused(str(box_asked["image"]).strip())
+                if why:
+                    return refused(INVALID, f"{name} was not registered — "
+                                           f"{' '.join(why.split())[:400]}. Nothing was "
+                                           f"changed.", project=name)
+            values, _cleared = _box_options_write(None, box_asked, allow_image=True)
+            if values:
+                fields["box"] = BoxConfig(**values)
+    except ValueError as exc:
+        return refused(INVALID, f"{name} was not registered — "
+                                f"{' '.join(str(exc).split())[:300]}", project=name)
     if _given(language):
         fields["language"] = _given(language)
     if model not in (None, ""):
@@ -14260,6 +14655,31 @@ async def _project_add(*, project: str, repo_path: str, by: Actor, provider: obj
     except ValidationError as exc:
         return refused(INVALID, f"{name} was not registered — {' '.join(str(exc).split())[:300]}",
                        project=name)
+    if extra:
+        from beeverforge.adapters.credential.registry import declared_identity
+
+        try:
+            for axis in ("tracker", "forge"):
+                if extra.get(axis):
+                    _, problem = declared_identity(getattr(asked, axis).options)
+                    if problem:
+                        return refused(INVALID, f"{name} was not registered — {problem}",
+                                       project=name)
+            if extra.get("tracker"):
+                from beeverforge.adapters.tracker.registry import build_tracker
+
+                build_tracker(asked)
+            if extra.get("forge"):
+                from beeverforge.adapters.forge.registry import build_forge
+
+                build_forge(asked)
+            if extra.get("box"):
+                from beeverforge.credentials import setup_credential_of
+
+                setup_credential_of(asked)
+        except ValueError as exc:
+            return refused(INVALID, f"{name} was not registered — "
+                                    f"{' '.join(str(exc).split())[:300]}", project=name)
     registry = ProjectRegistry()
     try:
         held = registry.get(name)
@@ -16857,6 +17277,7 @@ CATALOG: dict[str, ActionSpec] = {
             run=_project_set_tracker_options,
             refuses=(INVALID, NOT_FOUND),
             required=("project", "options"),
+            optional=("dry_run",),
             installation=True,
             # A PROJECT BEFORE ITS CODE IS SET TOO (#992): see `project_set_preview`
             needs_code=False,
@@ -16865,7 +17286,45 @@ CATALOG: dict[str, ActionSpec] = {
                            "or `key=value` items; only the options the project's tracker reads, "
                            "as its row declares them (its site, account, key, slice and status "
                            "names), and a credential only by the name of what holds it, "
-                           "`token_env`",
+                           "`token_env`; a value of `null` removes the option",
+            },
+        ),
+        ActionSpec(
+            name="project_set_forge_options",
+            summary="set a project's forge options — its workload identity and credential "
+                    "variable — merged into what is held, and never by editing the registry file",
+            run=_project_set_forge_options,
+            refuses=(INVALID, NOT_FOUND),
+            required=("project", "options"),
+            optional=("dry_run",),
+            installation=True,
+            # A PROJECT BEFORE ITS CODE IS SET TOO (#992): see `project_set_preview`
+            needs_code=False,
+            params={
+                "options": "option to value, merged into what is held: a mapping, a JSON object, "
+                           "or `key=value` items; only the options the project's forge row "
+                           "reads (`identity`, `identity_client_id`, `token_env`), and a "
+                           "credential only by the name of what holds it; a value of `null` "
+                           "removes the option so a credential can be switched without an edit",
+            },
+        ),
+        ActionSpec(
+            name="project_set_box_options",
+            summary="set a project's box options besides `image` — env, cache, network, size, "
+                    "pull credential and setup identity variable — merged into what is held",
+            run=_project_set_box_options,
+            refuses=(INVALID, NOT_FOUND),
+            required=("project", "options"),
+            optional=("dry_run",),
+            installation=True,
+            # A PROJECT BEFORE ITS CODE IS SET TOO (#992): see `project_set_preview`
+            needs_code=False,
+            params={
+                "options": "option to value, merged into what is held: a mapping, a JSON object, "
+                           "or `key=value` items; only the options a project's box has (`env`, "
+                           "`cache_volume`, `network`, `cpus`, `memory`, `pull_credential`, "
+                           "`pull_username`, `setup_identity_env`); `env` is names separated "
+                           "by commas or a list, and an empty value or `null` clears the option",
             },
         ),
         ActionSpec(
@@ -16878,9 +17337,14 @@ CATALOG: dict[str, ActionSpec] = {
             required=("project", "repo_path"),
             optional=("provider", "repo", "board_owner", "board_number", "organization",
                       "ado_project", "repository", "work_item_type", "token_env", "model",
-                      "language", "tracker"),
+                      "language", "tracker", "options"),
             installation=True,
             params={
+                "options": "axis.key=value options for a first registration — `tracker.<key>`, "
+                           "`forge.<key>` or `box.<key>`, the same keys the option verbs take "
+                           "(e.g. `forge.identity=workload box.env=ACME_SCANNER_TOKEN`), or a "
+                           "mapping of axis.key to value; a key named twice and an axis this "
+                           "deployment does not read are refused",
                 "project": "the name to register the project under in this deployment's "
                            "registry, e.g. `podbeam`",
                 "repo_path": "where the code is: a path on the machine the factory runs on, or "

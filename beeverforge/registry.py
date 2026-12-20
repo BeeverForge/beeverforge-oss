@@ -725,23 +725,80 @@ class ProjectRegistry:
             raw[name]["tracker"] = tracker
             self._save_raw(raw)
 
-    def set_tracker_options(self, name: str, options: dict[str, str]) -> None:
+    def set_tracker_options(self, name: str, options: dict[str, str | None]) -> None:
         """Write `options` over a registered project's tracker options — the board's column
         mapping is the caller (`project_set_board_columns`, #585).
 
         Layered onto what is held, under the same lock as every other mutation and for
         `attach_board`'s reason: an option this call does not name — the board's coordinates, a
         credential variable — is not this call's to lose. The values are written as given, strings
-        as `ProviderRef.options` is; the project is validated whole before the file is."""
+        as `ProviderRef.options` is; a `None` value removes that option (the way to switch between
+        a token and the workload identity without editing the file, #213); the project is validated
+        whole before the file is."""
         with self._locked():
             raw = self._load_raw()
             if name not in raw:
                 raise KeyError(name)
             tracker = raw[name].setdefault("tracker", {}) or {}
             held = dict(tracker.get("options") or {})
-            held.update({str(k): str(v) for k, v in options.items()})
+            for key, value in options.items():
+                if value is None:
+                    held.pop(str(key), None)
+                else:
+                    held[str(key)] = str(value)
             tracker["options"] = held
             raw[name]["tracker"] = tracker
+            Project(**raw[name])
+            self._save_raw(raw)
+
+    def set_forge_options(self, name: str, options: dict[str, str | None]) -> None:
+        """Write `options` over a registered project's forge options — the forge identity and
+        credential variable are the caller (#213).
+
+        Layered onto what is held under the same lock as every other mutation; a `None` value
+        removes that option, so a project switches between a token and the workload identity
+        without an edit. A project whose entry has no explicit `forge:` (the GitHub default) gets
+        one built from the axis its tracker resolves to, so the option lands on the forge and the
+        next read sees the same axis."""
+        with self._locked():
+            raw = self._load_raw()
+            if name not in raw:
+                raise KeyError(name)
+            held_project = Project(**raw[name])
+            forge = dict(raw[name].get("forge") or {})
+            if not forge and held_project.forge is not None:
+                forge = held_project.forge.model_dump(mode="json", exclude_none=True)
+            options_held = dict(forge.get("options") or {})
+            for key, value in options.items():
+                if value is None:
+                    options_held.pop(str(key), None)
+                else:
+                    options_held[str(key)] = str(value)
+            forge["options"] = options_held
+            raw[name]["forge"] = forge
+            Project(**raw[name])
+            self._save_raw(raw)
+
+    def set_box_options(self, name: str, values: dict[str, object],
+                        clear: Sequence[str] = ()) -> None:
+        """Write `values` into a registered project's `box:` block and remove every key in `clear`
+        — the box options besides `image` are the caller (`project_set_box_options`, #213).
+
+        The rest of `box:` is kept, under the same lock as every other mutation; the project is
+        validated whole before the file is."""
+        with self._locked():
+            raw = self._load_raw()
+            if name not in raw:
+                raise KeyError(name)
+            box = dict(raw[name].get("box") or {})
+            for key in clear:
+                box.pop(str(key), None)
+            for key, value in values.items():
+                box[str(key)] = value
+            if box:
+                raw[name]["box"] = box
+            else:
+                raw[name].pop("box", None)
             Project(**raw[name])
             self._save_raw(raw)
 
@@ -1035,6 +1092,44 @@ class ProjectRegistry:
                 raise KeyError(name)
             raw[name]["rounds"] = rounds
             self._save_raw(raw)
+
+
+def unknown_entry_keys(raw: dict) -> list[str]:
+    """Dotted paths of the keys in one registry entry that no model knows (#213).
+
+    `extra="ignore"` keeps a stale line from making every project unloadable, and that stays: this
+    only NAMES what is ignored, so the doctor can fail the typo instead of logging it into a file
+    nobody reads. Only model-shaped blocks are walked; `options` mappings are providers' own."""
+    import inspect
+    import typing
+
+    from pydantic import BaseModel
+
+    from beeverforge.contracts import aliases
+    from beeverforge.contracts.project import Project
+
+    def leaves(model, data: dict, prefix: str) -> list[str]:
+        out: list[str] = []
+        for key, value in data.items():
+            if key not in model.model_fields and not (not prefix and key in aliases.PROJECT_KEYS):
+                out.append(f"{prefix}{key}")
+                continue
+            if key not in model.model_fields or not isinstance(value, dict):
+                continue
+            annotation = model.model_fields[key].annotation
+            child = None
+            if inspect.isclass(annotation) and issubclass(annotation, BaseModel):
+                child = annotation
+            else:
+                for arg in typing.get_args(annotation):
+                    if inspect.isclass(arg) and issubclass(arg, BaseModel):
+                        child = arg
+                        break
+            if child is not None:
+                out.extend(leaves(child, value, f"{prefix}{key}."))
+        return out
+
+    return leaves(Project, raw or {}, "")
 
 
 def token_envs(project) -> set[str]:

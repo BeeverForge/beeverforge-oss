@@ -200,7 +200,8 @@ def test_every_option_the_azure_row_accepts_is_one_its_readers_read():
     from beeverforge.adapters.tracker import registry as trackers
 
     read = _keys_read(trackers._azure_devops, boards._azure_devops, boards.declared_columns,
-                      azure_devops.credential_source, declared_identity)
+                      azure_devops.scope_epic_of, azure_devops.credential_source,
+                      declared_identity)
     declared = set(trackers.settable_options("azure_devops"))
 
     assert declared, "the Azure row declares the options the action sets"

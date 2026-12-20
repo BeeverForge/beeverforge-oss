@@ -118,12 +118,24 @@ projects:
       image: mycorp.azurecr.io/ci-base:2026.7 # what your CI already runs on
       pull_credential: file:acme-registry     # a REFERENCE to the registry's secret, never the secret
       pull_username: ci-bot                   # the registry user it belongs to
+      env: [ACME_PACKAGE_TOKEN]               # NAMES the box may receive, never their values
       network: beeverforge-egress                    # bound what agent code can reach
       cache_volume: beeverforge_cache                # skip a full install per job
       cpus: "4"
       memory: "8g"
       setup_identity_env: ACME_FEED_TOKEN     # what `setup:` alone reads a minted token from (unset: nothing)
 ```
+
+**Every option above is written through a verb; the file stays readable and is never edited by
+hand.** `beeverforge project set-box-options <name> <key=value>…` sets the box options besides
+`image` (an empty value or `null` clears one); `beeverforge project set-forge-options <name>
+identity=workload [identity_client_id=<client-id>] [token_env=<NAME>]` sets the forge's workload
+identity and credential variable; `beeverforge project set-tracker-options <name> <key=value>…`
+sets the tracker's; and `project add --option axis.key=value` takes the same keys at registration.
+`set-forge-options` and `set-box-options` have `--dry-run` to print the old and new value of every
+changed option and write nothing; `null` clears an option, so a credential switches between a token
+and the workload identity without an edit. `beeverforge doctor <name>` names any key the model does
+not know and where each option in effect comes from.
 
 **`box.setup_identity_env` hands `setup:`, and nothing else in the box, a token minted from the
 machine's identity**, for a private package source on a deployment that stores no token. It names the
@@ -431,6 +443,8 @@ harnesses never touches an image — they are mounted, not baked ([ADR-0037](../
 **`box`** is only honoured by the container box. On a Fargate deployment `box.image` **raises**
 rather than being ignored, and the other four warn — a setting that looks configured and is not is
 this codebase's most expensive recurring defect, and refusing loudly is cheaper than a silent lie.
+The verbs above are the documented way to change every option; a registry that already holds a tag
+in `box.image` keeps resolving as it did until that project sets one by digest.
 
 **`preview`** — what the OPERATOR decides about a project's previews, written with `beeverforge
 project set-preview <name>` and read back with `beeverforge project show <name>`:

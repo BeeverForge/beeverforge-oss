@@ -57,8 +57,10 @@ MUTATIONS = [
      "    merged = dict(chosen)"),
 
     ("the registry replaces the tracker's options, so the board's own address is lost", REGISTRY,
-     "            held.update({str(k): str(v) for k, v in options.items()})",
-     "            held = {str(k): str(v) for k, v in options.items()}"),
+     "            held = dict(tracker.get(\"options\") or {})\n"
+     "            for key, value in options.items():",
+     "            held = {}\n"
+     "            for key, value in options.items():"),
 
     ("only a refused call leaves its audit record", DOOR,
      '        log.info("action=%s by=%s%s ok=%s code=%s params=%s", key, by,',

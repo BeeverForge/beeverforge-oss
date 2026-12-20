@@ -98,8 +98,8 @@ MUTATIONS = [
 
     ("whitespace alone is a scope: a blank YAML key becomes an id that is not one",
      SHARED,
-     'return str((options or {}).get("scope_epic") or "").strip()',
-     'return str((options or {}).get("scope_epic") or "")'),
+     '    return str(options.get("scope_epic") or "").strip()',
+     '    return str(options.get("scope_epic") or "")'),
 
     # ── the gate and the product role ──────────────────────────────────────────────────────────
     ("the board holds every card, so another Epic's card is edited, queued and ranked",

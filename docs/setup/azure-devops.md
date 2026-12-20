@@ -61,8 +61,21 @@ storing or rotating:
 1. Add the identity to the organisation as a user (Organisation settings → Users → Add, and
    search by the identity's name), with access to the project and **Contributors** on it. The
    table above lists what each permission family is for; the identity needs the same ones.
-2. **Declare it** on both axes in the registry, because nothing uses an identity that nobody
-   chose. Nothing asks the metadata endpoint for an axis that does not say so:
+2. **Declare it** on both axes, because nothing uses an identity that nobody chose. Nothing asks
+   the metadata endpoint for an axis that does not say so. Set both axes through their verbs —
+   run on the worker — without editing the registry file:
+
+   ```bash
+   beeverforge project set-tracker-options dsk identity=workload
+   beeverforge project set-forge-options dsk identity=workload
+   ```
+
+   Add `identity_client_id=<client id>` to either (or both) commands to use a **user-assigned**
+   identity. Without it, the identity the platform assigned to the machine is used. An axis that
+   declares an identity uses it and nothing else, never a PAT or a login beside it. `token_env`
+   next to it is refused by name; to switch an axis from a token, clear the old reference and set
+   the identity in one command (`token_env=null identity=workload`). What registration holds in the
+   registry is the same declaration:
 
    ```yaml
    tracker:
@@ -73,11 +86,6 @@ storing or rotating:
      repo: api
      options: {organization: acme-ai, project: Deskline, identity: workload}
    ```
-
-   Add `identity_client_id: <client id>` to use a **user-assigned** identity. Without it, the
-   identity the platform assigned to the machine is used. An axis that declares an identity uses
-   it and nothing else, never a PAT or a login beside it. `token_env` next to it is refused by
-   name.
 3. Leave `AZURE_DEVOPS_PAT` empty. The worker asks the machine's metadata endpoint
    (`169.254.169.254`) for a token at each use, without going through a proxy. It renews the
    token before it expires, the same way it renews the `az` login's.
@@ -279,23 +287,42 @@ docker compose --env-file .env.compose exec worker \
 
 Omit `areas` or `team` when the defaults in §7 and above suit the project. Each map must be a
 JSON object; the stage maps merge with the existing stages, while `areas` replaces the whole
-area-to-repository map and names each area once, ignoring case. For a workload identity, the
-tracker can be set with `identity=workload` and optionally `identity_client_id=<client-id>` in
-the same command. **The forge's identity must still be set separately in the registry**, as *A
-hosted worker* in §1 describes; this tracker action does not change it.
+area-to-repository map and names each area once, ignoring case. For a workload identity, set the
+tracker with `identity=workload` and optionally `identity_client_id=<client-id>`, and set the
+forge's identity on its own axis with `beeverforge project set-forge-options dsk
+identity=workload` (or `forge.identity=workload` on `project add`), as *A hosted worker* in §1
+describes.
 
-**The command adds and changes options; it never removes one.** So it cannot switch the tracker
-between a token and the workload identity. A project registered with `--token-env` still holds
-`token_env` when `identity=workload` is asked, a project that holds `identity` still holds it when
-`token_env` is asked, and an axis has one credential: the command refuses the pair and writes
-nothing. To switch, remove the old key in the registry (below), then set the new one with the
-command. A map written by hand is not checked the way the command checks it: one that is not a
-JSON object is logged as an error and read as no map.
+**A value of `null` clears an option, so a credential is switched without editing the file.** A
+project registered with `--token-env` holds `token_env`; setting `identity=workload` alone would
+leave two credentials on one axis, and the command refuses the pair and writes nothing. Clear the
+old reference and set the new one in one command:
 
-What registration wrote, in full — the forge options and other settings without a command still
-require an edit (the worker's registry lives at `/var/lib/beeverforge/registry.yaml`, on the
-`beeverforge_state` volume; `docker compose --env-file .env.compose exec worker vi
-/var/lib/beeverforge/registry.yaml` reaches it):
+```bash
+beeverforge project set-tracker-options dsk token_env=null identity=workload
+```
+
+`--dry-run` on `set-tracker-options`, `set-forge-options`, `set-box-image` and `set-box-options`
+prints the old and new value of each changed option and writes nothing. The box's options besides
+`image` have their own verb — `beeverforge project set-box-options dsk ...` — validated against
+the box model and the box's own rules:
+
+```yaml
+box:
+  env: [ACME_PACKAGE_TOKEN]
+  cache_volume: beeverforge_cache
+  network: beeverforge-egress
+  cpus: "2"
+  memory: "8g"
+  pull_credential: file:acme-registry
+  pull_username: ci-bot
+  setup_identity_env: ACME_FEED_TOKEN
+```
+
+What registration wrote, in full — every line can be changed with its verb above or with
+`--option axis.key=value` at registration; the file is readable and editable, and editing it is
+never required. It lives at `/var/lib/beeverforge/registry.yaml`, on the `beeverforge_state`
+volume:
 
 ```yaml
 projects:

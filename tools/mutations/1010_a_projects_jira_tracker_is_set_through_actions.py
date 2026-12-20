@@ -71,33 +71,63 @@ MUTATIONS = [
 
     # ── 3. the options' refusals ────────────────────────────────────────────────────────────────
     ("a call with no option is answered as done", CATALOG,
-     "    if not asked:\n        return no(",
-     "    if False:\n        return no("),
+     "    if not asked:\n        return no(\"say at least one in `options`, as key=value\")\n"
+     "    held = dict(found.tracker.options or {})",
+     "    if False:\n        return no(\"say at least one in `options`, as key=value\")\n"
+     "    held = dict(found.tracker.options or {})"),
 
     ("a tracker that declares no options is told its key is unknown instead", CATALOG,
-     "    if not accepted:\n        return no(",
-     "    if False:\n        return no("),
+     "    if not accepted:\n        raise ValueError(f\"the {kind} {axis} declares no options "
+     "this action sets\")",
+     "    if False:\n        raise ValueError(f\"the {kind} {axis} declares no options "
+     "this action sets\")"),
 
     ("a key that would hold a credential is let through to the unknown-key refusal", CATALOG,
      '        if key != "token_env" and _CREDENTIAL_KEY.search(key):',
      '        if False:'),
 
     ("a key the tracker does not read is written", CATALOG,
-     "        if key not in accepted:\n            return no(",
-     "        if False:\n            return no("),
+     "        if key not in accepted:\n            raise ValueError(f\"{key!r} is not an option "
+     "the {kind} {axis} reads (it reads \"",
+     "        if False:\n            raise ValueError(f\"{key!r} is not an option "
+     "the {kind} {axis} reads (it reads \""),
 
     ("an empty value is written", CATALOG,
      "    if not text:\n        raise ValueError(f\"{key!r} is empty",
      "    if False:\n        raise ValueError(f\"{key!r} is empty"),
 
     ("a value with a credential's shape reaches the sentences that could quote it", CATALOG,
-     "        if _A_CREDENTIAL.search(said):",
-     "        if False:"),
+     "        if _A_CREDENTIAL.search(said):\n"
+     "            raise ValueError(f\"the value given for {key!r} has the shape of a credential, and \"\n"
+     "                             f\"the registry never holds one — keep it in the environment or the \"\n"
+     "                             f\"credential store and name it with token_env\")\n"
+     "    if not accepted:",
+     "        if False:\n"
+     "            raise ValueError(f\"the value given for {key!r} has the shape of a credential, and \"\n"
+     "                             f\"the registry never holds one — keep it in the environment or the \"\n"
+     "                             f\"credential store and name it with token_env\")\n"
+     "    if not accepted:"),
 
     ("an option's name with a credential's shape reaches the unknown-key refusal, which quotes it",
      CATALOG,
-     "        if _A_CREDENTIAL.search(key):\n            return no(\"an option's name",
-     "        if False:\n            return no(\"an option's name"),
+     "        if _A_CREDENTIAL.search(key):\n"
+     "            raise ValueError(\"an option's name has the shape of a credential, and the registry \"\n"
+     "                             \"never holds one — keep it in the environment or the credential \"\n"
+     "                             \"store and name it with token_env\")\n"
+     "        if _A_CREDENTIAL.search(said):\n"
+     "            raise ValueError(f\"the value given for {key!r} has the shape of a credential, and \"\n"
+     "                             f\"the registry never holds one — keep it in the environment or the \"\n"
+     "                             f\"credential store and name it with token_env\")\n"
+     "    if not accepted:",
+     "        if False:\n"
+     "            raise ValueError(\"an option's name has the shape of a credential, and the registry \"\n"
+     "                             \"never holds one — keep it in the environment or the credential \"\n"
+     "                             \"store and name it with token_env\")\n"
+     "        if _A_CREDENTIAL.search(said):\n"
+     "            raise ValueError(f\"the value given for {key!r} has the shape of a credential, and \"\n"
+     "                             f\"the registry never holds one — keep it in the environment or the \"\n"
+     "                             f\"credential store and name it with token_env\")\n"
+     "    if not accepted:"),
 
     ("a bare item with a credential's shape is quoted back as not key=value", CATALOG,
      "                if _A_CREDENTIAL.search(item):",
@@ -199,10 +229,12 @@ MUTATIONS = [
 
     # ── 4. a call that matches what is held ─────────────────────────────────────────────────────
     ("a call that matches what is held says it changed something and writes", CATALOG,
-     "    changed = any(held.get(k) != v for k, v in write.items())\n    if changed:\n"
-     "        try:\n            ProjectRegistry().set_tracker_options(project, dict(write))",
-     "    changed = True\n    if changed:\n"
-     "        try:\n            ProjectRegistry().set_tracker_options(project, dict(write))"),
+     "    changed = bool(differing)\n"
+     "    diff = {f\"tracker.options.{k}\": {\"from\": held.get(k), \"to\": v}\n"
+     "            for k, v in sorted(differing.items())}",
+     "    changed = True\n"
+     "    diff = {f\"tracker.options.{k}\": {\"from\": held.get(k), \"to\": v}\n"
+     "            for k, v in sorted(differing.items())}"),
 
     # ── 5. api_base ─────────────────────────────────────────────────────────────────────────────
     ("api_base is not an option the Jira row declares", TRACKERS,
@@ -261,7 +293,8 @@ MUTATIONS = [
 
     # ── 6. the command line ─────────────────────────────────────────────────────────────────────
     ("the command hands the row only its first option", CLI,
-     '    outcome = _perform("project_set_tracker_options", project=name, options=list(options))',
+     '    outcome = _perform("project_set_tracker_options", project=name, options=list(options),\n'
+     '                       dry_run=dry_run)',
      '    outcome = _perform("project_set_tracker_options", project=name,\n'
-     '                       options=list(options)[:1])'),
+     '                       options=list(options)[:1], dry_run=dry_run)'),
 ]

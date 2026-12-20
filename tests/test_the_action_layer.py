@@ -325,6 +325,8 @@ OWNED = {
     "set_model": "project_set_model",        # which model a project's agent runs
     "set_language": "project_set_language",  # which language a project speaks first
     "set_box_image": "project_set_box_image",  # which image a project's box runs
+    "set_box_options": "project_set_box_options",  # the box's other options
+    "set_forge_options": "project_set_forge_options",  # the forge's identity and credential
     # which labels a project picks up first: a front end that wrote the list itself would be a
     # second opinion about how it is spelled, and about who may change the order work is taken in
     "set_pickup_priority": "pickup_priority",
