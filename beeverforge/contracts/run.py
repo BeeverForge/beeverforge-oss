@@ -767,6 +767,11 @@ class FinishedChange(BaseModel):
     card: str
     #: the pull request's text, written by the attempt that spent the money it states
     body: str
+    #: what the ticket had been charged through the attempt that made this change, for the pull
+    #: request's `Cost:` line: `result` holds that attempt's own rows and total (each attempt
+    #: reports only its own spend). None on one made before this field, whose body or result
+    #: answers instead.
+    spent_usd: float | None = None
     #: what that attempt found, as the merge decision reads it: the gates without their logs
     result: RunResult
 

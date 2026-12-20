@@ -138,8 +138,8 @@ def test_a_resume_that_finds_them_red_again_parks_again_and_merges_nothing(repo,
 
 
 def test_a_resume_that_repairs_again_keeps_the_repair_it_already_paid_for(repo, tmp_path):
-    """Each resume runs the gates again; the repair bound is the job's, spent across them, and
-    what a resume's repair costs is kept for the next one."""
+    """Each resume runs the gates again; the repair bound is the job's, spent across them, each
+    attempt reports only its own spend, and the ticket's total stays on the finished change."""
     job = _Job(repo, tmp_path, repair_max_attempts=2)
     opens = job.forge.open_pr
 
@@ -151,20 +151,23 @@ def test_a_resume_that_repairs_again_keeps_the_repair_it_already_paid_for(repo, 
     first = job.make().run("#9")
     assert first.state is JobState.ON_HOLD and job.agent.repairs == 1
     assert first.total_cost_usd == pytest.approx(0.03)
+    assert first.finished.spent_usd == pytest.approx(0.03)
     assert first.finished.result.repair_attempts == 1
     assert [m.role for m in first.finished.result.agent_runs] == ["executor", "repair"]
 
     second = job.resume(first)
     assert second.state is JobState.ON_HOLD and job.agent.repairs == 2
-    assert second.total_cost_usd == pytest.approx(0.05)
+    assert second.total_cost_usd == pytest.approx(0.02), "the first attempt's row was recorded again"
+    assert [m.role for m in second.agent_runs] == ["repair"]
+    assert second.finished.spent_usd == pytest.approx(0.05)
     assert second.finished.result.repair_attempts == 2
-    assert [m.role for m in second.finished.result.agent_runs] == [
-        "executor", "repair", "repair"]
+    assert [m.role for m in second.finished.result.agent_runs] == ["repair"]
 
     third = job.resume(second)
     assert third.state is JobState.ON_HOLD
     assert job.agent.repairs == 2, "the repair bound was spent a third time on the resume"
-    assert third.total_cost_usd == pytest.approx(0.05)
+    assert third.total_cost_usd is None and third.agent_runs == []
+    assert third.finished.spent_usd == pytest.approx(0.05)
     assert third.finished.result.repair_attempts == 2
 
 
@@ -255,3 +258,18 @@ def test_a_stop_before_the_merge_for_anything_else_is_as_it_was(repo, tmp_path):
     held = job.make().run("#9")
     assert held.state is JobState.ON_HOLD and "could not be merged" in held.note
     assert held.finished is None
+
+
+def test_a_conflict_at_the_resume_is_as_it_was_and_not_a_red_gate_park(repo, tmp_path):
+    """The gates the carried change was parked on are not this conflict's: the next resume must
+    try the merge as before, not run the gates again."""
+    job, parked = _parked(repo, tmp_path)
+    job.base(**{"feature.py": "VALUE = 0\n"})
+
+    again = job.resume(parked)
+
+    assert again.state is JobState.ON_HOLD and again.pr_url == PR
+    assert "conflicts with main and cannot be auto-rebased" in again.note, again.note
+    assert again.finished is None, "the conflict hold carried the red gates from before it"
+    assert not [v for v in again.validations if not v.passed]
+    assert job.forge.merge_calls == 0

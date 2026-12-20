@@ -94,10 +94,13 @@ MUTATIONS = [
      "                code_changed=False, auto_merge=merges, **head,\n"),
 
     ("a CI repair keeps the rows a previous call on the same runner counted", MACHINE,
+     # re-pinned 2026-12-20: this attempt's spend is kept apart from what earlier attempts spent
      "        self._agent_runs = []\n"
+     "        self._spent_before = None\n"
      "        self._cost_on_the_pr = 0.0\n"
      "        ticket = self.tracker.get_ticket(ticket_ref)\n"
      "        owner = self._owner_of(ticket_ref)\n",
+     "        self._spent_before = None\n"
      "        self._cost_on_the_pr = 0.0\n"
      "        ticket = self.tracker.get_ticket(ticket_ref)\n"
      "        owner = self._owner_of(ticket_ref)\n"),

@@ -83,4 +83,16 @@ MUTATIONS = [
      "                self._as_finished(ticket, ws, result, left.body, head=left.head))\n",
      "            return self._charged(result) if held is None else self._with_its_red_gates(\n"
      "                held, result, left)\n"),
+    ("a conflict hold keeps the red gates from before it, so its Resume is taken for them", MACHINE,
+     "        if status == \"conflict\":\n"
+     "            # NO GATE RAN ON THIS BASE YET: the red gates a carried result holds from an earlier\n"
+     "            # rebase are not this stop's, and `_with_its_red_gates` would make it a red-gate park\n"
+     "            result.validations = []\n",
+     "        if status == \"conflict\":\n"
+     "            # NO GATE RAN ON THIS BASE YET: the red gates a carried result holds from an earlier\n"
+     "            # rebase are not this stop's, and `_with_its_red_gates` would make it a red-gate park\n"),
+    ("the ticket's total is not kept on the finished change for the pull request's Cost line",
+     MACHINE,
+     "            spent_usd=_the_ticket_cost(self),\n",
+     "            spent_usd=None,\n"),
 ]

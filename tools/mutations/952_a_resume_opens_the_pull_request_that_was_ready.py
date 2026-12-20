@@ -63,13 +63,18 @@ MUTATIONS = [
     ("the finished change carries the account and notes the body already quotes", MACHINE,
      "                \"agent_account\": \"\", \"agent_account_chars\": 0,\n"
      "                \"pr_notes\": None, \"pr_notes_chars\": 0,\n", ""),
-    ("a resumed finished change reports no cost, as a run with no rows did", MACHINE,
+    ("a resumed finished change reports the first attempt's cost rows again", MACHINE,
+     "        self._agent_runs: list[AgentRunMetric] = []\n"
+     "        self._spent_before = _the_earlier_cost(finished)\n",
      "        self._agent_runs: list[AgentRunMetric] = (\n"
-     "            list(finished.result.agent_runs) if finished is not None else [])\n",
-     "        self._agent_runs: list[AgentRunMetric] = []\n"),
+     "            list(finished.result.agent_runs) if finished is not None else [])\n"
+     "        self._spent_before = _the_earlier_cost(finished)\n"),
     ("a finished change drops the cost rows of the attempt that spent it", MACHINE,
      "            result=result.model_copy(deep=True, update={\n"
      "                \"agent_runs\": list(getattr(self, \"_agent_runs\", [])),\n",
      "            result=result.model_copy(deep=True, update={\n"
      "                \"agent_runs\": [],\n"),
+    ("a mend of a finished change that did not finish pushes its partial edits over it", MACHINE,
+     "        if kept is None and finished is not None:\n",
+     "        if False:\n"),
 ]

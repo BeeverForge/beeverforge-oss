@@ -521,6 +521,13 @@ _THE_PULL_REQUEST_IS_AS_IT_WAS = (
     "The pull request is as it was.")
 
 
+#: What the card says of a repair pass over a finished change not opened yet that did not finish
+#: (#952): nothing may go over the change the review read and the next resume opens.
+_THE_FINISHED_CHANGE_IS_AS_IT_WAS = (
+    "Nothing was pushed: the pass did not finish, and no gate and no review has read what it left. "
+    "The finished change is as it was.")
+
+
 def _pause_refused_said(branch: str, refused: str) -> str:
     """What a rate-limit pause whose push `_publish` refused says (#11): why, and that its resume
     starts from the base — it carries no handle, so not what a refused hold's Resume does."""
@@ -723,6 +730,49 @@ _REVIEW_HEADING = "## Review — "
 #: The line `_pr_body` closes with and `_republish_review` restates (#310) — one spelling, for the
 #: reason above.
 _COST_LINE = "Cost: $"
+
+
+def _cost_stated_in(body: str) -> float | None:
+    """The figure the pull request's own `Cost:` line states, or None when it states none."""
+    for row in reversed((body or "").splitlines()):
+        if row.startswith(_COST_LINE):
+            try:
+                return float(row[len(_COST_LINE):])
+            except ValueError:
+                return None
+    return None
+
+
+def _the_earlier_cost(finished: FinishedChange | None) -> float | None:
+    """What attempts before this one spent, as the finished change carries it: a change made
+    before `spent_usd` existed is read from its body's `Cost:` line or its result."""
+    if finished is None:
+        return None
+    if finished.spent_usd is not None:
+        return finished.spent_usd
+    stated = _cost_stated_in(finished.body)
+    return stated if stated is not None else finished.result.total_cost_usd
+
+
+def _the_ticket_cost(holder) -> float | None:
+    """The ticket's cost through this attempt: what earlier attempts spent plus this attempt's
+    own rows. None when neither reported a price — unknown is not zero."""
+    before = getattr(holder, "_spent_before", None)
+    here = holder._reported_cost()
+    if before is None:
+        return here
+    if here is None:
+        return before
+    return before + here
+
+
+def _the_body_cost(holder, result: RunResult) -> float | None:
+    """What a pull request's `Cost:` line says for this result: the attempts before it plus this
+    attempt's spend. This attempt's own result keeps reporting only its own rows."""
+    before = getattr(holder, "_spent_before", None)
+    if before is None:
+        return result.total_cost_usd
+    return before + (result.total_cost_usd or 0.0)
 
 #: `_republish_review`'s default: this pass says nothing about the review section, and only the
 #: `Cost:` line may move. Not `None`, which already means "nothing re-read it — date the section".
@@ -3050,11 +3100,11 @@ class JobRunner:
         self._tried_again = tried_again
         self._left_to_open = finished  # …until this run opens it or builds (`_hold`, #952)
         self._turns = spent_turns  # cumulative effort; bumped by _count() after each agent call
-        # A RESUMED FINISHED CHANGE STILL PAID FOR THE ATTEMPT THAT BUILT IT (#952): its rows
-        # were kept, so the resume's total and its rows agree, and `_cost_on_the_pr` reads the
-        # body's `Cost:` line the first attempt wrote.
-        self._agent_runs: list[AgentRunMetric] = (
-            list(finished.result.agent_runs) if finished is not None else [])
+        # EACH ATTEMPT REPORTS ONLY ITS OWN SPEND (#952): the rows were seeded from the finished
+        # change once, so a resume recorded the first attempt's rows a second time. What earlier
+        # attempts spent is kept only for the pull request's `Cost:` line and the ceiling.
+        self._agent_runs: list[AgentRunMetric] = []
+        self._spent_before = _the_earlier_cost(finished)
 
         self._decision = decision  # a resolved human choice to feed the planner/executor (once)
         self._another_pass = another_pass  # what is still wrong with the last change (#448)
@@ -4165,6 +4215,7 @@ class JobRunner:
         return FinishedChange(
             head=self._head(ws) if head is None else head,
             card=endings.digest(ticket), body=body,
+            spent_usd=_the_ticket_cost(self),
             result=result.model_copy(deep=True, update={
                 "agent_runs": list(getattr(self, "_agent_runs", [])),
                 "total_cost_usd": self._reported_cost(),
@@ -4654,6 +4705,7 @@ class JobRunner:
         # the rows this call counts, and the pull request's `Cost:` line goes up by them — never
         # by a previous call's, on a runner asked twice.
         self._agent_runs = []
+        self._spent_before = None
         self._cost_on_the_pr = 0.0
         ticket = self.tracker.get_ticket(ticket_ref)
         owner = self._owner_of(ticket_ref)
@@ -5140,6 +5192,7 @@ class JobRunner:
         project's manifest and profile on the new verdict. Without it, nothing is decided again.
         """
         self._agent_runs = []  # this reading's spend and nothing else (#310), as `repair_ci`
+        self._spent_before = None
         self._cost_on_the_pr = 0.0
         ticket = self.tracker.get_ticket(ticket_ref)
         # THE TESTS THE FIRST DECISION NAMED are looked for again at the head this reads (proof at
@@ -6579,6 +6632,11 @@ class JobRunner:
         handle = None
         finished = getattr(self, "_left_to_open", None)
         self._left_to_open = None
+        if kept is None and finished is not None:
+            # AN UNFINISHED PASS OVER A FINISHED CHANGE NOT OPENED YET PUSHES NOTHING (#952): its
+            # partial edits moved the branch tip, so the next resume was not what was reviewed
+            # and built the card again.
+            kept = (None, _THE_FINISHED_CHANGE_IS_AS_IT_WAS)
         if reason == "rate_limit":
             until = (self._say("job.paused-rate.until", retry_at=retry_at) if retry_at else "")
             msg = self._say("job.paused-rate", until=until)
@@ -7060,7 +7118,7 @@ class JobRunner:
         rebase that then validated red one repair pass, before anybody is called; what they write
         is read and decided again (`_decided_again`), and what they leave unresolved, and an
         unmergeable PR, hold for a human — it never crashes."""
-        self._cost_on_the_pr = self._reported_cost() or 0.0  # its body was charged when it opened
+        self._cost_on_the_pr = _the_ticket_cost(self) or 0.0  # its body was charged when it opened
         try:
             held = self._onto_the_current_base(ticket, ws, pr, base, branch, result, owner)
         except AgentStillRunning as exc:  # and its pull request stays as the review read it (#455)
@@ -7096,6 +7154,9 @@ class JobRunner:
         # PERSON'S (ADR-0010: a card that parks holds its line). Each hold opens with the sentence
         # it always had, and the lines under it say what was tried and what is left.
         if status == "conflict":
+            # NO GATE RAN ON THIS BASE YET: the red gates a carried result holds from an earlier
+            # rebase are not this stop's, and `_with_its_red_gates` would make it a red-gate park
+            result.validations = []
             held = self._a_conflict_gets_a_builder_pass(
                 ticket, owner, ws, pr, base, branch, result)
             if held is not None:
@@ -7498,7 +7559,7 @@ class JobRunner:
             self._republish_review(pr, review=result.review, account_passes=written, ticket=ticket)
         elif self.forge.set_pr_body(pr=pr, body=self._pr_body(
                 ticket, result, card=card_reference_for(self, ticket))):
-            self._cost_on_the_pr = result.total_cost_usd or 0.0
+            self._cost_on_the_pr = _the_body_cost(self, result) or 0.0
         else:
             self._emit(ticket, "warning", f"the description of {pr} could not be updated: it still "
                        "says what was read before the last pass", url=pr)
@@ -8656,7 +8717,7 @@ class JobRunner:
         """
         if not pr_url:
             return False
-        spent = self._reported_cost()
+        spent = _the_ticket_cost(self)
         owed = (spent or 0.0) - getattr(self, "_cost_on_the_pr", 0.0)
         if review is _SECTION_AS_IT_STANDS and not owed and not account_passes and notes is None:
             return False  # nothing to say, so nothing is read
@@ -8927,6 +8988,9 @@ class JobRunner:
         # Read from `result` only, never `self`: stub holders build this body.
         # And on a forge that limits a description, fitted to it by giving up the oldest of the
         # section's rows first (`_fit_to_forge`); a holder with no forge declares no limit.
+        shown = _the_body_cost(self, result)
+        if shown is not None and shown != result.total_cost_usd:
+            result = result.model_copy(update={"total_cost_usd": shown})
         cost = ["", f"{_COST_LINE}{result.total_cost_usd:.4f}"] \
             if result.total_cost_usd is not None else []
         notes = (_notes_from(result.pr_notes, result.pr_notes_chars, "the first pass")

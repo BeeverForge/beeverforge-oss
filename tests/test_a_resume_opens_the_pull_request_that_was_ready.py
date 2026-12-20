@@ -132,15 +132,18 @@ def test_the_pull_request_says_what_the_first_attempt_found_and_cost(repo, tmp_p
     assert len(job.forge.reviews) == 1, "the review was not posted on the pull request"
 
 
-def test_the_resume_reports_the_cost_the_first_attempt_spent(repo, tmp_path):
+def test_the_resume_reports_only_its_own_spend_and_the_body_keeps_the_first(repo, tmp_path):
+    """Each attempt reports the passes it ran: the workflow records them a second time otherwise,
+    and the pull request's `Cost:` line still says what the first attempt spent."""
     job = _Job(repo, tmp_path)
     parked = job.run()
 
     done = job.resume(parked)
 
-    assert done.total_cost_usd == pytest.approx(parked.total_cost_usd)
-    assert done.total_cost_usd == pytest.approx(0.26)
-    assert [m.role for m in done.agent_runs] == [m.role for m in parked.agent_runs]
+    assert parked.total_cost_usd == pytest.approx(0.26)
+    assert [m.role for m in parked.finished.result.agent_runs] == ["executor", "review"]
+    assert done.agent_runs == [] and done.total_cost_usd is None
+    assert "Cost: $0.2600" in job.forge.opened["body"]
 
 
 def test_the_stop_is_a_hold_that_keeps_the_work_and_is_still_a_service_to_try_again(repo, tmp_path):
@@ -296,6 +299,50 @@ def test_a_pause_before_the_finished_change_is_opened_hands_it_on(repo, tmp_path
     done = job.resume(paused)
 
     assert done.state is JobState.PR_OPEN and job.work() == (1, 1, 1)
+
+
+@pytest.mark.parametrize(("paused", "state", "starts"), [
+    ({"pause_reason": "rate_limit", "retry_at": "2026-12-20T01:00:00Z"},
+     JobState.PAUSED, "rate limited"),
+    ({"pause_reason": "auth"}, JobState.ON_HOLD, "agent auth failed"),
+], ids=["the limit", "a credential"])
+def test_a_mend_of_a_finished_change_that_did_not_finish_pushes_nothing(
+        repo, tmp_path, paused, state, starts):
+    """Its partial edits over the finished change moved the tip, so the next resume built the
+    card again instead of opening what was reviewed."""
+    marker = tmp_path / "stop-the-setup"
+    (repo / "scripts").mkdir()
+    (repo / "scripts" / "prepare.sh").write_text(
+        f"test ! -f '{marker}' || test -f package-lock.json || {{ echo 'npm error `npm ci` can "
+        "only install packages when your package.json and package-lock.json are in sync.'; "
+        "exit 1; }\n")
+    for args in (["add", "-A"], ["commit", "-m", "setup"], ["push", "origin", "main"]):
+        subprocess.run(["git", "-c", "user.name=p", "-c", "user.email=p@p.dev", *args],
+                       cwd=repo, check=True, capture_output=True)
+
+    class _MendsAndStops(_Agent):
+        def repair(self, **asked):
+            (Path(asked["workspace"].path) / "package-lock.json").write_text("v1\n")
+            return AgentRunResult(ok=False, **paused)
+
+    job = _Job(repo, tmp_path, agent=_MendsAndStops(), setup=["sh scripts/prepare.sh"])
+    parked = job.run()
+    assert parked.state is JobState.ON_HOLD and parked.finished is not None
+    head = job.tip()
+    marker.write_text("break the preparation\n")
+
+    stopped = job.resume(parked)
+
+    assert stopped.state is state and stopped.note.startswith(starts), stopped.note
+    assert stopped.finished == parked.finished
+    assert job.tip() == head, "the mend's unfinished pass moved the branch past what was reviewed"
+    assert any("Nothing was pushed: the pass did not finish" in c for c in job.tracker.comments), (
+        job.tracker.comments)
+    marker.unlink()
+    done = job.resume(stopped)
+
+    assert done.state is JobState.PR_OPEN and done.pr_url == PR
+    assert job.work() == (1, 1, 1), "the card was built again over what the mend pushed"
 
 
 def test_a_change_a_person_had_built_again_is_not_left_to_open_as_it_was(repo, tmp_path):
