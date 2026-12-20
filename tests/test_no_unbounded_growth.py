@@ -343,6 +343,9 @@ _CACHES = {
     # (an evicted card counts from one again: the operators are told a few doors later), and what
     # the operators were told (an evicted sentence is said once more)
     ("beeverforge/runtime/ready.py", "_LATEST"): "BoundedDict(2048)",
+    # the newest verdict carrying `touches`, for the hold of #1304: per card, evicted at the same
+    # bound as `_LATEST` (a store that keeps verdicts reads them instead)
+    ("beeverforge/runtime/ready.py", "_LATEST_TOUCHES"): "BoundedDict(2048)",
     ("beeverforge/runtime/ready.py", "_SAID"): "BoundedDict(64)",
     ("beeverforge/runtime/ready.py", "_TRIED"): "BoundedDict(4096)",
     ("beeverforge/runtime/ready.py", "_TOLD"): "BoundedDict(4096)",
