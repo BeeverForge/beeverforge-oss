@@ -154,9 +154,10 @@ ARM/Graviton). Defined in `infra/terraform/panel_apprunner.tf`, OFF by default.
     may repeat a group for several platform groups, a provider group named `project:…` is dropped,
     `beeverforge people invite --projects alpha,beta` confines an invitation, and local token rows
     are unchanged. It only narrows: acts stay on its projects, a project outside answers as
-    unregistered, project-less and installation rows are refused, lists answer only its projects
-    (`{items, confined_to}`), and figures, streams and sockets answer 403 `confined`; an upgrade
-    confines nobody.
+    unregistered, project-less and installation rows are refused, lists, the floor, the budget,
+    the costs, the streams and the sockets answer only its projects (`confined_to` marks the
+    answer, and the sockets' opening frames), while the health read answers 403 `confined`; an
+    upgrade confines nobody.
   - **`BEEVERFORGE_PRODUCT_TOKENS` / `BEEVERFORGE_PRODUCT_TOKEN` — a credential that is NOT an operator's** (the `requester` role).
     Same two shapes as above, for somebody who writes requirements and does not run the floor —
     a business analyst, typically. A caller presenting one may use the five product actions

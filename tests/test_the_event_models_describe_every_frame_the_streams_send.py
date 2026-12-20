@@ -786,8 +786,14 @@ def test_the_floor_update_carries_the_bodies_of_the_reads_it_repeats():
                     if isinstance(r, APIRoute) and r.endpoint is endpoint}
         assert len(declared) == 1, (handler, declared)
         (model,) = declared
-        answered = (model.model_fields["root"].annotation if issubclass(model, RootModel)
-                    else model)
+        from beeverforge.api.read_models import ListRead
+
+        if issubclass(model, RootModel):
+            answered = model.model_fields["root"].annotation
+        elif issubclass(model, ListRead):
+            answered = model.model_fields["items"].annotation
+        else:
+            answered = model
         typed = [a for a in get_args(UpdateData.model_fields[section].annotation)
                  if a is not type(None)]
         assert typed == [answered], (section, typed, answered)

@@ -954,7 +954,7 @@
     },
     "HelloData": {
       "additionalProperties": true,
-      "description": "A socket opened. The floor's says how often it re-reads (`tick`, seconds); the chat's says\nnothing more.",
+      "description": "A socket opened. The floor's says how often it re-reads (`tick`, seconds); the chat's says\nnothing more. A confined caller's hello carries `confined_to`, its projects sorted.",
       "properties": {
         "tick": {
           "anyOf": [
@@ -970,6 +970,21 @@
           ],
           "default": null,
           "title": "Tick"
+        },
+        "confined_to": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Confined To"
         }
       },
       "title": "HelloData",
@@ -1230,6 +1245,21 @@
           ],
           "default": null,
           "title": "Build"
+        },
+        "confined_to": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Confined To"
         }
       },
       "required": [

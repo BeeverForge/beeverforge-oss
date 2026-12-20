@@ -14,19 +14,19 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
-import yaml
 from fastapi.testclient import TestClient
 
 from beeverforge.api import app as app_module
 from beeverforge.floor import reading as reading_module
-from beeverforge.identity.people import KIND, PROJECT as PEOPLE_PROJECT, PeopleStore
+from beeverforge.identity.people import KIND, PeopleStore
+from beeverforge.identity.people import PROJECT as PEOPLE_PROJECT
 from beeverforge.observability.metrics import MetricRecord
 from beeverforge.observability.sqlite_metrics import SqliteMetricsSink
 from beeverforge.paths import events_file
 from beeverforge.registry import ProjectRegistry
 from tests.test_a_confined_person_sees_their_projects_in_every_list import _job
 from tests.test_a_credential_is_confined_to_projects import GOOD, _write_registry
-from tests.test_a_stream_ends_when_its_credential_does import Stream, ended_event
+from tests.test_a_stream_ends_when_its_credential_does import Stream
 
 PROJECTS = ("alpha", "beta", "gamma")
 CONFINED_PROJECT = "beta"
@@ -71,6 +71,8 @@ def deployment(tmp_path, monkeypatch):
     ):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(app_module, "_box_health",
+                        lambda project: {"state": "proven", "gate": "", "detail": ""})
+    monkeypatch.setattr("beeverforge.box_prove.health",
                         lambda project: {"state": "proven", "gate": "", "detail": ""})
 
     store = PeopleStore()
@@ -134,8 +136,8 @@ def deployment(tmp_path, monkeypatch):
             {"kind": "local", "projects": [CONFINED_PROJECT, "gamma"], "state": "ok",
              "vendor": "local", "resource": "API", "remaining": 100, "limit": 200,
              "reset_epoch": 0, "floor": 10, "reset_at": ""},
-            {"kind": "local", "projects": ["alpha"], "state": "low", "vendor": "local",
-             "resource": "API", "remaining": 1, "limit": 200, "reset_epoch": 0,
+            {"kind": "local", "projects": ["alpha"], "state": "ok", "vendor": "local",
+             "resource": "API", "remaining": 50, "limit": 200, "reset_epoch": 0,
              "floor": 10, "reset_at": ""},
         ],
         db=db,
@@ -290,7 +292,6 @@ def test_the_live_socket_opens_for_the_confined_projects_and_marks_the_answer(de
         first = ws.receive_json()
     assert hello["kind"] == "hello" and hello["confined_to"] == [CONFINED_PROJECT]
     assert first["kind"] == "update"
-    assert first["confined_to"] == [CONFINED_PROJECT]
     assert _projects_in(first) == [CONFINED_PROJECT]
 
     with deployment.client.websocket_connect(f"/api/stream?token={deployment.open_session}") as ws:
@@ -333,7 +334,9 @@ def test_the_unconfined_http_answers_are_the_ones_the_routes_compute_without_con
             undeclared = deployment.client.get(at, headers=deployment.unconfined)
         declared = deployment.client.get(at, headers=deployment.unconfined)
         assert declared.status_code == undeclared.status_code == 200, at
-        assert declared.text == undeclared.text and "confined_to" not in declared.text, at
+        as_sent = lambda text: json.loads(text, parse_float=lambda value: ("float", value))  # noqa: E731
+        assert as_sent(declared.text) == as_sent(undeclared.text), at
+        assert "confined_to" not in declared.text, at
 
 
 def test_a_confinement_narrowed_while_open_answers_its_remaining_projects_only(deployment):
@@ -349,5 +352,48 @@ def test_a_confinement_narrowed_while_open_answers_its_remaining_projects_only(d
     with deployment.client.websocket_connect(f"/api/stream?token={deployment.confined_session}") as ws:
         hello = ws.receive_json()
         first = ws.receive_json()
-    assert hello["confined_to"] == [] and first["confined_to"] == []
+    assert hello["confined_to"] == []
     assert _projects_in(first) == []
+
+@pytest.mark.asyncio
+async def test_an_open_temporal_stream_drops_a_removed_project_at_the_next_recheck(
+        deployment, monkeypatch):
+    clock = {"now": 1000.0}
+    monkeypatch.setattr(app_module, "_stream_clock", lambda: clock["now"])
+    real_sleep = asyncio.sleep
+
+    async def _tick(_seconds):
+        await real_sleep(0.002)
+
+    monkeypatch.setattr(app_module.asyncio, "sleep", _tick)
+    async with Stream(app_module.app, "/api/temporal/stream",
+                      cookie=deployment.confined_session) as stream:
+        chunks = await stream.read(2)
+        first = json.loads(chunks[0][len("data: "):])
+        assert first["confined_to"] == [CONFINED_PROJECT]
+        _replace_groups(deployment.db, CONFINED, ("project:",))
+        clock["now"] += app_module._STREAM_RECHECK_S + 1
+        for _ in range(40):
+            chunk = await stream.chunk()
+            if isinstance(chunk, str) and chunk.startswith("data: "):
+                narrowed = json.loads(chunk[len("data: "):])
+                if narrowed.get("confined_to") == []:
+                    break
+        else:
+            raise AssertionError("the stream never sent a frame after the confinement narrowed")
+    assert narrowed["confined_to"] == []
+    assert narrowed["jobs"] == []
+    assert narrowed["intake"]["watchers"] == {}
+
+def test_the_costs_pick_the_first_confined_project_even_when_it_has_no_rows(
+        deployment):
+    import sqlite3
+
+    _replace_groups(deployment.db, CONFINED, (f"project:{CONFINED_PROJECT}", "project:gamma"))
+    with sqlite3.connect(deployment.db) as conn:
+        conn.execute("DELETE FROM metrics WHERE pk = ?", (CONFINED_PROJECT,))
+    answer = deployment.client.get("/api/v1/metrics", headers=deployment.confined).json()
+    assert answer["confined_to"] == [CONFINED_PROJECT, "gamma"]
+    assert answer["project"] == CONFINED_PROJECT
+    assert answer["projects"] == ["gamma"]
+

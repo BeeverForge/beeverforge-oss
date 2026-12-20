@@ -21,7 +21,8 @@ from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
 from beeverforge.api import app as app_module
-from beeverforge.identity.people import KIND, PROJECT as PEOPLE_PROJECT, PeopleStore
+from beeverforge.identity.people import KIND, PeopleStore
+from beeverforge.identity.people import PROJECT as PEOPLE_PROJECT
 from beeverforge.observability.metrics import MetricRecord
 from beeverforge.observability.sqlite_metrics import SqliteMetricsSink
 
@@ -90,7 +91,7 @@ def deployment(tmp_path, monkeypatch):
     real_sleep = asyncio.sleep
 
     async def _tick(_seconds):
-        await real_sleep(0)
+        await real_sleep(0.002)
 
     monkeypatch.setattr(app_module.asyncio, "sleep", _tick)
     from beeverforge.product import door
@@ -157,7 +158,6 @@ def test_the_floor_socket_opens_inside_the_confinement_and_refuses_outside_as_un
         first = _until(ws, lambda f: f["kind"] == "update")[-1]
     assert hello["kind"] == "hello" and hello["confined_to"] == [CONFINED_PROJECT]
     assert first["project"] == CONFINED_PROJECT
-    assert first["confined_to"] == [CONFINED_PROJECT]
     assert [row["name"] for row in first["projects"]] == [CONFINED_PROJECT]
 
     outside = {}
@@ -176,7 +176,7 @@ def test_a_floor_resubscription_outside_is_refused_as_unregistered_and_stays_put
         hello = _next(ws)
         first = _until(ws, lambda f: f["kind"] == "update")[-1]
         assert hello["confined_to"] == [CONFINED_PROJECT]
-        assert first["confined_to"] == [CONFINED_PROJECT]
+        assert [row["name"] for row in first["projects"]] == [CONFINED_PROJECT]
 
         ws.send_json({"project": OTHER_PRODUCT})
         refused = _until(ws, lambda f: f["kind"] == "refused")[-1]
@@ -189,7 +189,6 @@ def test_a_floor_resubscription_outside_is_refused_as_unregistered_and_stays_put
         ws.send_json({"project": CONFINED_PROJECT})
         inside = _until(ws, lambda f: f["kind"] == "update"
                         and f.get("project") == CONFINED_PROJECT)[-1]
-        assert inside["confined_to"] == [CONFINED_PROJECT]
         assert [row["name"] for row in inside["projects"]] == [CONFINED_PROJECT]
 
 
@@ -314,3 +313,15 @@ def test_the_route_table_classes_both_sockets_as_naming_a_project_in_a_frame():
     assert _ROUTE_CLASSES[("WS", "/api/stream")] == app_module.ROUTE_NAMES_PROJECT_IN_FRAME
     assert (_ROUTE_CLASSES[("WS", "/api/product/stream")]
             == app_module.ROUTE_NAMES_PROJECT_IN_FRAME)
+
+def test_a_narrowed_confinement_removes_a_project_from_an_open_floors_updates(deployment):
+    client = deployment.client
+    with client.websocket_connect(f"/api/stream?token={deployment.confined_session}") as ws:
+        assert _next(ws)["confined_to"] == [CONFINED_PROJECT]
+        first = _until(ws, lambda f: f["kind"] == "update")[-1]
+        assert [row["name"] for row in first["projects"]] == [CONFINED_PROJECT]
+        _replace_groups(deployment.db, CONFINED, ("project:",))
+        deployment.clock["now"] += deployment.interval + 1
+        after = _until(ws, lambda f: f["kind"] == "update" and f["projects"] == [])[-1]
+        assert after["projects"] == []
+

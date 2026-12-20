@@ -699,8 +699,19 @@ async def serve(ws, *, actor, watch, close_code) -> None:
             project = await asyncio.to_thread(ProjectRegistry().get, name)
         except KeyError:
             project = None
+        except Exception as exc:  # noqa: BLE001 — an unreadable registry refuses, never subscribes
+            from beeverforge.api.app import _UNREADABLE
+
+            log.warning("the registry could not be read while judging a product subscription (%s)",
+                        type(exc).__name__)
+            await _tell({"kind": "refused", "why": _UNREADABLE})
+            return
+        confined = getattr(watch, "projects", None)
+        if confined is None:
+            confined = getattr(actor, "projects", None)
+        outside = confined is not None and name not in confined
         cfg = getattr(project, "product", None)
-        if project is None or cfg is None or not getattr(cfg, "enabled", True):
+        if project is None or outside or cfg is None or not getattr(cfg, "enabled", True):
             await _tell({"kind": "refused", "why": f"there is no product role to talk to on "
                                                    f"{name!r}."})
             return
@@ -723,6 +734,9 @@ async def serve(ws, *, actor, watch, close_code) -> None:
                          generation=generation)
         state["sub"] = sub
         state["project"] = project
+        follow = getattr(watch, "follow", None)
+        if callable(follow):
+            follow(project.name)
         from beeverforge.product import shared
         from beeverforge.product.conversation import session_of
 
@@ -865,7 +879,13 @@ async def serve(ws, *, actor, watch, close_code) -> None:
     reader = asyncio.create_task(_read())
     watcher = asyncio.create_task(_until_the_credential_ends())
     try:
-        await ws.send_json({"kind": "hello"})
+        hello = {"kind": "hello"}
+        confined = getattr(watch, "projects", None)
+        if confined is None:
+            confined = getattr(actor, "projects", None)
+        if confined is not None:
+            hello["confined_to"] = sorted(confined)
+        await ws.send_json(hello)
         while True:
             getting = asyncio.create_task(frames.get())
             done, _ = await asyncio.wait({getting, reader}, return_when=asyncio.FIRST_COMPLETED)

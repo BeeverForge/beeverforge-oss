@@ -52,6 +52,10 @@ from beeverforge.runtime.temporal.connection import (
 )
 from beeverforge.runtime.temporal.deadlines import read_deadline
 from beeverforge.runtime.temporal.io import PollInput
+from beeverforge.runtime.temporal.vocabulary import (
+    PRODUCT_SCHEDULE_PREFIX,
+    WATCH_SCHEDULE_PREFIX,
+)
 
 log = logging.getLogger("beeverforge.schedule")
 
@@ -60,7 +64,6 @@ SCHEDULE_ID = "beeverforge-poller"
 #: The product role's board sweep. Its own schedule, per project, because its cadence is a
 #: judgement about people rather than about throughput: a poll every three minutes keeps the floor
 #: busy, while a report every three minutes trains everyone to ignore it.
-PRODUCT_SCHEDULE_PREFIX = "beeverforge-product-sweep"
 
 #: WEEKLY. Every finding this sweep reports is rot — a ticket nobody can finish because nobody wrote
 #: what "done" means, a decision nobody made, work that ended and nobody closed. That decays over
@@ -71,7 +74,6 @@ PRODUCT_EVERY_HOURS = 24 * 7
 #: The tech-lead's rounds. HOURLY, not weekly: a park holding the single-line floor costs capacity
 #: every hour it sits — #478 cost eighteen — while a rotting backlog costs over weeks. Two watchers,
 #: two cadences, because they watch things that decay at different speeds.
-WATCH_SCHEDULE_PREFIX = "beeverforge-techlead-watch"
 WATCH_EVERY_HOURS = 1
 
 #: The answers to the questions the factory asked on cards (ADR-0048 §6). Hourly like the watch —

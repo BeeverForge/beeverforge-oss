@@ -15,7 +15,6 @@ import pytest
 import yaml
 from fastapi.routing import APIRoute, APIWebSocketRoute
 from fastapi.testclient import TestClient
-from starlette.websockets import WebSocketDisconnect
 
 from beeverforge import actions
 from beeverforge.actions.base import Actor

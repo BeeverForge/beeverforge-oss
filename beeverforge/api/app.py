@@ -211,10 +211,13 @@ async def _panel_gate(request: Request, call_next):
     # that follows is gated exactly as before.
     if request.method == "OPTIONS" and request.headers.get("access-control-request-method"):
         return await call_next(request)
+    facts: dict = {}
     refused = await _ask_the_gate(request.url.path, _credential_of(request), request.url.query,
-                                  request.method)
+                                  request.method, facts)
     if refused is not None:
         return JSONResponse(refused.body, status_code=refused.status)
+    request.state.confined_to = facts.get("projects")
+    request.state.subject = facts.get("subject")
     return await call_next(request)
 
 
@@ -744,7 +747,9 @@ def _clear_credential_cookies(response) -> None:
 ROUTE_NAMES_PROJECT = "names_project"
 ROUTE_FILTERED_LIST = "filtered_list"
 ROUTE_WHOLE_DEPLOYMENT_FIGURE = "whole_deployment_figure"
-ROUTE_STREAM_OR_SOCKET = "stream_or_socket"
+ROUTE_FILTERED_FIGURE = "filtered_figure"
+ROUTE_FILTERED_STREAM = "filtered_stream"
+ROUTE_NAMES_PROJECT_IN_FRAME = "names_project_in_frame"
 ROUTE_NO_PROJECT_DATA = "no_project_data"
 _WHOLE_DEPLOYMENT = ("this credential is confined to some projects, and this read covers the whole "
                      "deployment - nothing was shown. Ask somebody with an unconfined credential.")
@@ -770,7 +775,7 @@ def _route_classes() -> dict[tuple[str, str], str]:
         ("GET", "/api/promote/{project}/{issue}"), ("GET", "/api/jobs/{project}/{issue}/detail"),
         ("GET", "/api/product/{project}/attachments"), ("GET", "/api/product/{project}/system"),
         ("GET", "/api/product/{project}/documents"), ("GET", "/api/product/{project}/search"),
-        ("GET", "/api/preview/{project}/{unit}"), ("GET", "/api/metrics"),
+        ("GET", "/api/preview/{project}/{unit}"),
     ):
         _classes(ROUTE_NAMES_PROJECT, (method, path), ("GET", _v1(path)))
     _classes(ROUTE_NAMES_PROJECT,
@@ -795,10 +800,12 @@ def _route_classes() -> dict[tuple[str, str], str]:
                  "/api/inbox", "/api/decisions", "/api/coordinator/messages",
                  "/api/temporal/jobs"):
         _classes(ROUTE_FILTERED_LIST, ("GET", path), ("GET", _v1(path)))
-    _classes(ROUTE_WHOLE_DEPLOYMENT_FIGURE, ("GET", "/api/floor"), ("GET", _v1("/api/floor")),
-             ("GET", "/api/budget"), ("GET", _v1("/api/budget")), ("GET", factory_health.PATH))
-    _classes(ROUTE_STREAM_OR_SOCKET, ("WS", "/api/stream"), ("WS", "/api/product/stream"),
-             ("GET", "/api/temporal/stream"))
+    _classes(ROUTE_WHOLE_DEPLOYMENT_FIGURE, ("GET", factory_health.PATH))
+    _classes(ROUTE_FILTERED_FIGURE, ("GET", "/api/floor"), ("GET", _v1("/api/floor")),
+             ("GET", "/api/budget"), ("GET", _v1("/api/budget")),
+             ("GET", "/api/metrics"), ("GET", _v1("/api/metrics")))
+    _classes(ROUTE_FILTERED_STREAM, ("GET", "/api/temporal/stream"))
+    _classes(ROUTE_NAMES_PROJECT_IN_FRAME, ("WS", "/api/stream"), ("WS", "/api/product/stream"))
     _classes(ROUTE_NO_PROJECT_DATA, ("GET", "/api/whoami"), ("GET", _v1("/api/whoami")),
              ("GET", "/api/actions"), ("GET", _v1("/api/actions")),
              ("GET", "/api/address"), ("GET", _v1("/api/address")),
@@ -837,39 +844,9 @@ def _confined_refusal(template: str, subject, status: int, detail: str) -> _Refu
     return _Refusal(status, {"detail": detail})
 
 
-def _confined_answer(template: str, params: dict, query: str, key_method: str,
-                     subject, projects: frozenset[str]) -> _Refusal | None:
-    cls = _ROUTE_CLASSES.get((key_method, template), ROUTE_NO_PROJECT_DATA)
-    if cls == ROUTE_NO_PROJECT_DATA:
-        return None
-    if cls in (ROUTE_WHOLE_DEPLOYMENT_FIGURE, ROUTE_STREAM_OR_SOCKET):
-        return _confined_refusal(template, subject, 403, _WHOLE_DEPLOYMENT)
-    if cls == ROUTE_FILTERED_LIST:
-        try:
-            ProjectRegistry().list()
-        except Exception as exc:  # noqa: BLE001 - an unreadable registry refuses, never unfilters
-            log.warning("the registry could not be read for a confined list (%s); refused",
-                        type(exc).__name__)
-            return _Refusal(503, {"detail": _UNREADABLE.replace("request", "list")})
-        return None
-    # ROUTE_NAMES_PROJECT
-    project = ""
-    if "project" in params:
-        project = str(params.get("project") or "").strip()
-    elif template.startswith("/api/projects/") and "name" in params:
-        project = str(params.get("name") or "").strip()
-    else:
-        queried = [str(value or "").strip() for key, value in parse_qsl(query)
-                   if key == "project"]
-        asked = [value for value in queried if value]
-        if asked:
-            project = asked[-1]
-            for value in asked:
-                if not value or value not in projects:
-                    project = value or project
-                    break
-    if not project:
-        return _confined_refusal(template, subject, 403, _WHOLE_DEPLOYMENT)
+def _named_project_refusal(template: str, subject, projects: frozenset[str],
+                           project: str) -> _Refusal | None:
+    """The gate's answer for a project named by a confined caller (path, query or frame)."""
     if project not in projects:
         return _confined_refusal(template, subject, 404,
                                  actions.no_project_sentence(project))
@@ -885,8 +862,50 @@ def _confined_answer(template: str, params: dict, query: str, key_method: str,
     return None
 
 
+def _confined_answer(template: str, params: dict, query: str, key_method: str,
+                     subject, projects: frozenset[str]) -> _Refusal | None:
+    cls = _ROUTE_CLASSES.get((key_method, template), ROUTE_NO_PROJECT_DATA)
+    if cls == ROUTE_NO_PROJECT_DATA:
+        return None
+    if cls == ROUTE_WHOLE_DEPLOYMENT_FIGURE:
+        return _confined_refusal(template, subject, 403, _WHOLE_DEPLOYMENT)
+    if cls == ROUTE_FILTERED_LIST:
+        try:
+            ProjectRegistry().list()
+        except Exception as exc:  # noqa: BLE001 - an unreadable registry refuses, never unfilters
+            log.warning("the registry could not be read for a confined list (%s); refused",
+                        type(exc).__name__)
+            return _Refusal(503, {"detail": _UNREADABLE.replace("request", "list")})
+        return None
+    if cls == ROUTE_FILTERED_STREAM:
+        return None
+    project = ""
+    if "project" in params:
+        project = str(params.get("project") or "").strip()
+    elif template.startswith("/api/projects/") and "name" in params:
+        project = str(params.get("name") or "").strip()
+    else:
+        queried = [str(value or "").strip() for key, value in parse_qsl(query)
+                   if key == "project"]
+        asked = [value for value in queried if value]
+        if asked:
+            project = asked[-1]
+            for value in asked:
+                if not value or value not in projects:
+                    project = value or project
+                    break
+    if cls in (ROUTE_FILTERED_FIGURE, ROUTE_NAMES_PROJECT_IN_FRAME):
+        if not project:
+            return None
+        return _named_project_refusal(template, subject, projects, project)
+    # ROUTE_NAMES_PROJECT
+    if not project:
+        return _confined_refusal(template, subject, 403, _WHOLE_DEPLOYMENT)
+    return _named_project_refusal(template, subject, projects, project)
+
+
 def _gate_verdict(path: str, credential: str, query: str = "",
-                  method: str = "GET") -> _Refusal | None:
+                  method: str = "GET", facts: dict | None = None) -> _Refusal | None:
     """WHO IS THIS, AND MAY THEY READ THAT — the HTTP gate's whole decision, in one function.
 
     None when `credential` opens `path`; otherwise the refusal a request is answered with. This
@@ -914,6 +933,9 @@ def _gate_verdict(path: str, credential: str, query: str = "",
     if door.unavailable:
         return _Refusal(503, {"detail": door.unavailable})
     if door.open:
+        if facts is not None:
+            facts["subject"] = None
+            facts["projects"] = None
         return None
     subject = door.subject
     if subject is None:
@@ -930,6 +952,9 @@ def _gate_verdict(path: str, credential: str, query: str = "",
                       f"{', '.join(sorted(scopes)) or 'nothing'} and that is part of the "
                       f"{wanted}."})
     projects = _projects_of(subject)
+    if facts is not None:
+        facts["subject"] = subject
+        facts["projects"] = projects
     if projects is not None:
         route, matched = _matched_route(path, method)
         template = str(getattr(route, "path", "") or path)
@@ -1019,7 +1044,7 @@ def _gated(path: str) -> bool:
 
 
 async def _ask_the_gate(path: str, credential: str, query: str = "",
-                        method: str = "GET") -> _Refusal | None:
+                        method: str = "GET", facts: dict | None = None) -> _Refusal | None:
     """`_gate_verdict`, for whoever is ON THE EVENT LOOP — which is everyone who asks it.
 
     THE ASK LEAVES THE LOOP, ALWAYS, AND THAT WAS DECIDED WITH NUMBERS (2026-09-19, this
@@ -1061,7 +1086,7 @@ async def _ask_the_gate(path: str, credential: str, query: str = "",
     and the health check, which present nothing, must not queue with it."""
     if not _gated(path):
         return None
-    return await asyncio.to_thread(_gate_verdict, path, credential, query, method)
+    return await asyncio.to_thread(_gate_verdict, path, credential, query, method, facts)
 
 
 def _unauthorized(provider) -> dict:
@@ -1167,12 +1192,16 @@ _STREAM_RECHECK_S = 10.0
 #: What the final event calls each of the gate's refusals — the page's vocabulary, so it does not
 #: have to know status codes. Anything else (the 503 of a provider that cannot be built, a check
 #: that raised) is `unavailable`: the stream ended and NOBODY was judged.
-_ENDED_WHY = {401: "signed_out", 403: "not_allowed"}
+_ENDED_WHY = {401: "signed_out", 403: "not_allowed", 404: "not_allowed"}
 _ENDED_UNAVAILABLE = "unavailable"
 
 #: What the socket's watcher puts on a subscriber's queue in place of a project name. An object,
 #: compared by identity: no project can be called this.
 _CREDENTIAL_ENDED = object()
+#: A frame for the subscriber alone (a refusal of one frame it sent), or a re-filter after its
+#: confinement narrowed — the same queue, so one loop writes the socket.
+_FLOOR_FRAME = object()
+_RECHECKED = object()
 
 #: The SSE event's name. A NAMED event on purpose: `onmessage` never sees one, so a page that has
 #: not heard of it (a cached copy, a customer's own dashboard) cannot mistake the goodbye for a
@@ -1188,10 +1217,18 @@ def _stream_clock() -> float:
 class _CredentialWatch:
     """The credential something long-lived was opened with, asked again on the stream's clock."""
 
-    def __init__(self, path: str, credential: str) -> None:
+    def __init__(self, path: str, credential: str, query: str = "") -> None:
         self.path = path
+        self.query = query
         self._credential = credential
+        #: What the last ask said about confinement: `None` unconfined, a set when confined.
+        self.subject = None
+        self.projects: frozenset[str] | None = None
         self._due = _stream_clock() + _STREAM_RECHECK_S
+
+    def follow(self, project: str) -> None:
+        """Ask about another project on the next re-check, without dropping the socket."""
+        self.query = urlencode({"project": project}) if str(project or "").strip() else ""
 
     def due(self) -> bool:
         return _stream_clock() >= self._due
@@ -1213,8 +1250,9 @@ class _CredentialWatch:
         reopens it once a read is answered again. To reverse: `return None` from the `except`.
 
         OFF THE EVENT LOOP, as every ask is: see `_ask_the_gate`."""
+        facts: dict = {}
         try:
-            refused = await _ask_the_gate(self.path, self._credential)
+            refused = await _ask_the_gate(self.path, self._credential, self.query, "GET", facts)
         except Exception as exc:  # noqa: BLE001 — said by name below; a stream must not die mute
             # THE CREDENTIAL NEVER REACHES A LOG. An add-on's exception text is not ours, and
             # "invalid token <the token>" is a sentence somebody would write.
@@ -1228,6 +1266,10 @@ class _CredentialWatch:
                                                "could not be checked again"})
         self._due = _stream_clock() + _STREAM_RECHECK_S
         if refused is None:
+            if "subject" in facts:
+                self.subject = facts["subject"]
+            if "projects" in facts:
+                self.projects = facts["projects"]
             return None
         why = _ENDED_WHY.get(refused.status, _ENDED_UNAVAILABLE)
         return {"why": why, "status": refused.status, **refused.body}
@@ -1250,7 +1292,7 @@ def _close_code(why: str) -> int:
     return 1011 if why == _ENDED_UNAVAILABLE else 1008
 
 
-async def _while_the_credential_holds(request: Request, frames):
+async def _while_the_credential_holds(request: Request, frames, watch=None):
     """`frames`, for as long as the credential `request` arrived with still opens its path.
 
     ASKED BEFORE A FRAME LEAVES, not after: the property is that nothing is delivered on an answer
@@ -1258,22 +1300,37 @@ async def _while_the_credential_holds(request: Request, frames):
     of the floor first. When the answer is no the stream says so ONCE, in a typed event, and
     ends — EventSource cannot see a status code, so a bare close would read as a network drop
     and be reconnected into a refusal it also cannot see."""
-    watch = _CredentialWatch(request.url.path, _credential_of(request))
+    if watch is None:
+        watch = _CredentialWatch(request.url.path, _credential_of(request), request.url.query)
+        state = getattr(request, "state", None)
+        watch.projects = getattr(state, "confined_to", None)
+        watch.subject = getattr(state, "subject", None)
     async with contextlib.aclosing(frames):
-        async for frame in frames:
+        pending = None
+        while True:
             if watch.due():
+                before = watch.projects
                 ended = await watch.ended()
                 if ended is not None:
                     yield f"event: {STREAM_ENDED_EVENT}\ndata: {json.dumps(ended, sort_keys=True)}\n\n"
                     return
-            yield frame
+                if watch.projects != before:
+                    pending = None
+            if pending is None:
+                try:
+                    pending = await frames.__anext__()
+                except StopAsyncIteration:
+                    return
+                continue
+            yield pending
+            pending = None
 
 
-def _event_stream(request: Request, frames) -> StreamingResponse:
+def _event_stream(request: Request, frames, watch=None) -> StreamingResponse:
     """THE ONLY WAY THIS PANEL ANSWERS `text/event-stream`. One seam, so a third stream cannot
     forget to ask: `tests/test_a_stream_ends_when_its_credential_does.py` enumerates `app.routes`
     and fails the suite for any route that builds a streaming response some other way."""
-    return StreamingResponse(_while_the_credential_holds(request, frames),
+    return StreamingResponse(_while_the_credential_holds(request, frames, watch),
                              media_type="text/event-stream")
 
 
@@ -1612,6 +1669,87 @@ def _confined_field(actor: actions.Actor | None) -> dict:
             if actor is not None and actor.projects is not None else {})
 
 
+def _visible_projects(projects, project: object) -> bool:
+    """Whether a row naming `project` belongs to a confinement's projects."""
+    if projects is None:
+        return True
+    name = str(project or "").strip()
+    return bool(name) and name in projects
+
+
+def _watcher_is_confined(schedule_id: str, projects) -> bool:
+    """Whether a watcher schedule belongs to one of `projects`."""
+    from beeverforge.runtime.temporal.vocabulary import (
+        PRODUCT_SCHEDULE_PREFIX,
+        WATCH_SCHEDULE_PREFIX,
+    )
+
+    for prefix in (WATCH_SCHEDULE_PREFIX, PRODUCT_SCHEDULE_PREFIX):
+        lead = f"{prefix}-"
+        if schedule_id.startswith(lead):
+            return schedule_id[len(lead):] in projects
+    return False
+
+
+def _confined_intake(intake, projects):
+    """A schedules answer with its per-project watchers cut to `projects`."""
+    if not isinstance(intake, dict) or projects is None:
+        return intake
+    watchers = intake.get("watchers")
+    if isinstance(watchers, dict):
+        intake = {**intake,
+                  "watchers": {sid: row for sid, row in watchers.items()
+                               if _watcher_is_confined(sid, projects)}}
+    return intake
+
+
+def _confined_floor(inputs, projects):
+    """`inputs` with every cause that names another project dropped, and the census cut to
+    `projects`: the deployment-wide facts (engine, poller, build) stay."""
+    from dataclasses import replace
+
+    def kept(rows):
+        return None if rows is None else [row for row in rows
+                                          if _visible_projects(projects, row.get("project"))]
+
+    rows = inputs.projects
+    if rows is not None:
+        rows = [row for row in rows
+                if str(row.get("name") or "") in projects]
+    return replace(inputs, jobs=kept(inputs.jobs), inbox=kept(inputs.inbox),
+                   projects=rows, intake=_confined_intake(inputs.intake, projects),
+                   watches=kept(inputs.watches), breakdowns=kept(inputs.breakdowns),
+                   turns=kept(inputs.turns))
+
+
+def _confined_snapshot(snapshot, projects, project: str) -> dict:
+    """A floor snapshot for one confined subscriber: only `projects`, and never chat for a project
+    outside it."""
+    if projects is None:
+        return snapshot
+    shown = snapshot.get("projects")
+    if shown is not None:
+        shown = [row for row in shown if _visible_projects(projects, row.get("name"))]
+    return {"projects": shown,
+            **({"chat": snapshot.get("chat")}
+               if project and project in projects else {})}
+
+
+def _confined_temporal(frame: dict, projects) -> dict:
+    """One temporal answer or frame, cut to `projects` and marked when confined."""
+    if projects is None:
+        return frame
+    answer = dict(frame)
+    jobs = answer.get("jobs")
+    if jobs is not None:
+        answer["jobs"] = [job for job in jobs
+                          if _visible_projects(projects, job.get("project"))]
+    if isinstance(answer.get("intake"), dict):
+        answer["intake"] = _confined_intake(answer["intake"], projects)
+    answer["confined_to"] = sorted(projects)
+    return answer
+
+
 def _raise_unless_ok(outcome: actions.Outcome) -> None:
     """Turn a refusal into the HTTP error the panel already knows how to render.
 
@@ -1772,7 +1910,7 @@ def _forget_removed_boxes(present: set[str]) -> None:
 
 @_read("/api/floor", read_models.FloorRead)
 @_read("/api/floor/{project}", read_models.FloorRead)
-async def floor_state(project: str = "") -> dict:
+async def floor_state(project: str = "", request: Request = None) -> dict:
     """Is the factory working? — the platform's answer, for anybody who asks (#144).
 
     A THIN MAPPING ONTO A NEUTRAL MODULE, deliberately. The nine-rung ladder that produces this
@@ -1790,8 +1928,13 @@ async def floor_state(project: str = "") -> dict:
     """
     from beeverforge import floor
 
+    actor = _request_actor(request)
     inputs = await floor.gather(want=floor.EVERYTHING)
-    return floor.state(inputs, project).as_dict()
+    if actor is not None and actor.projects is not None and not project:
+        inputs = _confined_floor(inputs, actor.projects)
+    answer = floor.state(inputs, project).as_dict()
+    answer.update(_confined_field(actor))
+    return answer
 
 
 @_read("/api/projects", read_models.ProjectsRead)
@@ -2594,7 +2737,7 @@ async def inbox(request: Request = None) -> object:
 
 
 @_read("/api/budget", read_models.BudgetRead)
-def api_budget() -> dict:
+def api_budget(request: Request = None) -> dict:
     """The API budget of the trackers this deployment reads — one row per credential, plus the
     ONE row a single sentence renders (`summary`), so the panel can SHOW when the engine is
     throttled — no more 'nothing is happening' with no reason.
@@ -2607,8 +2750,18 @@ def api_budget() -> dict:
     definition `/api/floor` judges by; this route only renders it."""
     from beeverforge.floor.reading import budget_summary, budgets
 
+    actor = _request_actor(request)
     rows = budgets()
-    return {"summary": budget_summary(rows), "rows": rows}
+    if actor is not None and actor.projects is not None:
+        kept = []
+        for row in rows:
+            names = [name for name in row.get("projects") or [] if name in actor.projects]
+            if names:
+                kept.append({**row, "projects": names})
+        rows = kept
+    answer = {"summary": budget_summary(rows), "rows": rows}
+    answer.update(_confined_field(actor))
+    return answer
 
 
 def _project_or_404(project: str) -> Project:
@@ -3342,7 +3495,9 @@ class _Broadcast:
         # dies; it loses frames instead, and the next full snapshot repairs it.
         q: asyncio.Queue = asyncio.Queue(maxsize=8)
         self._subs.add(q)
-        if self._task is None or self._task.done():
+        loop = asyncio.get_running_loop()
+        if (self._task is None or self._task.done()
+                or self._task.get_loop() is not loop):
             self._task = asyncio.create_task(self._run())
         return q
 
@@ -3415,7 +3570,7 @@ async def stream(ws: WebSocket) -> None:
     # gate's 503, which maps to `unavailable` and closes 1011 — never 1008, never "signed out" —
     # and a credential scoped away from the floor is its 403, closed 1008 and logged
     # `DENIED_SCOPE_READ`, which the copy never wrote.
-    watch = _CredentialWatch(ws.url.path, _credential_of(ws))
+    watch = _CredentialWatch(ws.url.path, _credential_of(ws), getattr(ws.url, "query", ""))
     refused = await watch.asked()
     if refused is not None:
         await ws.close(code=_close_code(refused["why"]), reason=refused["why"])
@@ -3438,8 +3593,21 @@ async def stream(ws: WebSocket) -> None:
             except ValueError:
                 continue
             if isinstance(asked, dict) and "project" in asked:
-                project = str(asked.get("project") or "").strip()
+                wanted = str(asked.get("project") or "").strip()
+                if watch.projects is not None and wanted:
+                    stop = await asyncio.to_thread(
+                        _named_project_refusal, "/api/stream", watch.subject,
+                        watch.projects, wanted)
+                    if stop is not None:
+                        if queue.full():
+                            queue.get_nowait()
+                        queue.put_nowait((_FLOOR_FRAME,
+                                          {"kind": "refused",
+                                           "why": str(stop.body.get("detail", ""))}))
+                        continue
+                project = wanted
                 last = {}  # everything is new to this subscriber
+                watch.follow(project)
                 _broadcast.wants(project)
 
     # …AND IT IS ASKED AGAIN WHILE THE SOCKET IS OPEN (#208). The handshake above is this
@@ -3451,8 +3619,13 @@ async def stream(ws: WebSocket) -> None:
     async def _until_the_credential_ends() -> None:
         while True:
             await asyncio.sleep(watch.seconds_left())
+            before = watch.projects
             ended = await watch.ended() if watch.due() else None
             if ended is None:
+                if watch.projects != before:
+                    if queue.full():
+                        queue.get_nowait()
+                    queue.put_nowait((_RECHECKED, None))
                 continue
             if queue.full():  # a stalled subscriber still hears the goodbye: a frame makes room
                 queue.get_nowait()
@@ -3465,8 +3638,12 @@ async def stream(ws: WebSocket) -> None:
         # THE FIRST FRAME IS A FULL SNAPSHOT, so a client that connects mid-conversation renders
         # immediately instead of waiting for the next thing to change. A stream that only carries
         # deltas makes an empty screen indistinguishable from a quiet factory.
-        await ws.send_text(json.dumps({"kind": "hello", "tick": _STREAM_TICK}))
-        first = await asyncio.to_thread(_stream_snapshot, project)
+        hello = {"kind": "hello", "tick": _STREAM_TICK}
+        if watch.projects is not None:
+            hello["confined_to"] = sorted(watch.projects)
+        await ws.send_text(json.dumps(hello))
+        first = _confined_snapshot(await asyncio.to_thread(_stream_snapshot, project),
+                                   watch.projects, project)
         await ws.send_text(json.dumps({"kind": "update", "project": project, **first}))
         last = first
         while True:
@@ -3481,8 +3658,23 @@ async def stream(ws: WebSocket) -> None:
                                                "ended": snap}))
                 await ws.close(code=_close_code(snap["why"]), reason=snap["why"])
                 return
+            if for_project is _FLOOR_FRAME:
+                await ws.send_text(json.dumps(snap))
+                continue
+            if for_project is _RECHECKED:
+                raw = _broadcast._seen.get(project)
+                if not raw:
+                    continue
+                snap = _confined_snapshot(raw, watch.projects, project)
+                changed = {k: v for k, v in snap.items() if last.get(k) != v}
+                if changed:
+                    await ws.send_text(json.dumps({"kind": "update", "project": project,
+                                                   **changed}))
+                    last = snap
+                continue
             if for_project != project:
                 continue
+            snap = _confined_snapshot(snap, watch.projects, project)
             changed = {k: v for k, v in snap.items() if last.get(k) != v}
             if changed:
                 await ws.send_text(json.dumps({"kind": "update", "project": project, **changed}))
@@ -3527,7 +3719,7 @@ async def product_stream(ws: WebSocket) -> None:
     credential names (`_subject_of`), never a name the page sends; the page only says which
     project, and whether it wants the room or its own conversation."""
     presented = _credential_of(ws)
-    gate = _CredentialWatch(ws.url.path, presented)
+    gate = _CredentialWatch(ws.url.path, presented, getattr(ws.url, "query", ""))
     said_no = await gate.asked()
     if said_no is not None:
         await ws.close(code=_close_code(said_no["why"]), reason=said_no["why"])
@@ -3540,7 +3732,7 @@ async def product_stream(ws: WebSocket) -> None:
 
 
 @_read("/api/metrics", read_models.MetricsRead)
-def cost_metrics(project: str | None = None) -> dict:
+def cost_metrics(project: str | None = None, request: Request = None) -> dict:
     """The PER-PROJECT cost dashboard payload — spend by period / model / harness / role + a
     per-task table, from the metrics table (observability.metrics). `project` scopes it (defaults
     to the first project). Best-effort: empty series when the table is unset/unreadable, so the
@@ -3552,7 +3744,14 @@ def cost_metrics(project: str | None = None) -> dict:
     (`product/model.py`, `EXCLUDED`)."""
     from beeverforge.api.metrics_view import cost_dashboard
 
-    return cost_dashboard(project=project, language_of=_project_language)
+    actor = _request_actor(request)
+    confined = actor.projects if actor is not None else None
+    chosen = project
+    if confined is not None and chosen is None:
+        chosen = sorted(confined)[0] if confined else ""
+    answer = cost_dashboard(project=chosen, language_of=_project_language, only=confined)
+    answer.update(_confined_field(actor))
+    return answer
 
 
 def _project_language(name: str) -> str | None:
@@ -3802,6 +4001,9 @@ async def temporal_jobs(request: Request = None) -> dict:
         client = await tv.connect()
         jobs = _kept(await tv.list_jobs(client, ns), actor)
         await _stamp_the_acceptances(jobs)
+        intake = await _floor_reading.intake_cached(client)
+        if actor is not None and actor.projects is not None:
+            intake = _confined_intake(intake, actor.projects)
         return {
             "connected": True, "address": addr, **_engine_ui(tv), "build": build,
             "jobs": jobs, **_confined_field(actor),
@@ -3819,7 +4021,7 @@ async def temporal_jobs(request: Request = None) -> dict:
             # (measured 2026-09-17). `intake_cached` RAISES like `tv.intake` did, so a failed read
             # still reaches the `except` below as a `connected: False` frame rather than arriving
             # as `"intake": None` beside `connected: True`.
-            "intake": await _floor_reading.intake_cached(client),
+            "intake": intake,
         }
     except Exception as exc:  # engine unreachable — never break the panel, but don't hide it
         logging.getLogger("beeverforge.panel").warning("temporal_jobs failed: %r", exc)
@@ -3888,11 +4090,18 @@ async def temporal_stream(request: Request) -> StreamingResponse:
     that repeated the filler on every tick. A pass that raises has read no job list: the schedule
     read comes first, and the job list is the frame's last read."""
 
+    watch = _CredentialWatch(request.url.path, _credential_of(request), request.url.query)
+    state = getattr(request, "state", None)
+    watch.projects = getattr(state, "confined_to", None)
+    watch.subject = getattr(state, "subject", None)
+
     async def gen():
         try:
             tv, addr, ns = _temporal()
         except RuntimeError as exc:
-            yield f"data: {json.dumps({'connected': False, 'error': str(exc), 'jobs': None})}\n\n"
+            frame = _confined_temporal({"connected": False, "error": str(exc), "jobs": None},
+                                       watch.projects)
+            yield f"data: {json.dumps(frame)}\n\n"
             return
         client = None
         last = None
@@ -3959,6 +4168,7 @@ async def temporal_stream(request: Request) -> StreamingResponse:
                 tv.forget_jobs()
                 frame = {"connected": False, "address": addr, "error": str(exc)[:200],
                          "jobs": None, "build": _build_report()}
+            frame = _confined_temporal(frame, watch.projects)
             payload = json.dumps(frame, sort_keys=True)
             if payload != last:
                 yield f"data: {payload}\n\n"
@@ -3972,7 +4182,7 @@ async def temporal_stream(request: Request) -> StreamingResponse:
                 yield ": hb\n\n"
             await asyncio.sleep(2)
 
-    return _event_stream(request, gen())
+    return _event_stream(request, gen(), watch)
 
 
 @app.post("/api/temporal/jobs", dependencies=_AUTH)

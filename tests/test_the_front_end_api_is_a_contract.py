@@ -238,5 +238,5 @@ def test_every_list_read_model_and_the_description_declare_confined_to():
     events = json.loads(
         (ROOT / "docs" / "reference" / "events.schema.json").read_text(encoding="utf-8")
     )["$defs"]
-    for name in ("HelloData", "UpdateData", "JobsData"):
+    for name in ("HelloData", "JobsData"):
         assert "confined_to" in events[name]["properties"], name
