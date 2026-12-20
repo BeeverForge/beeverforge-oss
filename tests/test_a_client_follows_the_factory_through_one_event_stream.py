@@ -212,7 +212,9 @@ async def test_a_fresh_client_starts_at_the_next_event(open_panel):
                         "projects": [{"name": "before"}]})
 
     async with Stream(app, EVENTS) as stream:
-        await stream.read(1)
+        first = await stream.read(1)
+        assert all(_frame(chunk) is None for chunk in first), (
+            f"a fresh client was handed an event from before it connected: {first}")
         feed.publish_floor({"kind": "update", "project": "acme",
                             "projects": [{"name": "after"}]})
         got = await _until(stream, count=1)
@@ -258,16 +260,14 @@ async def test_the_stream_narrows_to_one_card_by_its_clean_reference(open_panel)
     assert frame["data"]["ticket_id"] == "1" and frame["data"]["message"] == "this card"
 
 
-def test_a_cursor_or_card_this_stream_did_not_give_is_a_400():
-    from fastapi.testclient import TestClient
-
+async def test_a_cursor_or_card_this_stream_did_not_give_is_a_400():
     from beeverforge.api.app import app
 
-    client = TestClient(app)
     for query in ("cursor=abc", "card=nowhere", "card=acme/bad%20ref"):
-        got = client.get(f"{EVENTS}?{query}")
-        assert got.status_code == 400, (query, got.status_code, got.text)
-        assert "detail" in got.json()
+        async with Stream(app, EVENTS, query=query) as stream:
+            chunks = await stream.read(2)
+        assert stream.status == 400, (query, stream.status, chunks)
+        assert any("detail" in chunk for chunk in chunks if isinstance(chunk, str)), chunks
 
 
 # ── shipped in the description and the contract ────────────────────────────────────────────────
