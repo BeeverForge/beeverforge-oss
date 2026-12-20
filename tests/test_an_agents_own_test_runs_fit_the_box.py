@@ -98,7 +98,8 @@ def test_the_executors_role_sends_it_to_that_section():
 
 @pytest.mark.parametrize("asked", [
     "-n 8", "-n auto", "-n logical", "--numprocesses=8 --maxprocesses=8",
-    "--dist load --tx 8*popen", "--dist load --tx popen --tx popen --tx popen", "ADDOPTS"])
+    "--dist load --tx 8*popen", "--dist load --tx 3*3*popen",
+    "--dist load --tx popen --tx popen --tx popen", "ADDOPTS"])
 def test_no_flag_starts_more_workers_than_the_projects_gate(project, tmp_path, asked):
     command = (f"PYTEST_ADDOPTS='-n 8' {FOCUSED}" if asked == "ADDOPTS" else
                f"{FOCUSED} {asked}")

@@ -58,6 +58,33 @@ def _most_workers(config) -> int:
     return max(1, int(declared)) if declared.isdigit() else 1
 
 
+def _tx_workers(spec: str, most: int) -> list[str]:
+    """The worker specifications one `--tx` asks for: a leading `N*` repeats its rest N times, and
+    a multiplier inside the rest is counted too, because xdist expands whatever it is left with."""
+    times, star, rest = spec.partition("*")
+    if not star or not times.isdigit():
+        return [spec]
+    repeated = _tx_workers(rest, most) if "*" in rest else [rest]
+    if not repeated or not int(times):
+        return []
+    out: list[str] = []
+    for _ in range(min(int(times), most + 1)):
+        out += repeated
+        if len(out) > most:
+            break
+    return out[:most + 1]
+
+
+def _the_tx_specs(specs, most: int) -> tuple[list[str], bool]:
+    """The specs xdist will start, at most `most` of them, and whether more were asked for."""
+    asked: list[str] = []
+    for spec in specs:
+        asked += _tx_workers(str(spec), most)
+        if len(asked) > most:
+            break
+    return asked[:most], len(asked) > most
+
+
 def _bound_the_workers(config) -> None:
     option = config.option
     if not hasattr(option, "numprocesses"):
@@ -67,11 +94,7 @@ def _bound_the_workers(config) -> None:
         asked, option.maxprocesses = option.numprocesses, min(option.maxprocesses or most, most)
         cut = not isinstance(asked, int) or asked > most
     else:
-        asked = []  # `--tx 8*popen` starts workers without a `-n`
-        for spec in option.tx or []:
-            times, star, rest = str(spec).partition("*")
-            asked += [rest] * int(times) if star and times.isdigit() else [spec]
-        option.tx, cut = asked[:most], len(asked) > most
+        option.tx, cut = _the_tx_specs(option.tx or [], most)  # `--tx 8*popen`: no `-n`
     if cut:
         _said.append(f"beeverforge: at most {most} test worker(s) run here, as in this project's "
                      f"own test command, whatever the command line asks for")

@@ -13,12 +13,15 @@ Two halves over one reading of the manifest's `validate:`:
 WHAT GETS AROUND THE GUARD, said plainly: no pytest or pytest-xdist flag that sets a number of
 workers, no `PYTEST_ADDOPTS`, and no pytest configuration file the agent edits or names with `-c`:
 the host reads the configured number from the base checkout and exports it. An agent that unloads
-the plugin by its name, or runs pytest in an environment it emptied (`env -i`, `tox`), does; so
-does one that sets the plugin's own variables, which are plain environment variables like the
-rest: `BEEVERFORGE_TEST_WORKERS=8` raises the bound, and `BEEVERFORGE_TEST_RUN=1` marks the run as
-one inside a run that is already bounded, which the plugin leaves alone (a worker, or a test that
-runs pytest). The brief tells the agent not to. A command that REPLACES `PYTHONPATH` fails by the
-plugin's name rather than running unbounded.
+the plugin by its name (`-p no:…`), clears `PYTEST_PLUGINS`, empties the environment (`env -i`,
+`tox`), runs `python -I`, uses a runner that is not pytest by name, or sets the plugin's own
+variables, which are plain environment variables like the rest, does: `BEEVERFORGE_TEST_WORKERS=8`
+raises the bound, `BEEVERFORGE_TEST_RUN=1` marks the run as one inside a run that is already
+bounded, which the plugin leaves alone (a worker, or a test that runs pytest),
+`BEEVERFORGE_TEST_SECONDS=0` removes the cap, and `BEEVERFORGE_TEST_SCOPED` changes the command
+the refusal prints. Where the project's own bound is `auto`, `PYTEST_XDIST_AUTO_NUM_WORKERS`
+changes the count it reads. The brief tells the agent not to. A command that REPLACES `PYTHONPATH`
+fails by the plugin's name rather than running unbounded.
 """
 
 from __future__ import annotations
