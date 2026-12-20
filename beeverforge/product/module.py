@@ -5156,7 +5156,9 @@ class ProductModule:
             return [], ""
         try:
             summaries = self._tracker().list_tickets(state="all", limit=0)
-        except Exception:  # noqa: BLE001 — an unreadable board is an error, not an empty one
+        except Exception as exc:  # noqa: BLE001 — an unreadable board is an error, not an empty one
+            log.warning("the board could not be read while settling a filing key (%s)",
+                        type(exc).__name__)
             return [], "the board could not be read"
         if summaries is None:
             return [], "the board could not be read"

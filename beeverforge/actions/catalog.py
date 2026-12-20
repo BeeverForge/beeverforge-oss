@@ -9243,7 +9243,9 @@ def _filing_outcome(module, proj, *, did: str, card: str, repeat: bool,
         url = ""
         try:
             url = str(module._tracker().ticket_url(card) or "")
-        except Exception:  # noqa: BLE001 — a repeat's link is a courtesy; the card ref is not
+        except Exception as exc:  # noqa: BLE001 — a repeat's link is a courtesy; the card ref is not
+            log.info("could not name the ticket URL for %s on a repeat (%s)",
+                     card, type(exc).__name__)
             url = ""
         result = SimpleNamespace(ok=True, ref=card, url=url, detail="", number=0,
                                  merged=False, existed=False, thread="")

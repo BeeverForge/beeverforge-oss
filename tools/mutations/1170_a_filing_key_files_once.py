@@ -63,7 +63,8 @@ MUTATIONS = [
     ("an unreadable key store is read as empty instead of refused unavailable",
      "beeverforge/product/filing_keys.py",
      '    except ValueError as exc:\n'
-     '        raise Unavailable("the filing key store could not be read — nothing was filed; this is "\n'
+     '        raise Unavailable("the filing key store could not be read — nothing was filed; '
+     'this is "\n'
      '                          "safe to repeat") from exc',
      '    except ValueError as exc:\n'
      '        return {"version": 1, "keys": []}'),
