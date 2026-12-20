@@ -67,7 +67,8 @@ where nothing finer applies, or one of `bad_parameters`, `bad_ref`, `out_of_scop
 `not_the_installations` (a credential scoped to an area, refused a row that changes the
 installation), `not_admin`, `no_code_yet` (a row that needs the project's code, on a product that
 started before its code), `engine_unreachable`, `raised`, `reported_nothing`, `memory_present`,
-`archive_mismatch` and `archive_newer` (a project's memory moved between deployments, below), and
+`archive_mismatch` and `archive_newer` (a project's memory moved between deployments, below),
+`key_reused`, `key_in_flight`, `key_store_full` and `key_ambiguous` (a filing key, above), and
 `unknown_action` for a name no action has.
 `GET /api/v1/actions` lists, as `refusals`, every reason each action can answer.
 
@@ -81,6 +82,32 @@ purpose, a `product_*` row (and `card_close`, `card_remove`) answers with the ro
 | `not_found` | 404 | `not_found` |
 | `not_waiting`, `already_closed`, `already_there` | 409 | `conflict` |
 | `not_valid` | 400 | `invalid` |
+
+**Filing a defect or a ticket with a key.** `product_file_defect` and `product_file_ticket` take
+an optional `key`, 8 to 128 characters of `[A-Za-z0-9._:-]`; any other value is a 400 `invalid`
+with reason `bad_parameters`. Without one the rows behave as before. A key belongs to the project
+and the caller (`by.id`, or an anonymous caller's credential name). Sending the same row with the
+same normalised parameters, the same caller and the same key again files nothing and answers the
+first call's `ok`, message and `data.card`, with `data.repeat: true` (the first keyed call carries
+`data.repeat: false`). The same key with different content is a 409 `conflict`, reason
+`key_reused`, naming the card the key filed. A call that finds the key pending is a 409
+`conflict`, reason `key_in_flight`, and does not wait.
+
+A key is kept for 7 days and a project holds at most 10,000 live keys — a bound per project, not
+per caller. At the bound a new keyed call is a 503 `unavailable`, reason `key_store_full`, files
+nothing, and says the call may be sent without a key and when the oldest key expires; no key is
+dropped early, and a repeat of a key already held still answers its card. A repeat after 7 days
+files again. The key and its state live in one file per project under the product's state
+directory; no text a person wrote is stored. A store or secret that cannot be read or written,
+or a board that cannot be read while settling a cut-off filing, is a 503 `unavailable` before
+anything is filed.
+
+The card a keyed call files carries `filing_key: <HMAC-SHA256(filing secret, project | subject |
+key)>` in its front matter, never the key itself; the secret is `BEEVERFORGE_FILING_KEY_SECRET`
+from the credential store, or `filing.key` beside the registry made on first use. A key pending
+past its write bound is settled by reading the board for that proof: one card is answered as a
+repeat, none drops the record and files, and the same proof on more than one card is a 409
+`conflict`, reason `key_ambiguous`, naming every card it matches and filing nothing.
 
 **`data.refusal` has two meanings, and `ok` says which.** On an answer with `ok: false` from the
 rows above it is the product role's word, one of the table's. On an answer with `ok: true` from

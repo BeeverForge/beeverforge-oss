@@ -974,6 +974,9 @@ _PROVIDER_ROUTE_VARS: dict[str, str] = {
 # …and the key a human gate's answer is sealed with (`gate_seal`). A workload holding it could seal
 # its own production approval or merge — the exact bypass the seal exists to close.
 #
+# …and the deployment secret a filed card's key proof is computed with (`product/filing_keys`): job
+# code holding it could compute another caller's proof.
+#
 # …and the board's credentials (#562), new, and stripped from the day they exist: a workload
 # holding one could act on the board as whoever it names. (The panel's and the product's own still
 # reach a worktree workload, as SECURITY.md's measured table says.)
@@ -982,6 +985,7 @@ _PROVIDER_ROUTE_VARS: dict[str, str] = {
 # is reach to every secret in it. What the scrub removes is the pointer, not the reach — the
 # files are on the worker's filesystem, readable by the worker's user, as SECURITY.md says.
 _PANEL_SECRET_VARS = ("BEEVERFORGE_PREVIEW_SECRET", "BEEVERFORGE_GATE_SECRET",
+                      "BEEVERFORGE_FILING_KEY_SECRET",
                       "BEEVERFORGE_BOARD_TOKEN", "BEEVERFORGE_BOARD_TOKENS",
                       "BEEVERFORGE_CREDENTIAL_DIR")
 
