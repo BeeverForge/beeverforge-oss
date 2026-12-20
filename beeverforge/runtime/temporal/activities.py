@@ -1956,7 +1956,7 @@ def _do_preflight(inp: PreflightInput) -> PreflightVerdict:
                                     inp.project, ticket.id, why)
             _pf_emit(events, inp.project, inp.issue, "note", f"not ready — {why}",
                      verdict="not_ready")
-            _return_unready(project, tracker, ticket, why, _lang, ask=False)
+            _return_unready(project, tracker, ticket, why, _lang)
             return PreflightVerdict(verdict="not_ready", reasons=why)
 
     # ── 3. THE CONTRACT: deterministic, before any model ──────────────────────────────────────

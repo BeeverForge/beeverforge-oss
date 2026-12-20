@@ -127,7 +127,11 @@ MUTATIONS = [
 
     ("a re-size held for a person stays in the queue: pre-flight does not take it out",
      ACTIVITIES,
+     "            _pf_emit(events, inp.project, inp.issue, \"note\", f\"held — {why}\", "
+     "verdict=\"not_ready\")\n"
      "            _return_unready(project, tracker, ticket, why, _lang)\n"
      "            return PreflightVerdict(verdict=\"not_ready\", reasons=why)",
+     "            _pf_emit(events, inp.project, inp.issue, \"note\", f\"held — {why}\", "
+     "verdict=\"not_ready\")\n"
      "            return PreflightVerdict(verdict=\"not_ready\", reasons=why)"),
 ]

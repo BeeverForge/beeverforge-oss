@@ -16,6 +16,8 @@ TEST = "tests/test_criteria_no_pass_can_produce_are_stopped_before_a_pass.py"
 
 UNMEETABLE = "beeverforge/orchestrator/unmeetable.py"
 ACTIVITIES = "beeverforge/runtime/temporal/activities.py"
+READY = "beeverforge/runtime/ready.py"
+MANIFEST = "beeverforge/contracts/manifest.py"
 
 MUTATIONS = [
     ("the pre-flight lets a criterion no pass can produce through to sizing", ACTIVITIES,
@@ -84,4 +86,28 @@ MUTATIONS = [
     ("the criterion is not quoted", UNMEETABLE,
      "a test CI runs (stories.md). It reads: \\\"{words}\\\"\")\n",
      "a test CI runs (stories.md)\")\n"),
+
+    ("a split refused at the door is taken for a split that failed", READY,
+     "            refusal = _the_split_refused(exc)\n"
+     "            if refusal:\n",
+     "            refusal = _the_split_refused(exc)\n"
+     "            if False:\n",
+     "tests/test_a_card_is_rehearsed_before_the_lane.py::"
+     "test_a_split_refused_at_the_door_holds_the_parent_for_refinement_with_the_reason"),
+
+    ("the unmeetable criterion's hold is not put to the product owner", ACTIVITIES,
+     "            _pf_emit(events, inp.project, inp.issue, \"note\", f\"not ready — {why}\",\n"
+     "                     verdict=\"not_ready\")\n"
+     "            _return_unready(project, tracker, ticket, why, _lang)\n"
+     "            return PreflightVerdict(verdict=\"not_ready\", reasons=why)\n",
+     "            _pf_emit(events, inp.project, inp.issue, \"note\", f\"not ready — {why}\",\n"
+     "                     verdict=\"not_ready\")\n"
+     "            _return_unready(project, tracker, ticket, why, _lang, ask=False)\n"
+     "            return PreflightVerdict(verdict=\"not_ready\", reasons=why)\n",
+     "tests/test_a_card_is_rehearsed_before_the_lane.py::"
+     "test_the_card_held_for_a_criterion_no_pass_can_produce_is_put_to_its_product_owner"),
+
+    ("a boolean true for the switch is read as off", MANIFEST,
+     "            return \"on\" if value else \"off\"\n",
+     "            return \"off\"\n"),
 ]

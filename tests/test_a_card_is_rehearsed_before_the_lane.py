@@ -1293,6 +1293,50 @@ def test_a_card_too_large_is_split_at_the_door_by_the_real_split(world):
     assert [r.event for r in history(world, ref).rows][-1] == "closed"
 
 
+def test_a_split_refused_at_the_door_holds_the_parent_for_refinement_with_the_reason(world):
+    """A PROPOSED SPLIT THE DOOR MAY NOT CARRY OUT (#1198): no child is filed, and the parent is
+    held as the card's content — back in the backlog awaiting refinement with the refusal's
+    sentence, its product owner asked, and the operators told nothing: it is not a split that
+    failed. Before, every door logged SPLIT_AT_THE_DOOR_FAILED and retried it; only after TRIES
+    doors were the operators told "split failed" and the card went to be split by hand."""
+    world.model.answer = answer(step(), verdict="split", children=[
+        {"title": "part 1", "objective": "o",
+         "criteria": ["The report is recorded in the PR description."]},
+        {"title": "part 2", "objective": "o", "criteria": ["the export works"]}])
+    ref = queued(world, "Export the list", ("The export lists every row.",))
+
+    out = door(world, ref)
+
+    assert not out.ok and not out.split and not out.could_not_run, out
+    assert "recorded in the PR or card" in out.said
+    assert "write the condition as a test CI runs" in out.said
+    assert [t for t in _tracker(world).list_tickets() if "auto-split of" in t.title] == []
+    assert _tracker(world).get_ticket(ref).state == "open"
+    assert _column(world, ref) == "backlog", "the parent is held as the card's content"
+    [(card, reason, _how)] = world.asked
+    assert card == f"#{ref}" and "recorded in the PR or card" in reason
+    assert world.told == [], "not a split that failed: nothing for the operators"
+
+
+def test_the_card_held_for_a_criterion_no_pass_can_produce_is_put_to_its_product_owner(world):
+    """Step 2b's refusal is the card's content, as every start-check refusal is: its product owner
+    is asked, and no agent pass is spent. Before, the hold passed `ask=False` and nobody was
+    asked."""
+    criterion = "The report is recorded in the PR description."
+    ref = queued(world, "Export the list", (criterion,))
+
+    out = door(world, ref)
+
+    assert not out.ok and not out.could_not_run, out
+    assert "criterion 1 asks for a result recorded in the PR or card" in out.said
+    assert f'It reads: "{criterion}"' in out.said
+    assert world.model.prompts == [], "no agent pass before the card is held"
+    assert _column(world, ref) == "backlog"
+    [(card, reason, how)] = world.asked
+    assert card == f"#{ref}" and "recorded in the PR or card" in reason
+    assert how["found_by"] == endings.START_CHECK
+
+
 def test_a_split_that_fails_is_tried_again_and_then_is_the_product_owners_to_split_by_hand(
         world, monkeypatch):
     """The card is too large and the split cannot be made (the forge refuses the children). It

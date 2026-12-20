@@ -164,6 +164,10 @@ def test_the_manifest_reads_both_spellings_of_the_switch():
     from beeverforge.contracts.manifest import Manifest
 
     assert Manifest().preflight.unmeetable_criteria == "on"
+    assert Manifest(preflight={"unmeetable_criteria": "on"}).preflight.unmeetable_criteria \
+        == "on"
+    assert Manifest(preflight={"unmeetable_criteria": True}).preflight.unmeetable_criteria \
+        == "on"
     assert Manifest(preflight={"unmeetable_criteria": "off"}).preflight.unmeetable_criteria \
         == "off"
     assert Manifest(preflight={"unmeetable_criteria": False}).preflight.unmeetable_criteria \
