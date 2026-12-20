@@ -976,6 +976,17 @@ def _scored_without_gates(review) -> bool:
     return bool(getattr(review, "read_without_gates", False)) and not not_a_verdict(review)
 
 
+def _an_unreadable_answer(review) -> bool:
+    """Whether `review` is an answer nobody could read: the reviewer kept its end (`unreadable`),
+    or an older one whose answer is the sentence alone and ended well (#818)."""
+    if getattr(review, "unreadable", None) is not None:
+        return True
+    return (not getattr(review, "pause_reason", None)
+            and not getattr(review, "did_not_complete", False)
+            and "could not be parsed" in (getattr(review, "summary", "") or "").lower()
+            and not_a_verdict(review))
+
+
 def _review_lines(review: ReviewResult) -> list[str]:
         """The pull request's review section — the ONE place it is composed (#187).
 
@@ -1043,6 +1054,8 @@ def _review_lines(review: ReviewResult) -> list[str]:
                 said = _as_text(_without_reviewer_mentions(f.severity_assumed))[:40]
                 out.append(f"  - severity `{said}` was not one the platform knows: "
                            f"counted as medium")
+        if _scored_without_gates(review):
+            out.insert(1, f"> {_READ_WITHOUT_GATES}")
         return out
 
 
@@ -2753,7 +2766,7 @@ class JobRunner:
                 if planned else kinds_of(review_input.ticket, docs_folders(manifest))})
         _say_the_documents(review_input)
         review = self._one_reading(sandbox, workspace, review_input)
-        if review.unreadable is not None:
+        if _an_unreadable_answer(review):
             review = self._asked_once_more(review, sandbox, workspace, review_input)
         # WHAT THIS READING WAS HANDED, for `_settled`: a new reading holds nothing yet
         self._read_for_review, self._held_for_documents = review_input.documents, set()
@@ -2776,9 +2789,11 @@ class JobRunner:
         ticket = review_input.ticket
         self._say_the_unreadable(ticket, first, "asking the reviewer once more")
         again = self._one_reading(sandbox, workspace, review_input)
-        if again.unreadable is not None:
+        if _an_unreadable_answer(again):
             self._say_the_unreadable(ticket, again, "this is how the review stands")
-            again = again.model_copy(update={"unreadable": _without_credentials(again.unreadable)})
+            if again.unreadable is not None:
+                again = again.model_copy(
+                    update={"unreadable": _without_credentials(again.unreadable)})
         both = {}
         for spent in ("cost_usd", "num_turns", "input_tokens", "output_tokens"):
             known = [v for v in (getattr(first, spent), getattr(again, spent)) if v is not None]
@@ -4600,6 +4615,8 @@ class JobRunner:
                     findings=len(review.findings), detail=_review_event_detail(review),
                     cost_usd=review.cost_usd,
                 )
+                if _scored_without_gates(review):
+                    self._emit(ticket, "note", _READ_WITHOUT_GATES)
             else:
                 review = None
             # AND THE PULL REQUEST'S OWN BODY CATCHES UP (#187). The panel's card learned to say
@@ -6607,6 +6624,7 @@ class JobRunner:
             if refused is not None:
                 return self._hold(ticket, owner, refused, JobState.ON_HOLD,
                                   branch=branch, pr_url=pr)
+            result.validated_head = self._head(ws) if result.validations else ""
             if (written := result.agent_passes[read:]) and (held := self._decided_again(
                     ticket, owner, ws, pr, base, branch, result, written)) is not None:
                 return held
@@ -8041,8 +8059,6 @@ class JobRunner:
                 end -= 1  # the blank line before what follows is not the review's either
             section = (_review_lines(review) if review is not None  # type: ignore[arg-type]
                        else self._dated(rows[start:end]))
-            if _scored_without_gates(review):
-                section.insert(1, f"> {_READ_WITHOUT_GATES}")
             if section is not None:  # None: already marked — one caveat, not a pile of them
                 if cost_at is not None and cost_at >= end:
                     cost_at += len(section) - (end - start)

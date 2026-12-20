@@ -228,3 +228,46 @@ def test_the_reviewer_hands_back_the_end_of_an_answer_it_could_not_read():
 @pytest.mark.parametrize(("out", "rc"), [("killed", 124), ("sh: 1: claude: not found", 0)])
 def test_a_reviewer_that_failed_or_never_ran_is_not_an_unreadable_answer(out, rc):
     assert stream._review(out, rc=rc).unreadable is None
+
+
+def test_a_description_refresh_keeps_the_caveat_of_a_reading_given_no_gates(repo, tmp_path):
+    """The refresh activity writes the review section again, from its own writer."""
+    from beeverforge.orchestrator.description import bring_up_to_date
+
+    reviewer, events, forge = _Reviewer(), _Events(), _Forge()
+    first = _runner(repo, tmp_path, reviewer).run("#9")
+    _pushed_by_hand(tmp_path)
+    again = _runner(repo, tmp_path, reviewer, events, forge).review_pr(
+        "#9", pr_url=PR, decided_from=first.decision_inputs())
+
+    assert "given no gate results" in forge.body
+    refreshed = bring_up_to_date(forge.body, review=again.review, diff=None)
+    assert "given no gate results" in refreshed
+
+
+def test_a_repair_of_a_red_check_says_in_the_journal_its_reading_had_no_gates(repo, tmp_path):
+    from beeverforge.orchestrator.description import bring_up_to_date
+
+    reviewer, events, forge = _Reviewer(), _Events(), _Forge()
+    _runner(repo, tmp_path, _Reviewer()).run("#9")
+    passed = _runner(repo, tmp_path, reviewer, events, forge).repair_ci(
+        "#9", "the check failed", pr_url=PR, human=False)
+
+    assert passed.review.read_without_gates is True
+    assert "given no gate results" in forge.body
+    assert "given no gate results" in bring_up_to_date(forge.body, review=passed.review,
+                                                       diff=None)
+    assert any("given no gate results" in e.message for e in events.events)
+
+
+def test_an_unreadable_answer_from_a_reviewer_that_reports_only_its_sentence_is_asked_again(
+        repo, tmp_path):
+    reviewer, events = _Reviewer(ReviewResult(decision="rejected", score=0,
+                                              summary="reviewer output could not be parsed "
+                                                      "(rc=0)")), _Events()
+
+    result = _runner(repo, tmp_path, reviewer, events).run("#9")
+
+    assert len(reviewer.handed) == 2 and result.review.score == 88
+    assert any("could not be read" in e.message for e in events.events)
+
