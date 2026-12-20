@@ -91,7 +91,8 @@ MUTATIONS = [
      "    _objects(host, sorted(trees), kind=\"tree\")\n",
      "    pass\n"),
     ("a missing object may trigger the configured promisor remote on the host", RULES,
-     "                            timeout=_GIT_TIMEOUT, input=said, text=False, extra_env=_GIT_ENV)\n",
+     "                            timeout=_GIT_TIMEOUT, input=said, text=False, "
+     "extra_env=_GIT_ENV)\n",
      "                            timeout=_GIT_TIMEOUT, input=said, text=False)\n"),
     ("a local-forge resume resolves main again instead of the branch's fork point", WORKTREE,
      "    return (out.strip() or None) if rc == 0 else None\n",
