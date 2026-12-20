@@ -84,13 +84,14 @@ MUTATIONS = [
     # ── 2. the three answers, all the way to the browser ───────────────────────────────────────
     ("an unreadable THREAD reaches the page as an empty one — the reader then concludes nobody "
      "has looked and repeats an answer that already failed", APP,
-     '        "comments": None if thread is None else [',
-     '        "comments": [] if thread is None else [', SLICE),
+     '        detail["comments"] = None if thread is None else [',
+     '        detail["comments"] = [] if thread is None else [', SLICE),
 
     ("a card that cannot be read is a 500 rather than an answer", APP,
      "    except Exception:  # noqa: BLE001 — a card that cannot be read is an answer, not a 500\n"
      '        log.info("the board could not read card %r — the page says so", ref, exc_info=True)\n'
-     '        return {"ref": ref, "readable": False, "body": "", "comments": None, "title": ""}',
+     '        return {"ref": ref, "readable": False, "body": "", "title": "",\n'
+     '                "comments" if with_comments else "comments_count": None}',
      "    except Exception:  # noqa: BLE001\n        raise", SLICE),
 
     ("the page renders an unreadable board as a board with no columns — same shape, opposite "
