@@ -387,6 +387,25 @@ def test_the_health_does_not_say_that_no_job_waits():
     assert said(ROW, {**PARKED, "start_time": datetime.now(UTC).isoformat()}) == fh.OK
 
 
+def test_the_lanes_health_does_not_count_a_silent_job_as_working():
+    """A job parked on a person for 11 h whose worker missed its bound is not a job at work,
+    and its unknown age is not a reason to alarm."""
+    from beeverforge.observability import factory_health as fh
+
+    now = datetime.now(UTC)
+    old, recent = (now - timedelta(hours=11)).isoformat(), (now - timedelta(hours=1)).isoformat()
+
+    def said(*jobs):
+        return fh.lanes_check({"jobs": list(jobs), "slots": 9}, fh.DEFAULTS, now)
+
+    silent = said({**ROW, "start_time": old})
+    assert (silent.status, "did not answer" in silent.said) == (fh.UNKNOWN, True)
+    assert silent.value["oldest_running_s"] is None
+    assert said({**ROW, "start_time": recent}).status == fh.UNKNOWN
+    assert said({**ROW, "unread": False, "start_time": old}).status == fh.FAIL
+    assert said({**PARKED, "start_time": old}).status == fh.OK
+
+
 def test_what_a_card_is_is_not_known_while_its_job_is_silent():
     from beeverforge.runtime import card_state
 
