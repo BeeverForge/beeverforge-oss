@@ -293,11 +293,21 @@ def _record_path(project: str) -> Path:
     return _state_dir() / "lanes" / f"{project}.json"
 
 
+def _hot_waits(overlaps: dict | None) -> dict[str, int]:
+    """How many cards waited behind each hot path (#1304 part c), from the holds' `hot` paths."""
+    counts: dict[str, int] = {}
+    for hold in (overlaps or {}).values():
+        for path in getattr(hold, "hot", ()) or ():
+            counts[str(path)] = counts.get(str(path), 0) + 1
+    return counts
+
+
 def record(project: str, waits: dict[str, list[str]], overlaps: dict | None = None) -> None:
     """Leave what waits behind what, for the board to read: one small file per project, replaced
     each pass. `overlaps` is, for the waits that are an overlap of areas (#1163), the `Hold` of
-    each card — the board says those in their own sentence. Never raises; a board that cannot say
-    it says nothing, and the log says why."""
+    each card — the board says those in their own sentence. `hot` counts the cards that waited
+    behind each hot path (#1304 part c). Never raises; a board that cannot say it says nothing,
+    and the log says why."""
     path = _record_path(project)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -309,8 +319,10 @@ def record(project: str, waits: dict[str, list[str]], overlaps: dict | None = No
                                   # only a serial path's hold has them: the record of every
                                   # other keeps its shape (#1323)
                                   **{k: str(getattr(h, k)) for k in ("detail", "cause")
-                                     if getattr(h, k, "")}}
-                         for c, h in (overlaps or {}).items()}}))
+                                     if getattr(h, k, "")},
+                                  **({"hot": list(h.hot)} if getattr(h, "hot", ()) else {})}
+                         for c, h in (overlaps or {}).items()},
+            "hot": _hot_waits(overlaps)}))
         os.replace(tmp, path)
     except OSError as exc:
         log.warning("the lane of %s could not be recorded for the board (%s)", project, exc)
@@ -336,6 +348,25 @@ def recorded_overlaps(project: str) -> dict:
     return last_holds(project) or {}
 
 
+def recorded_hot(project: str) -> dict[str, int]:
+    """How many cards `record` last left waiting behind each hot path (#1304 part c), `{}` when
+    none or when the record cannot be read."""
+    try:
+        data = json.loads(_record_path(project).read_text())
+    except (OSError, ValueError):
+        return {}
+    held = data.get("hot") if isinstance(data, dict) else None
+    if not isinstance(held, dict):
+        return {}
+    out = {}
+    for path, count in held.items():
+        try:
+            out[str(path)] = int(count)
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
 def last_holds(project: str) -> dict | None:
     """`recorded_overlaps`, but None when there is no record or it cannot be read — what the last
     pass held is then NOT KNOWN, which is not "it held nothing" (the serial waits' record reads
@@ -355,7 +386,8 @@ def last_holds(project: str) -> dict | None:
     return {str(c): Hold(behind=str(h.get("behind", "")), area=str(h.get("area", "")),
                          unread=str(h.get("unread", "") or ""),
                          detail=str(h.get("detail", "") or ""),
-                         cause=str(h.get("cause", "") or ""))
+                         cause=str(h.get("cause", "") or ""),
+                         hot=tuple(str(p) for p in (h.get("hot") or ())))
             for c, h in held.items() if isinstance(h, dict)}
 
 
@@ -386,9 +418,17 @@ def reading(project: str, lane: int, jobs: list[dict], waits: dict[str, list[str
 
     waiting = [{"card": card, "behind": behind, "said": said(card, behind)}
                for card, behind in waits.items() if card not in cards]
-    return {"lane": lane, "running": len(live), "cards": cards, "waiting": waiting,
-            "parked": [{"card": c, "said": said_holds(project, c, language=language)}
-                       for c in parked]}
+    shown = {"lane": lane, "running": len(live), "cards": cards, "waiting": waiting,
+             "parked": [{"card": c, "said": said_holds(project, c, language=language)}
+                        for c in parked]}
+    if int(lane) > 1:
+        from beeverforge.runtime import hot_paths
+
+        learned = hot_paths.read(project)
+        behind = recorded_hot(project)
+        shown["hot_paths"] = [{"path": str(p), "waited": behind.get(str(p), 0)}
+                              for p in learned.get("paths") or ()]
+    return shown
 
 
 # ── what the roles are told of a lane ───────────────────────────────────────────────────────────

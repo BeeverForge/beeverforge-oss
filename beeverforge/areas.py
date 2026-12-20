@@ -51,8 +51,10 @@ class Found(NamedTuple):
 class Prediction(NamedTuple):
     """What a card is predicted to touch, as the hold compares it (#1304): `kind` is `areas` (area
     names — a person's `areas:`, or a declared map's widening of paths), `paths` (repository paths,
-    a trailing `/` kept for a directory), `unknown` (no prediction: overlaps everything) or `unread`
-    (the card could not be read). `cause` and `detail` say why a read failed or counted unknown."""
+    a trailing `/` kept for a directory), `none` (every path it predicted is a declared derived
+    file, so it compares with nothing at the start, #1303), `unknown` (no prediction: overlaps
+    everything) or `unread` (the card could not be read). `cause` and `detail` say why a read
+    failed or counted unknown."""
     kind: str
     values: tuple[str, ...] = ()
     cause: str = ""
@@ -259,7 +261,8 @@ def has_its_own_areas(card) -> bool:
 def _prediction_of(card, area_map: Mapping[str, Sequence[str]] | None, *,
                    sizer_paths: Sequence[str] | None,
                    changed: Sequence[str] | None,
-                   changed_unread: tuple[str, str] | None) -> Prediction:
+                   changed_unread: tuple[str, str] | None,
+                   derived: Sequence[str] = ()) -> Prediction:
     found, source = record_of(str(getattr(card, "raw", "") or ""))
     if source == "card":
         return Prediction("areas", tuple(found)) if found else Prediction("unknown")
@@ -278,18 +281,27 @@ def _prediction_of(card, area_map: Mapping[str, Sequence[str]] | None, *,
         paths = _cleaned_paths([*named_paths(_text_of(card)), *contract_paths(card)])
     if changed is not None:
         paths = list(dict.fromkeys([*paths, *_cleaned_paths(changed)]))
+    had_paths = bool(paths)
+    if derived:
+        from beeverforge.runtime.hot_paths import is_derived
+
+        paths = [p for p in paths if not is_derived(p, derived)]
+        if had_paths and not paths:
+            # A DERIVED FILE DOES NOT HOLD A CARD AT THE START (#1303), hot or not
+            return Prediction("none")
     if not paths:
         return Prediction("unknown")
     if area_map:
         widened = list(dict.fromkeys(area_of(p, area_map) for p in paths))
-        return Prediction("areas", tuple(widened)) if widened else Prediction("unknown")
+        return Prediction("areas", tuple(widened)) if widened else Prediction("none")
     return Prediction("paths", tuple(paths))
 
 
 def prediction_of(card, area_map: Mapping[str, Sequence[str]] | None, *,
                   sizer_paths: Sequence[str] | None = None,
                   changed: Sequence[str] | None = None,
-                  changed_unread: tuple[str, str] | None = None) -> Prediction:
+                  changed_unread: tuple[str, str] | None = None,
+                  derived: Sequence[str] = ()) -> Prediction:
     """What `card` is predicted to touch, as the hold compares it (#1304):
       * a person's `areas:` in the front matter → those area names, whatever the text says;
       * with `area_map` None — the manifest could not be read, which is not "no map" — the areas
@@ -298,11 +310,13 @@ def prediction_of(card, area_map: Mapping[str, Sequence[str]] | None, *,
         (objective and criteria) and its contract name; a running card's branch `changed` paths are
         added too, and a failed read (`changed_unread`) is unknown;
       * a declared `area_map` widens every path to its area (`area_of`);
+      * a path the project declared as a derived file (#1303) is removed before the comparison —
+        hot or not — and a card whose every path was derived compares with nothing (`none`);
       * no path and no area is unknown (overlaps everything).
     Never raises: a card it cannot read is unknown."""
     try:
         return _prediction_of(card, area_map, sizer_paths=sizer_paths, changed=changed,
-                              changed_unread=changed_unread)
+                              changed_unread=changed_unread, derived=derived)
     except Exception as exc:  # noqa: BLE001 — a prediction that cannot be read is unknown
         return Prediction("unknown", cause="record", detail=str(exc)[:120])
 
