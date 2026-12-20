@@ -176,6 +176,47 @@ def test_a_repair_that_was_cut_is_continued_before_the_gates_judge_it(job):
     assert result.state is JobState.PR_OPEN and result.repair_attempts == 1, result.note
 
 
+@pytest.mark.parametrize("pass_kind", ["plan", "build", "repair"])
+def test_a_pass_cut_twice_parks_and_one_cut_once_goes_on(job, pass_kind):
+    """Plan, build and repair share one rule: the first cut is continued in its session and a
+    good end goes on; a second cut parks with the stream's note and keeps the work for a Resume."""
+    if pass_kind == "plan":
+        manifest = Manifest(validate={"test": "true"}, planner_stage=True)
+        before = ()
+        then_good = (0, _stream(_init("p1"), _result("p1", says="1. feature.py")))
+        after = ((0, _stream(_init("s1"), _result("s1"))),)
+        cut = (KILLED, _stream(_init("p1"), _working("p1", "a.py")))
+        cut_again = (KILLED, _stream(_init("p1"), _working("p1", "b.py")))
+        good_sessions, park_sessions = ["", "p1", ""], ["", "p1"]
+    elif pass_kind == "build":
+        manifest = GATES
+        before = ()
+        then_good = (0, _stream(_init("s1"), _result("s1")))
+        after = ()
+        cut = (KILLED, _stream(_init("s1"), _working("s1", "a.py")))
+        cut_again = (KILLED, _stream(_init("s1"), _working("s1", "b.py")))
+        good_sessions = park_sessions = ["", "s1"]
+    else:
+        manifest = Manifest(validate={"test": "grep -q 'RUN = 3' feature.py"})
+        before = ((0, _stream(_init("s0"), _result("s0"))),)
+        then_good = (0, _stream(_init("s2"), _result("s2")))
+        after = ()
+        cut = (KILLED, _stream(_init("s2"), _working("s2", "a.py")))
+        cut_again = (KILLED, _stream(_init("s2"), _working("s2", "b.py")))
+        good_sessions = park_sessions = ["", "", "s2"]
+
+    result, sessions, _ = job(*before, cut, then_good, *after, manifest=manifest)
+    assert result.state is JobState.PR_OPEN, result.note
+    assert sessions == good_sessions
+
+    result, sessions, _ = job(*before, cut, cut_again, *after, manifest=manifest)
+    assert sessions == park_sessions
+    assert result.state is JobState.ON_HOLD, result.note
+    assert "no result event in agent output. What the stream shows:" in result.note
+    assert "continued once" in result.note
+    assert result.resume_handle, "a person's Resume has no session to go on from"
+
+
 def test_a_plan_that_was_cut_is_continued_before_anything_is_built(job):
     result, sessions, _ = job((KILLED, _stream(_init("p1"), _working("p1", "a.py"))),
                               (0, _stream(_init("p1"), _result("p1", says="1. feature.py"))),
