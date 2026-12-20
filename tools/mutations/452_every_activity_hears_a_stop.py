@@ -126,6 +126,9 @@ MUTATIONS = [
     ("the page promises a kept timed-out repair on a remote box too", DOCS,
      "A CI repair on a local box that ran past its time limit is not a stop",
      "A CI repair that ran past its time limit is not a stop", PAGE),
+    ("the page does not say nothing is pushed when the merge cannot be withdrawn", DOCS,
+     "with the automatic merge withdrawn first; nothing is pushed if it cannot\nbe withdrawn.",
+     "with the automatic merge withdrawn first.", PAGE),
     ("the old verdict stands undated over the kept work", MACHINE,
      "                        self._republish_review(at.pr_url, review=None)  # about another head "
      "(#187)\n", "                        pass\n", KEPT),

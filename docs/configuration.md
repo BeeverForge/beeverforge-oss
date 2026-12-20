@@ -1149,7 +1149,8 @@ request, a fresh review, a promotion to staging or a release. The agent is ended
 pushed, commented or merged, and on a remote box the job's task is ended too; if the box does not
 answer, the worker logs `BEEVERFORGE_REMOTE_STOP_FAILED`, and the task has to be ended there by hand.
 A CI repair on a local box that ran past its time limit is not a stop: what it wrote is pushed to
-the pull request's branch, with the automatic merge withdrawn first. A change a person asked for is
+the pull request's branch, with the automatic merge withdrawn first; nothing is pushed if it cannot
+be withdrawn. A change a person asked for is
 not pushed unfinished; the card says whether its work is kept on the local branch or discarded with
 the box. An attempt on a remote box that runs past its time limit is not kept this way.
 

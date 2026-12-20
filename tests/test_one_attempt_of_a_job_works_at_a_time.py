@@ -70,6 +70,7 @@ def test_the_configuration_page_scopes_the_kept_run_to_a_local_box():
     stopping = next(p for p in page.split("\n\n") if p.startswith("**Stopping a job"))
     stopped = " ".join(stopping.split())
     assert "A CI repair on a local box that ran past its time limit" in stopped
+    assert "nothing is pushed if it cannot be withdrawn" in stopped
     assert "An attempt on a remote box that runs past its time limit is not kept this way" in stopped
 
 
