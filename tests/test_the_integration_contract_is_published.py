@@ -139,6 +139,30 @@ def test_every_get_api_path_is_present():
     assert all(path in paths and "get" in paths[path] for path in listed)
 
 
+def test_the_contract_matches_what_a_deployment_answers(monkeypatch):
+    """The file attached to a release is the contract a deployment of that release serves: the
+    action catalogue `GET /api/v1/actions` answers and the GET paths `/openapi.json` names."""
+    from fastapi.testclient import TestClient
+
+    monkeypatch.delenv("BEEVERFORGE_PANEL_TOKEN", raising=False)
+    from beeverforge.api.app import app
+
+    client = TestClient(app)
+    served = {row["name"]: row for row in client.get("/api/v1/actions").json()}
+    actions = _contract()["actions"]
+    assert set(actions) == set(served)
+    for name, row in actions.items():
+        assert row["required"] == served[name]["required"], name
+        assert row["optional"] == served[name]["optional"], name
+        assert row["refusals"] == served[name]["refusals"], name
+        assert row["needs_admin"] == served[name]["needs_admin"], name
+        assert row["installation"] == served[name]["installation"], name
+
+    paths = client.get("/openapi.json").json()["paths"]
+    assert _contract()["get_paths"] == sorted(
+        path for path, ops in paths.items() if "get" in ops)
+
+
 def test_every_published_read_model_and_check_is_present():
     from beeverforge.observability import factory_health
 
