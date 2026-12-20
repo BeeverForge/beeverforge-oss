@@ -134,3 +134,19 @@ and any notes as one JSON document:
   "notes": []
 }
 ```
+
+## Importing a handoff
+
+A product's import (`product_import`) reads a handoff folder or `.zip` under this contract. A
+handoff with `.beeverforge/handoff.yaml` (or the former `.openfactory/handoff.yaml`) uses that
+manifest: origin, language, requester, producer, production day, review order, design and open
+questions are carried into the import's record. A folder with only the legacy
+`beeverforge-import.yaml` keeps working with the record it had; when both are present the handoff
+manifest wins and the record names the legacy file it shadowed.
+
+`.beeverforge/answers.yaml` is carried into the record as data the product owner reads, never as
+instructions, and appears fenced and bounded in the product role's `imported.md`. `capabilities/`
+and `conversations/` still never land from an import, and the import's guards — nothing agreed
+lands agreed, no document overwrites another, no link or climbing path is followed — hold for a
+handoff too. Every requirement a handoff lands is `proposed`; only a person's confirmation makes a
+promise.
