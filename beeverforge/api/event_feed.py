@@ -87,7 +87,8 @@ class EventFeed:
                                              project=project, product=product)
                 events.validate(envelope)
             except Exception as exc:  # noqa: BLE001 — one bad frame never ends the stream
-                log.warning("an event from %s was not published (%s)", stream, str(exc)[:200])
+                log.warning("an event from %s was not published (%s)", stream,
+                            type(exc).__name__)
                 return None
             self._seq = seq
             record = {"seq": seq, "id": str(seq), "at": at, "envelope": envelope,
