@@ -54,6 +54,13 @@ class Workspace(BaseModel):
     # `<base_branch>..HEAD` against that stale local branch, is judged on the merged change as well
     # as its own. None → `base_branch` is where this checkout started, and the diff reads it.
     base_commit: str | None = None
+    # THE COMMIT THE PROJECT'S OWN RULES ARE READ AT (#5), pinned on the first pass when a box
+    # recorded no `base_commit` (a local forge): the base branch is resolved once and kept here,
+    # so a branch moved during the job cannot change the rules a later pass reads. A FIELD OF ITS
+    # OWN, NOT `base_commit`: `diff_base` reads that one, and a local-forge job rebased onto a
+    # moved base would otherwise be diffed from the old base and judged on the other cards' merges
+    # (#168).
+    rules_commit: str | None = None
     # WHAT THE NEXT PUSH MAY REPLACE (#11): the branch's tip on the remote as this box last saw it
     # — the tip `prepare` started from on a resume or a repair, the tip it pushed itself after
     # every push, and `""` on a fresh start, which says the branch must not be on the remote at

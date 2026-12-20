@@ -393,3 +393,28 @@ def test_the_base_commit_is_resolved_once_when_the_box_recorded_none(git_bed, tm
     handed = runner._review_constraints(_ticket(), "+x", [])
     handed_text = "\n".join([*handed["guidelines"], *handed["constraints"]])
     assert OWN not in handed_text
+
+
+def test_pinning_the_rules_commit_does_not_move_the_diff_base_after_a_rebase(git_bed, tmp_path: Path):
+    """A local-forge job has no recorded base commit; the commit its rules are pinned to is kept
+    beside `base_commit`, not in it, so a rebase onto a moved `main` measures the diff from `main`
+    and not from the old base (#5, #168)."""
+    place = _Place(git_bed, tmp_path)
+    box = WorktreeSandbox(root=tmp_path / "wt")
+    ws = box.prepare(repo_path=place.clone, base_branch="main", branch="sdlc/11",
+                     remote_url=str(place.clone))
+    assert ws.base_commit is None
+    with as_the_base_has_them(ws, _manifest(), None, otherwise=place.clone) as rules:
+        assert (rules / "docs/testing.md").is_file()
+    pinned = _git(place.clone, "rev-parse", "main")
+    assert ws.rules_commit == pinned and ws.base_commit is None
+
+    _write(ws.host_path, "feature.py", "VALUE = 1\n")
+    _commit(ws.host_path, "the card's change")
+    _write(place.clone, "merged.py", "MERGED = 1\n")
+    _commit(place.clone, "another card's merge")
+    assert box.rebase_onto_base(workspace=ws, base="main",
+                                remote_url=str(place.clone)) == "rebased"
+
+    assert box.diff_paths(workspace=ws) == ["feature.py"]
+    assert ws.rules_commit == pinned

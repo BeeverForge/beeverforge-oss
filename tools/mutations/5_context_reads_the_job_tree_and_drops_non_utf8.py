@@ -64,14 +64,21 @@ MUTATIONS = [
      "tests/test_size_rule.py"),
     ("the base is the local branch, which is behind the forge", RULES,
      "    if ws.base_commit:\n        return ws.base_commit\n"
+     "    if ws.rules_commit:\n        return ws.rules_commit\n"
      "    commit = base_red.resolve_in_checkout(ws.base_branch, host)\n",
+     "    if ws.rules_commit:\n        return ws.rules_commit\n"
      "    commit = base_red.resolve_in_checkout(ws.base_branch, host)\n"),
     ("a base named only by its branch is not read", RULES,
      "    if ws.base_commit:\n        return ws.base_commit\n"
+     "    if ws.rules_commit:\n        return ws.rules_commit\n"
      "    commit = base_red.resolve_in_checkout(ws.base_branch, host)\n",
-     "    commit = ws.base_commit or \"\"\n"),
+     "    if ws.base_commit:\n        return ws.base_commit\n"
+     "    if ws.rules_commit:\n        return ws.rules_commit\n"
+     "    commit = \"\"\n"),
     ("a base named only by its branch is resolved again on every pass", RULES,
-     "    ws.base_commit = commit\n", "    pass\n"),
+     "    ws.rules_commit = commit\n", "    pass\n"),
+    ("pinning the rules commit also moves the diff base", RULES,
+     "    ws.rules_commit = commit\n", "    ws.base_commit = commit\n"),
     ("a replacement ref the agent wrote is read as the base commit", RULES,
      "options=[*gitpin.HOOKLESS, \"--no-replace-objects\"],",
      "options=[*gitpin.HOOKLESS],"),

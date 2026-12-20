@@ -9,8 +9,9 @@ the size rule. Two trees are at hand and neither will do:
   pull request that read its rules there would be told, as the project's word, what the change
   itself wrote.
 
-So they are read from the commit the change is measured from (`Workspace.base_commit`): what the
-forge had where the job's branch left it, whatever the agent did since, committed or not.
+So they are read from the commit the change is measured from (`Workspace.base_commit`), or, when
+the box recorded none, from the base branch resolved once and kept on `Workspace.rules_commit`:
+what the forge had where the job's branch left it, whatever the agent did since, committed or not.
 
 Read from git's objects, and never checked out: a checkout runs the filters the repository's
 configuration names, and an agent can write that configuration.
@@ -81,14 +82,18 @@ def _named(manifest: Manifest, profile: ResolvedProfile | None) -> set[str]:
 def _base_of(ws: Workspace, host: Path) -> str:
     if ws.base_commit:
         return ws.base_commit
+    if ws.rules_commit:
+        return ws.rules_commit
     commit = base_red.resolve_in_checkout(ws.base_branch, host)
     if not commit:
         raise _Unread(f"{ws.base_branch!r} names no commit in {host}")
     # RESOLVED ONCE, ON THE FIRST PASS, AND KEPT ON THE WORKSPACE (#5): with a local forge the box
     # records no commit, and the branch can move between passes — another card merges, or the
     # agent runs `git branch -f` in its clone — so a later pass would read its rules from wherever
-    # the branch now points instead of the commit the job started from.
-    ws.base_commit = commit
+    # the branch now points instead of the commit the job started from. KEPT APART FROM
+    # `base_commit`, which `diff_base` reads: a rebase onto a moved base must not turn the other
+    # cards' merges into this job's diff (#168).
+    ws.rules_commit = commit
     return commit
 
 
