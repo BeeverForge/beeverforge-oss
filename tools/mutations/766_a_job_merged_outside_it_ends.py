@@ -99,11 +99,12 @@ MUTATIONS = [
      'f"rebase\\n\\n{tried}{said}{shown}", JobState.ON_HOLD, branch=branch, pr_url=pr,',
      'f"rebase\\n\\n{tried}{said}{shown}", JobState.ON_HOLD, branch=branch,', REBASED),
 
+    # RE-PINNED 2026-12-20: the park now names the gate and its tests and declares its cause
     ("the hold after a rebase whose gates failed no longer names its pull request", MACHINE,
-     '_failing_gates_said(validations, self._in_the_gates_reach()),\n'
-     '            JobState.ON_HOLD, branch=branch, pr_url=pr, hold_cause',
-     '_failing_gates_said(validations, self._in_the_gates_reach()),\n'
-     '            JobState.ON_HOLD, branch=branch, hold_cause', REBASED),
+     "            JobState.ON_HOLD, branch=branch, pr_url=pr,\n"
+     "            hold_cause=PROJECT if absent else _cause_at_the_merge(said))\n",
+     "            JobState.ON_HOLD, branch=branch,\n"
+     "            hold_cause=PROJECT if absent else _cause_at_the_merge(said))\n", REBASED),
 
     # re-pinned 2026-12-15: `closedBy` is read through `_identity_named`, then read again
     ("Azure DevOps never says who completed or abandoned a pull request", AZURE,

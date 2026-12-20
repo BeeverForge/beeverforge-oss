@@ -187,17 +187,17 @@ MUTATIONS = [
      "beeverforge/runtime/temporal/activities.py",
      "            repo_key=repo_key, change=inp.change,\n"
      "            branch_prefix=inp.branch_prefix,\n"
-     "        ).repair_ci(",
+     "        )).repair_ci(",
      "            repo_key=repo_key, change=inp.change,\n"
-     "        ).repair_ci(",
+     "        )).repair_ci(",
      T + "test_the_worker_builds_every_runner_with_the_jobs_prefix"),
     ("the worker builds the re-review's runner with the product's name",
      "beeverforge/runtime/temporal/activities.py",
      "            repo_key=repo_key, change=inp.change,\n"
      "            branch_prefix=inp.branch_prefix,\n"
-     "        ).review_pr(",
+     "        )).review_pr(",
      "            repo_key=repo_key, change=inp.change,\n"
-     "        ).review_pr(",
+     "        )).review_pr(",
      T + "test_the_worker_builds_every_runner_with_the_jobs_prefix"),
     ("the worker builds the conflict pass's runner with the product's name",
      "beeverforge/runtime/temporal/activities.py",

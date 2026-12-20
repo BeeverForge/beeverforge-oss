@@ -13,7 +13,7 @@ from types import MethodType, SimpleNamespace
 
 import pytest
 
-from beeverforge.contracts import JobState, RunResult
+from beeverforge.contracts import JobState, RunResult, ValidationResult
 from beeverforge.orchestrator.machine import JobRunner
 
 PR = "https://github.com/acme/app/pull/12"
@@ -33,10 +33,11 @@ def _runner(rebase: str):
         manifest=SimpleNamespace(repair_max_attempts=0, effort_budget_turns=400,
                                  max_cost_usd=None),
         _hold=hold, _emit=lambda *a, **k: None, _set_state=lambda *a, **k: None,
+        _in_the_gates_reach=lambda: (),
         _validate=lambda ws, ticket: (
-            [], [SimpleNamespace(passed=False, advisory=False, unrunnable="", name="test",
-                                 command="t", exit_code=1, output_tail="boom")]),
-        _in_the_gates_reach=lambda: (), _reported_cost=lambda: None, _turns=0)
+            [], [ValidationResult(name="test", command="pytest", exit_code=1, passed=False,
+                                  output_tail="1 failed")]),
+        _reported_cost=lambda: None, _turns=0)
     for name in ("_onto_the_current_base", "_a_conflict_gets_a_builder_pass",
                  "_repair_a_rebase_that_validated_red", "_why_no_more_passes", "_head",
                  "_over_effort", "_over_cost_ceiling", "_unless_stopped"):

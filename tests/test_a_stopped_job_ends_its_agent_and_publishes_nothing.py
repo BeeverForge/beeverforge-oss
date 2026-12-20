@@ -537,7 +537,7 @@ def test_run_job_hands_one_stop_to_its_heartbeat_and_to_its_runner(monkeypatch):
 
     seen: dict = {}
 
-    async def heartbeat(fn, detail, *, tick=None, stop=None):
+    async def heartbeat(fn, detail, *, tick=None, stop=None, box=None):
         seen["the loop"] = stop
         return fn()
 
@@ -784,10 +784,16 @@ async def test_the_runner_asks_the_engine_through_the_heartbeat_loop(answer, sto
     client = _Client(said)
     stop = Stop()
 
-    confirmed = await ActivityEnvironment(client=client).run(
-        _heartbeat_while, stop.confirm, "p#1", stop=stop)
+    async def asked():
+        from temporalio import activity
 
-    assert client.asked, "the runner's thread never asked the engine"
+        here = activity.info()
+        return (await _heartbeat_while(stop.confirm, "p#1", stop=stop),
+                (here.workflow_id, here.workflow_run_id))
+
+    confirmed, run = await ActivityEnvironment(client=client).run(asked)
+
+    assert client.asked == [run], "asked about another workflow or run, or never asked"
     assert confirmed is stopped and stop.requested is stopped
 
 
