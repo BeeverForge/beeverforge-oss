@@ -3,8 +3,8 @@
 A declaration is a promise the core acts on, so each one names the test that drives the real adapter
 against a fake with the shape of its vendor's API: `gh` for GitHub, the REST client for Azure DevOps,
 the file and git itself for a local repository. A capability declared with no test here turns this
-file red, and so does a test that is renamed, removed, emptied or rewritten to assert a constant
-while the declaration stays.
+file red, and so does a test that is renamed, removed, emptied, rewritten to assert a constant, or
+rewritten to drive a double instead of the real adapter, while the declaration stays.
 """
 
 from __future__ import annotations
@@ -21,9 +21,10 @@ from beeverforge.adapters.forge.azure_devops import AzureReposForge
 from beeverforge.adapters.forge.github import GitHubForge
 from beeverforge.adapters.forge.local import LocalForge
 from beeverforge.contracts.forge_capabilities import CAPABILITIES
-from tests.the_tree_read_once import parsed
+from tests.the_tree_read_once import parsed, per_module
 
 TESTS = Path(__file__).resolve().parent
+ROOT = TESTS.parent
 
 GATES = "test_the_doctor_names_the_gates_only_a_person_settles"
 HEADS = "test_every_forge_answers_the_head_commits_check_in_the_same_words"
@@ -157,6 +158,17 @@ def test_the_test_it_names_is_there(adapter):
                        "constant:\n  " + "\n  ".join(empty))
 
 
+@pytest.mark.parametrize("adapter", HELD, ids=lambda a: a.__name__)
+def test_every_named_contract_test_drives_the_real_adapter(adapter):
+    doubled = []
+    for name, tests in HELD[adapter].items():
+        for file, test in tests:
+            if not _drives_the_real_adapter(file, test, adapter):
+                doubled.append(f"{name}: {file}::{test}")
+    assert not doubled, ("a named contract test builds no real adapter — a double would pass the "
+                         "static call-and-assert check:\n  " + "\n  ".join(doubled))
+
+
 def test_every_adapter_of_this_tree_is_in_the_map():
     from beeverforge.adapters.forge.registry import FORGES
 
@@ -186,3 +198,233 @@ def _asserts_something_real(node: ast.FunctionDef | ast.AsyncFunctionDef) -> boo
     return calls and any(
         any(isinstance(part, ast.Name | ast.Attribute | ast.Call | ast.Subscript)
             for part in ast.walk(test)) for test in asserted)
+
+
+def _module_file(dotted: str) -> Path | None:
+    base = ROOT / dotted.replace(".", "/")
+    for candidate in (base.with_suffix(".py"), base / "__init__.py"):
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+@per_module
+def _module(tree: ast.Module) -> dict:
+    """The imports, top-level definitions and classes of one parsed test module."""
+    imports: dict[str, list[tuple[str, str]]] = {}
+    defs: dict[str, ast.AST] = {}
+    classes: dict[str, ast.ClassDef] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            for alias in node.names:
+                if alias.name != "*":
+                    imports.setdefault(alias.asname or alias.name, []).append(
+                        (node.module or "", alias.name))
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                name = alias.asname or alias.name.split(".")[0]
+                imports.setdefault(name, []).append(
+                    (alias.name if alias.asname else alias.name.split(".")[0], ""))
+    for node in tree.body:
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+            defs[node.name] = node
+            if isinstance(node, ast.ClassDef):
+                classes[node.name] = node
+        elif isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name):
+                    defs[target.id] = node.value
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.value:
+            defs[node.target.id] = node.value
+    return {"imports": imports, "defs": defs, "classes": classes}
+
+
+def _is_the_adapter_class(path: Path, name: str, target: tuple[str, str], seen: set) -> bool:
+    """Whether `name` in `path` is the adapter class or a subclass of it, through test-module
+    imports and class bases — the real class, never a double."""
+    key = ("class", path, name)
+    if key in seen:
+        return False
+    seen.add(key)
+    if _module_file(target[0]) == path and name == target[1]:
+        return True
+    node = _module(parsed(path))["classes"].get(name)
+    if node is None:
+        return False
+    return any(isinstance(base, ast.Name) and _is_the_adapter_name(path, base.id, target, seen)
+               for base in node.bases)
+
+
+def _is_the_adapter_name(path: Path, name: str, target: tuple[str, str], seen: set) -> bool:
+    """Whether `name` in `path` resolves to the adapter class or a subclass of it."""
+    key = ("name", path, name)
+    if key in seen:
+        return False
+    seen.add(key)
+    info = _module(parsed(path))
+    if name in info["classes"] and _is_the_adapter_class(path, name, target, seen):
+        return True
+    for dotted, attr in info["imports"].get(name, []):
+        if dotted == target[0] and attr == target[1]:
+            return True
+        found = _module_file(dotted)
+        if found is not None and attr and _is_the_adapter_class(found, attr, target, seen):
+            return True
+    return False
+
+
+def _is_the_registry_builder(path: Path, name: str) -> bool:
+    return any(dotted == "beeverforge.adapters.forge.registry" and attr == "build_forge"
+               for dotted, attr in _module(parsed(path))["imports"].get(name, []))
+
+
+def _definitions(path: Path, name: str, seen: set | None = None) -> list[tuple[Path, ast.AST]]:
+    """The definitions a module-level name points to, following imports of other test modules."""
+    seen = seen if seen is not None else set()
+    key = (path, name)
+    if key in seen:
+        return []
+    seen.add(key)
+    info = _module(parsed(path))
+    found = [(path, info["defs"][name])] if name in info["defs"] else []
+    for dotted, attr in info["imports"].get(name, []):
+        if not dotted.startswith("tests") or not attr:
+            continue
+        module = _module_file(dotted)
+        if module is None:
+            continue
+        sub = _module(parsed(module))
+        if attr in sub["defs"]:
+            found.append((module, sub["defs"][attr]))
+        else:
+            found.extend(_definitions(module, attr, seen))
+    return found
+
+
+def _is_fixture(node: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
+    return any("fixture" in ast.unparse(d) for d in node.decorator_list)
+
+
+def _is_test(node: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
+    return node.name.startswith("test_")
+
+
+def _params_include_the_adapter(path: Path, expr: ast.expr, target: tuple[str, str],
+                                depth: int = 0) -> bool:
+    """Whether a fixture's `params=` expression yields the adapter class, following module
+    assignments and test-module imports."""
+    if depth > 6:
+        return False
+    if isinstance(expr, ast.Name):
+        if _is_the_adapter_name(path, expr.id, target, set()):
+            return True
+        return any(isinstance(node, ast.expr) and _params_include_the_adapter(
+            where, node, target, depth + 1) for where, node in _definitions(path, expr.id))
+    if isinstance(expr, ast.Tuple | ast.List | ast.Set):
+        return any(_params_include_the_adapter(path, e, target, depth + 1) for e in expr.elts)
+    if isinstance(expr, ast.Starred):
+        return _params_include_the_adapter(path, expr.value, target, depth + 1)
+    if isinstance(expr, ast.Call):
+        return any(_params_include_the_adapter(path, a, target, depth + 1) for a in expr.args) or any(
+            _params_include_the_adapter(path, k.value, target, depth + 1) for k in expr.keywords)
+    if isinstance(expr, ast.Lambda):
+        return _params_include_the_adapter(path, expr.body, target, depth + 1)
+    if isinstance(expr, ast.Dict):
+        return any(v and _params_include_the_adapter(path, v, target, depth + 1)
+                   for v in expr.values)
+    if isinstance(expr, ast.Subscript):
+        return (_params_include_the_adapter(path, expr.value, target, depth + 1)
+                or _params_include_the_adapter(path, expr.slice, target, depth + 1))
+    if isinstance(expr, ast.IfExp):
+        return (_params_include_the_adapter(path, expr.body, target, depth + 1)
+                or _params_include_the_adapter(path, expr.orelse, target, depth + 1))
+    if isinstance(expr, ast.BinOp):
+        return (_params_include_the_adapter(path, expr.left, target, depth + 1)
+                or _params_include_the_adapter(path, expr.right, target, depth + 1))
+    return False
+
+
+def _fixture_instantiates_a_param(path: Path, node: ast.FunctionDef | ast.AsyncFunctionDef,
+                                  target: tuple[str, str]) -> bool:
+    for decorator in node.decorator_list:
+        if isinstance(decorator, ast.Call) and "fixture" in ast.unparse(decorator.func):
+            for keyword in decorator.keywords:
+                if keyword.arg == "params" and _params_include_the_adapter(
+                        path, keyword.value, target):
+                    return any(isinstance(inner, ast.Call)
+                               and isinstance(inner.func, ast.Attribute)
+                               and inner.func.attr == "param" for inner in ast.walk(node))
+    return False
+
+
+def _local_names(node: ast.FunctionDef | ast.AsyncFunctionDef) -> frozenset[str]:
+    """Names the function binds itself, so a Name there is not a module-level reference."""
+    names = {a.arg for a in node.args.posonlyargs + node.args.args + node.args.kwonlyargs}
+    if node.args.vararg:
+        names.add(node.args.vararg.arg)
+    if node.args.kwarg:
+        names.add(node.args.kwarg.arg)
+    for part in ast.walk(ast.Module(body=node.body, type_ignores=[])):
+        if isinstance(part, ast.Name) and isinstance(part.ctx, ast.Store | ast.Del):
+            names.add(part.id)
+        elif isinstance(part, ast.ExceptHandler) and part.name:
+            names.add(part.name)
+    return frozenset(names)
+
+
+def _drives_the_real_adapter(file: str, test: str, adapter: type) -> bool:
+    """Whether the named test builds the real adapter (or a subclass, or the registry builds it)
+    in its body, helpers, fixtures or parametrized fixture values — not only a double."""
+    target = (adapter.__module__, adapter.__name__)
+    path = TESTS / f"{file}.py"
+    node = next((found for found in parsed(path).body
+                 if isinstance(found, ast.FunctionDef | ast.AsyncFunctionDef)
+                 and found.name == test), None)
+    if node is None:
+        return False
+    built = False
+    stack: list[tuple[Path, ast.AST, frozenset[str]]] = [(path, node, frozenset())]
+    seen: set[tuple[Path, int, frozenset[str]]] = set()
+    while stack:
+        where, current, scope = stack.pop()
+        if (where, id(current), scope) in seen:
+            continue
+        seen.add((where, id(current), scope))
+        if isinstance(current, ast.FunctionDef | ast.AsyncFunctionDef):
+            if _is_fixture(current) and _fixture_instantiates_a_param(where, current, target):
+                built = True
+            if _is_fixture(current) or _is_test(current):
+                params = current.args.posonlyargs + current.args.args + current.args.kwonlyargs
+                for arg in params:
+                    for source, dependency in _definitions(where, arg.arg):
+                        if isinstance(dependency, ast.FunctionDef | ast.AsyncFunctionDef) \
+                                and _is_fixture(dependency):
+                            stack.append((source, dependency, frozenset()))
+            for decorator in current.decorator_list:
+                stack.append((where, decorator, scope))
+            for default in list(current.args.defaults) + [d for d in current.args.kw_defaults if d]:
+                stack.append((where, default, scope))
+            for statement in current.body:
+                stack.append((where, statement, _local_names(current)))
+            continue
+        if isinstance(current, ast.Call):
+            func = current.func
+            if isinstance(func, ast.Name) and func.id not in scope:
+                if _is_the_adapter_name(where, func.id, target, set()) \
+                        or _is_the_registry_builder(where, func.id):
+                    built = True
+            elif isinstance(func, ast.Attribute) and func.attr == "__new__":
+                if isinstance(func.value, ast.Name) and func.value.id not in scope \
+                        and _is_the_adapter_name(where, func.value.id, target, set()):
+                    built = True
+                if any(isinstance(arg, ast.Name) and arg.id not in scope
+                       and _is_the_adapter_name(where, arg.id, target, set())
+                       for arg in current.args):
+                    built = True
+        if isinstance(current, ast.Name) and isinstance(current.ctx, ast.Load) \
+                and current.id not in scope:
+            for source, definition in _definitions(where, current.id):
+                stack.append((source, definition, frozenset()))
+        for child in ast.iter_child_nodes(current):
+            stack.append((where, child, scope))
+    return built
