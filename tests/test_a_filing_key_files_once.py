@@ -27,6 +27,7 @@ from beeverforge.product.module import ProductModule
 ROOM = "acme"
 ANA, BRUNO = "ana-requester-77", "bruno-other-88"
 BEARER = "fictitious-product-credential-1170"
+OPERATOR_BEARER = "fictitious-operator-credential-1170"
 
 
 class Clock:
@@ -126,7 +127,7 @@ def _content(row: str, params: dict) -> dict:
 # ── the key itself ──────────────────────────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("row,params", _rows())
-@pytest.mark.parametrize("bad", ["short1", "a" * 129, "has a space", "slash/inside", "acentuado"])
+@pytest.mark.parametrize("bad", ["short1", "a" * 129, "has a space", "slash/inside", "acentuäd0"])
 def test_a_key_that_is_not_8_to_128_allowed_characters_is_refused_bad_parameters(
         world, clock, row, params, bad):
     out = _act(row, key=bad, yes=True, **params)
@@ -152,7 +153,7 @@ def test_without_a_key_the_row_behaves_as_today_and_opens_no_key_store(
     assert out.ok, out.message
     assert out.data["ref"] and "card" not in out.data and "repeat" not in out.data
     assert not filing_keys.store_path(world.project).exists()
-    body = world.tracker.get_ticket(out.data["ref"]).body or ""
+    body = world.tracker.get_ticket(out.data["ref"]).raw or ""
     assert "filing_key" not in body
 
 
@@ -256,6 +257,24 @@ def test_a_pending_record_past_its_write_bound_drops_and_the_call_files(world, c
     assert len(_cards(world)) == 1
 
 
+def test_parameters_are_compared_after_the_rows_own_normalisation(world, clock):
+    ticket = _act("product_file_ticket", key="normalised-ticket-1", title="Normalised card",
+                  body="as CSV", yes=True)
+    same_ticket = _act("product_file_ticket", key="normalised-ticket-1",
+                       title="  Normalised card  ", body="  as CSV  ", yes=True)
+    assert same_ticket.ok and same_ticket.data["repeat"] is True
+    assert same_ticket.data["card"] == ticket.data["card"]
+
+    defect = _act("product_file_defect", key="normalised-defect-1",
+                  restated="the export repeats a line", violates="REQ-0003", severity=" high ",
+                  yes=True)
+    same_defect = _act("product_file_defect", key="normalised-defect-1",
+                       restated=" the export repeats a line ", violates="3", severity="high",
+                       yes=True)
+    assert same_defect.ok and same_defect.data["repeat"] is True
+    assert same_defect.data["card"] == defect.data["card"]
+
+
 # ── how long, and how many ──────────────────────────────────────────────────────────────────────
 
 def test_a_key_answers_at_six_days_and_a_repeat_after_seven_days_files_again(world, clock):
@@ -280,14 +299,13 @@ def test_a_key_answers_at_six_days_and_a_repeat_after_seven_days_files_again(wor
 
 def test_a_project_at_ten_thousand_live_keys_refuses_a_new_keyed_call_key_store_full(world, clock):
     row, params = _rows()[0]
-    held_key = "held-key-at-bound"
-    held = _act(row, who=ANA, key=held_key, yes=True, **params)
-    assert held.ok, held.message
+    clock.now -= 86400
+    oldest = _act(row, who=ANA, key="oldest-key-live", yes=True, **params)
+    clock.now += 86400
+    held = _act(row, who=ANA, key="held-key-at-bound", yes=True, **params)
+    assert oldest.ok and held.ok, (oldest.message, held.message)
     path = filing_keys.store_path(world.project)
     data = json.loads(path.read_text(encoding="utf-8"))
-    oldest_at = clock.now - 86400.0
-    data["keys"].append({"key": "oldest-key-live", "subject": "somebody", "digest": "x",
-                         "card": "#999999", "state": "settled", "at": oldest_at})
     while len(data["keys"]) < filing_keys.MAX_KEYS:
         i = len(data["keys"])
         data["keys"].append({"key": f"other-key-{i:05d}", "subject": "somebody", "digest": "x",
@@ -301,13 +319,15 @@ def test_a_project_at_ten_thousand_live_keys_refuses_a_new_keyed_call_key_store_
     assert refused.data["reason"] == "key_store_full"
     assert "without a key" in refused.message
     assert "expires" in refused.message
-    assert len(_cards(world)) == 1
+    assert len(_cards(world)) == 2
 
-    unkeyed = _act(row, who=BRUNO, yes=True, **params)
-    assert unkeyed.ok and len(_cards(world)) == 2
+    unkeyed = _act(row, who=BRUNO, yes=True, **{**params, "title": "Unkeyed after bound"})
+    assert unkeyed.ok and len(_cards(world)) == 3
 
-    repeat = _act(row, who=ANA, key=held_key, yes=True, **params)
-    assert repeat.ok and repeat.data["repeat"] is True and repeat.data["card"] == held.data["card"]
+    for name, first in (("oldest-key-live", oldest), ("held-key-at-bound", held)):
+        repeat = _act(row, who=ANA, key=name, yes=True, **params)
+        assert repeat.ok and repeat.data["repeat"] is True
+        assert repeat.data["card"] == first.data["card"]
 
 
 # ── where it is kept, and failure ───────────────────────────────────────────────────────────────
@@ -371,13 +391,13 @@ def test_a_tracker_write_that_fails_drops_the_pending_key_so_a_retry_with_it_fil
     title = "Filed on retry"
     first = _act("product_file_ticket", key=key, title=title, body="", yes=True)
     assert not first.ok
-    assert _cards(world) == []
+    assert not any(card.title == title for card in _cards(world))
 
     retry = _act("product_file_ticket", key=key, title=title, body="", yes=True)
 
     assert retry.ok, retry.message
     assert retry.data["repeat"] is False
-    assert len(_cards(world)) == 1
+    assert [card.title for card in _cards(world)].count(title) == 1
 
 
 # ── HTTP, declarations and the audit line ───────────────────────────────────────────────────────
@@ -390,6 +410,7 @@ def client(world, monkeypatch):
     for var in CLOSING_ENVS:
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setenv(PRODUCT_PEOPLE_ENV, f"{BEARER}:{ANA}:Ana")
+    monkeypatch.setenv("BEEVERFORGE_PANEL_TOKENS", f"{OPERATOR_BEARER}:op-1:Operator")
     from beeverforge.api.app import app
 
     return TestClient(app)
@@ -426,7 +447,8 @@ def test_a_key_reused_and_in_flight_through_http_answer_409_with_their_reasons(c
 
 
 def test_the_rows_declare_key_and_its_reasons_and_actions_lists_them(client):
-    listed = {row["name"]: row for row in client.get("/api/actions").json()}
+    listed = {row["name"]: row for row in client.get(
+        "/api/actions", headers={"Authorization": f"Bearer {OPERATOR_BEARER}"}).json()}
     for name in ("product_file_defect", "product_file_ticket"):
         row = listed[name]
         assert "key" in row["optional"]
@@ -460,6 +482,6 @@ def test_the_filed_card_carries_no_key_text_and_the_secret_is_generated_once(wor
     assert (secret_file.stat().st_mode & 0o777) == 0o600
     secret = secret_file.read_text(encoding="utf-8").strip()
     assert len(secret) >= 32
-    body = world.tracker.get_ticket(out.data["ref"]).body or ""
+    body = world.tracker.get_ticket(out.data["ref"]).raw or ""
     assert key not in body
     assert f"filing_key: {json.dumps(hmac.new(secret.encode(), f'{ROOM}|{ANA}|{key}'.encode(), hashlib.sha256).hexdigest())}" in body

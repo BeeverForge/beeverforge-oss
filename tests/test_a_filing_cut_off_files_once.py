@@ -68,7 +68,7 @@ def world(tmp_path, monkeypatch):
     monkeypatch.setenv("BEEVERFORGE_STATE_DIR", str(tmp_path / "state"))
     monkeypatch.setenv("BEEVERFORGE_METRICS_SINK", "sqlite")
     monkeypatch.setenv("BEEVERFORGE_METRICS_DB", str(tmp_path / "metrics.db"))
-    monkeypatch.setenv("BEEVERFORGE_FILING_KEY_SECRET", SECRET)
+    monkeypatch.delenv("BEEVERFORGE_FILING_KEY_SECRET", raising=False)
     monkeypatch.delenv("BEEVERFORGE_CREDENTIAL_STORE", raising=False)
 
     registry = ProjectRegistry()
@@ -90,6 +90,9 @@ def world(tmp_path, monkeypatch):
                            board=board)
     monkeypatch.setattr(catalog, "_product_module",
                         lambda name, *, by=None: (module, project, None))
+    secret_file = tmp_path / filing_keys.FILENAME
+    secret_file.write_text(SECRET, encoding="utf-8")
+    secret_file.chmod(0o600)
     try:
         yield SimpleNamespace(project=project, module=module, tracker=tracker, board=board,
                               tmp_path=tmp_path, monkeypatch=monkeypatch)
@@ -157,7 +160,7 @@ def test_the_filed_card_front_matter_carries_the_hmac_of_the_key_and_never_the_k
     out = _act(row, key=key, **params)
     assert out.ok, out.message
 
-    body = world.tracker.get_ticket(out.data["ref"]).body or ""
+    body = world.tracker.get_ticket(out.data["ref"]).raw or ""
     front = front_matter_of(body)
     assert hmac.compare_digest(front.get("filing_key", ""), _proof(ANA, key))
     assert key not in body
@@ -200,6 +203,7 @@ def test_stopped_before_the_tracker_write_is_not_found_then_the_record_is_droppe
         world, clock):
     key = "cut-before-write-1"
     params = _row_params("Never written", "")
+    old = world.tracker.create_ticket(title="Old card", body="## Objective\n\nOld\n")
     _begin_pending(world, key, params={"title": params["title"], "body": ""})
     clock.now += filing_keys.WRITE_BOUND_SECONDS + 1
 
@@ -207,7 +211,8 @@ def test_stopped_before_the_tracker_write_is_not_found_then_the_record_is_droppe
 
     assert out.ok, out.message
     assert out.data["repeat"] is False
-    assert len(_cards(world)) == 1
+    assert out.data["card"] != old
+    assert len(_cards(world)) == 2
     entry = _stored(world, key)
     assert entry["state"] == "settled" and entry["card"] == out.data["card"]
 
@@ -263,7 +268,7 @@ def test_a_proof_planted_on_another_persons_card_matches_only_the_subject_it_was
     key = "planted-proof-key"
     proof_ana = _proof(ANA, key)
     planted = _plant(world, "Ana's legend", proof_ana)
-    _begin_pending(world, key, who=BRUNO)
+    _begin_pending(world, key, who=BRUNO, params={"title": "Bruno's own", "body": ""})
     clock.now += filing_keys.WRITE_BOUND_SECONDS + 1
 
     other = _act("product_file_ticket", key=key, who=BRUNO, **_row_params("Bruno's own", ""))
@@ -273,7 +278,7 @@ def test_a_proof_planted_on_another_persons_card_matches_only_the_subject_it_was
     assert other.data["card"] != planted
     assert len(_cards(world)) == 2
 
-    _begin_pending(world, key, who=ANA)
+    _begin_pending(world, key, who=ANA, params={"title": "Ana's own", "body": ""})
     clock.now += filing_keys.WRITE_BOUND_SECONDS + 1
     mine = _act("product_file_ticket", key=key, who=ANA, **_row_params("Ana's own", ""))
     assert mine.ok and mine.data["repeat"] is True and mine.data["card"] == planted
