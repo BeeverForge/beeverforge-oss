@@ -196,6 +196,9 @@ class AgentContext(BaseModel):
     #: own field so the brief puts it ahead of every other sizing text, and the sizer's role prompt
     #: drops its conflicting wording when it is set (#1146).
     size_rule: str = ""
+    #: THE PROJECT'S `effort_budget_turns`, when the sizer is handed it (#509): the base the size
+    #: buckets (`xs`, `s`, `m`, `l`) are shares of. None on every other pass, which renders nothing.
+    effort_budget_turns: int | None = None
     constraints: list[str] = Field(default_factory=list)
     #: The declared documents, in the cascade's order: `docs.constraints`, then the framework
     #: baseline, a profile's additions, the operator tier and the project's own guidelines last.
@@ -1227,6 +1230,16 @@ def ticket_brief(context: AgentContext, *, failures: str = "",
                    nonce=nonce)
 
 
+def effort_budget_section(context: AgentContext) -> list[str]:
+    """The project's `effort_budget_turns`, when the sizer is handed it (#509): the size buckets
+    are shares of this number, so the prompt names it. Nothing on a pass that is not sizing."""
+    if context.effort_budget_turns is None:
+        return []
+    return ["", "## Effort budget — the project's `effort_budget_turns`",
+            f"The project's `effort_budget_turns` is {context.effort_budget_turns} agent turns: "
+            "the whole job's budget. The size buckets in your instructions are shares of it."]
+
+
 def waits_section(refs, not_looked_up=()) -> list[str]:
     """The lines that ask the sizer what a card waits for (#1025): the open cards its text names,
     which nobody decided it waits for. Its instructions say what to answer (`waits` in the
@@ -1694,6 +1707,7 @@ def _render(context: AgentContext, kept: list[InlinedDocument],
     parts += delivery_section(context.delivery)
     parts += product_section(context.product, nonce)
     parts += how_to_test_section(context.how_to_test)
+    parts += effort_budget_section(context)
     if failures:
         parts += _handed(nonce, failures, this_pass)
 
