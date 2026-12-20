@@ -241,6 +241,9 @@ OWNED = {
     # be the second rule the queue already proved goes wrong
     "spec_verdict": "card_check",
     "reopen_ticket": "card_reopen",
+    # who asked for one card, from the core's own record — a front end that read the store itself
+    # would be a second reader of it, and the card's editable text is not the record
+    "requester_record": "card_requester",
     # #384, ADR-0055: closing a card and removing one nobody has started go THROUGH THE CARD'S
     # DOOR, which owns the port's `close_ticket` and `remove_ticket` now; the door's own guard
     # (`test_the_card_lifecycle_has_one_door`) fails on either anywhere outside it, front end or

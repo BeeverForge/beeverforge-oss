@@ -1695,6 +1695,9 @@ class _Filing:
     rounds_left: int = 0
     #: the conversation the breakdown was asked in, where the operators' answer is told back
     conversation: str = ""
+    #: who asked for the work, from what the breakdown staged (`confirm._whose`) — recorded with
+    #: each card the breakdown opens when the requirement itself names nobody
+    requester: str = ""
     #: called with the draft the review passed when it waits for other cards than the one handed in
     #: did: its writer was shown the breakdown and said which it needs. The front is then not filed
     #: (`_file_one` answers None) until the breakdown reads its place and its bases again
@@ -4841,6 +4844,7 @@ class ProductModule:
                                                        waits_by=_decider(author),
                                                        rounds_left=rounds_left,
                                                        conversation=conversation,
+                                                       requester=requester,
                                                        written_again=again,
                                                        vetted=index in put_off,
                                                        on_board=on_board))
@@ -5214,6 +5218,11 @@ class ProductModule:
         if not opened.ok or opened.existed:
             return opened
         ref, url = opened.ref, opened.url
+        from beeverforge import requester_record
+
+        requester_record.record_opened(getattr(self, "project", None), ref,
+                                       requester=requester or reported_by,
+                                       conversation=conversation)
         # THE TRACKER'S OWN REF, NEVER A NUMBER ONLY SOME TRACKERS MINT (#479): read as one, a
         # Jira key was 0 and the card was never placed — nor was that said, the warning below
         # sat inside the skipped block. The board port takes the provider's ref (C-05).
@@ -5322,6 +5331,11 @@ class ProductModule:
         if not filed.ok or filed.existed:
             return filed
         ref = filed.ref
+        from beeverforge import requester_record
+
+        requester_record.record_opened(getattr(self, "project", None), ref,
+                                       requester=requester or reported_by,
+                                       conversation=conversation)
 
         # KEYED ON THE TRACKER'S OWN REF, the placement and the follow-up alike (#479) — see
         # `file_ticket`: a Jira key was 0, so a reported defect was neither placed nor followed
@@ -6329,6 +6343,12 @@ class ProductModule:
         if not written.ok or written.existed:
             return written
         ref = written.ref
+        from beeverforge import requester_record
+
+        who = (requester_identity(getattr(requirement, "asked_by", "") or "")
+               or filing.requester or filing.by)
+        requester_record.record_opened(getattr(self, "project", None), ref, requester=who,
+                                       conversation=filing.conversation)
         # THE CRITERIA A PERSON VERIFIES, said on the result so the conversation can ask the
         # requester once (S3, readiness's `manual-verify`): never a card started without it
         from beeverforge.product.readiness import manual_criteria

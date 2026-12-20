@@ -9319,6 +9319,35 @@ async def _card_check(*, project: str, by: Actor, title: str = "", body: str = "
                 fields=form_fields(body or ""))
 
 
+async def _card_requester(*, project: str, issue: str, by: Actor) -> Outcome:
+    """Who asked for one card, from the record the core kept when it opened it — never from the
+    card's text, which anybody who can edit the card can change."""
+    from beeverforge import requester_record
+    from beeverforge.contracts.refs import canonical_ref
+
+    proj, bad = _project(project)
+    if bad:
+        return bad
+    ref = canonical_ref(issue)
+    if not ref:
+        return refused(INVALID, "say which card.")
+    try:
+        record = requester_record.read(proj, ref)
+    except requester_record.Unreadable as exc:
+        log.warning("BEEVERFORGE_REQUESTER_RECORD_UNREADABLE project=%s card=%s (%s)",
+                    proj.name, ref, str(exc)[:160])
+        return refused(UNAVAILABLE, f"the requester record of #{ref} could not be read just now, "
+                                    f"so who asked for it is not known.", project=proj.name)
+    if record is None:
+        return done(f"#{ref} has no recorded requester — the core did not open this card, or "
+                    f"opened it before the record was kept.", project=proj.name, issue=ref,
+                    card=ref, recorded=False, requester=None, conversation=None, at=None)
+    said = (f"#{ref} was asked for by {record.requester}." if record.requester
+            else f"#{ref} has a requester record that names nobody.")
+    return done(said, project=proj.name, issue=ref, card=ref, recorded=True,
+                requester=record.requester, conversation=record.conversation, at=record.at)
+
+
 async def _card_create(*, project: str, title: str, by: Actor, body: str = "",
                        column: str = "") -> Outcome:
     """Open a card on this project's board."""
@@ -9379,6 +9408,10 @@ async def _card_create(*, project: str, title: str, by: Actor, body: str = "",
         ref = await asyncio.to_thread(_open)
     except Exception as exc:  # noqa: BLE001 — a board that refused is an outcome, not a traceback
         return refused(UNAVAILABLE, f"the card was not opened: {exc}")
+    from beeverforge import requester_record
+
+    requester_record.record_opened(proj, ref, requester=by.id,
+                                   conversation=getattr(by, "conversation", ""))
     # THROUGH THE CARD'S DOOR (ADR-0055, #414): `filed`, placed in the column it is filed in —
     # named, where a hosted board otherwise holds a new item with no status of its own — and the
     # role's snapshot forgotten. Opened is opened: what of the filing did not land is said after
@@ -15293,6 +15326,17 @@ CATALOG: dict[str, ActionSpec] = {
             refuses=(INVALID, NOT_FOUND, CONFLICT, UNAVAILABLE),
             required=("project", "title"),
             optional=("body", "column"),
+        ),
+        ActionSpec(
+            name="card_requester",
+            summary="who asked for a card, from the record the core kept when it opened it",
+            run=_card_requester,
+            refuses=(INVALID, NOT_FOUND, UNAVAILABLE),
+            required=("project", "issue"),
+            needs_admin=False,
+            needs_code=False,
+            choose_when="to read who asked for a card from the core's own record, never from "
+                        "the card's editable text",
         ),
         ActionSpec(
             name="card_move",

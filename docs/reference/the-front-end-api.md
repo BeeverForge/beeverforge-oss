@@ -182,6 +182,7 @@ means any credential the deployment issued.
 | GET | `/api/v1/attention` | floor | the jobs that need a person |
 | GET | `/api/v1/board/{project}` | floor; product, for a project with a product role and without `?pr=` | a project's board, as its tracker holds it |
 | GET | `/api/v1/budget` | floor | the API budget of the trackers this deployment reads |
+| GET | `/api/v1/card/{project}/{issue}/requester` | floor | who asked for one card, from the record the core kept when it opened it |
 | GET | `/api/v1/coordinator/messages` | floor | the tech-lead's recent narrated updates |
 | GET | `/api/v1/decisions` | floor | every job parked on a person's decision, with its question and options |
 | GET | `/api/v1/floor` | floor | whether the factory is working, for every project |
@@ -243,6 +244,17 @@ the text names nobody. `requester_read` is `false` when the tracker returned no 
 or the card has none: then who asked cannot be told, which is not the same as nobody. The read makes
 no request per card for them. They are the card's own text, and anybody who can write the card can
 change them: hold them no higher than you hold the card's body.
+
+
+**Who asked for a card, from the core's record.** `GET /api/v1/card/{project}/{issue}/requester`
+— and the `card_requester` action — answers the record the core kept when it opened the card:
+`project`, `issue` and `card` (the card's reference), `recorded`, `requester` (the identity as
+the core knows it), `conversation` (the conversation the request came from) and `at` (when the
+record was made, ISO-8601 UTC). Editing the card's front matter or body in the tracker never
+changes this record. A card with no record — one opened by hand, or before this record existed —
+answers `recorded: false` with `requester`, `conversation` and `at` null, saying that it has
+none; that is not the same as nobody having asked. The read is the floor's, needs no admin, and a
+record that cannot be read answers 503 instead of looking like an empty one.
 
 **The words the server owns.** Read `GET /api/v1/vocabulary` instead of keeping a list of your
 own: `brand`; the `stations` of the line in order, `two_stage_only` for the one a single-agent
