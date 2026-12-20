@@ -4334,6 +4334,11 @@ def knowledge_source_line(project, *, transport=None) -> tuple[bool, str, str]:
         bound = registry.bound()
     except NotAsked as exc:
         return False, f"{name} is switched on, and {exc}", f"set it, or unset {registry.KIND_ENV}"
+    try:
+        verify = knowledge._verify()
+    except NotAsked as exc:
+        return (False, f"{name} is switched on, and {exc}",
+                f"fix {knowledge.CA_FILE_ENV}, or unset it")
     token_env = registry.token_env_of(project)
     if not token_env:
         return (False, f"{name} is switched on, and this product names no "
@@ -4359,15 +4364,19 @@ def knowledge_source_line(project, *, transport=None) -> tuple[bool, str, str]:
                 f"`{token_env}`")
     try:
         with httpx.Client(timeout=KNOWLEDGE_HEALTH_SECONDS, follow_redirects=False,
-                          transport=transport) as client:
+                          transport=transport,
+                          verify=verify if verify is not None else True) as client:
             answered = client.get(f"{url}/healthz").status_code
     except httpx.HTTPError as exc:
         answered = type(exc).__name__
     if answered != 200:
         return (False, f"{name} at {url} did not answer its health check ({answered})",
                 f"check {knowledge.URL_ENV}, and that this machine may reach that address")
+    ca_file = knowledge._ca_file_named()
+    trusted = (f"; it trusts the CA certificates in `{ca_file}` ({knowledge.CA_FILE_ENV})"
+               if ca_file else "")
     return (True, f"{name} at {url} answers; this product's role token is held in `{token_env}`, "
-                  f"and a turn waits at most {bound:g} seconds for it", "")
+                  f"and a turn waits at most {bound:g} seconds for it{trusted}", "")
 
 
 def launcher_credentials_line(project) -> tuple[bool, str, str]:
