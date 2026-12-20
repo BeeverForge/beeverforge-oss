@@ -52,9 +52,11 @@ MUTATIONS = [
 
     ("a card the board does not place is dropped from the page, hiding work from the person "
      "looking for exactly that", APP,
-     "                  **requester_fields(s.body)}\n"
+     "                  **requester_fields(s.body),\n"
+     "                  **_relations_of(s)}\n"
      "                 for s in summaries]",
-     "                  **requester_fields(s.body)}\n"
+     "                  **requester_fields(s.body),\n"
+     "                  **_relations_of(s)}\n"
      "                 for s in summaries if s.ref in placed]", SLICE),
 
     ("a deployment running on tickets alone gets an empty board to drag on instead of being told "

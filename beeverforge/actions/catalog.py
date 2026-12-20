@@ -1807,12 +1807,21 @@ async def _enable(*, project: str, by: Actor, enabled: bool = True) -> Outcome:
     Said explicitly because they look interchangeable from a channel and are not: disabling every
     project still leaves auto-split refilling TO-DO, and only pausing the schedule holds the queue
     (`emptying-todo-does-not-hold-the-queue`)."""
+    import asyncio
+
+    from beeverforge.lifecycle import project as project_record
     from beeverforge.registry import ProjectRegistry
 
     found, bad = _project(project)
     if bad:
         return bad
+    was = bool(getattr(found, "enabled", True))
     ProjectRegistry().set_enabled(found.name, bool(enabled))
+    if was != bool(enabled):
+        # THE RECORD SAYS WHEN PICKUP WAS OFF OR ON (#510): a repeated call that changes nothing
+        # records nothing. Best effort, as the card's own record is — the switch stands.
+        await asyncio.to_thread(project_record.pickup, found.name, enabled=bool(enabled),
+                                by=str(by.id or by))
     state = "enabled" if enabled else "disabled"
     tail = ("new tickets in TO-DO will be picked up." if enabled
             else "nothing new will be picked up; jobs already running are unaffected.")

@@ -65,7 +65,9 @@ MUTATIONS = [
 
     ("a row nobody listed stops asking `_project`", CATALOG,
      "    found, bad = _project(project)\n    if bad:\n        return bad\n"
+     "    was = bool(getattr(found, \"enabled\", True))\n"
      "    ProjectRegistry().set_enabled(found.name, bool(enabled))",
      "    found = ProjectRegistry().get(project)\n"
+     "    was = bool(getattr(found, \"enabled\", True))\n"
      "    ProjectRegistry().set_enabled(found.name, bool(enabled))"),
 ]
