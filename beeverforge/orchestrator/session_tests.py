@@ -20,8 +20,9 @@ raises the bound, `BEEVERFORGE_TEST_RUN=1` marks the run as one inside a run tha
 bounded, which the plugin leaves alone (a worker, or a test that runs pytest),
 `BEEVERFORGE_TEST_SECONDS=0` removes the cap, and `BEEVERFORGE_TEST_SCOPED` changes the command
 the refusal prints. Where the project's own bound is `auto`, `PYTEST_XDIST_AUTO_NUM_WORKERS`
-changes the count it reads. The brief tells the agent not to. A command that REPLACES `PYTHONPATH`
-fails by the plugin's name rather than running unbounded.
+changes the count it reads. A command that names every test file, or a `-k` that matches almost
+everything, gets past the refusal; the cap still ends it. The brief tells the agent not to. A
+command that REPLACES `PYTHONPATH` fails by the plugin's name rather than running unbounded.
 """
 
 from __future__ import annotations
@@ -235,21 +236,28 @@ def configured_workers(commands, repo_path) -> str:
     return str(numbers[0]) if numbers else "auto" if named & {"auto", "logical"} else ""
 
 
+def _shell_words(words: list[str]) -> str:
+    """The words as a shell reads them back: its operators bare, every other word quoted."""
+    return " ".join(w if _ends_a_command(w) else shlex.quote(w) for w in words)
+
+
 def scoped_command(command: str) -> str:
     """A pytest gate's own command, for the tests of the files an agent names: the same words, so
     the same markers, configuration and interpreter, without the coverage floor a few tests cannot
     reach. "" for a gate that runs no pytest. A command that goes on after its pytest
-    (`pytest && x`) is cut to that, or the option would be given to what follows."""
-    runner, where = runner_of(command), workdir_of(command)
-    if runner is None:
+    (`pytest && x`) is cut after the pytest's own arguments, or the option would be given to what
+    follows."""
+    if runner_of(command) is None:
         return ""
     words = _words(command)
     first = next((i for i, w in enumerate(words) if w.rsplit("/", 1)[-1] == "pytest"), len(words))
-    if not any(map(_ends_a_command, words[first:])) and first < len(words):
+    end = next((i for i in range(first + 1, len(words)) if _ends_a_command(words[i])), len(words))
+    if end == len(words) and first < len(words):
         own = command.strip()
     else:
-        own = (f"cd {shlex.quote(where)} && " if where else "") + runner
-    no_floor = " --no-cov" if any(w.startswith("--cov") for w in words) else ""
+        own = _shell_words(words[:end])
+    runs = pytest_arguments(command)
+    no_floor = " --no-cov" if any(w.startswith("--cov") for w in (runs[0] if runs else [])) else ""
     return f"{own}{no_floor} --tests-for <file or module>"
 
 

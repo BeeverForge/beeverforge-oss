@@ -138,7 +138,11 @@ def test_a_file_no_test_is_known_to_cover_runs_nothing_and_says_so(
 
 @pytest.mark.parametrize("gate, scoped", [
     ("pytest -q -n 1 -m 'a or (b|c)'", "pytest -q -n 1 -m 'a or (b|c)' --tests-for"),
-    ("cd api && pytest -q && ./more", "cd api && pytest --tests-for"),
+    ("cd api && pytest -q && ./more", "cd api && pytest -q --tests-for"),
+    ("pytest -q -n 1 -m 'not slow' && coverage report",
+     "pytest -q -n 1 -m 'not slow' --tests-for"),
+    ("pytest --cov=x --cov-fail-under=80 && coverage report",
+     "pytest --cov=x --cov-fail-under=80 --no-cov --tests-for"),
     ("pytest --cov=x --cov-fail-under=80", "pytest --cov=x --cov-fail-under=80 --no-cov --tests-for"),
     ("uv run pytest -q \\\n  -n 1\n", "uv run pytest -q \\\n  -n 1 --tests-for"),
     ("npm test", "")])

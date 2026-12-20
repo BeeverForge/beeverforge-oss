@@ -10,9 +10,9 @@ name in a string, as `monkeypatch.setattr("pkg.mod.name", …)` writes it) or ar
 (`test_mod.py`, `mod_test.py`, `test_pkg_mod.py`). A changed test file covers itself.
 
 IT FAILS CLOSED. A file it cannot place (anything but Python, a `conftest.py`, a module no test
-file names) has no answer, None, and the caller runs everything. And what it does place is a
-guess about what the change can reach, never a verdict: a test further away is found by the full
-run, which is the only one that counts.
+file names) has no answer, None; the plugin then refuses the run with `no test file is known to
+cover ...` and runs nothing. And what it does place is a guess about what the change can reach,
+never a verdict: a test further away is found by the full run, which is the only one that counts.
 """
 
 from __future__ import annotations

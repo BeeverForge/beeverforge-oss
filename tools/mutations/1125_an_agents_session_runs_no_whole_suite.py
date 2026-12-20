@@ -51,10 +51,15 @@ MUTATIONS = [
      "              if not folders or any(p.startswith(f + os.sep) for f in folders)]",
      "              ]"),
     ("the option is given to what follows the pytest", HOST,
-     "    if not any(map(_ends_a_command, words[first:])) and first < len(words):",
+     "    if end == len(words) and first < len(words):",
      "    if first < len(words):"),
+    ("a chained gate loses its pytest arguments", HOST,
+     "        own = _shell_words(words[:end])\n",
+     "        own = _shell_words(words[:first + 1])\n",
+     "tests/test_an_agents_session_runs_no_whole_suite.py"
+     "::test_the_scoped_command_is_the_gates_own"),
     ("a few tests are held to the coverage of all", HOST,
-     '    no_floor = " --no-cov" if any(w.startswith("--cov") for w in words) else ""\n',
+     '    no_floor = " --no-cov" if any(w.startswith("--cov") for w in (runs[0] if runs else [])) else ""\n',
      '    no_floor = ""\n'),
 
     # ── 3: the cap ────────────────────────────────────────────────────────────────────────────
