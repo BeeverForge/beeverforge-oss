@@ -4300,9 +4300,18 @@ def _drive_one(view, issue: str, *, sandbox: str, image: str, review: bool = Tru
 
     started = time.monotonic()
     from beeverforge.adapters.sandbox.stopping import Stop
+    from beeverforge.namespace import BadJobBranchPrefix
+    from beeverforge.runtime import job_branch
 
     stop = Stop()
-    runner = build_runner(view, issue, sandbox=sandbox, image=image, review=review, stop=stop)
+    # THIS DOOR STARTS A JOB TOO (#742): its branch's prefix is decided as the worker's doors do
+    try:
+        prefix = job_branch.for_a_new_job(view, issue)
+    except (BadJobBranchPrefix, job_branch.PullRequestUnread) as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from None
+    runner = build_runner(view, issue, sandbox=sandbox, image=image, branch_prefix=prefix,
+                          review=review, stop=stop)
     # WHAT PEOPLE SAID ON THE CARD SINCE ITS LAST RUN is this run's instruction here too (K7): a
     # card that ended needing refinement, then was commented on and requeued, runs on the one
     # machine with the comment, as the worker hands it (`endings.instruction_for`, never raises)

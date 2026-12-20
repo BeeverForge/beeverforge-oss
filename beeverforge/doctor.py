@@ -585,6 +585,9 @@ class Probes:
     #: OpenFactory 0.7's names this deployment still uses (`former_in_use.StillInUse`), handed the
     #: checkout `diagnose` resolved once. None = an older Probes; the check is skipped.
     former_names: Callable[[pathlib.Path | None], list] | None = None
+    #: The prefix this deployment asks for its job branches (`namespace.job_branch_prefix`, #742),
+    #: which raises for a value that is none. None = an older Probes; the check is skipped.
+    job_branch_prefix: Callable[[], str] | None = None
     #: `(ok, sentence)` for a Jira project whose `scope_jql` does not select what the factory
     #: creates (#105, #810): not ok on a mismatch, ok with a sentence for a scope the doctor cannot
     #: read, `(True, "")` for every other project. None = an older Probes; the check is skipped.
@@ -713,6 +716,10 @@ def diagnose(probes: Probes) -> Report:
               else None)
     if former is not None and former.message:
         findings.append(former)
+    branches = (_guarded("job_branches", lambda: _job_branches(probes))
+                if probes.job_branch_prefix else None)
+    if branches is not None and branches.message:
+        findings.append(branches)
     scoped = (_guarded("jira_scope_create", lambda: _jira_scope_create(probes))
               if probes.jira_scope_create else None)
     if scoped is not None and scoped.message:
@@ -1534,6 +1541,28 @@ def _folder(p: Probes) -> Finding:
         note=f"remove `{former}` from the repository once you have checked nothing in it is "
              f"newer than its twin under `{current}` — while both are there, `{former}` is "
              f"never read")
+
+
+def _job_branches(p: Probes) -> Finding:
+    """What this deployment's job branches are called (#742) — and an empty message, which
+    `diagnose` leaves out, when it asks for nothing of its own.
+
+    A VALUE NO BRANCH CAN HAVE IS RED: every door that starts a job refuses on it, with this same
+    sentence, and nothing else on this report says why no job starts."""
+    assert p.job_branch_prefix is not None
+    try:
+        prefix = p.job_branch_prefix()
+    except namespace.BadJobBranchPrefix as exc:
+        return Finding(
+            "job_branches", False, f"no job starts here: {exc}",
+            f"set {namespace.JOB_BRANCH_PREFIX_ENV} to a prefix your repository's CI accepts, or "
+            f"remove it, where this deployment keeps its settings, then restart the worker and "
+            f"the panel")
+    if prefix == namespace.BRANCH_PREFIX:
+        return Finding("job_branches", True, "")
+    return Finding("job_branches", True,
+                   f"a new job's branch is `{prefix}/<card>` ({namespace.JOB_BRANCH_PREFIX_ENV}); "
+                   f"a card whose pull request is open keeps the branch it has")
 
 
 def _former_names(p: Probes) -> Finding:
@@ -4062,6 +4091,7 @@ def probes_for(project) -> Probes:
         checkout=_checkout,
         installation_scope=_installation_scope_probe,
         former_names=lambda checkout: _former_names_probe(project, checkout),
+        job_branch_prefix=namespace.job_branch_prefix,
         jira_scope_create=lambda: jira_scope_create_line(project),
         pickup_priority=lambda: list(getattr(project, "pickup_priority", None) or []),
         rounds=lambda: str(getattr(project, "rounds", "on") or "on"),

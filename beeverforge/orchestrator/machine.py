@@ -2609,6 +2609,9 @@ class JobRunner:
     #: and every runner of the same job (the run, a repair, an adjust, a re-review) is built with
     #: the same number, so they all find the branch the open pull request tracks.
     change: int = 0
+    #: THE PREFIX THIS JOB'S BRANCH WAS STARTED UNDER (#742), the other half of that name and the
+    #: same on every runner of the job. "" is the product's own.
+    branch_prefix: str = ""
     #: THE IMAGE THIS RUNNER'S BOX RUNS, "" for a box that runs none of ours to name, and the one
     #: the job was launched with ("" when nobody said): what `_names_its_box` writes (#694).
     box_image: str = ""
@@ -2840,8 +2843,10 @@ class JobRunner:
         branch nobody watched — an agent ran, money was spent, and the repair appeared to have
         done nothing. The second spelling left on 2026-08-25; the property stays, in one place.
 
-        A LATER CHANGE OF THE SAME CARD HAS A NAME OF ITS OWN (#448 slice 4, `self.change`)."""
-        return namespace.job_branch(ticket.id, change=self.change)
+        A LATER CHANGE OF THE SAME CARD HAS A NAME OF ITS OWN (#448 slice 4, `self.change`), and a
+        deployment may choose the prefix (#742): the one the job STARTED under, handed to every
+        runner of it, because the property above is lost the day a runner reads the setting."""
+        return namespace.job_branch(ticket.id, change=self.change, prefix=self.branch_prefix)
 
     def _already_delivered(self, ticket: Ticket, owner: str | None,
                            branch: str) -> RunResult | None:
