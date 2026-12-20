@@ -47,7 +47,10 @@ A deployment whose metrics/event sink declares `takes(model)` publishes a read m
 `publish(publication)`: one row per key, carrying the hash of its body, only when it changed. An
 unreadable source is the publication's `unreadable` marker with no rows, never an empty model; a
 sink that does not take the model is given nothing and the model is not read for it. The published
-models are `work_history`, `board`, `change_requests`, `releases` and `requirements`.
+models are `work_history`, `board`, `change_requests`, `releases` and `requirements`. A
+`work_history` item carries the release it is planned for in `release`, in the tracker's own
+spelling — a GitHub milestone title, a Jira fix version, an Azure Boards iteration path — and
+omits the field where the tracker keeps none.
 
 `requirements` has one row per requirement of a project, keyed by its number: `number`, `title`
 (cut to 200 characters), `status` verbatim, `live`, `superseded_by` and `filed`. `filed` carries

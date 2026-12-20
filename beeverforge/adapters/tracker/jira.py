@@ -1140,7 +1140,7 @@ class JiraTracker:
         return found[:limit] if limit > 0 else found
 
     _HISTORY_FIELDS = ["issuetype", "labels", "parent", "status", "created", "resolutiondate",
-                       "resolution", "updated"]
+                       "resolution", "updated", "fixVersions"]
 
     def work_items(self, *, updated_since: str = "", cursor: str = "",
                    page_size: int = 50) -> WorkItemPage | None:
@@ -1212,6 +1212,9 @@ class JiraTracker:
             opened_at=fields.get("created") or None,
             closed_at=(fields.get("resolutiondate") or None) if closed else None,
             closing_reason=self._history_reason(fields) if closed else None,
+            # THE FIRST FIX VERSION, in the order the tracker returns them: a fix version is a
+            # list in Jira and `release` names one.
+            release=((((fields.get("fixVersions") or [None])[0] or {}).get("name")) or None),
             updated_at=str(fields.get("updated") or ""),
         )
 

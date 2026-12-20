@@ -67,7 +67,7 @@ MUTATIONS = [
     ("the requirements read drops the outcomes", FILED,
      '        entry["outcomes"] = [dict(o) for o in found]\n',
      '        entry["outcomes"] = []\n'),
-    ("the requirements read is not given the outcomes", CATALOG,
+    ("the requirements read is not given the outcomes", FILED,
      "    return (filed_for(tickets, stages, left_out, outcomes),",
      "    return (filed_for(tickets, stages, left_out, {}),"),
     ("the role is not told what became of the parts", ROLE,

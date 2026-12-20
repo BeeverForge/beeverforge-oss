@@ -125,7 +125,7 @@ _LIST_FIELDS = ("System.Id,System.Title,System.Description,System.State,System.W
 #: The fields one work item's HISTORY is built from (#934) — what a `WorkItem` carries, no text.
 _HISTORY_FIELDS = ("System.Id,System.WorkItemType,System.State,System.Tags,System.Parent,"
                    "System.BoardColumn,System.CreatedDate,Microsoft.VSTS.Common.ClosedDate,"
-                   "System.ChangedDate")
+                   "System.ChangedDate,System.IterationPath")
 
 #: What `limit=0` costs at most, in work items. WIQL will happily return a whole project; this
 #: bounds one read, and reaching it is logged rather than silently trimmed.
@@ -697,6 +697,7 @@ class AzureBoardsTracker:
             closed_at=(fields.get("Microsoft.VSTS.Common.ClosedDate") or None) if closed else None,
             closing_reason=({"not_planned": "wont_do", "completed": "done"}.get(reason)
                             if closed else None),
+            release=fields.get("System.IterationPath") or None,
             updated_at=str(fields.get("System.ChangedDate") or ""),
         )
 
