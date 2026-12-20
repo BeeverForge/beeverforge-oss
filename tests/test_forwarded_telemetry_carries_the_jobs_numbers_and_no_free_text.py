@@ -75,11 +75,13 @@ def test_a_forwarded_job_and_card_row_carry_no_title_or_free_text(tmp_path, monk
 def test_a_new_local_field_is_not_forwarded_until_it_is_added_to_the_allowlist(
         tmp_path, monkeypatch):
     sink = _sink(tmp_path, monkeypatch)
-    _a_job_row(sink, new_local_field="added after the allowlist")
+    _a_job_row(sink)
     _a_card_record_row(sink)
     stored = sink.scan()
     for row in stored:
-        if row.get("kind") == "card_transition":
+        if row.get("kind") == "job":
+            row["new_local_field"] = "added after the allowlist"
+        elif row.get("kind") == "card_transition":
             row["extra"]["new_local_field"] = "added after the allowlist"
 
     sent = forwarding.forward_rows(stored)
