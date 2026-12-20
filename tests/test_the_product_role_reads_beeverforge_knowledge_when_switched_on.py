@@ -34,6 +34,8 @@ from __future__ import annotations
 
 import json
 import logging
+import socket
+import ssl
 import threading
 import time
 from dataclasses import dataclass, field
@@ -41,6 +43,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
 
+import httpx
 import pytest
 
 from beeverforge import plugins
@@ -62,6 +65,7 @@ from tests.the_product_role_as_recorded import (
 KIND = "BEEVERFORGE_KNOWLEDGE_SOURCE"
 ROW = "beeverforge-knowledge"
 URL, TIMEOUT = "BEEVERFORGE_KNOWLEDGE_URL", "BEEVERFORGE_KNOWLEDGE_TIMEOUT_SECONDS"
+CA = "BEEVERFORGE_KNOWLEDGE_CA_FILE"
 FILE = "pack/found/knowledge.md"
 DOCS_URL = "https://github.com/tidewater/context"
 #: What the context repository's own manifest calls the product.
@@ -122,7 +126,7 @@ class Knowledge:
     """A service on 127.0.0.1 that answers each request with the next scripted reply (the last
     one again once the script runs out), and records every request it was sent."""
 
-    def __init__(self, *replies: Reply) -> None:
+    def __init__(self, *replies: Reply, tls: tuple[Path, Path] | None = None) -> None:
         self.replies = list(replies) or [Reply()]
         self.requests: list[dict] = []
         self.health: list[str] = []
@@ -176,8 +180,13 @@ class Knowledge:
                 return None
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        if tls is not None:
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            context.load_cert_chain(*tls)
+            self.server.socket = context.wrap_socket(self.server.socket, server_side=True)
         self.server.daemon_threads = True
-        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+        scheme = "https" if tls is not None else "http"
+        self.url = f"{scheme}://127.0.0.1:{self.server.server_address[1]}"
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
     def bodies(self) -> list[dict]:
@@ -192,8 +201,8 @@ class Knowledge:
 def knowledge():
     made: list[Knowledge] = []
 
-    def _start(*replies: Reply) -> Knowledge:
-        made.append(Knowledge(*replies))
+    def _start(*replies: Reply, tls: tuple[Path, Path] | None = None) -> Knowledge:
+        made.append(Knowledge(*replies, tls=tls))
         return made[-1]
 
     yield _start
@@ -211,7 +220,8 @@ def _no_pause_carried_over():
 
 
 def _switched_on(monkeypatch, service: Knowledge | None, **overrides: str) -> None:
-    settings = {KIND: ROW, URL: service.url if service else "", TOKEN_ENV: TOKEN, TIMEOUT: "3"}
+    settings = {KIND: ROW, URL: service.url if service else "", TOKEN_ENV: TOKEN, TIMEOUT: "3",
+                CA: ""}
     settings.update(overrides)
     for name, value in settings.items():
         if value:
@@ -250,6 +260,61 @@ def _gaps_added(pack: dict[str, bytes]) -> list[str]:
     had = set(_lines(_off()["pack/README.md"]))
     return [line for line in _lines(pack["pack/README.md"])
             if line.startswith("- ") and line not in had]
+
+
+def _certificates(where: Path) -> SimpleNamespace:
+    """A CA, a server certificate for 127.0.0.1 it signed, and files a CA setting must refuse."""
+    import datetime
+    import ipaddress
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
+
+    where.mkdir(parents=True, exist_ok=True)
+    now = datetime.datetime.now(datetime.UTC)
+    ca_key = ec.generate_private_key(ec.SECP256R1())
+    ca_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Knowledge Test CA")])
+    ca = (x509.CertificateBuilder().subject_name(ca_name).issuer_name(ca_name)
+          .public_key(ca_key.public_key()).serial_number(x509.random_serial_number())
+          .not_valid_before(now - datetime.timedelta(minutes=1))
+          .not_valid_after(now + datetime.timedelta(hours=1))
+          .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+          .add_extension(x509.KeyUsage(
+              digital_signature=True, content_commitment=False, key_encipherment=False,
+              data_encipherment=False, key_agreement=False, key_cert_sign=True, crl_sign=True,
+              encipher_only=False, decipher_only=False), critical=True)
+          .sign(ca_key, hashes.SHA256()))
+    server_key = ec.generate_private_key(ec.SECP256R1())
+    server_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "127.0.0.1")])
+    server = (x509.CertificateBuilder().subject_name(server_name).issuer_name(ca_name)
+              .public_key(server_key.public_key()).serial_number(x509.random_serial_number())
+              .not_valid_before(now - datetime.timedelta(minutes=1))
+              .not_valid_after(now + datetime.timedelta(hours=1))
+              .add_extension(x509.SubjectAlternativeName(
+                  [x509.IPAddress(ipaddress.ip_address("127.0.0.1"))]), critical=False)
+              .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+              .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]),
+                             critical=False)
+              .sign(ca_key, hashes.SHA256()))
+
+    def cert_pem(cert) -> bytes:
+        return cert.public_bytes(serialization.Encoding.PEM)
+
+    def key_pem(key) -> bytes:
+        return key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                 serialization.NoEncryption())
+
+    files = SimpleNamespace(
+        ca=where / "ca.pem", server_cert=where / "server.pem",
+        server_key=where / "server.key", key=where / "key.pem", both=where / "both.pem")
+    files.ca.write_bytes(cert_pem(ca))
+    files.server_cert.write_bytes(cert_pem(server))
+    files.server_key.write_bytes(key_pem(server_key))
+    files.key.write_bytes(key_pem(ca_key))
+    files.both.write_bytes(cert_pem(ca) + key_pem(server_key))
+    return files
 
 
 # ── the axis ─────────────────────────────────────────────────────────────────────────────────────
@@ -1564,6 +1629,202 @@ def test_every_field_the_client_reads_is_one_the_service_publishes():
         assert seen[part] <= set(_schema(schema)["properties"]), (
             f"the client reads {sorted(seen[part] - set(_schema(schema)['properties']))} of "
             f"{part}, which {schema} does not publish")
+
+
+# ── a CA file of its own for BeeverForge Knowledge ───────────────────────────────────────────────
+
+def test_a_ca_file_is_trusted_for_the_knowledges_address_after_the_system_roots(
+        tmp_path, project, knowledge, monkeypatch):
+    from beeverforge.adapters.knowledge_source.service import KnowledgeService
+
+    certs = _certificates(tmp_path / "ca")
+    service = knowledge(Reply(), tls=(certs.server_cert, certs.server_key))
+    _switched_on(monkeypatch, service, **{CA: str(certs.ca)})
+    monkeypatch.delenv("SSL_CERT_FILE", raising=False)
+    monkeypatch.delenv("SSL_CERT_DIR", raising=False)
+
+    pack = _pack(tmp_path, project)
+
+    assert FILE in pack, "the row did not trust the CA file the deployment named"
+    assert len(service.requests) == 1 and service.requests[0]["path"] == "/api/search/stream"
+    row = KnowledgeService.configured(project)
+    assert row._verify is not None and len(row._verify.get_ca_certs()) > 1, (
+        "the row's trust is the CA file alone: the process's own roots must stay beside it")
+
+
+def test_unset_the_row_trusts_the_process_store_it_always_trusted(
+        tmp_path, project, knowledge, monkeypatch):
+    from beeverforge.adapters.knowledge_source.service import KnowledgeService
+
+    certs = _certificates(tmp_path / "ca")
+    service = knowledge(Reply(), tls=(certs.server_cert, certs.server_key))
+    _switched_on(monkeypatch, service, **{CA: ""})
+    monkeypatch.delenv("SSL_CERT_DIR", raising=False)
+    monkeypatch.setenv("SSL_CERT_FILE", str(certs.ca))
+
+    pack = _pack(tmp_path, project)
+
+    assert FILE in pack, "unset, the row no longer trusts the process's own SSL_CERT_FILE"
+    assert KnowledgeService.configured(project)._verify is None
+
+
+def test_unset_a_private_ca_is_not_trusted_without_the_process_store(
+        tmp_path, project, knowledge, monkeypatch):
+    certs = _certificates(tmp_path / "ca")
+    service = knowledge(Reply(), tls=(certs.server_cert, certs.server_key))
+    _switched_on(monkeypatch, service, **{CA: ""})
+    monkeypatch.delenv("SSL_CERT_FILE", raising=False)
+    monkeypatch.delenv("SSL_CERT_DIR", raising=False)
+
+    pack = _pack(tmp_path, project)
+
+    assert FILE not in pack, "an unset setting trusted a CA the process store did not"
+
+
+@pytest.mark.parametrize("case", [
+    "missing", "directory", "empty", "not a certificate", "a private key",
+    "a certificate and a private key", "larger than the row reads",
+])
+def test_a_ca_file_that_cannot_be_used_is_refused_naming_the_setting_never_its_contents(
+        case, tmp_path, project, knowledge, monkeypatch):
+    from beeverforge.adapters.knowledge_source.base import NotAsked
+    from beeverforge.adapters.knowledge_source.service import (
+        CA_FILE_ENV,
+        MAX_CA_FILE_BYTES,
+        KnowledgeService,
+    )
+
+    certs = _certificates(tmp_path / "ca")
+    service = knowledge(Reply())
+    base = tmp_path / "invalid"
+    base.mkdir()
+    contents = ""
+    if case == "missing":
+        named = base / "absent.pem"
+    elif case == "directory":
+        named = base
+    elif case == "empty":
+        named = base / "empty.pem"
+        named.write_bytes(b"")
+    elif case == "not a certificate":
+        contents = "SECRET-NOT-A-CERTIFICATE"
+        named = base / "text.pem"
+        named.write_text(contents)
+    elif case in ("a private key", "a certificate and a private key"):
+        key_text = certs.key.read_text()
+        contents = next(line for line in key_text.splitlines() if len(line) > 30)
+        named = base / f"{case.replace(' ', '-')}.pem"
+        named.write_text(key_text if case == "a private key"
+                         else certs.ca.read_text() + key_text)
+    else:
+        contents = "SECRET-OVERSIZED"
+        named = base / "large.pem"
+        named.write_bytes((contents * ((MAX_CA_FILE_BYTES // len(contents)) + 1)).encode())
+    _switched_on(monkeypatch, service, **{CA: str(named)})
+
+    with pytest.raises(NotAsked) as raised:
+        KnowledgeService.configured(project)
+
+    said = str(raised.value)
+    assert CA_FILE_ENV in said, said
+    if case in ("missing", "directory"):
+        assert "cannot be read" in said, said
+    elif case in ("empty", "not a certificate"):
+        assert "no certificate" in said, said
+    elif case in ("a private key", "a certificate and a private key"):
+        assert "private key" in said, said
+    else:
+        assert "larger" in said, said
+    assert (not contents or contents not in said) and service.requests == []
+
+
+def test_a_refused_ca_file_leaves_the_turn_with_knowledge_off_and_one_line_naming_the_setting(
+        tmp_path, project, knowledge, monkeypatch, caplog):
+    service = knowledge(Reply())
+    named = tmp_path / "not-a-ca.pem"
+    sentinel = "SECRET-CA-FILE-CONTENT"
+    named.write_text(sentinel)
+    _switched_on(monkeypatch, service, **{CA: str(named)})
+
+    with caplog.at_level(logging.DEBUG):
+        pack = _pack(tmp_path, project)
+
+    (line,) = _gaps_added(pack)
+    assert CA in line and FILE not in pack
+    assert sentinel not in line and sentinel not in caplog.text
+    assert service.requests == []
+
+
+def test_the_forges_and_the_models_clients_refuse_a_certificate_the_ca_file_signed(
+        tmp_path, project, knowledge, monkeypatch):
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    from beeverforge.adapters import github_app
+
+    certs = _certificates(tmp_path / "ca")
+    service = knowledge(Reply(), tls=(certs.server_cert, certs.server_key))
+    _switched_on(monkeypatch, service, **{CA: str(certs.ca)})
+    monkeypatch.delenv("SSL_CERT_FILE", raising=False)
+    monkeypatch.delenv("SSL_CERT_DIR", raising=False)
+
+    assert FILE in _pack(tmp_path, project), "the knowledge row did not trust its own CA file"
+
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    pem = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                            serialization.NoEncryption()).decode()
+    monkeypatch.setenv("GH_HOST", service.url.removeprefix("https://"))
+    with pytest.raises(httpx.TransportError) as forge:
+        github_app.mint_installation_token(app_id="1", private_key=pem, installation_id="1")
+    assert "CERTIFICATE_VERIFY_FAILED" in str(forge.value), (
+        "the forge's client trusted the knowledge source's CA file")
+
+    context = ssl.create_default_context()
+    with pytest.raises(ssl.SSLCertVerificationError) as model:
+        with socket.create_connection(
+                ("127.0.0.1", service.server.server_address[1]), timeout=5) as raw:
+            with context.wrap_socket(raw, server_hostname="127.0.0.1"):
+                pass
+    assert "CERTIFICATE_VERIFY_FAILED" in str(model.value), (
+        "the model's default trust store trusted the knowledge source's CA file")
+
+
+def test_the_doctor_names_the_ca_file_it_trusts_and_never_its_contents(
+        tmp_path, knowledge, monkeypatch):
+    from beeverforge.doctor import knowledge_source_line
+
+    certs = _certificates(tmp_path / "ca")
+    service = knowledge(Reply(), tls=(certs.server_cert, certs.server_key))
+    _switched_on(monkeypatch, service, **{CA: str(certs.ca)})
+    monkeypatch.delenv("SSL_CERT_FILE", raising=False)
+    monkeypatch.delenv("SSL_CERT_DIR", raising=False)
+
+    ok, said, remedy = knowledge_source_line(a_project(tmp_path))
+
+    assert ok, said
+    assert str(certs.ca) in said and CA in said
+    assert remedy == ""
+    assert "PRIVATE KEY" not in said
+    body = certs.ca.read_text().splitlines()[1]
+    assert body not in said and body not in remedy
+    assert service.health == ["/healthz"] and service.requests == []
+
+
+def test_the_doctor_fails_the_line_for_a_refused_ca_file_naming_the_setting(
+        tmp_path, knowledge, monkeypatch):
+    from beeverforge.doctor import knowledge_source_line
+
+    certs = _certificates(tmp_path / "ca")
+    service = knowledge(Reply())
+    _switched_on(monkeypatch, service, **{CA: str(certs.key)})
+
+    ok, message, remedy = knowledge_source_line(a_project(tmp_path))
+
+    assert not ok and CA in message and "private key" in message, message
+    assert remedy, "a red line with no remedy"
+    body = certs.key.read_text().splitlines()[1]
+    assert body not in message and body not in remedy
+    assert service.health == [] and service.requests == []
 
 
 # ── the doctor ───────────────────────────────────────────────────────────────────────────────────
