@@ -429,6 +429,11 @@ _A_LATER_CHANGE_WATCHES_ITS_OWN_DEPLOY = "a-later-change-watches-its-own-deploy"
 #: request is known and the read could change what happens, so no other job records a marker.
 _ENDED_OUTSIDE_BEFORE_A_PASS = "a-pr-ended-outside-ends-the-next-pass"
 _A_CLOSE_ENDS_THE_WATCH = "a-pr-closed-outside-ends-the-watch"
+#: The patch the review threads a pass answered are answered under (#1273), asked only where there
+#: is one to answer, so a job whose passes answered none records no marker. A history written by a
+#: worker that did not have this step holds the pass's `threads` and no step for them, and is
+#: replayed without one.
+_ANSWER_THE_THREADS = "a-passs-review-threads-are-answered"
 #: The patch a job claims its card under, before anything else it does (#749). Asked only by a job
 #: whose input says its board is shared, so a job of a board nobody shares records no marker.
 _CLAIM_THE_CARD_FIRST = "claim-the-card-first"
@@ -3289,13 +3294,17 @@ class JobWorkflow:
         """The review threads a pass answered get their reply, and are resolved where they may be
         (#1273). What the forge refused is kept for the next poll; nothing here stops the watch.
 
-        NOT PATCHED, because the recorded result decides it: only a pass run by this version carries
-        `threads`, so a history from before holds none and issues no new command. A later pass's
-        answer to a thread replaces the earlier one."""
-        due = {a.id: a for a in (*self._threads_left, *answers) if a.reply}
-        if not due:
+        A LATER PASS'S ANSWER TO A THREAD REPLACES THE EARLIER ONE, an `open` one too: it carries no
+        reply, and a pass that was given the thread again and left it open takes back a "fixed" the
+        forge has not yet accepted.
+
+        UNDER A MARKER, asked only where there is an answer to make: a history whose passes carry
+        `threads` and which has no step for them was recorded by a worker that did not have this
+        one, and replays without it (the result alone would not tell the two apart)."""
+        latest = {a.id: a for a in (*self._threads_left, *answers)}
+        self._threads_left = [a for a in latest.values() if a.reply]
+        if not self._threads_left or not workflow.patched(_ANSWER_THE_THREADS):
             return
-        self._threads_left = list(due.values())
         try:
             self._threads_left = await workflow.execute_activity(
                 answer_review_threads,
@@ -3304,7 +3313,8 @@ class JobWorkflow:
                 start_to_close_timeout=timedelta(minutes=5), retry_policy=_RETRY)
         except ActivityError as exc:
             workflow.logger.warning("#%s: %d review thread(s) could not be answered (%s) — tried "
-                                    "again at the next poll", params.issue, len(due), exc)
+                                    "again at the next poll", params.issue,
+                                    len(self._threads_left), exc)
 
     async def _the_mergeable_state(self, params: JobParams, result: RunResult, pr_url: str) -> str:
         """`pr_mergeable_state`, and the named check that rides on it (#1200).

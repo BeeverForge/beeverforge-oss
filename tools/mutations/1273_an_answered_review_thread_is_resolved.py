@@ -113,6 +113,16 @@ MUTATIONS = [
      "pass\n",
      f"{TEST}::test_the_merge_waits_for_the_threads_and_the_factory_resolves_its_own"),
     ("a result with no thread asks for the step all the same", FLOW,
-     "        if not due:\n            return\n", "",
+     "        if not self._threads_left or not workflow.patched(_ANSWER_THE_THREADS):\n",
+     "        if not workflow.patched(_ANSWER_THE_THREADS):\n",
      f"{TEST}::test_a_job_whose_passes_answered_no_thread_issues_no_new_step"),
+    ("the step is asked with no marker, so an older history is replayed with it", FLOW,
+     "        if not self._threads_left or not workflow.patched(_ANSWER_THE_THREADS):\n",
+     "        if not self._threads_left:\n",
+     f"{TEST}::test_a_job_recorded_by_a_worker_without_this_step_replays_on_this_code"),
+    ("an answer that leaves a thread open does not replace an earlier one", FLOW,
+     "        self._threads_left = [a for a in latest.values() if a.reply]\n",
+     "        self._threads_left = list({a.id: a for a in (*self._threads_left, *answers)\n"
+     "                                   if a.reply}.values())\n",
+     f"{TEST}::test_a_pass_that_leaves_a_thread_open_takes_back_what_an_earlier_one_said_fixed"),
 ]

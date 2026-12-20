@@ -21,7 +21,7 @@ import pytest
 from temporalio import activity
 from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.testing import WorkflowEnvironment
-from temporalio.worker import Worker
+from temporalio.worker import Replayer, Worker
 
 from beeverforge.contracts import AgentRunResult, JobState, Manifest, RunResult
 from beeverforge.contracts.handover import without_proven_by
@@ -386,6 +386,89 @@ async def test_the_merge_waits_for_the_threads_and_the_factory_resolves_its_own(
         result = await h.result()
 
     assert result.state is JobState.MERGED
+
+
+def _pass_that_says(*per_pass: list[ThreadAnswer], on_the_second=lambda: None):
+    """`repair_ci`, answering the threads it was told to, pass by pass."""
+    passes: list[CiRepairInput] = []
+
+    @activity.defn(name="repair_ci")
+    async def repair(inp: CiRepairInput) -> RunResult:
+        passes.append(inp)
+        if len(passes) == 2:
+            on_the_second()
+        return RunResult(ticket_id=inp.issue, state=JobState.PR_OPEN, pr_url=inp.pr_url,
+                         threads=per_pass[min(len(passes), len(per_pass)) - 1])
+    return repair, passes
+
+
+@watch.engine
+async def test_a_pass_that_leaves_a_thread_open_takes_back_what_an_earlier_one_said_fixed(
+        env, open_pr):  # noqa: F811
+    """The first pass called the bot's thread fixed and the forge refused the reply. The second was
+    given the thread again and left it open: the forge, well again by then, is not told "fixed"."""
+    forge = ForgeWithThreads(*_open())
+    open_pr(forge)
+    bot, ana = forge.threads["BOT1"], forge.threads["ANA1"]
+    seen = {t.id: t.seen for t in threads.given_of(forge.review_comments(pr=PR))}
+    fixed = ThreadAnswer(id="BOT1", seen=seen["BOT1"], outcome="fixed", reply="Fixed in abc1234.",
+                         resolve=True)
+    forge.broken.add("reply")
+    repair, passes = _pass_that_says([fixed], [ThreadAnswer(id="BOT1", seen=seen["BOT1"])],
+                                     on_the_second=forge.broken.clear)
+
+    watch._reset(watch.RED_BUILD, watch.RED_BUILD, watch.GREEN, open_for=0)
+    async with Worker(env.client, task_queue=watch.TQ, workflows=[JobWorkflow],
+                      activities=_mocks(forge, repair=repair)):
+        h = await _start(env)
+        await _until(env, lambda: len(passes) == 2)
+        await env.sleep(timedelta(minutes=30))
+        assert not bot.resolved and bot.comments[1:] == [], "a claim a later pass took back was made"
+
+        bot.resolved = ana.resolved = True
+        result = await h.result()
+
+    assert result.state is JobState.MERGED
+
+
+@watch.engine
+async def test_a_job_recorded_by_a_worker_without_this_step_replays_on_this_code(env, monkeypatch):
+    """A history whose pass carries answered threads and has no step for them: what a job a worker
+    of the version before ran holds. Recorded by running the arm `patched()` selects for it, and
+    replayed through the real one."""
+    from temporalio import workflow as tw
+
+    from beeverforge.runtime.temporal import workflow as flow
+
+    def patched_as(answer: bool, patch):
+        real = tw.patched
+        patch.setattr(tw, "patched", lambda name: (
+            answer if name == flow._ANSWER_THE_THREADS else real(name)))
+
+    fixed = ThreadAnswer(id="BOT1", seen="s", outcome="fixed", reply="Fixed in abc1234.",
+                         resolve=True)
+    repair, passes = _pass_that_says([fixed])
+    watch._reset(watch.RED_BUILD, watch.GREEN, open_for=3)
+    with monkeypatch.context() as m:
+        patched_as(False, m)
+        async with Worker(env.client, task_queue=watch.TQ, workflows=[JobWorkflow],
+                          activities=[*(a for a in watch.MOCKS if a is not watch.mock_repair),
+                                      repair]):
+            h = await _start(env)
+            assert (await h.result()).state is JobState.MERGED
+        history = await h.fetch_history()
+    assert passes, "the recording had no pass to answer"
+
+    await Replayer(workflows=[JobWorkflow],
+                   data_converter=pydantic_data_converter).replay_workflow(history)
+
+    # VERIFY THE VERIFIER: through the new arm the same history is a non-deterministic replay
+    patched_as(True, monkeypatch)
+    with pytest.raises(Exception) as caught:
+        await Replayer(workflows=[JobWorkflow],
+                       data_converter=pydantic_data_converter).replay_workflow(history)
+    assert "determinis" in str(caught.value).lower() or "TMPRL1100" in str(caught.value), (
+        f"the ungated replay failed for another reason: {caught.value!r}")
 
 
 @watch.engine
