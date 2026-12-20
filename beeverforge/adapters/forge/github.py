@@ -362,7 +362,7 @@ class GitHubForge(ForgeAdapter):
         "merge_gates", "named_check", "check_findings", "rerun_failed", "rerun_check",
         "review_comments", "answer_threads", "pr_ended_by", "claims", "release_claims",
         "changed_files", "file_link", "deploy_history", "run_contents", "test_run",
-        "change_requests", "releases", "create_repository", "branch_protection",
+        "pinned_merge", "change_requests", "releases", "create_repository", "branch_protection",
         "credential_permissions", "published_releases",
     })
 
@@ -761,7 +761,7 @@ class GitHubForge(ForgeAdapter):
     #: uses that after a clean read to land the exact commit it checked (`_auto_merge`).
     pins_its_merge_at_once = True
     #: Seconds waited, ask by ask, for a commit just pushed to show on its pull request.
-    _THE_PUSH_SHOWS = (2, 4)
+    push_shows_seconds = (2, 4)
 
     def merge_pr(self, *, pr: str, repo: str = "", head: str = "") -> None:
         # --auto arms auto-merge (merges once required checks pass) — but it needs the
@@ -781,7 +781,7 @@ class GitHubForge(ForgeAdapter):
                 raise self._failure(p, f"gh pr merge failed: {_redact(p.stderr)}")
             return
         pinned = ["--match-head-commit", head]
-        for wait in (*self._THE_PUSH_SHOWS, None):
+        for wait in (*self.push_shows_seconds, None):
             p = self._gh(["pr", "merge", pr, "--repo", target, "--squash", *pinned])
             if p.returncode == 0:
                 return

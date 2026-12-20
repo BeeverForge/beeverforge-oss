@@ -84,7 +84,7 @@ class LocalForge:
     #: asks for nothing that is not here, and a contract test holds each name.
     capabilities = frozenset({
         "merge_gates", "pr_history", "claims", "release_claims", "changed_files",
-        "deploy_history", "create_repository",
+        "deploy_history", "create_repository", "pinned_merge",
     })
 
     def __init__(self, project: str, repo_path: str, *, base: str = "main",

@@ -816,8 +816,9 @@ HEAD_CHECK_STATES = ("success", "failure", "pending", "absent", "unreadable")
 
 def head_sha_of(forge: object, pr: str) -> str:
     """The SHA of `pr`'s HEAD commit, or "" when it could not be read or this forge cannot read it
-    (#1200). A row capability like `head_check_of`: the SHA the named check is asked of is the
-    one the merge is then pinned to (`force_merge_at`), so the two reads cannot disagree."""
+    (#1200). A `pinned_merge` row capability like `head_check_of`: the SHA the named check is
+    asked of is the one the merge is then pinned to (`force_merge_at`), so the two reads cannot
+    disagree."""
     ask = asked(forge, "pr_head_sha")
     if ask is None:
         return ""
@@ -865,7 +866,7 @@ def force_merge_at(forge: object, pr: str, head: str) -> None:
         raise RuntimeError(f"no head commit to pin the merge of {pr} to — not merged")
     if pinned is None:
         raise RuntimeError(f"{pr} is not merged: the merge cannot be pinned to its head commit, "
-                           f"because {cannot(forge, 'named_check')}")
+                           f"because {cannot(forge, 'pinned_merge')}")
     pinned(pr=pr, head=head)
 
 

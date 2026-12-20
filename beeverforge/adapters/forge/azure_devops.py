@@ -515,7 +515,7 @@ class AzureReposForge(ForgeAdapter):
     capabilities = frozenset({
         "merge_gates", "rerun_failed", "review_comments", "pr_ended_by", "claims",
         "release_claims", "changed_files", "file_link", "deploy_history", "run_contents",
-        "test_run", "change_requests", "create_repository", "branch_protection",
+        "test_run", "pinned_merge", "change_requests", "create_repository", "branch_protection",
     })
 
     def __init__(self, repo: str, *, organization: str, project: str,

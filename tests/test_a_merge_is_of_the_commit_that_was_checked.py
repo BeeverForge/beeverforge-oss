@@ -183,6 +183,30 @@ def test_the_local_forge_merges_the_commit_that_was_checked(proposal):
     assert local.pr_status(pr=pr) == "merged"
 
 
+def test_the_local_forge_reads_the_head_and_its_mergeability_at_that_commit(proposal):
+    local, pr, bare = proposal
+    checked = _git("rev-parse", "card", cwd=bare)
+
+    assert local.pr_head_sha(pr=pr) == checked
+    assert local.mergeable_state_at(pr=pr) == f"clean@{checked}"
+
+
+def test_the_local_forge_reads_the_head_commit_of_its_pull_request(proposal):
+    local, pr, bare = proposal
+
+    assert local.pr_head_sha(pr=pr) == _git("rev-parse", "card", cwd=bare)
+
+
+def test_the_local_forge_pins_a_force_merge_to_the_checked_commit(proposal):
+    local, pr, bare = proposal
+    checked = _git("rev-parse", "card", cwd=bare)
+
+    local.force_merge_pinned(pr=pr, head=checked)
+
+    assert local.pr_status(pr=pr) == "merged"
+    assert _git("rev-parse", "main", cwd=bare) == checked
+
+
 @pytest.mark.parametrize("checked", [
     lambda card, main: main,
     lambda card, main: card[:7],
@@ -250,6 +274,33 @@ def test_azure_devops_hands_its_own_merge_to_the_watch_pinned_to_the_checked_com
 
     assert f.pins_its_merge_at_once is True
     assert getattr(f, "arms_a_named_head", False) is False
+
+
+def test_azure_devops_reads_the_mergeability_and_the_head_at_that_commit():
+    f = forge({"GET git/pullrequests/1": PR_MERGED,
+               "GET policy/evaluations": {"value": []}})
+    source = PR_MERGED["lastMergeSourceCommit"]["commitId"]
+
+    assert f.mergeable_state_at(pr="1") == f"clean@{source}"
+
+
+def test_azure_devops_reads_the_head_commit_of_the_pull_request():
+    f = forge({"GET git/pullrequests/1": PR_MERGED})
+
+    assert f.pr_head_sha(pr="1") == PR_MERGED["lastMergeSourceCommit"]["commitId"]
+
+
+def test_azure_devops_pins_a_force_merge_to_the_checked_commit():
+    f = forge({"GET git/pullrequests/1": PR_MERGED,
+               "PATCH git/repositories/fx-ado/pullrequests/1": {}})
+
+    f.force_merge_pinned(pr="1", head=HEAD)
+
+    body = f.fake.body_for("PATCH", "git/repositories/fx-ado/pullrequests/1")
+    assert body["status"] == "completed"
+    assert body["lastMergeSourceCommit"] == {"commitId": HEAD}
+    assert body["completionOptions"]["bypassPolicy"] is True
+    assert body["completionOptions"]["bypassReason"]
 
 
 # ── the job's own merge ─────────────────────────────────────────────────────────────────────────
@@ -873,7 +924,7 @@ async def test_the_update_branch_activity_returns_the_head_it_left(monkeypatch):
     reads = iter([before, before, left])
 
     class Forge:
-        _THE_PUSH_SHOWS = (0, 0)
+        push_shows_seconds = (0, 0)
 
         def update_branch(self, *, pr) -> bool:
             return True

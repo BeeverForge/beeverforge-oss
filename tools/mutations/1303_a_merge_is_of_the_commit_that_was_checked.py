@@ -81,7 +81,7 @@ MUTATIONS = [
      "        pinned = [\"--match-head-commit\", head]\n", "        pinned = []\n"),
 
     ("a push GitHub does not show yet is a refusal", GITHUB,
-     "        for wait in (*self._THE_PUSH_SHOWS, None):\n",
+     "        for wait in (*self.push_shows_seconds, None):\n",
      "        for wait in (None,):\n"),
 
     ("a merge GitHub refuses for another reason is asked again", GITHUB,
@@ -206,7 +206,7 @@ MUTATIONS = [
      "                    self._the_factory_moved_the_head = True\n"),
 
     ("the update-branch activity does not return the head it left", ACT,
-     "        for wait in (0, *getattr(forge, \"_THE_PUSH_SHOWS\", ())):\n"
+     "        for wait in (0, *getattr(forge, \"push_shows_seconds\", ())):\n"
      "            if wait:\n"
      "                time.sleep(wait)\n"
      "            left = head_sha_of(forge, inp.pr_url)\n"
@@ -214,6 +214,28 @@ MUTATIONS = [
      "                return left\n"
      "        return \"updated\"\n",
      "        return \"updated\"\n"),
+
+    ("the core probes a forge for the pinned merge's mergeability instead of declaring it", ACT,
+     "    ask = asked(forge, \"mergeable_state_at\")\n",
+     "    ask = getattr(forge, \"mergeable_state_at\", None)\n",
+     "tests/test_a_forge_says_what_the_factory_cannot_do_there.py"),
+
+    ("the core reads a merge behaviour no description table names",
+     "beeverforge/orchestrator/machine.py",
+     "        merges_at_once = getattr(self.forge, \"pins_its_merge_at_once\", False)\n",
+     "        merges_at_once = getattr(self.forge, \"pins_its_merge\", False)\n",
+     "tests/test_a_forge_says_what_the_factory_cannot_do_there.py"),
+
+    ("the local forge has a pinned merge it does not declare", LOCAL,
+     "        \"deploy_history\", \"create_repository\", \"pinned_merge\",\n",
+     "        \"deploy_history\", \"create_repository\",\n",
+     "tests/test_a_forge_says_what_the_factory_cannot_do_there.py"),
+
+    ("Azure DevOps has a pinned merge it does not declare", AZURE,
+     "        \"test_run\", \"pinned_merge\", \"change_requests\", "
+     "\"create_repository\", \"branch_protection\",\n",
+     "        \"test_run\", \"change_requests\", \"create_repository\", \"branch_protection\",\n",
+     "tests/test_a_forge_says_what_the_factory_cannot_do_there.py"),
 
     ("the update-branch head is not pinned by the self-heal", WORKFLOW,
      "                        moved = (updated if isinstance(updated, str) and updated != \"updated\"\n"
