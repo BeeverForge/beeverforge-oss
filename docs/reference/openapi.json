@@ -9101,12 +9101,34 @@
               }
             ],
             "title": "Tag Prefix"
+          },
+          "step_up_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Step Up Seconds"
+          },
+          "step_up_problem": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Step Up Problem"
           }
         },
         "additionalProperties": true,
         "type": "object",
         "title": "PromoteRead",
-        "description": "`/api/promote/{project}/{issue}` — what the production approval asks: the latest tag, the\nsuggested bumps of it, who may approve, and the prefix a release tag carries."
+        "description": "`/api/promote/{project}/{issue}` — what the production approval asks: the latest tag, the\nsuggested bumps of it, who may approve, the prefix a release tag carries, and the step-up\nwindow the dialog shows."
       },
       "PullRequestDetail": {
         "properties": {

@@ -457,6 +457,8 @@ async def perform(name: str, /, *, by: Actor, **params: object) -> Outcome:
         decision = authz.may(subject, action=found, project=project_grants)
         if not decision.allowed:
             log.warning("DENIED %s by %s (%s)", key, by, _loggable(key, params))
+            if getattr(decision, "unavailable", False):
+                return refused(UNAVAILABLE, decision.why, reason=UNAVAILABLE, role=found.role)
             return refused(DENIED, decision.why, reason=NOT_ROLE, role=found.role)
         by = replace(by, roles=frozenset(authz.roles_of(subject, project_grants)))
 

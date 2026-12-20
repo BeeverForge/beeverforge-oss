@@ -81,6 +81,21 @@ def test_legacy_store_entries_are_approver_role_holders_with_scrypt_and_sha256(
         assert "approver" in authz.roles_of(Subject(id=who, via="local")), who
 
 
+def test_the_default_approvers_json_grants_the_approver_role(tmp_path, monkeypatch):
+    _no_env(monkeypatch)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    path = tmp_path / ".beeverforge" / "approvers.json"
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({
+        "ana@acme.example": approvals.hash_password("new-password"),
+        "old@acme.example": hashlib.sha256(b"old-password").hexdigest(),
+    }))
+    monkeypatch.delenv("BEEVERFORGE_APPROVERS_FILE", raising=False)
+
+    for who in ("ana@acme.example", "old@acme.example"):
+        assert "approver" in authz.roles_of(Subject(id=who, via="local")), who
+
+
 def test_the_former_environment_names_carry_the_approver_role(tmp_path, monkeypatch):
     _no_env(monkeypatch)
     monkeypatch.setenv("OPENFACTORY_APPROVERS", json.dumps({
@@ -172,6 +187,13 @@ def test_a_corrupt_store_is_a_visible_reason_and_is_not_granted(tmp_path, monkey
     (tmp_path / "approvers.json").write_text("{not json")
     caplog.set_level(logging.DEBUG, logger="beeverforge.policy")
 
+    assert "approver" not in authz.roles_of(Subject(id="ana@acme.example", via="local"))
+    assert "BEEVERFORGE_APPROVER_STORE_UNREADABLE" in caplog.text
+    assert "not JSON" in caplog.text
+
+    caplog.clear()
+    monkeypatch.delenv("BEEVERFORGE_APPROVERS_FILE", raising=False)
+    monkeypatch.setenv("BEEVERFORGE_APPROVERS", "{not json")
     assert "approver" not in authz.roles_of(Subject(id="ana@acme.example", via="local"))
     assert "BEEVERFORGE_APPROVER_STORE_UNREADABLE" in caplog.text
     assert "not JSON" in caplog.text
@@ -273,13 +295,6 @@ async def test_an_existing_legacy_store_keeps_working_unchanged_for_the_release(
 
 # ── the carried dialog criteria from #1231 ──────────────────────────────────────────────────────
 
-def _render_dialog(info: dict, said: str = "", project: str = "demo", issue: str = "7") -> str:
-    return run_js(
-        f"return promoteDialog({json.dumps(project)},{json.dumps(issue)},"
-        f"{json.dumps(info)},{json.dumps(said)})",
-        "promoteDialog", "promoteStepUpLink")
-
-
 @pytest.fixture
 def promote_client(tmp_path, monkeypatch):
     from beeverforge.login_names import CLOSING_ENVS
@@ -310,13 +325,15 @@ def test_the_approve_dialog_says_when_step_up_is_off(promote_client, monkeypatch
     assert off["step_up_seconds"] == 0
     assert default["step_up_seconds"] == 300
 
-    off_html = run_js(
-        f"routes={{'/api/promote/demo/7':[{{status:200,body:{json.dumps(off)}}}]}};"
-        "await openPromote('demo','7');return shown",
-        "openPromote", "promoteDialog", "promoteStepUpLink",
-        stubs="let shown='';function modal(h){shown=h}document.querySelectorAll=()=>[];"
-              "let _sug={};")
-    default_html = _render_dialog(default)
+    def shown(info: dict) -> str:
+        return run_js(
+            f"routes={{'/api/promote/demo/7':[{{status:200,body:{json.dumps(info)}}}]}};"
+            "await openPromote('demo','7');return shown",
+            "openPromote", "promoteDialog", "promoteStepUpLink", "_promoteDialogShow",
+            stubs="let shown='';function modal(h){shown=h}document.querySelectorAll=()=>[];"
+                  "let _sug={};")
+
+    off_html, default_html = shown(off), shown(default)
 
     assert 'id="pv_stepup"' in off_html
     assert "Step-up is off" in off_html
@@ -370,14 +387,14 @@ def test_the_dialog_offers_sign_in_again_on_an_old_sign_in_and_it_returns_to_the
     assert f"{LOGIN_PATH}?step_up=1" in detail
 
     html = run_js(
-        f"nodes['#pv_login']=node();nodes['#pv_login'].value='';"
-        "nodes['#pv_pass']=node();nodes['#pv_pass'].value='';"
+        "nodes['#pv_login']=node();nodes['#pv_login'].value='ana@acme.example';"
+        "nodes['#pv_pass']=node();nodes['#pv_pass'].value='typed-password';"
         "nodes['#pv_ver']=node();nodes['#pv_ver'].value='1.2.0';"
         "nodes['#pv_comment']=node();nodes['#pv_comment'].value='';"
         f"routes={{'/api/temporal/approve/demo/7':[{{status:403,body:{{detail:"
         f"{json.dumps(detail)}}}}}]}};"
         "await submitPromote('demo','7');return shown",
-        "submitPromote", "promoteDialog", "promoteStepUpLink",
+        "submitPromote", "promoteDialog", "promoteStepUpLink", "_promoteDialogShow",
         stubs="let shown='';function modal(h){shown=h}function closeModal(){}"
               "document.querySelectorAll=()=>[];let _promoteInfo={};let _sug={};")
     assert "Sign in again" in html

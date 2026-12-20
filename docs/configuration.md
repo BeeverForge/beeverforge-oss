@@ -293,12 +293,21 @@ names and serves its page there as this setting says, until the switch
 
 ## 4. Prod-release approvers (panel)
 
-Only relevant when a project promotes to prod. Approvers authenticate the durable
-approval signal.
+Only relevant when a project promotes to prod. Production is approved by the signed-in person
+holding the `approver` role (ADR-0057 D4/D5), within the step-up window
+(`BEEVERFORGE_APPROVAL_STEP_UP_SECONDS`, five minutes by default, `0` turns it off and the
+panel's approval dialog says so beside the approve button). The role is granted by
+`BEEVERFORGE_PROD_APPROVERS`, by the identity provider's group map, or — for one release — by an
+entry in the legacy approver store.
 ```bash
 export TF_VAR_prod_approvers="alice,bob"   # comma-separated logins → BEEVERFORGE_PROD_APPROVERS
 ```
-Locally: `beeverforge approver add <login>` (password prompt; salted-KDF stored).
+Locally: `beeverforge approver add <login>` (password prompt; salted scrypt stored, a legacy
+unsalted SHA-256 entry still accepted). The verb writes the legacy store, which is deprecated for
+one release and prints that notice with the remedy: the role is granted in the registry's
+`roles:` or the identity provider's group map. Its entries — `~/.beeverforge/approvers.json`,
+`BEEVERFORGE_APPROVERS` or `BEEVERFORGE_APPROVERS_FILE` — are read as people holding the
+`approver` role; a corrupt or unreadable store refuses with its reason and grants nobody.
 
 ---
 

@@ -497,14 +497,17 @@ prod_approvers: [ana, rui]        # or the deployment-wide BEEVERFORGE_PROD_APPR
 ```
 
 ```bash
-beeverforge approver add ana      # sets the password, stored hashed in ~/.beeverforge/approvers.json
+beeverforge approver add ana      # legacy store: salted scrypt in ~/.beeverforge/approvers.json
 # deployments that cannot mount a home dir: BEEVERFORGE_APPROVERS='{"ana": "<scrypt-hash>"}'
 # or BEEVERFORGE_APPROVERS_FILE=/path/to/approvers.json
 ```
 
-The panel's release form asks login + password; the approval is recorded on the ticket with the
-approver's name and the version tag. With a declared promotion chain (`promote: [dev, qa, prod]`
-— see [04](configuration.md)), the gate sits before the LAST stage, whatever you named it.
+The signed-in person holding the `approver` role approves within the step-up window; for one
+release the legacy store's entries are also people holding that role, and `approver add/remove`
+print a deprecation notice naming the registry's `roles:` and the identity provider's group map
+where the role is granted next. The approval is recorded on the ticket with the approver's name
+and the version tag. With a declared promotion chain (`promote: [dev, qa, prod]` — see
+[04](configuration.md)), the gate sits before the LAST stage, whatever you named it.
 
 ## 4 · The fifteen-minute checklist
 

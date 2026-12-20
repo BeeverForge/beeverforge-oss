@@ -5425,11 +5425,31 @@ async function submitRegister(){
   // duplicate and the only one that tells the person what to do next.
   else toast("Not registered",(d&&d.detail)||"the door refused it","err");
 }
-let _sug={};
-async function openPromote(project,issue){
-  let info={};try{info=await api(`/api/promote/${project}/${issue}`)}catch(e){info={}}
-  _sug=info.suggestions||{};
-  modal(`<h3>Promote to production</h3><div class="muted">${esc(project)} #${esc(issue)} → prod ${info.latest_tag?"(latest: "+esc(info.latest_tag)+")":""}</div>
+let _sug={},_promoteInfo={};
+// THE CARD THE DIALOG RETURNS TO: a step-up login comes back here, whichever surface opened it.
+function promoteStepUpLink(project,issue){
+  const next=`/p/${encodeURIComponent(project)}/card/${encodeURIComponent(issue)}`;
+  return `/auth/login?step_up=1&next=${encodeURIComponent(next)}`;
+}
+// THE DIALOG, ONE FUNCTION, so the refusal can be painted in it (a stale sign-in offers the link
+// that makes a fresh one, and returns to the same card) and the deployment's choice to turn the
+// step-up off is said beside the approve button.
+function promoteDialog(project,issue,info,said){
+  info=info||{};said=said||"";
+  let note="";
+  if(info.step_up_problem)
+    note=`<span id="pv_stepup" class="muted">${esc(info.step_up_problem)}</span>`;
+  else if(info.step_up_seconds===0)
+    note=`<span id="pv_stepup" class="muted">Step-up is off for this deployment (${esc("BEEVERFORGE_APPROVAL_STEP_UP_SECONDS=0")}): your sign-in alone is enough, no password is asked again.</span>`;
+  let refused="";
+  if(said){
+    const again=said.includes("step_up=1")
+      ? ` <a id="pv_signin_again" href="${esc(promoteStepUpLink(project,issue))}">Sign in again</a> — you will return to this card.`
+      : "";
+    refused=`<div id="pv_refused" role="alert" class="cm" style="border-left:3px solid var(--err)"><div class="md">${esc(said)}${again}</div></div>`;
+  }
+  return `<h3>Promote to production</h3><div class="muted">${esc(project)} #${esc(issue)} → prod ${info.latest_tag?"(latest: "+esc(info.latest_tag)+")":""}</div>
+    ${refused}
     <label>Approver (login)</label><input id="pv_login" placeholder="your login">
     <label>Password</label><input id="pv_pass" type="password" placeholder="your password">
     <label>Version</label>
@@ -5437,16 +5457,26 @@ async function openPromote(project,issue){
       <div class="seg" id="pv_bump" style="margin:0">
         <button data-p="patch">patch</button><button data-p="minor">minor</button><button data-p="major">major</button></div></div>
     <label>Comment (optional)</label><textarea id="pv_comment" rows="2" placeholder="release notes"></textarea>
-    <div style="display:flex;gap:8px;margin-top:16px"><button class="btn ghost" style="flex:1" onclick="closeModal()">Cancel</button>
-      <button class="btn" style="flex:1" data-act="submitPromote" data-p="${esc(project)}" data-i="${esc(issue)}">Confirm release</button></div>`);
+    <div style="display:flex;gap:8px;margin-top:16px;align-items:center"><button class="btn ghost" style="flex:1" onclick="closeModal()">Cancel</button>
+      ${note}
+      <button class="btn" style="flex:1" data-act="submitPromote" data-p="${esc(project)}" data-i="${esc(issue)}">Confirm release</button></div>`;
+}
+function _promoteDialogShow(project,issue,info,said){
+  modal(promoteDialog(project,issue,info,said));
   document.querySelectorAll("#pv_bump button").forEach(b=>b.onclick=()=>{if(_sug[b.dataset.p])$("#pv_ver").value=_sug[b.dataset.p]});
+}
+async function openPromote(project,issue){
+  let info={};try{info=await api(`/api/promote/${project}/${issue}`)}catch(e){info={}}
+  _sug=info.suggestions||{};_promoteInfo=info;
+  _promoteDialogShow(project,issue,info,"");
 }
 async function submitPromote(project,issue){
   const b={approver:$("#pv_login").value.trim(),password:$("#pv_pass").value,version:$("#pv_ver").value.trim(),comment:$("#pv_comment").value.trim()};
   if(!b.approver||!b.password||!b.version){toast("Missing","approver, password and version","err");return}
   const r=await mfetch(`/api/temporal/approve/${project}/${issue}`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(b)});
   if(r.ok){closeModal();toast(`${project} #${issue}`,"approval sent to the engine — releasing","ok");setTimeout(loadEngine,600);setTimeout(loadInbox,600)}
-  else{const e=await r.json().catch(()=>({}));toast("Denied",(e&&e.detail)||"not authorized","err")}
+  else{const e=await r.json().catch(()=>({}));const said=(e&&e.detail)||"not authorized";
+    toast("Denied",said,"err");_promoteDialogShow(project,issue,_promoteInfo,said)}
 }
 // ══ THE BOARD (ADR-0049 D6) ══════════════════════════════════════════════════════════════════
 //

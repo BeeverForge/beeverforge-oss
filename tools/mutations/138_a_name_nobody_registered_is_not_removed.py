@@ -34,10 +34,13 @@ MUTATIONS = [
     # `approvals.source()`, so the three cuts below moved with them — same claims, new lines.
     # RE-PINNED 2026-09-19, again: the writers read `src.entries` (everything AS STORED) where they
     # read `src.logins`, so that a write keeps a malformed entry it was not asked about.
+    # RE-PINNED 2026-12-20: the writers replace the store atomically, so the import sits between
+    # the guard and the write.
     ("the approver store says it removed somebody it never held", APPROVALS,
      "    if login not in src.entries:  # a malformed entry IS there, and removing it is one of "
-     "its cures\n        return False\n    store = {k",
-     "    store = {k"),
+     "its cures\n        return False\n"
+     "    from beeverforge.util.filelock import replace_atomically\n\n    store = {k",
+     "    from beeverforge.util.filelock import replace_atomically\n\n    store = {k"),
 
     ("the approver verb stops reading the store's answer", CLI,
      "    if not approvals.remove_approver(login):",
