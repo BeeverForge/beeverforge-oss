@@ -54,9 +54,11 @@ from beeverforge.contracts.checks import (
     decide,
     declares_no_checks,
     for_the_history,
+    reads_findings,
     tell_declared_checks,
 )
 from beeverforge.contracts.checks import read as read_checks
+from beeverforge.contracts.forge_capabilities import asked, can, cannot
 from beeverforge.contracts.refs import (
     SPLIT_CHILD_MARK,
     canonical_ref,
@@ -1310,7 +1312,7 @@ async def _what_each_card_touches_on_a_serial_path(
             files: list[str] = []
             pr = await asyncio.wait_for(
                 asyncio.to_thread(forge.pr_for_head, job_branch(ref.lstrip("#"))), timeout=30)
-            if pr and callable(getattr(forge, "changed_files", None)):
+            if pr and can(forge, "changed_files"):
                 step = "files"
                 changed = await asyncio.wait_for(
                     asyncio.to_thread(changed_files_of, forge, pr=str(pr)), timeout=60)
@@ -4310,9 +4312,9 @@ async def pr_ended_by(inp: MergeCheckInput) -> dict:
     from beeverforge.credentials import bot_identity
 
     forge = _forge_for(ProjectRegistry().get(inp.project))
-    ask = getattr(forge, "pr_ended_by", None)
+    ask = asked(forge, "pr_ended_by")
     who = ""
-    if callable(ask):
+    if ask is not None:
         try:
             who = str(await asyncio.to_thread(lambda: ask(pr=inp.pr_url)) or "").strip()
         except Exception as exc:  # noqa: BLE001 — a name is a courtesy, never the ending's condition
@@ -5313,7 +5315,7 @@ def _forge_reading_declared_checks(project, pr_url: str):
     ONLY A FORGE THAT CAN READ FINDINGS (`check_findings_why`) IS TOLD: the others answer `""` for
     a declared check, so the decision stays an ask without a checkout being synced for it."""
     forge = _forge_for(project)
-    if not callable(getattr(type(forge), "check_findings_why", None)):
+    if not reads_findings(forge):
         return forge  # a forge that cannot read findings has nothing to be told (and no clone)
     try:
         import re as _re
@@ -5377,7 +5379,7 @@ async def rerun_declared_check(inp: RerunCheckInput) -> str:
                                     str(exc)[:160])
             return f"'{inp.name}' could not be re-run ({scrubbed(str(exc))[:160]})"
         if reran is None:
-            return f"this forge has no re-run for '{inp.name}'"
+            return f"this forge has no re-run for '{inp.name}': {cannot(forge, 'rerun_check')}"
         if isinstance(reran, RerunRefused):
             return f"the forge refused to re-run '{inp.name}': {scrubbed(str(reran))[:240]}"
         if not reran:  # `Reran` is a list: empty is nothing re-run, whatever its `left`
@@ -5475,7 +5477,7 @@ def _rerun_what_the_change_does_not_touch(project, inp: CiRepairInput, repo: str
     from beeverforge.adapters.forge.base import RerunRefused, rerun_failed_of
 
     forge = _forge_for(project)
-    if not callable(getattr(forge, "rerun_failed", None)) or inp.attempt != 1:
+    if not can(forge, "rerun_failed") or inp.attempt != 1:
         return None
     try:
         diff = forge.pr_diff(pr=inp.pr_url, repo=repo)

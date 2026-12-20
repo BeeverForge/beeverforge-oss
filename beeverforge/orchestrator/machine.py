@@ -107,6 +107,7 @@ from beeverforge.orchestrator.errors import SetupFailed, SpecValidationError
 from beeverforge.orchestrator.merge_policy import (
     auto_but_for_the_look,
     format_review,
+    named_check_unread,
     review_event,
     should_auto_merge,
 )
@@ -3960,7 +3961,8 @@ class JobRunner:
                 # `headline` is the one renderer, shared with the panel, so the two surfaces
                 # cannot come to describe the same verdict differently — and it treats an absent
                 # review as its own answer rather than as a clean one.
-                said = self._what_the_plan_says(ticket, result) + _review_sentence(result)
+                said = (self._what_the_plan_says(ticket, result) + _review_sentence(result)
+                        + named_check_unread(self.manifest, result, self.forge))
                 ready = self._say("job.pr-ready", pr=pr, review=said)
                 self._say_on_ticket(ticket.id, ready)
                 result.state = JobState.PR_OPEN
