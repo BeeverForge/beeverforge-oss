@@ -40,4 +40,21 @@ MUTATIONS = [
     ("a forge row builds another adapter while the map names the old class",
      "beeverforge/adapters/forge/registry.py",
      '    "github": _github,\n', '    "github": _local,\n', CONTRACT),
+    ("a contract row names a vendor field the test never answers", CONTRACT,
+     '("required_status_checks", "parameters", "required_approving_review_count")',
+     '("required_status_checks", "parameters", "notInTheVendorAnswer")', CONTRACT),
+    ("a contract row names no vendor literal", CONTRACT,
+     '"mergedBy", ("mergedBy", "login")', '"", ()', CONTRACT),
+    ("a contract row names a vendor question its adapter never asks", CONTRACT,
+     '"rate_limit", ("X-Oauth-Scopes", "read:org", "workflow")',
+     '"read:org", ("X-Oauth-Scopes", "read:org", "workflow")', CONTRACT),
+    ("a registry build of another kind is taken for the target adapter",
+     "tests/test_a_hold_at_the_merge_names_its_pull_request.py",
+     '    assert GitHubForge("acme/app", token="t").pr_ended_by(pr=PR) == who\n',
+     '    from beeverforge.adapters.forge.registry import build_forge\n'
+     '    assert build_forge(SimpleNamespace(forge=SimpleNamespace(kind="local"), name="x", '
+     'repo_path="/tmp")).pr_ended_by(pr=PR) == who\n', CONTRACT),
+    ("the repository-scoped read never answers", "beeverforge/adapters/forge/azure_devops.py",
+     "        if not repo:\n            return {}\n", "        if True:\n            return {}\n",
+     "tests/test_a_hold_at_the_merge_names_its_pull_request.py"),
 ]
