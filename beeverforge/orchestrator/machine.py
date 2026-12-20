@@ -97,6 +97,7 @@ from beeverforge.orchestrator import (
     base_red,
     base_red_hold,
     base_rules,
+    derived_files,
     integration,
     merge_conflict,
     setup_failure,
@@ -4636,6 +4637,15 @@ class JobRunner:
             # would fill the worker's finite disk.
             self._drop_published_bundle()
 
+    def settle_a_conflict(self, ticket_ref: str, pr_url: str, *, auto: bool = False,
+                          decided_from: dict | None = None) -> RunResult:
+        """One pass on an open pull request the forge reports in conflict (#1303), asked for by the
+        merge watch: `conflict_pass.on_an_open_pull_request`."""
+        from beeverforge.orchestrator import conflict_pass
+
+        return conflict_pass.on_an_open_pull_request(
+            self, ticket_ref, pr_url, auto=auto, decided_from=decided_from)
+
     def _the_adjusted_change_passes_its_gates(
         self, ticket: Ticket, owner: str | None, ws: Workspace, branch: str, base: str,
         rep: AgentRunResult,
@@ -6568,6 +6578,24 @@ class JobRunner:
         is read and decided again (`_decided_again`), and what they leave unresolved, and an
         unmergeable PR, hold for a human — it never crashes."""
         self._cost_on_the_pr = self._reported_cost() or 0.0  # its body was charged when it opened
+        try:
+            held = self._onto_the_current_base(ticket, ws, pr, base, branch, result, owner)
+        except AgentStillRunning as exc:  # and its pull request stays as the review read it (#455)
+            held = self._beside_a_running_agent(ticket, owner, ws, branch, exc, pr_url=pr)
+        return held if held is not None else self._merge_it(
+            ticket, ws, pr, base, branch, result, owner)
+
+    def _onto_the_current_base(
+        self, ticket: Ticket, ws: Workspace, pr: str, base: str, branch: str,
+        result: RunResult, owner: str | None, *, watched: bool = False,
+    ) -> RunResult | None:
+        """`_auto_merge` up to the merge: the branch on the latest base, validated, published and —
+        when a pass wrote code for it — read again. None when the merge may be asked for, else the
+        hold or the pause. `self._published_onto_the_base` says whether a new head was pushed.
+
+        `watched` is a pull request the merge watch holds (`conflict_pass`): its automatic merge may
+        be armed, and is withdrawn before anything no review has read is pushed under it."""
+        self._published_onto_the_base, self._derived_rebuilt = False, ()
         read = len(result.agent_passes)  # the passes whose work the review that stands has read
         try:
             status = self.sandbox.rebase_onto_base(
@@ -6599,6 +6627,9 @@ class JobRunner:
                         ticket, owner, ws, pr, base, branch, result)) is not None:
                 return held
         if status in ("rebased", "merged"):
+            if watched and (said := self._withdrew_the_merge(pr)):
+                return self._hold(ticket, owner, f"PR {pr} {said}", JobState.ON_HOLD,
+                                  branch=branch, pr_url=pr)
             self._unless_stopped("publish_branch after a rebase")
             # the lease is the tip this run pushed for the pull request: only somebody else's
             # push since then refuses it, and `_publish` keeps that before replacing it (#11)
@@ -6609,9 +6640,30 @@ class JobRunner:
             if refused is not None:
                 return self._hold(ticket, owner, refused, JobState.ON_HOLD,
                                   branch=branch, pr_url=pr)
-            if (written := result.agent_passes[read:]) and (held := self._decided_again(
-                    ticket, owner, ws, pr, base, branch, result, written)) is not None:
+            self._published_onto_the_base = True
+            written = result.agent_passes[read:]
+            if (written or self._derived_rebuilt) and (held := self._decided_again(
+                    ticket, owner, ws, pr, base, branch, result, written,
+                    watched=watched)) is not None:
                 return held
+        return None
+
+    def _withdrew_the_merge(self, pr: str) -> str:
+        """Withdraw the pull request's automatic merge: "" when the forge took it, else why nothing
+        may be pushed under it."""
+        try:
+            self.forge.disable_auto_merge(pr=pr)
+            return ""
+        except Exception as exc:  # noqa: BLE001 — still armed: nothing unread goes under it
+            return ("is as it was: its automatic merge could not be withdrawn ("
+                    f"{_withheld(str(exc), self._in_the_gates_reach())[:300]}), so what puts it on "
+                    "the latest base was not pushed")
+
+    def _merge_it(
+        self, ticket: Ticket, ws: Workspace, pr: str, base: str, branch: str,
+        result: RunResult, owner: str | None,
+    ) -> RunResult | None:
+        """The merge itself, asked of the forge, or the hold when it is refused."""
         self._unless_stopped("merge_pr")
         try:
             self.forge.merge_pr(pr=pr)
@@ -6730,6 +6782,27 @@ class JobRunner:
                                        as_the_bot=_as_the_bot(self.bot))
         tried = (f"What was tried: the latest `{base}` merged into the branch for a builder pass"
                  " — ")
+        if started.ok and (commands := derived_files.commands_for(
+                self.manifest.derived_files, started.files)):
+            # ONLY DERIVED FILES: their commands settle it, with no model, before any pass is made
+            why = derived_files.settle(self, ticket, ws, tip, started, commands,
+                                       timeout=_VALIDATION_TIMEOUT)
+            ran = ", ".join(f"`{c}`" for c in commands)
+            if not why:
+                self._emit(ticket, "pr", f"{base} advanced and conflicts with this change only in "
+                           f"derived files, rebuilt by {ran} — the merge re-validated: "
+                           + ", ".join(f"`{f}`" for f in started.files), url=pr)
+                ws.base_commit = started.base_sha
+                return None
+            self._emit(ticket, "warning", f"the derived files in conflict were not settled by "
+                       f"{ran}: {why}", url=pr)
+            tried = (f"What was tried: the derived files rebuilt by {ran} ({why}), then the latest "
+                     f"`{base}` merged into the branch for a builder pass — ")
+            if not merge_conflict.put_back(self.sandbox, ws, tip):
+                return hold("the branch could not be put back between the two.")
+            started = merge_conflict.start(self.sandbox, ws, base=base,
+                                           remote_url=self.forge.push_remote(),
+                                           as_the_bot=_as_the_bot(self.bot))
         if not started.ok:
             return hold(f"that could not be done ({started.said}), and the branch is as it was.")
         passed = False
@@ -6858,7 +6931,7 @@ class JobRunner:
 
     def _decided_again(
         self, ticket: Ticket, owner: str | None, ws: Workspace, pr: str, base: str, branch: str,
-        result: RunResult, written: list[PassAccount],
+        result: RunResult, written: list[PassAccount], *, watched: bool = False,
     ) -> RunResult | None:
         """WHAT AN AGENT WROTE AFTER THE VERDICT IS NOT ADMITTED BY IT (ADR-0003): a `noqa` the pass
         added, a rule it put on the ignore list, a gate's own file it edited would have merged on
@@ -6870,13 +6943,19 @@ class JobRunner:
         THE TESTS THE CARD ADDED ARE STILL THERE: the base brings tests of its own, so a count does
         not say it. None when the merge may go on; else the pause or the hold. The branch is
         published by now and its pull request says this reading, so a person judges what they open.
-        """
+
+        WHERE A PERSON MERGES (`result.auto_merge` False on a watched pull request) the reading is
+        theirs to decide on, and only one that did not happen holds.
+
+        NOTHING `written` IS A REBUILD OF DERIVED FILES (`derived_files`): the project's command
+        wrote it, so the verdict stands and no model is asked; every other question is."""
         had = set(getattr(self, "_inventory", None) or ()) - set(
             getattr(self, "_census_before", None) or ())
         result.touched_components, _ = self._validate(ws, ticket, only_read=True)
         self._record_risk(result)
         gone = sorted(had - set(self._inventory)) if self._inventory is not None else []
-        result.review, held, unread = None, None, ""
+        held, unread = None, ""
+        result.review = None if written else result.review
         diff = self._pr_diff(ws, base)
         if diff is None:
             result.diff_unreadable = True
@@ -6885,15 +6964,22 @@ class JobRunner:
             _what_the_diff_holds(result, diff)
             try:
                 held = self._read_again(ticket, owner, ws, branch, result, diff,
-                                        f"after {written[-1].kind}", pr)
+                                        f"after {written[-1].kind}", pr) if written else None
             except Exception as exc:  # a review that could not run admits nothing
                 result.review = None
                 unread = ("the new review could not run: "
                           + _withheld(str(exc), self._in_the_gates_reach())[:300])
             self._knowledge_gate(ticket, ws, base, result)
+        if gone and held is not None and held.state is JobState.PAUSED:
+            held, result.review = None, None  # a reading made later does not bring them back
+            unread = "the new review stopped at a usage limit"
         self._charged(result)
         self._unless_stopped("set_pr_body after a new review")
-        if self.forge.set_pr_body(pr=pr, body=self._pr_body(
+        if not written:
+            pass  # its description says what was read, and that is what stands
+        elif watched:  # its description says more than this job knows: only the reading is replaced
+            self._republish_review(pr, review=result.review, account_passes=written, ticket=ticket)
+        elif self.forge.set_pr_body(pr=pr, body=self._pr_body(
                 ticket, result, card=card_reference_for(self, ticket))):
             self._cost_on_the_pr = result.total_cost_usd or 0.0
         else:
@@ -6902,12 +6988,13 @@ class JobRunner:
         if held is not None:
             held.pr_url = held.pr_url or pr  # a pause too: the pull request is open
             return held
-        if result.review is not None:
+        if written and result.review is not None:
             self.forge.review_pr(
                 pr=pr, event=review_event(result.review, self.manifest.review_mode),
                 body=format_review(result.review))
-        if not unread and not gone and should_auto_merge(
-                self.manifest, result, profile=getattr(self, "_profile", None)):
+        theirs = watched and not result.auto_merge  # a person merges this one
+        if not unread and not gone and (theirs or should_auto_merge(
+                self.manifest, result, profile=getattr(self, "_profile", None))):
             return None
         kinds = ", ".join(sorted(set(result.added_suppressions)))
         why = [unread, f"tests this card added are gone: {', '.join(gone[:3])}" if gone else "",
@@ -6917,8 +7004,9 @@ class JobRunner:
                                        unreadable_floor=result.floor_unreadable),
                _review_sentence(result).strip() if result.review is not None else ""]
         return self._hold(
-            ticket, owner, f"PR {pr} is on the latest {base}, and the pass that put it there wrote "
-            "code this job may not merge by itself — needs human review\n\n"
+            ticket, owner, f"PR {pr} is on the latest {base}, and "
+            + ("the pass that put it there" if written else "the rebuild of its derived files")
+            + " wrote code this job may not merge by itself — needs human review\n\n"
             + "\n\n".join(w for w in why if w)
             + f"\n\nIt is on branch `{branch}`, and the pull request says what was read.",
             JobState.ON_HOLD, branch=branch, pr_url=pr, validations=result.validations,
