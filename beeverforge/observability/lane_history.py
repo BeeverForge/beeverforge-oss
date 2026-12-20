@@ -373,20 +373,22 @@ def _base_revision(repo: Path | str, branch: str = "") -> str:
     if branch:
         if branch.startswith("refs/"):
             return branch
-        if _ref_value(dirs, f"refs/heads/{branch}"):
-            return f"refs/heads/{branch}"
         if _ref_value(dirs, f"refs/remotes/origin/{branch}"):
             return f"refs/remotes/origin/{branch}"
+        if _ref_value(dirs, f"refs/heads/{branch}"):
+            return f"refs/heads/{branch}"
         return branch
     origin_head = _ref_value(dirs, "refs/remotes/origin/HEAD")
     if origin_head.startswith("ref:"):
         target = origin_head.split(":", 1)[1].strip()
-        if target.startswith("refs/heads/"):
-            name = target[len("refs/heads/"):]
-            if _ref_value(dirs, f"refs/heads/{name}"):
-                return f"refs/heads/{name}"
+        for prefix in ("refs/remotes/origin/", "refs/heads/"):
+            if not target.startswith(prefix):
+                continue
+            name = target[len(prefix):]
             if _ref_value(dirs, f"refs/remotes/origin/{name}"):
                 return f"refs/remotes/origin/{name}"
+            if _ref_value(dirs, f"refs/heads/{name}"):
+                return f"refs/heads/{name}"
             return target
     for name in ("main", "master"):
         if _ref_value(dirs, f"refs/heads/{name}"):

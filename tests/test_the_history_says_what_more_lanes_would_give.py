@@ -17,6 +17,8 @@ history at all.
 from __future__ import annotations
 
 import json
+import shutil
+import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -302,6 +304,47 @@ def test_a_local_project_reads_the_base_branch_not_the_feature_branch_checked_ou
     assert got["changes"] == 41, "the reading took the feature branch's history, not the base's"
 
 
+def _a_clone_on_develop_with_an_origin(git_bed, tmp_path) -> Path:
+    source = the_git_bed.a_repository_with_a_lane_history(git_bed, tmp_path / "source")
+    the_git_bed._git(source, "branch", "-m", "main", "develop")
+    clone = tmp_path / "shop"
+    the_git_bed._git(tmp_path, "clone", "-q", str(source), str(clone))
+    return clone
+
+
+def test_a_local_project_reads_the_origin_default_branch_when_it_is_not_main_or_master(
+        git_bed, tmp_path):
+    repo = _a_clone_on_develop_with_an_origin(git_bed, tmp_path)
+    the_git_bed._git(repo, "checkout", "-q", "-b", "feature")
+    (repo / "feature.txt").write_text("feature\n")
+    the_git_bed._git(repo, "-c", "user.name=t", "-c", "user.email=t@t",
+                     "-c", "commit.gpgsign=false", "add", "-A")
+    the_git_bed._git(repo, "-c", "user.name=t", "-c", "user.email=t@t",
+                     "-c", "commit.gpgsign=false", "commit", "-q", "-m", "feature")
+    assert the_git_bed._git(repo, "symbolic-ref", "refs/remotes/origin/HEAD").strip() == \
+        "refs/remotes/origin/develop"
+    project = SimpleNamespace(name="shop", repo_path=str(repo), language="en", lane=1)
+
+    got = lane_history.reading(project)
+
+    assert got["readable"] and got["enough"], got
+    assert got["changes"] == 41, "origin/HEAD's develop was not followed; the feature branch was"
+
+
+def test_a_named_base_branch_reads_origin_over_a_stale_local_branch(git_bed, tmp_path):
+    repo = _a_clone_on_develop_with_an_origin(git_bed, tmp_path)
+    the_git_bed._git(repo, "checkout", "-q", "-b", "feature")
+    the_git_bed._git(repo, "branch", "-f", "develop", "develop~10")
+    project = Project(name="shop", repo_path=str(repo), language="en",
+                      tracker=ProviderRef(kind="local", repo="shop",
+                                          options={"base_branch": "develop"}))
+
+    got = lane_history.reading(project)
+
+    assert got["readable"] and got["enough"], got
+    assert got["changes"] == 41, "the stale local develop won over origin/develop"
+
+
 def test_no_project_is_said_and_never_raises():
     empty = lane_history.reading("", language="en", settings=lane_history.Settings())
 
@@ -433,17 +476,63 @@ def test_a_short_or_unreadable_history_on_the_command_is_said_and_exits_zero(mon
     assert "could not be read" in block["said"]["headline"]
 
 
+def _panel_autonomy(payload: dict) -> str:
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node is not on PATH — the panel's JavaScript cannot be executed here")
+    from tests.test_a_refusal_is_not_an_answer import CODE, _function
+
+    esc = next(line for line in CODE.splitlines() if line.startswith("const esc="))
+    program = "\n".join([
+        'const nodes={"#dAuto":{innerHTML:""}};',
+        'function $(s){return nodes[s]||null}',
+        esc,
+        _function("_renderAutonomy"),
+        f"_renderAutonomy({json.dumps(payload)});",
+        'console.log(JSON.stringify(nodes["#dAuto"].innerHTML));',
+    ])
+    done = subprocess.run([node, "-e", program], capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0, done.stderr[-1200:]
+    return json.loads(done.stdout)
+
+
 def test_the_panel_draws_the_lane_history_from_the_servers_words():
-    from beeverforge.api import app as api
+    labels = {"title": "LH-TITLE", "second": "LH-SECOND", "third": "LH-THIRD", "hot": "LH-HOT",
+              "changes": "LH-CHANGES"}
+    said = {"labels": labels, "headline": "LH-HEADLINE", "second": "LH-SECOND-SAID",
+            "third": "LH-THIRD-SAID", "hot": "LH-HOT-SAID", "without_hot": "LH-WITHOUT-HOT"}
+    enough = {"readable": True, "enough": True, "changes": 41, "second_lane": 55,
+              "third_lane": 44, "hot": 1, "said": said}
+    page = {"readable": True, "said": {"headline": "AUTONOMY", "labels": {}},
+            "lane_history": enough}
 
-    page = (Path(api.__file__).parent / "panel.html").read_text()
-    drawn = page[page.index("function _renderAutonomy("):]
-    drawn = drawn[:drawn.index("\n}\n")]
+    drawn = _panel_autonomy(page)
 
-    assert "a.lane_history" in drawn, "the panel draws no reading from history"
-    assert "enough===false" in drawn, "a short history would draw as a lane figure"
+    for text in ("LH-TITLE", "LH-HEADLINE", "LH-SECOND", "LH-SECOND-SAID", "LH-THIRD",
+                 "LH-THIRD-SAID", "LH-HOT", "LH-HOT-SAID", "LH-CHANGES", "LH-WITHOUT-HOT"):
+        assert text in drawn, f"the panel dropped {text!r} from the reading"
+    assert ">55%</div>" in drawn and ">44%</div>" in drawn
+    assert ">1</div>" in drawn and ">41</div>" in drawn
+
+    for lane in (
+        {**enough, "enough": False, "changes": 3,
+         "said": {**said, "headline": "LH-ONLY-3"}},
+        {**enough, "readable": False, "enough": False, "changes": 0,
+         "said": {**said, "headline": "LH-UNREAD"}},
+    ):
+        short = _panel_autonomy({**page, "lane_history": lane})
+        assert "LH-TITLE" in short and lane["said"]["headline"] in short
+        for detail in ("LH-SECOND", "LH-THIRD", "LH-HOT", "LH-CHANGES", "LH-SECOND-SAID",
+                       "LH-THIRD-SAID", "LH-HOT-SAID", "LH-WITHOUT-HOT"):
+            assert detail not in short, "a short history drew a lane figure"
+
+    portuguese = _panel_autonomy({
+        **page,
+        "lane_history": {**enough, "said": {
+            **said, "headline": "LH-FRASE", "labels": {**labels, "title": "LH-TITULO"}}}})
+    assert "LH-FRASE" in portuguese and "LH-TITULO" in portuguese
     for word in ("second lane", "third lane", "hot path", "could not be read"):
-        assert word not in drawn, f"{word!r} is welded into the page in one language"
+        assert word not in portuguese, f"{word!r} is welded into the page in one language"
 
 
 def test_a_project_with_one_lane_reads_no_history_in_its_scan(monkeypatch, tmp_path):

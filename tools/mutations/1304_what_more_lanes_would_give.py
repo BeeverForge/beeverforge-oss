@@ -45,6 +45,18 @@ MUTATIONS = [
     ("the reading takes whatever branch is checked out, not the base branch", HISTORY,
      '    rev = _base_revision(repo, branch)',
      '    rev = "HEAD"'),
+    ("origin/HEAD's refs/remotes/origin/ target is not followed", HISTORY,
+     '        for prefix in ("refs/remotes/origin/", "refs/heads/"):',
+     '        for prefix in ("refs/heads/",):'),
+    ("a named base branch takes a stale local branch over origin", HISTORY,
+     '        if _ref_value(dirs, f"refs/remotes/origin/{branch}"):\n'
+     '            return f"refs/remotes/origin/{branch}"\n'
+     '        if _ref_value(dirs, f"refs/heads/{branch}"):\n'
+     '            return f"refs/heads/{branch}"',
+     '        if _ref_value(dirs, f"refs/heads/{branch}"):\n'
+     '            return f"refs/heads/{branch}"\n'
+     '        if _ref_value(dirs, f"refs/remotes/origin/{branch}"):\n'
+     '            return f"refs/remotes/origin/{branch}"'),
     ("the extra hot paths are welded in English", HISTORY,
      '            named += _say("hot.more", language, n=len(hot_rows) - 3)',
      '            named += f" and {len(hot_rows) - 3} more"'),
