@@ -25,6 +25,9 @@ from tests.test_walking_skeleton import (
     repo,  # noqa: F401 — the fixture: a real repository with a bare origin to push to
 )
 
+# each compares a red gate with the base, in a checkout two workers would share (tests/conftest.py)
+pytestmark = pytest.mark.usefixtures("a_temp_directory_of_its_own")
+
 TICKET = Ticket(id="#1", title="add feature", objective="add a feature", repo="o/app",
                 acceptance_criteria=[AcceptanceCriterion(text="feature.py exists")])
 PYTEST = f"{sys.executable} -m pytest -p no:cacheprovider -p no:randomly"

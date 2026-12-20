@@ -27,6 +27,9 @@ from tests.test_walking_skeleton import (
     repo,  # noqa: F401 — the fixture `shop` is built on
 )
 
+# each compares a red gate with the base, in a checkout two workers would share (tests/conftest.py)
+pytestmark = pytest.mark.usefixtures("a_temp_directory_of_its_own")
+
 TICKET = Ticket(id="#1", title="add prices", objective="add prices", repo="o/app",
                 acceptance_criteria=[AcceptanceCriterion(text="a price is right")])
 #: With no bytecode kept: two edits of one length in one second would run the first of them twice.
