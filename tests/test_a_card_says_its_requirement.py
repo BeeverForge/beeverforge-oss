@@ -109,9 +109,8 @@ def test_the_board_read_says_which_requirement_each_card_carries_out(deployment)
 
     got = _answer()
 
-    assert {**{ref: got[ref]["requirement"] for ref in refs.values()}} == {
-        refs["1"]: 3, refs["2"]: 7, refs["3"]: None}
-    assert "requirement" in got[refs["3"]], "a card citing none says null, never leaves it out"
+    assert {key: got[key]["requirement"] for key in refs} == {"1": 3, "2": 7, "3": None}
+    assert "requirement" in got["3"], "a card citing none says null, never leaves it out"
 
 
 def test_a_card_closed_as_delivered_carries_its_requirement_too(deployment):
@@ -139,9 +138,8 @@ def test_the_board_publication_carries_the_requirement(deployment):
     assert done.published == 1, done.said
     body = sink.given[0].rows[0].body
     cards = {card["ref"]: card for card in body["cards"]}
-    assert {ref: cards[ref]["requirement"] for ref in refs.values()} == {
-        refs["1"]: 3, refs["2"]: 7, refs["3"]: None}
-    assert "requirement" in cards[refs["3"]]
+    assert {key: cards[key]["requirement"] for key in refs} == {"1": 3, "2": 7, "3": None}
+    assert "requirement" in cards["3"]
 
 
 def test_a_card_whose_text_cannot_be_parsed_has_no_requirement_and_logs_a_warning(
