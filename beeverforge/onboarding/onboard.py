@@ -53,7 +53,7 @@ import logging
 import re
 import secrets
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -149,7 +149,8 @@ def _go_on(abandoned: threading.Event | None, step: str) -> None:
 def onboard_source_repo(project, repo: str, *, sandbox: str = "container",
                         stream: StageFn | None = None,
                         context_expected: bool | None = None,
-                        abandoned: threading.Event | None = None) -> RepoOutcome:
+                        abandoned: threading.Event | None = None,
+                        declared: Sequence[str] = ()) -> RepoOutcome:
     """One repository: clone → infer → prove → map → pull request.
 
     DESIGN RECORDS ARE PRODUCT DOCUMENTS: a manifest this proposes for a project that has a context
@@ -159,7 +160,10 @@ def onboard_source_repo(project, repo: str, *, sandbox: str = "container",
     none, and says so in one line. A manifest the repository already declares is never edited.
 
     `abandoned`, once set, stops it before the proof or the pull request (`Abandoned`, #586): the
-    proof in the box ends and records nothing, and nothing is pushed."""
+    proof in the box ends and records nothing, and nothing is pushed.
+
+    `declared` is the product's other repositories, where a pipeline's templates may be read
+    (`onboarding/templates.py`)."""
     from beeverforge.adapters.forge.registry import build_forge, clone_url_for
     from beeverforge.contracts.manifest import Manifest
     from beeverforge.credentials import deployment_forge_token, forge_token_for
@@ -173,6 +177,7 @@ def onboard_source_repo(project, repo: str, *, sandbox: str = "container",
         leaves_the_repository,
         propose,
     )
+    from beeverforge.onboarding.templates import ProductTemplates
     from beeverforge.runtime.card_repo import _checkout_key, _runner_view
 
     out = RepoOutcome(repo=repo)
@@ -205,6 +210,7 @@ def onboard_source_repo(project, repo: str, *, sandbox: str = "container",
     if checkout is None:
         out.detail = f"could not clone {repo}: {why}"
         return out
+    templates = ProductTemplates(project, declared=declared)
     try:
         base = default_branch(checkout)
         _say(stream, "step", MANIFEST)
@@ -240,7 +246,7 @@ def onboard_source_repo(project, repo: str, *, sandbox: str = "container",
             _say(stream, "line", f"{repo}: already declares its manifest — proving it as-is")
         else:
             _say(stream, "start", f"{repo}: reading the repository")
-            proposal = infer(checkout)
+            proposal = infer(checkout, templates=templates)
             # WHAT THE FILES CANNOT SAY, ASKED OF THE FORGE (#117). `infer` is offline and
             # vendor-neutral by design, and on disk a retired workflow is byte-identical to a
             # living one — so the pilot's proposal carried a `bandit` command read verbatim from a
@@ -329,6 +335,7 @@ def onboard_source_repo(project, repo: str, *, sandbox: str = "container",
     finally:
         import shutil
 
+        templates.close()
         shutil.rmtree(checkout, ignore_errors=True)
 
 
@@ -1726,7 +1733,8 @@ def _each_step(project, journal: _Journal, record: job.Job, documents: list[dict
         _tell("said", f"\n── {repo}")
         try:
             outcome = onboard_source_repo(project, repo, sandbox=sandbox, stream=heard,
-                                          context_expected=context_expected, abandoned=abandoned)
+                                          context_expected=context_expected, abandoned=abandoned,
+                                          declared=repos)
             records_in_context = records_in_context or bool(
                 getattr(outcome, "records_in_context", False))
         except Exception as exc:

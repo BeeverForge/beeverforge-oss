@@ -58,7 +58,7 @@ def demo(tmp_path, monkeypatch):
     world = SimpleNamespace(opened={}, asked=[], broken=set(), context_pr="", contexts=[])
 
     def source(project, repo, *, sandbox="container", stream=None, context_expected=None,
-               abandoned=None):
+               abandoned=None, declared=()):
         world.asked.append((repo, sandbox))
         if stream is not None:
             stream("start", f"{repo}: cloning")
