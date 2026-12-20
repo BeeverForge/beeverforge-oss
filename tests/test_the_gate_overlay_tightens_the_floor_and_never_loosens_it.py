@@ -1,0 +1,468 @@
+"""The deployment's own gates and protected paths, applied from outside the package (#185).
+
+The policy floor had two homes, both inside the package: `policy/floor.py` and
+`org_defaults/floor.yaml`. A deployment could add a gate or protect a path only by editing the
+wheel. This suite holds the gate overlay — `BEEVERFORGE_GATE_OVERLAY[_KIND]`, file `gates.yaml`,
+axis `gate_overlay` born with `dir` and `bundle` — to the rules the decision record fixes: it
+merges between the shipped floor and the project, it may only tighten, an added gate is binding
+under `deployment.<role>`, and an unset deployment is byte for byte as it was.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import logging
+import os
+import tarfile
+from pathlib import Path
+
+import pytest
+from pydantic import ValidationError
+
+from beeverforge.contracts import Component, Manifest
+from beeverforge.orchestrator.validation import applicable_validations, as_gate
+from beeverforge.policy import gate_overlay, presets, protected
+from beeverforge.policy.conformance import _effective_validation, inherited_floor_roles
+
+ENV = gate_overlay.ENV_VAR
+KIND = gate_overlay.KIND_VAR
+
+
+@pytest.fixture(autouse=True)
+def _clean_overlay(monkeypatch):
+    monkeypatch.delenv(ENV, raising=False)
+    monkeypatch.delenv(KIND, raising=False)
+    presets.clear_floor_caches()
+    yield
+    presets.clear_floor_caches()
+
+
+def _write_overlay(root: Path, text: str) -> Path:
+    root.mkdir(parents=True, exist_ok=True)
+    (root / gate_overlay.FILE).write_text(text, encoding="utf-8")
+    return root
+
+
+def _use(monkeypatch, root: Path) -> Path:
+    monkeypatch.setenv(ENV, str(root))
+    monkeypatch.setenv(KIND, gate_overlay.DIR)
+    presets.clear_floor_caches()
+    return root
+
+
+def _codes(caplog) -> str:
+    return "\n".join(record.getMessage() for record in caplog.records)
+
+
+# ── unset: today, byte for byte ────────────────────────────────────────────────────────────────
+
+def test_an_installation_with_no_overlay_is_what_it_was():
+    m = Manifest(validate={"test": "pytest -q"})
+
+    assert gate_overlay.current() is None
+    assert "security" in m.validation
+    assert as_gate(m.validation["security"]).advisory is True
+    assert not [r for r in m.validation if r.startswith(gate_overlay.PREFIX)]
+    assert protected.floor_protected_paths() is not None
+    assert ".beeverforge/**" in protected.effective_protected_paths(m)
+
+
+# ── D2: an added role is an added gate, and it is binding ──────────────────────────────────────
+
+def test_an_added_gate_reaches_the_map_the_job_executes_and_cannot_be_shadowed(monkeypatch,
+                                                                             tmp_path):
+    root = _use(monkeypatch, _write_overlay(tmp_path / "overlay", """
+validate:
+  secret-scan:
+    command: "git grep -n 'BEGIN PRIVATE KEY' -- ."
+    advisory: false
+    timeout_minutes: 4
+"""))
+
+    m = Manifest(validate={"test": "pytest -q"})
+
+    assert f"{gate_overlay.PREFIX}secret-scan" in m.validation
+    gate = as_gate(m.validation[f"{gate_overlay.PREFIX}secret-scan"])
+    assert gate.command == "git grep -n 'BEGIN PRIVATE KEY' -- ."
+    assert gate.advisory is False and gate.timeout_minutes == 4
+    assert f"{gate_overlay.PREFIX}secret-scan" in applicable_validations([], m)
+    assert f"{gate_overlay.PREFIX}secret-scan" in _effective_validation(m)
+    assert f"{gate_overlay.PREFIX}secret-scan" in inherited_floor_roles(m)
+
+    with pytest.raises(ValidationError, match="deployment"):
+        Manifest(validate={"test": "pytest -q", "deployment.secret-scan": "true"})
+    with pytest.raises(ValidationError, match="deployment"):
+        Manifest(validate={"test": "pytest -q"},
+                 components={"api": Component(path="api/**", stack="python",
+                                              validate={"deployment.secret-scan": "true"})})
+
+
+def test_the_apply_log_names_the_kind_reference_stamp_and_entries(monkeypatch, tmp_path, caplog):
+    root = _use(monkeypatch, _write_overlay(tmp_path / "overlay", """
+validate:
+  secret-scan:
+    command: "secret-tool --check"
+protected_paths:
+  - "infra/**"
+"""))
+    data = (root / gate_overlay.FILE).read_bytes()
+    digest = hashlib.sha256(data).hexdigest()
+
+    with caplog.at_level(logging.INFO, logger=gate_overlay.log.name):
+        presets.clear_floor_caches()
+        presets.org_default_validation()
+
+    said = _codes(caplog)
+    assert gate_overlay.APPLIED in said
+    assert "dir" in said and str(root) in said and digest in said
+    assert "deployment.secret-scan" in said and "secret-tool --check" in said
+    assert "infra/**" in said
+    assert gate_overlay.current() is not None
+    assert gate_overlay.current().stamp.sha256 == digest
+
+
+# ── D2: a baseline role may only be promoted from advisory ─────────────────────────────────────
+
+def test_a_baseline_gate_may_be_promoted_to_blocking_and_keeps_its_command(monkeypatch, tmp_path):
+    shipped = as_gate((presets.org_default_validation() or {})["security"])
+    _use(monkeypatch, _write_overlay(tmp_path / "overlay", """
+validate:
+  security:
+    advisory: false
+"""))
+
+    m = Manifest(validate={"test": "pytest -q"})
+
+    promoted = as_gate(m.validation["security"])
+    assert shipped.advisory is True and promoted.advisory is False
+    assert promoted.command == shipped.command
+    assert promoted.timeout_minutes == shipped.timeout_minutes
+
+
+def test_a_projects_own_security_still_replaces_the_default_protocol(monkeypatch, tmp_path):
+    _use(monkeypatch, _write_overlay(tmp_path / "overlay", """
+validate:
+  security:
+    advisory: false
+"""))
+
+    m = Manifest(validate={"test": "pytest -q", "security": "make security"})
+
+    assert as_gate(m.validation["security"]).command == "make security"
+
+
+@pytest.mark.parametrize("text, needle", [
+    ("validate:\n  security:\n    command: 'true'\n    advisory: false\n", "command"),
+    ("validate:\n  security:\n    advisory: false\n    timeout_minutes: 2\n", "timeout_minutes"),
+    ("validate:\n  security:\n    advisory: true\n", "advisory"),
+    ("validate:\n  security: null\n", "security"),
+    ("validate:\n  test:\n    command: 'pytest -q'\n", "test"),
+    ("validate:\n  security: 'true'\n", "security"),
+])
+def test_every_way_to_weaken_or_replace_a_baseline_role_is_refused_at_load(monkeypatch, tmp_path,
+                                                                          caplog, text, needle):
+    _use(monkeypatch, _write_overlay(tmp_path / "overlay", text))
+
+    with caplog.at_level(logging.ERROR, logger=gate_overlay.log.name):
+        assert presets.org_default_validation() is None
+        assert protected.floor_protected_paths() is None
+
+    said = _codes(caplog)
+    assert gate_overlay.LOOSENS in said
+    assert needle in said
+
+
+# ── D2/D6: protected paths are a union, and only gates and paths are allowed ───────────────────
+
+def test_a_protected_path_is_added_and_every_shipped_glob_survives(monkeypatch, tmp_path):
+    shipped = protected.floor_protected_paths()
+    assert shipped and ".beeverforge/**" in shipped
+    _use(monkeypatch, _write_overlay(tmp_path / "overlay", """
+protected_paths:
+  - "infra/**"
+"""))
+
+    effective = protected.effective_protected_paths(Manifest())
+
+    assert effective is not None and "infra/**" in effective
+    assert set(shipped) <= set(effective)
+    assert protected.violations(["infra/main.tf"], Manifest()) == ("infra/main.tf",)
+    assert protected.violations([".beeverforge/project.yaml"], Manifest()) == (
+        ".beeverforge/project.yaml",)
+
+
+def test_an_empty_or_additive_list_cannot_drop_a_shipped_protected_path(monkeypatch, tmp_path):
+    shipped = protected.floor_protected_paths()
+    _use(monkeypatch, _write_overlay(tmp_path / "overlay", "protected_paths: []\n"))
+
+    assert protected.floor_protected_paths() == shipped
+    assert protected.violations([".beeverforge/project.yaml"], Manifest()) == (
+        ".beeverforge/project.yaml",)
+
+
+@pytest.mark.parametrize("text, needle", [
+    ("protected_paths: '**'\n", "protected_paths"),
+    ("protected_paths: null\n", "protected_paths"),
+    ("roles:\n  operator: admin\n", "roles"),
+    ("review_mode: off\n", "review_mode"),
+    ("validate:\n  extra:\n    command: 'true'\n    retries: 2\n", "retries"),
+    ("validate:\n  extra: 'true'\n", "extra"),
+    ("validate: []\n", "validate"),
+])
+def test_the_overlay_carries_gates_and_paths_and_refuses_anything_else(monkeypatch, tmp_path,
+                                                                      caplog, text, needle):
+    _use(monkeypatch, _write_overlay(tmp_path / "overlay", text))
+
+    with caplog.at_level(logging.ERROR, logger=gate_overlay.log.name):
+        assert presets.org_default_validation() is None
+
+    said = _codes(caplog)
+    assert gate_overlay.OUT_OF_SCOPE in said or gate_overlay.LOOSENS in said
+    assert needle in said
+
+
+# ── D3: dir is contained, checked for write bits, and stamped ──────────────────────────────────
+
+def test_a_gates_file_that_links_out_of_the_overlay_directory_is_refused(monkeypatch, tmp_path,
+                                                                         caplog):
+    outside = tmp_path / "outside.yaml"
+    outside.write_text("protected_paths: ['**']\n", encoding="utf-8")
+    root = tmp_path / "overlay"
+    root.mkdir()
+    (root / gate_overlay.FILE).symlink_to(outside)
+    monkeypatch.setenv(ENV, str(root))
+    monkeypatch.setenv(KIND, gate_overlay.DIR)
+    presets.clear_floor_caches()
+
+    with caplog.at_level(logging.ERROR, logger=gate_overlay.log.name):
+        assert presets.floor_document() is None
+
+    assert gate_overlay.UNREADABLE in _codes(caplog)
+    assert str(outside) in _codes(caplog) or "outside" in _codes(caplog)
+
+
+@pytest.mark.parametrize("where", ["dir", "file"])
+def test_group_or_other_write_bits_on_the_overlay_are_refused_by_name(monkeypatch, tmp_path,
+                                                                      caplog, where):
+    root = tmp_path / "overlay"
+    _write_overlay(root, "protected_paths: ['infra/**']\n")
+    target = root if where == "dir" else root / gate_overlay.FILE
+    target.chmod(0o750 if where == "dir" else 0o620)
+    try:
+        monkeypatch.setenv(ENV, str(root))
+        monkeypatch.setenv(KIND, gate_overlay.DIR)
+        presets.clear_floor_caches()
+        with caplog.at_level(logging.ERROR, logger=gate_overlay.log.name):
+            assert presets.floor_document() is None
+        said = _codes(caplog)
+        assert gate_overlay.WRITABLE in said
+        assert str(target) in said and "chmod go-w" in said
+    finally:
+        target.chmod(0o700 if where == "dir" else 0o600)
+
+
+def test_a_missing_or_unparseable_overlay_is_a_refusal_not_no_overlay(monkeypatch, tmp_path,
+                                                                       caplog):
+    gone = tmp_path / "gone"
+    monkeypatch.setenv(ENV, str(gone))
+    monkeypatch.setenv(KIND, gate_overlay.DIR)
+    presets.clear_floor_caches()
+    with caplog.at_level(logging.ERROR, logger=gate_overlay.log.name):
+        assert presets.floor_document() is None
+    assert gate_overlay.UNREADABLE in _codes(caplog)
+
+    root = _write_overlay(tmp_path / "bad", "a: &a [1]\nb: *a\n")
+    _use(monkeypatch, root)
+    caplog.clear()
+    with caplog.at_level(logging.ERROR, logger=gate_overlay.log.name):
+        assert presets.floor_document() is None
+    assert gate_overlay.UNREADABLE in _codes(caplog)
+
+
+def test_an_unknown_kind_refuses_naming_the_installed_kinds(monkeypatch, tmp_path, caplog):
+    _use(monkeypatch, _write_overlay(tmp_path / "overlay", "protected_paths: []\n"))
+    monkeypatch.setenv(KIND, "ftp")
+    presets.clear_floor_caches()
+
+    with caplog.at_level(logging.ERROR, logger=gate_overlay.log.name):
+        assert presets.floor_document() is None
+
+    said = _codes(caplog)
+    assert "ftp" in said and "dir" in said and "bundle" in said
+    with pytest.raises(ValueError, match="unknown gate overlay"):
+        gate_overlay.build_overlay("ftp")
+
+
+def test_a_checkout_directory_stamps_the_short_commit_beside_the_digest(monkeypatch, tmp_path):
+    import subprocess
+
+    root = _write_overlay(tmp_path / "overlay", "protected_paths: ['infra/**']\n")
+    subprocess.run(["git", "init", "-q", "-b", "main", str(root)], check=True)
+    subprocess.run(["git", "-C", str(root), "add", "-A"], check=True)
+    subprocess.run(["git", "-C", str(root), "-c", "user.email=t@t", "-c", "user.name=t",
+                    "commit", "-qm", "overlay"], check=True)
+    head = subprocess.run(["git", "-C", str(root), "rev-parse", "--short", "HEAD"],
+                          capture_output=True, text=True, check=True).stdout.strip()
+    _use(monkeypatch, root)
+
+    assert presets.org_default_validation() is not None
+    loaded = gate_overlay.current()
+    assert loaded is not None
+    assert loaded.stamp.sha256 == hashlib.sha256(
+        (root / gate_overlay.FILE).read_bytes()).hexdigest()
+    assert loaded.stamp.commit == head
+
+
+# ── D4: the bundle is pinned, verified, unpacked safely and cached ──────────────────────────────
+
+def _tar_bytes(files: dict[str, bytes]) -> bytes:
+    out = io.BytesIO()
+    with tarfile.open(fileobj=out, mode="w:gz") as tf:
+        for name, data in files.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            tf.addfile(info, io.BytesIO(data))
+    return out.getvalue()
+
+
+def _bundle(tmp_path: Path, files: dict[str, bytes] | None = None) -> tuple[Path, str]:
+    data = _tar_bytes(files or {
+        "gates.yaml": b"validate:\n  bundle-scan:\n    command: 'scan-bundle --check'\n",
+        "version": b"v1.2.3\n",
+    })
+    path = tmp_path / "overlay.tar.gz"
+    path.write_bytes(data)
+    return path, hashlib.sha256(data).hexdigest()
+
+
+def test_a_digest_pinned_bundle_is_fetched_verified_unpacked_and_stamped(monkeypatch, tmp_path):
+    path, digest = _bundle(tmp_path)
+    monkeypatch.setenv(ENV, f"{path}#sha256={digest}")
+    monkeypatch.setenv(KIND, gate_overlay.BUNDLE)
+    presets.clear_floor_caches()
+
+    m = Manifest(validate={"test": "pytest -q"})
+
+    assert as_gate(m.validation["deployment.bundle-scan"]).command == "scan-bundle --check"
+    loaded = gate_overlay.current()
+    assert loaded is not None
+    assert loaded.stamp.sha256 == digest
+    assert "v1.2.3" in (loaded.stamp.version, loaded.stamp.describe())
+
+
+def test_a_bundle_with_no_digest_or_a_wrong_one_is_refused_unverified(monkeypatch, tmp_path,
+                                                                        caplog):
+    path, _digest = _bundle(tmp_path)
+    for reference in (str(path), f"{path}#sha256={'0' * 64}"):
+        monkeypatch.setenv(ENV, reference)
+        monkeypatch.setenv(KIND, gate_overlay.BUNDLE)
+        presets.clear_floor_caches()
+        caplog.clear()
+        with caplog.at_level(logging.ERROR, logger=gate_overlay.log.name):
+            assert presets.floor_document() is None
+        assert gate_overlay.UNVERIFIED in _codes(caplog)
+
+
+@pytest.mark.parametrize("member", ["../escape.yaml", "/absolute.yaml", "link"])
+def test_a_bundle_that_tries_to_escape_or_carries_a_link_is_refused(monkeypatch, tmp_path,
+                                                                     caplog, member):
+    if member == "link":
+        out = io.BytesIO()
+        with tarfile.open(fileobj=out, mode="w:gz") as tf:
+            info = tarfile.TarInfo("gates.yaml")
+            info.type = tarfile.SYMTYPE
+            info.linkname = "/etc/passwd"
+            tf.addfile(info)
+            data = out.getvalue()
+    else:
+        data = _tar_bytes({member: b"x", "gates.yaml": b"protected_paths: []\n"})
+    path = tmp_path / "bad.tar.gz"
+    path.write_bytes(data)
+    monkeypatch.setenv(ENV, f"{path}#sha256={hashlib.sha256(data).hexdigest()}")
+    monkeypatch.setenv(KIND, gate_overlay.BUNDLE)
+    presets.clear_floor_caches()
+
+    with caplog.at_level(logging.ERROR, logger=gate_overlay.log.name):
+        assert presets.floor_document() is None
+    assert gate_overlay.UNREADABLE in _codes(caplog)
+    assert not (tmp_path.parent / "escape.yaml").exists() and not Path("/absolute.yaml").exists()
+
+
+def test_a_verified_bundle_is_served_from_the_content_addressed_cache(monkeypatch, tmp_path):
+    path, digest = _bundle(tmp_path)
+    monkeypatch.setenv(ENV, f"{path}#sha256={digest}")
+    monkeypatch.setenv(KIND, gate_overlay.BUNDLE)
+    presets.clear_floor_caches()
+    assert presets.org_default_validation() is not None
+    path.unlink()
+
+    presets.clear_floor_caches()
+    assert as_gate(Manifest(validate={"test": "pytest -q"}).validation["deployment.bundle-scan"]
+                   ).command == "scan-bundle --check"
+
+
+# ── D7/D5: read once per process, from the environment alone ───────────────────────────────────
+
+def test_the_overlay_is_resolved_once_and_not_re_read_for_every_manifest(monkeypatch, tmp_path):
+    root = _use(monkeypatch, _write_overlay(tmp_path / "overlay", "protected_paths: ['one/**']\n"))
+    first = protected.floor_protected_paths()
+    assert first is not None and "one/**" in first
+
+    (root / gate_overlay.FILE).write_text("protected_paths: ['two/**']\n", encoding="utf-8")
+
+    assert protected.floor_protected_paths() == first
+    presets.clear_floor_caches()
+    second = protected.floor_protected_paths()
+    assert second is not None and "two/**" in second and "one/**" not in second
+
+
+def test_a_manifest_cannot_declare_the_overlay_or_opt_out_of_it(monkeypatch, tmp_path):
+    with pytest.raises(ValidationError):
+        Manifest.model_validate({"version": 1, "gate_overlay": "somewhere"})
+    _use(monkeypatch, _write_overlay(tmp_path / "overlay", "protected_paths: ['infra/**']\n"))
+    assert "infra/**" in (protected.floor_protected_paths() or ())
+
+    # A project's manifest cannot set it, and an add-on cannot shadow a built-in kind.
+    assert gate_overlay.ENV_VAR == "BEEVERFORGE_GATE_OVERLAY"
+    assert gate_overlay.KIND_VAR == "BEEVERFORGE_GATE_OVERLAY_KIND"
+    assert gate_overlay.FILE == "gates.yaml"
+
+
+# ── D7: a refusal stops a starting command; doctor reports it and goes on ─────────────────────
+
+def test_a_refused_overlay_stops_a_cli_command_before_it_runs(monkeypatch, tmp_path):
+    from typer.testing import CliRunner
+
+    from beeverforge.cli import app
+
+    _use(monkeypatch, _write_overlay(tmp_path / "overlay", """
+validate:
+  security:
+    command: 'true'
+    advisory: false
+"""))
+
+    result = CliRunner().invoke(app, ["conformance-adapter", "--help"])
+
+    assert result.exit_code != 0
+    assert gate_overlay.LOOSENS in result.output
+
+
+def test_doctor_reports_a_refused_overlay_as_a_failing_line(monkeypatch, tmp_path):
+    from pinned_probes import a_fully_pinned_probe_set
+
+    from beeverforge import doctor
+
+    _use(monkeypatch, _write_overlay(tmp_path / "overlay", """
+validate:
+  security:
+    command: 'true'
+    advisory: false
+"""))
+    state = gate_overlay.doctor_state()
+    report = doctor.diagnose(a_fully_pinned_probe_set(gate_overlay=lambda: state))
+    finding = next(f for f in report.findings if f.check == "gate_overlay")
+
+    assert not finding.ok
+    assert gate_overlay.LOOSENS in finding.message and finding.remedy
