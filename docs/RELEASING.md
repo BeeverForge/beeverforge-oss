@@ -773,7 +773,8 @@ release manager decides so.
     in its status and in the pull request's comment) is not reviewed again after a re-run. A `ci`
     that failed, was cancelled or was skipped calls no model: `opus/semantic-review` is
     `pending`, "Waiting for ci to pass on <sha>", and a `ci` run again that ends green starts the
-    review. A review asked for by hand (`gh workflow run opus-semantic-review.yml -f pr=<n>`)
+    review. A commit that passed the review and whose `ci` is run again to red goes back to
+    `pending`, and gets its verdict back, with no model asked, when `ci` is green. A review asked for by hand (`gh workflow run opus-semantic-review.yml -f pr=<n>`)
     still starts at once. The call that names the files the review reads runs on `SELECTION_MODEL`
     (`sonnet`) and the review on Opus; each answer is refused unless the model that was asked gave
     it.

@@ -44,11 +44,17 @@ MUTATIONS = [
      "-f state=pending -f context=", "-f state=success -f context="),
     ("the status that says it waits names no check", REVIEW,
      '-f description="Waiting for ci to pass on ${head:0:12}"', '-f description="Pending"'),
-    ("A FAILED CI TAKES BACK THE VERDICT THE HEAD HAS", REVIEW,
-     '              if verdict_status "$head" 2> /dev/null; then\n',
-     '              if false; then\n'),
+    ("A COMMIT THAT PASSED THE REVIEW MERGES ON A RED CI", REVIEW,
+     '              if [[ "$held" == "failure "* && "|$VERDICTS|" == *"|${held#failure }|"* ]]; then\n',
+     '              if [[ "|$VERDICTS|" == *"|${held#* }|"* ]]; then\n'),
+    ("a red ci takes back a verdict that refuses the merge", REVIEW,
+     '              if [[ "$held" == "failure "* && ', '              if [[ "$held" == "none "* && '),
+    ("the verdict does not come back when ci is green again", REVIEW,
+     '              if [[ "$held" == "pending "* && ', '              if [[ "$held" == "none "* && '),
+    ("ANY VERDICT COMES BACK AS A PASS", REVIEW,
+     '-f state="${was%% *}" -f context=', '-f state=success -f context='),
     ("the job that posts the waiting status may not write one", REVIEW,
-     "      # only to say that a commit waits for `ci`: a `pending` status, never a verdict\n"
+     "      # to say that a commit waits for `ci` (`pending`), and to give its verdict back after it\n"
      "      statuses: write\n", ""),
     # 3. a ci that has not ended
     ("a run filled in while ci has not ended says nothing", REVIEW,

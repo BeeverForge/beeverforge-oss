@@ -324,7 +324,7 @@ def test_no_job_holds_more_than_it_needs():
     assert jobs["ensure"]["permissions"] == {"actions": "write", "pull-requests": "read",
                                              "statuses": "read"}
     assert jobs["publish"]["permissions"] == {"pull-requests": "write", "statuses": "write"}
-    # `statuses: write` is the one new right: the status that says the review waits for `ci`
+    # `statuses: write`: the status that says the review waits for `ci`, and the verdict after it
     assert jobs["target"]["permissions"] == {"actions": "write", "contents": "read",
                                              "pull-requests": "read", "statuses": "write"}
     holders = [name for name, job in jobs.items() if "CLAUDE_CODE_OAUTH_TOKEN" in json.dumps(job)]
@@ -1559,6 +1559,8 @@ def test_only_a_pass_is_a_green_status(runner, result, verdict, state, title):
     assert len(statuses) == 1
     assert f"state={state}" in statuses[0] and "context=opus/semantic-review" in statuses[0]
     assert f"description={title}" in statuses[0]
+    # what `publish` writes is what the workflow reads as a verdict (`VERDICTS`), and no more
+    assert (title in _workflow()["env"]["VERDICTS"].split("|")) == (title != "Review unavailable")
     posted = (runner.tmp / "runner-temp" / "review.md").read_text(encoding="utf-8")
     assert f"## Opus semantic review — {title}" in posted
     if result == "success" and title != "Review unavailable":
@@ -2073,15 +2075,48 @@ def test_a_commit_whose_ci_did_not_pass_is_not_reviewed_and_says_what_it_waits_f
     assert _started(runner) == [], "the other pull request of this head is not started either"
 
 
-def test_a_ci_that_failed_never_takes_back_a_verdict_the_head_has(runner):
-    """A flaky job re-run to red after a green `ci` was reviewed: the published verdict stays, as
-    it was published."""
-    runner.answers[STATUSES] = [_verdict("Changes requested")]
+@pytest.mark.parametrize("ci", ["failure", "cancelled", ""])
+def test_a_commit_that_passed_the_review_cannot_merge_while_its_ci_is_not_green(runner, ci):
+    """`ci` is not a required check here, so a `Passed` that stayed would let a commit merge whose
+    `ci` was run again and ended red. Newest first, as GitHub answers."""
+    runner.answers[STATUSES] = [_verdict("Passed"), _waiting()]
+
+    ran = _resolve(runner, ci=ci)
+
+    assert ran.returncode == 0 and runner.outputs == {"eligible": "false"}
+    assert [status["state"] for status in _statuses_posted(runner)] == ["pending"]
+
+
+@pytest.mark.parametrize("verdict", ["Changes requested", "Inconclusive"])
+def test_a_verdict_that_refuses_the_merge_stays_when_ci_is_red(runner, verdict):
+    runner.answers[STATUSES] = [_verdict(verdict), _waiting()]
 
     ran = _resolve(runner, ci="failure")
 
     assert ran.returncode == 0 and runner.outputs == {"eligible": "false"}
     assert _statuses_posted(runner) == []
+
+
+@pytest.mark.parametrize("verdict", VERDICTS)
+def test_a_verdict_comes_back_when_ci_is_green_again_and_no_model_is_asked(runner, verdict):
+    runner.answers[STATUSES] = [_waiting(), _verdict(verdict), _waiting()]
+    runner.answers[_comments(10)] = [_review_comment(verdict)]
+
+    ran = _resolve(runner)
+
+    assert ran.returncode == 0 and runner.outputs == {"eligible": "false"}
+    [status] = _statuses_posted(runner)
+    assert {key: status[key] for key in ("state", "context", "description")} == _verdict(verdict)
+
+
+def test_a_pass_comes_back_from_the_commits_statuses_and_never_from_a_text(runner):
+    """A comment that says `Passed` over a commit the review asked changes of gives nothing green."""
+    runner.answers[STATUSES] = [_waiting(), _verdict("Changes requested"), _waiting()]
+    runner.answers[_comments(10)] = [_review_comment("Passed")]
+
+    _resolve(runner)
+
+    assert "success" not in [status["state"] for status in _statuses_posted(runner)]
 
 
 def test_a_ci_that_failed_for_a_head_the_pull_request_left_says_nothing(runner):
@@ -2118,7 +2153,7 @@ def test_a_ci_that_ends_green_reviews_the_head_whatever_it_waited_with(runner, h
 
 @pytest.mark.parametrize("verdict", VERDICTS)
 def test_a_re_run_of_a_commit_that_has_its_verdict_starts_no_second_review(runner, verdict):
-    runner.answers[STATUSES] = [_waiting(), _verdict(verdict)][::-1]
+    runner.answers[STATUSES] = [_verdict(verdict), _waiting()]
     runner.answers[_comments(10)] = [_review_comment(verdict)]
 
     ran = _resolve(runner)
