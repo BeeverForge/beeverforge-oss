@@ -327,7 +327,7 @@ class LocalForge:
     # ---- creating a repository (RepositoryCreatingForge) --------------------------------------
 
     def create_repository(self, *, name: str, private: bool = True,
-                          description: str = "") -> tuple[str, bool]:
+                          description: str = "", template: str = "") -> tuple[str, bool]:
         """The context repository, as a BARE repository this installation owns. `(name, created)`.
 
         WHY BARE, and it is not a preference: the knowledge pipeline pushes into a clone's `origin`
@@ -350,6 +350,10 @@ class LocalForge:
         needs to tell "we made you one" from "we found the one you had"."""
         from pathlib import Path
 
+        if template:
+            raise ValueError(
+                f"this machine's local forge cannot create a repository from a template "
+                f"({template!r}) — create it empty and give it its first source")
         answered = str(self.clone_url(name) or "").strip()
         if not answered:
             # NO PATH IS NOT THE CURRENT DIRECTORY (#992). The project's own name answers its

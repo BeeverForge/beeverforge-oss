@@ -104,8 +104,10 @@ MUTATIONS = [
      T + "::test_the_readiness_check_answers_for_it_and_holds_on_the_state_once"),
     # ── the rebase onto #908: the wait names its refusal word
     ("the breakdown's wait names no refusal word", MOD,
-     "            return [WriteResult(ok=False, refusal=NOT_WAITING, waits_for_code=True,\n",
-     "            return [WriteResult(ok=False, waits_for_code=True,\n",
+     "            return [WriteResult(ok=False, refusal=NOT_WAITING, waits_for_code=True,\n"
+     "                                detail=breakdown_waits_for_code(\n",
+     "            return [WriteResult(ok=False, waits_for_code=True,\n"
+     "                                detail=breakdown_waits_for_code(\n",
      "tests/test_every_deliberate_product_refusal_says_why.py"),
     ("no code repository is read as the directory the process stands in", FACT,
      "    if before_its_code(project):\n        raise NoCodeYet(",

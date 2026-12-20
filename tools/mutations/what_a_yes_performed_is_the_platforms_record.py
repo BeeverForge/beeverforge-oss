@@ -100,8 +100,10 @@ MUTATIONS = [
      "        return Already(head)", "        return head"),
 
     ("a breakdown that waits for the code is not marked", CONFIRM,
-     "        return Already(breakdown_waits_for_code(number=number, language=lang))",
-     "        return breakdown_waits_for_code(number=number, language=lang)"),
+     "        return Already(breakdown_wait(project, number, lang)\n"
+     "                       or breakdown_waits_for_code(number=number, language=lang))",
+     "        return (breakdown_wait(project, number, lang)\n"
+     "                or breakdown_waits_for_code(number=number, language=lang))"),
 
     ("a Tech Lead answer given before is not marked", CONFIRM,
      '        return Already(tl_answer_said("already", language=lang, where=already))',

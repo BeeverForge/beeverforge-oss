@@ -7263,6 +7263,10 @@ async def _product_accept(*, project: str, number: str, by: Actor,
 
     if before_its_code(proj):
         return _with_the_breakdown_waiting(accepted, project=proj, number=num)
+    from beeverforge.product.before_code import onboarding_missing_step
+
+    if onboarding_missing_step(proj):
+        return _with_the_breakdown_waiting(accepted, project=proj, number=num)
     return await _with_the_work_filed(accepted, project=proj.name, number=num, by=by, proj=proj)
 
 
@@ -7327,10 +7331,19 @@ async def _product_start(*, project: str, docs_repo: str, by: Actor, provider: o
 
 async def _product_first_source(*, project: str, repo_path: str, by: Actor,
                                 token_env: object = "", board_owner: object = "",
-                                board_number: object = "") -> Outcome:
-    """Give a product that started before its code its code repository (#992): the first entry of
-    `sources:` in its context, then the registry's `repo_path` and axes — and the breakdown needs no
-    other step. `product.before_code.first_source` says why in that order.
+                                board_number: object = "", create: object = False,
+                                template: object = "", language: object = "",
+                                framework: object = "", build: object = "") -> Outcome:
+    """Give a product that started before its code its code repository (#992, #260): the first
+    entry of `sources:` in its context, then the registry's `repo_path` and axes — and the
+    breakdown needs no other step.
+
+    WITH `create` IT MAKES THE REPOSITORY WHEN IT DOES NOT EXIST, in the product's forge
+    organisation, empty or from the `template` the person named; what the repository is to hold
+    (language, framework, build) comes from a document in the product's context or from the
+    person, never guessed, and the plan answers it before anything is decided. Onboarding then
+    runs on the repository (`skip_context`: its context already exists), and the breakdown waits
+    until its box is proven. A second run finds the repository and says so.
 
     THE REQUIREMENTS THAT WAITED ARE NAMED, not broken down here: a breakdown is the product
     owner's to ask for (ADR-0057 D3, `product-owner`), and this act is the operator's. Each one is
@@ -7342,37 +7355,91 @@ async def _product_first_source(*, project: str, repo_path: str, by: Actor,
     found, bad = _project(project)
     if bad:
         return bad
+    making = _said_yes(create)
     try:
-        got = await asyncio.to_thread(
-            before_code.first_source, found.name, repo_path, token_env=str(token_env or ""),
-            board_owner=str(board_owner or ""), board_number=str(board_number or ""))
+        if making:
+            got = await asyncio.to_thread(
+                before_code.create_first_source, found.name, repo_path,
+                token_env=str(token_env or ""), board_owner=str(board_owner or ""),
+                board_number=str(board_number or ""), template=str(template or ""),
+                language=str(language or ""), framework=str(framework or ""),
+                build=str(build or ""))
+        else:
+            got = await asyncio.to_thread(
+                before_code.first_source, found.name, repo_path, token_env=str(token_env or ""),
+                board_owner=str(board_owner or ""), board_number=str(board_number or ""))
     except before_code.Refused as exc:
         return _refused_before_code(exc)
-    listed = ("listed in `sources:` of" if got.listed_now else "already listed in `sources:` of")
-    said = (f"{got.project}'s first source is {got.entry}: {listed} {got.docs_repo}, and recorded "
-            f"as its code repository ({got.repo_path}). Breaking a requirement into cards needs "
-            "no other step now, and every acceptance files its own.")
+    if making:
+        if got.created:
+            said = (f"{got.project}'s code repository was created: {got.entry} ({got.repo_path}) "
+                    f"in its forge's organisation")
+        elif got.found:
+            said = (f"{got.project}'s code repository was found already there: {got.entry} "
+                    f"({got.repo_path})")
+        else:
+            said = f"{got.project}'s code repository is {got.entry} ({got.repo_path})"
+        holds = dict(got.plan.get("holds") or {})
+        shape = (f"from the template {got.template}" if got.template else "empty")
+        said += (f". Plan: {shape}, holding language: {holds.get('language')}, "
+                 f"framework: {holds.get('framework')}, build: {holds.get('build')}")
+        listed = ("listed in `sources:` of" if got.listed_now
+                  else "already listed in `sources:` of")
+        said += f"; {listed} {got.docs_repo} and recorded as its code repository"
+    else:
+        listed = ("listed in `sources:` of" if got.listed_now
+                  else "already listed in `sources:` of")
+        said = (f"{got.project}'s first source is {got.entry}: {listed} {got.docs_repo}, and "
+                f"recorded as its code repository ({got.repo_path}). Breaking a requirement into "
+                "cards needs no other step now, and every acceptance files its own.")
+    onboarding_data: dict = {}
+    if making:
+        from beeverforge.registry import ProjectRegistry
+
+        current = await asyncio.to_thread(lambda: ProjectRegistry().get(found.name))
+        step = await asyncio.to_thread(before_code.onboarding_missing_step, current)
+        if step:
+            onboard_out = await _onboard(project=found.name, by=by, skip_context=True)
+            onboarding_data = dict(onboard_out.data)
+            if onboard_out.ok:
+                said += f". Onboarding: {onboard_out.message}"
+            else:
+                return Outcome(
+                    False, f"{said}. Onboarding did not finish: {onboard_out.message}",
+                    onboard_out.code or FAILED,
+                    {"project": got.project, "repo_path": got.repo_path, "entry": got.entry,
+                     "docs_repo": got.docs_repo, "listed_now": got.listed_now,
+                     "waiting": list(got.waiting), "created": got.created, "found": got.found,
+                     "template": got.template, "holds": dict(got.holds),
+                     "hold_sources": dict(got.hold_sources), "plan": dict(got.plan),
+                     "step": step, "onboarding": onboarding_data, "onboarding_ok": False})
+        else:
+            said += ". Its box is already proven, so onboarding needs nothing more"
     if got.waiting:
         numbers = ", ".join(str(n) for n in got.waiting)
         said += (f" Accepted while it waited: {numbers} — ask for each to be broken down "
                  f"(`beeverforge product break-down {got.project} <number> --yes`).")
     return done(said, project=got.project, repo_path=got.repo_path, entry=got.entry,
-                docs_repo=got.docs_repo, listed_now=got.listed_now, waiting=list(got.waiting))
+                docs_repo=got.docs_repo, listed_now=got.listed_now, waiting=list(got.waiting),
+                created=got.created, found=got.found, template=got.template,
+                holds=dict(got.holds), hold_sources=dict(got.hold_sources),
+                plan=dict(got.plan), onboarding=onboarding_data, onboarding_ok=True)
 
 
 def _with_the_breakdown_waiting(accepted: Outcome, *, project, number: int) -> Outcome:
-    """The acceptance on a product that started before its code (#992): the promise is recorded
-    and its breakdown waits for the code repository its cards would be worked in.
+    """The acceptance on a product that started before its code (#992), or whose created code
+    repository has not had its box proven by onboarding yet (#260): the promise is recorded and
+    its breakdown waits, saying what is missing.
 
     NO ENGINE IS CONNECTED TO, as for a reading of the code (#182): a breakdown that could file
     nothing is not started, and the sentence is the product's own, in the project's language —
-    the one every door into a breakdown says (`voice.breakdown_waits_for_code`). `filed` is in the
+    the one every door into a breakdown says (`before_code.breakdown_wait`). `filed` is in the
     data, empty, and `waits_for_code` is true, so a surface asks one key on every acceptance."""
-    from beeverforge.product.voice import breakdown_waits_for_code
+    from beeverforge.product.before_code import breakdown_wait
 
     data = {**accepted.data, "project": getattr(project, "name", ""), "number": number,
             "filed": [], "nothing_to_build": False, "waits_for_code": True}
-    said = breakdown_waits_for_code(number=number, language=getattr(project, "language", None))
+    said = breakdown_wait(project, number, getattr(project, "language", None))
     return done(f"{accepted.message} {said}", **data)
 
 
@@ -7705,6 +7772,11 @@ async def _product_break_down(*, project: str, number: str, by: Actor,
     via = getattr(by, "via", "") or "api"
     if not await asyncio.to_thread(lambda: may_act(proj, by.id, via=via)):
         return refused(DENIED, unauthorized_message(proj), project=proj.name, number=num)
+    from beeverforge.product.before_code import breakdown_wait
+
+    waiting = await asyncio.to_thread(breakdown_wait, proj, num, getattr(proj, "language", None))
+    if waiting:
+        return refused(CONFLICT, waiting, project=proj.name, number=num)
     ctx = await asyncio.to_thread(module.context)
     if not ctx.available:
         return refused(UNAVAILABLE, ctx.reason or "the product corpus could not be read.",
@@ -15583,22 +15655,36 @@ CATALOG: dict[str, ActionSpec] = {
         ActionSpec(
             name="product_first_source",
             summary="give a product that started before its code its code repository — the "
-                    "first entry of `sources:` and the registry's, so the breakdown starts",
+                    "first entry of `sources:` and the registry's, creating it when `create` "
+                    "asks and onboarding it, so the breakdown starts once its box is proven",
             run=_product_first_source,
-            refuses=(INVALID, NOT_FOUND, CONFLICT, UNAVAILABLE),
+            refuses=(INVALID, NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),
             required=("project", "repo_path"),
-            optional=("token_env", "board_owner", "board_number"),
+            optional=("token_env", "board_owner", "board_number", "create", "template",
+                      "language", "framework", "build"),
             needs_code=False,
             # IT GIVES A PROJECT ITS CODE REPOSITORY in the registry — the installation's (#741),
             # written through `product/before_code.py` like the start above
             installation=True,
             params={
-                "repo_path": "the code repository: its clone URL, or a path on this machine",
+                "repo_path": "the code repository: its clone URL, a path on this machine, or the "
+                             "name to create when `create` is true",
                 "token_env": "the name of the environment variable holding this project's "
                              "credential, when it is not the one its context is read with",
                 "board_owner": "who owns its board on the tracker, when the tracker's boards "
                                "have an owner",
                 "board_number": "its board's number, when the tracker numbers its boards",
+                "create": "`true` to create the code repository in the product's forge "
+                          "organisation when it does not exist — consequential, so it is asked "
+                          "for; it is empty or from `template`, and onboarding then runs on it",
+                "template": "the repository template to create it from (`owner/name`), when it "
+                            "is not empty",
+                "language": "the programming language the repository is to hold, when no document "
+                            "in the product's context says so",
+                "framework": "the framework the repository is to hold, when no document in the "
+                             "product's context says so",
+                "build": "how the repository builds, when no document in the product's context "
+                         "says so",
             },
         ),
         ActionSpec(

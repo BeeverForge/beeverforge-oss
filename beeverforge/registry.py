@@ -198,6 +198,9 @@ def _given_its_code(raw: dict, name: str, project: Project) -> dict:
     docs_repo = getattr(getattr(project, "product", None), "docs_repo", "") or ""
     if docs_repo and isinstance(entry.get("product"), dict):
         entry["product"] = {**entry["product"], "docs_repo": docs_repo}
+    if getattr(getattr(project, "product", None), "awaiting_box_proof", False) and isinstance(
+            entry.get("product"), dict):
+        entry["product"] = {**entry["product"], "awaiting_box_proof": True}
     would_be = [Project(**other) for key, other in raw.items() if key != name]
     spanning = spanning_installations([*would_be, Project(**entry)])
     if spanning:
