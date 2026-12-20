@@ -384,10 +384,10 @@ MUTATIONS = [
 
     ("a click on an expired proposal records the person's approve after the factory's expired "
      "(#274)", "beeverforge/api/app.py",
-     '            with _readable_store("retire that question"):\n'
-     '                if token in [q.token for q in channel.pending(project)]:\n'
-     '                    channel.answer(project, token=token, answer=EXPIRED)\n',
-     '            channel.answer(project, token=token, answer=answer, by=by)\n',
+     '                with _readable_store("retire that question"):\n'
+     '                    if token in [q.token for q in channel.pending(project)]:\n'
+     '                        channel.answer(project, token=token, answer=EXPIRED)\n',
+     '                channel.answer(project, token=token, answer=answer, by=by)\n',
      "tests/test_the_panel_is_a_channel.py"),
 
     # RE-PINNED 2026-09-24: moved to engine.py

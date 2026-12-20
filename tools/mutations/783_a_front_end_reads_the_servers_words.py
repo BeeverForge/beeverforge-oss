@@ -71,8 +71,8 @@ MUTATIONS = [
      '    return {"brand": "BeeverForge", **server_words()}\n'),
 
     ("a product credential is refused the words its own room is drawn with", APP,
-     '_UNSCOPED_ROUTES = ("/api/whoami", VOCABULARY_PATH)',
-     '_UNSCOPED_ROUTES = ("/api/whoami",)'),
+     '_UNSCOPED_ROUTES = ("/api/whoami", VOCABULARY_PATH, "/api/v1/may")',
+     '_UNSCOPED_ROUTES = ("/api/v1/may",)'),
 
     ("the name of the stream's last event is left out", APP,
      # re-pinned for #1335: the words carry the requirement statuses beside it

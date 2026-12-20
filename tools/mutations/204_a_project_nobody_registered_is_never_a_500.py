@@ -45,8 +45,8 @@ MUTATIONS = [
      "    path = events_file(ProjectRegistry().get(project), issue)"),
 
     ("the answer to a staged proposal forgets the refusal", APP,
-     "        proj = _project_or_404(project)\n        code, sentence",
-     "        proj = ProjectRegistry().get(project)\n        code, sentence"),
+     "            proj = _project_or_404(project)\n            code, sentence",
+     "            proj = ProjectRegistry().get(project)\n            code, sentence"),
 
     # ── the sweep is not a list ──────────────────────────────────────────────────────────────────
     # RE-PINNED 2026-09-24 (#267 slice 3): the loops are read through the agenda's filter now

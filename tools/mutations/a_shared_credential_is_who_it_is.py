@@ -94,6 +94,10 @@ MUTATIONS = [
 
     ("the audit line no longer prints the label",
      _ACTIONS,
-     '             f" label={label!r}" if label else "", outcome.ok, outcome.code or "-",\n',
-     '             "", outcome.ok, outcome.code or "-",\n', _LABEL_TEST),
+     '        log.info("action=%s by=%s%s ok=%s code=%s params=%s", key, by,\n'
+     '                 f" label={label!r}" if label else "", outcome.ok, outcome.code or "-",\n'
+     '                 _loggable(key, params, outcome))\n',
+     '        log.info("action=%s by=%s%s ok=%s code=%s params=%s", key, by,\n'
+     '                 "", outcome.ok, outcome.code or "-",\n'
+     '                 _loggable(key, params, outcome))\n', _LABEL_TEST),
 ]

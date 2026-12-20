@@ -30,7 +30,7 @@ MUTATIONS = [
      "| GET | `/api/board/{project}` | floor;", "| GET | `/api/board/{project}` | product;"),
     ("the gate's area moves and the contract is not told", APP,
      # re-pinned for #783: the vocabulary is every credential's too
-     '_UNSCOPED_ROUTES = ("/api/whoami", VOCABULARY_PATH)', "_UNSCOPED_ROUTES = ()"),
+     '_UNSCOPED_ROUTES = ("/api/whoami", VOCABULARY_PATH, "/api/v1/may")', '_UNSCOPED_ROUTES = ()'),
 
     # 2. the page
     ("the default front end calls an address the contract does not list", PAGE,

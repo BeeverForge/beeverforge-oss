@@ -61,10 +61,8 @@ MUTATIONS = [
      "            pass"),
 
     ("the upload is read past its limit", APP,
-     "        if len(body) > limit:\n            return JSONResponse({\"ok\": False, \"message\": "
-     "f\"{files.clean_name(name)} is larger \"",
-     "        if False:\n            return JSONResponse({\"ok\": False, \"message\": "
-     "f\"{files.clean_name(name)} is larger \""),
+     "        if len(body) > limit:\n            said = (f\"{files.clean_name(name)} is larger than the \"",
+     "        if False:\n            said = (f\"{files.clean_name(name)} is larger than the \""),
 
     ("a file is served back as a page", APP,
      '    return Response(content=data, media_type=image or "application/octet-stream", headers={',

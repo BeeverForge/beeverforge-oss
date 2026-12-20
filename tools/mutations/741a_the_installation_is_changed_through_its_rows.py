@@ -85,7 +85,8 @@ MUTATIONS = [
      "    if False:", SHARED),
     ("the installation's refusal says the credential was scoped away from an area, so a front "
      "end sends it to a credential of another area that will not do either", ACTIONS,
-     "            reason=NOT_THE_INSTALLATIONS,\n", "            reason=OUT_OF_SCOPE,\n", SHARED),
+     "        return Admission(False, NOT_THE_INSTALLATIONS, (",
+     "        return Admission(False, OUT_OF_SCOPE, (", SHARED),
     ("revoking a person needs no admin, so a chat user outside `admins` takes people off the "
      "deployment", CATALOG,
      '            required=("person",),\n            installation=True,\n'
