@@ -51,6 +51,29 @@ def test_a_manifest_that_asks_for_it_gets_a_note_the_verdict_repeats(asks, name)
     assert not _line(Manifest.model_validate(asks)).note, "the forge offers it"
 
 
+def test_the_printed_verdict_repeats_the_note(tmp_path, monkeypatch):
+    from typer.testing import CliRunner
+
+    from beeverforge.cli import app
+
+    monkeypatch.setenv("BEEVERFORGE_REGISTRY", str(tmp_path / "registry.yaml"))
+    runner = CliRunner()
+    assert runner.invoke(app, ["project", "add", "demo", str(tmp_path)]).exit_code == 0
+    pinned = a_fully_pinned_probe_set(forge_limits=_azure_limits)
+    asks = pinned.manifest().model_copy(update={
+        "merge_policy": "auto", "merge_verified_by": "opus/review"})
+    monkeypatch.setattr(doctor, "probes_for",
+                        lambda _p: dataclasses.replace(pinned, manifest=lambda: asks))
+
+    result = runner.invoke(app, ["doctor", "demo"])
+
+    assert result.exit_code == 0, result.output
+    said = _line(asks, forge_limits=_azure_limits).note
+    assert said and CAPABILITIES["named_check"].what in said
+    tail = result.output.split("OK — 'demo' can run a ticket", 1)[1]
+    assert f"  · {said}" in tail, tail
+
+
 def test_the_doctor_says_when_an_adapter_declares_nothing():
     assert "declares no `capabilities`" in _line(forge_limits=lambda: ("Acme", [], False)).message
 

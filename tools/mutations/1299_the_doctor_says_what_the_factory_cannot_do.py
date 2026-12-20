@@ -30,4 +30,6 @@ MUTATIONS = [
      "tests/test_the_doctor_names_the_gates_only_a_person_settles.py",
      '    assert merge_gates_of(f, "main") == []\n', "    assert True\n",
      CONTRACT),
+    ("the closing verdict does not repeat the note", "beeverforge/cli.py",
+     '                typer.echo(f"  · {line[\'note\']}")\n', "                pass\n"),
 ]
