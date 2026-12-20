@@ -494,9 +494,12 @@ def scoped_command(command: str) -> str:
     reach. It answers only for a gate it fully understands: optional `NAME=value` words and plain
     `x &&` commands before one pytest, then pytest's own arguments up to the end or the first
     `&&`, `||`, `;`, `|` or redirection; anything else, and a gate that runs no pytest, gives "".
-    The text before the option is kept as written, quotes and expansions included, and a file
+    The text before the option is kept as written, quotes and expansions included, on one line: a
+    backslash followed by a newline is one space, and any other newline is not understood; a file
     descriptor directly before a redirection goes with the redirection."""
-    own = _scoped_own(command)
+    if not _one_line(command):
+        return ""
+    own = _scoped_own(_normalized(command)[0])
     return f"{own} --tests-for <file or module>" if own is not None else ""
 
 

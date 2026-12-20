@@ -89,6 +89,11 @@ MUTATIONS = [
      "    if not words or not spans:\n        return None\n",
      "tests/test_an_agents_session_runs_no_whole_suite.py"
      "::test_a_disagreement_between_the_two_word_readers_is_refused"),
+    ("a gate written over two lines is not joined before it is shown", HOST,
+     "    own = _scoped_own(_normalized(command)[0])\n",
+     "    own = _scoped_own(command)\n",
+     "tests/test_an_agents_session_runs_no_whole_suite.py"
+     "::test_every_command_the_brief_and_the_refusal_print_is_runnable"),
 
     # ── 3: the cap ────────────────────────────────────────────────────────────────────────────
     ("there is no cap", HOST,

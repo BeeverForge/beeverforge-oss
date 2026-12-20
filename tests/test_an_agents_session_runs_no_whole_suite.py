@@ -39,6 +39,67 @@ from tests.test_walking_skeleton import (
 GATE = f"{PYTEST} -q -n 1 -m 'not slow'"
 SCOPED = f"{GATE} --tests-for <file or module>"
 
+SCOPED_SHAPES = [
+    ("pytest -q -n 1 -m 'a or (b|c)'", "pytest -q -n 1 -m 'a or (b|c)' --tests-for"),
+    ("cd api && pytest -q && ./more", "cd api && pytest -q --tests-for"),
+    ("pytest -q -n 1 -m 'not slow' && coverage report",
+     "pytest -q -n 1 -m 'not slow' --tests-for"),
+    ("pytest -q 2>&1 | tail -5", "pytest -q --tests-for"),
+    ("pytest -q 2>err.log", "pytest -q --tests-for"),
+    ('cd "$APP" && pytest -q && x', 'cd "$APP" && pytest -q --tests-for'),
+    ("pytest --cov=x --cov-fail-under=80 && coverage report",
+     "pytest --cov=x --cov-fail-under=80 --no-cov --tests-for"),
+    ("pytest --cov=x --cov-fail-under=80", "pytest --cov=x --cov-fail-under=80 --no-cov --tests-for"),
+    ("uv run pytest -q \\\n  -n 1\n", "uv run pytest -q    -n 1 --tests-for"),
+    ("npm test", "")]
+
+UNDERSTOOD_SHAPES = [
+    ("pytest -q", "pytest -q"),
+    ("pytest -q -n 1 -m 'a or (b|c)'", "pytest -q -n 1 -m 'a or (b|c)'"),
+    ("python -m pytest", "python -m pytest"),
+    ("/x/.venv/bin/python -m pytest -p no:cacheprovider -q -n 1 -m 'not slow'",
+     "/x/.venv/bin/python -m pytest -p no:cacheprovider -q -n 1 -m 'not slow'"),
+    ("uv run pytest -q \\\n  -n 1\n", "uv run pytest -q    -n 1"),
+    ("FOO=1 python -m pytest -q", "FOO=1 python -m pytest -q"),
+    ("cd api && pytest -q", "cd api && pytest -q"),
+    ("cd api && cd sub && pytest -q", "cd api && cd sub && pytest -q"),
+    ("NAME=v cd api && pytest -q", "NAME=v cd api && pytest -q"),
+    ("cd api && pytest -q && ./more", "cd api && pytest -q"),
+    ("pytest -q -n 1 -m 'not slow' && coverage report", "pytest -q -n 1 -m 'not slow'"),
+    ('cd "$APP" && pytest -q && x', 'cd "$APP" && pytest -q'),
+    ("pytest -q 2>&1 | tail -5", "pytest -q"),
+    ("pytest -q 2>err.log", "pytest -q"),
+    ("pytest -q 2>&1", "pytest -q"),
+    ("pytest -q 2>/dev/null && echo ok", "pytest -q"),
+    ("pytest -q > out.txt", "pytest -q"),
+    ("pytest -q; echo hi", "pytest -q"),
+    ("pytest -q || echo hi", "pytest -q"),
+    ("pytest tests/unit", "pytest tests/unit"),
+    ("pytest -q -k 'a && b'", "pytest -q -k 'a && b'"),
+    ("pytest -q -k '&&'", "pytest -q -k '&&'"),
+    ("pytest -q '2'>x", "pytest -q '2'"),
+    ("pytest --cov=x --cov-fail-under=80 && coverage report",
+     "pytest --cov=x --cov-fail-under=80 --no-cov"),
+    ("pytest --cov=x --cov-fail-under=80", "pytest --cov=x --cov-fail-under=80 --no-cov"),
+]
+
+REFUSED_SHAPES = [
+    "(cd api && pytest -q)",
+    "{ cd api && pytest -q; }",
+    "pytest -q $(echo x)",
+    "pytest -q `echo x`",
+    "pytest -q <<EOF\nx\nEOF",
+    "pytest -q\necho hi",
+    "if true; then pytest -q; fi",
+    "for f in a; do pytest -q; done",
+    "while true; do pytest -q; done",
+    "sh -c 'pytest -q'",
+    "pytest -q && pytest -q test_1.py",
+    "pytest -q \\ \n",
+    "pytest -q &",
+    "npm test",
+]
+
 SHOP = {
     "shop/__init__.py": "", "shop/pricing.py": "TOTAL = 1\n", "shop/alone.py": "",
     "tests/unit/test_total.py": "from shop.pricing import TOTAL\ndef test_total(): assert TOTAL\n",
@@ -140,69 +201,13 @@ def test_a_file_no_test_is_known_to_cover_runs_nothing_and_says_so(
     assert _started(tmp_path) == []
 
 
-@pytest.mark.parametrize("gate, scoped", [
-    ("pytest -q -n 1 -m 'a or (b|c)'", "pytest -q -n 1 -m 'a or (b|c)' --tests-for"),
-    ("cd api && pytest -q && ./more", "cd api && pytest -q --tests-for"),
-    ("pytest -q -n 1 -m 'not slow' && coverage report",
-     "pytest -q -n 1 -m 'not slow' --tests-for"),
-    ("pytest -q 2>&1 | tail -5", "pytest -q --tests-for"),
-    ("pytest -q 2>err.log", "pytest -q --tests-for"),
-    ('cd "$APP" && pytest -q && x', 'cd "$APP" && pytest -q --tests-for'),
-    ("pytest --cov=x --cov-fail-under=80 && coverage report",
-     "pytest --cov=x --cov-fail-under=80 --no-cov --tests-for"),
-    ("pytest --cov=x --cov-fail-under=80", "pytest --cov=x --cov-fail-under=80 --no-cov --tests-for"),
-    ("uv run pytest -q \\\n  -n 1\n", "uv run pytest -q \\\n  -n 1 --tests-for"),
-    ("npm test", "")])
+@pytest.mark.parametrize("gate, scoped", SCOPED_SHAPES)
 def test_the_scoped_command_is_the_gates_own(gate, scoped):
     assert session_tests.scoped_command(gate) == (scoped and f"{scoped} <file or module>")
 
 
 def test_the_scoped_command_is_answered_only_for_gates_it_understands():
-    understood = [
-        ("pytest -q", "pytest -q"),
-        ("pytest -q -n 1 -m 'a or (b|c)'", "pytest -q -n 1 -m 'a or (b|c)'"),
-        ("python -m pytest", "python -m pytest"),
-        ("/x/.venv/bin/python -m pytest -p no:cacheprovider -q -n 1 -m 'not slow'",
-         "/x/.venv/bin/python -m pytest -p no:cacheprovider -q -n 1 -m 'not slow'"),
-        ("uv run pytest -q \\\n  -n 1\n", "uv run pytest -q \\\n  -n 1"),
-        ("FOO=1 python -m pytest -q", "FOO=1 python -m pytest -q"),
-        ("cd api && pytest -q", "cd api && pytest -q"),
-        ("cd api && cd sub && pytest -q", "cd api && cd sub && pytest -q"),
-        ("NAME=v cd api && pytest -q", "NAME=v cd api && pytest -q"),
-        ("cd api && pytest -q && ./more", "cd api && pytest -q"),
-        ("pytest -q -n 1 -m 'not slow' && coverage report", "pytest -q -n 1 -m 'not slow'"),
-        ('cd "$APP" && pytest -q && x', 'cd "$APP" && pytest -q'),
-        ("pytest -q 2>&1 | tail -5", "pytest -q"),
-        ("pytest -q 2>err.log", "pytest -q"),
-        ("pytest -q 2>&1", "pytest -q"),
-        ("pytest -q 2>/dev/null && echo ok", "pytest -q"),
-        ("pytest -q > out.txt", "pytest -q"),
-        ("pytest -q; echo hi", "pytest -q"),
-        ("pytest -q || echo hi", "pytest -q"),
-        ("pytest tests/unit", "pytest tests/unit"),
-        ("pytest -q -k 'a && b'", "pytest -q -k 'a && b'"),
-        ("pytest -q -k '&&'", "pytest -q -k '&&'"),
-        ("pytest -q '2'>x", "pytest -q '2'"),
-        ("pytest --cov=x --cov-fail-under=80 && coverage report",
-         "pytest --cov=x --cov-fail-under=80 --no-cov"),
-        ("pytest --cov=x --cov-fail-under=80", "pytest --cov=x --cov-fail-under=80 --no-cov"),
-    ]
-    refused = [
-        "(cd api && pytest -q)",
-        "{ cd api && pytest -q; }",
-        "pytest -q $(echo x)",
-        "pytest -q `echo x`",
-        "pytest -q <<EOF\nx\nEOF",
-        "pytest -q\necho hi",
-        "if true; then pytest -q; fi",
-        "for f in a; do pytest -q; done",
-        "while true; do pytest -q; done",
-        "sh -c 'pytest -q'",
-        "pytest -q && pytest -q test_1.py",
-        "pytest -q \\ \n",
-        "pytest -q &",
-        "npm test",
-    ]
+    understood, refused = UNDERSTOOD_SHAPES, REFUSED_SHAPES
     assert len(understood) + len(refused) >= 25
     for gate, before in understood:
         answer = session_tests.scoped_command(gate)
@@ -223,6 +228,59 @@ def test_the_scoped_command_is_answered_only_for_gates_it_understands():
         assert "tests/test_x.py" in words[start + 1:end], (gate, words)
     for gate in refused:
         assert session_tests.scoped_command(gate) == "", gate
+
+
+def _printed_in_brief(repo: Path, gate: str) -> list[str]:
+    manifest = Manifest(validate={"test": gate})
+    said = section(ticket_brief(build_context(manifest, repo, TICKET)))
+    return [line[3:-1] for line in said.splitlines()
+            if line.startswith("  `") and line.endswith("`")]
+
+
+def _printed_in_refusal(out: str) -> list[str]:
+    _, _, rest = out.partition("files you changed, run\n  ")
+    chunk, _, _ = rest.partition("\nor name test files")
+    return [line for line in chunk.splitlines()
+            if line.strip() and not line.lstrip().startswith("(the project's")]
+
+
+def test_every_command_the_brief_and_the_refusal_print_is_runnable(project, tmp_path):
+    """A gate written over two lines is joined before it is shown (#1125). The rendered brief and
+    the refusal print one command for each of the whole table of shapes: it passes `bash -n` and,
+    for an understood gate, its shell words are the gate's own arguments plus `--tests-for`."""
+    inner = WorktreeSandbox(root=tmp_path / "wt")
+    ws = inner.prepare(repo_path=project, base_branch="main", branch="b0")
+    for gate, before in UNDERSTOOD_SHAPES:
+        rendered = _printed_in_brief(project, gate)
+        assert rendered == [" ".join(f"{before} --tests-for <file or module>".split())], gate
+        runnable = rendered[0].replace("<file or module>", "tests/test_x.py")
+        assert subprocess.run(["bash", "-n", "-c", runnable]).returncode == 0, (gate, runnable)
+        assert (session_tests._words(runnable)
+                == [*session_tests._words(before), "--tests-for", "tests/test_x.py"]), gate
+        box = session_tests.for_the_agent(inner, Manifest(validate={"test": gate}))
+        rc, out = box.run(workspace=ws, command=f"{PYTEST} -q -n 4", timeout=120)
+        assert rc == 4, (gate, out)
+        refused = _printed_in_refusal(out)
+        assert refused == [f"{before} --tests-for <file or module>"], (gate, refused)
+        runnable = refused[0].replace("<file or module>", "tests/test_x.py")
+        assert subprocess.run(["bash", "-n", "-c", runnable]).returncode == 0, (gate, runnable)
+        assert (session_tests._words(runnable)
+                == [*session_tests._words(before), "--tests-for", "tests/test_x.py"]), gate
+    for gate in REFUSED_SHAPES:
+        rendered = _printed_in_brief(project, gate)
+        box = session_tests.for_the_agent(inner, Manifest(validate={"test": gate}))
+        if box is inner:
+            assert rendered == [], gate
+            continue
+        assert rendered == ["pytest --tests-for <file or module>"], (gate, rendered)
+        runnable = rendered[0].replace("<file or module>", "tests/test_x.py")
+        assert subprocess.run(["bash", "-n", "-c", runnable]).returncode == 0, (gate, runnable)
+        rc, out = box.run(workspace=ws, command=f"{PYTEST} -q -n 4", timeout=120)
+        assert rc == 4, (gate, out)
+        refused = _printed_in_refusal(out)
+        assert refused == ["pytest --tests-for <file or module>"], (gate, refused)
+        runnable = refused[0].replace("<file or module>", "tests/test_x.py")
+        assert subprocess.run(["bash", "-n", "-c", runnable]).returncode == 0, (gate, runnable)
 
 
 def test_a_disagreement_between_the_two_word_readers_is_refused(monkeypatch):
