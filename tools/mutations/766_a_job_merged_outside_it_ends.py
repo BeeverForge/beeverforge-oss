@@ -72,8 +72,10 @@ MUTATIONS = [
      '        if status != "merged":\n', CLOSED),
 
     ("the job ends on a merge made outside it and the card is not settled", WORKFLOW,
-     "            await self._settle(params, JobState.DONE, note)\n",
-     "            pass\n", MERGED),
+     "        note = after_merge.watching_a_deploy(cfg) if cfg else after_merge.NOTHING_FOLLOWS\n"
+     "        await self._settle(params, JobState.DONE, note)\n",
+     "        note = after_merge.watching_a_deploy(cfg) if cfg else after_merge.NOTHING_FOLLOWS\n"
+     "        pass\n", MERGED),
 
     ("the note does not say who merged the pull request", WORKFLOW,
      '        by = f" by {who}" if who else " by an account the forge does not name"\n',
