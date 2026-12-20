@@ -49,6 +49,11 @@ MUTATIONS = [
      '    ("beeverforge.observability.board_publication", "MODEL"),\n', ""),
     ("a published read model added to the code without the contract is not caught", DELIVERY,
      "", 'MODEL = "planted"\n'),
+    ("the actions route serves parameters the contract does not have", "beeverforge/api/app.py",
+     '        {"name": s.name, "summary": s.summary, "required": list(s.required),\n'
+     '         "optional": list(s.optional), "needs_admin": s.needs_admin,',
+     '        {"name": s.name, "summary": s.summary, "required": list(s.required),\n'
+     '         "optional": [], "needs_admin": s.needs_admin,'),
     ("the credential names are left out", CONTRACT,
      '    credentials = sorted(name for name in read if environ.holds_a_credential(name))',
      "    credentials = []"),

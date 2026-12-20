@@ -70,7 +70,6 @@ def actions_section() -> dict[str, dict[str, object]]:
             "required": list(spec.required),
             "optional": list(spec.optional),
             "refusals": list(actions.reasons(name)),
-            "scope": spec.scope,
             "needs_admin": spec.needs_admin,
             "installation": spec.installation,
         }

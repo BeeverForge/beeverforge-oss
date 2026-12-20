@@ -17,7 +17,6 @@ is attached to every GitHub Release as `integration-contract.json`, and carries:
       "required": ["project", "issue"],
       "optional": ["choice"],
       "refusals": ["bad_parameters", "bad_ref", "not_found", "conflict", "unavailable", "failed"],
-      "scope": "floor",
       "needs_admin": true,
       "installation": false
     }
@@ -37,7 +36,7 @@ The example is abridged: the committed file holds every entry. Its shape is:
 |---|---|
 | `schema` | the file's shape (`beeverforge.integration-contract/1`), so a reader can tell a later shape apart |
 | `release` | the package version this file describes; it is generated from `beeverforge.__version__` |
-| `actions` | every catalogued action, with its `required` and `optional` parameters, every refusal reason it can answer in `data.reason` (`refusals`), its `scope`, whether it needs an admin, and whether it changes the installation itself |
+| `actions` | every catalogued action, with its `required` and `optional` parameters, every refusal reason it can answer in `data.reason` (`refusals`), whether it needs an admin, and whether it changes the installation itself |
 | `read_models` | the read models the engine publishes through the metrics/event sink: `floor`, `jobs`, `attention`, `decisions`, `work_history`, `board`, `change_requests`, `releases` |
 | `checks` | the health checks `GET /api/v1/health` publishes: `factory` and `project`, each with the check names of [`health.md`](health.md) |
 | `credentials` | the credential environment-variable names the code reads — names only, never a value |
