@@ -29,7 +29,19 @@ served tree keeps it as it is while a marked worktree still stands on disk, sayi
 `BEEVERFORGE_CACHE_HELD`. Git deletes the marker with the admin directory on `worktree remove` and
 `prune`, and a marker older than its bound (`gitworktrees.JOB_MARKER_MAX_AGE`: a day, or the
 configured job ceiling plus a margin when that is longer) stops holding, said as
-`BEEVERFORGE_CACHE_HOLD_EXPIRED`. A held key is served at its old commit until then.
+`BEEVERFORGE_CACHE_HOLD_EXPIRED`.
+
+A KEY HAS TWO SERVED PLACES, SO OVERLAPPING JOBS CANNOT HOLD IT FOR EVER (#93). Each hold is
+bounded, and the holds together were not: with two jobs at once one always stood on the tree while
+there was work waiting, and the manifest read from it stayed at the commit it had when the work
+began. Measured with 40 jobs of 10 to 60 minutes waiting (`tools/measure_how_long_a_key_is_held.py`,
+virtual time, the real cache and box): the last jobs were handed a tree the base had moved past
+587 minutes before with two at once, 375 with three and 125 with eight. So a sync that finds
+`<root>/<key>` held publishes at `<root>/.beside/<key>` and answers that. The next jobs start there
+and the first place drains; with both held the newer one is answered, so the other still drains.
+The same runs then gave 0, 25 and 31 minutes, and no tree can be behind for longer than the jobs
+already on it run. The sparse cache keeps one place: a product turn holds it for minutes, and its
+views name the place they stand on.
 
 THE CREDENTIAL NEVER RESTS IN THE CHECKOUT. `git clone <url-with-token>` persists that URL in
 `.git/config`, and agents DO run over this cache — the pre-flight sizer explores it. A sizer reads
@@ -128,6 +140,9 @@ _MASTERS_DIRNAME = ".masters"
 _STAGING_DIRNAME = ".staging"
 _TRASH_DIRNAME = ".trash"
 _LOCKS_DIRNAME = ".locks"
+#: A key's second served place, used while jobs stand on the first (#93). The directory's own name
+#: stays the key, which is what a log, a worktree's path and a person read.
+_BESIDE_DIRNAME = ".beside"
 #: Where a sparse key remembers when it was last brought up, for which branch and over which
 #: commit: the freshness window of `SparseRepoCache` (#369). Beside the locks, so every process on
 #: the root reads it.
@@ -159,6 +174,18 @@ def _key_lock(root: Path, key: str) -> FileLock:
     still queues one process's threads (`util/filelock.py`). Per key, so a product's sources still
     sync at once."""
     return FileLock(Path(root) / _LOCKS_DIRNAME / f"{key}.lock")
+
+
+def served_places(root: Path, key: str) -> tuple[Path, Path]:
+    """Where `key` may be served from: its own place, then the one used while jobs stand on that
+    (#93)."""
+    return Path(root) / key, Path(root) / _BESIDE_DIRNAME / key
+
+
+def served_lock(served: Path) -> FileLock:
+    """The key's lock for a checkout at either of its places."""
+    root = served.parent
+    return _key_lock(root.parent if root.name == _BESIDE_DIRNAME else root, served.name)
 
 
 def _scrub(text: str) -> str:
@@ -439,10 +466,10 @@ class RepoCache:
         message about reachability. `clone_for_proposal` already had this parameter and says the
         same thing; the cache did not, so the two answers to one question disagreed.
 
-        The returned path is STABLE across syncs, and its content is only ever replaced by an
-        atomic swap — a caller still reading the tree a previous sync returned is never reset,
-        cleaned, or deleted underneath. And no swap happens while a running job's worktree stands
-        on the served tree (`_needs_publish`): the tree is then returned at its old commit.
+        The returned path is one of the key's two places (`served_places`), and its content is only
+        ever replaced by an atomic swap — a caller still reading the tree a previous sync returned
+        is never reset, cleaned, or deleted underneath. And no swap happens while a running job's
+        worktree stands on that tree (`_needs_publish`): the other place is then returned.
 
         `project` is only a cache key, so one project may keep several checkouts under distinct
         keys (its code, its documentation repo) without them colliding."""
@@ -461,7 +488,6 @@ class RepoCache:
             return None
 
     def _sync(self, project: str, clone_url: str, base_branch: str) -> Path | None:
-        served = self.root / project
         master = self.root / _MASTERS_DIRNAME / project
         # UNNAMED IS ASKED OF THE REMOTE, not of the checkout. `_reset` needs a name for its
         # refspec, and taking that name from the existing tree made "the repository's own default"
@@ -509,9 +535,22 @@ class RepoCache:
                 return None
             _mark_the_master(master)
             _scrub_remote(master, clone_url)
-        if self._needs_publish(served, master):
-            self._publish(project, served, master)
-        return served
+        return self._serve(project, master)
+
+    def _serve(self, project: str, master: Path) -> Path:
+        """The place of `project` that stands at the master's commit, published there when it has
+        to be; or, with a running job on each, the one published last (#93).
+
+        THE SECOND IS ASKED ONLY WHEN THE FIRST IS HELD, so a key nobody overlaps on has one tree,
+        as before. With both held every new job goes to the same one, the newer, and the other
+        loses its jobs one by one: neither is behind for longer than the jobs already on it run."""
+        places = served_places(self.root, project)
+        for place in places:
+            if self._needs_publish(place, master):
+                self._publish(project, place, master)
+            if not self.held:
+                return place
+        return max(places, key=lambda place: place.stat().st_mtime)
 
     def _needs_publish(self, served: Path, master: Path) -> bool:
         """Whether the served snapshot must be replaced: absent, corrupt, behind the master's
@@ -625,6 +664,8 @@ class RepoCache:
             os.rename(served, slot)
             os.utime(slot)  # rename keeps the dir's old mtime; purge ages by arrival, not creation
             self._bound_displaced(project, trash_root)
+        served.parent.mkdir(parents=True, exist_ok=True)
+        os.utime(stage)     # when it was published, not the master's own mtime (`_serve`)
         os.rename(stage, served)
 
     def _say_linkless(self, exc: OSError) -> None:

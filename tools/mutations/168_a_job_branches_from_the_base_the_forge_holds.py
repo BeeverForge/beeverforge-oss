@@ -29,7 +29,8 @@ MACHINE = "beeverforge/orchestrator/machine.py"
 
 MUTATIONS = [
     ("THE DEFECT ITSELF: a new job is cut from the local base and the forge is never asked", BOX,
-     "        if not keep and remote_url and not _is_this_repo(remote_url, repo_path):\n",
+     # RE-PINNED 2026-12-19 (#454): `keep` is `_added`'s answer
+     "        if not kept and remote_url and not _is_this_repo(remote_url, repo_path):\n",
      "        if False:\n"),
 
     # RE-PINNED 2026-09-27 (review of #355): the fetch's success is now named `read`, so that a
@@ -63,11 +64,11 @@ MUTATIONS = [
      "        rc, out = _run([\"git\", \"-C\", wp, \"rev-parse\", base])\n"),
 
     ("a caller that names no forge is sent to `origin`", BOX,
-     "        if not keep and remote_url and not _is_this_repo(remote_url, repo_path):\n"
+     "        if not kept and remote_url and not _is_this_repo(remote_url, repo_path):\n"
      "            base_commit = self._read_the_forges_base(\n"
      "                repo_path=repo_path, wt=wt, base_branch=base_branch, branch=branch,\n"
      "                remote_url=remote_url,",
-     "        if not keep and not _is_this_repo(remote_url, repo_path):\n"
+     "        if not kept and not _is_this_repo(remote_url, repo_path):\n"
      "            base_commit = self._read_the_forges_base(\n"
      "                repo_path=repo_path, wt=wt, base_branch=base_branch, branch=branch,\n"
      "                remote_url=remote_url or \"origin\","),

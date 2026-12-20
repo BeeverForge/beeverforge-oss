@@ -402,12 +402,12 @@ def _registered_at(checkout: Path):
     worker's cache serves for it — or None."""
     from beeverforge.factory import looks_like_a_clone_url
     from beeverforge.registry import ProjectRegistry
-    from beeverforge.runtime.repo_cache import default_root
+    from beeverforge.runtime.repo_cache import default_root, served_places
 
     here = checkout.resolve()
     for project in ProjectRegistry().list():
         raw = str(getattr(project, "repo_path", "") or "").strip()
-        held = [default_root() / project.name]
+        held = [*served_places(default_root(), project.name)]
         if raw and not looks_like_a_clone_url(raw):
             held.append(Path(raw).expanduser())
         if any(path.resolve() == here for path in held):
