@@ -610,6 +610,40 @@ declare `make test` etc. because it already has those targets; a project without
 `make` declares `pytest` / `npm test` / `go test ./...`, or leans entirely on the
 stack preset (a `stack: python` component gets `pytest`+`ruff`+`bandit` for free).
 
+## What each image contains
+
+The distribution publishes four images (`docker-compose.yml` names them and
+`.github/workflows/release.yml` builds them):
+
+| image | Dockerfile | what it carries |
+|---|---|---|
+| `beeverforge-worker` | `docker/worker.Dockerfile` | Python 3.12, the platform and its extras (`runtime`, `ingest`, `embed`), the pinned Node release and harness toolbox, `git`, `gh`, the Docker client with compose and buildx plugins, the pinned `claude` CLI, the local embedding model, and OCR by default: `tesseract-ocr`, `tesseract-ocr-por`, `tesseract-ocr-eng` and `poppler-utils` |
+| `beeverforge-base` | `docker/base-python.Dockerfile` | Python 3.12, `git`, `make`, build tools, the pinned Node release, `uv`, `pnpm`, `yarn` and the pinned `claude` CLI; no OCR |
+| `beeverforge-sandbox` | `docker/sandbox.Dockerfile` | the base image plus `gh`, `tini`, `procps` and the platform; no OCR |
+| `beeverforge-cli` | `docker/cli.Dockerfile` | Python 3.12 and the wheel, with no Node; no OCR |
+
+**OCR is optional in the worker image and on by default.** A build with no argument carries
+`tesseract` with Portuguese and English and `poppler-utils`, so an installation that upgrades
+reads scanned PDFs as it did before. Build without it with `OCR=false`:
+
+```bash
+docker build --build-arg OCR=false -f docker/worker.Dockerfile -t beeverforge-worker .
+# or, for the compose stack built from this checkout:
+OCR=false docker compose --env-file .env.compose --profile build up -d --build
+```
+
+`OCR` in `.env.compose` does the same for both services built from the worker Dockerfile (the
+worker and the core). The published `beeverforge-worker` image is built with the default and
+carries OCR; a pulled image ignores the build row. Only `true` and `false` are accepted, so a
+typo fails the build rather than choosing a variant silently.
+
+**Without OCR**, document extraction still reads text PDFs through the worker's `ingest` extra,
+and a scanned PDF is recorded as unreadable with "OCR not available: tesseract is not installed
+on this machine" (or the `pdftoppm`/poppler sentence when only the renderer is missing);
+`beeverforge doctor` names which binary is absent. OCR is needed on the worker only, where
+document ingestion runs — the sandbox image carries none. To get OCR back on an image built with
+`OCR=false`, rebuild with `OCR=true` (or omit the argument).
+
 ## Base images (container path)
 
 One image per stack, project-agnostic, with the toolchain + git preinstalled (the repo is mounted

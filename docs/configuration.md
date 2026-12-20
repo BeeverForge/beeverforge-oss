@@ -1432,8 +1432,11 @@ also brings the product's search index up to its boards; it needs the durable en
 without waiting for the pass, and runs one pass per product at a time. How the last pass went —
 the schedule's or an asked one — is kept beside the records, in `knowledge-refresh.json`, and
 `product_status` answers it as `knowledge`. The PDF reader is the `ingest` extra (`pip install -e '.[ingest]'` from a checkout; the
-worker image carries it); OCR needs `tesseract` and `pdftoppm` on the worker, and without them a scanned PDF is
-listed as "OCR not available".
+worker image carries it); OCR needs `tesseract` and `pdftoppm` on the worker. The published worker
+image carries them, and so does a build from source unless `OCR=false` is set in `.env.compose` or
+`--build-arg OCR=false` is passed; without them a scanned PDF is listed as "OCR not available"
+while text PDFs are still read. [operations.md](operations.md#what-each-image-contains) lists
+what each image carries and how to get OCR.
 
 | variable | default | what it sets |
 |---|---|---|
