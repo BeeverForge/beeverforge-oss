@@ -177,6 +177,15 @@ def test_a_review_that_reached_its_limit_pauses_with_the_pull_request_named(road
     assert result.state is JobState.PAUSED and not forge.merged and result.pr_url == PR
 
 
+def test_a_limit_in_the_review_after_a_merge_pass_pushes_nothing_more(road):
+    limit = ReviewResult(decision="rejected", score=0, pause_reason="rate_limit",
+                         summary="the limit was reached")
+
+    _, _, _, box = road(_nothing, _verdict(), limit)
+
+    assert len(box.pushed_tips) == 2, "the review that reached its limit pushed the branch again"
+
+
 @pytest.mark.parametrize("handle", ["", "forge"], ids=["run again", "resumed from the branch"])
 def test_a_job_resumed_after_that_limit_merges_nothing_on_the_old_approval(
         road, monkeypatch, handle):

@@ -360,6 +360,57 @@ def test_a_ci_repair_whose_workspace_the_change_broke_mends_it_first(repo, tmp_p
     assert result.state is JobState.PR_OPEN, result.note
 
 
+class _Recording(WorktreeSandbox):
+    """The real box, recording each push of the job's branch before it makes it."""
+
+    def __init__(self, root) -> None:
+        super().__init__(root=root)
+        self.published: list[str] = []
+
+    def publish_branch(self, *, workspace, remote_url=None) -> None:
+        self.published.append(workspace.branch)
+        super().publish_branch(workspace=workspace, remote_url=remote_url)
+
+
+@pytest.mark.parametrize(("paused", "state", "starts"), [
+    ({"pause_reason": "rate_limit", "retry_at": "2026-12-20T01:00:00Z"},
+     JobState.PAUSED, "rate limited"),
+    ({"pause_reason": "auth"}, JobState.ON_HOLD, "agent auth failed"),
+], ids=["the limit", "a credential"])
+def test_a_pause_in_the_mend_of_an_open_pull_request_pushes_nothing(
+        repo, tmp_path, paused, state, starts):
+    """The mend is a pass over an open pull request too: an unfinished one pushes nothing."""
+    (repo / "scripts").mkdir()
+    (repo / "scripts/prepare.sh").write_text(
+        f"cmp -s package.json package-lock.json || {{ echo '{OUT_OF_STEP}'; exit 1; }}\n")
+    for name in ("package.json", "package-lock.json"):
+        (repo / name).write_text("v1\n")
+    _git(["add", "-A"], repo)
+    _git(["commit", "-m", "in step"], repo)
+    _git(["push", "origin", "main"], repo)
+    _git(["checkout", "-q", "-b", "beeverforge/1"], repo)
+    (repo / "package.json").write_text("v2\n")
+    _git(["commit", "-qam", "out of step"], repo)
+    _git(["push", "origin", "beeverforge/1"], repo)
+    _git(["checkout", "-q", "main"], repo)
+    _git(["branch", "-D", "beeverforge/1"], repo)
+    agent = Builder({"package-lock.json": "v2\n"}, **paused)
+    forge = FakeForge()
+    forge.open_pr(head="beeverforge/1", base="main", title="t", body="b")
+    tracker = FakeTracker(_ticket())
+    box = _Recording(tmp_path / "wt")
+    runner = _runner(repo, tracker, Manifest(setup=[CHECK], validate={"test": "true"}),
+                     tmp_path, agent=agent, forge=forge, sandbox=box)
+
+    result = runner.repair_ci("#1", "npm ci failed", "https://forge/pr/1")
+
+    assert result.state is state and result.note.startswith(starts), result.note
+    assert box.published == [], "an unfinished mend pushed to the pull request's branch"
+    assert not result.resume_handle, "nothing was pushed, so there is no branch to resume from"
+    assert any("Nothing was pushed: the pass did not finish" in c for c in tracker.comments), (
+        tracker.comments)
+
+
 # ── 6. the workflow addresses nobody for it ────────────────────────────────────────────────────
 
 def test_a_park_that_is_the_operators_names_no_creator():

@@ -77,7 +77,7 @@ class _Reviewer(spine.FakeReviewer):
 class _Job:
     """One card's job on one forge: `run` is an attempt of it, on a worktree made again."""
 
-    def __init__(self, repo, tmp_path, forge=None, agent=None, **manifest) -> None:
+    def __init__(self, repo, tmp_path, forge=None, agent=None, setup=(), **manifest) -> None:
         self.gate = tmp_path / "gate-runs"
         self.origin = tmp_path / "origin.git"
         self.forge, self.agent, self.reviewer = forge or _Forge(), agent or _Agent(), _Reviewer()
@@ -86,7 +86,8 @@ class _Job:
             acceptance_criteria=[AcceptanceCriterion(text="the feature exists")]))
         self.make = lambda: spine._runner(
             repo, self.tracker,
-            Manifest(validate={"test": f"echo ran >> {self.gate}", "security": "true"}, **manifest),
+            Manifest(validate={"test": f"echo ran >> {self.gate}", "security": "true"},
+                     setup=list(setup), **manifest),
             tmp_path, agent=self.agent, reviewer=self.reviewer, forge=self.forge)
 
     def run(self, **given) -> RunResult:
@@ -263,6 +264,36 @@ def test_a_try_that_stops_before_the_pull_request_still_leaves_it_to_open(repo, 
     vars(job.forge).pop("pr_for_head", None)
 
     done = job.resume(again)
+
+    assert done.state is JobState.PR_OPEN and job.work() == (1, 1, 1)
+
+
+def test_a_pause_before_the_finished_change_is_opened_hands_it_on(repo, tmp_path):
+    """A mend of the repository's own setup that pauses is a stop before the pull request too."""
+    marker = tmp_path / "stop-the-setup"
+    (repo / "scripts").mkdir()
+    (repo / "scripts" / "prepare.sh").write_text(
+        f"test ! -f '{marker}' || {{ echo 'npm error `npm ci` can only install packages when "
+        "your package.json and package-lock.json are in sync.'; exit 1; }\n")
+    for args in (["add", "-A"], ["commit", "-m", "setup"], ["push", "origin", "main"]):
+        subprocess.run(["git", "-c", "user.name=p", "-c", "user.email=p@p.dev", *args],
+                       cwd=repo, check=True, capture_output=True)
+
+    class _Pauses(_Agent):
+        def repair(self, **asked):
+            return AgentRunResult(ok=False, pause_reason="rate_limit",
+                                  retry_at="2026-12-20T01:00:00Z", resume_handle="mend-1")
+
+    job = _Job(repo, tmp_path, agent=_Pauses(), setup=["sh scripts/prepare.sh"])
+    parked = job.run()
+    assert parked.state is JobState.ON_HOLD and parked.finished is not None
+
+    marker.write_text("break the preparation\n")
+    paused = job.resume(parked)
+    assert paused.state is JobState.PAUSED and paused.finished == parked.finished, paused.note
+
+    marker.unlink()
+    done = job.resume(paused)
 
     assert done.state is JobState.PR_OPEN and job.work() == (1, 1, 1)
 

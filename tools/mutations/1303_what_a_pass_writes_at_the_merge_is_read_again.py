@@ -106,9 +106,8 @@ MUTATIONS = [
      "                return self._paused(ticket, rep.pause_reason, rep.retry_at, branch=branch, "
      "ws=ws, resume_handle=rep.resume_handle)\n", CONFLICT),
 
-    ("a tree that could not be put back is pushed", MACHINE,
-     "                              ws=ws if kept else None, resume_handle",
-     "                              ws=ws, resume_handle", CONFLICT),
+    # RETIRED 2026-12-20: `_paused` never preserves a pass over an open pull request, whatever
+    # the tree put-back said (#449); a limit pause no longer pushes its half on either road.
 
     ("a file's name or a gate's output decides a conflict's hold", MACHINE,
      "            cause = _cause_at_the_merge(said)\n",

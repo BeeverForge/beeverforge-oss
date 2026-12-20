@@ -109,10 +109,13 @@ MUTATIONS = [
      "        return self._charged(RunResult(ticket_id=ticket.id, state=state, branch=branch, "
      "note=note,\n"
      "                                       retry_at=retry_at, resume_handle=handle,\n"
+     "                                       finished=finished,\n"
      "                                       spent_turns=getattr(self, \"_turns\", 0),\n",
-     # re-pinned (T7): the pause carries the outbox on the lines after this one
+     # re-pinned (T7, #952): the pause carries the outbox and a finished change on the lines
+     # around this one
      "        return (RunResult(ticket_id=ticket.id, state=state, branch=branch, note=note,\n"
      "                          retry_at=retry_at, resume_handle=handle,\n"
+     "                          finished=finished,\n"
      "                          agent_runs=getattr(self, \"_agent_runs\", []),\n"
      "                          spent_turns=getattr(self, \"_turns\", 0),\n"),
 

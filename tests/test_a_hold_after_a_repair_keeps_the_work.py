@@ -225,6 +225,24 @@ def test_a_pass_that_stopped_leaves_an_open_pull_request_as_it_was_and_the_card_
         tracker.comments)
 
 
+@pytest.mark.parametrize("human", [False, True], ids=["a check's", "a person's"])
+def test_a_limit_pause_in_a_pass_on_an_open_pull_request_pushes_nothing(repo, tmp_path, human):
+    """A usage limit is an unfinished pass too: nothing of it goes over the pull request."""
+    runner, tracker, box, forge = _an_open_pull_request(
+        repo, tmp_path,
+        lambda p: _wrote(p, broken=False, ok=False, pause_reason="rate_limit",
+                         retry_at="2026-12-20T01:00:00Z"))
+
+    result = runner.repair_ci("#9", "CI failed: test_x broke", pr_url=PR, human=human)
+
+    assert result.state is JobState.PAUSED and result.note.startswith("rate limited")
+    assert box.published == [] and not _on_the_forge(tmp_path, "partial.txt")
+    assert not forge.auto_merge_disabled
+    assert result.resume_handle is None and result.code_changed is False
+    assert any("Nothing was pushed: the pass did not finish" in c for c in tracker.comments), (
+        tracker.comments)
+
+
 def test_a_credential_refused_in_an_adjusts_gate_repair_says_the_same(repo, tmp_path):
     """The adjust finished and left the gate red; the pass that mends it was refused."""
     passes = iter([{}, {"ok": False, "pause_reason": "auth"}])
@@ -235,6 +253,22 @@ def test_a_credential_refused_in_an_adjusts_gate_repair_says_the_same(repo, tmp_
 
     assert result.state is JobState.ON_HOLD and result.note == "agent auth failed", result.note
     assert box.published == [] and not _on_the_forge(tmp_path, "partial.txt")
+    assert any("Nothing was pushed: the pass did not finish" in c for c in tracker.comments), (
+        tracker.comments)
+
+
+def test_a_limit_pause_in_an_adjusts_gate_repair_says_the_same(repo, tmp_path):
+    """The adjust finished and left the gate red; the pass that mends it hit the limit."""
+    passes = iter([{}, {"ok": False, "pause_reason": "rate_limit",
+                        "retry_at": "2026-12-20T01:00:00Z"}])
+    runner, tracker, box, _ = _an_open_pull_request(
+        repo, tmp_path, lambda p: _wrote(p, broken=True, **next(passes)))
+
+    result = runner.repair_ci("#9", "please change it", pr_url=PR, human=True)
+
+    assert result.state is JobState.PAUSED and result.note.startswith("rate limited")
+    assert box.published == [] and not _on_the_forge(tmp_path, "partial.txt")
+    assert result.resume_handle is None
     assert any("Nothing was pushed: the pass did not finish" in c for c in tracker.comments), (
         tracker.comments)
 
@@ -254,6 +288,24 @@ class _ItsBaseMoves(spine.FakeForge):
             subprocess.run(["git", "-c", "user.name=p", "-c", "user.email=p@p.dev", *args],
                            cwd=self.repo, check=True, capture_output=True)
         return super().open_pr(**asked)
+
+
+@pytest.mark.parametrize("files", [{"broken": "x\n"}, {"feature_py": "VALUE = 'theirs'\n"}],
+                         ids=["a red rebase", "a conflict"])
+def test_a_limit_pause_before_the_merge_leaves_the_pull_request_as_it_was(repo, tmp_path, files):
+    agent = _Agent(lambda p: _wrote(p, broken=False, ok=False, pause_reason="rate_limit",
+                                    retry_at="2026-12-20T01:00:00Z"))
+    runner, tracker, box = _job(repo, tmp_path, agent, forge=_ItsBaseMoves(repo, **files),
+                                merge_policy="auto", review_mode="advisory")
+
+    result = runner.run("#9")
+
+    assert result.state is JobState.PAUSED and result.note.startswith("rate limited")
+    assert box.published == [BRANCH], "more than the pull request's own commit was pushed"
+    assert not _on_the_forge(tmp_path, "partial.txt")
+    assert result.resume_handle == "s-2", "the paused pass's session was dropped"
+    assert any("Nothing was pushed: the pass did not finish" in c for c in tracker.comments), (
+        tracker.comments)
 
 
 @pytest.mark.parametrize("files", [{"broken": "x\n"}, {"feature_py": "VALUE = 'theirs'\n"}],

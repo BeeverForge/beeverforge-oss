@@ -3232,8 +3232,9 @@ class JobRunner:
             except SetupFailed as exc:
                 # THE REPOSITORY'S OWN FILES ARE THE BUILDER'S TO MEND, ONCE; anything else — and a
                 # turn that did not mend it — is the operators'
-                stopped = self._the_builder_mends_the_workspace(ticket, ws, branch, exc,
-                                                                at_base=not from_the_branch)
+                stopped = self._the_builder_mends_the_workspace(
+                    ticket, ws, branch, exc, at_base=not from_the_branch,
+                    on_pull_request=landing is not None)
                 if stopped is not None:
                     return stopped
 
@@ -3958,10 +3959,12 @@ class JobRunner:
             result.post_merge_deploy = self.manifest.post_merge_deploy  # ADR-0005 watch config
             if should_auto_merge(self.manifest, result,
                                  profile=getattr(self, "_profile", None)):
-                left = self._as_finished(ticket, ws, result, body)
+                reviewed = self._head(ws)
                 held = self._auto_merge(ticket, ws, pr, base, branch, result, owner)
                 if held is not None:  # couldn't merge cleanly → held for a human
-                    return self._with_its_red_gates(held, result, left)
+                    return self._with_its_red_gates(
+                        held, result,
+                        self._as_finished(ticket, ws, result, body, head=reviewed))
             else:
                 self._unless_stopped("request_reviewers")
                 self.forge.request_reviewers(pr=pr, reviewers=self.manifest.reviewers)
@@ -4029,17 +4032,21 @@ class JobRunner:
             finished=self._as_finished(ticket, ws, result, body))
 
     def _as_finished(self, ticket: Ticket, ws: Workspace, result: RunResult,
-                     body: str) -> FinishedChange:
+                     body: str, *, head: str | None = None) -> FinishedChange:
         """The change at this head as the next attempt is handed it (`FinishedChange`). The gates'
         logs, the agent's account and the change notes are left out: they are the body's, already
         written, and while the result kept its 8,000-character account and 16,000-character notes
         beside the body repeating them, a realistic change went over the 32,000 characters a box's
-        variable carries and the box built the card again (#952)."""
+        variable carries and the box built the card again (#952). `head` is the commit that was
+        reviewed, kept when `result` was updated after the rebase the change is held on (#574)."""
         from beeverforge.runtime import endings
 
         return FinishedChange(
-            head=self._head(ws), card=endings.digest(ticket), body=body,
+            head=self._head(ws) if head is None else head,
+            card=endings.digest(ticket), body=body,
             result=result.model_copy(deep=True, update={
+                "agent_runs": list(getattr(self, "_agent_runs", [])),
+                "total_cost_usd": self._reported_cost(),
                 "agent_account": "", "agent_account_chars": 0,
                 "pr_notes": None, "pr_notes_chars": 0,
                 "validations": [v.model_copy(update={"output_tail": ""})
@@ -4073,8 +4080,11 @@ class JobRunner:
                        f"them again on the {base} of now", url=pr)
             result = left.result.model_copy(deep=True)
             held = self._auto_merge(ticket, ws, pr, base, branch, result, owner)
-            return self._charged(result) if held is None else self._with_its_red_gates(
-                held, result, left)
+            if held is None:
+                return self._charged(result)
+            return self._with_its_red_gates(
+                held, result,
+                self._as_finished(ticket, ws, result, left.body, head=left.head))
         self._emit(ticket, "note", f"▶ {pr} changed since its gates were red — running them on "
                    f"what `{branch}` holds now", url=pr)
         _, delivered.validations = self._validate(ws, ticket)
@@ -4267,8 +4277,9 @@ class JobRunner:
             **self._review_constraints(ticket, diff, result.validations)))
         self._count_review(result.review)
         if result.review.pause_reason:
-            return self._paused(ticket, result.review.pause_reason, result.review.retry_at,
-                                branch=branch, ws=ws)
+            return self._paused(
+                ticket, result.review.pause_reason, result.review.retry_at, branch=branch, ws=ws,
+                kept=(None, _THE_PULL_REQUEST_IS_AS_IT_WAS) if pr else None)
         self._emit(ticket, "review", _review_said(result.review) + f" [{why}]",
                    findings=len(result.review.findings),
                    detail=_review_event_detail(result.review),
@@ -4584,7 +4595,8 @@ class JobRunner:
                 # A CI repair against an environment that will not build produces a second failing
                 # CI run and an agent chasing a fault that is not in the diff — unless the change
                 # itself is what broke it, which the builder mends first, once
-                stopped = self._the_builder_mends_the_workspace(ticket, ws, branch, exc)
+                stopped = self._the_builder_mends_the_workspace(
+                    ticket, ws, branch, exc, on_pull_request=True)
                 if stopped is not None:
                     return as_left(stopped)
             # A PASS-LOCAL CENSUS, AND IT ANSWERS A DIFFERENT QUESTION FROM THE MAIN GATE'S. Not
@@ -5174,7 +5186,8 @@ class JobRunner:
 
     def _the_builder_mends_the_workspace(self, ticket: Ticket, ws: Workspace, branch: str,
                                          failed: SetupFailed, *,
-                                         at_base: bool = False) -> RunResult | None:
+                                         at_base: bool = False,
+                                         on_pull_request: bool = False) -> RunResult | None:
         """ONE TURN FOR THE BUILDER ON A WORKSPACE THE REPOSITORY'S OWN FILES KEEP FROM BEING
         PREPARED — a lockfile out of step with its manifest, a build script that fails — and then
         the preparation again, from its first command. Returns None and the job goes on, its
@@ -5207,9 +5220,12 @@ class JobRunner:
         self._mend_cost = rep.cost_usd or 0.0
         if rep.pause_reason:
             # ITS SESSION IS NOT THE CARD'S: the run that continues prepares the workspace again,
-            # and a builder handed this one would start the card from an order to mend a lockfile
-            return self._paused(ticket, rep.pause_reason, rep.retry_at, branch=branch, ws=ws,
-                                resume_handle=None)
+            # and a builder handed this one would start the card from an order to mend a lockfile.
+            # On an open pull request an unfinished pass pushes nothing (#449).
+            return self._paused(
+                ticket, rep.pause_reason, rep.retry_at, branch=branch, ws=ws,
+                resume_handle=None,
+                kept=(None, _THE_PULL_REQUEST_IS_AS_IT_WAS) if on_pull_request else None)
         said = f"{failed}\n\nThe builder had one pass to repair it: {_pass_words(rep)}"
         if not rep.ok:
             return self._unprepared(ticket, branch, said, cause=cause)
@@ -5591,6 +5607,7 @@ class JobRunner:
         # limit that refused the pull request also refuses the read of what is open, the first
         # thing the next try asks, and the card was then built and paid for again
         extra.setdefault("finished", getattr(self, "_left_to_open", None))
+        self._left_to_open = None
         if extra.get("pr_url"):
             # A PERSON MAY MERGE THE PULL REQUEST THIS HOLD NAMES, and what follows that merge —
             # the promotion, the watched deploy — is the project's, as for any other: without it
@@ -6358,6 +6375,8 @@ class JobRunner:
         this attempt burned, and the ticket's total is what tells somebody whether it is worth
         resuming."""
         handle = None
+        finished = getattr(self, "_left_to_open", None)
+        self._left_to_open = None
         if reason == "rate_limit":
             until = (self._say("job.paused-rate.until", retry_at=retry_at) if retry_at else "")
             msg = self._say("job.paused-rate", until=until)
@@ -6367,8 +6386,14 @@ class JobRunner:
             # project's language would make the same park unrecognisable across two deployments.
             note = f"rate limited{f' — resumes after {retry_at}' if retry_at else ''}"
             state = JobState.PAUSED
-            handle = self._preserve_partial(ticket, ws, branch, resume_handle) \
-                if not self._delivers_only_documents() else resume_handle
+            if kept is None:
+                handle = self._preserve_partial(ticket, ws, branch, resume_handle) \
+                    if not self._delivers_only_documents() else resume_handle
+            else:
+                # AN UNFINISHED PASS OVER AN OPEN PULL REQUEST PUSHES NOTHING (#449): the caller
+                # put the tree back or has nothing of it to keep, and says so on the card.
+                handle, where = kept
+                msg += f"\n\n{where}" if where else ""
         else:
             msg = self._say("job.auth-failed")
             note = "agent auth failed"
@@ -6388,6 +6413,7 @@ class JobRunner:
             self._notify(f"{ticket.id}: {note}", "warning")
         return self._charged(RunResult(ticket_id=ticket.id, state=state, branch=branch, note=note,
                                        retry_at=retry_at, resume_handle=handle,
+                                       finished=finished,
                                        spent_turns=getattr(self, "_turns", 0),
                                        # T7: what the builder wrote in its outbox, never lost
                                        **self._the_outbox_carried(ws)))
@@ -6898,9 +6924,11 @@ class JobRunner:
         the workspace holds, here to a pull request that was read and approved. So the branch goes
         back to `tip`, the commit the pull request has, first; one that cannot is not pushed."""
         kept = bool(tip) and merge_conflict.put_back(self.sandbox, ws, tip)
-        paused = self._paused(ticket, rep.pause_reason, rep.retry_at, branch=branch,
-                              ws=ws if kept else None, resume_handle=rep.resume_handle,
-                              kept=(None, _THE_PULL_REQUEST_IS_AS_IT_WAS))
+        paused = self._paused(
+            ticket, rep.pause_reason, rep.retry_at, branch=branch,
+            ws=ws if kept else None, resume_handle=rep.resume_handle,
+            kept=(rep.resume_handle if rep.pause_reason == "rate_limit" else None,
+                  _THE_PULL_REQUEST_IS_AS_IT_WAS))
         paused.pr_url = pr
         return paused
 

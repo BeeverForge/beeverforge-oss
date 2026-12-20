@@ -39,6 +39,10 @@ MUTATIONS = [
      "resume_handle or (_FROM_THE_FORGE if finished is not None else None)", "resume_handle"),
     ("a try that stops before the pull request forgets the change it was to open", MACHINE,
      "        extra.setdefault(\"finished\", getattr(self, \"_left_to_open\", None))\n", ""),
+    ("a pause before the pull request forgets the change it was to open", MACHINE,
+     "        finished = getattr(self, \"_left_to_open\", None)\n"
+     "        self._left_to_open = None\n",
+     "        finished = None\n        self._left_to_open = None\n"),
     ("a run that builds the card again still says the old change is left to open", MACHINE,
      "            self._left_to_open = None\n", ""),
     ("the hold's own Resume starts from the base", MACHINE,
@@ -65,8 +69,7 @@ MUTATIONS = [
      "        self._agent_runs: list[AgentRunMetric] = []\n"),
     ("a finished change drops the cost rows of the attempt that spent it", MACHINE,
      "            result=result.model_copy(deep=True, update={\n"
-     "                \"agent_account\": \"\",",
+     "                \"agent_runs\": list(getattr(self, \"_agent_runs\", [])),\n",
      "            result=result.model_copy(deep=True, update={\n"
-     "                \"agent_runs\": [],\n"
-     "                \"agent_account\": \"\","),
+     "                \"agent_runs\": [],\n"),
 ]

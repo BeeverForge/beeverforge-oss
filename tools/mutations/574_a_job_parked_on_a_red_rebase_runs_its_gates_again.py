@@ -63,4 +63,23 @@ MUTATIONS = [
     ("the first red-rebase park names no gate or last lines", MACHINE,
      "            f\"{said}:\\n\\n\" + _failing_gates_said(validations, self._in_the_gates_reach()),\n",
      "            f\"{said}:\\n\\n\",\n"),
+    ("a resume spends the repair bound again and forgets what the repair cost", MACHINE,
+     "                reviewed = self._head(ws)\n"
+     "                held = self._auto_merge(ticket, ws, pr, base, branch, result, owner)\n"
+     "                if held is not None:  # couldn't merge cleanly → held for a human\n"
+     "                    return self._with_its_red_gates(\n"
+     "                        held, result,\n"
+     "                        self._as_finished(ticket, ws, result, body, head=reviewed))\n",
+     "                left = self._as_finished(ticket, ws, result, body)\n"
+     "                held = self._auto_merge(ticket, ws, pr, base, branch, result, owner)\n"
+     "                if held is not None:  # couldn't merge cleanly → held for a human\n"
+     "                    return self._with_its_red_gates(held, result, left)\n"),
+    ("a later resume forgets the repair the previous resume paid for", MACHINE,
+     "            if held is None:\n"
+     "                return self._charged(result)\n"
+     "            return self._with_its_red_gates(\n"
+     "                held, result,\n"
+     "                self._as_finished(ticket, ws, result, left.body, head=left.head))\n",
+     "            return self._charged(result) if held is None else self._with_its_red_gates(\n"
+     "                held, result, left)\n"),
 ]

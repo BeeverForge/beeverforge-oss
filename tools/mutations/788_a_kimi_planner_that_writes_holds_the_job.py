@@ -164,8 +164,9 @@ _SETUP_TO_BEFORE = (
     "                # THE REPOSITORY'S OWN FILES ARE THE BUILDER'S TO MEND, ONCE; anything else — "
     "and a\n"
     "                # turn that did not mend it — is the operators'\n"
-    '                stopped = self._the_builder_mends_the_workspace(ticket, ws, branch, exc,\n'
-    '                                                                at_base=not from_the_branch)\n'
+    '                stopped = self._the_builder_mends_the_workspace(\n'
+    '                    ticket, ws, branch, exc, at_base=not from_the_branch,\n'
+    '                    on_pull_request=landing is not None)\n'
     '                if stopped is not None:\n'
     '                    return stopped\n'
     '\n'

@@ -46,10 +46,15 @@ class _Forge(spine.FakeForge):
 
 class _Agent(spine.FakeAgent):
     passes = 0
+    repairs = 0
 
     def execute(self, **asked):
         self.passes += 1
         return super().execute(**asked)
+
+    def repair(self, **asked):
+        self.repairs += 1
+        return super().repair(**asked).model_copy(update={"cost_usd": 0.02})
 
 
 class _Reviewer(spine.FakeReviewer):
@@ -61,7 +66,7 @@ class _Reviewer(spine.FakeReviewer):
 
 
 class _Job:
-    def __init__(self, repo, tmp_path) -> None:
+    def __init__(self, repo, tmp_path, *, repair_max_attempts: int = 0) -> None:
         self.repo, self.origin = repo, tmp_path / "origin.git"
         self.gates = tmp_path / "gate-runs"
         self.forge, self.agent, self.reviewer = _Forge(), _Agent(), _Reviewer()
@@ -71,7 +76,8 @@ class _Job:
         self.make = lambda: spine._runner(
             repo, self.tracker,
             Manifest(validate={"test": f"echo ran >> {self.gates}; {GATE}", "security": "true"},
-                     merge_policy="auto", review_mode="advisory", repair_max_attempts=0),
+                     merge_policy="auto", review_mode="advisory",
+                     repair_max_attempts=repair_max_attempts),
             tmp_path, agent=self.agent, reviewer=self.reviewer, forge=self.forge)
 
     def ran(self) -> int:
@@ -129,6 +135,37 @@ def test_a_resume_that_finds_them_red_again_parks_again_and_merges_nothing(repo,
     assert again.state is JobState.ON_HOLD and again.pr_url == PR, again.note
     assert [v.name for v in again.validations if not v.passed] == ["test"]
     assert job.forge.merge_calls == 0 and again.finished is not None
+
+
+def test_a_resume_that_repairs_again_keeps_the_repair_it_already_paid_for(repo, tmp_path):
+    """Each resume runs the gates again; the repair bound is the job's, spent across them, and
+    what a resume's repair costs is kept for the next one."""
+    job = _Job(repo, tmp_path, repair_max_attempts=2)
+    opens = job.forge.open_pr
+
+    def the_base_moves_meanwhile(**asked):
+        job.base(broken="x")
+        return opens(**asked)
+
+    job.forge.open_pr = the_base_moves_meanwhile
+    first = job.make().run("#9")
+    assert first.state is JobState.ON_HOLD and job.agent.repairs == 1
+    assert first.total_cost_usd == pytest.approx(0.03)
+    assert first.finished.result.repair_attempts == 1
+    assert [m.role for m in first.finished.result.agent_runs] == ["executor", "repair"]
+
+    second = job.resume(first)
+    assert second.state is JobState.ON_HOLD and job.agent.repairs == 2
+    assert second.total_cost_usd == pytest.approx(0.05)
+    assert second.finished.result.repair_attempts == 2
+    assert [m.role for m in second.finished.result.agent_runs] == [
+        "executor", "repair", "repair"]
+
+    third = job.resume(second)
+    assert third.state is JobState.ON_HOLD
+    assert job.agent.repairs == 2, "the repair bound was spent a third time on the resume"
+    assert third.total_cost_usd == pytest.approx(0.05)
+    assert third.finished.result.repair_attempts == 2
 
 
 def _somebody_pushes(job, tmp_path, **files: str) -> None:

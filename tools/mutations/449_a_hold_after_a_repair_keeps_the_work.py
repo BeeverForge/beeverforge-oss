@@ -72,4 +72,20 @@ MUTATIONS = [
      "                return self._paused(ticket, rep.pause_reason, rep.retry_at, branch=branch, "
      "ws=ws,\n"
      "                                    resume_handle=rep.resume_handle)\n"),
+
+    ("a usage limit in a pass on an open pull request pushes it", MACHINE,
+     "            if kept is None:\n"
+     "                handle = self._preserve_partial(ticket, ws, branch, resume_handle) \\\n",
+     "            if True:\n"
+     "                handle = self._preserve_partial(ticket, ws, branch, resume_handle) \\\n"),
+
+    ("a usage limit in the mend of an open pull request pushes it", MACHINE,
+     "                kept=(None, _THE_PULL_REQUEST_IS_AS_IT_WAS) if on_pull_request else None)\n",
+     "                kept=None)\n",
+     "tests/test_the_builder_mends_a_workspace_it_cannot_prepare.py"),
+
+    ("a usage limit in the review after a merge pass pushes the branch again", MACHINE,
+     "                kept=(None, _THE_PULL_REQUEST_IS_AS_IT_WAS) if pr else None)\n",
+     "                kept=None)\n",
+     "tests/test_what_a_pass_writes_at_the_merge_is_read_before_it_merges.py"),
 ]
