@@ -13,7 +13,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from beeverforge.contracts import JobState, RunResult
+from beeverforge.contracts import JobState, RunResult, ValidationResult
 from beeverforge.orchestrator.machine import JobRunner
 
 PR = "https://github.com/acme/app/pull/12"
@@ -27,8 +27,10 @@ def _runner(rebase: str):
         sandbox=SimpleNamespace(rebase_onto_base=lambda **_k: rebase),
         forge=SimpleNamespace(push_remote=lambda: "origin"),
         _hold=hold, _emit=lambda *a, **k: None, _set_state=lambda *a, **k: None,
+        _in_the_gates_reach=lambda: (),
         _validate=lambda ws, ticket: (
-            [], [SimpleNamespace(passed=False, advisory=False, name="test")]))
+            [], [ValidationResult(name="test", command="pytest", exit_code=1, passed=False,
+                                  output_tail="1 failed")]))
 
 
 @pytest.mark.parametrize("rebase", ["conflict", "rebased"])

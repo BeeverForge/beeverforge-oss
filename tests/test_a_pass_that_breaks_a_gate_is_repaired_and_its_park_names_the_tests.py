@@ -19,6 +19,7 @@ import sys
 import pytest
 import test_walking_skeleton as spine
 
+from beeverforge.adapters.sandbox.worktree import WorktreeSandbox
 from beeverforge.contracts import (
     AcceptanceCriterion,
     AgentRunResult,
@@ -155,6 +156,7 @@ def test_a_job_whose_repair_attempts_are_spent_gets_no_pass_and_says_so(repo, tm
     assert agent.gate_briefs == []
     assert result.state is JobState.ON_HOLD
     assert "No repair pass was made" in result.note, result.note
+    assert result.hold_cause == CODE and _read_by_the_job(result) == CODE
 
 
 @both
@@ -164,6 +166,17 @@ def test_a_job_past_its_cost_ceiling_gets_no_pass(repo, tmp_path, broke, job):
 
     assert agent.gate_briefs == [] and result.state is JobState.ON_HOLD
     assert "No repair pass was made" in result.note and "cost ceiling" in result.note, result.note
+    assert result.hold_cause == REQUIREMENT and _read_by_the_job(result) == REQUIREMENT
+
+
+@both
+def test_a_job_past_its_effort_budget_gets_no_pass_and_says_so(repo, tmp_path, broke, job):
+    result, _, _, agent = _run(repo, tmp_path, job(), effort_budget_turns=50,
+                               handed={"spent_turns": 50})
+
+    assert agent.gate_briefs == [] and result.state is JobState.ON_HOLD
+    assert "No repair pass was made" in result.note and "effort budget" in result.note, result.note
+    assert result.hold_cause == REQUIREMENT and _read_by_the_job(result) == REQUIREMENT
 
 
 # ── the park names the gate and the tests, and guesses nothing ───────────────────────────────────
@@ -329,6 +342,115 @@ def test_the_park_at_the_cost_ceiling_names_its_gate_too(repo, tmp_path):
         assert "tests/test_feature.py::test_the_value" in surface, surface
     assert result.note.startswith("cost ceiling reached"), result.note
     assert _read_by_the_job(result) == REQUIREMENT, "what the project printed steered the verdict"
+
+
+def test_a_gate_that_could_not_run_on_the_first_gates_is_the_projects_cause(repo, tmp_path):
+    result, _, _, _ = _run(repo, tmp_path, _suppressed(),
+                           gate="beeverforge-not-a-real-tool-1354 check .")
+
+    assert result.state is JobState.ON_HOLD and "a gate could not run" in result.note, result.note
+    assert result.hold_cause == PROJECT and _read_by_the_job(result) == PROJECT
+
+
+def test_a_gate_that_could_not_run_after_a_later_repair_is_the_projects_cause(repo, tmp_path):
+    class _DeletesTheTool(_BreaksIt):
+        def execute(self, *, sandbox, workspace, context):
+            out = super().execute(sandbox=sandbox, workspace=workspace, context=context)
+            tool = workspace.path / "scanner"
+            tool.write_text("#!/bin/sh\nexit 0\n")
+            tool.chmod(0o755)
+            return out
+
+        def repair(self, *, sandbox, workspace, context, failure_log):
+            (workspace.path / "scanner").unlink(missing_ok=True)
+            return AgentRunResult(ok=True, summary="removed the tool", cost_usd=0.02)
+
+    agent = _DeletesTheTool(first="VALUE = 42  # type: ignore\n")
+    result, _, _, _ = _run(repo, tmp_path, (agent, None, {}), gate="./scanner && " + PYTEST)
+
+    assert result.state is JobState.ON_HOLD and "a gate could not run" in result.note, result.note
+    assert "It was run after suppression-repair 1." in result.note, result.note
+    assert result.hold_cause == PROJECT and _read_by_the_job(result) == PROJECT
+
+
+def test_a_workflow_only_failure_after_a_later_repair_is_handed_over(repo, tmp_path):
+    workflow = ".github/workflows/nightly.yml"
+    reads = ('from pathlib import Path\n\n\ndef test_reads_the_workflow():\n'
+             f'    assert Path("{workflow}").read_text()\n')
+
+    class _AddsAWorkflow(_BreaksIt):
+        def repair(self, *, sandbox, workspace, context, failure_log):
+            if "validation gates FAILED" in failure_log:
+                return super().repair(sandbox=sandbox, workspace=workspace, context=context,
+                                      failure_log=failure_log)
+            (workspace.path / ".github" / "workflows").mkdir(parents=True, exist_ok=True)
+            (workspace.path / workflow).write_text("name: nightly\non: [push]\n")
+            (workspace.path / "tests" / "test_feature.py").write_text(reads)
+            return AgentRunResult(ok=True, summary="added a workflow", cost_usd=0.02)
+
+    agent = _AddsAWorkflow(first="VALUE = 42  # type: ignore\n")
+    result, runner, _, _ = _run(repo, tmp_path, (agent, None, {}))
+
+    assert result.state is JobState.NEEDS_WORKFLOW_CHANGE, result.note
+    assert result.hold_cause == REQUIREMENT and _read_by_the_job(result) == REQUIREMENT
+    assert agent.gate_briefs == [], "a pass was spent on a workflow file the bot may not push"
+    assert "`test`" in result.note and "tests/test_feature.py::test_reads_the_workflow" in (
+        result.note), result.note
+    assert workflow in result.note
+    assert any("```diff" in c and workflow in c for c in runner.tracker.comments)
+
+
+class _RebasesIntoRed(WorktreeSandbox):
+    def __init__(self, *args, breaks: bool = True, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._breaks = breaks
+
+    def rebase_onto_base(self, *, workspace, base, remote_url=None) -> str:
+        if self._breaks:
+            (workspace.path / "feature.py").write_text(WRONG)
+        return "rebased"
+
+
+def _parked_after_a_rebase(repo, tmp_path, *, gate: str = PYTEST, breaks: bool = True):
+    ticket = _ticket()
+    events = InMemoryEventSink()
+    sandbox = _RebasesIntoRed(root=tmp_path / "wt", breaks=breaks)
+    runner = spine._runner(repo, spine.FakeTracker(ticket), Manifest(validate={"test": gate}),
+                           tmp_path, sandbox=sandbox, events=events)
+    branch = "beeverforge/9"
+    ws = sandbox.prepare(repo_path=repo, base_branch="main", branch=branch)
+    (ws.path / "conftest.py").write_text("")
+    (ws.path / "tests").mkdir(exist_ok=True)
+    (ws.path / "tests" / "test_feature.py").write_text(TESTS)
+    (ws.path / "feature.py").write_text(RIGHT)
+    spine._git(["add", "-A"], ws.path)
+    spine._git(["-c", "user.email=bot@example.invalid", "-c", "user.name=bot",
+                "commit", "-qm", "the feature"], ws.path)
+    held = runner._auto_merge(ticket, ws, "https://forge/pr/1", "main", branch,
+                              RunResult(ticket_id="#9", state=JobState.PR_OPEN), None)
+    return held, events
+
+
+def test_the_park_after_a_rebase_that_failed_a_gate_names_it_and_its_tests(repo, tmp_path):
+    held, events = _parked_after_a_rebase(repo, tmp_path)
+
+    assert held is not None and held.state is JobState.ON_HOLD, held and held.note
+    assert held.pr_url == "https://forge/pr/1"
+    assert "`test`" in held.note.split("\n\n")[0], held.note
+    assert "tests/test_feature.py::test_the_value" in held.note
+    assert held.hold_cause == CODE and _read_by_the_job(held) == CODE
+    assert any("tests/test_feature.py::test_the_value" in (r.get("failing_tests") or ())
+               for r in _red(events))
+
+
+def test_the_park_after_a_rebase_of_a_gate_that_could_not_run_is_the_projects_cause(
+        repo, tmp_path):
+    held, _ = _parked_after_a_rebase(
+        repo, tmp_path, gate="beeverforge-not-a-real-tool-1354 check .", breaks=False)
+
+    assert held is not None and held.state is JobState.ON_HOLD, held and held.note
+    assert "a gate could not run" in held.note, held.note
+    assert held.hold_cause == PROJECT and _read_by_the_job(held) == PROJECT
 
 
 # ── the upgrade ──────────────────────────────────────────────────────────────────────────────────
