@@ -241,6 +241,10 @@ MUTATIONS = [
     ("the last stage delivers and announces nothing", TABLE,
      '        return (Column("done"), *_said(facts), Loops("deliver"), Forget())\n',
      '        return (Column("done"), *_said(facts), Forget())\n'),
+    # ── #505: the staging send-back's row, found by its event rather than by index ────────────
+    ("a new change sent back at the last gate is recorded as a merge-gate pass", MODULE,
+     'facts={"gate": "last" if gate.merged else "merge",\n',
+     'facts={"gate": "merge",\n'),
 
     # ── the guard's new forms ────────────────────────────────────────────────────────────────
     ("the walk stops seeing the loop's notices", GUARD_TEST,
