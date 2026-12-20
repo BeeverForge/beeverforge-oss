@@ -125,6 +125,26 @@ def test_both_runs_are_counted_in_the_pass(job):
     assert "a.py" in did and "b.py" in did
 
 
+def test_tokens_are_unknown_when_the_continued_run_reported_none(job):
+    """The first run's tokens are not the total when the run that followed did not report its own."""
+    second = _result("s1")
+    second.pop("usage")
+    result, _, _ = job((KILLED, _stream(_init("s1"), _working("s1", "a.py"))),
+                       (0, _stream(_init("s1"), _working("s1", "b.py"), second)))
+
+    executor = [m for m in result.agent_runs if m.role == "executor"]
+    assert [(m.input_tokens, m.output_tokens) for m in executor] == [(None, None)]
+
+
+def test_tokens_are_unknown_when_the_cut_run_reported_none(job):
+    """The second run's tokens are not the total when the cut run's stream reported none."""
+    result, _, _ = job((KILLED, _stream(_init("s1"))),
+                       (0, _stream(_init("s1"), _working("s1", "b.py"), _result("s1"))))
+
+    executor = [m for m in result.agent_runs if m.role == "executor"]
+    assert [(m.input_tokens, m.output_tokens) for m in executor] == [(None, None)]
+
+
 def test_a_repair_that_was_cut_is_continued_before_the_gates_judge_it(job):
     gate = Manifest(validate={"test": "grep -q 'RUN = 3' feature.py"})
 

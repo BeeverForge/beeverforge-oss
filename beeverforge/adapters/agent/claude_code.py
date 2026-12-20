@@ -1439,8 +1439,9 @@ def _after_the_cut(cut: AgentRunResult, res: AgentRunResult) -> AgentRunResult:
     both did and, as far as the stream of the first said, what both spent."""
     res.actions = [*cut.actions, *res.actions]
     for spent in ("input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens"):
-        if (before := getattr(cut, spent)) is not None:
-            setattr(res, spent, before + (getattr(res, spent) or 0))
+        before, after = getattr(cut, spent), getattr(res, spent)
+        if before is not None or after is not None:
+            setattr(res, spent, None if before is None or after is None else before + after)
     if res.missed_results:
         res.missed_results += cut.missed_results
         res.summary += " (its session had been continued once, after ending the same way)"

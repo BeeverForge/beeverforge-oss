@@ -1026,8 +1026,10 @@ discarded. See ADR-0013 and `docs/rotation-and-retention.md`.
 
 A Claude pass that ends **without its result event** (the process was killed, for memory or with its
 box) said nothing about the work, so its session is continued once before any of that, and the log
-says `BEEVERFORGE_NO_RESULT_EVENT`. When the second run ends the same way the card parks at once,
-with what the stream showed: the box is ending what runs in it, and a recovery pass would be next.
+says `BEEVERFORGE_NO_RESULT_EVENT`. When the second run of a plan or build ends the same way the card
+parks at once, with what the stream showed: the box is ending what runs in it, and a recovery pass
+would be next. A repair whose second run ends that way goes on to the gates, which judge what it
+left.
 
 ## Where configuration lives
 

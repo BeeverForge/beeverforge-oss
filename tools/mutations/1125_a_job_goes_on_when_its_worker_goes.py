@@ -41,6 +41,14 @@ MUTATIONS = [
      "                        self._gate = gate  # the next worker checks the same answer"
      " (#1125)\n",
      "                    pass\n"),
+    ("a review re-run that lost its worker parks the job on a person", W,
+     "                if _the_job_lost_its_worker(exc) and workflow.patched(_A_JOB_GOES_ON):\n"
+     "                    raise  # the worker went, not the forge: the next one runs this step again\n",
+     ""),
+    ("a new head read that lost its worker leaves it unread", W,
+     "            if _the_job_lost_its_worker(exc) and workflow.patched(_A_JOB_GOES_ON):\n"
+     "                raise  # the worker went, not the read: the next one reads the same head\n",
+     ""),
     ("a pass that was lost is counted as made", W,
      "self._held_pass, self._review_passes, self._adjust_passes = self._in_hand\n",
      "self._held_pass = self._in_hand[0]\n"),

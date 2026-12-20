@@ -45,6 +45,7 @@ from beeverforge.runtime.temporal.io import (
     JobParams,
     MergeCheckInput,
     PreflightVerdict,
+    RerunCheckInput,
     ReviewPassInput,
     RunJobInput,
 )
@@ -62,6 +63,7 @@ PASSES: list[str] = []
 RUNS: list[RunJobInput] = []
 PASSED: list[object] = []
 ENDED: list[str] = []  # each time the forge was asked who merged the pull request
+RERUNS: list[RerunCheckInput] = []  # each time the platform re-ran a declared review check
 STARTED: dict[str, asyncio.Event] = {}
 READ = ReviewResult(decision="approved", score=90, summary="reads well")
 
@@ -105,6 +107,10 @@ async def _status(inp: MergeCheckInput) -> str:
 @activity.defn(name="read_ci_checks")
 async def _checks(inp: MergeCheckInput) -> CiDecision:
     said = CHECKS.pop(0)
+    if said == "inconclusive":
+        return CiDecision(verdict="failure", action="ask", why="inconclusive",
+                          checks=["review"], declared=["review"],
+                          note="the review ended without a finding")
     return CiDecision(verdict=said, action="repair" if said == "failure" else "wait",
                       evidence="a test failed" if said == "failure" else "")
 
@@ -117,7 +123,7 @@ async def _pass_over_the_pull_request(inp) -> RunResult:
     if what == "error":
         raise ApplicationError("the pass failed", non_retryable=True)
     return RunResult(ticket_id=inp.issue, state=JobState.PR_OPEN, pr_url=inp.pr_url,
-                     code_changed=False)
+                     code_changed=what == "changed")
 
 
 @activity.defn(name="repair_ci")
@@ -159,6 +165,14 @@ async def _who(inp: MergeCheckInput) -> dict:
     return {"who": "", "by_the_factory": None}
 
 
+@activity.defn(name="rerun_declared_check")
+async def _rerun_declared(inp: RerunCheckInput) -> str:
+    RERUNS.append(inp)
+    if len(RERUNS) == 1:
+        raise _gone()
+    return ""
+
+
 async def _the_forge_is_told(what: str) -> str:
     PASSED.append(what)
     if PASSES.pop(0) == "gone":
@@ -183,7 +197,7 @@ QUIET = [SEAL_CHECK, *(_answers(name, answer) for name, answer in {
 
 @pytest.fixture
 async def env():
-    for kept in (RUNS, CHECKS, PASSES, PASSED, ENDED):
+    for kept in (RUNS, CHECKS, PASSES, PASSED, ENDED, RERUNS):
         kept.clear()
     STARTED["run"] = asyncio.Event()
     e = await WorkflowEnvironment.start_time_skipping(data_converter=pydantic_data_converter)
@@ -196,7 +210,8 @@ async def env():
 def _worker(env, seal=None, **kw) -> Worker:
     return Worker(env.client, task_queue=TQ, workflows=[JobWorkflow],
                   activities=[_run, _status, _checks, _repair_ci, _adjust, _merge, _close,
-                              _review, _file, _who, seal or SEAL_CHECK, *QUIET[1:]],
+                              _review, _file, _who, _rerun_declared, seal or SEAL_CHECK,
+                              *QUIET[1:]],
                   workflow_runner=UnsandboxedWorkflowRunner(), max_cached_workflows=0, **kw)
 
 
@@ -297,6 +312,23 @@ async def test_an_activity_cancelled_while_the_job_goes_on_is_run_again(env, mon
     assert [r.attempt for r in RUNS] == [0, 1]
 
 
+async def test_a_declared_check_rerun_that_lost_its_worker_does_not_ask_a_person(env):
+    """The platform's own re-run of a declared review check lost its worker: the next worker
+    asks the forge again and goes on, rather than reading the outage as a refusal and parking."""
+    CHECKS[:] = ["inconclusive", "inconclusive", "pending"]
+    async with _worker(env):
+        h = await _start(env, "done")
+        try:
+            result = await asyncio.wait_for(h.result(), timeout=15)
+        except TimeoutError:
+            parked = await h.query(JobWorkflow.awaiting_action)
+            raise AssertionError(f"the lost re-run did not go on; parked: {parked}") from None
+
+    assert result.state is JobState.MERGED, result
+    assert [r.name for r in RERUNS] == ["review", "review"], RERUNS
+    assert len(RUNS) == 1, "the builder ran again"
+
+
 async def test_the_run_goes_on_with_the_handle_it_had(env):
     """A resumed run that lost its worker is the same resumed run: its session and its effort."""
     async with _worker(env):
@@ -361,6 +393,22 @@ async def test_a_merge_and_a_discard_are_done_by_the_next_worker_too(env, answer
 
     assert PASSED == [told, told] and len(RUNS) == 1
     assert result.state is ending and "went away" not in (result.note or ""), result
+
+
+async def test_a_new_head_read_that_lost_its_worker_reads_the_same_head_on_the_next(env):
+    """A pass pushed a new head and the platform's read of it lost its worker: the next worker
+    reads that head, rather than reporting it unread to the person for the outage."""
+    CHECKS[:], PASSES[:] = ["pending"] * 12, ["changed", "gone", "done"]
+    async with _worker(env):
+        h = await _start(env, "reviewed")
+        await _at_its_merge(env, h)
+        await answer_merge_gate(h, "adjust", "make the button blue", "roberta")
+        result = await _ends(h)
+
+    assert result.state is JobState.MERGED, result
+    reviews = [p for p in PASSED if isinstance(p, ReviewPassInput)]
+    assert len(reviews) == 2, "the new head was left unread"
+    assert len(RUNS) == 1, "the builder ran again"
 
 
 @pytest.mark.parametrize("answer, pass_", [("review", ReviewPassInput), ("address", AdjustInput)])

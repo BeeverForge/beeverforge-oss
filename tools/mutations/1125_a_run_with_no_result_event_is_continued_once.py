@@ -47,8 +47,13 @@ MUTATIONS = [
     ("what the cut run did is dropped", ADAPTER,
      "    res.actions = [*cut.actions, *res.actions]\n", ""),
     ("what the cut run spent is dropped", ADAPTER,
-     "            setattr(res, spent, before + (getattr(res, spent) or 0))\n",
+     "            setattr(res, spent, None if before is None or after is None else before + after)\n",
      "            pass\n"),
+    ("the token total is the known run alone when the other did not report", ADAPTER,
+     "        if before is not None or after is not None:\n"
+     "            setattr(res, spent, None if before is None or after is None else before + after)\n",
+     "        if before is not None:\n"
+     "            setattr(res, spent, before + (getattr(res, spent) or 0))\n"),
     ("the second miss counts as the first", ADAPTER,
      "        res.missed_results += cut.missed_results\n", ""),
     ("the park does not say the session was continued", ADAPTER,

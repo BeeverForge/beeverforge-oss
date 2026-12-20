@@ -2013,6 +2013,10 @@ class JobWorkflow:
         # HOW MANY NEW HEADS THE PLATFORM HAS READ AT A PERSON'S GATE (`_a_new_head_is_read`): the
         # key of each read's marker. State, not a command.
         self._head_reads = 0
+        # THE READ OF A NEW HEAD THAT LOST ITS WORKER (#1125): `(result, pr_url, why, gates, named)`
+        # while `review_pr` is out, cleared when it answers or fails for any other reason. Kept so
+        # the worker that replaces it reads the same head instead of reporting it unread.
+        self._head_read_pending: tuple[RunResult, str, str, tuple, tuple] | None = None
         # The job's params (project/issue), stored so _wait_operator can tell the project's
         # tech-lead coordinator which ticket parked on a decision.
         self._params: JobParams | None = None
@@ -3155,6 +3159,8 @@ class JobWorkflow:
                     RerunCheckInput(project=params.project, pr_url=pr_url, name=name),
                     start_to_close_timeout=timedelta(minutes=2), retry_policy=_ONCE)
             except Exception as exc:  # said: the person asked is told why it was not re-run
+                if _the_job_lost_its_worker(exc) and workflow.patched(_A_JOB_GOES_ON):
+                    raise  # the worker went, not the forge: the next one runs this step again
                 why = f"'{name}' could not be re-run ({str(exc)[:120]})"
             if why:
                 said.append(why)
@@ -4319,6 +4325,7 @@ class JobWorkflow:
         self._merge_wait = {"pr_url": pr_url, "auto": False, "working": True,
                             "can_review": False,
                             "note": f"{why} — the platform is reading the new head"}
+        self._head_read_pending = (result, pr_url, why, tuple(gates), tuple(named))
         try:
             read = await workflow.execute_activity(
                 review_pr,
@@ -4331,11 +4338,16 @@ class JobWorkflow:
                 retry_policy=(_RETRY_REATTACHING if params.traits().idempotent else _ONCE),
             )
         except ActivityError as exc:
+            if _the_job_lost_its_worker(exc) and workflow.patched(_A_JOB_GOES_ON):
+                raise  # the worker went, not the read: the next one reads the same head
+            self._head_read_pending = None
             # A READ THAT BROKE IS A READING OF NOTHING, said as one: the pass is pushed, and the
             # job goes back to its gate with the reason on the card
             read = RunResult(ticket_id=result.ticket_id, state=JobState.PR_OPEN, pr_url=pr_url,
                              code_changed=False,
                              note=f"the new head could not be read ({str(exc.cause or exc)[:160]})")
+        else:
+            self._head_read_pending = None
         return await self._the_reading_is_in(params, result, pr_url, read, decides=True)
 
     async def _say_the_re_review(self, params: JobParams, pr_url: str, *,
@@ -4966,6 +4978,13 @@ class JobWorkflow:
         if result.auto_merge:
             # AN ARMED AUTO-MERGE LANDS WITHOUT THE JOB: what the description says is settled now
             await self._the_description_is_current(params, result, result.pr_url or "")
+        if self._head_read_pending is not None:
+            pending, self._head_read_pending = self._head_read_pending, None
+            head_result, head_url, head_why, head_gates, head_named = pending
+            answered = await self._a_new_head_is_read(
+                params, head_result, head_url, why=head_why, gates=head_gates, named=head_named)
+            if answered is not None:
+                return answered
         try:
             return await self._ci_merge_loop(params, result)
         except _ItEnded:
@@ -5251,6 +5270,7 @@ class JobWorkflow:
                 # diagnostics (`SetupFailed`'s command + output tail, and the box-image resolver's
                 # own refusal — see activities.py's `_resolved_image`) were already doing the work
                 # to deserve, and were losing the moment they crossed this exact boundary.
+                self._head_read_pending = None
                 result = _the_park_of_a_failed_run_job(exc, params)
                 if lost_in_a_row > 1:
                     result = _the_park_of_a_job_that_keeps_losing_its_worker(exc, params)
