@@ -487,9 +487,9 @@ def test_the_publication_after_a_write_runs_once_and_only_when_the_action_wrote(
 def test_every_row_that_writes_the_corpus_or_files_cards_carries_the_publication():
     import ast
 
-    from beeverforge.actions import catalog
+    from tests.the_tree_read_once import parsed
 
-    tree = ast.parse(Path(catalog.__file__).read_text(encoding="utf-8"))
+    tree = parsed(Path(__file__).resolve().parents[1] / "beeverforge/actions/catalog.py")
     wrapped = {
         node.name for node in tree.body
         if isinstance(node, ast.AsyncFunctionDef)
