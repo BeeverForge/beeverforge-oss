@@ -114,6 +114,10 @@ _LINKLESS_ROOTS: set[str] = set()
 #: Where a sparse master remembers what its cone left out, so an unmoved turn can say it without
 #: listing the tree again.
 _LEFT_OUT_FILE = "beeverforge-left-out"
+#: Written into a master's `.git` once this version cloned it. A snapshot copies its configuration
+#: (#400), and a master without this mark may have shared it before that, even if a later rewrite
+#: of the file (by rename, as git does) broke the hardlink and left a job's keys behind.
+_OWN_CONFIGURATION_MARK = "beeverforge-own-configuration"
 
 _MASTERS_DIRNAME = ".masters"
 _STAGING_DIRNAME = ".staging"
@@ -337,26 +341,45 @@ def _link_or_copy(master: Path) -> Callable[[str, str], object]:
     worktree box is not git: one that wrote it in place wrote the configuration of the hidden
     master, whose next fetch carries the forge's credential. The rest (HEAD, the refs, the index,
     `info/`, hooks) is as small, and nothing a job writes there should reach the master either.
-    Git LFS keeps its objects under `.git/lfs`, by content, as git does its own."""
+    `objects/info` holds alternates and commit-graph, metadata about objects rather than the
+    objects themselves, and is copied with the rest of `.git`. Git LFS keeps its objects under
+    `.git/lfs`, by content, as git does its own."""
     git_dir = master / ".git"
     shared = tuple(f"{git_dir / name}{os.sep}" for name in ("objects", "lfs"))
+    object_metadata = f"{git_dir / 'objects' / 'info'}{os.sep}"
 
     def take(source: str, target: str) -> object:
-        if source.startswith(f"{git_dir}{os.sep}") and not source.startswith(shared):
+        if source.startswith(f"{git_dir}{os.sep}") and (
+                not source.startswith(shared) or source.startswith(object_metadata)):
             return shutil.copy2(source, target)
         return os.link(source, target)
 
     return take
 
 
-def _a_snapshot_holds_its_configuration(master: Path) -> bool:
-    """Whether the file `master` reads its configuration from is also in a snapshot: a version
-    before #400 linked it there, so a job may have written it. Such a master is cloned again, once:
-    the snapshots made from then on hold a copy."""
+def _mark_the_master(master: Path) -> None:
+    """Record that `master` was cloned after #400. A mark that cannot be written costs a reclone at
+    the next sync, said in the log."""
     try:
-        shared = (master / ".git" / "config").stat().st_nlink > 1
-    except OSError:
-        return False
+        (master / ".git" / _OWN_CONFIGURATION_MARK).write_text("created after #400\n")
+    except OSError as exc:
+        log.warning("BEEVERFORGE_CACHE: could not mark %s as cloned after #400 (%s) — it will be "
+                    "cloned again at its next sync", master, _one_reason(exc))
+
+
+def _a_snapshot_holds_its_configuration(master: Path) -> bool:
+    """Whether `master` may share its configuration with a snapshot: a version before #400 linked
+    it there, so a job may have written it. A master cloned since then carries
+    `_OWN_CONFIGURATION_MARK`; one without the mark is cloned again, once, even where a rewrite
+    since (a `remote set-url` by rename) broke the hardlink and left the job's keys behind."""
+    git_dir = master / ".git"
+    if (git_dir / _OWN_CONFIGURATION_MARK).exists():
+        try:
+            shared = (git_dir / "config").stat().st_nlink > 1
+        except OSError:
+            return False
+    else:
+        shared = True
     if shared:
         log.info("BEEVERFORGE_CACHE: %s shares its git configuration with a checkout jobs could "
                  "write, as earlier versions left it, so it is cloned again", master)
@@ -437,6 +460,7 @@ class RepoCache:
                 log.warning("BEEVERFORGE_CACHE: clone failed for %s (%s)",
                             project, _scrub(out).strip()[-2000:])
                 return None
+            _mark_the_master(master)
             _scrub_remote(master, clone_url)
         if self._needs_publish(served, master):
             self._publish(project, served, master)
@@ -978,6 +1002,7 @@ class SparseRepoCache(RepoCache):
                                              "--", public, str(master)]), None, env)
             if cloned.returncode != 0:
                 return self._failed(project, cloned.stderr or cloned.stdout)
+            _mark_the_master(master)
             if not self._checkout(master, "HEAD", env):
                 return self._failed(project, self.failure or "the checkout failed")
         self.partial = _git_out(["config", "--get", "remote.origin.promisor"], master,

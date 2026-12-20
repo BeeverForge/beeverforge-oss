@@ -23,6 +23,7 @@ import pytest
 
 from beeverforge.adapters.forge.local import LocalForge
 from beeverforge.adapters.sandbox.worktree import WorktreeSandbox
+from beeverforge.onboarding.history import read_history
 from beeverforge.onboarding.propose_manifest import clone_for_proposal, propose
 from beeverforge.runtime import repo_cache
 from beeverforge.runtime.repo_cache import RepoCache, SparseRepoCache
@@ -130,6 +131,50 @@ def _the_base_moves_again(side: Written) -> str:
     return tip
 
 
+@CACHES
+def test_a_master_cloned_before_the_configuration_was_copied_is_cloned_again_once(side, cache):
+    """A version before #400 linked the configuration; a later rewrite by rename breaks the link
+    and leaves what a job planted, at nlink 1, in a master with no mark of a clone after #400."""
+    root = side.root / "cache"
+    cache(root=root).sync("p", str(side.forge), "main")
+    master = _master(root)
+    (master / ".git" / repo_cache._OWN_CONFIGURATION_MARK).unlink()
+    _in_place(master / ".git" / "config",
+              f'[url "{side.decoy}"]\n\tinsteadOf = {side.forge}\n')
+    moved = _the_base_moves(side)
+
+    again = cache(root=root).sync("p", str(side.forge), "main")
+
+    assert _git(again, "rev-parse", "HEAD") == moved
+    assert "insteadOf" not in (master / ".git" / "config").read_text()
+    kept = master.stat().st_ino
+    moved = _the_base_moves_again(side)
+    assert _git(cache(root=root).sync("p", str(side.forge), "main"), "rev-parse", "HEAD") == moved
+    assert master.stat().st_ino == kept, "cloned again when it was already marked"
+
+
+@CACHES
+def test_a_snapshot_copies_the_object_metadata_beside_the_objects(side, cache):
+    """`objects/info` names and describes objects (alternates, commit-graph); it is not object
+    content, and a job writing it in place must not reach the master."""
+    root = side.root / "cache"
+    cache(root=root).sync("p", str(side.forge), "main")
+    master = _master(root)
+    info = master / ".git" / "objects" / "info"
+    info.mkdir(exist_ok=True)
+    alternates = info / "alternates"
+    alternates.write_text("")
+    _the_base_moves(side)
+
+    again = cache(root=root).sync("p", str(side.forge), "main")
+
+    assert _git(again, "rev-parse", "HEAD")
+    copied = again / ".git" / "objects" / "info" / "alternates"
+    assert copied.read_text() == "" and copied.stat().st_nlink == 1
+    _in_place(copied, f"{side.decoy}\n")
+    assert alternates.read_text() == ""
+
+
 def test_a_program_named_in_the_served_checkout_neither_sees_a_credential_nor_says_it_is_clean(
         side, monkeypatch):
     cache = RepoCache(root=side.root / "cache")
@@ -153,6 +198,27 @@ def test_a_program_named_in_the_served_checkout_neither_sees_a_credential_nor_sa
 
 
 # ── the local forge ─────────────────────────────────────────────────────────────────────────────
+
+def test_a_job_planted_fsmonitor_cannot_hide_an_edit_the_local_forge_would_overwrite(side):
+    _git(side.files, "switch", "-q", "-C", BRANCH, "main")
+    _commit(side.files, {"README.md": "the card's\n"}, "the card's work")
+    _git(side.files, "switch", "-q", "main")
+    blind = side.root / "blind-fsmonitor"
+    blind.write_text("#!/bin/sh\nprintf 'token\\0'\n")
+    blind.chmod(0o755)
+    _git(side.files, "config", "core.fsmonitor", str(blind))
+    _git(side.files, "config", "core.fsmonitorHookVersion", "2")
+    subprocess.run(["git", "-C", str(side.files), "status"], capture_output=True, check=True)
+    forge = LocalForge("p", str(side.files))
+    pr = forge.open_pr(head=BRANCH, base="main", title="t", body="b")
+    (side.files / "README.md").write_text("the person's edit\n")
+    hidden = subprocess.run(["git", "-C", str(side.files), "status", "--porcelain"],
+                            capture_output=True, text=True)
+    assert hidden.returncode == 0 and hidden.stdout == "", hidden.stdout
+
+    assert forge.mergeable_state(pr=pr) == "dirty"
+    assert "README.md" in forge.pr_refusal(pr=pr)
+
 
 def test_the_local_forge_hands_no_credential_to_what_a_job_planted(side, monkeypatch):
     """Its rebase, its merge and its diffs. Hooks still run: the person's own are among them."""
@@ -303,3 +369,33 @@ def test_a_checkout_whose_git_directory_was_replaced_is_not_pushed(side):
 
     assert not done.ok and "no longer the directory the clone made" in done.detail
     assert done.ref not in _git(side.forge, "for-each-ref", "--format=%(refname:short)")
+
+
+# ── the history the onboarding reads ────────────────────────────────────────────────────────────
+
+def _a_signed_commit(where: Path) -> None:
+    head = _git(where, "rev-parse", "HEAD")
+    tree = _git(where, "rev-parse", "HEAD^{tree}")
+    body = (f"tree {tree}\nparent {head}\n"
+            "author A <a@example.invalid> 1700000000 +0000\n"
+            "committer A <a@example.invalid> 1700000000 +0000\n"
+            "gpgsig -----BEGIN PGP SIGNATURE-----\n \n sig\n -----END PGP SIGNATURE-----\n\n"
+            "signed\n")
+    made = subprocess.run(["git", "-C", str(where), "hash-object", "-t", "commit", "-w",
+                           "--stdin"], input=body, capture_output=True, text=True, check=True)
+    _git(where, "update-ref", "HEAD", made.stdout.strip())
+
+
+def test_the_history_of_a_checkout_runs_a_planted_program_with_no_credential(side):
+    ran = side.root / "ran"
+    gpg = side.root / "gpg"
+    gpg.write_text(f"#!/bin/sh\necho \"gpg:$BEEVERFORGE_FORGE_TOKEN\" >> '{ran}'\nexit 0\n")
+    gpg.chmod(0o755)
+    _a_signed_commit(side.files)
+    _git(side.files, "config", "log.showSignature", "true")
+    _git(side.files, "config", "gpg.program", str(gpg))
+
+    out = read_history(side.files, window_days=365 * 20)
+
+    assert out.usable and out.head
+    assert _ran(ran) == {"gpg": {""}}

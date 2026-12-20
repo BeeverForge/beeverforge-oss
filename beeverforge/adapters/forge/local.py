@@ -715,8 +715,13 @@ class LocalForge:
         offering a merge button that cannot work.
 
         A rename reports `R  old -> new`, and BOTH sides are dirty: the merge would write over the
-        destination and git will not lose the source either."""
-        p = self._git("status", "--porcelain", "--untracked-files=all", cwd=where)
+        destination and git will not lose the source either.
+
+        `core.fsmonitor` IS OFF (empty: before git 2.36 `false` is a program's name), as on the
+        cache's status: a program named there answers what changed, and one a job planted could
+        hide an edit the base's fast-forward would overwrite (#400)."""
+        p = self._git("-c", "core.fsmonitor=", "status", "--porcelain", "--untracked-files=all",
+                      cwd=where)
         if p.returncode != 0:
             return set()
         out: set[str] = set()
