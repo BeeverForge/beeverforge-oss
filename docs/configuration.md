@@ -676,8 +676,9 @@ derived_files:
 ```
 
 The key is a path or a glob, read as `serial_paths` reads one. The command runs in the job's box,
-where the gates run, and every gate runs on what it wrote. A command that fails, that changes a file
-no row names, or whose result fails a gate leaves the conflict to a builder pass.
+where the gates run, and every gate runs on what it wrote. A command that fails or writes nothing,
+a change to a file no row names, or a result that fails a gate, leaves the conflict to a builder
+pass.
 
 Two cards that both touch a serial path never run together, whatever their areas; the second waits
 behind the first through the same hold, and starts by itself once the first card's pull request is

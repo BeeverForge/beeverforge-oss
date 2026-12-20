@@ -195,7 +195,7 @@ def test_what_the_guards_refuse_holds_with_the_merge_withdrawn(opened):
     result, _, forge, _, _ = opened({"shared.py": THE_BASES}, also)
 
     assert _held(result) and "gate-suppression(s) [noqa]" in result.note
-    assert forge.asked == ["withdraw"] and result.code_changed and not result.merge_refused
+    assert forge.asked == ["withdraw"] and result.code_changed and result.merge_refused
 
 
 def test_a_pull_request_with_no_conflict_is_left_as_it_is(opened):
@@ -299,6 +299,8 @@ _READ: list[ReviewPassInput] = []
 _DESCRIBED: list[str] = []
 #: set by a test to keep the pass running
 _HOLD: list[asyncio.Event] = []
+#: how many times the next `run_job` ends with its worker shut down
+_LOST_RUNS = [0]
 #: what else happens when a pass ends
 _THEN: list = []
 #: whether the policy merges on a reading the watch asked for
@@ -310,6 +312,9 @@ SETTLED = {"state": JobState.PR_OPEN, "code_changed": True, "auto_merge": True,
            "review": _verdict(summary="read after the pass")}
 UNSETTLED = {"state": JobState.ON_HOLD, "merge_refused": True, "code_changed": False,
              "note": "PR conflicts with main"}
+REFUSED_PUSHED = {"state": JobState.ON_HOLD, "merge_refused": True, "code_changed": True,
+                  "note": "the pass wrote code this job may not merge by itself — needs human "
+                          "review"}
 NOTHING_TO_SETTLE = {"state": JobState.PR_OPEN, "code_changed": False}
 LIMITED = {"state": JobState.PAUSED, "note": "rate limited", "code_changed": False}
 #: …and three that leave a head no review has read
@@ -361,6 +366,9 @@ async def mock_describe(inp: PrDescriptionInput) -> bool:
 @activity.defn(name="run_job")
 async def mock_run_job(inp: RunJobInput) -> RunResult:
     people._RUNS.append(inp)
+    if _LOST_RUNS[0]:
+        _LOST_RUNS[0] -= 1
+        raise _the_worker_is_shut_down()
     return RunResult(ticket_id=inp.issue, state=JobState.PR_OPEN, pr_url=people.PR,
                      branch="beeverforge/12", auto_merge=gate._AUTO[0])
 
@@ -397,6 +405,7 @@ def _fresh():
     _PASSES.clear(), _SAYS.clear(), _READ.clear(), _DESCRIBED.clear(), _HOLD.clear()
     _THEN.clear()
     _ADMITS[0] = False
+    _LOST_RUNS[0] = 0
 
 
 async def _the_end(h) -> RunResult:
@@ -482,6 +491,21 @@ async def test_a_conflict_the_pass_leaves_parks_and_a_resume_gives_it_another(en
     assert [p.attempt for p in _PASSES] == [1, 2]
 
 
+async def test_a_resume_after_a_pushed_hold_goes_back_to_the_watch_not_the_builder(env):
+    gate._AUTO[0] = True
+    _SAYS.append((REFUSED_PUSHED, "blocked"))
+    async with _worker(env):
+        h = await gate._start(env.client)
+        parked = await _stopped(h, env)
+        assert "needs human review" in parked["note"]
+        await h.signal(JobWorkflow.act_on_impediment, args=["resume", ""])
+        await people._at_the_gate(h, env)
+        assert len(people._RUNS) == 1, "the resume built the card again"
+        assert len(_PASSES) == 1 and gate._MERGED == []
+        await answer_merge_gate(h, "discard", "", "ana")
+        await _the_end(h)
+
+
 @pytest.mark.parametrize(("says", "passes"), [(NOTHING_TO_SETTLE, 1), (SETTLED, 2)],
                          ids=["nothing to settle", "still dirty after two passes"])
 async def test_a_person_is_asked_the_question_they_always_were(env, says, passes):
@@ -502,6 +526,30 @@ async def test_a_pass_whose_worker_went_is_made_again_and_its_change_merges(env)
     assert result.state in (JobState.MERGED, JobState.DONE), result.note
     assert [(p.auto, p.attempt) for p in _PASSES] == [(True, 1), (True, 2)]
     assert gate._MERGED == [people.PR] or gate._MERGED == ["the watch"], gate._MERGED
+
+
+async def test_a_run_whose_worker_went_is_done_again_and_does_not_park(env):
+    gate._AUTO[0] = True
+    _LOST_RUNS[0] = 1
+    _SAYS.append((SETTLED, "clean"))
+    async with _worker(env):
+        result = await _the_end(await gate._start(env.client))
+
+    assert result.state in (JobState.MERGED, JobState.DONE), result.note
+    assert [r.attempt for r in people._RUNS] == [0, 1], (
+        "the run the worker lost was not done again on the next worker, as its own attempt")
+    assert len(_PASSES) == 1 and bool(gate._MERGED)
+
+
+async def test_a_job_whose_worker_went_twice_in_a_row_parks_and_names_the_cause(env):
+    _LOST_RUNS[0] = 2
+    async with _worker(env):
+        h = await gate._start(env.client)
+        parked = await _stopped(h, env)
+        assert "went away twice in a row" in parked["note"]
+        assert parked["cause"] == "environment"
+        assert [r.attempt for r in people._RUNS] == [0, 1]
+        await people._skip(h)
 
 
 async def test_a_watch_another_worker_goes_on_with_has_the_passes_it_had_left(env):

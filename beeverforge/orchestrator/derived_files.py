@@ -68,8 +68,9 @@ def settle(job: JobRunner, ticket: Ticket, ws: Workspace, tip: str,
 def _rebuilt(sandbox: SandboxAdapter, ws: Workspace, declared: dict[str, str],
              started: merge_conflict.Started, commands: list[str], timeout: int) -> str:
     """Each file taken as the base has it, the commands run, and what they wrote staged. "" or why
-    not. A command that changes a file no row names is not a rebuild of derived files: nothing it
-    wrote is kept."""
+    not. A command that writes nothing settled nothing — a misconfigured command would leave the
+    base's version and drop the card's change — and a command that changes a file no row names is
+    not a rebuild of derived files: nothing it wrote is kept."""
     git = merge_conflict.in_the_box
     sha = started.base_sha
     for f in started.files:
@@ -100,7 +101,7 @@ def _rebuilt(sandbox: SandboxAdapter, ws: Workspace, declared: dict[str, str],
         if wrote:  # the caller's reset does not reach a file git never tracked
             git(sandbox, ws, f"{_GIT} clean -fq -- " + " ".join(map(shlex.quote, wrote)),
                 "remove what the commands wrote")
-        return said
+        return said or "the commands wrote nothing"
     rc, out = git(sandbox, ws, f"{_GIT} add -A -- " + " ".join(map(shlex.quote, wrote)),
                   "stage the rebuilt files")
     if rc != 0:

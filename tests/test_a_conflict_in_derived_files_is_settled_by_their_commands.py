@@ -118,7 +118,9 @@ def test_a_conflict_in_another_file_too_is_the_builders_whole(job):
     (f"{MAKES_IT}; echo 2 > README.md", "no `derived_files` row names: `README.md`"),
     (f"echo '<<<<<<< HEAD' > {INDEX}", f"conflict markers still in: `{INDEX}`"),
     (f"echo bad > {INDEX}", "the gates then failed: `test`"),
-], ids=["fails", "writes a new file", "changes another file", "leaves a marker", "gates red"])
+    ("true", "the commands wrote nothing"),
+], ids=["fails", "writes a new file", "changes another file", "leaves a marker", "gates red",
+         "writes nothing"])
 def test_what_a_command_does_not_settle_is_put_back_and_goes_to_the_builder(job, command, why):
     result, _, forge, builder, reviewer, origin = job(
         {INDEX: command}, builder=AddsAPart([resolves_the_index]),

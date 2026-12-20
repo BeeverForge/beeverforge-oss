@@ -3772,7 +3772,7 @@ class JobWorkflow:
                                 conflicts -= 1
                                 continue
                         if rep.state == JobState.ON_HOLD:
-                            # a resume of a pass that pushed nothing comes back to this watch
+                            # a resume of a hold from the pass comes back to this watch
                             self._refused_merge = result if rep.merge_refused else None
                             return rep
                         if rep.code_changed and rep.review is None:

@@ -223,8 +223,9 @@ validate:
 # A generated API description, a lock file, a snapshot: the file (a path or a glob, read as a
 # component's `path` is) and the command that writes it. When a change conflicts with the base
 # ONLY in files named here, the factory takes each as the base has it, runs its command with the
-# change merged in, and runs every gate: no builder pass, no model call. A command that fails, that
-# changes a file not named here, or whose result fails a gate leaves the conflict to the builder.
+# change merged in, and runs every gate: no builder pass, no model call. A command that fails or
+# writes nothing, a change to a file not named here, or a result that fails a gate, leaves the
+# conflict to the builder.
 # Leave it out and such a conflict gets a builder pass, as any other does.
 # derived_files:
 #   "openapi.json": "make openapi"

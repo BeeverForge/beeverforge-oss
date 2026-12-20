@@ -89,8 +89,9 @@ no setting to turn it on: a project that wants a person at every merge has `merg
 - **A conflict only in derived files gets no pass at all.** A project may name the files a command
   writes and the command (`derived_files`). Each is taken as the base has it, the commands run in the
   box with the card merged in, and the result goes through every gate and the same scans. No model
-  wrote it, so the verdict stands and no review is asked. A command that fails, or that changes a
-  file the manifest does not name, or a red gate, leaves the conflict to the builder pass.
+  wrote it, so the verdict stands and no review is asked. A command that fails or writes nothing,
+  a change to a file the manifest does not name, or a red gate, leaves the conflict to the builder
+  pass.
 - **A rebase whose gates fail gets one repair pass**, inside the build's own `repair_max_attempts`.
   It gets none when a gate could not run, or when the base fails the same tests.
 - **Code written after the verdict is not admitted by it.** What either pass wrote is measured from

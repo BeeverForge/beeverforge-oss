@@ -78,7 +78,19 @@ MUTATIONS = [
      "        elif watched:  # its description", "        elif False:  # its description"),
 
     ("a pass that pushed nothing is built again on a resume", PASS,
-     "\"merge_refused\": not pushed}", "\"merge_refused\": False}"),
+     "\"code_changed\": pushed, \"merge_refused\": True}",
+     "\"code_changed\": pushed, \"merge_refused\": False}"),
+
+    ("a guard-refused hold that pushed is built again on a resume", PASS,
+     "\"code_changed\": pushed, \"merge_refused\": True}",
+     "\"code_changed\": pushed, \"merge_refused\": not pushed}"),
+
+    ("a run whose worker went is done again as the first one", WATCH,
+     "                        attempt += 1 if step else 0  # a launcher starts this one, not the last\n",
+     "                        attempt += 0  # a launcher starts this one, not the last\n"),
+
+    ("the park after the second loss reads as a failure of the job", WATCH,
+     "                if lost_in_a_row > 1:\n", "                if False:\n"),
 
     ("a box runs the repair whose flag it also carries", BOX,
      "        elif os.environ.get(\"BEEVERFORGE_CONFLICT\"):\n", "        elif False:\n"),
