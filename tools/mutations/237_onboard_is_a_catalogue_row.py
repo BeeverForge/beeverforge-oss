@@ -324,8 +324,9 @@ MUTATIONS = [
      CONTEXT_TEST + "::test_a_context_whose_source_moved_after_the_merge_is_proposed_again"),
 
     ("the events of a run carry no mark of it", ONBOARD,
-     "                                message=message, data={\"run\": self.mark, **data}))\n",
-     "                                message=message, data=dict(data)))\n",
+     # RE-PINNED (#206): what the event carries is scrubbed first
+     "                                data=as_typed({\"run\": self.mark, **data})))\n",
+     "                                data=as_typed(dict(data))))\n",
      TEST + "::test_two_runs_are_told_apart_in_the_journal"),
 
     ("the mark is the project's flight id, the same for every run", ONBOARD,

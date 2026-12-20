@@ -34,7 +34,7 @@ MUTATIONS = [
      "    return line[:LINE_CHARS]\n"),
 
     ("the scrub passes the text through", EVIDENCE,
-     "        return scrub_credentials(text)\n",
+     "        return scrub_credentials(text, userinfo=userinfo)\n",
      "        return text\n"),
 
     ("the line said first is the log's last, not the one that names a cause", EVIDENCE,

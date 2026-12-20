@@ -2649,11 +2649,20 @@ def foreign_proofs_recorded(project: str, *, root: Path | None = None) -> bool:
     `<project>--<owner>--<repo>.json`, while the default repo keeps `<project>.json` — so the
     default's own proof never matches this glob, which is the whole point of asking.
 
+    A PROOF FILED WITH A CREDENTIAL IN ITS NAME, by a release before #206, is no card's any more:
+    the key is made without it, and counting the file would have the board read for nothing.
+
     NEVER RAISES: it runs on the poller's tick, and an unreadable proof directory must answer
     "none recorded" rather than stop the tick for every other project.
     """
+    from beeverforge.runtime.card_repo import _without_userinfo
+
+    def is_a_key(proof: Path) -> bool:
+        repo = proof.stem.removeprefix(f"{project}--").replace("--", "/")
+        return _without_userinfo(repo) == repo
+
     try:
-        return any((root or _proof_dir()).glob(f"{project}--*.json"))
+        return any(map(is_a_key, (root or _proof_dir()).glob(f"{project}--*.json")))
     except OSError as exc:
         log.warning("could not list the proof directory for %s (%s)", project, exc)
         return False
@@ -2724,15 +2733,18 @@ def gate_reason(project, *, sandbox: str, repo: str = "") -> str | None:
     except ValueError:
         return None  # an unknown box is the registry's error to report, not a silent pickup halt
 
-    from beeverforge.runtime.card_repo import _checkout_key, _runner_view
+    from beeverforge.runtime.card_repo import _checkout_key, _runner_view, _without_userinfo
 
     name = getattr(project, "name", "?")
     key = _checkout_key(project, repo) if repo else name
-    run_it = (f"run `beeverforge box prove {name} --repo {repo}`" if repo and key != name
+    # THE REASON GOES TO THE LOG AND TO A CHANNEL, so it names the address as the key does: without
+    # the credential somebody may have typed in it (#206). The command proves the same box
+    said = _without_userinfo(repo)
+    run_it = (f"run `beeverforge box prove {name} --repo {said}`" if repo and key != name
               else f"run `beeverforge box prove {name}`")
     proof = load(key)
     if proof is None:
-        subject = f"the box for {repo}" if repo and key != name else "the box"
+        subject = f"the box for {said}" if repo and key != name else "the box"
         return f"{subject} has never been proven — {run_it}"
     if not proof.ok:
         return _the_failure_said(proof, run_it)
@@ -2768,7 +2780,7 @@ def gate_reason(project, *, sandbox: str, repo: str = "") -> str | None:
         # Onboarding deliberately mints this state (proof saved while the manifest rides an
         # un-merged PR), and degrading to the proof's own hash admitted the card into a job
         # whose first act is to fail loading this exact file (adversarial review, 2026-08-13).
-        subject = f"{repo}'s manifest" if repo and key != name else "the manifest"
+        subject = f"{said}'s manifest" if repo and key != name else "the manifest"
         return (f"{subject} is not on the base branch yet — the box is proven, and pickup "
                 f"starts when the pull request declaring it merges")
     except Exception as exc:  # noqa: BLE001 — an unreadable manifest is a state, not a crash

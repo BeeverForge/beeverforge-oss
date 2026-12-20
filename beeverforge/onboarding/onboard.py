@@ -1443,9 +1443,12 @@ class _Journal:
         if self.sink is None:
             return
         from beeverforge.observability.events import JobEvent, now_iso
+        from beeverforge.runtime.failure_evidence import as_typed
 
+        # A SOURCE IS NAMED AS IT WAS TYPED, which may be a clone URL with its credential (#206)
         self.sink.emit(JobEvent(ts=now_iso(), job_id=self.run, ticket_id=ONBOARDING, kind=kind,
-                                message=message, data={"run": self.mark, **data}))
+                                message=str(as_typed(message)),
+                                data=as_typed({"run": self.mark, **data})))
 
     def step(self, subject: str, done: dict) -> None:
         from beeverforge.actions.base import STEP_FAILED
