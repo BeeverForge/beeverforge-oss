@@ -102,9 +102,10 @@ def test_the_sizer_prompt_is_unchanged_without_a_rule_and_drops_the_conflict_wit
 
 
 #: sha256 of `role_prompt("sizer")` as a project with no size rule reads it: the role's own text,
-#: with no word about rules (#1146). Re-pinned when the sizer's own instructions change, last for
-#: the trailing `/` on a directory in `touches` (#1304).
-_SIZER_BEFORE = "172bff73619577749cd6a929ec3fee6c8d91dd5ff935a3049e9947773d5c3457"
+#: with no word about rules (#1146). Re-pinned when the sizer's own instructions change, last
+#: for the sizes and turns the sizer now states (#508) and the trailing `/` on a directory in
+#: `touches` (#1304).
+_SIZER_BEFORE = "052a9db81ff610590d025f5051632fa8c61e87e639b33e91eae4bc42c23d0b52"
 
 
 def test_the_sizer_prompt_is_byte_identical_with_no_rule():
