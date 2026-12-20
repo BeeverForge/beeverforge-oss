@@ -139,7 +139,7 @@ def document() -> dict[str, object]:
 
 
 def render() -> str:
-    """`document()` as compact JSON text — sorted keys, canonical separators, one trailing newline.
+    """`document()` as compact JSON text — deterministic key order, canonical separators, a newline.
 
     Compact rather than indented: every action, check and name is in it, and the file is attached
     to every release asset list; it is read by a program, not by a person."""
