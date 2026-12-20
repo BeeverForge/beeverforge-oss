@@ -76,11 +76,6 @@ MUTATIONS = [
     # ── claim 4: the self-heal carries the handle ─────────────────────────────────────────────
     ("the self-heal drops the parked attempt's handle, so preserved work is rebuilt from the base",
      WORKFLOW,
-     "                            resume_handle = parked.resume_handle\n"
-     "                            result = None\n"
-     "                            continue\n"
-     "                        if act == \"skip\":\n",
-     "                            result = None\n"
-     "                            continue\n"
-     "                        if act == \"skip\":\n"),
+     "                    result, resume_handle = None, parked.resume_handle\n",
+     "                    result, resume_handle = None, None\n"),
 ]
