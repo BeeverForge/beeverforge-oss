@@ -317,6 +317,11 @@ environments: {}          # map of name → target; e.g. {staging: {...}, prod: 
 # while believing it had one. The loader now says so out loud when a manifest declares them.
 # Use `max_cost_usd` for a real ceiling.
 
+# Bounded gate repair (ADR-0001 D-12). When one of YOUR gates fails, the executor gets this many
+# fix attempts before the card is handed to a human. Default 5; 0 disables. The cost ceiling and
+# the effort budget end the repairs earlier.
+repair_max_attempts: 5
+
 # Bounded review-repair (ADR-0006). A criterion the review reads as not met earns this many
 # autonomous builder passes (+ an independent re-review) in either review mode; on a REJECTED
 # review with actionable findings, blocking mode earns them too. Default 1 (the review is
@@ -1188,8 +1193,8 @@ that hits it parks as an impediment with a diagnosis for the tech-lead — not a
 because a stuck run does not get better by waiting. Tunable with `BEEVERFORGE_AGENT_TIMEOUT` (seconds);
 the launcher and Temporal ceilings derive from it automatically, so don't set those by hand.
 
-**A whole run has a limit of its own**, 19 hours by default: `setup:`, the agent's call, two repairs,
-and three validations of four gates at their 30-minute default. It moves with
+**A whole run has a limit of its own**, 36.5 hours by default: `setup:`, the agent's call, five
+repairs, and six validations of four gates at their 30-minute default. It moves with
 `BEEVERFORGE_AGENT_TIMEOUT` and not with the project's own gate times or `repair_max_attempts`.
 A run on a local box that goes past it is ended, what its agent wrote is kept on the job's branch,
 and the card parks with a Resume that continues from there; an attempt on a remote box is not kept

@@ -113,6 +113,14 @@ class ValidationResult(BaseModel):
     exit_code: int
     passed: bool
     output_tail: str = ""  # last N lines, for the PR/report
+    #: What a red gate said about each failed test (`failed_tests_said`, #1124), for the pass that
+    #: repairs it. NOT SERIALIZED: it is read in the process that ran the gate, and the result
+    #: crosses the engine, which keeps every copy of what crosses it. The journal keeps its own.
+    failures: str = Field(default="", exclude=True, repr=False)
+    #: The tests and test files it ran, when it was not the whole gate: the check of a repair on
+    #: what the repair can have changed (`scoped_gate`, #1124). `command` stays the gate's own.
+    #: PASSED WITH THIS SET IS NO VERDICT: the whole gate is run before anything is opened.
+    ran_only: list[str] = Field(default_factory=list)
     #: Reported, never blocking (C-37). The field is on the RESULT and not only on the manifest
     #: because everything downstream — the merge decision, the repair loop, the PR body, the panel
     #: — reads results, and a consumer that had to re-derive the policy from the manifest is a
