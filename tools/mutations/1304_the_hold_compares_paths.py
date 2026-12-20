@@ -23,7 +23,9 @@ new. The claims, each a row:
      and no predicted path overlaps everything;
   5. a running card is compared by what its branch changed and by what it predicted;
   6. a forge or a record that cannot be read counts as unknown and says the reason;
-  7. one lane reads nothing new and computes nothing new.
+  7. one lane reads nothing new and computes nothing new;
+  8. a directory named in a card's text keeps its own recorded area, and an unknown hold's sentence
+     names the card whose read failed.
 """
 
 TEST = "tests/test_a_card_is_held_for_the_paths_it_will_change.py"
@@ -116,4 +118,13 @@ MUTATIONS = [
     ("the hold reads the predictions with one lane", ACTIVITIES,
      "    if not admitted or not overlap.is_on(project, lane):\n",
      "    if not admitted:\n"),
+
+    # 8. a text directory's recorded area, and the card an unknown hold's sentence names
+    ("a directory named in a card's text is recorded as root instead of its own area", AREAS,
+     "    if (from_text := _areas_of(named_paths(text), area_map)):\n",
+     "    if (from_text := _areas_of(paths_in(text), area_map)):\n"),
+    ("an unknown hold's sentence names the card ahead though the waiting card's read failed",
+     OVERLAP,
+     "                    who = other if theirs.cause else str(ref)\n",
+     "                    who = other\n"),
 ]

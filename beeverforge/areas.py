@@ -313,13 +313,16 @@ def _areas_of(paths: Sequence[str], area_map: Mapping[str, Sequence[str]] | None
 
 def resolve(*, card_areas: Sequence[str], sizer_paths: Sequence[str], text: str,
             area_map: Mapping[str, Sequence[str]] | None) -> Found:
-    """The areas of a card and where they came from, by the order in the module's docstring."""
+    """The areas of a card and where they came from, by the order in the module's docstring.
+
+    The text is read through `named_paths`, which keeps a directory's trailing `/`: a top-level
+    directory is its own area (`migrations/` → `migrations`), never `root`."""
     named = list(dict.fromkeys(str(a).strip() for a in card_areas if str(a).strip()))
     if named:
         return Found(named, "card")
     if (from_sizer := _areas_of(sizer_paths, area_map)):
         return Found(from_sizer, "sizer")
-    if (from_text := _areas_of(paths_in(text), area_map)):
+    if (from_text := _areas_of(named_paths(text), area_map)):
         return Found(from_text, "text")
     return Found([UNKNOWN], UNKNOWN)
 

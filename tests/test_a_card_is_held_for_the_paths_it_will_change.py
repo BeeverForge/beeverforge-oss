@@ -252,6 +252,15 @@ def test_a_top_level_directory_another_card_names_meets_a_persons_area_of_that_n
         behind=shop.refs["Running"], area="migrations")
 
 
+def test_a_card_whose_text_names_a_top_level_directory_is_recorded_with_its_own_area(
+        monkeypatch, tmp_path):
+    shop = _a_project(monkeypatch, tmp_path, in_todo={"Migrate": _body("Change migrations/")})
+
+    assert _scan() == [shop.refs["Migrate"]]
+    card = shop.tracker.get_ticket(shop.refs["Migrate"])
+    assert areas.record_of(card.raw) == (["migrations"], "text")
+
+
 # ── no prediction, and a directory prediction ────────────────────────────────────────────────────
 
 def test_a_card_with_no_predicted_path_overlaps_everything_and_is_said_unknown(
@@ -461,6 +470,29 @@ def test_a_record_that_cannot_be_read_counts_as_unknown_and_says_the_reason(monk
     pt = lanes.reading("shop", 2, jobs, lanes.recorded("shop"),
                        overlaps=lanes.recorded_overlaps("shop"), language="pt-BR")["waiting"][0]
     assert "the record of what" in en["said"] and "o registro do que" in pt["said"]
+
+
+def test_a_hold_whose_unknown_reason_is_the_waiting_cards_record_names_that_card(
+        monkeypatch, tmp_path):
+    shop = _a_project(monkeypatch, tmp_path, forge=_Forge(),
+                      running={"Running": _body("Change web/page.tsx", areas_=["api"])},
+                      in_todo={"Waiting": _body("Change api/orders.py")})
+
+    def unreadable(project, refs):
+        raise RuntimeError("the readiness store did not answer")
+
+    monkeypatch.setattr("beeverforge.runtime.ready.verdicts_of", unreadable)
+
+    assert _scan() == []
+    hold = lanes.recorded_overlaps("shop")[shop.refs["Waiting"]]
+    assert (hold.area, hold.cause, hold.unread) == (U, "record", shop.refs["Waiting"])
+    jobs = [{"project": "shop", "status": "running", "issue": shop.refs["Running"]}]
+    en = lanes.reading("shop", 2, jobs, lanes.recorded("shop"),
+                       overlaps=lanes.recorded_overlaps("shop"), language="en")["waiting"][0]
+    pt = lanes.reading("shop", 2, jobs, lanes.recorded("shop"),
+                       overlaps=lanes.recorded_overlaps("shop"), language="pt-BR")["waiting"][0]
+    assert f"the record of what #{shop.refs['Waiting']} is predicted to touch" in en["said"]
+    assert f"o registro do que #{shop.refs['Waiting']} deve alterar" in pt["said"]
 
 
 # ── one lane: exactly as today, nothing new read or computed ────────────────────────────────────

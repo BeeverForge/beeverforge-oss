@@ -61,9 +61,10 @@ MUTATIONS = [
     ("the hold names the last shared area, not the first", OVERLAP,
      "        for area in mine.values:\n            if area in theirs.values:\n",
      "        for area in reversed(mine.values):\n            if area in theirs.values:\n"),
+    # re-pinned for #1304: the unread/unread sentence sets `who` before building the Hold
     ("the unread sentence names the wrong card", OVERLAP,
-     "                            str(ref) if mine.kind == \"unread\" else other,\n",
-     "                            other if mine.kind == \"unread\" else str(ref),\n"),
+     "                    who = str(ref) if mine.kind == \"unread\" else other\n",
+     "                    who = other if mine.kind == \"unread\" else str(ref)\n"),
 
     # 2. the setting
     ("the hold holds with one lane", OVERLAP,

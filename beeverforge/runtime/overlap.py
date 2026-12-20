@@ -52,12 +52,13 @@ SERIAL_KINDS = (SERIAL, SERIAL_UNREAD, SERIAL_REFUSED)
 
 class Hold(NamedTuple):
     """Why a card waits: the card it waits behind and the area they share — an area's name, or
-    `unknown` (one of them has none) or `unread` (one of them could not be read). For `unread`,
-    `unread` names WHICH card could not be read — the one ahead, or the waiting card itself — so
-    its sentence says which; "" otherwise. For a serial hold (`SERIAL_KINDS`, #1323) `area` is the
-    kind; `detail` is the serial path, what a failing read answered, or the entry the manifest's
-    list was refused for; and `cause` is which read failed or why the list was refused — a word
-    each reader says in its own language, never a sentence in one (review F3)."""
+    `unknown` (one of them has none) or `unread` (one of them could not be read). `unread` names
+    WHICH card's read failed — the one ahead, or the waiting card itself — for an `unread` hold and
+    for an `unknown` one with a `cause` (its prediction could not be read), so its sentence says
+    which; "" otherwise. For a serial hold (`SERIAL_KINDS`, #1323) `area` is the kind; `detail` is
+    the serial path, what a failing read answered, or the entry the manifest's list was refused
+    for; and `cause` is which read failed or why the list was refused — a word each reader says in
+    its own language, never a sentence in one (review F3)."""
     behind: str
     area: str
     unread: str = ""
@@ -232,9 +233,13 @@ def decide(order: Sequence[str], running: Sequence[str],
             theirs = _as_prediction(areas.get(other))
             area, cause, detail = _shared(mine, theirs)
             if area:
-                hold = Hold(behind=other, area=area,
-                            unread="" if area != UNREAD else
-                            str(ref) if mine.kind == "unread" else other,
+                if area == UNREAD:
+                    who = str(ref) if mine.kind == "unread" else other
+                elif area == UNKNOWN and cause:
+                    who = other if theirs.cause else str(ref)
+                else:
+                    who = ""
+                hold = Hold(behind=other, area=area, unread=who,
                             detail=detail, cause=cause)
                 break
         if hold is None:
