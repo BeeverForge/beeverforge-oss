@@ -46,8 +46,8 @@ MUTATIONS = [
      "        proof.toolchain = (p.machine_stamp() or \"\").strip()", "        pass", TEST),
 
     ("the gate stops comparing it, which is the same silence one tick later", PROVE,
-     '    if machine and proof.toolchain and machine != proof.toolchain:',
-     '    if False:', TEST),
+     '    elif proof.toolchain and machine and proof.toolchain != machine:',
+     '    elif False:', TEST),
 
     # THE HOLD WHOSE REMEDY COULD NEVER CLEAR IT (review of #105). The toolbox is the image side's
     # fact; comparing it against a proof that never recorded one made a host proof stale on every
@@ -112,8 +112,9 @@ MUTATIONS = [
     ("the box that DOES run an image loses the sentence written for it", PROVE,
      # RE-PINNED 2026-09-13 (#113 union): the call gained the output it reads the name from.
      # RE-PINNED (#1289): the station is a function of its own, and the proof hands it the box.
-     "    ran = _setup_station(setup, image, _run, honours_image=p.honours_image)\n",
-     "    ran = _setup_station(setup, image, _run, honours_image=False)\n", TEST),
+     # RE-PINNED (#570): the proof's call and the readiness check's are one, with the credential.
+     "            ran = _setup_station(setup, image, run, honours_image=p.honours_image)\n",
+     "            ran = _setup_station(setup, image, run, honours_image=False)\n", TEST),
 
     # ── 6. the one question (the demo's second defect, 2026-09-11) ─────────────────────────────
     ("the harness is never asked, and a signed-out machine proves a box again", PROVE,

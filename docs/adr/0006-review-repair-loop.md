@@ -52,6 +52,11 @@ Add a **bounded review-repair loop**, modelled on the CI-repair loop:
 > red, or that budget, the cost ceiling or the effort budget is used up, the job parks and the note
 > names the gate, the failing tests and why no further pass was made.
 
+> **Amended 2026-12-20 (#1300).** A criterion the review reads as not met earns one builder pass
+> with its finding whatever the review mode, not only under `blocking`: the acceptance gate holds
+> the merge for it anyway. What is still not met after it opens for the Tech Lead's pass. Advisory
+> review of findings that are not criteria still triggers no repair pass.
+
 ### Guards (why this won't degrade into ping-pong or gaming)
 
 - **Bounded at 1 by default** — the whole point. The cap is the anti-ping-pong mechanism.

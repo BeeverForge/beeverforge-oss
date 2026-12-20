@@ -28,9 +28,13 @@ class SetupFailed(Exception):
     …AND THE THREE APART (`command`, `exit_code`, `output`), for the one question its message cannot
     answer: whether what failed is the repository's own content, which the builder has one turn to
     repair, or not (`orchestrator/setup_failure.py`).
+
+    `agent_may_follow` is False when no agent pass may start in this box whatever failed: `setup:`
+    was handed a credential minted from the machine's identity (#570).
     """
 
     def __init__(self, message: str, *, command: str = "", exit_code: int = 1,
-                 output: str = "") -> None:
+                 output: str = "", agent_may_follow: bool = True) -> None:
         super().__init__(message)
         self.command, self.exit_code, self.output = command, exit_code, output
+        self.agent_may_follow = agent_may_follow

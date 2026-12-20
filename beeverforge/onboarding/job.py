@@ -61,7 +61,7 @@ class Job:
             "ended": "", "doing": "", "repos": [waiting(r, steps) for r in repos],
             "context": waiting(docs, ()) if context else None, "detail": "",
             # the agent passes that ended, how many said what they cost, and the sum of those
-            "spend": {"passes": 0, "priced": 0, "cost_usd": 0.0}}
+            "spend": {"passes": 0, "priced": 0, "cost_usd": 0.0}, "expected": None}
         self.path = _folder(project) / f"{run}.json"
         self._lost = False
         self._kept = True
@@ -96,6 +96,11 @@ class Job:
 
     def doing(self, text: str) -> None:
         self.said["doing"] = text
+        self._write()
+
+    def expects(self, said: dict) -> None:
+        """What its agent passes may cost, and who approved that, before the first one."""
+        self.said["expected"] = said
         self._write()
 
     def spent(self, cost_usd: float | None) -> None:
@@ -185,8 +190,8 @@ def _read(path: Path) -> dict | None:
         _over(said, STOPPED)
         said.update(ended=said["updated"], detail=(
             f"the process that ran it ended before the onboarding did, at: "
-            f"{said['doing'] or 'its start'}. Ask for the onboarding again to go on: what is "
-            f"already there is found, not repeated."))
+            f"{said['doing'] or 'its start'}. Ask for the onboarding again to go on, "
+            f"with `resume` to skip what has its pull request open."))
     said["elapsed_s"] = _seconds(said["started"], said["ended"] or _now())
     return said
 
@@ -242,7 +247,7 @@ def sentence(said: dict) -> str:
 
 def lines(said: dict) -> list[str]:
     """The same record for a terminal: that line, each repository, and what the passes cost."""
-    from beeverforge.onboarding.spend import Spend
+    from beeverforge.onboarding.spend import summed
 
     out = [sentence(said)]
     context = said["context"]
@@ -255,6 +260,7 @@ def lines(said: dict) -> list[str]:
         out.append(f"  {what:<40} {row['state']:<8} {after}".rstrip())
     spend = said.get("spend")  # a record written before the passes were counted has none
     if spend and spend["passes"]:
-        out.append("  " + Spend("", "", runs=spend["passes"], priced=spend["priced"],
-                                cost_usd=spend["cost_usd"]).summary())
+        out.append(f"  {summed(spend)}")
+    if said.get("expected"):
+        out.append(f"  expected before the first: {said['expected']['said']}")
     return out
