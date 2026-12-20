@@ -164,9 +164,10 @@ MUTATIONS = [
      "        read = _read(p, source=\"docs.constraints\", name=relative, open_at=relative)\n",
      UTF8_TEST),
     ("project guidelines bypass the named drop", CONTEXT,
-     "                read = _read_or_dropped(doc, source=named_by, name=g, open_at=g,\n"
-     "                                        trace=trace, layer=named_by)\n",
-     "                read = _read(doc, source=named_by, name=g, open_at=g)\n",
+     # re-pinned for #1008: the project-guideline loop now catches its own stat and read errors
+     "            read = _read_or_dropped(doc, source=named_by, name=g, open_at=g,\n"
+     "                                    trace=trace, layer=named_by, catch_oserror=False)\n",
+     "            read = _read(doc, source=named_by, name=g, open_at=g)\n",
      UTF8_TEST),
     ("a non-UTF-8 replacement is traced as missing instead of unreadable", CONTEXT,
      "                    _dropped(trace, layer, substitute, UNREADABLE, _not_utf8(substitute, "

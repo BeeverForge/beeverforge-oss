@@ -525,7 +525,8 @@ and opened on demand, than as a constraint that crowds out the newer ones.
 the agent edits, and each guideline is inlined into the prompt, so an entry is resolved and must
 stay inside the checkout: an absolute path, one that climbs out with `..`, or a link that points
 out of the repository is **refused**. The prompt and the job's log name each entry that is
-refused, missing or not readable as UTF-8, and why; the pass runs without it, and
+refused, missing, not readable as UTF-8 or not openable by the worker, and why; the pass runs
+without it, and
 `beeverforge doctor` fails the project on its `guidelines` line before the first job: it resolves
 each entry in the project's checkout by the job's own rule, links followed, so a guideline
 committed as a link out of the repository fails there too. Where no checkout can be resolved,

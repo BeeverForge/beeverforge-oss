@@ -71,28 +71,35 @@ MUTATIONS = [
     # ── one nobody can read ──────────────────────────────────────────────────────────────────────
     ("a guideline the worker cannot open stops the sizing, and every job of the project",
      _CONTEXT,
-     "            except OSError as exc:\n"
-     "                unread.append(",
-     "            except ZeroDivisionError as exc:\n"
-     "                unread.append(",
+     "        except OSError as exc:\n"
+     "            unread.append(",
+     "        except ZeroDivisionError as exc:\n"
+     "            unread.append(",
      TEST + "::test_a_guideline_the_worker_cannot_open_is_named_and_the_card_is_still_sized"),
+    ("a guideline whose file cannot be checked stops the sizing, and every job of the project",
+     _CONTEXT,
+     "        except OSError as exc:\n"
+     "            unread.append(",
+     "        except ZeroDivisionError as exc:\n"
+     "            unread.append(",
+     TEST + "::test_a_guideline_whose_file_cannot_be_checked_is_named_and_the_card_is_still_sized"),
     ("…is dropped without its name",
      _CONTEXT,
-     '                unread.append(f"{g} (could not be read: {type(exc).__name__})")\n',
+     '            unread.append(f"{g} (could not be read: {type(exc).__name__})")\n',
      "",
      TEST + "::test_a_guideline_the_worker_cannot_open_is_named_and_the_card_is_still_sized"),
     ("…and is not traced, so `beeverforge explain` does not list it",
      _CONTEXT,
-     '                _dropped(trace, named_by, g, UNREADABLE, "could not be read")\n',
+     '            _dropped(trace, named_by, g, UNREADABLE, "could not be read")\n',
      "",
      TEST + "::test_a_guideline_the_worker_cannot_open_is_named_and_the_card_is_still_sized"),
     ("a guideline that is not UTF-8 is dropped without its name",
      _CONTEXT,
-     '                unread.append(f"{g} (could not be read: not UTF-8)")\n',
-     "                pass\n"),
+     '            unread.append(f"{g} (could not be read: not UTF-8)")\n',
+     "            pass\n"),
     ("a guideline that is not there is dropped without its name",
      _CONTEXT,
-     '            unread.append(f"{g} (missing)")\n',
+     '                unread.append(f"{g} (missing)")\n',
      ""),
     ("a refused guideline is dropped without its name",
      _CONTEXT,
@@ -106,6 +113,36 @@ MUTATIONS = [
      _BASE,
      "    declared += _unread(context.guidelines_unread)\n",
      ""),
+    ("a decision record the worker cannot open stops every job of the project",
+     _CONTEXT,
+     "    except OSError as exc:\n"
+     "        if not catch_oserror:\n"
+     "            raise\n",
+     "    except ZeroDivisionError as exc:\n"
+     "        if not catch_oserror:\n"
+     "            raise\n",
+     "tests/test_a_utf16_document_does_not_stop_build_context.py"
+     "::test_a_constraint_the_worker_cannot_open_is_dropped_named_and_logged"),
+    ("a locked profile replacement stops every job, instead of keeping the original",
+     _CONTEXT,
+     "                except OSError as exc:\n"
+     "                    unreadable_replacement = True\n",
+     "                except ZeroDivisionError as exc:\n"
+     "                    unreadable_replacement = True\n",
+     "tests/test_a_utf16_document_does_not_stop_build_context.py"
+     "::test_a_locked_profile_replacement_is_traced_unreadable_and_the_original_kept"),
+    ("the doctor's sizing crashes on a guideline whose file cannot be checked",
+     _CONTEXT,
+     "            try:\n"
+     "                if not doc.is_file():\n"
+     "                    continue\n"
+     "                texts.append(doc.read_text(encoding=\"utf-8-sig\")[:_MAX_DOC_CHARS])\n",
+     "            if not doc.is_file():\n"
+     "                continue\n"
+     "            try:\n"
+     "                texts.append(doc.read_text(encoding=\"utf-8-sig\")[:_MAX_DOC_CHARS])\n",
+     "tests/test_a_utf16_document_does_not_stop_build_context.py"
+     "::test_the_doctor_sizing_survives_a_guideline_whose_file_cannot_be_checked"),
     ("the doctor's sizing crashes on a non-UTF-8 decision record",
      _CONTEXT,
      "            constraints.append(doc.read_text(encoding=\"utf-8-sig\")[:_MAX_DOC_CHARS])\n"
