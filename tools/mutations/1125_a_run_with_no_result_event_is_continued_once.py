@@ -7,6 +7,7 @@ its work, its session was intact, and the one missing line was read as the end o
   2. The second miss parks, with the stream note, and nothing else runs on that box first.
   3. The two runs are one pass: what both did and spent is counted.
   4. A run that said it failed, a usage limit and a CLI that never began go where they always did.
+  5. A person's Stop is not continued in its session.
 """
 
 TEST = "tests/test_a_run_with_no_result_event_is_continued_once.py"
@@ -24,11 +25,19 @@ MUTATIONS = [
      "if (res.missed_results and cut is None and res.pause_reason is None",
      "if (res.missed_results and cut is None"),
     ("a CLI that never began is run again", ADAPTER,
-     "                    and res.resume_handle and phase in _CONTINUED_AFTER_A_CUT):",
-     "                    and phase in _CONTINUED_AFTER_A_CUT):"),
+     "                    and res.resume_handle and phase in _CONTINUED_AFTER_A_CUT\n"
+     "                    and not _stopped(sandbox)):",
+     "                    and phase in _CONTINUED_AFTER_A_CUT\n"
+     "                    and not _stopped(sandbox)):"),
     ("a role that answers somebody is asked twice", ADAPTER,
-     "                    and res.resume_handle and phase in _CONTINUED_AFTER_A_CUT):",
-     "                    and res.resume_handle):"),
+     "                    and res.resume_handle and phase in _CONTINUED_AFTER_A_CUT\n"
+     "                    and not _stopped(sandbox)):",
+     "                    and res.resume_handle\n"
+     "                    and not _stopped(sandbox)):"),
+    ("a run a person stopped is continued in its session", ADAPTER,
+     "                    and res.resume_handle and phase in _CONTINUED_AFTER_A_CUT\n"
+     "                    and not _stopped(sandbox)):",
+     "                    and res.resume_handle and phase in _CONTINUED_AFTER_A_CUT):"),
     ("a repair is not continued", ADAPTER,
      '_CONTINUED_AFTER_A_CUT = ("plan", "execute", "repair")',
      '_CONTINUED_AFTER_A_CUT = ("plan", "execute")'),

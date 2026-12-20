@@ -191,3 +191,39 @@ def test_a_role_that_answers_somebody_is_not_asked_twice(tmp_path, monkeypatch):
                                          base_branch="main"), question="why?")
 
     assert not answer.ok and box.sessions == [""]
+
+
+def test_a_run_a_person_stopped_is_not_continued(tmp_path, monkeypatch, caplog):
+    """A person's Stop is not a cut run to continue: the box kills the job's work and no second
+    command is started in its session."""
+    from beeverforge.adapters.agent.base import AgentContext
+    from beeverforge.adapters.sandbox.base import Workspace
+    from beeverforge.adapters.sandbox.stopping import Stop
+
+    monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "solo")
+    monkeypatch.delenv("BEEVERFORGE_AGENT_TOKENS", raising=False)
+    monkeypatch.delenv("BEEVERFORGE_RESUME_BUCKET", raising=False)
+    monkeypatch.setenv("BEEVERFORGE_RESUME_DIR", str(tmp_path / "store"))
+    stop = Stop()
+
+    class _Stopped(_Scripted):
+        def run(self, *, workspace, command, timeout, on_output=None):
+            if "/the-box/claude" in command:
+                stop.request("a person stopped the job")
+            return super().run(workspace=workspace, command=command, timeout=timeout,
+                               on_output=on_output)
+
+    box = _Stopped(tmp_path / "wt",
+                   (KILLED, _stream(_init("s1"), _working("s1", "a.py"))),
+                   (KILLED, _stream(_init("s1"), _working("s1", "b.py"))))
+    box.stop = stop
+    (tmp_path / "view").mkdir()
+    with caplog.at_level("WARNING"):
+        result = ClaudeCodeAdapter().execute(
+            sandbox=box,
+            workspace=Workspace(path=tmp_path / "view", branch="b", base_branch="main"),
+            context=AgentContext(ticket=TICKET, allowed_tools=["Edit"]))
+
+    assert box.sessions == [""], "a stopped run was continued in its session"
+    assert result.missed_results == 1
+    assert "BEEVERFORGE_NO_RESULT_EVENT" not in caplog.text

@@ -1072,7 +1072,8 @@ class ClaudeCodeAdapter(CodingAgentAdapter):
                     f"({token_laps}/{_TOKEN_LAPS})", logging.WARNING)
                 continue
             if (res.missed_results and cut is None and res.pause_reason is None
-                    and res.resume_handle and phase in _CONTINUED_AFTER_A_CUT):
+                    and res.resume_handle and phase in _CONTINUED_AFTER_A_CUT
+                    and not _stopped(sandbox)):
                 # THE HARNESS ENDED WITHOUT SAYING SO (#1125): killed, for memory or with its box,
                 # and no verdict on the work. Its session goes on from where it was, once.
                 cut, resume_session = res, res.resume_handle
@@ -1424,6 +1425,13 @@ def _retrying_a_rate_limit(out: str, events: list[dict]) -> tuple[str | None, st
 #: nothing the run read or wrote. A new signal is a row here, and the family guard in
 #: `tests/test_a_pause_is_read_from_what_the_cli_said.py` asks for a case of each.
 _CLI_SIGNALS = (_stderr, _api_error_message, _rejected_rate_limit, _retrying_a_rate_limit)
+
+
+def _stopped(sandbox: SandboxAdapter) -> bool:
+    """Whether a person (or the engine for them) ended this job's work: a stop means the run is
+    not continued in its session, even when its stream ended with no result event (#1125)."""
+    stop = getattr(sandbox, "stop", None)
+    return bool(stop is not None and stop.requested)
 
 
 def _after_the_cut(cut: AgentRunResult, res: AgentRunResult) -> AgentRunResult:

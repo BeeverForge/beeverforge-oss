@@ -79,6 +79,12 @@ MUTATIONS = [
      "    return (isinstance(exc, ActivityError)\n"),
     ("a job somebody cancelled is run again", W,
      "        return task is None or task.cancelling() == 0\n", "        return True\n"),
+    ("an activity cancelled while its job goes on is not run again", W,
+     "    if is_cancelled_exception(cause):\n"
+     "        task = asyncio.current_task()\n"
+     "        return task is None or task.cancelling() == 0\n",
+     "    if is_cancelled_exception(cause):\n"
+     "        return False\n"),
     ("a job in flight is changed under its history", W,
      "                        and workflow.patched(_A_JOB_GOES_ON):\n",
      "                        and True:\n"),

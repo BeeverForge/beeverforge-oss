@@ -242,6 +242,34 @@ async def test_a_worker_restarted_in_the_middle_of_a_run_runs_it_again_on_the_ne
     assert [r.attempt for r in RUNS] == [0, 1], "a launcher would take the second for the first"
 
 
+async def test_an_activity_cancelled_while_the_job_goes_on_is_run_again(env, monkeypatch):
+    """The fake run activity itself is cancelled, and the job is not: it runs the next step and
+    does not park."""
+    from temporalio import workflow as tw
+
+    real = tw.execute_activity
+    cancelled = {"once": False}
+
+    async def cancel_the_first_attempt(*args, **kwargs):
+        name = getattr(args[0], "__name__", "")
+        attempt = getattr(args[1] if len(args) > 1 else None, "attempt", None)
+        if name != "run_job" or attempt != 0:
+            return await real(*args, **kwargs)
+        task = asyncio.create_task(real(*args, **kwargs))
+        await tw.sleep(timedelta(seconds=1))
+        task.cancel()
+        cancelled["once"] = True
+        return await task
+
+    monkeypatch.setattr(tw, "execute_activity", cancel_the_first_attempt)
+    async with _worker(env):
+        result = await _ends(await _start(env, "silent", "done"))
+
+    assert cancelled["once"], "no activity was cancelled"
+    assert result.state is JobState.MERGED, result
+    assert [r.attempt for r in RUNS] == [0, 1]
+
+
 async def test_the_run_goes_on_with_the_handle_it_had(env):
     """A resumed run that lost its worker is the same resumed run: its session and its effort."""
     async with _worker(env):
