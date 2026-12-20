@@ -80,6 +80,7 @@ def test_a_project_whose_tests_are_not_pytest_is_told_the_same_and_promised_no_b
         Manifest(validate={"test": "npm test"}), repo, TICKET)))
 
     assert "`test: npm test`" in said and "Run one test command at a time" in said
+    assert "run focused tests: name the test files your change touches" in said
     assert "pytest" not in said and "worker(s)" not in said
 
 
