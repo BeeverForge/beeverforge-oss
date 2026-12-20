@@ -243,6 +243,31 @@ def test_the_event_of_a_red_gate_keeps_its_tests_and_a_bounded_tail(repo, tmp_pa
     assert green and all("output_tail" not in g for g in green), "a gate that passed keeps no more"
 
 
+def test_the_event_and_the_note_name_a_test_whose_module_failed_to_load(repo, tmp_path):
+    """A pytest collection error is an `ERROR` line with no `::test`; the event and the note both
+    keep the module's id and count it once (#1250)."""
+    class _BreaksTheImport(_BreaksIt):
+        def repair(self, *, sandbox, workspace, context, failure_log):
+            if "validation gates FAILED" in failure_log:
+                self.gate_briefs.append(failure_log)
+                return AgentRunResult(ok=True, summary="left it red", cost_usd=0.02)
+            (workspace.path / "tests" / "test_feature.py").write_text(
+                "raise RuntimeError('cannot import the feature')\n")
+            return AgentRunResult(ok=True, summary="broke the import", cost_usd=0.02)
+
+    agent = _BreaksTheImport(first="VALUE = 42  # type: ignore\n")
+    result, runner, events, _ = _run(repo, tmp_path, (agent, None, {}))
+
+    assert result.state is JobState.ON_HOLD, result.note
+    assert len(agent.gate_briefs) == 1 and result.repair_attempts == 1
+    assert "`test` exited 2, 1 failing test" in result.note, result.note
+    assert "tests/test_feature.py" in result.note, result.note
+    assert "and 1 more" not in result.note, result.note
+    red = _red(events)[-1]
+    assert red["failing_tests"] == ["tests/test_feature.py"], red["failing_tests"]
+    assert red["failing_count"] == 1, red["failing_count"]
+
+
 @both
 def test_a_secret_the_gate_printed_reaches_no_surface(repo, tmp_path, broke, job):
     leaks = TESTS.replace("VALUE == 42", "VALUE == 42, 'ghp_' + 'Z9' * 18")
