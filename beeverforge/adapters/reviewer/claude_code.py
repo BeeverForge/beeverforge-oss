@@ -36,6 +36,7 @@ from beeverforge.adapters.reviewer.base import (
 )
 from beeverforge.adapters.sandbox.base import SandboxAdapter, Workspace, run_the_pass
 from beeverforge.contracts import ReviewResult
+from beeverforge.contracts.review import UNREADABLE_MAX_CHARS
 
 _TIMEOUT = 1200
 
@@ -100,6 +101,7 @@ class ClaudeCodeReviewer(ReviewerAdapter):
                               harness=sandbox.harness_path("claude"), prompt_path=prompt_path),
             timeout=_TIMEOUT,
         )
+        envelope = None
         try:
             # THE STREAM'S LAST RESULT EVENT, then the single envelope. The review streams so a
             # wrapper in front of `claude` (account rotation, quota benching, auditing) sees its
@@ -163,8 +165,12 @@ class ClaudeCodeReviewer(ReviewerAdapter):
             # A RUN THAT EXITED NON-ZERO DID NOT COMPLETE (#131), result event or not: a timeout
             # (124) or a kill dies before it prints one, and this answer used to be told from a
             # rejection only by its sentence. At exit 0 the output is unreadable, not unfinished.
+            answer = envelope if isinstance(envelope, dict) else {}
+            unreadable = (None if rc != 0 or never_ran else
+                          str(answer.get("result") or prose_only(out))[-UNREADABLE_MAX_CHARS:])
             return ReviewResult(decision="rejected", score=0, summary=summary,
-                                did_not_complete=rc != 0)
+                                did_not_complete=rc != 0, unreadable=unreadable,
+                                **self._spent(answer))
 
     def _did_not_complete(self, rc: int, event: dict) -> ReviewResult:
         """A failed run's answer: a pause when the executor's `_detect_pause` reads one in the
@@ -179,12 +185,16 @@ class ClaudeCodeReviewer(ReviewerAdapter):
                 summary=(f"the review did not complete: the reviewer's run ended in error "
                          f"(rc={rc}), so this diff has NOT been reviewed. Nothing here is a "
                          "judgement about the code."))
+        return review.model_copy(update=self._spent(event))
+
+    def _spent(self, event: dict) -> dict:
+        """What a run whose answer is no verdict cost, as its result event says it."""
         spent = event.get("usage") if isinstance(event.get("usage"), dict) else {}
-        return review.model_copy(update={
+        return {
             "cost_usd": event.get("total_cost_usd"), "num_turns": event.get("num_turns"),
             "input_tokens": spent.get("input_tokens"), "output_tokens": spent.get("output_tokens"),
             "model": self.model, "harness": self.name,
-        })
+        }
 
     def _paused(self, reason: str, retry_at: str | None) -> ReviewResult:
         """A review the account's limit or credential stopped, worded as `HarnessReviewer` words

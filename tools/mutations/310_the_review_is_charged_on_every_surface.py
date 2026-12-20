@@ -65,6 +65,8 @@ MUTATIONS = [
      "                ticket_id=ticket.id, state=JobState.PR_OPEN, branch=branch,\n"
      # re-pinned for #1143: the tests red on the base too ride on the result
      "                auto_merge=not red_on_base, review=review, validations=validations,\n"
+     # re-pinned for #818: the commit those gates ran on
+     "                validated_head=self._head(ws) if validations else \"\",\n"
      "                base_red=list(red_on_base),\n"
      # re-pinned: the tests this pass names travel with its result
      "                named_tests=[NamedTest(criterion=n, test=t) for n, names in "

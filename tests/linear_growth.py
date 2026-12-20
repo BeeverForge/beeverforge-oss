@@ -16,6 +16,9 @@ from collections.abc import Callable
 LINEAR_AT_MOST = 8.0
 #: a reading shorter than this is mostly the clock; the small size is repeated until it is longer
 CALIBRATED = 0.02
+#: paired readings to take before a ratio above the bound stands: the unit gate runs beside
+#: neighbours on a slow machine, where one reading can be slowed and the next one is clean
+TRIES = 5
 
 
 def _seconds(read: Callable[[str], object], text: str, reps: int) -> float:
@@ -27,18 +30,23 @@ def _seconds(read: Callable[[str], object], text: str, reps: int) -> float:
 
 
 def growth(read: Callable[[str], object], make: Callable[[int], str], n: int) -> float:
-    """How many times longer `read` takes on `make(4 * n)` than on `make(n)`: the least of three
-    tries each, the larger stopping at its first try under `LINEAR_AT_MOST`, since a reading is
-    only ever made longer by what else the machine does, never shorter."""
+    """How many times longer `read` takes on `make(4 * n)` than on `make(n)`.
+
+    Each try reads the small text and then the large one, keeping the least reading of each size:
+    a machine that changes its speed between two readings moves one size and not the other, and
+    pairing them gives the ratio both cost in the same conditions. At least two pairs are read,
+    so one sped-up or slowed reading cannot stand alone; a ratio under `LINEAR_AT_MOST` ends the
+    tries there, while a quadratic reader stays above it in all `TRIES` pairs."""
     small, large = make(n), make(4 * n)
     reps = 1
-    while (first := _seconds(read, small, reps)) < CALIBRATED:
+    while _seconds(read, small, reps) < CALIBRATED:
         reps *= 2
-    base = max(min([first] + [_seconds(read, small, reps) for _ in range(2)]), 1e-9)
-    ratio = float("inf")
-    for _ in range(3):
-        ratio = min(ratio, _seconds(read, large, reps) / base)
-        if ratio < LINEAR_AT_MOST:
+    best_small = best_large = float("inf")
+    for attempt in range(TRIES):
+        best_small = min(best_small, _seconds(read, small, reps))
+        best_large = min(best_large, _seconds(read, large, reps))
+        ratio = best_large / best_small
+        if attempt >= 1 and ratio < LINEAR_AT_MOST:
             break
     return ratio
 

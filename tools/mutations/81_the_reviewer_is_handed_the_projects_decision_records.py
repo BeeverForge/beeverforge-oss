@@ -41,7 +41,8 @@ MUTATIONS = [
      "validations=validations),"),
     ("the re-review of a pull request is handed no records",
      _MACHINE,
-     "**self._review_constraints(ticket, diff, [])),",
+     # re-pinned for #818: the gates of the commit it reads, where they ran on it
+     "**self._review_constraints(ticket, diff, gates)),",
      "constraints=[]),"),
     ("the first-round review is handed no records",
      "beeverforge/onboarding/firstrun.py",
