@@ -54,8 +54,21 @@ MUTATIONS = [
      "    if end == len(words) and first < len(words):",
      "    if first < len(words):"),
     ("a chained gate loses its pytest arguments", HOST,
-     "        own = _shell_words(words[:end])\n",
-     "        own = _shell_words(words[:first + 1])\n",
+     "        own = command[:spans[cut][0]].rstrip()\n",
+     '        own = " ".join(words[:first + 1])\n',
+     "tests/test_an_agents_session_runs_no_whole_suite.py"
+     "::test_the_scoped_command_is_the_gates_own"),
+    ("a chained gate re-quotes the words before pytest", HOST,
+     "        own = command[:spans[cut][0]].rstrip()\n",
+     '        own = " ".join(w if _ends_a_command(w) else shlex.quote(w) '
+     "for w in words[:cut])\n",
+     "tests/test_an_agents_session_runs_no_whole_suite.py"
+     "::test_the_scoped_command_is_the_gates_own"),
+    ("a redirection splits the gate command", HOST,
+     '        if (cut and words[cut - 1].isdigit() and words[cut][0] in "<>"\n'
+     "                and spans[cut][0] == spans[cut - 1][1]):\n"
+     "            cut -= 1\n",
+     "",
      "tests/test_an_agents_session_runs_no_whole_suite.py"
      "::test_the_scoped_command_is_the_gates_own"),
     ("a few tests are held to the coverage of all", HOST,

@@ -73,16 +73,82 @@ def _test_commands(manifest: Manifest) -> dict[str, str]:
     return found
 
 
+def _normalized(command: str) -> tuple[str, list[int]]:
+    """The command as `_words` reads it: a line continuation is a space, a newline is `;`, and
+    the ends are trimmed. `where` is the command's own offset of each character of it."""
+    chars: list[str] = []
+    where: list[int] = []
+    i = 0
+    while i < len(command):
+        if command[i] == "\\" and i + 1 < len(command) and command[i + 1] == "\n":
+            chars.append(" ")
+            where.append(i)
+            i += 2
+        else:
+            chars.append(command[i])
+            where.append(i)
+            i += 1
+    left, right = 0, len(chars)
+    while left < right and chars[left].isspace():
+        left += 1
+    while right > left and chars[right - 1].isspace():
+        right -= 1
+    chars, where = chars[left:right], where[left:right]
+    text: list[str] = []
+    offsets: list[int] = []
+    for char, at in zip(chars, where, strict=True):
+        if char == "\n":
+            text.extend((" ", ";", " "))
+            offsets.extend((at, at, at))
+        else:
+            text.append(char)
+            offsets.append(at)
+    return "".join(text), offsets
+
+
 def _words(command: str) -> list[str]:
     """A shell command's words, its operators (`&&`, `|`, `;`, a new line) among them as words of
     their own; [] for one this cannot read."""
-    lexer = shlex.shlex(command.replace("\\\n", " ").strip().replace("\n", " ; "), posix=True,
-                        punctuation_chars=True)
+    text, _ = _normalized(command)
+    lexer = shlex.shlex(text, posix=True, punctuation_chars=True)
     lexer.whitespace_split, lexer.commenters = True, ""
     try:
         return list(lexer)
     except ValueError:
         return []
+
+
+def _spans(command: str) -> list[tuple[int, int]]:
+    """The `(start, end)` offsets in `command` of each raw word, in the order `_words` returns
+    them: quotes and expansions kept as written. [] when a quote is unclosed."""
+    text, where = _normalized(command)
+    spans: list[tuple[int, int]] = []
+    i = 0
+    while i < len(text):
+        if text[i].isspace():
+            i += 1
+            continue
+        start = i
+        if text[i] in _SHELL_WORDS:
+            while i < len(text) and text[i] in _SHELL_WORDS:
+                i += 1
+        else:
+            while i < len(text) and not text[i].isspace() and text[i] not in _SHELL_WORDS:
+                if text[i] in "'\"":
+                    quote = text[i]
+                    i += 1
+                    while i < len(text) and text[i] != quote:
+                        i += (2 if quote == '"' and text[i] == "\\" and i + 1 < len(text)
+                              else 1)
+                    if i >= len(text):
+                        return []
+                    i += 1
+                elif text[i] == "\\":
+                    i += 2
+                else:
+                    i += 1
+        spans.append((where[start], where[min(i, len(text)) - 1] + 1))
+    return spans
 
 
 def _ends_a_command(word: str) -> bool:
@@ -236,26 +302,29 @@ def configured_workers(commands, repo_path) -> str:
     return str(numbers[0]) if numbers else "auto" if named & {"auto", "logical"} else ""
 
 
-def _shell_words(words: list[str]) -> str:
-    """The words as a shell reads them back: its operators bare, every other word quoted."""
-    return " ".join(w if _ends_a_command(w) else shlex.quote(w) for w in words)
-
-
 def scoped_command(command: str) -> str:
     """A pytest gate's own command, for the tests of the files an agent names: the same words, so
     the same markers, configuration and interpreter, without the coverage floor a few tests cannot
     reach. "" for a gate that runs no pytest. A command that goes on after its pytest
     (`pytest && x`) is cut after the pytest's own arguments, or the option would be given to what
-    follows."""
+    follows; the text before it is kept as written, quotes and expansions included, and a file
+    descriptor directly before a redirection goes with the redirection."""
     if runner_of(command) is None:
         return ""
     words = _words(command)
+    spans = _spans(command)
     first = next((i for i, w in enumerate(words) if w.rsplit("/", 1)[-1] == "pytest"), len(words))
     end = next((i for i in range(first + 1, len(words)) if _ends_a_command(words[i])), len(words))
     if end == len(words) and first < len(words):
         own = command.strip()
+    elif end < len(words) and len(spans) == len(words):
+        cut = end
+        if (cut and words[cut - 1].isdigit() and words[cut][0] in "<>"
+                and spans[cut][0] == spans[cut - 1][1]):
+            cut -= 1
+        own = command[:spans[cut][0]].rstrip()
     else:
-        own = _shell_words(words[:end])
+        own = ""
     runs = pytest_arguments(command)
     no_floor = " --no-cov" if any(w.startswith("--cov") for w in (runs[0] if runs else [])) else ""
     return f"{own}{no_floor} --tests-for <file or module>"
