@@ -66,8 +66,8 @@ MUTATIONS = [
      '                frame = {"online": True, "address": addr, **_engine_ui(tv),'),
 
     ("E4: the floor's `hello` is renamed, and `STREAMS` still says the floor sends `hello`", APP,
-     '        await ws.send_text(json.dumps({"kind": "hello", "tick": _STREAM_TICK}))',
-     '        await ws.send_text(json.dumps({"kind": "hi", "tick": _STREAM_TICK}))'),
+     '        hello = {"kind": "hello", "tick": _STREAM_TICK}',
+     '        hello = {"kind": "hi", "tick": _STREAM_TICK}'),
 
     ("C9: `STREAMS` claims the floor's socket emits `presence`, which it never writes", EVENTS,
      '    "/api/stream": ("hello", "update", "bye"),',

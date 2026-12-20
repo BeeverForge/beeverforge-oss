@@ -179,11 +179,9 @@ MUTATIONS = [
 
     ("the socket's goodbye does not say why, so the page backs off into a refused handshake",
      APP,
-     "                await ws.send_text(json.dumps({\"kind\": \"bye\", \"reason\": "
-     "snap.get(\"detail\", \"\"),\n                                               "
-     "\"ended\": snap}))",
-     "                await ws.send_text(json.dumps({\"kind\": \"bye\", \"reason\": "
-     "snap.get(\"detail\", \"\")}))"),
+     "                bye = {\"kind\": \"bye\", \"reason\": snap.get(\"detail\", \"\"), "
+     "\"ended\": snap}\n",
+     "                bye = {\"kind\": \"bye\", \"reason\": snap.get(\"detail\", \"\")}\n"),
 
     ("the socket says bye and stays open", APP,
      # RE-PINNED 2026-09-19: the code comes from `_close_code`, shared with the handshake.
