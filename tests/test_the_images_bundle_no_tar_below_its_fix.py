@@ -21,6 +21,7 @@ import json
 import os
 import pathlib
 import re
+import shlex
 import shutil
 import subprocess
 import tarfile
@@ -28,12 +29,14 @@ import urllib.error
 import urllib.request
 
 import pytest
+import yaml
 from packaging.version import Version
 
 from tests import dockerfiles
 
 ROOT = dockerfiles.ROOT
 SCRIPT = ROOT / "docker" / "replace-bundled-tar.sh"
+CI = ROOT / ".github" / "workflows" / "ci.yml"
 
 #: Where CVE-2026-140242 is fixed (GHSA-ph3c-p786-j4rp: `>= 7.0.0, < 7.5.24` is vulnerable).
 FIXED_IN = Version("7.5.24")
@@ -74,6 +77,49 @@ def test_each_image_replaces_the_old_copies_after_everything_that_brings_one(nam
               or any(words[0] in _PACKAGE_MANAGERS for words in _commands(step))]
     late = [steps[i][:90] for i in brings if i > runs[-1]]
     assert not late, f"{name}.Dockerfile replaces the bundled tar, and only then runs {late}"
+
+
+def _option(argv: list[str], flag: str) -> str | None:
+    for at, word in enumerate(argv):
+        if word == flag and at + 1 < len(argv):
+            return argv[at + 1]
+        if word.startswith(flag + "="):
+            return word.split("=", 1)[1]
+    return None
+
+
+def test_ci_builds_both_images_and_runs_the_opt_in_test_on_them():
+    """Criterion 4: CI builds the worker and the sandbox on every pull request and hands them to
+    `make test-integration` as TEST_WORKER_IMAGE and TEST_SANDBOX_IMAGE, so the opt-in test does
+    not skip there. Read from the parsed workflow, never from its comments."""
+    jobs = yaml.safe_load(CI.read_text(encoding="utf-8"))["jobs"]
+    steps = next(job["steps"] for job in jobs.values()
+                 if any(step.get("run") == "make test-integration" for step in job.get("steps", [])))
+    at = next(i for i, step in enumerate(steps) if step.get("run") == "make test-integration")
+    env = steps[at].get("env", {})
+    worker, sandbox = env.get("TEST_WORKER_IMAGE"), env.get("TEST_SANDBOX_IMAGE")
+    assert worker and sandbox, (
+        "the integration job does not hand the built images to the opt-in tests: "
+        f"TEST_WORKER_IMAGE and TEST_SANDBOX_IMAGE are {worker!r} and {sandbox!r}")
+
+    builds: dict[str, list[str]] = {}
+    for step in steps[:at]:
+        for line in str(step.get("run", "")).splitlines():
+            words = shlex.split(line)
+            if words[:2] == ["docker", "build"]:
+                builds[_option(words, "-f") or ""] = words
+    for dockerfile, tag in (("docker/base-python.Dockerfile", None),
+                            ("docker/worker.Dockerfile", worker),
+                            ("docker/sandbox.Dockerfile", sandbox)):
+        assert dockerfile in builds, (
+            f"the integration job builds no {dockerfile} before `make test-integration`: "
+            f"it builds {sorted(builds)}")
+        if tag is not None:
+            assert _option(builds[dockerfile], "-t") == tag, builds[dockerfile]
+    base = _option(builds["docker/base-python.Dockerfile"], "-t")
+    assert base and f"BEEVERFORGE_BASE_IMAGE={base}" in builds["docker/sandbox.Dockerfile"], (
+        "the sandbox is not built on the base built beside it: "
+        f"{builds['docker/sandbox.Dockerfile']}")
 
 
 # ── the script ───────────────────────────────────────────────────────────────────────────────────
