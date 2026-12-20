@@ -26,7 +26,7 @@ from beeverforge.adapters.sandbox.stopping import JobStopped, Stop
 from beeverforge.contracts import AgentRunResult, JobState, Manifest
 from beeverforge.observability import NullEventSink
 from beeverforge.orchestrator import JobRunner, merge_conflict
-from beeverforge.techlead.classify import CODE, unanswered
+from beeverforge.techlead.classify import CODE, PROJECT, unanswered
 from tests import test_walking_skeleton as skeleton
 from tests import the_git_bed
 
@@ -314,6 +314,33 @@ def test_a_conflict_resolved_but_red_pushes_nothing_and_holds_naming_the_gate(tm
     assert box.pushed_tips == [box.tip_before_the_merge]
     assert _branch_tip(origin) == box.tip_before_the_merge
     assert box.at_the_end == {"status": "", "head": box.tip_before_the_merge, "merging": ""}
+
+
+def test_a_conflict_resolved_and_a_gate_that_could_not_run_is_the_projects_cause(tmp_path, world):
+    class WithAScanner(Builder):
+        def execute(self, *, sandbox, workspace, context):
+            out = super().execute(sandbox=sandbox, workspace=workspace, context=context)
+            tool = workspace.path / "scanner"
+            tool.write_text("#!/bin/sh\nexit 0\n")
+            tool.chmod(0o755)
+            return out
+
+    def resolves_and_removes_the_scanner(ws, box):
+        resolves(ws, box)
+        (ws.path / "scanner").unlink(missing_ok=True)
+
+    runner, box, forge, _, origin = the_job(
+        tmp_path, world, base_files={"shared.py": THE_BASES},
+        builder=WithAScanner([resolves_and_removes_the_scanner]), validate={"test": "./scanner"})
+
+    result = runner.run("#41")
+
+    assert _held(result) and not forge.merged
+    assert "the conflict was resolved and merged, and the gates then failed" in result.note
+    assert "a gate could not run" in result.note and "`test`" in result.note, result.note
+    assert result.hold_cause == PROJECT
+    assert box.pushed_tips == [box.tip_before_the_merge]
+    assert _branch_tip(origin) == box.tip_before_the_merge
 
 
 # ── 4. a rebase that validated red ─────────────────────────────────────────────────────────────

@@ -145,7 +145,8 @@ def test_one_pass_and_no_more_then_the_job_parks(repo, tmp_path, broke, job):
 
     assert len(agent.gate_briefs) == 1, "one pass, never a loop"
     assert result.state is JobState.ON_HOLD and runner.forge.opened is None
-    assert "One repair pass was made from what the gate printed" in result.note, result.note
+    assert "One repair pass was made from what the gate printed, and it still fails." in (
+        result.note), result.note
 
 
 @both
@@ -396,7 +397,38 @@ def test_a_workflow_only_failure_after_a_later_repair_is_handed_over(repo, tmp_p
     assert agent.gate_briefs == [], "a pass was spent on a workflow file the bot may not push"
     assert "`test`" in result.note and "tests/test_feature.py::test_reads_the_workflow" in (
         result.note), result.note
+    assert ("The gate was run again after suppression-repair 1 and no gate repair was spent on "
+            "it.") in result.note, result.note
+    assert "No gate repair was spent and no second gate was run." not in result.note
     assert workflow in result.note
+    assert any("```diff" in c and workflow in c for c in runner.tracker.comments)
+
+
+def test_a_workflow_only_failure_after_a_gate_repair_pass_is_handed_over(repo, tmp_path):
+    workflow = ".github/workflows/nightly.yml"
+    reads = ('from pathlib import Path\n\n\ndef test_reads_the_workflow():\n'
+             f'    assert Path("{workflow}").read_text()\n')
+
+    class _AddsAWorkflowOnTheGateRepair(_BreaksIt):
+        def repair(self, *, sandbox, workspace, context, failure_log):
+            if "validation gates FAILED" in failure_log:
+                self.gate_briefs.append(failure_log)
+                (workspace.path / ".github" / "workflows").mkdir(parents=True, exist_ok=True)
+                (workspace.path / workflow).write_text("name: nightly\non: [push]\n")
+                (workspace.path / "tests" / "test_feature.py").write_text(reads)
+                return AgentRunResult(ok=True, summary="added a workflow", cost_usd=0.02)
+            (workspace.path / "feature.py").write_text(WRONG)
+            return AgentRunResult(ok=True, summary="rewrote it", cost_usd=0.02)
+
+    agent = _AddsAWorkflowOnTheGateRepair(first="VALUE = 42  # type: ignore\n")
+    result, runner, _, _ = _run(repo, tmp_path, (agent, None, {}))
+
+    assert result.state is JobState.NEEDS_WORKFLOW_CHANGE, result.note
+    assert result.repair_attempts == 1 and len(agent.gate_briefs) == 1
+    assert ("One gate repair pass was made and the gate was run again after suppression-repair "
+            "1, and it still fails only on tests that read it.") in result.note, result.note
+    assert "No gate repair was spent and no second gate was run." not in result.note
+    assert result.hold_cause == REQUIREMENT and _read_by_the_job(result) == REQUIREMENT
     assert any("```diff" in c and workflow in c for c in runner.tracker.comments)
 
 
