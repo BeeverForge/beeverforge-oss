@@ -3565,7 +3565,7 @@ class JobRunner:
                 return self._hand_over_the_workflow_change(
                     ticket, owner, ws, branch, validations, attempts,
                     resume_handle=rep.resume_handle if attempts else agent_result.resume_handle,
-                    touched=touched, passes=passes, account=account)
+                    touched=touched, passes=passes, account=account, gate_repairs=attempts)
 
             # Stopped repairing because the ticket got too expensive (not because it's
             # green): hold with a cost reason rather than the generic "validations failed".
@@ -4009,7 +4009,7 @@ class JobRunner:
                     ticket, owner, ws, branch, result.validations, result.repair_attempts,
                     resume_handle=handle,
                     touched=result.touched_components, passes=result.agent_passes,
-                    account=account)
+                    account=account, after=broke, gate_repairs=1 if made else 0)
             if _all_passed(result.validations) or (compared and compared.settled):
                 return spent, None
             if made:
@@ -6778,9 +6778,12 @@ class JobRunner:
         `_auto_merge` runs once and this has no loop. A WORKFLOW FILE IN CONFLICT GETS NONE."""
         tried = ""
 
-        def hold(said: str, shown: str = "", *, put_back: bool = True) -> RunResult:
+        def hold(said: str, shown: str = "", *, put_back: bool = True,
+                 declared: str | None = None) -> RunResult:
             """`said` is the platform's own sentence; `shown`, what the project named or printed."""
             cause = _cause_at_the_merge(said)
+            if declared is not None:
+                cause = declared
             if put_back and not merge_conflict.put_back(self.sandbox, ws, tip):
                 shown += " The workspace could not be put back as it was; nothing was pushed."
             return self._hold(
@@ -6851,10 +6854,11 @@ class JobRunner:
         self._set_state(ticket, JobState.VALIDATING)
         _, result.validations = self._validate(ws, ticket)
         if not _all_passed(result.validations):
+            absent = _never_ran(result.validations)
             return hold("the conflict was resolved and merged, and the gates then failed:\n\n"
-                        + _never_ran_reason(result.validations), "" if _never_ran(
-                            result.validations) else _failing_gates_said(
-                                result.validations, self._in_the_gates_reach()))
+                        + _never_ran_reason(result.validations), "" if absent else
+                        _failing_gates_said(result.validations, self._in_the_gates_reach()),
+                        declared=PROJECT if absent else None)
         self._emit(ticket, "pr", f"{base} advanced — " + (
             "its conflict resolved by a builder pass and " if passed else "merged in, and ")
             + "the merge re-validated", url=pr)
@@ -7686,18 +7690,31 @@ class JobRunner:
     def _hand_over_the_workflow_change(
             self, ticket: Ticket, owner: str | None, ws: Workspace, branch: str,
             validations: list[ValidationResult], attempts: int, *, resume_handle: object,
-            touched: list[str], passes: list[PassAccount], account: str) -> RunResult:
+            touched: list[str], passes: list[PassAccount], account: str,
+            after: str = "", gate_repairs: int = 0) -> RunResult:
         """Park the card as `needs_workflow_change`: the gate failed only on tests that read a
         workflow file the bot may not push, so a person applies the dropped patch (#1122).
 
         The agent's work is pushed like any gate park's, the patch is said on the card, and the
         verdict is declared (`REQUIREMENT`: a person acts) so the tech-lead never reads the failing
-        tests' own names as a throttle and resumes the job."""
+        tests' own names as a throttle and resumes the job. The note says what the gates did before
+        it was handed over: a later repair ran them again, and a gate-repair pass was spent if one
+        was (`after`, `gate_repairs`), so it never claims neither happened."""
         dropped = sorted(getattr(self, "_stripped_workflows", set()))
         secrets = self._in_the_gates_reach()
+        if gate_repairs:
+            made = (f"{gate_repairs} gate repair passes were made" if gate_repairs != 1
+                    else "One gate repair pass was made")
+            happened = (f"{made} and the gate was run again"
+                        + (f" after {after}" if after else "")
+                        + ", and it still fails only on tests that read it.")
+        elif after:
+            happened = f"The gate was run again after {after} and no gate repair was spent on it."
+        else:
+            happened = "No gate repair was spent and no second gate was run."
         reason = ("this card needs a workflow change only a person can apply: the bot may not "
                   "push " + ", ".join(f"`{p}`" for p in dropped) + ", and the gate fails only on "
-                  "tests that read it, so no gate repair was spent and no second gate was run")
+                  "tests that read it. " + happened)
         reason += "\n\n" + _failing_gates_said(validations, secrets)
         result = RunResult(
             ticket_id=ticket.id, state=JobState.NEEDS_WORKFLOW_CHANGE, branch=branch,

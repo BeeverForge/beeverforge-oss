@@ -11,6 +11,8 @@ keeps.
 
 TEST = "tests/test_a_pass_that_breaks_a_gate_is_repaired_and_its_park_names_the_tests.py"
 
+CONFLICT = "tests/test_a_conflict_gets_a_builder_pass_before_anybody_is_called.py"
+
 MACHINE = "beeverforge/orchestrator/machine.py"
 
 MUTATIONS = [
@@ -132,6 +134,18 @@ MUTATIONS = [
      "            if False:\n"
      "                return spent, self._hand_over_the_workflow_change(\n"),
 
+    ("a handover after a later repair forgets the later pass it follows", MACHINE,
+     "                    account=account, after=broke, gate_repairs=1 if made else 0)\n",
+     "                    account=account, gate_repairs=1 if made else 0)\n"),
+
+    ("a handover after a gate repair says no gate repair was spent", MACHINE,
+     "                    account=account, after=broke, gate_repairs=1 if made else 0)\n",
+     "                    account=account, after=broke)\n"),
+
+    ("a conflict-resolved gate that could not run is called the change's fault", MACHINE,
+     "                        declared=PROJECT if absent else None)\n",
+     "                        declared=None)\n", CONFLICT),
+
     ("a stop at the cost ceiling after a later repair is called the change's fault", MACHINE,
      "            why, cause = self._cost_reason(cost), REQUIREMENT\n",
      "            why, cause = self._cost_reason(cost), CODE\n"),
@@ -163,7 +177,8 @@ MUTATIONS = [
      "            + \"\"\n"),
 
     ("the park after a rebase that failed a gate names no tests", MACHINE,
-     "        shown = \"\" if absent else _failing_gates_said(validations, self._in_the_gates_reach())\n",
+     "        shown = \"\" if absent else _failing_gates_said(validations, "
+     "self._in_the_gates_reach())\n",
      "        shown = \"\"\n"),
 
     ("the park after a rebase that failed a gate declares no cause", MACHINE,
