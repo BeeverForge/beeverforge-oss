@@ -114,7 +114,9 @@ MUTATIONS = [
      "            cause = _cause_at_the_merge(said + shown)\n", CONFLICT),
 
     ("a gate's output decides the hold after a rebase", MACHINE,
-     "pr_url=pr, hold_cause=_cause_at_the_merge(said))\n", "pr_url=pr)\n", CONFLICT),
+     "            JobState.ON_HOLD, branch=branch, pr_url=pr,\n"
+     "            hold_cause=PROJECT if absent else _cause_at_the_merge(said))\n",
+     "            JobState.ON_HOLD, branch=branch, pr_url=pr)\n", CONFLICT),
 
     ("a push the forge refuses fails the job instead of holding it", MACHINE,
      "            except RuntimeError as exc:  # a merge commit",

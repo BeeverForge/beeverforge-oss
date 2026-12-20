@@ -91,7 +91,8 @@ MUTATIONS = [
      "    _objects(host, sorted(trees), kind=\"tree\")\n",
      "    pass\n"),
     ("a missing object may trigger the configured promisor remote on the host", RULES,
-     "                            timeout=_GIT_TIMEOUT, input=said, text=False, extra_env=_GIT_ENV)\n",
+     "                            timeout=_GIT_TIMEOUT, input=said, text=False, "
+     "extra_env=_GIT_ENV)\n",
      "                            timeout=_GIT_TIMEOUT, input=said, text=False)\n"),
     ("a local-forge resume resolves main again instead of the branch's fork point", WORKTREE,
      "    return (out.strip() or None) if rc == 0 else None\n",
@@ -164,8 +165,9 @@ MUTATIONS = [
      "        read = _read(p, source=\"docs.constraints\", name=relative, open_at=relative)\n",
      UTF8_TEST),
     ("project guidelines bypass the named drop", CONTEXT,
-     "            read = _read_or_dropped(doc, source=named_by, name=g, open_at=g, trace=trace,\n"
-     "                                    layer=named_by)\n",
+     # re-pinned for #1008: the project-guideline loop now catches its own stat and read errors
+     "            read = _read_or_dropped(doc, source=named_by, name=g, open_at=g,\n"
+     "                                    trace=trace, layer=named_by, catch_oserror=False)\n",
      "            read = _read(doc, source=named_by, name=g, open_at=g)\n",
      UTF8_TEST),
     ("a non-UTF-8 replacement is traced as missing instead of unreadable", CONTEXT,
@@ -175,7 +177,7 @@ MUTATIONS = [
      UTF8_TEST),
     ("the doctor's sizing reads a non-UTF-8 constraint and crashes", CONTEXT,
      "            constraints.append(doc.read_text(encoding=\"utf-8-sig\")[:_MAX_DOC_CHARS])\n"
-     "        except UnicodeDecodeError:\n",
+     "        except (OSError, UnicodeDecodeError):\n",
      "            constraints.append(doc.read_text(encoding=\"utf-8-sig\")[:_MAX_DOC_CHARS])\n"
      "        except LookupError:\n",
      UTF8_TEST),

@@ -75,7 +75,7 @@ sequenceDiagram
 | 3 | **Job start** | — | the engine | Deterministic workflow id `beeverforge-{project}-{issue}`. Starting the same issue twice is a **safe no-op** (idempotent). |
 | 4 | **Clone** | `preparing` | the box | Ephemeral 2 vCPU / 4 GB ARM64 task starts, clones the repo into an isolated worktree sandbox. ~**<1 min**. |
 | 5 | **Plan** | `planning` | the box | The **planner** (read-only) investigates the codebase and drafts a testable plan + a size estimate. **Task-sizing gate (ADR-0002):** a plan past the project's budget (`max_plan_files` / `max_plan_steps`), or the planner's own `SPLIT NEEDED` verdict, → `needs_refinement` **before the executor runs** — caught cheaply, on the read-only planner. |
-| 6 | **Implement** | `implementing` | the box | The **executor** implements the plan with TDD in the sandbox. **~5 min** for a small ticket; more for larger work. Bounded by the turn cap (a runaway disjuntor, default 120) and the per-ticket cost ceiling (`max_cost_usd`). |
+| 6 | **Implement** | `implementing` | the box | The **executor** implements the plan with TDD in the sandbox. Its brief names the project's own test command, and where the project's gates run `pytest` the whole suite is the gate's alone (#1125): a run the executor starts itself has to name its tests (`--tests-for <file or module>` finds those of a changed file), gets no more workers than the gate's command, one run at a time, and is ended after ten minutes (#639). **~5 min** for a small ticket; more for larger work. Bounded by the turn cap (a runaway disjuntor, default 120) and the per-ticket cost ceiling (`max_cost_usd`). |
 | 7 | **Validate** | `validating` | the box | Runs the project's own gates: `make lint` / `security` / `type` / `test`. Observed on a small ticket: **~15 s** for lint+security+type. |
 | 8 | **Repair** | `repairing` | the box | If validation fails, a **bounded** repair loop (capped by `repair_max_attempts` and the `max_cost_usd` ceiling) — never infinite. Past the cost ceiling → `on_hold`. |
 | 9 | **Review** | `reviewing` | the box | An automated review pass over the diff; its notes are posted to the PR. (This is a second agent pass, so it adds a few minutes.) |
@@ -127,6 +127,13 @@ credential never loses work:
   Temporal timer, not a running process. The worker can restart, be redeployed, or crash
   mid-wait — the job **resumes from the exact same point**. Nothing needs to stay open on
   your laptop.
+- **A restarted worker.** An install ends the run the worker had in hand. The job goes on by
+  itself: the run starts again with the session and the decision it had, and a job that was
+  watching its open pull request goes back to it without running the builder, with the repairs it
+  had left and the same deadline. Twice in a row, the card parks and names the cause
+  (`BEEVERFORGE_JOB_GOES_ON` in the worker's log is the first of the two). A run that finished, a
+  watch that ended by itself or one that had lasted an hour ends the row; a repair that finished
+  inside a watch does not.
 - **Zero cost while waiting.** A paused/waiting job has **no box running** — it's
   just a timer. You pay nothing for a job that's blocked on a rate limit or an approval.
 - **Idempotent side-effects.** Re-running an issue reuses the same workflow id, the same

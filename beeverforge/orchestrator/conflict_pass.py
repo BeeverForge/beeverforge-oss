@@ -39,9 +39,9 @@ def on_an_open_pull_request(job: JobRunner, ticket_ref: str, pr_url: str, *, aut
     what was read (`decided_from`, the first decision's inputs, with this head's in their place).
     Where a person merges, the new reading goes to them.
 
-    `code_changed` on what comes back says whether a new head was pushed. A result that pushed
-    nothing carries `merge_refused`, so a resume goes back to the watch and not through the card's
-    build: the pull request is as it was."""
+    `code_changed` on what comes back says whether a new head was pushed. A hold carries
+    `merge_refused`, so a resume goes back to the watch and not through the card's build: the pull
+    request is already open, whether or not this pass pushed to it."""
     job._names_tests, job._handed = _named(decided_from)
     job._no_mend_yet()
     job._agent_runs, job._cost_on_the_pr = [], 0.0  # this call's spend and nothing else (#310)
@@ -83,7 +83,7 @@ def on_an_open_pull_request(job: JobRunner, ticket_ref: str, pr_url: str, *, aut
             held = job._merge_it(ticket, ws, pr_url, base, branch, result, owner)
         if held is not None:
             job._republish_review(pr_url)  # its `Cost:` line counts what this pass spent
-            return held.model_copy(update={"code_changed": pushed, "merge_refused": not pushed})
+            return held.model_copy(update={"code_changed": pushed, "merge_refused": True})
         if not (pushed and auto):
             job._set_state(ticket, JobState.PR_OPEN, needs_person=not auto)
             result.state = JobState.PR_OPEN

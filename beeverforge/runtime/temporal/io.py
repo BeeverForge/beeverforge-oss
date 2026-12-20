@@ -157,6 +157,12 @@ class JobParams(BaseModel):
     #: environment may name another. A history that predates the field reads False, and replays
     #: without a claim, as it ran.
     shared_board: bool = False
+    #: THE PREFIX OF THIS JOB'S BRANCH (#742), stamped by whoever starts the job
+    #: (`job_branch.for_a_new_job`), for `language`'s reason: the workflow may not read the
+    #: environment, and a setting changed while this job's pull request is open must not move the
+    #: branch its repairs push to. "" is the product's own, which is what a history that predates
+    #: the field worked under. Handed to every pass, beside `change`.
+    branch_prefix: str = ""
 
     def traits(self) -> BoxTraits:
         """What the WORKFLOW may ask about this job's box, with no I/O: the stamped traits, else the
@@ -194,6 +200,8 @@ class RunJobInput(BaseModel):
     #: first run.
     another_pass: str = ""
     change: int = 0
+    #: `JobParams.branch_prefix` (#742): with `change`, the name of the branch this run works on
+    branch_prefix: str = ""
     #: WHAT AN EARLIER ATTEMPT OF THIS JOB WROTE IN ITS OUTBOX (T7): the documents the card
     #: delivers into the context repository, carried by a pause or a hold and written back into
     #: the next attempt's outbox before its builder runs — a pause loses none of them. Empty on a
@@ -387,8 +395,14 @@ class CiRepairInput(BaseModel):
     # a SECOND attempt launches a fresh task instead of reconciling the FIRST attempt's stale
     # (still-STOPPED, ≤1h in ECS) result — otherwise the repair cap of 2 collapses to 1.
     attempt: int = 0
+    #: how many steps of the job were done again because their worker went away (#1125), folded in
+    #: beside `attempt`: the pass done again is the same attempt, and must not be answered with the
+    #: stopped task of the first. 0 for a history from before it, which names its tasks as it did.
+    done_again: int = 0
     #: which change of the card the pull request is (#448 slice 4) — it names the branch
     change: int = 0
+    #: `JobParams.branch_prefix` (#742), the other half of that name
+    branch_prefix: str = ""
 
 
 class ConflictPassInput(CiRepairInput):
@@ -440,6 +454,8 @@ class AdjustInput(BaseModel):
     #: same reason `CiRepairInput.attempt` is — otherwise a second pass reconciles the first's
     #: stale result and the cap of 2 collapses to 1.
     attempt: int = 1
+    #: `CiRepairInput.done_again`, for the same reason
+    done_again: int = 0
     #: what the human asked for, verbatim and already bounded by the caller.
     instruction: str = ""
     #: where the pass's words come from (#330): `""`, a person's own instruction above; or
@@ -450,6 +466,8 @@ class AdjustInput(BaseModel):
     by: str = ""
     #: which change of the card the pull request is (#448 slice 4) — it names the branch
     change: int = 0
+    #: `JobParams.branch_prefix` (#742), the other half of that name
+    branch_prefix: str = ""
 
 
 class AnswerThreadsInput(BaseModel):
@@ -480,8 +498,12 @@ class ReviewPassInput(BaseModel):
     #: which re-review this is (1-based), folded into the launcher's idempotency scope — without
     #: it a second ask would reconcile the first one's stale STOPPED task and return its verdict.
     attempt: int = 1
+    #: `CiRepairInput.done_again`, for the same reason
+    done_again: int = 0
     #: which change of the card the pull request is (#448 slice 4) — it names the branch
     change: int = 0
+    #: `JobParams.branch_prefix` (#742), the other half of that name
+    branch_prefix: str = ""
     #: WHAT THE FIRST MERGE DECISION READ (`RunResult.decision_inputs`, K8 of the call of
     #: 2026-12-11): handed to the re-review so it asks the same `should_auto_merge` on its new
     #: verdict. `None` — a history from before it — decides nothing again.

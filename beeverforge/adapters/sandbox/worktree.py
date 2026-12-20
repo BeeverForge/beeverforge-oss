@@ -36,7 +36,7 @@ import tempfile
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
-from beeverforge import gitcredential, gitpin
+from beeverforge import gitpin
 from beeverforge.adapters import gitworktrees
 from beeverforge.adapters.credential import foundry
 from beeverforge.adapters.sandbox.base import (
@@ -47,6 +47,7 @@ from beeverforge.adapters.sandbox.base import (
     run_and_stream,
 )
 from beeverforge.adapters.sandbox.host_fetch import (
+    bring_a_branch_in,
     bring_the_workspace_to,
     rebase_in_the_hosts_own_repository,
     said_of_the_rebase,
@@ -599,9 +600,9 @@ def _cache_key_held(repo_path: Path):
     mark and holds the tree).
 
     HOW THE BOX KNOWS A SERVED CHECKOUT, WITHOUT THE CACHE'S INTERNALS: the cache serves key `k`
-    at `<root>/k` and its lock file is `<root>/.locks/k.lock`, which every sync creates before it
-    creates the served tree, so the lock file existing beside `repo_path` is the proof. Only
-    `_key_lock` is borrowed, so the box asks for the very file the cache locks. A project
+    at `<root>/k` (or `<root>/.beside/k`, #93) and its lock file is `<root>/.locks/k.lock`, which
+    every sync creates before it creates the served tree, so that lock file existing is the proof.
+    Only `served_lock` is borrowed, so the box asks for the very file the cache locks. A project
     registered by path has no such file next to it and takes nothing, as before; nothing is
     created beside it either. A key with a slash in it (none is used) would not be recognised.
 
@@ -610,9 +611,9 @@ def _cache_key_held(repo_path: Path):
     another thread or process makes this wait, and past the wait the add is refused by name,
     never run unlocked."""
     # imported here, as `compose.py` and `registry.py` import the runtime: the box is an adapter
-    from beeverforge.runtime.repo_cache import _key_lock
+    from beeverforge.runtime.repo_cache import served_lock
 
-    lock = _key_lock(repo_path.parent, repo_path.name)
+    lock = served_lock(repo_path)
     # ABSENT IS NOT UNREADABLE (docs/engineering-lessons.md §2). `isfile` answered False for both,
     # so a `.locks` this process could not search (the panel and the worker sharing a volume, as
     # `_key_lock`'s docstring says) let the add run unlocked, silently. Only "no such file" means
@@ -653,15 +654,16 @@ def _unlink_mark(mark: Path | None) -> None:
         log.warning("could not remove the mark %s (%s)", mark, exc)
 
 
-def _in_gits_own_words() -> dict[str, str]:
-    """The process environment with `LC_ALL=C` and no `LANGUAGE`: what the box's add runs under.
+def _in_gits_own_words(keep: tuple[str, ...] = ()) -> dict[str, str]:
+    """The workload's environment (`_scrubbed_env`, with `box.env`'s names in `keep`), `LC_ALL=C`
+    and no `LANGUAGE`: what the box's add runs under.
 
     THE LOCK GIT WRITES DURING THE CHECKOUT IS ITS TRANSLATED `_("initializing")`: on 2.39.5 with
     its catalogues `de_DE.UTF-8` writes `initialisiere\\n` and `es_ES.UTF-8` `inicializando\\n`;
     `LC_ALL=C` writes `initializing\\n` even with `LANG=de_DE.UTF-8` or `LANGUAGE=de` set (measured
     2026-10-18). There is no `-c` key for the reason, and `add --lock --reason` is git 2.33+, above
     CONTRIBUTING's 2.28 floor. `LANGUAGE` is dropped too, for the gettext builds that read it."""
-    env = {k: v for k, v in os.environ.items() if k != "LANGUAGE"}
+    env = {k: v for k, v in _scrubbed_env(keep).items() if k != "LANGUAGE"}
     env["LC_ALL"] = "C"
     return env
 
@@ -1108,14 +1110,22 @@ def _prompt_off(env: Mapping[str, str] | None) -> dict[str, str]:
     """`env` with git's credential prompt off, merged last so neither the caller nor the process
     turns it back on: a call with no credential would wait on `Username for ...` at the terminal,
     and the worker until the timeout. A given `env` is the whole environment (the box's add
-    scrubs credentials from it), so it is never merged with `os.environ`."""
-    base = os.environ if env is None else env
+    scrubs credentials from it), so it is never merged with `os.environ`.
+
+    NONE GIVEN IS THE WORKLOAD'S SCRUBBED ENVIRONMENT, NEVER THE WORKER'S (#400). These calls run in
+    the repository the jobs work in, and git runs programs its configuration names: a filter or
+    `core.fsmonitor` while it checks files out or compares them. A job can write that
+    configuration, and the next job's `prepare` then ran its program with the forge's token. Those
+    programs still run, since Git LFS is one, with what the job's own commands already hold. A call
+    that needs a credential reads no such configuration (`host_push`, `host_fetch`). Building this
+    environment took 2 ms (2026-12-19)."""
+    base = _scrubbed_env() if env is None else env
     return {**base, "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never"}
 
 
 def _run(cmd: list[str], *, cwd: Path | None = None, timeout: int = 120,
          env: Mapping[str, str] | None = None) -> tuple[int, str]:
-    # `env=None` inherits the process environment, as every caller but the box's own add does.
+    # `env=None` is the workload's scrubbed environment for git, the process's for anything else.
     # Every git call runs in the shared repo cache with its hooks off (#182): a hook a pass
     # planted there would run here, on the host, with the host's credentials.
     if cmd[:1] == ["git"]:
@@ -1206,10 +1216,40 @@ class WorktreeSandbox(SandboxAdapter):
         remote_url: str | None = None,
     ) -> Workspace:
         self._repo_root = repo_path
-        self._origin = _origin_of(repo_path)
-        self._git_dir = _common_dir(repo_path)
-        wt = _this_repositorys_tree(self.root, repo_path, branch)
-        wt.parent.mkdir(parents=True, exist_ok=True)
+        # UNDER THE CACHE KEY'S LOCK, EVERYTHING THAT WRITES IN A SERVED CHECKOUT, from the old
+        # tree's removal to the new one's mark (#91, #454, `_cache_key_held`). Only the add and the
+        # mark were: a sync that swapped the checkout between the resume's fetch and the add took
+        # the fetched commit with it, and the job failed on `invalid reference`. The fetch holds the
+        # key while it runs, as `prepare_tip`'s does. A wait that runs out has made nothing yet.
+        with _cache_key_held(repo_path):
+            self._origin = _origin_of(repo_path)
+            self._git_dir = _common_dir(repo_path)
+            wt = _this_repositorys_tree(self.root, repo_path, branch)
+            wt.parent.mkdir(parents=True, exist_ok=True)
+            kept, from_base, lease = self._added(
+                repo_path=repo_path, wt=wt, base_branch=base_branch, branch=branch,
+                checkout_existing=checkout_existing, remote_url=remote_url)
+        base_commit = None
+        if not kept and remote_url and not _is_this_repo(remote_url, repo_path):
+            base_commit = self._read_the_forges_base(
+                repo_path=repo_path, wt=wt, base_branch=base_branch, branch=branch,
+                remote_url=remote_url, from_base=from_base)
+        # A LOCAL-FORGE RESUME IN A NEW PROCESS KEEPS THE RULES AT WHERE THE BRANCH LEFT THE BASE
+        # (#5): the box records no `base_commit` there, and the branch's `main` can have moved
+        # since the job started (another card merged). The merge base is the commit the job was
+        # cut from, so a fresh `Workspace` pins the same rules the first process did.
+        rules_commit = rules_at_fork(repo_path, base_branch, branch) if kept else None
+        # host_path == path here: the worktree IS on the orchestrator's filesystem.
+        return Workspace(path=wt, host_path=wt, branch=branch, base_branch=base_branch,
+                         base_commit=base_commit, rules_commit=rules_commit, lease=lease)
+
+    def _added(
+        self, *, repo_path: Path, wt: Path, base_branch: str, branch: str,
+        checkout_existing: bool, remote_url: str | None,
+    ) -> tuple[bool, bool, str | None]:
+        """The job's worktree, added at `wt` and marked: whether the branch was already here and is
+        kept, whether the tree starts at the base, and what its first push may replace. The caller
+        holds the cache key's lock."""
         # Re-running the same ticket must start clean, so the box's OWN worktree of this branch
         # goes first — and only that one. "Ours" is exactly `wt`, compared resolved: every other
         # `worktree add` in the package is `--detach`, so this is the only platform worktree that
@@ -1298,13 +1338,9 @@ class WorktreeSandbox(SandboxAdapter):
                             branch, repo_path, base_branch)
                 keep = False
         elif checkout_existing:
-            source = remote_url or "origin"
-            rc, out = _run(gitpin.argv(["-C", str(repo_path), "fetch", "--", source,
-                                        f"+{branch}:refs/remotes/origin/{branch}"]), timeout=180,
-                           env=gitcredential.forge_env(remote_url))
-            if rc == 0:
-                start = f"origin/{branch}"
-                lease = _tip(repo_path, f"refs/remotes/origin/{branch}")
+            tip, out = self._brought_in(branch, repo_path, base_branch, remote_url)
+            if tip:
+                start, lease = self._tracked(repo_path, branch, tip), tip
             elif _remote_has_no_such_branch(out):
                 log.warning("BEEVERFORGE_BRANCH_GONE %s is not on the remote — this resume starts "
                             "fresh "
@@ -1367,51 +1403,38 @@ class WorktreeSandbox(SandboxAdapter):
                                               what=what, owner=owner, locked=locked)) from None
         except OSError as exc:
             raise RuntimeError(path_not_made(branch, str(_where(wt)), error=exc)) from exc
-        # UNDER THE CACHE KEY'S LOCK, the add and the mark (#91, `_cache_key_held`).
-        with _cache_key_held(repo_path):
-            mark = _write_mark(repo_path, wt)
-            rc, out = _run(["git", "-C", str(repo_path), *add], env=_in_gits_own_words())
-            _unlink_mark(mark)
-            if rc != 0:
-                # Somebody may have checked the branch out between the read above and this add,
-                # or the read may have failed; the porcelain is asked once more before git's
-                # sentence is passed on.
-                if made:
-                    _remove_if_empty(wt)
-                held = _holder(repo_path, branch)
-                if held is not None:
-                    raise _branch_held_elsewhere(branch, held, repo_path=repo_path, rebuilt=rebuilt,
-                                                 ours=wt)
-                raise RuntimeError(f"worktree add failed: {out}")
-            # THIS WORKTREE IS A JOB'S, AND THE REPOSITORY CACHE MUST KNOW IT (#747). For a
-            # project registered by clone URL `repo_path` is the cache's served checkout, so the
-            # job's admin directory, branch and objects live in the served `.git`. A sync that
-            # found the base moved swapped that tree into `.trash/<key>~<hex>`, and every git
-            # command in the job then exited 128, `fatal: not a git repository:
-            # <root>/<key>/.git/worktrees/<name>` — the push included (82500f9, git 2.43.0). The
-            # marker goes into THIS worktree's own admin directory and nowhere else, right after
-            # the add, so the forge read below is covered and its `worktree remove --force` on
-            # failure takes the marker with it.
-            try:
-                gitworktrees.mark_as_job(wt)
-            except OSError as exc:
-                # the job still starts: refusing it would cost the work the marker protects
-                log.warning("could not mark %s as a running job's worktree (%s) — a repository "
-                            "cache sync may swap the checkout it stands on while it runs",
-                            wt, exc)
-        base_commit = None
-        if not keep and remote_url and not _is_this_repo(remote_url, repo_path):
-            base_commit = self._read_the_forges_base(
-                repo_path=repo_path, wt=wt, base_branch=base_branch, branch=branch,
-                remote_url=remote_url, from_base=start == base_branch or placeholder)
-        # A LOCAL-FORGE RESUME IN A NEW PROCESS KEEPS THE RULES AT WHERE THE BRANCH LEFT THE BASE
-        # (#5): the box records no `base_commit` there, and the branch's `main` can have moved
-        # since the job started (another card merged). The merge base is the commit the job was
-        # cut from, so a fresh `Workspace` pins the same rules the first process did.
-        rules_commit = rules_at_fork(repo_path, base_branch, branch) if keep else None
-        # host_path == path here: the worktree IS on the orchestrator's filesystem.
-        return Workspace(path=wt, host_path=wt, branch=branch, base_branch=base_branch,
-                         base_commit=base_commit, rules_commit=rules_commit, lease=lease)
+        mark = _write_mark(repo_path, wt)
+        rc, out = _run(["git", "-C", str(repo_path), *add],
+                       env=_in_gits_own_words(self.extra_env))
+        _unlink_mark(mark)
+        if rc != 0:
+            # Somebody may have checked the branch out between the read above and this add,
+            # or the read may have failed; the porcelain is asked once more before git's
+            # sentence is passed on.
+            if made:
+                _remove_if_empty(wt)
+            held = _holder(repo_path, branch)
+            if held is not None:
+                raise _branch_held_elsewhere(branch, held, repo_path=repo_path, rebuilt=rebuilt,
+                                             ours=wt)
+            raise RuntimeError(f"worktree add failed: {out}")
+        # THIS WORKTREE IS A JOB'S, AND THE REPOSITORY CACHE MUST KNOW IT (#747). For a
+        # project registered by clone URL `repo_path` is the cache's served checkout, so the
+        # job's admin directory, branch and objects live in the served `.git`. A sync that
+        # found the base moved swapped that tree into `.trash/<key>~<hex>`, and every git
+        # command in the job then exited 128, `fatal: not a git repository:
+        # <root>/<key>/.git/worktrees/<name>` — the push included (82500f9, git 2.43.0). The
+        # marker goes into THIS worktree's own admin directory and nowhere else, right after
+        # the add, so the forge read below is covered and its `worktree remove --force` on
+        # failure takes the marker with it.
+        try:
+            gitworktrees.mark_as_job(wt)
+        except OSError as exc:
+            # the job still starts: refusing it would cost the work the marker protects
+            log.warning("could not mark %s as a running job's worktree (%s) — a repository "
+                        "cache sync may swap the checkout it stands on while it runs",
+                        wt, exc)
+        return keep, start == base_branch or placeholder, lease
 
     def prepare_tip(
         self, *, repo_path: Path, base_branch: str, branch: str, remote_url: str | None = None,
@@ -1456,12 +1479,9 @@ class WorktreeSandbox(SandboxAdapter):
                                 "instead of the pull request's branch", branch, repo_path,
                                 base_branch)
             else:
-                rc, said = _run(gitpin.argv(["-C", str(repo_path), "fetch", "--",
-                                             remote_url or "origin",
-                                             f"+{branch}:refs/remotes/origin/{branch}"]),
-                                timeout=180, env=gitcredential.forge_env(remote_url))
-                if rc == 0:
-                    start = f"origin/{branch}"
+                pushed, said = self._brought_in(branch, repo_path, base_branch, remote_url)
+                if pushed:
+                    start = self._tracked(repo_path, branch, pushed)
                 elif _remote_has_no_such_branch(said):
                     log.warning("BEEVERFORGE_BRANCH_GONE %s is not on the remote — this review "
                                 "reads %s instead of the pull request's branch", branch,
@@ -1472,7 +1492,7 @@ class WorktreeSandbox(SandboxAdapter):
                         f"from the open PR's branch: {_redact(said).strip()[:300]}")
             own_mark = _write_mark(repo_path, tip)
             rc, said = _run(["git", "-C", str(repo_path), "worktree", "add", "--detach", str(tip),
-                             start], env=_in_gits_own_words())
+                             start], env=_in_gits_own_words(self.extra_env))
             _unlink_mark(own_mark)
             if rc != 0:
                 raise RuntimeError(f"worktree add failed: {said}")
@@ -1489,6 +1509,34 @@ class WorktreeSandbox(SandboxAdapter):
                 remote_url=remote_url, from_base=False, drop_branch=False)
         return Workspace(path=tip, host_path=tip, branch=branch, base_branch=base_branch,
                          base_commit=base_commit)
+
+    def _brought_in(self, branch: str, repo_path: Path, base_branch: str,
+                    remote_url: str | None) -> tuple[str, str]:
+        """`branch` as the forge holds it, its objects now in `repo_path`: `(the commit, "")`, or
+        `("", git's words)`. NEVER A FETCH RUN IN `repo_path` (#400): an earlier job on it could
+        write its configuration, and the forge's credential went wherever an `insteadOf` there
+        said. With no forge URL it is the person's own `origin`, through the door the push uses."""
+        if self._git_dir is None:
+            raise RuntimeError(
+                f"could not read the git directory of {repo_path}, so {branch!r} cannot be fetched "
+                "into it — check that it is a git repository the worker can read")
+        return bring_a_branch_in(
+            branch, git_dir=self._git_dir, target=remote_url or self._origin or "origin",
+            have=[_tip(repo_path, ref) for ref in (
+                "HEAD", f"refs/heads/{base_branch}", f"refs/remotes/origin/{base_branch}",
+                f"refs/remotes/origin/{branch}")],
+            run=_run, redact=_redact,
+            ambient_env=None if remote_url else _scrubbed_env(self.extra_env))
+
+    @staticmethod
+    def _tracked(repo_path: Path, branch: str, commit: str) -> str:
+        """`origin/<branch>` put at `commit`, as the fetch used to leave it, and its short name."""
+        rc, out = _run(["git", "-C", str(repo_path), "update-ref",
+                        f"refs/remotes/origin/{branch}", commit])
+        if rc != 0:
+            raise RuntimeError(f"fetched {branch!r} from the remote, but could not record it in "
+                               f"{repo_path}: {out.strip()[:300]}")
+        return f"origin/{branch}"
 
     @staticmethod
     def _clear_our_own(repo_path: Path, wt: Path) -> list[gitworktrees.WorkingTree] | None:
@@ -1566,8 +1614,7 @@ class WorktreeSandbox(SandboxAdapter):
             _unlink_mark(_add_mark(wt))
         return trees
 
-    @staticmethod
-    def _read_the_forges_base(*, repo_path: Path, wt: Path, base_branch: str, branch: str,
+    def _read_the_forges_base(self, *, repo_path: Path, wt: Path, base_branch: str, branch: str,
                               remote_url: str, from_base: bool,
                               drop_branch: bool = True) -> str | None:
         """Read `base_branch` from the FORGE, cut a new job from it, and answer the commit the
@@ -1580,15 +1627,14 @@ class WorktreeSandbox(SandboxAdapter):
         was no longer on the base, and its pull request opened against the real one — with
         conflicts, or with the merged change missing from everything the gates had proved.
 
-        FETCHED INTO THIS WORKTREE'S OWN `FETCH_HEAD`, AND NO REF IS WRITTEN. `FETCH_HEAD` is a
-        pseudo-ref, and git keeps one per linked worktree, so two jobs on the same repository
-        cannot read each other's — where a shared `refs/remotes/origin/<base>` would have two
-        concurrent fetches contend for its lock, and would move a tracking ref in a clone whose
-        `origin` may not even be this forge. The person's `main`, their `origin/main` and their
-        working tree stay where they were; the job's own branch is the only ref that moves. The
-        credential in the URL does not stay behind for the agent to read: git writes `FETCH_HEAD`
-        with the URL anonymised (git 2.43, an HTTP URL carrying `user:secret@` — the secret was in
-        no file under `.git` afterwards).
+        ITS OBJECTS COME INTO THIS REPOSITORY, AND NO REF IS WRITTEN. The commit is told to this
+        call alone (`_brought_in`), so two jobs on the same repository cannot read each other's —
+        where a shared `refs/remotes/origin/<base>` would have two concurrent fetches contend for
+        its lock, and would move a tracking ref in a clone whose `origin` may not even be this
+        forge. The person's `main`, their `origin/main` and their working tree stay where they
+        were; the job's own branch is the only ref that moves. The credential in the URL does not
+        stay behind for the agent to read: the fetch runs in a repository of the host's, gone
+        before this returns.
 
         A NEW JOB IS RESET ONTO IT; A REOPENED PULL REQUEST IS NOT. A branch fetched back for a
         repair or a review pass is the work, and its diff is measured from where it left the base
@@ -1601,16 +1647,21 @@ class WorktreeSandbox(SandboxAdapter):
         could have kept, and it refuses before an agent has spent anything. The half-made worktree
         and branch are removed first, so a retry starts clean."""
         wp = str(wt)
-        rc, out = _run(gitpin.argv(["-C", wp, "fetch", "--", remote_url,
-                                    f"refs/heads/{base_branch}"]), timeout=180,
-                       env=gitcredential.forge_env(remote_url))
-        read = rc == 0
+        try:
+            base, out = self._brought_in(base_branch, repo_path, base_branch, remote_url)
+        except Exception:
+            # THE FETCH ANSWERS WITH WORDS, AND CAN ALSO RAISE (review of #1388): the host's
+            # repository could not be made, or the repository's git directory is unknown. The
+            # worktree was added and marked as a job's before this read, and a marker is live for
+            # a day, so it would hold the cache's swap of the served checkout for that long.
+            self._forget_the_half_made(repo_path, wp, branch, drop_branch)
+            raise
+        read, rc = bool(base), 0 if base else 1
         if read and from_base:
-            rc, out = _run(["git", "-C", wp, "reset", "--hard", "--quiet", "FETCH_HEAD"])
+            rc, out = _run(["git", "-C", wp, "reset", "--hard", "--quiet", base],
+                           env=_scrubbed_env(self.extra_env))
         if rc != 0:
-            _run(["git", "-C", str(repo_path), "worktree", "remove", "--force", wp])
-            if drop_branch:  # a detached read (#55) made no branch, and the one there is theirs
-                _run(["git", "-C", str(repo_path), "branch", "-D", branch])
+            self._forget_the_half_made(repo_path, wp, branch, drop_branch)
             # THE STEP THAT FAILED IS THE ONE NAMED (review of #355). The fetch and the reset share
             # `rc`/`out`, and a reset that failed used to be read as the forge's answer and said as
             # "could not read … from the forge" — naming a fetch that had in fact succeeded.
@@ -1625,10 +1676,18 @@ class WorktreeSandbox(SandboxAdapter):
                 f"copy last fetched into {repo_path}, which may be behind the base its pull "
                 f"request merges into. Check the forge's network and the credential this "
                 f"deployment holds for it: {_redact(out).strip()[:300]}")
-        rc, out = _run(["git", "-C", wp, "merge-base", "FETCH_HEAD", "HEAD"])
+        rc, out = _run(["git", "-C", wp, "merge-base", base, "HEAD"])
         # No common history is a branch that never came from this base — nothing to measure from,
         # and `base_branch` is then read as it always was.
         return out.strip() if rc == 0 else None
+
+    @staticmethod
+    def _forget_the_half_made(repo_path: Path, wp: str, branch: str, drop_branch: bool) -> None:
+        """The worktree a failed read leaves behind, with its job marker, and the branch made for
+        it. A detached read (#55) made no branch, and the one there is theirs."""
+        _run(["git", "-C", str(repo_path), "worktree", "remove", "--force", wp])
+        if drop_branch:
+            _run(["git", "-C", str(repo_path), "branch", "-D", branch])
 
     def harness_path(self, name: str) -> str:
         """The bare name: this runs on the host, where the operator installed the harness and

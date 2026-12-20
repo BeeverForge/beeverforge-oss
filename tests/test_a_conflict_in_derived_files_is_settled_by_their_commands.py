@@ -118,7 +118,9 @@ def test_a_conflict_in_another_file_too_is_the_builders_whole(job):
     (f"{MAKES_IT}; echo 2 > README.md", "no `derived_files` row names: `README.md`"),
     (f"echo '<<<<<<< HEAD' > {INDEX}", f"conflict markers still in: `{INDEX}`"),
     (f"echo bad > {INDEX}", "the gates then failed: `test`"),
-], ids=["fails", "writes a new file", "changes another file", "leaves a marker", "gates red"])
+    ("true", "the commands wrote nothing"),
+], ids=["fails", "writes a new file", "changes another file", "leaves a marker", "gates red",
+         "writes nothing"])
 def test_what_a_command_does_not_settle_is_put_back_and_goes_to_the_builder(job, command, why):
     result, _, forge, builder, reviewer, origin = job(
         {INDEX: command}, builder=AddsAPart([resolves_the_index]),
@@ -139,6 +141,17 @@ def test_a_hold_says_the_commands_were_tried_and_why_they_did_not_do(job):
     assert "the derived files rebuilt by `echo no generator here; exit 3`" in result.note
     assert "exited 3: no generator here" in result.note and f"`{INDEX}`" in result.note
     assert len(box.pushed_tips) == 1 and not box.at_the_end["merging"]
+
+
+def test_a_hold_after_red_gates_names_the_gate_and_the_failing_tests(job):
+    """#1250's rule, where the commands' own merge is what the gates refused."""
+    failing = "FAILED tests/test_index.py::test_it_lists_every_part"
+    result, *_ = job({INDEX: f"echo bad > {INDEX}"},
+                     validate={"test": f"! grep -q bad {INDEX} || {{ echo '{failing}'; exit 1; }}"})
+
+    assert _held(result), result.note
+    assert ("the gates then failed: `test` on `tests/test_index.py::test_it_lists_every_part`"
+            in result.note), result.note
 
 
 def test_what_the_guards_refuse_in_a_pass_is_refused_in_a_rebuild(job):

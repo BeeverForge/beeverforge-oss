@@ -31,6 +31,9 @@ MUTATIONS = [
     ("a command that failed is taken for one that ran", DERIVED,
      "        if rc != 0:\n            ended =", "        if False:\n            ended ="),
 
+    ("a command that wrote nothing is taken for one that rebuilt", DERIVED,
+     "        return said or \"the commands wrote nothing\"\n", "        return said\n"),
+
     ("what else the commands changed is committed", DERIVED,
      "    if not said and others:\n", "    if False:\n"),
 

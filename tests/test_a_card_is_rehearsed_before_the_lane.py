@@ -680,6 +680,27 @@ def test_the_door_reads_the_card_after_the_start_check_wrote_on_it(world):
     assert door(world, ref).ok and len(world.model.prompts) == 1, "and it is not judged twice"
 
 
+def test_the_verdict_digest_is_taken_after_the_sizer_paths_are_written_on_the_card(world):
+    """THE AREAS WRITE IS BEFORE THE DIGEST. `_record_the_areas` writes the sizer's paths into
+    the card's front matter, which is part of `endings.digest`; the verdict keeps those paths and
+    is recorded for the card as it reads after that write, or the hold would never match them
+    (review Q1 of #1304)."""
+    from beeverforge import areas
+
+    world.model.answer = answer(step())
+    ref = queued(world)
+    before = endings.digest(_tracker(world).get_ticket(ref))
+
+    assert door(world, ref).ok
+
+    written = _tracker(world).get_ticket(ref)
+    assert areas.record_of(written.raw) == (["src"], "sizer")
+    verdict = ready.latest(world.project, ref)
+    assert verdict.touches == ("src/invoices",)
+    assert verdict.digest == endings.digest(written)
+    assert verdict.digest != before
+
+
 def test_a_verdict_is_recorded_with_what_the_run_is_handed_after_the_start_checks_writes(world):
     """What a person said on the card is read again after the start check wrote on it, through the
     function the run reads it through — and the verdict is recorded with THAT. Whatever that

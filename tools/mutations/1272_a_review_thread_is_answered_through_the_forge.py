@@ -17,7 +17,7 @@ MUTATIONS = [
      '    log.warning("%s could not %s the review thread %s of %s: %s", display_name(forge), verb,\n',
      '    log.debug("%s could not %s the review thread %s of %s: %s", display_name(forge), verb,\n'),
     ("a forge without the act is a failure", BASE,
-     '        return ThreadAct("unsupported",\n', '        return ThreadAct("failed",\n'),
+     '        return ThreadAct("unsupported", ', '        return ThreadAct("failed", '),
     ("GitHub is sent the same reply again", FORGE,
      '        if any(c.get("viewerDidAuthor") is True\n', '        if any(False\n'),
     ("somebody else's words count as our reply", FORGE,

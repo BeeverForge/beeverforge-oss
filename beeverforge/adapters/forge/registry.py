@@ -29,6 +29,7 @@ import logging
 from collections.abc import Callable
 
 from beeverforge import plugins
+from beeverforge.contracts.forge_capabilities import can
 
 # No default. Removing the model default alone would not have removed the GitHub default:
 # these resolvers ended in `or DEFAULT_KIND`, so `kind: ""` still landed on GitHub AFTER the
@@ -278,4 +279,4 @@ def lists_review_comments(project) -> bool:
             "the forge of %s could not be built to ask whether it lists review comments (%s)",
             getattr(project, "name", "?"), str(exc)[:160])
         return False
-    return callable(getattr(forge, "review_comments", None))
+    return can(forge, "review_comments")

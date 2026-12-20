@@ -342,10 +342,11 @@ def _an_attempt_past_its_limit(exc: BaseException, params: JobParams) -> RunResu
         return None
     if params.traits().remote:
         return None
-    branch = job_branch(params.issue, change=params.change)
+    branch = job_branch(params.issue, change=params.change, prefix=params.branch_prefix)
     return RunResult(
         ticket_id=params.issue, state=JobState.ON_HOLD, branch=branch,
-        note=(f"the agent pass ran past its {ACTIVITY_CEILING / 3600:g} h limit and was ended; "
+        # NO NUMBER: a job begun before an upgrade ran under the ceiling its history recorded
+        note=("the attempt ran past its time limit and was ended; "
               f"what it had written is kept on `{branch}` once its push lands (the journal says "
               "whether it did), and Resume continues from that branch — from the base if nothing "
               "reached it"),
@@ -2041,6 +2042,10 @@ class JobWorkflow:
         self._conflict_runs = 0
         #: whether the machine merged the pull request a conflict pass lost its worker on (#1125)
         self._merged_by_the_machine = False
+        # THE READ OF A NEW HEAD THAT LOST ITS WORKER (#1125): `(result, pr_url, why, gates, named)`
+        # while `review_pr` is out, cleared when it answers or fails for any other reason. Kept so
+        # the worker that replaces it reads the same head instead of reporting it unread.
+        self._head_read_pending: tuple[RunResult, str, str, tuple, tuple] | None = None
         # The job's params (project/issue), stored so _wait_operator can tell the project's
         # tech-lead coordinator which ticket parked on a decision.
         self._params: JobParams | None = None
@@ -2178,7 +2183,8 @@ class JobWorkflow:
 
         FROM THE SECOND CHANGE OF A CARD ON, `change` says which one this park is on (#448 slice 4),
         because the branch a reader must look at is `job_branch(issue, change=change)` and the
-        first change's name is the wrong code. The first change publishes what it always did."""
+        first change's name is the wrong code. The first change publishes what it always did.
+        `branch_prefix` is said beside it by a job whose branch is not the product's own (#742)."""
         return self._with_change(self._as_verified(self._paused))
 
     def _as_verified(self, wait: dict | None) -> dict | None:
@@ -2192,6 +2198,8 @@ class JobWorkflow:
 
     def _with_change(self, payload: dict | None) -> dict | None:
         change = self._params.change if self._params else 0
+        if payload and self._params and self._params.branch_prefix:
+            payload = {**payload, "branch_prefix": self._params.branch_prefix}
         return {**payload, "change": change} if payload and change else payload
 
     @workflow.query
@@ -2413,14 +2421,20 @@ class JobWorkflow:
             # and silence here is indistinguishable from nothing having happened.
             workflow.logger.warning("could not narrate %r for #%s", kind, self._params.issue)
 
-    async def _gate_sealed(self, kind: str, fields: list[str], seal: str) -> bool:
+    async def _gate_sealed(self, kind: str, fields: list[str], seal: str, *,
+                           keep_on_a_lost_worker: bool = False) -> bool:
         """Whether a human gate's answer carries the panel's seal over exactly `fields`. Checked
         in an activity so the verdict is recorded; anything but an empty refusal — including the
         check itself failing — is NO, the direction an authorization check must fail in.
 
         A REFUSAL IS RECORDED where the panel reads it (`gate_refused`, and the merge gate's
         `note`): the likeliest cause is a panel and a worker holding different keys, and then
-        every answer vanishes — which nobody must learn from a worker log."""
+        every answer vanishes — which nobody must learn from a worker log.
+
+        `keep_on_a_lost_worker` lets a worker that went away during the check carry the answer on
+        to the one that replaces it (#1125): the check itself did not fail, and a job that goes on
+        must not drop the person's words with it. Gated on `_A_JOB_GOES_ON`, so a history recorded
+        before it replays the old drop."""
         if seal and seal in self._seals_used:
             refused = "this answer was already acted on once — answer the gate again from the panel"
         else:
@@ -2428,7 +2442,10 @@ class JobWorkflow:
                 refused = await workflow.execute_activity(
                     verify_gate_seal, GateSealInput(kind=kind, fields=fields, seal=seal),
                     start_to_close_timeout=timedelta(minutes=1), retry_policy=_ONCE)
-            except ActivityError:
+            except ActivityError as exc:
+                if (keep_on_a_lost_worker and _the_job_lost_its_worker(exc)
+                        and workflow.patched(_A_JOB_GOES_ON)):
+                    raise
                 refused = "the seal could not be checked"
         if refused:
             workflow.logger.warning("dropped an answer to %s: %s", kind, refused)
@@ -2535,6 +2552,7 @@ class JobWorkflow:
                 # wrong with it, on every attempt of this run, and which change it is (the branch)
                 another_pass=params.another_pass,
                 change=params.change,
+                branch_prefix=params.branch_prefix,  # #742: …and what that branch starts with
                 # T7: what an earlier attempt wrote in its outbox, written back before the
                 # builder runs (an input, which replay records rather than compares)
                 outbox=list(self._documents),
@@ -3188,6 +3206,8 @@ class JobWorkflow:
                     RerunCheckInput(project=params.project, pr_url=pr_url, name=name),
                     start_to_close_timeout=timedelta(minutes=2), retry_policy=_ONCE)
             except Exception as exc:  # said: the person asked is told why it was not re-run
+                if _the_job_lost_its_worker(exc) and workflow.patched(_A_JOB_GOES_ON):
+                    raise  # the worker went, not the forge: the next one runs this step again
                 why = f"'{name}' could not be re-run ({str(exc)[:120]})"
             if why:
                 said.append(why)
@@ -3662,7 +3682,9 @@ class JobWorkflow:
                     CiRepairInput(
                         project=params.project, issue=params.issue,
                         pr_url=pr_url, sandbox=params.sandbox, attempt=attempts,
+                        done_again=self._done_again,
                         change=params.change,  # #448 slice 4: the branch of this change
+                        branch_prefix=params.branch_prefix,
                     ),
                     start_to_close_timeout=timedelta(seconds=ACTIVITY_CEILING),
                     heartbeat_timeout=timedelta(seconds=120),
@@ -3779,7 +3801,7 @@ class JobWorkflow:
                                 conflicts -= 1
                                 continue
                         if rep.state == JobState.ON_HOLD:
-                            # a resume of a pass that pushed nothing comes back to this watch
+                            # a resume of a hold from the pass comes back to this watch
                             self._refused_merge = result if rep.merge_refused else None
                             return rep
                         if rep.code_changed and rep.review is None:
@@ -4009,7 +4031,7 @@ class JobWorkflow:
                 ConflictPassInput(
                     project=params.project, issue=params.issue, pr_url=pr_url,
                     sandbox=params.sandbox, attempt=self._conflict_runs, change=params.change,
-                    review=params.review, auto=auto,
+                    branch_prefix=params.branch_prefix, review=params.review, auto=auto,
                     decided_from=result.decision_inputs()),
                 start_to_close_timeout=timedelta(seconds=ACTIVITY_CEILING),
                 heartbeat_timeout=timedelta(seconds=120),
@@ -4094,12 +4116,19 @@ class JobWorkflow:
             self._re_review_said = ""
             # ONLY THE PANEL'S ANSWER IS ACTED ON (`gate_seal`). One sent straight to the engine
             # is consumed and dropped, and the watch carries on as if nobody had answered.
-            if workflow.patched("signed-gates") and not await self._gate_sealed(
-                    "human_merge_gate",
-                    [gate.get("answer") or "", gate.get("instruction") or "",
-                     gate.get("by") or ""],
-                    gate.get("seal") or ""):
-                return None
+            if workflow.patched("signed-gates"):
+                try:
+                    sealed = await self._gate_sealed(
+                        "human_merge_gate",
+                        [gate.get("answer") or "", gate.get("instruction") or "",
+                         gate.get("by") or ""],
+                        gate.get("seal") or "", keep_on_a_lost_worker=True)
+                except ActivityError:
+                    if self._gate is None:
+                        self._gate = gate  # the next worker checks the same answer (#1125)
+                    raise
+                if not sealed:
+                    return None
             # A PERSON ANSWERED: what is done from here is theirs, not the Tech Lead's to precede
             self._a_person_answered, self._lead = True, None
         self._in_hand = (dict(gate), self._review_passes, self._adjust_passes)
@@ -4248,6 +4277,8 @@ class JobWorkflow:
                 ReviewPassInput(project=params.project, issue=params.issue, pr_url=pr_url,
                                 sandbox=params.sandbox, attempt=self._review_passes,
                                 change=params.change,
+                                done_again=self._done_again,
+                                branch_prefix=params.branch_prefix,
                                 # what the first decision read, so the merge is asked again (K8)
                                 decided_from=result.decision_inputs() if decides else None),
                 start_to_close_timeout=timedelta(seconds=ACTIVITY_CEILING),
@@ -4293,8 +4324,10 @@ class JobWorkflow:
             adjust_pr,
             AdjustInput(project=params.project, issue=params.issue, pr_url=pr_url,
                         sandbox=params.sandbox, attempt=self._adjust_passes,
+                        done_again=self._done_again,
                         instruction=("" if threads else
                                      str(gate.get("instruction") or "")[:_ADJUST_CHARS]),
+                        branch_prefix=params.branch_prefix,
                         source=REVIEW_THREAD if threads else "", by=who,
                         change=params.change),
             start_to_close_timeout=timedelta(seconds=ACTIVITY_CEILING),
@@ -4463,23 +4496,30 @@ class JobWorkflow:
         self._merge_wait = {"pr_url": pr_url, "auto": False, "working": True,
                             "can_review": False,
                             "note": f"{why} — the platform is reading the new head"}
+        self._head_read_pending = (result, pr_url, why, tuple(gates), tuple(named))
         try:
             read = await workflow.execute_activity(
                 review_pr,
                 ReviewPassInput(project=params.project, issue=params.issue, pr_url=pr_url,
                                 sandbox=params.sandbox,
                                 attempt=_HEAD_READS_FROM + self._head_reads,
-                                change=params.change, decided_from=result.decision_inputs()),
+                                change=params.change, branch_prefix=params.branch_prefix,
+                                decided_from=result.decision_inputs()),
                 start_to_close_timeout=timedelta(seconds=ACTIVITY_CEILING),
                 heartbeat_timeout=timedelta(seconds=120),
                 retry_policy=(_RETRY_REATTACHING if params.traits().idempotent else _ONCE),
             )
         except ActivityError as exc:
+            if _the_job_lost_its_worker(exc) and workflow.patched(_A_JOB_GOES_ON):
+                raise  # the worker went, not the read: the next one reads the same head
+            self._head_read_pending = None
             # A READ THAT BROKE IS A READING OF NOTHING, said as one: the pass is pushed, and the
             # job goes back to its gate with the reason on the card
             read = RunResult(ticket_id=result.ticket_id, state=JobState.PR_OPEN, pr_url=pr_url,
                              code_changed=False,
                              note=f"the new head could not be read ({str(exc.cause or exc)[:160]})")
+        else:
+            self._head_read_pending = None
         return await self._the_reading_is_in(params, result, pr_url, read, decides=True)
 
     async def _say_the_re_review(self, params: JobParams, pr_url: str, *,
@@ -5137,6 +5177,13 @@ class JobWorkflow:
         if result.auto_merge:
             # AN ARMED AUTO-MERGE LANDS WITHOUT THE JOB: what the description says is settled now
             await self._the_description_is_current(params, result, result.pr_url or "")
+        if self._head_read_pending is not None:
+            pending, self._head_read_pending = self._head_read_pending, None
+            head_result, head_url, head_why, head_gates, head_named = pending
+            answered = await self._a_new_head_is_read(
+                params, head_result, head_url, why=head_why, gates=head_gates, named=head_named)
+            if answered is not None:
+                return answered
         try:
             return await self._ci_merge_loop(params, result)
         except _ItEnded:
@@ -5422,6 +5469,7 @@ class JobWorkflow:
                 # diagnostics (`SetupFailed`'s command + output tail, and the box-image resolver's
                 # own refusal — see activities.py's `_resolved_image`) were already doing the work
                 # to deserve, and were losing the moment they crossed this exact boundary.
+                self._head_read_pending = None
                 result = _the_park_of_a_failed_run_job(exc, params)
                 if lost_in_a_row > 1:
                     result = _the_park_of_a_job_that_keeps_losing_its_worker(exc, params)
@@ -5655,6 +5703,8 @@ class JobWorkflow:
                     # IT SAYS WHAT IT TRIED, where the first try said it was trying
                     await self._say_who_acts(
                         "service.over", detail=silent.detail if silent else "throttled")
+                park_branch = job_branch(params.issue, change=params.change,
+                                         prefix=params.branch_prefix)
                 # TECH-LEAD DIAGNOSIS (ADR-0015): investigate the impediment against the real repo +
                 # ticket and post a humanized HandOff to the ticket AND Slack — so the human gets a
                 # diagnosis, not a raw stderr. Best-effort, generous timeout (clone + a read-only
@@ -5667,7 +5717,7 @@ class JobWorkflow:
                             HoldSyncInput(project=params.project, issue=params.issue,
                                           state=parked.state.value, note=parked.note or "",
                                           pr_url=parked.pr_url or "",
-                                          branch=job_branch(params.issue, change=params.change),
+                                          branch=park_branch,
                                           # THE WHOLE CAUSE, which `note` is the short sentence
                                           # of: only the input changes, so no new command
                                           failure=parked.failure or "",

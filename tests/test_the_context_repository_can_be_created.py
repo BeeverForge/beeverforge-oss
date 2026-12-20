@@ -14,7 +14,7 @@ A SEPARATE PROTOCOL, like `ConfirmingChannel`. Creating a repository in somebody
 the most consequential thing this platform asks of a credential — everything else edits inside a
 repository we were pointed at; this makes a new one, under their name, visible to their whole
 company. Not every forge will have it and some deployments will withhold it, so a caller asks
-`isinstance(forge, RepositoryCreatingForge)` and says so plainly when the answer is no, rather
+whether it can `create_repository` and says so plainly when the answer is no, rather
 than every adapter claiming an ability it may not have.
 """
 

@@ -25,8 +25,8 @@ MUTATIONS = [
      '        with __import__("contextlib").nullcontext([]) as option:',
      SERVES),
     ("the sparse cache's later fetches are not served", CACHE,
-     "            if option:\n                env = {**env, **gitcredential.appended(",
-     "            if False:\n                env = {**env, **gitcredential.appended(",
+     "            if option:\n                auth = {**auth, **gitcredential.appended(",
+     "            if False:\n                auth = {**auth, **gitcredential.appended(",
      SERVES),
     ("the served command handed to git is empty", "beeverforge/gitowner.py",
      '    return option[0].partition("=")[2] if option else ""',
@@ -41,10 +41,10 @@ MUTATIONS = [
      '["ls-remote", "--symref", "--", public, *patterns]',
      SERVES),
     ("the served command is written into the master's config", CACHE,
-     '            if not self._checkout(master, "HEAD", env):',
+     '            if not self._checkout(master, "HEAD", auth, clean):',
      '            _git_out(["config", "remote.origin.uploadpack",\n'
-     '                      gitowner.served_command(option)], master, env)\n'
-     '            if not self._checkout(master, "HEAD", env):',
+     '                      gitowner.served_command(option)], master, clean)\n'
+     '            if not self._checkout(master, "HEAD", auth, clean):',
      SERVES),
     # 2. the tech lead's clones
     ("the tech lead's clone names no served side", "beeverforge/techlead/diagnosis.py",

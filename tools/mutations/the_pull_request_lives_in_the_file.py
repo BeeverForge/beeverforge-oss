@@ -77,12 +77,15 @@ MUTATIONS = [
     ("THE DEFECT THE FIRST RUN FOUND, put back: the dirty read goes through the helper that "
      "STRIPS, so every porcelain name shifts one character and no edit ever overlaps — the page "
      "offers a merge button that cannot work", FORGE,                  # re-pinned 2026-09-15
-     '        p = self._git("status", "--porcelain", "--untracked-files=all", cwd=where)\n'
+     # RE-PINNED 2026-12-19 (#400): the status runs with `core.fsmonitor` off
+     '        p = self._git("-c", "core.fsmonitor=", "status", "--porcelain", '
+     '"--untracked-files=all",\n                      cwd=where)\n'
      "        if p.returncode != 0:\n            return set()",
-     '        p = self._git("status", "--porcelain", "--untracked-files=all", cwd=where)\n'
+     '        p = self._git("-c", "core.fsmonitor=", "status", "--porcelain", '
+     '"--untracked-files=all",\n                      cwd=where)\n'
      "        if p.returncode != 0:\n            return set()\n"
-     '        return {ln[3:].strip() for ln in self._out("status", "--porcelain",\n'
-     '                                                   "--untracked-files=all",\n'
+     '        return {ln[3:].strip() for ln in self._out("-c", "core.fsmonitor=", "status",\n'
+     '                                                   "--porcelain", "--untracked-files=all",\n'
      '                                                   cwd=where).splitlines()}',
      SLICE),
 

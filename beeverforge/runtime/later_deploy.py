@@ -79,6 +79,7 @@ def look(forge, *, merge_sha: str, workflow: str, branch: str, limit: int = RUNS
     (`run_contents.look`) — the newest one that does, among the first `RUNS_OPENED`. When none
     does, `why` is what the newest of them lacks, in `language`, or that it could not be read."""
     from beeverforge.adapters.forge.base import contains_of, deploy_runs_of
+    from beeverforge.contracts.forge_capabilities import can, cannot
     from beeverforge.runtime import run_contents
     from beeverforge.runtime.failure_evidence import read_deploy_failure
 
@@ -86,7 +87,9 @@ def look(forge, *, merge_sha: str, workflow: str, branch: str, limit: int = RUNS
         return Look(why="the card's merge commit is not known")
     runs = deploy_runs_of(forge, workflow=workflow, branch=branch, limit=limit)
     if runs is None:
-        return Look(why=f"the forge could not list the runs of {workflow} on {branch}")
+        return Look(why=f"the forge could not list the runs of {workflow} on {branch}"
+                    + ("" if can(forge, "deploy_history")
+                       else f": {cannot(forge, 'deploy_history')}"))
     failing: dict | None = None
     unknown = opened = 0
     lacking = None      # what the newest green run that contains the merge does not have

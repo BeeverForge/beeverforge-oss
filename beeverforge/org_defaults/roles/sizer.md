@@ -185,7 +185,8 @@ cover the card as it is now.
 `touches` is NOT a sizing criterion — it is where the change would land, read off the checkout when
 you have one and off the card when you do not. The factory uses it to decide how much it already
 knows about that area before it spends anything (issue #33, decision 2). Name directories when the
-files are not obvious; leave it empty rather than guess.
+files are not obvious, and end a directory with a trailing `/` (for example `src/api/`); leave it
+empty rather than guess.
 
 `waits` answers ONE question, only for the cards listed under **Cards this card names that are
 open on this board** — one entry per card listed, and `[]` when nothing is listed:
