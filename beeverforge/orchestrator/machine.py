@@ -6705,6 +6705,10 @@ class JobRunner:
         the workspace holds, here to a pull request that was read and approved. So the branch goes
         back to `tip`, the commit the pull request has, first; one that cannot is not pushed."""
         kept = bool(tip) and merge_conflict.put_back(self.sandbox, ws, tip)
+        if kept:
+            # THE MERGE IS UNDONE; a later keep must not put the tree back over what the pause
+            # itself commits and pushes (#452)
+            self._before_the_merge = ""
         paused = self._paused(ticket, rep.pause_reason, rep.retry_at, branch=branch,
                               ws=ws if kept else None, resume_handle=rep.resume_handle)
         paused.pr_url = pr

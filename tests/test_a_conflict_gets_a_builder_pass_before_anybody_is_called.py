@@ -509,6 +509,49 @@ class Limited(Builder):
         return AgentRunResult(ok=False, pause_reason="rate_limit", resume_handle="a-session")
 
 
+class WritesANewFileAndPauses(Builder):
+    """A repair that writes a file of its own and meets the usage limit."""
+
+    def repair(self, *, sandbox, workspace, context, failure_log):
+        (workspace.path / "extra.py").write_text("NEW = 1\n")
+        return AgentRunResult(ok=False, pause_reason="rate_limit", resume_handle="a-session")
+
+
+def test_a_timed_out_keep_after_a_paused_conflict_pass_does_not_drop_what_the_pause_kept(
+        tmp_path, world, monkeypatch):
+    """The pause puts the tree back before pushing its new file; a keep arriving during it must
+    not put the tree back again, because the new file was tracked by then and the reset would
+    drop it."""
+    stop = Stop()
+    runner, box, forge, _, origin = the_job(
+        tmp_path, world, base_files={"shared.py": THE_BASES},
+        builder=WritesANewFileAndPauses())
+    runner.hears(stop)
+    put_back, commit = merge_conflict.put_back, runner._commit
+    armed = []
+
+    def time_out(sandbox, ws, tip):
+        ok = put_back(sandbox, ws, tip)
+        if ok:
+            armed.append(True)
+        return ok
+
+    def commit_then_time_out(ws, ticket, **kw):
+        commit(ws, ticket, **kw)
+        if armed:
+            armed.clear()
+            stop.request("this attempt ran past its time limit", keep=True)
+
+    monkeypatch.setattr(merge_conflict, "put_back", time_out)
+    monkeypatch.setattr(runner, "_commit", commit_then_time_out)
+
+    with pytest.raises(JobStopped):
+        runner.run("#41")
+
+    assert not forge.merged
+    assert "extra.py" in _git("ls-tree", "--name-only", _branch_tip(origin), cwd=origin)
+
+
 @pytest.mark.parametrize(("base", "gate"), [({"shared.py": THE_BASES}, {"test": "true"}),
                                             (POISONED, NO_POISON)], ids=["a conflict", "a red rebase"])
 @pytest.mark.parametrize("git_answers", [True, False], ids=["", "the tree could not be put back"])
