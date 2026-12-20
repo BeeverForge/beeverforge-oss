@@ -1,10 +1,4 @@
-"""A confined caller's sockets open for their projects, and refuse a frame naming another.
-
-A real registry with three projects (two with a product role), a real people store with a confined
-invitation, the app in process over its sockets. Both sockets are opened and re-subscribed inside
-and outside the confinement, each compared with an unregistered project; a confinement is narrowed
-while a socket is open; and the opening frames carry `confined_to` for the confined caller only.
-"""
+"""A confined caller's sockets open for their projects and refuse another project."""
 
 from __future__ import annotations
 

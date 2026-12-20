@@ -1198,8 +1198,6 @@ _ENDED_UNAVAILABLE = "unavailable"
 #: What the socket's watcher puts on a subscriber's queue in place of a project name. An object,
 #: compared by identity: no project can be called this.
 _CREDENTIAL_ENDED = object()
-#: A frame for the subscriber alone (a refusal of one frame it sent), or a re-filter after its
-#: confinement narrowed — the same queue, so one loop writes the socket.
 _FLOOR_FRAME = object()
 _RECHECKED = object()
 
@@ -1227,7 +1225,6 @@ class _CredentialWatch:
         self._due = _stream_clock() + _STREAM_RECHECK_S
 
     def follow(self, project: str) -> None:
-        """Ask about another project on the next re-check, without dropping the socket."""
         self.query = urlencode({"project": project}) if str(project or "").strip() else ""
 
     def due(self) -> bool:
@@ -1670,7 +1667,6 @@ def _confined_field(actor: actions.Actor | None) -> dict:
 
 
 def _visible_projects(projects, project: object) -> bool:
-    """Whether a row naming `project` belongs to a confinement's projects."""
     if projects is None:
         return True
     name = str(project or "").strip()
@@ -1678,7 +1674,6 @@ def _visible_projects(projects, project: object) -> bool:
 
 
 def _watcher_is_confined(schedule_id: str, projects) -> bool:
-    """Whether a watcher schedule belongs to one of `projects`."""
     from beeverforge.runtime.temporal.vocabulary import (
         PRODUCT_SCHEDULE_PREFIX,
         WATCH_SCHEDULE_PREFIX,
@@ -1692,7 +1687,6 @@ def _watcher_is_confined(schedule_id: str, projects) -> bool:
 
 
 def _confined_intake(intake, projects):
-    """A schedules answer with its per-project watchers cut to `projects`."""
     if not isinstance(intake, dict) or projects is None:
         return intake
     watchers = intake.get("watchers")
@@ -1704,8 +1698,6 @@ def _confined_intake(intake, projects):
 
 
 def _confined_floor(inputs, projects):
-    """`inputs` with every cause that names another project dropped, and the census cut to
-    `projects`: the deployment-wide facts (engine, poller, build) stay."""
     from dataclasses import replace
 
     def kept(rows):
@@ -1723,8 +1715,6 @@ def _confined_floor(inputs, projects):
 
 
 def _confined_snapshot(snapshot, projects, project: str) -> dict:
-    """A floor snapshot for one confined subscriber: only `projects`, and never chat for a project
-    outside it."""
     if projects is None:
         return snapshot
     shown = snapshot.get("projects")
@@ -1736,7 +1726,6 @@ def _confined_snapshot(snapshot, projects, project: str) -> dict:
 
 
 def _confined_temporal(frame: dict, projects) -> dict:
-    """One temporal answer or frame, cut to `projects` and marked when confined."""
     if projects is None:
         return frame
     answer = dict(frame)

@@ -1,9 +1,4 @@
-"""A person confined to some projects sees the floor, budget, costs and live streams for theirs.
-
-Real registry with three projects, one confined; the local board; a metrics table in a real SQLite
-file; a real people store; the engine's jobs and schedules from a fake client. The app runs over
-HTTP, over its socket and over its SSE stream, as the confined person and as an unconfined one.
-"""
+"""A confined caller sees the floor, budget, costs and streams for their projects only."""
 
 from __future__ import annotations
 
