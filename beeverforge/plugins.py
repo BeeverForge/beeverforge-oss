@@ -97,6 +97,9 @@ AXES: tuple[str, ...] = (
     # repository is an add-on — `none` ships, and so does the client of BeeverForge Knowledge, an
     # optional separate service (`adapters/knowledge_source/registry.py`). Off unless named.
     "knowledge_source",
+    # ADR-0022: every lock in the core behind one kind → builder seam — `file` (flock, default)
+    # and `shared` (a lease in a directory every host sees), selected by BEEVERFORGE_LOCK.
+    "lock",
 )
 
 #: WHERE THE PLATFORM'S OWN ROWS SHIP, by entry-point name, so a refusal can say which package to

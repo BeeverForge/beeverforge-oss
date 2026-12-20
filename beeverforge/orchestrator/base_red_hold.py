@@ -207,13 +207,13 @@ def raise_hold(project: str, *, base: str, seen: Iterable[tuple[str, str]], card
     or None when it could not be written — logged, and the card is not parked for it. THE FILE IS
     WRITTEN ONLY WHEN ITS CONTENT CHANGES: a card already listed, or one that adds no test, leaves
     it as it is. A test already on the hold keeps the commit it was first seen on."""
-    from beeverforge.util.filelock import FileLock
+    from beeverforge.locks import lock_for
 
     pairs = sorted({(g, t) for g, t in seen if t})[:_MAX_TESTS]
     if not pairs:
         return None
     path = path_of(project, root)
-    lock = FileLock(path.with_name(path.name + ".lock"))
+    lock = lock_for(path.with_name(path.name + ".lock"), key=f"base-red-hold:{path}")
     try:
         with lock.held(timeout=_LOCK_SECONDS):
             before = load(project, root=root)
@@ -254,7 +254,7 @@ def reconcile(project: str, proof: object, *, root: Path | None = None) -> Hold 
     or ran a box with no gates stores no red set (`red_gates` is None), and then the hold stays
     exactly as it was. The proof is the one just run, never the file's: an earlier red set kept
     there by a run that measured nothing is not this run's."""
-    from beeverforge.util.filelock import FileLock
+    from beeverforge.locks import lock_for
 
     path = path_of(project, root)
     try:
@@ -264,7 +264,8 @@ def reconcile(project: str, proof: object, *, root: Path | None = None) -> Hold 
         at = str(getattr(proof, "red_commit", "") or "")
         if not isinstance(measured, dict) or not at:
             return load(project, root=root)
-        with FileLock(path.with_name(path.name + ".lock")).held(timeout=_LOCK_SECONDS):
+        with lock_for(path.with_name(path.name + ".lock"),
+                      key=f"base-red-hold:{path}").held(timeout=_LOCK_SECONDS):
             hold = load(project, root=root)
             if hold is None:
                 return None

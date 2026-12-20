@@ -1,0 +1,183 @@
+"""The `shared` lock kind: a lease in a directory every host of the deployment sees.
+
+WHY IT HOLDS ACROSS HOSTS. `file` (`file.py`) is a `flock` on one host's kernel: two machines do
+not share that lock. This kind's exclusion is `mkdir` on a shared filesystem — atomic on POSIX,
+NFS and SMB — and the holder's identity is a token in `owner.json` inside the lock's directory,
+renewed while the lock is held. A holder that dies stops renewing; past the lease another host
+renames the stale directory aside and takes the lock. The directory is selected by
+`BEEVERFORGE_LOCK_STORE`, a path every host must see; a deployment that sets
+`BEEVERFORGE_LOCK=shared` without it is refused by name.
+
+KEYED BY THE CALLER'S KEY, NOT BY THE LOCAL PATH. A product's semaphore passes `product:<key>`,
+so two hosts with different journal roots still share one lock for one product.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import json
+import logging
+import os
+import shutil
+import threading
+import time
+import uuid
+from pathlib import Path
+
+from beeverforge.adapters.lock.base import Waited, _guard
+
+log = logging.getLogger("beeverforge.adapters.lock.store")
+
+#: How long a lease lasts without a renewal, and how often the holder renews it. A lock is held for
+#: seconds (a comparison and a push); a holder that dies stops renewing and is let go within the
+#: lease, rather than holding every host for ever.
+LEASE_SECONDS = 120.0
+POLL_SECONDS = 0.05
+#: How long a lock directory with no readable owner file is given to its creator to write one.
+CREATING_SECONDS = 5.0
+
+OWNER_FILE = "owner.json"
+
+
+class SharedStoreLock:
+    """An exclusive lock on a key in a directory every host sees; `acquire` raises `Waited`."""
+
+    def __init__(self, path: Path | str, *, key: str = "", root: Path | str) -> None:
+        self.path = str(path)
+        self.root = Path(root)
+        identity = key or str(path)
+        digest = hashlib.sha256(identity.encode("utf-8")).hexdigest()
+        self._dir = self.root / "locks" / f"{digest}.lock"
+        self._guard_key = f"store:{self.root.resolve()}:{digest}"
+        self._token = uuid.uuid4().hex
+        self._stop: threading.Event | None = None
+        self._renewer: threading.Thread | None = None
+        self._lost = False
+
+    def held_here(self) -> bool:
+        return _guard(self._guard_key).owner == threading.get_ident()
+
+    def acquire(self, *, timeout: float) -> None:
+        guard = _guard(self._guard_key)
+        me = threading.get_ident()
+        if guard.owner == me:
+            guard.depth += 1
+            return
+        started = time.monotonic()
+        if not guard.mutex.acquire(timeout=max(0.0, timeout)):
+            raise Waited(self.path, time.monotonic() - started)
+        try:
+            self._take(started, timeout)
+        except BaseException:
+            guard.mutex.release()
+            raise
+        guard.owner, guard.depth, guard.handle = me, 1, self._dir
+
+    def _take(self, started: float, timeout: float) -> None:
+        self._dir.parent.mkdir(parents=True, exist_ok=True)
+        while True:
+            try:
+                self._dir.mkdir()
+            except FileExistsError:
+                if self._stale() and self._clear_stale():
+                    continue
+            else:
+                self._write_owner(time.time() + LEASE_SECONDS)
+                self._start_renewer()
+                return
+            spent = time.monotonic() - started
+            if spent >= timeout:
+                raise Waited(self.path, spent)
+            time.sleep(POLL_SECONDS)
+
+    def _owner(self) -> dict | None:
+        try:
+            data = json.loads((self._dir / OWNER_FILE).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        return data if isinstance(data, dict) else None
+
+    def _stale(self) -> bool:
+        owner = self._owner()
+        if owner is not None:
+            try:
+                return float(owner.get("expires", 0.0)) <= time.time()
+            except (TypeError, ValueError):
+                return True
+        try:
+            # a directory whose creator died between mkdir and writing owner.json
+            return time.time() - self._dir.stat().st_mtime >= CREATING_SECONDS
+        except OSError:
+            return False
+
+    def _clear_stale(self) -> bool:
+        stale = self._dir.with_name(f"{self._dir.name}.stale.{uuid.uuid4().hex}")
+        try:
+            os.rename(self._dir, stale)
+        except OSError:
+            return False
+        shutil.rmtree(stale, ignore_errors=True)
+        return True
+
+    def _write_owner(self, expires: float) -> None:
+        tmp = self._dir / f".owner.{uuid.uuid4().hex}.tmp"
+        tmp.write_text(json.dumps({"token": self._token, "expires": expires}), encoding="utf-8")
+        os.replace(tmp, self._dir / OWNER_FILE)
+
+    def _start_renewer(self) -> None:
+        stop = threading.Event()
+        self._stop = stop
+        every = max(0.05, LEASE_SECONDS / 3)
+
+        def renew() -> None:
+            while not stop.wait(every):
+                owner = self._owner()
+                if owner is None or owner.get("token") != self._token:
+                    self._lost = True
+                    return
+                try:
+                    self._write_owner(time.time() + LEASE_SECONDS)
+                except OSError:
+                    self._lost = True
+                    return
+
+        thread = threading.Thread(target=renew, name="shared-lock-renew", daemon=True)
+        self._renewer = thread
+        thread.start()
+
+    def release(self) -> None:
+        guard = _guard(self._guard_key)
+        if guard.owner != threading.get_ident():
+            raise RuntimeError(f"{self.path} released by a thread that does not hold it")
+        guard.depth -= 1
+        if guard.depth:
+            return
+        if self._stop is not None:
+            self._stop.set()
+        if self._renewer is not None:
+            self._renewer.join(timeout=1.0)
+        try:
+            owner = self._owner()
+            if owner is not None and owner.get("token") == self._token:
+                trash = self._dir.with_name(f"{self._dir.name}.released.{uuid.uuid4().hex}")
+                try:
+                    os.rename(self._dir, trash)
+                except OSError:
+                    pass
+                else:
+                    shutil.rmtree(trash, ignore_errors=True)
+        finally:
+            guard.handle = None
+            guard.owner = None
+            guard.mutex.release()
+            self._stop = None
+            self._renewer = None
+
+    @contextlib.contextmanager
+    def held(self, *, timeout: float):
+        self.acquire(timeout=timeout)
+        try:
+            yield self
+        finally:
+            self.release()
