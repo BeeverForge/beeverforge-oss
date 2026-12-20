@@ -6,6 +6,7 @@
      rewritten, a gate that names no test.
   4. The command keeps the gate's own options and stays inside the gate's own tests.
   5. The default budget is five.
+  6. The card's note names the failed test even when pytest prints long explanations on CI.
 """
 
 TEST = "tests/test_a_repair_is_checked_on_what_it_can_break.py"
@@ -104,4 +105,13 @@ MUTATIONS = [
     ("the default budget is two", MANIFEST,
      "repair_max_attempts: int = Field(5, ge=0, le=10)",
      "repair_max_attempts: int = Field(2, ge=0, le=10)"),
+
+    # ── 6: the note names the failed test ────────────────────────────────────────────────────
+    ("the room for the note's tail drops the line that names the failed test", MACHINE,
+     "    room = _GATE_TAIL_CHARS - len(lines)\n"
+     "    while len(lines) > 1 and sum(len(ln) for ln in lines) > room:\n"
+     "        widest = max(range(len(lines)), key=lambda i: len(lines[i]))\n"
+     "        lines[widest] = lines[widest][:-1]\n",
+     "    while len(lines) > 1 and sum(len(ln) + 1 for ln in lines) > _GATE_TAIL_CHARS:\n"
+     "        lines.pop(0)\n"),
 ]

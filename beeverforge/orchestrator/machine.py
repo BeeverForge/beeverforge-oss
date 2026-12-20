@@ -410,11 +410,18 @@ def _withheld(text: str, secrets: tuple[str, ...] = ()) -> str:
 
 def _gate_tail(v: ValidationResult, secrets: tuple[str, ...] = ()) -> list[str]:
     """The last lines a gate printed, credentials withheld on the RAW text before any cut — a
-    token split by the cut would no longer match its prefix."""
+    token split by the cut would no longer match its prefix.
+
+    WHEN THEY ARE LONGER THAN THE ROOM, THE LONGEST LINES LOSE THEIR ENDS, NEVER WHOLE LINES
+    FROM THE FRONT: pytest on CI writes every failure's explanation into the short summary, so
+    the line that names the failed test is followed by long `where` lines that filled the room
+    and the name was dropped from the card."""
     lines = [ln[:_GATE_LINE_CHARS] for ln in _withheld(v.output_tail, secrets).splitlines()
              if ln.strip()][-_GATE_TAIL_LINES:]
-    while len(lines) > 1 and sum(len(ln) + 1 for ln in lines) > _GATE_TAIL_CHARS:
-        lines.pop(0)
+    room = _GATE_TAIL_CHARS - len(lines)
+    while len(lines) > 1 and sum(len(ln) for ln in lines) > room:
+        widest = max(range(len(lines)), key=lambda i: len(lines[i]))
+        lines[widest] = lines[widest][:-1]
     return lines
 
 

@@ -15,9 +15,17 @@ from pathlib import Path
 import pytest
 
 from beeverforge.adapters.sandbox.worktree import WorktreeSandbox
-from beeverforge.contracts import AcceptanceCriterion, AgentRunResult, JobState, Manifest, Ticket
+from beeverforge.contracts import (
+    AcceptanceCriterion,
+    AgentRunResult,
+    JobState,
+    Manifest,
+    Ticket,
+    ValidationResult,
+)
 from beeverforge.observability import InMemoryEventSink
 from beeverforge.orchestrator import machine
+from beeverforge.orchestrator.machine import _failing_gates_said
 from beeverforge.orchestrator.scoped_gate import scoped
 from tests.test_walking_skeleton import (
     FakeForge,
@@ -198,6 +206,28 @@ def test_no_pull_request_opens_on_a_scoped_pass_alone(shop, tmp_path):
     assert ran[-1] == "whole"
     assert result.state is JobState.ON_HOLD and not result.pr_url
     assert "test_far" in result.note
+
+
+def test_the_park_note_keeps_the_failed_test_when_pytest_prints_multiline_explanations():
+    """pytest trusts CI and puts the whole assertion explanation in its short summary; the long
+    `where` lines no longer push the FAILED line out of the note's tail."""
+    where = " +  where 2 = <module 'shop.stock' from '/tmp/" + "x" * 120 + "/shop/stock.py'>.LEFT"
+    output = "\n".join([
+        "=========================== short test summary info ============================",
+        "FAILED tests/test_far.py::test_far - AssertionError: assert 2 == 1",
+        where, where,
+        " +      where <function import_module at 0x792c5cd1da80> = importlib.import_module",
+        "1 failed, 2 passed in 0.03s",
+    ])
+
+    said = _failing_gates_said([ValidationResult(
+        name="test", command="pytest -q", exit_code=1, passed=False, output_tail=output)])
+
+    assert "FAILED tests/test_far.py::test_far" in said, said
+    assert "1 failed, 2 passed in 0.03s" in said, said
+    tail = [line[4:] for line in said.splitlines()[3:]]
+    assert len(tail) == 5 and all(len(line) <= 160 for line in tail), said
+    assert sum(len(line) + 1 for line in tail) <= 400, said
 
 
 @pytest.mark.parametrize("also", [
