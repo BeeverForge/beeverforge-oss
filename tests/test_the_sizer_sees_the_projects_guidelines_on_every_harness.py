@@ -132,6 +132,20 @@ def test_a_size_rule_that_was_cut_keeps_its_whole_text_among_the_guidelines(
     assert "THE LAST CLAUSE" in prompt
 
 
+def test_the_size_rules_file_declared_as_a_constraint_stays_in_the_claudes_brief(
+        tmp_path, monkeypatch):
+    """A constraint that happens to be the size rule's file is not a guideline: the brief carries
+    it under Constraints as it did before, while only a copy among the guidelines is dropped."""
+    rule = "One pull request is about 500 changed lines."
+    _write(tmp_path, {"docs/size.md": rule + "\n", "docs/adr/0001-kiln.md": "# The kiln decision"})
+    prompt = _sized("claude_code", tmp_path,
+                    _manifest(constraints="docs/**", size_rule="docs/size.md"), monkeypatch)
+
+    constraints = prompt[prompt.index("### Constraints (ADRs — must not be violated)"):]
+    assert rule in constraints, "the constraint file left the brief"
+    assert prompt.count(rule) == 2, "the rule is first and the constraint is kept under Constraints"
+
+
 # ── what the sizer of a harness without one of its own still does not see ────────────────────────
 
 @pytest.mark.parametrize("harness", GENERIC)
@@ -292,3 +306,45 @@ def test_the_builders_brief_names_it_too_and_the_log_says_the_remedy(tmp_path, c
         ("rules/latin.md", ctx.UNREADABLE), ("rules/money.md", ctx.KEPT)]
     assert any("rules/latin.md" in r.getMessage() and "save it as UTF-8" in r.getMessage()
                for r in caplog.records)
+
+
+# ── explain says an unreadable guideline in the reader's language ───────────────────────────────
+
+@pytest.mark.parametrize("how,language,said", [
+    ("latin", "en", "left out — not UTF-8 — save it as UTF-8"),
+    ("latin", "pt-BR", "deixado de fora — não é UTF-8 — salve-o em UTF-8"),
+    ("locked", "en", "left out — could not be read — save it as UTF-8, readable by the worker"),
+    ("locked", "pt-BR", "deixado de fora — não pôde ser lido — salve-o em UTF-8, legível pelo "
+                         "worker"),
+])
+def test_explain_names_an_unreadable_guideline_in_the_readers_language(
+        how, language, said, tmp_path, monkeypatch):
+    """The trace detail is a key `explain` translates: `not UTF-8` and `could not be read` were
+    English-only under pt-BR and `why.could not be read` was never looked up."""
+    import yaml
+
+    from beeverforge.orchestrator import explain as ex
+
+    repo = tmp_path / "repo"
+    (repo / ".beeverforge").mkdir(parents=True)
+    (repo / ".beeverforge" / "project.yaml").write_text(yaml.safe_dump(
+        {"version": 1, "docs": {"guidelines": [f"rules/{how}.md"]}}))
+    (repo / "rules").mkdir()
+    target = repo / "rules" / f"{how}.md"
+    if how == "latin":
+        target.write_bytes(b"caf\xe9 rule")
+    else:
+        target.write_text("a rule nobody may read")
+        opened = Path.read_text
+
+        def refuse(self, *args, **kwargs):
+            if self.resolve() == target.resolve():
+                raise PermissionError(13, "Permission denied", str(self))
+            return opened(self, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "read_text", refuse)
+
+    out = ex.explain(str(repo), language=language)
+
+    line = next(row for row in out.splitlines() if f"rules/{how}.md" in row)
+    assert said in line, line

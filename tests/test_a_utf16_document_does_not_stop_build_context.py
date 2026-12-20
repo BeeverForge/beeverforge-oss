@@ -67,3 +67,35 @@ def test_the_doctor_sizing_survives_a_non_utf8_document(tmp_path: Path, where: s
     measured = inlined_document_bytes(manifest, tmp_path)
 
     assert measured[role] == 0
+
+
+@pytest.mark.parametrize("where", ["guideline", "constraint"])
+def test_the_doctor_sizing_survives_a_document_it_cannot_open(
+        tmp_path: Path, where: str, monkeypatch):
+    """A guideline or decision record the worker may not open is left out of the doctor's sizing."""
+    from beeverforge.orchestrator.context import inlined_document_bytes
+
+    if where == "guideline":
+        (tmp_path / "rules").mkdir()
+        target = tmp_path / "rules" / "locked.md"
+        target.write_text("a rule nobody may read")
+        manifest = Manifest(docs={"guidelines": ["rules/locked.md"]})
+        role = "docs.guidelines"
+    else:
+        (tmp_path / "docs" / "adr").mkdir(parents=True)
+        target = tmp_path / "docs" / "adr" / "locked.md"
+        target.write_text("# locked")
+        manifest = Manifest(docs={"constraints": "docs/adr/**"})
+        role = "docs.constraints"
+    opened = Path.read_text
+
+    def refuse(self, *args, **kwargs):
+        if self.resolve() == target.resolve():
+            raise PermissionError(13, "Permission denied", str(self))
+        return opened(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", refuse)
+
+    measured = inlined_document_bytes(manifest, tmp_path)
+
+    assert measured[role] == 0
