@@ -63,6 +63,8 @@ from typing import TYPE_CHECKING
 
 import beeverforge.onboarding.job as job
 from beeverforge import gitpin, namespace
+from beeverforge.adapters.forge.base import description_ceiling
+from beeverforge.onboarding.pr_body import context_body, source_body
 from beeverforge.onboarding.starter import RECORDS_IN_CODE_SAID, RECORDS_IN_CONTEXT_SAID
 from beeverforge.util import yaml_io
 
@@ -101,8 +103,12 @@ class RepoOutcome:
     proof_changed: bool = False
     #: proof findings that failed, one line each, for the summary table
     proof_failures: list[str] = field(default_factory=list)
-    #: advisory findings that failed non-blockingly, for the PR body
+    #: advisory findings that failed non-blockingly
     proof_advisories: list[str] = field(default_factory=list)
+    #: both again, each failing command said by its first failing line instead of its output, for
+    #: the pull request's body (`pr_body.py`)
+    failures_in_brief: list[str] = field(default_factory=list)
+    advisories_in_brief: list[str] = field(default_factory=list)
     #: module count in the map as measured on the checkout; -1 = not measured. The map itself
     #: is published by the context box beside the concepts (`_write_map`), never here.
     modules: int = -1
@@ -274,8 +280,10 @@ def onboard_source_repo(project, repo: str, *, sandbox: str = "container",
         _say(stream, "step", PROOF)
         _say(stream, "start", f"{repo}: proving the box on its own manifest")
         stood = _on_record(key)
-        out.proof, out.proof_failures, out.proof_advisories = _prove_in_box(
+        out.proof, failures, advisories = _prove_in_box(
             view, key, checkout, manifest, sandbox=sandbox, stream=stream, abandoned=abandoned)
+        out.proof_failures, out.failures_in_brief = _both(failures)
+        out.proof_advisories, out.advisories_in_brief = _both(advisories)
         # A FIRST PROOF, OR ONE THAT SAYS OTHERWISE, IS A CHANGE OF THIS RUN (#237). A repository
         # that declares everything has nothing to propose, and its first onboarding was told
         # "nothing changed — everything was already as an onboarding leaves it" about a box no
@@ -307,15 +315,14 @@ def onboard_source_repo(project, repo: str, *, sandbox: str = "container",
         # `env apply --pr` proposes the manifest on its own branch; two open reviews declaring
         # the same file is a reviewer trap, so the older one is NAMED rather than silently raced
         sibling = already_proposed(forge, repo) if not out.manifest_already_there else ""
-        note = (f"\n\nNote: an earlier manifest proposal from `env apply --pr` is open at "
-                f"{sibling} — this pull request supersedes it; close that one when merging "
-                f"this." if sibling else "")
         result = propose(
             checkout=checkout, manifest_path=first, repo=repo, clone_url=url, base=base,
             forge=forge, project_name=getattr(project, "name", repo),
             branch="beeverforge/onboard", extra_paths=extras,
             title=f"BeeverForge onboarding: {repo}",
-            body=_pr_body(repo, out, manifest_proposed=not out.manifest_already_there) + note)
+            body=source_body(repo, out, project=getattr(project, "name", repo),
+                             manifest_proposed=not out.manifest_already_there,
+                             sibling=sibling or "", ceiling=description_ceiling(forge)))
         out.ok = result.ok
         out.pr, out.existed, out.detail = result.url, result.existed, result.detail
         return out
@@ -325,10 +332,27 @@ def onboard_source_repo(project, repo: str, *, sandbox: str = "container",
         shutil.rmtree(checkout, ignore_errors=True)
 
 
+def _in_short(finding) -> list[str]:
+    """A finding with its commands' output said in brief, ONE ITEM FOR EACH COMMAND: every gate that
+    failed is in one finding, and a description with no room for all of them keeps the first ones.
+    A finding with no brief is its own first line, which says when it stands for more."""
+    rows = finding.brief.splitlines()
+    if not rows:
+        said = finding.message.strip().splitlines() or [""]
+        rows = [said[0] + (f" (and {len(said) - 1} more lines)" if len(said) > 1 else "")]
+    return rows
+
+
+def _both(said: list[tuple[str, list[str]]]) -> tuple[list[str], list[str]]:
+    """The findings of a proof in full, and each of their commands in brief."""
+    return [whole for whole, _ in said], [row for _, rows in said for row in rows]
+
+
 def _prove_in_box(view, key: str, checkout: Path, manifest, *, sandbox: str,
                   stream: StageFn | None, abandoned: threading.Event | None = None,
-                  ) -> tuple[str, list[str], list[str]]:
-    """The proposal, measured — never a guess, and never a blocker.
+                  ) -> tuple[str, list[tuple[str, list[str]]], list[tuple[str, list[str]]]]:
+    """The proposal, measured — never a guess, and never a blocker: `(verdict, failures,
+    advisories)`, each finding in full and each of its commands in brief.
 
     Failure shapes: a box that cannot even be built (no docker, no image) is `skipped:` with
     the why; gates that ran and failed are `failed`, each finding a line the PR body carries.
@@ -354,25 +378,23 @@ def _prove_in_box(view, key: str, checkout: Path, manifest, *, sandbox: str,
         if abandoned is not None and abandoned.is_set():
             return "skipped: the onboarding was abandoned while it ran", [], []
         save(proof)
-        advisories = []
-        for a in proof.advisories():
-            line = scrub(f"{a.check}: {a.message}")
-            if a.remedy:
-                line += f"\n  → {scrub(a.remedy)}"
-            advisories.append(line)
+
+        def lines(findings) -> list[tuple[str, list[str]]]:
+            made = []
+            for f in findings:
+                remedy = f"\n  → {scrub(f.remedy)}" if f.remedy else ""
+                rows = [scrub(f"{f.check}: {said}") for said in _in_short(f)]
+                made.append((scrub(f"{f.check}: {f.message}") + remedy,
+                             [rows[0] + remedy, *rows[1:]]))
+            return made
+
         if proof.ok:
-            return "proven", [], advisories
+            return "proven", [], lines(proof.advisories())
         # scrub(): these lines carry captured command output and they land in a PULL REQUEST
         # BODY on the client's forge — the one place a leaked credential cannot be un-published.
         # THE REMEDY RIDES ALONG: "sh: 1: uv: not found" without the box.image sentence is the
         # reviewer blocked in a shell's vocabulary (the pilot, 2026-08-13)
-        failures = []
-        for f in proof.failures():
-            line = scrub(f"{f.check}: {f.message}")
-            if f.remedy:
-                line += f"\n  → {scrub(f.remedy)}"
-            failures.append(line)
-        return "failed", failures, advisories
+        return "failed", lines(proof.failures()), lines(proof.advisories())
     except ProveBusy as exc:
         # THE WHOLE SENTENCE, not the generic first 160 characters below: it is 113 characters
         # plus the key, so a key longer than 47 characters lost its remedy (measured). Not a
@@ -421,63 +443,6 @@ def _map_size(checkout: Path) -> int:
     except Exception:  # noqa: BLE001 — a navigation aid is never worth failing onboarding for
         log.warning("could not measure the module map during onboarding", exc_info=True)
         return -1
-
-
-def _pr_body(repo: str, out: RepoOutcome, *, manifest_proposed: bool) -> str:
-    lines: list[str] = []
-    if manifest_proposed:
-        lines += [
-            f"`{repo}`'s manifest, **read from the repository and then MEASURED**: the box ran "
-            f"the proposed `setup:` and `validate:` before this pull request was opened.",
-            "",
-        ]
-    else:
-        lines += [f"`{repo}` already declares its manifest; this proposes what was missing.",
-                  ""]
-    if out.proof == "proven":
-        lines.append("**Box proof: PASSED** — the commands below ran green inside the real box.")
-        if out.proof_advisories:
-            lines.append("")
-            lines.append("**Advisory warnings (non-blocking tech debt):**")
-            lines += [f"- {a}" for a in out.proof_advisories]
-    elif out.proof.startswith("skipped"):
-        lines.append(f"**Box proof: not taken** ({out.proof}) — "
-                     f"run `beeverforge box prove <project> --repo {repo}` after merging.")
-    else:
-        lines.append("**Box proof: FAILED** — merge only after reading these, they are "
-                     "measurements, not lint:")
-        lines += [f"- {f}" for f in out.proof_failures]
-        if out.proof_advisories:
-            lines.append("")
-            lines.append("**Advisory warnings:**")
-            lines += [f"- {a}" for a in out.proof_advisories]
-    lines.append("")
-    if out.records_in_context:
-        lines.append("**Design records:** this manifest declares `docs.records: context` — the "
-                     "product's design records live in its context repository, and no records "
-                     "folder is declared in this repository.")
-        lines.append("")
-    if out.modules >= 0:
-        lines.append(f"The module map ({out.modules} modules) is not in this pull request and "
-                     f"never will be: the context box publishes it in the product's context "
-                     f"repository, beside the concepts (`.okf/repos/<this repository>/"
-                     f"modules.yaml`), and refreshes it there after every merge — parsed from "
-                     f"the code, zero tokens. It is what lets an agent jump to the right file "
-                     f"instead of searching for it, and this repository is never written to "
-                     f"for it.")
-        lines.append("")
-    if out.questions:
-        # AN OFFER, NOT A TOLL. "Before merging" read as a prerequisite, and on a 133-file
-        # repository the list ran to nineteen (2026-09-06) — nobody merges behind nineteen
-        # questions, and nothing in the factory waits on their answers.
-        lines.append("**What the factory could not derive from the code** — nothing waits on "
-                     "these. Each is asked again the day a ticket touches its area; answer it "
-                     "then, or here, whichever comes first:")
-        lines += [f"- {q}" for q in out.questions]
-        lines.append("")
-    lines.append("Correct anything wrong and merge. Until then the factory has no declaration "
-                 "to obey for this repository.")
-    return "\n".join(lines)
 
 
 @dataclass
@@ -679,15 +644,8 @@ def onboard_product_context(project, *, sources: list[str], stream: StageFn | No
             forge, repo=docs_repo, head=branch, base=base,
             title=f"BeeverForge: {getattr(project, 'name', 'product')}'s context — declaration "
                   f"and backfill",
-            body="\n".join([
-                f"`{PRODUCT_YAML}` declares the product and which repositories implement it; "
-                f"the documents are the BACKFILL — what the code says the product is today, "
-                f"written to be corrected by the people who know it.",
-                "",
-                f"Backfill mode: {out.backfill}.",
-                "",
-                *(f"- still yours to commit: {t}" for t in out.todo),
-            ]))
+            body=context_body(PRODUCT_YAML, out, project=getattr(project, "name", "product"),
+                              ceiling=description_ceiling(forge)))
         out.ok = True
         # THE BRANCH IS THE WORK; the pull request is the ceremony. When the ceremony is only
         # WAITING on an API budget, saying "open it by hand" sends somebody to do work that
@@ -1450,13 +1408,15 @@ class _Journal:
                                 message=str(as_typed(message)),
                                 data=as_typed({"run": self.mark, **data})))
 
-    def step(self, subject: str, done: dict) -> None:
+    def step(self, subject: str, done: dict, **more: object) -> None:
+        """`more` is what the step's sentence only counts, whole: a pull request's description that
+        had to leave some of it out says it is here."""
         from beeverforge.actions.base import STEP_FAILED
 
         kind = ("error" if done["state"] == STEP_FAILED
                 else "pr" if done["step"] in (PULL_REQUEST, PREVIEW) else "note")
         self.emit(kind, f"{subject}: {done['step']} {done['state']} — {done['said']}",
-                  repo=subject, step=done["step"], state=done["state"])
+                  repo=subject, step=done["step"], state=done["state"], **more)
 
 
 def steps_of(out) -> list[dict]:
@@ -1782,7 +1742,9 @@ def _each_step(project, journal: _Journal, record: job.Job, documents: list[dict
         # EACH STEP IS JOURNALED AS IT ENDS: the repository's before its preview is asked for, so a
         # preview that stops the run leaves on record what ran before it
         for done in steps:
-            journal.step(repo, done)
+            asked = {"questions": list(outcome.questions)} if done["step"] == MANIFEST and getattr(
+                outcome, "questions", None) else {}
+            journal.step(repo, done, **asked)
         if with_preview:
             _go_on(abandoned, f"proposing the preview of {repo}")
             record.at(repo, PREVIEW, ran=steps)
@@ -1837,7 +1799,8 @@ def _each_step(project, journal: _Journal, record: job.Job, documents: list[dict
                    "changed": bool(made.created or made.changed)}
         record.context(repo=made.docs_repo, state=job.DONE if made.ok else job.FAILED, pr=made.pr)
         journal.step(made.docs_repo or "context",
-                     step("context", STEP_DONE if made.ok else STEP_FAILED, made.detail))
+                     step("context", STEP_DONE if made.ok else STEP_FAILED, made.detail),
+                     backfill=made.backfill, todo=list(made.todo))
 
     document = {
         "project": project.name, "run": journal.mark,

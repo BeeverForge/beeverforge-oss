@@ -474,6 +474,13 @@ on the way, so a proof that failed for a reason you have since fixed (a missing 
 credential) clears without any other command. What re-running does not do is merge: that is
 the next step, and it is yours.
 
+**What you act on is at the top of the pull request.** The verdict, the questions and the
+instruction come first; what failed comes last, one line for each command, with its first failing
+line and how many lines repeat it. Where the forge limits a description (Azure DevOps accepts
+4,000 UTF-16 units) the explanations give way first, then the evidence, and the questions last, and
+each part that gave way says how much of it is shown. The whole of it is in the onboarding's
+journal, `/api/jobs/<project>/onboard/events`.
+
 ### Then YOUR step: review and merge
 
 **The factory never merges its own proposals, and that is the design, not a limitation.** The
@@ -908,6 +915,16 @@ the role prompts, the auth route — composed into a single answer, and it tells
 measured**: a laptop is not the machine that runs your tickets, and a credential can differ there.
 
 Exit code 0 only when pickup is genuinely unblocked.
+
+```bash
+beeverforge env check myapp --restore      # also runs your `setup:` in the box, now
+```
+
+The box proof says how your `setup:` went on the day it was taken, and a package feed can stop
+answering after that. With `--restore` the check runs it again, in the same box a job gets, and
+names a NuGet feed it could not read, or one that refused the box. It takes as long as your install
+does, records nothing, and hands the box nothing it does not already have. Without it, a failed
+proof's first reason is in the report.
 
 ---
 

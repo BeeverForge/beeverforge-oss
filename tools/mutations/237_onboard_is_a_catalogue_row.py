@@ -108,6 +108,12 @@ _ONBOARD_ROW = ("| `onboard` | `project`, [`sources`], [`with_preview`], [`sandb
                 "each of `sources`, then its context repository (`beeverforge onboard`) |\n")
 
 #: A repository's preview step as the loop asks for it, from `try:` to `steps.append(preview)`.
+_THE_STEPS = (
+    "        for done in steps:\n"
+    "            asked = {\"questions\": list(outcome.questions)} if done[\"step\"] == MANIFEST "
+    "and getattr(\n"
+    "                outcome, \"questions\", None) else {}\n"
+    "            journal.step(repo, done, **asked)\n")
 _THE_PREVIEW = (
     "            _go_on(abandoned, f\"proposing the preview of {repo}\")\n"
     "            record.at(repo, PREVIEW, ran=steps)\n"
@@ -372,10 +378,10 @@ MUTATIONS = [
      TEST + "::test_the_verb_names_a_provider_s_refusal_and_its_remedy_wherever_it_strikes"),
 
     ("a repository's steps are journaled only after its preview", ONBOARD,
-     "        for done in steps:\n            journal.step(repo, done)\n"
-     "        if with_preview:\n" + _THE_PREVIEW + "            journal.step(repo, preview)\n",
+     _THE_STEPS + "        if with_preview:\n" + _THE_PREVIEW
+     + "            journal.step(repo, preview)\n",
      "        if with_preview:\n" + _THE_PREVIEW
-     + "        for done in steps:\n            journal.step(repo, done)\n",
+     + _THE_STEPS,
      TEST + "::test_a_defect_on_the_worker_after_the_repositories_ends_the_journal_with_an_"
             "error"),
 

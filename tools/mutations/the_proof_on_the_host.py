@@ -111,8 +111,9 @@ MUTATIONS = [
 
     ("the box that DOES run an image loses the sentence written for it", PROVE,
      # RE-PINNED 2026-09-13 (#113 union): the call gained the output it reads the name from.
-     "            remedy = (_missing_tool_remedy(cmd, image, out, honours_image=p.honours_image)",
-     "            remedy = (_missing_tool_remedy(cmd, image, out, honours_image=False)", TEST),
+     # RE-PINNED (#1289): the station is a function of its own, and the proof hands it the box.
+     "    ran = _setup_station(setup, image, _run, honours_image=p.honours_image)\n",
+     "    ran = _setup_station(setup, image, _run, honours_image=False)\n", TEST),
 
     # ── 6. the one question (the demo's second defect, 2026-09-11) ─────────────────────────────
     ("the harness is never asked, and a signed-out machine proves a box again", PROVE,

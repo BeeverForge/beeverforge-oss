@@ -64,10 +64,10 @@ MUTATIONS = [
      SOURCE_PR),
 
     ("the body still sends the reviewer to `knowledge/`",
-     "beeverforge/onboarding/onboard.py",
-     '        lines.append(f"The module map ({out.modules} modules) is not in this pull request '
+     "beeverforge/onboarding/pr_body.py",
+     '            rows += [f"The module map ({out.modules} modules) is not in this pull request '
      'and "\n',
-     '        lines.append(f"`knowledge/` is the module map ({out.modules} modules); it is not in '
+     '            rows += [f"`knowledge/` is the module map ({out.modules} modules); it is not in '
      'this pull request and "\n',
      SOURCE_PR),
 ]

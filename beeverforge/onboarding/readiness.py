@@ -360,13 +360,16 @@ class Probes:
     #: that the environment does not hold is not "not set" when this answers (#1236). None by
     #: default: a probe set that supplies no such probe reads every name from the environment alone.
     foundry_token: Callable[[], str | None] | None = None
+    #: `box_prove.restore(project)` — the manifest's `setup:` run in the box now (#1289). None when
+    #: nobody asked for it: it installs a project's dependencies, which takes minutes.
+    restore: Callable[[], object | None] | None = None
 
 
 #: The checks `assess` does not ask of a project whose product started before its code (#992):
 #: each reads its box proof or its manifest, and neither exists before the code. `doctor` drops
 #: its own (`doctor.NEEDS_THE_CODE`) for the same reason; everything else is asked as for any
 #: project — the registry, the roles and routes the product role runs on, the product role itself.
-NEEDS_THE_CODE = frozenset({"box_gate", "box_proof", "quality_floor"})
+NEEDS_THE_CODE = frozenset({"box_gate", "box_proof", "restore", "quality_floor"})
 
 
 def _guarded(check: str, on: str, fn: Callable[[], tuple[Finding, str]]) -> tuple[Finding, str]:
@@ -435,6 +438,8 @@ def assess(p: Probes) -> Report:
         # would let it outrank a fact that does.
         ("product_role", lambda: _product_role(p, on)),
     ]
+    if p.restore is not None:
+        checks.insert(3, ("restore", lambda: _restore(p, on)))
     name, said = p.before_its_code()
     if said:
         # ONE HOLD FOR THE STATE, RIGHT AFTER `enabled` — the order `scan_projects` asks them in
@@ -797,14 +802,41 @@ def _box_proof(p: Probes, on: str) -> tuple[Finding, str]:
                      f"proof is recorded beside the registry, so one taken on a laptop is not "
                      f"the one the poller reads", on=on), ""
     if not getattr(proof, "ok", False):
+        # WHAT FAILED FIRST, in the record's own line: a feed the restore could not read is named
+        # here, and not only to who runs the proof again (#1289). Scrubbed: the line quotes a
+        # command, or what a box that did not start said, and the panel shows it
+        from beeverforge.runtime.failure_evidence import scrubbed
+
+        why = next((f": {f.check} — {scrubbed(f.message.splitlines()[0])}"
+                    for f in getattr(proof, "findings", None) or []
+                    if not f.ok and not f.advisory and f.message), "")
         return _fail("box_proof",
                      f"the last box proof FAILED (recorded {getattr(proof, 'at', '?')} on "
-                     f"{getattr(proof, 'image', '?')})",
+                     f"{getattr(proof, 'image', '?')}){why}",
                      f"run `beeverforge box prove {p.project_name}` and fix the FAIL lines it "
                      f"prints — they name the image, the toolbox, your `setup:` or your gates",
                      on=on), ""
     return _ok("box_proof",
                f"proven {getattr(proof, 'at', '?')} on {getattr(proof, 'image', '?')}", on=on), ""
+
+
+def _restore(p: Probes, on: str) -> tuple[Finding, str]:
+    """Does the project's `setup:` still run in the box, its package feeds included (#1289)?
+
+    THE RECORD CANNOT SAY: `box_proof` is about the day it was taken, and a feed stops answering on
+    its own — a credential expires, a proxy changes. Never a hold: pickup reads the proof."""
+    from beeverforge.box_prove import ProveBusy
+
+    try:
+        ran = p.restore()
+    except ProveBusy as exc:
+        return _unanswered("restore", f"`setup:` was not run: {exc.sentence}", on=on), ""
+    if ran is None:
+        return _unanswered("restore", "the manifest declares no `setup:`, so there is nothing to "
+                                      "run", on=on), ""
+    if not ran.ok:
+        return _fail("restore", ran.message, ran.remedy, on=on), ""
+    return _ok("restore", f"`setup:` ran in the box just now: {ran.message}", on=on), ""
 
 
 def _roles(p: Probes, on: str) -> tuple[Finding, str]:
@@ -1126,7 +1158,7 @@ def where_this_answers_for(registry_path=None) -> str:
     return WORKER if str(path) == str(LIVE_REGISTRY_PATH) else LOCAL
 
 
-def probes_for(project) -> Probes:
+def probes_for(project, *, restore: bool = False) -> Probes:
     """The live probes for a registered project. Each one answers narrowly and never raises past
     `_guarded` — except `worker_registry_entry`, whose `RegistryUnreachable` is a THIRD ANSWER its
     check reads deliberately."""
@@ -1223,13 +1255,16 @@ def probes_for(project) -> Probes:
             getattr(getattr(project, "product", None), "admins", None) or []),
         before_its_code=lambda: ((name, no_code_yet(name, "running a ticket"))
                                  if before_its_code(project) else ("", "")),
+        restore=(lambda: box_prove.restore(project)) if restore else None,
     )
 
 
-def readiness_for(project) -> Report:
+def readiness_for(project, *, restore: bool = False) -> Report:
     """The one call site a command needs: `readiness_for(ProjectRegistry().get(name))`.
 
     Exists so wiring `beeverforge env check` is four lines — print `report.render()`, exit
     `report.exit_code` — rather than a second place where the composition can be assembled
-    differently and drift."""
-    return assess(probes_for(project))
+    differently and drift.
+
+    `restore` also runs the project's `setup:` in the box, which takes as long as it takes."""
+    return assess(probes_for(project, restore=restore))
