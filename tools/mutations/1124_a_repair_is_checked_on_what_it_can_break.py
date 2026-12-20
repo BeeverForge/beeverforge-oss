@@ -80,6 +80,14 @@ MUTATIONS = [
      "    files = {f for f in files if _inside(f, within)}\n", ""),
     ("the project's test paths are not read", GATE,
      "    within = paths or _testpaths(configured)\n", "    within = paths\n"),
+    ("a config above the gate's folder is not read", GATE,
+     "    configured = _configuration(*folders)\n",
+     "    configured = _configuration(folder)\n"),
+    ("a config that is not a plain file is passed over", GATE,
+     "            if os.path.lexists(folder / name) and text is None:\n"
+     "                return None\n",
+     "            if False:\n"
+     "                return None\n"),
     ("test paths that cannot be read are none", GATE,
      "        except (tomllib.TOMLDecodeError, configparser.Error, AttributeError):\n"
      "            return None\n",

@@ -21,8 +21,10 @@ _LEAST_OF_ONE = 400
 _ABOUT_FAILURES = re.compile(r"^=+ (?:FAILURES|ERRORS) =+$")
 _SHORT_SUMMARY = re.compile(r"^=+ short test summary info =+$")
 #: What pytest and its coverage plugin print between the last failure and the short summary.
+#: pytest-cov 6 writes its report under `---------- coverage: ... ----------`, not equals.
 _ABOUT_SOMETHING_ELSE = re.compile(
-    r"^=+ (?:warnings summary.*|PASSES|XPASSES|XFAILURES|slowest .*|tests coverage) =+$")
+    r"^=+ (?:warnings summary.*|PASSES|XPASSES|XFAILURES|slowest .*|tests coverage) =+$"
+    r"|^-{3,} coverage: .* -{3,}$")
 _A_TEST = re.compile(r"^_{3,} .+ _{3,}$")
 
 
@@ -67,6 +69,8 @@ def _fitted(told: list[str], summary: str) -> str:
     said = (f"[cut to {MOST_CHARS} characters: every failed test is named below, and the middle of "
             f"the longest tracebacks is left out, where it says so]")
     room = MOST_CHARS - len(summary) - len(said) - 2 - len(texts)
+    if sum(map(len, texts)) <= room:  # the bounded summary left room for every body whole
+        return "\n".join([said, *texts, summary])
     most = _the_most_of_one(texts, room)
     if most >= _LEAST_OF_ONE:
         fitted = [_without_its_middle(t, most) for t in texts]

@@ -1,9 +1,8 @@
 """Which test files cover a changed file of a Python project (#1125, #1124).
 
 ONE MAP, READ ON BOTH SIDES: by the platform, to check a repair on the tests it can have broken,
-and by the pytest plugin in an agent's box (`session_guard.py`, which this file is copied beside),
-for the tests of the files the agent names. So the standard library only, and nothing newer than
-Python 3.8.
+and by the pytest plugin in an agent's box that names the files the agent asks about. So the
+standard library only, and nothing newer than Python 3.8.
 
 A changed file is covered by the test files that import it (wherever in the file, or by its dotted
 name in a string, as `monkeypatch.setattr("pkg.mod.name", …)` writes it) or are named for it

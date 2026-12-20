@@ -422,6 +422,29 @@ def test_a_gate_that_runs_in_a_folder_is_given_that_folders_tests(tree):
     assert got == "cd api && pytest -q tests/test_c.py"
 
 
+def test_a_config_in_a_parent_of_the_gates_folder_bounds_the_tests(tmp_path):
+    """`cd packages/api` still reads the config at `packages/`, as pytest does."""
+    for name in ("packages/pytest.ini", "packages/api/tests/test_a.py",
+                 "packages/api/other/test_b.py"):
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("[pytest]\ntestpaths = tests\n" if name.endswith(".ini") else "")
+
+    made = scoped("cd packages/api && pytest -q", root=tmp_path, failed=[],
+                  covering=["packages/api/tests/test_a.py", "packages/api/other/test_b.py"])
+
+    assert made is not None and made.command == "cd packages/api && pytest -q tests/test_a.py"
+
+
+def test_a_config_that_is_not_a_plain_file_has_no_scoped_form(tree, tmp_path):
+    (tmp_path / "elsewhere").mkdir()
+    real = tmp_path / "elsewhere" / "pytest.ini"
+    real.write_text("[pytest]\ntestpaths = tests\n")
+    (tree / "pytest.ini").symlink_to(real)
+
+    assert _for(tree, "pytest -q") is None
+
+
 @pytest.mark.parametrize("gate", [
     "make test", "npm test", "pytest -q && npm test", "pytest -q | tee out", "pytest -q; true",
     "bash -c 'cd api && pytest -q'", "pytest -q $EXTRA", "pytest -q `cat paths`", "pytest tests/*",

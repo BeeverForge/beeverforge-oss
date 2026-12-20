@@ -12,6 +12,7 @@ caller runs the gates whole. The same for a gate that runs its tests with anythi
 from __future__ import annotations
 
 import configparser
+import os
 import posixpath
 import re
 import shlex
@@ -75,7 +76,11 @@ def scoped(command: str, *, root: Path | str, failed: Iterable[tuple[str, str]],
         return None
     options, paths = split
     folder = Path(root) / where
-    configured = _configuration(folder, Path(root))
+    parts = where.split("/") if where else []
+    folders = [Path(root).joinpath(*parts[:n]) for n in range(len(parts), -1, -1)]
+    configured = _configuration(*folders)
+    if configured is None:
+        return None
     within = paths or _testpaths(configured)
     if within is None:
         return None
@@ -124,14 +129,17 @@ def _options_and_paths(words: list[str]) -> tuple[list[str], list[str]] | None:
     return options, paths
 
 
-def _configuration(*folders: Path) -> dict[str, str]:
+def _configuration(*folders: Path) -> dict[str, str] | None:
     """The text of the first folder's pytest configuration, by file name: the file pytest reads,
-    in its own order, looked for upwards."""
+    in its own order, looked for upwards. None when a configuration there cannot be read: pytest
+    would read it, and this cannot say what test paths it names."""
     for folder in folders:
         for name, section in (("pytest.toml", ""), (".pytest.toml", ""), ("pytest.ini", ""),
                               (".pytest.ini", ""), ("pyproject.toml", "[tool.pytest"),
                               ("tox.ini", "[pytest]"), ("setup.cfg", "[tool:pytest]")):
             text = plain_text(str(folder / name))
+            if os.path.lexists(folder / name) and text is None:
+                return None
             if text is not None and section in text:
                 return {name: text}
     return {}
