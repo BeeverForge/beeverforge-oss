@@ -2528,6 +2528,10 @@ class JobRunner:
     #: and every runner of the same job (the run, a repair, an adjust, a re-review) is built with
     #: the same number, so they all find the branch the open pull request tracks.
     change: int = 0
+    #: THE IMAGE THIS RUNNER'S BOX RUNS, "" for a box that runs none of ours to name, and the one
+    #: the job was launched with ("" when nobody said): what `_names_its_box` writes (#694).
+    box_image: str = ""
+    launched_with: str = ""
     #: A PERSON'S STOP, AS THE THREAD RUNNING THIS HEARS IT (#44). The activity's heartbeat loop
     #: requests it when the job's workflow is ended; `_unless_stopped` asks it before each step
     #: that reaches the forge or the board. None — every runner but a job's — asks nothing.
@@ -3080,6 +3084,7 @@ class JobRunner:
         from_the_branch = resuming or mend is not None
 
         self._set_state(ticket, JobState.PREPARING)
+        self._names_its_box(ticket)
         if resuming:
             self._emit(ticket, "note", "▶ resuming a paused attempt — restoring partial work")
         elif mend is not None:
@@ -4214,6 +4219,7 @@ class JobRunner:
                 # verdict still describes the code (#179).
                 merge_refused=True, code_changed=False)
         self._set_state(ticket, JobState.REPAIRING)
+        self._names_its_box(ticket)
         # A REPAIR IS A BUILDER'S PASS TOO (builder-has-the-product): the product's documents are
         # lent to its box, before it starts, and given back on every way out. AS THE CHANGE'S RUN
         # WAS LENT THEM for a red check, which asks for nothing new; as they are now for a pass a
@@ -4654,6 +4660,7 @@ class JobRunner:
                 ticket_id=ticket.id, state=JobState.PR_OPEN, branch=branch, code_changed=False,
                 note="this deployment has no reviewer — nothing re-read the pull request",
             )
+        self._names_its_box(ticket)
         # A REVIEW READ AGAIN IS HANDED WHAT THE RUN'S REVIEW WAS (2026-12-12): the product's
         # documents are lent to its box and its design records read from them, given back on
         # every way out — AS THE RUN THAT BUILT THE CHANGE WAS LENT THEM, and never recorded as a
@@ -4970,6 +4977,21 @@ class JobRunner:
                 kind=kind, message=message, data=data,
             )
         )
+
+    def _names_its_box(self, ticket: Ticket) -> None:
+        """The image this pass runs in, written in the job's journal before its box starts (#694).
+        Nothing recorded it, so a person whose job failed for a tool its box lacked could not see
+        that the pass they resumed had run in the old image. One line, and one that names both
+        when the deployment's image changed since the launch."""
+        if not self.box_image:
+            return
+        if self.launched_with in ("", self.box_image):
+            self._emit(ticket, "note", f"box image: `{self.box_image}`", image=self.box_image)
+            return
+        self._emit(ticket, "note",
+                   f"box image: `{self.box_image}`, the one this deployment uses now (the job was "
+                   f"launched with `{self.launched_with}`)",
+                   image=self.box_image, launched_with=self.launched_with)
 
     def _set_state(self, ticket: Ticket, state: JobState, reason: str | None = None, *,
                    needs_person: bool | None = None) -> None:

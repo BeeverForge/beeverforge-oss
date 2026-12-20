@@ -1890,6 +1890,8 @@ class JobWorkflow:
         # impediment (spec/cost/validation/review/e2e/merge/CI/auth/crash) or a rate-limit pause —
         # `_paused` carries the reason for the panel, and `_action` is the operator's decision.
         self._paused: dict | None = None
+        #: the job waited at least once since its launch (#694). State, never a command.
+        self._waited = False
         self._action: str | None = None  # "resume" | "skip"
         self._choice: str | None = None  # the DecisionRequest option key the operator picked
         # Set when the operator SKIPS from a park inside the merge loop — the outer impediment
@@ -2470,6 +2472,9 @@ class JobWorkflow:
                 names_tests=workflow.patched(_NAMES_ITS_TESTS),
                 # the job tries a service again by itself: the box puts such a stop to nobody
                 tried_again=self._tries["made"] if self._tries else 0,
+                # the image was stamped at the launch, and this pass is not the launch's (#694): the
+                # activity asks for the current one. An input, which replay does not compare
+                resumed=self._waited or params.change > 0,
             ),
             # strictly MORE than the agent's own wall, so the wall fires first and the
             # stop arrives as a diagnosis rather than a silent cancel — see timeouts.py
@@ -2548,6 +2553,7 @@ class JobWorkflow:
         # `workflow.now()` is replay-deterministic and neither line issues a command, so an
         # in-flight job replays unchanged and this needs no `workflow.patched()`.
         parked_at = workflow.now()
+        self._waited = True
         self._paused = {"kind": kind, "state": result.state.value, "note": result.note or "",
                         "retry_at": getattr(result, "retry_at", None),
                         "parked_at": parked_at.isoformat(),

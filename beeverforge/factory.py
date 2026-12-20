@@ -416,7 +416,8 @@ def resolve_box_image(project=None, *, explicit: str | None = None,
 
     NEVER CALL THIS FROM A WORKFLOW BODY. It reads the environment, so it would replay differently
     on a worker started with different configuration — the rule `adapters/sandbox/registry.py`
-    states. Resolve at launch, stamp the answer into the job input.
+    states. Resolve at launch, stamp the answer into the job input, and ask again in the activity
+    of a pass that starts after the job waited (#694, `activities._image_of_the_pass`).
     """
     import os
 
@@ -727,7 +728,7 @@ def build_runner(project, issue: str, *, sandbox: str, image: str, review: bool,
     it is itself ended, because a stoppable box's commands leave the driver's process group."""
     from beeverforge.adapters.agent import build_executor, build_reviewer
     from beeverforge.adapters.forge.registry import build_forge
-    from beeverforge.adapters.sandbox.registry import build_sandbox
+    from beeverforge.adapters.sandbox.registry import build_sandbox, installed_box_traits
     from beeverforge.adapters.tracker.registry import build_tracker
     from beeverforge.credentials import (
         axis_answer_for,
@@ -781,6 +782,8 @@ def build_runner(project, issue: str, *, sandbox: str, image: str, review: bool,
     runner = JobRunner(
         project=project,  # ADR-0027: the gate needs to know whose board this is
         change=change,  # #448 slice 4: which change of the card — it names the branch
+        # what the journal says the pass runs in: nothing, for a box that runs no image (#694)
+        box_image=image if installed_box_traits(sandbox).honours_image else "",
         # the REGISTRY decides which provider — the factory composes a runner, it does not pick
         # a vendor (a client on Jira changes one registry value and nothing here)
         tracker=deferring_tracker(

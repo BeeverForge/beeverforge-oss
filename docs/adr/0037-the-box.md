@@ -205,6 +205,13 @@ stamped into the job input. Resolving inside a workflow body would replay differ
 started with different configuration — the determinism rule `adapters/sandbox/registry.py` already
 states.
 
+**A job that waited asks again** (2026-12-19, #694). The stamp is what the pass after the launch
+runs. A pass that starts after the job was parked, or that builds a later change of its card,
+resolves the image again in the activity that runs it, by the same precedence, and runs in the
+answer: a job parked for a tool its box lacked otherwise resumed in the box that lacked it. The
+resume act cannot decide it, because the panel is not given the worker's environment. Each pass
+writes the image it runs in into the job's journal, and one line names both when they differ.
+
 **Defaults preserve the pilot exactly**: no `box:` declared → today's image, today's behaviour, zero
 migration.
 
