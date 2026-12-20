@@ -226,6 +226,34 @@ MUTATIONS = [
      "            if _all_passed(result.validations):\n"
      "                return spent, None\n"),
 
+    # a second gate run after the gate repair, and a rebase repair or a commit git refuses
+    ("a gate that could not run after a gate repair pass is called the change's fault", MACHINE,
+     "            if made and _never_ran(result.validations):\n",
+     "            if False:\n"),
+
+    ("a gate that could not run after a gate repair says no repair was tried", MACHINE,
+     "                    _never_ran_reason(result.validations, repaired=True), PROJECT)\n",
+     "                    _never_ran_reason(result.validations), PROJECT)\n"),
+
+    ("a gate that could not run after a rebase repair is lost in its park", MACHINE,
+     "            said = (\"one repair pass was made, and \"\n"
+     "                    + _never_ran_reason(validations, repaired=True)\n"
+     "                    if _never_ran(validations)\n"
+     "                    else \"one repair pass was made and the gates still fail\")\n",
+     "            said = \"one repair pass was made and the gates still fail\"\n"),
+
+    ("a gate that could not run after a rebase repair says no repair was tried", MACHINE,
+     "                    + _never_ran_reason(validations, repaired=True)\n",
+     "                    + _never_ran_reason(validations)\n"),
+
+    ("the park after a rebase whose repair git refused names no gate", MACHINE,
+     "                gate_suffix = f\": {gate_names}{gate_more}\" if failed else \"\"\n",
+     "                gate_suffix = \"\"\n"),
+
+    ("the park after a rebase whose repair git refused names no tests", MACHINE,
+     "                    + (f\"\\n\\n{details}\" if details else \"\"),\n",
+     "                    + \"\",\n"),
+
     # Q1: every place machine.py runs the gates is named, and a new one is caught
     ("a seventh gate-running method in machine.py goes unnamed", MACHINE,
      "    def _decided_again(\n",

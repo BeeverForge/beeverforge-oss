@@ -353,21 +353,24 @@ def _never_ran(validations: list[ValidationResult]) -> list[ValidationResult]:
     return [v for v in validations if v.unrunnable and not v.advisory]
 
 
-def _never_ran_reason(validations: list[ValidationResult]) -> str:
+def _never_ran_reason(validations: list[ValidationResult], *, repaired: bool = False) -> str:
     """The hold's sentence, naming the gate AND what the shell said, or "" when every gate ran.
 
     THE POINT OF THE WHOLE CHANGE IS THIS STRING. It replaces "validations failed after 3 repair
     attempt(s)" — which sent whoever read it to the diff — with the tool that is missing and the
-    role it was declared under, which is a thing somebody can go and fix.
-    """
+    role it was declared under, which is a thing somebody can go and fix. `repaired` says a pass
+    was made before this run of the gates, so the sentence does not claim none was tried."""
     blocked = _never_ran(validations)
     if not blocked:
         return ""
     named = "; ".join(f"`{v.name}` ({v.unrunnable})" for v in blocked[:3])
     more = f" and {len(blocked) - 3} more" if len(blocked) > 3 else ""
-    return (f"a gate could not run, so nothing was proven about this diff: {named}{more}. "
-            f"No repair was attempted — the command is missing where the gates run, which is not "
-            f"something the code can fix.")
+    tried = ("The repair pass made from what the gate printed did not change that — the command "
+             "is missing where the gates run, which is not something the code can fix."
+             if repaired else
+             "No repair was attempted — the command is missing where the gates run, which is not "
+             "something the code can fix.")
+    return f"a gate could not run, so nothing was proven about this diff: {named}{more}. {tried}"
 
 
 def _cause_at_the_merge(said: str) -> str:
@@ -4043,7 +4046,10 @@ class JobRunner:
                     account=account, after=broke, gate_repairs=1 if made else 0)
             if _all_passed(result.validations) or (compared and compared.settled):
                 return spent, None
-            if made:
+            if made and _never_ran(result.validations):
+                tried, cause = (
+                    _never_ran_reason(result.validations, repaired=True), PROJECT)
+            elif made:
                 tried, cause = (
                     "One repair pass was made from what the gate printed, and it still fails.",
                     CODE)
@@ -6941,6 +6947,7 @@ class JobRunner:
         ceiling. None when the gates are green after it (the caller publishes it and has it read
         again), else the hold, with the gates that failed and whether a pass was made."""
         said = ""
+        made = False
         validations = result.validations
         limit = self._why_no_more_passes()
         if _never_ran(validations):
@@ -6963,6 +6970,7 @@ class JobRunner:
             self._unless_stopped("repair after a rebase")
             result.repair_attempts += 1
             attempts = result.repair_attempts
+            made = True
             self._set_state(ticket, JobState.REPAIRING)
             rep = self._repair(ws, self._build_context(ticket, ws),
                                _gates_brief(validations, compared))
@@ -6974,11 +6982,19 @@ class JobRunner:
             try:
                 self._commit(ws, ticket)
             except RuntimeError as exc:  # never a crash at the merge: it holds, naming git
+                failed = _failing_gates(validations)
+                gate_names = ", ".join(f"`{v.name}`" for v in failed[:_GATES_NAMED])
+                gate_more = (f" and {len(failed) - _GATES_NAMED} more"
+                             if len(failed) > _GATES_NAMED else "")
+                gate_suffix = f": {gate_names}{gate_more}" if failed else ""
+                details = "" if not failed else _failing_gates_said(
+                    validations, self._in_the_gates_reach())
                 return self._hold(
                     ticket, owner, f"PR {pr} rebased onto {base} but validations then failed — "
-                    f"needs a human\n\nA repair pass was made and its work could not be "
-                    f"committed ({str(exc)[:300]}).", JobState.ON_HOLD, branch=branch, pr_url=pr,
-                    hold_cause=CODE)
+                    f"needs a human{gate_suffix}\n\nA repair pass was made and its work could "
+                    f"not be committed ({str(exc)[:300]})."
+                    + (f"\n\n{details}" if details else ""),
+                    JobState.ON_HOLD, branch=branch, pr_url=pr, hold_cause=CODE)
             result.agent_passes.append(PassAccount(
                 kind=f"gate repair {attempts}", words=_pass_words(rep), head=self._head(ws)))
             _, result.validations = self._validate(ws, ticket)
@@ -6986,8 +7002,11 @@ class JobRunner:
             if _all_passed(validations):
                 ws.base_commit = onto.under  # the change is now this branch against the new base
                 return None
-            said = "one repair pass was made and the gates still fail"
-        absent = _never_ran_reason(validations)
+            said = ("one repair pass was made, and "
+                    + _never_ran_reason(validations, repaired=True)
+                    if _never_ran(validations)
+                    else "one repair pass was made and the gates still fail")
+        absent = _never_ran_reason(validations, repaired=made)
         red = _failing_gates(validations)
         gates = ", ".join(f"`{v.name}`" for v in red[:_GATES_NAMED])
         more = f" and {len(red) - _GATES_NAMED} more" if len(red) > _GATES_NAMED else ""
