@@ -189,6 +189,8 @@ SENTENCES = {
     "breakdown_said('not_a_part')": "NOT_WAITING",
     # a product that started before its code: the breakdown waits for its first source (#992)
     "breakdown_waits_for_code()": "NOT_WAITING",
+    # a created code repository whose box onboarding has not proven yet (#260)
+    "breakdown_waits_for_onboarding()": "NOT_WAITING",
     # an import's yes to a plan the product moved past: planned again, nothing written (#993)
     "_moved()": "NOT_WAITING",
     # already closed (409)

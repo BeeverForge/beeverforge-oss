@@ -4640,6 +4640,16 @@ class ProductModule:
             return [WriteResult(ok=False, refusal=NOT_WAITING, waits_for_code=True,
                                 detail=breakdown_waits_for_code(
                                     number=getattr(requirement, "number", 0), language=lang))]
+        from beeverforge.product.before_code import onboarding_missing_step
+
+        step = onboarding_missing_step(self.project)
+        if step:
+            from beeverforge.product.voice import breakdown_waits_for_onboarding
+
+            return [WriteResult(ok=False, refusal=NOT_WAITING, waits_for_code=True,
+                                detail=breakdown_waits_for_onboarding(
+                                    number=getattr(requirement, "number", 0), step=step,
+                                    language=lang))]
 
         # THE BOARD, READ ONCE AND USED TWICE. `_role()` puts it in the decomposition's prompt and
         # this set verifies every `already_on_board` the decomposition answers with. Priming

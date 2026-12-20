@@ -48,6 +48,13 @@ async def start(project, number: int, *, actor: str, asked_for: bool, conversati
                  "no code repository yet; nothing was started",
                  getattr(project, "name", "") or project, number)
         return WAITS
+    from beeverforge.product.before_code import onboarding_missing_step
+
+    step = onboarding_missing_step(project)
+    if step:
+        log.info("BEEVERFORGE_PRODUCT_BREAKDOWN_WAITS_FOR_ONBOARDING project=%s req=%s step=%s — "
+                 "nothing was started", getattr(project, "name", "") or project, number, step)
+        return WAITS
 
     try:
         from temporalio.exceptions import WorkflowAlreadyStartedError

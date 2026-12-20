@@ -2582,7 +2582,7 @@ class AzureReposForge(ForgeAdapter):
     # ── creating a repository (RepositoryCreatingForge) ─────────────────────────────────────────
 
     def create_repository(self, *, name: str, private: bool = True,
-                          description: str = "") -> tuple[str, bool]:
+                          description: str = "", template: str = "") -> tuple[str, bool]:
         """See `RepositoryCreatingForge`. `(project/name, created)`.
 
         WHY THIS EXISTS AT ALL: without it a deployment with no GitHub anywhere could onboard a
@@ -2614,6 +2614,11 @@ class AzureReposForge(ForgeAdapter):
         bare = (name or "").strip().strip("/").split("/")[-1]
         if not bare:
             raise ValueError(f"cannot create a repository called {name!r}")
+        if template:
+            raise ValueError(
+                f"Azure Repos cannot create a repository from a template ({template!r}) — create "
+                f"it empty, push the template's files into it yourself, and give it as the first "
+                f"source with `beeverforge product first-source <project> {bare}`")
         if not self.project:
             raise ValueError(
                 "cannot create a repository: this adapter has no Azure DevOps project, and a "

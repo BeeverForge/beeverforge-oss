@@ -244,9 +244,17 @@ needs code refuses it by name — the action rows that do (`no_code_yet`), picku
 check` holds on. A context that already lists sources leaves its product role off until its first
 source is one of them. `product first-source <name> <path-or-url>` gives it its code repository,
 on the forge its context is on: the registry's checks first, then the first entry of `sources:` in
-the context, then the registry — and the breakdown needs no other step. A context that lists other
-repositories and not this one is refused, with nothing written. Both are action rows (`product_start`, `product_first_source`), the same on
-`POST /api/act/{name}`. Walked in [ONBOARDING §9b](../ONBOARDING.md).
+the context, then the registry — and the breakdown needs no other step. With `--create` it creates
+the repository in the product's forge organisation when it does not exist — empty, or from the
+`--template` named — reading what it is to hold (language, framework, build) from a document in
+the product's context or from `--language`, `--framework` and `--build`, never guessing. The
+answer carries the plan (`data.plan`) before anything is decided, a second run finds the repository
+and says `data.found`, and a credential that cannot create a repository in that organisation is
+refused by name. Onboarding then runs on the new repository (`skip_context`), and the breakdown
+waits until its box is proven, saying whether the manifest or the box proof is missing. A context
+that lists other repositories and not this one is refused, with nothing written. Both are action
+rows (`product_start`, `product_first_source`), the same on `POST /api/act/{name}`. Walked in
+[ONBOARDING §9b](../ONBOARDING.md).
 
 **The box proof** — `box prove <name>` runs the project's own `setup:` and `validate:` inside
 the real box and saves the verdict; `box status <name>` says whether it still holds, what moved
