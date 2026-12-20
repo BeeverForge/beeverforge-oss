@@ -451,6 +451,40 @@ def test_a_later_gate_park_names_a_failing_gate_beside_one_that_could_not_run(re
     assert result.hold_cause == PROJECT and _read_by_the_job(result) == PROJECT
 
 
+def test_a_gate_that_could_not_run_after_a_gate_repair_is_the_projects_cause(repo, tmp_path):
+    """The second gate run, after the pass made from what the gate printed, can leave a gate that
+    could not run: the park says so and declares PROJECT, not the change's cause."""
+    class _DeletesTheToolOnTheGateRepair(_BreaksIt):
+        def execute(self, *, sandbox, workspace, context):
+            out = super().execute(sandbox=sandbox, workspace=workspace, context=context)
+            tool = workspace.path / "scanner"
+            tool.write_text("#!/bin/sh\nexit 0\n")
+            tool.chmod(0o755)
+            return out
+
+        def repair(self, *, sandbox, workspace, context, failure_log):
+            if "validation gates FAILED" in failure_log:
+                self.gate_briefs.append(failure_log)
+                (workspace.path / "scanner").unlink(missing_ok=True)
+                (workspace.path / "feature.py").write_text(WRONG)
+                return AgentRunResult(ok=True, summary="removed the tool", cost_usd=0.02)
+            (workspace.path / "feature.py").write_text(WRONG)
+            return AgentRunResult(ok=True, summary="rewrote it", cost_usd=0.02)
+
+    agent = _DeletesTheToolOnTheGateRepair(first="VALUE = 42  # type: ignore\n")
+    result, runner, _, _ = _run(
+        repo, tmp_path, (agent, None, {}), security="./scanner")
+
+    assert result.state is JobState.ON_HOLD, result.note
+    assert len(agent.gate_briefs) == 1 and result.repair_attempts == 1
+    assert "a gate could not run" in result.note, result.note
+    assert "`security`" in result.note, result.note
+    assert "`test` exited 1" in result.note, result.note
+    assert "tests/test_feature.py::test_the_value" in result.note, result.note
+    assert "No repair was attempted" not in result.note, result.note
+    assert result.hold_cause == PROJECT and _read_by_the_job(result) == PROJECT
+
+
 def test_a_workflow_only_failure_after_a_later_repair_is_handed_over(repo, tmp_path):
     workflow = ".github/workflows/nightly.yml"
     reads = ('from pathlib import Path\n\n\ndef test_reads_the_workflow():\n'
@@ -521,19 +555,27 @@ class _RebasesIntoRed(WorktreeSandbox):
 
 
 def _parked_after_a_rebase(repo, tmp_path, *, gate: str = PYTEST, breaks: bool = True,
-                           security: str = "true"):
+                           security: str = "true", agent=None, tool: bool = False,
+                           refuse_commit: bool = False):
     ticket = _ticket()
     events = InMemoryEventSink()
     sandbox = _RebasesIntoRed(root=tmp_path / "wt", breaks=breaks)
     runner = spine._runner(repo, spine.FakeTracker(ticket),
                            Manifest(validate={"test": gate, "security": security}),
-                           tmp_path, sandbox=sandbox, events=events)
+                           tmp_path, sandbox=sandbox, events=events, agent=agent)
+    if refuse_commit:
+        def _refuse(ws, ticket):
+            raise RuntimeError("git refused to commit the job's work in the box (exit 128)")
+        runner._commit = _refuse
     branch = "beeverforge/9"
     ws = sandbox.prepare(repo_path=repo, base_branch="main", branch=branch)
     (ws.path / "conftest.py").write_text("")
     (ws.path / "tests").mkdir(exist_ok=True)
     (ws.path / "tests" / "test_feature.py").write_text(TESTS)
     (ws.path / "feature.py").write_text(RIGHT)
+    if tool:
+        (ws.path / "scanner").write_text("#!/bin/sh\nexit 0\n")
+        (ws.path / "scanner").chmod(0o755)
     spine._git(["add", "-A"], ws.path)
     spine._git(["-c", "user.email=bot@example.invalid", "-c", "user.name=bot",
                 "commit", "-qm", "the feature"], ws.path)
@@ -575,6 +617,35 @@ def test_the_park_after_a_rebase_names_a_failing_gate_beside_one_that_could_not_
     assert "`test` exited 1" in held.note, held.note
     assert "tests/test_feature.py::test_the_value" in held.note, held.note
     assert held.hold_cause == PROJECT and _read_by_the_job(held) == PROJECT
+
+
+def test_the_park_after_a_rebase_repair_that_leaves_a_gate_that_could_not_run_names_it(
+        repo, tmp_path):
+    class _RemovesTheToolOnTheRepair:
+        def repair(self, *, sandbox, workspace, context, failure_log):
+            (workspace.path / "scanner").unlink(missing_ok=True)
+            (workspace.path / "feature.py").write_text(RIGHT)
+            return AgentRunResult(ok=True, summary="removed the tool", cost_usd=0.02)
+
+    held, _ = _parked_after_a_rebase(
+        repo, tmp_path, security="./scanner", tool=True,
+        agent=_RemovesTheToolOnTheRepair())
+
+    assert held is not None and held.state is JobState.ON_HOLD, held and held.note
+    assert "a gate could not run" in held.note, held.note
+    assert "`security`" in held.note, held.note
+    assert "No repair was attempted" not in held.note, held.note
+    assert held.hold_cause == PROJECT and _read_by_the_job(held) == PROJECT
+
+
+def test_the_park_after_a_rebase_repair_that_git_will_not_commit_names_the_gate(repo, tmp_path):
+    held, _ = _parked_after_a_rebase(repo, tmp_path, refuse_commit=True)
+
+    assert held is not None and held.state is JobState.ON_HOLD, held and held.note
+    assert "`test`" in held.note.split("\n\n")[0], held.note
+    assert "tests/test_feature.py::test_the_value" in held.note, held.note
+    assert "could not be committed" in held.note, held.note
+    assert held.hold_cause == CODE and _read_by_the_job(held) == CODE
 
 
 # ── every place that runs the gates ──────────────────────────────────────────────────────────────
