@@ -60,6 +60,7 @@ with workflow.unsafe.imports_passed_through():
         nothing_ran_note,
     )
     from beeverforge.contracts.project import ADJUST_PASSES
+    from beeverforge.contracts.review import not_a_verdict
     from beeverforge.contracts.review_threads import ThreadAnswer
     from beeverforge.contracts.run import (
         FAILURE_MAX,
@@ -2221,10 +2222,14 @@ class JobWorkflow:
         # this pass has just rewritten, which is the whole reason this method exists. A person's
         # adjust pass runs the gates since #448, and brings its own: those are the live check.
         if self._verdict is not None and not getattr(result, "validations", None):
-            self._verdict = {**self._verdict,
-                             "gates_note": ("the forge's own CI is the live check, and this "
-                                            "score was given without them: do not compare it "
-                                            "with one given with them")}
+            # NO SCORE WHERE NONE WAS GIVEN: a reading that judged nothing — paused, did not
+            # complete, or could not be read — is not a score the gates would have changed (#818),
+            # as `_scored_without_gates` says on the pull request and in the journal.
+            said = "the forge's own CI is the live check"
+            if not not_a_verdict(result.review):
+                said += (", and this score was given without them: do not compare it "
+                         "with one given with them")
+            self._verdict = {**self._verdict, "gates_note": said}
         return True
 
     def _the_reviewed_code_is_gone(self, why: str) -> None:

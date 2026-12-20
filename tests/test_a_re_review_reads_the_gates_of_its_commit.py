@@ -24,6 +24,7 @@ from beeverforge.contracts import (
     JobState,
     Manifest,
     ReviewResult,
+    RunResult,
     Ticket,
 )
 from beeverforge.contracts.review import UNREADABLE_MAX_CHARS
@@ -147,6 +148,22 @@ def test_a_reading_that_judged_nothing_says_nothing_of_its_score(repo, tmp_path)
     _runner(repo, tmp_path, reviewer, forge=forge).review_pr("#9", pr_url=PR)
 
     assert "DID NOT COMPLETE" in forge.body and "given no gate results" not in forge.body
+
+
+@pytest.mark.parametrize("review", [
+    ReviewResult(decision="rejected", score=0, did_not_complete=True,
+                 summary="the review did not complete: killed"),
+    ReviewResult(decision="rejected", score=0, pause_reason="rate_limit",
+                 summary="the review paused"),
+    ReviewResult(decision="rejected", score=0,
+                 summary="reviewer output could not be parsed"),
+], ids=["did not complete", "paused", "unreadable"])
+def test_a_panel_note_about_gates_speaks_of_no_score_where_the_review_judged_nothing(review):
+    job = JobWorkflow()
+    job._reviewed_again(RunResult(ticket_id="#9", state=JobState.PR_OPEN, review=review,
+                                  validations=[]))
+
+    assert job._verdict["gates_note"] == "the forge's own CI is the live check"
 
 
 def test_a_person_s_pass_records_the_commit_its_own_gates_passed(repo, tmp_path):

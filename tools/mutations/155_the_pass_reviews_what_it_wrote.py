@@ -59,11 +59,14 @@ MUTATIONS = [
     # ── and the gates are not claimed ───────────────────────────────────────────────────────────
     ("the fresh verdict says nothing about the gates it did not run", WORKFLOW,
      '        if self._verdict is not None and not getattr(result, "validations", None):\n'
-     '            self._verdict = {**self._verdict,\n'
-     # re-pinned for #818: the note says the score is not one to compare
-     '                             "gates_note": ("the forge\'s own CI is the live check, and this "\n'
-     '                                            "score was given without them: do not compare it "\n'
-     '                                            "with one given with them")}',
+     '            # NO SCORE WHERE NONE WAS GIVEN: a reading that judged nothing — paused, did not\n'
+     '            # complete, or could not be read — is not a score the gates would have changed (#818),\n'
+     '            # as `_scored_without_gates` says on the pull request and in the journal.\n'
+     '            said = "the forge\'s own CI is the live check"\n'
+     '            if not not_a_verdict(result.review):\n'
+     '                said += (", and this score was given without them: do not compare it "\n'
+     '                         "with one given with them")\n'
+     '            self._verdict = {**self._verdict, "gates_note": said}',
      "        if False:\n"
      "            pass"),
 
