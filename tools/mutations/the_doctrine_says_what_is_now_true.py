@@ -54,10 +54,11 @@ MUTATIONS = [
      "| `beeverforge/runtime/fargate/` | `beeverforge-cloud` — the cloud box"),
     # re-pinned 2026-09-24 (#269 slice 2): `embed` now follows `credential` in the list
     # re-pinned 2026-10-18 (#742): `credential_store` now follows `credential` in the list
+    # re-pinned 2026-12-20: `document_source` (#274) joined the list and moved the line breaks
     ("CONTRIBUTING's axis list loses the credential axis",
      "CONTRIBUTING.md",
-     "board_setup, box, box_runner, channel, ci, credential, credential_store, embed, event,",
-     "board_setup, box, box_runner, channel, ci, credential_store, embed, event,"),
+     "board_setup, box, box_runner, channel, ci, credential, credential_store, document_source,",
+     "board_setup, box, box_runner, channel, ci, credential_store, document_source,"),
     ("the reader's page names a group the loader never reads",
      "docs/README.md",
      "in the `beeverforge.adapters` entry-point group",

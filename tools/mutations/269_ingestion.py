@@ -436,11 +436,14 @@ MUTATIONS = [
 
     # re-pinned 2026-10-21: the scheduled pass's body moved to `product/refresh.py` (#1004), which
     # an asked refresh runs too — the same `ingest` call, the same claim
+    # re-pinned 2026-12-20: the pass now reads every configured document source (#274), the
+    # file row first, and still hands it the checkout's commit
     ("the scheduled pass forgets the commit the role's checkout is at",
      "beeverforge/product/refresh.py",
-     "        report = ingest(project, root=Path(ctx.docs_path), commit=ctx.docs_commit, "
+     "        report = ingest_sources(project, root=Path(ctx.docs_path), commit=ctx.docs_commit, "
      "terms=terms,",
-     "        report = ingest(project, root=Path(ctx.docs_path), commit=\"\", terms=terms,",
+     "        report = ingest_sources(project, root=Path(ctx.docs_path), commit=\"\", "
+     "terms=terms,",
      EVENTS),
 
     ("the event reads the whole tree instead of the file it names",
