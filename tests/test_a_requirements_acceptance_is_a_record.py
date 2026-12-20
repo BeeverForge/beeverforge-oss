@@ -1,0 +1,379 @@
+"""A requirement's acceptance is a record the core keeps, and its file shows it.
+
+ACCEPTANCE USED TO BE A LINE OF MARKDOWN. `parse_requirement` read `- **Status:** …` out of the
+file's text, so whether a requirement was a promise depended on every writer of that text never
+writing a status line by accident. Now the core keeps a record — the requirement, the revision of
+its file that was accepted, who accepted it and when — and the corpus reads the status from it.
+The file keeps its status line for people reading it in Git; when it disagrees with the record,
+the disagreement is reported and the record is trusted.
+"""
+
+from __future__ import annotations
+
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from beeverforge.contracts.product import ProductConfig
+from beeverforge.contracts.project import Project
+from beeverforge.product import load_corpus, requirement_acceptance
+from beeverforge.product.authoring import accept_requirement, drop_requirement, render_requirement
+from beeverforge.product.config import ProductLink
+from beeverforge.product.corpus import (
+    ACCEPTED,
+    DROPPED,
+    PROPOSED,
+    SUPERSEDED,
+    parse_requirement,
+)
+from beeverforge.product.loader import ProductContext
+from beeverforge.product.module import ProductModule
+from beeverforge.product.role import RequirementDraft
+
+DOCS = "acme/books-documentation"
+PRODUCT = requirement_acceptance.product_of(DOCS)
+ADMIN = "U0ADMIN"
+OTHER = "U0OTHER"
+PATH = "requirements/0007-pacote-de-fecho.md"
+
+
+@pytest.fixture(autouse=True)
+def _git_identity(monkeypatch):
+    for key, value in (("GIT_AUTHOR_NAME", "t"), ("GIT_AUTHOR_EMAIL", "t@t"),
+                       ("GIT_COMMITTER_NAME", "t"), ("GIT_COMMITTER_EMAIL", "t@t")):
+        monkeypatch.setenv(key, value)
+
+
+@pytest.fixture
+def store(tmp_path, monkeypatch):
+    """A real SQLite metrics store: both the writer and the reader see the same file."""
+    db = tmp_path / "metrics.db"
+    monkeypatch.setenv("BEEVERFORGE_METRICS_SINK", "sqlite")
+    monkeypatch.setenv("BEEVERFORGE_METRICS_DB", str(db))
+    return db
+
+
+def _git(*args, cwd=None):
+    return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=True)
+
+
+def _draft(**kw) -> RequirementDraft:
+    kw.setdefault("title", "Pacote de fecho")
+    kw.setdefault("why", "o cliente fecha o mês")
+    kw.setdefault("must_be_true", ["o fecho gera o pacote completo"])
+    return RequirementDraft(**kw)
+
+
+def _rendered(number: int = 7, *, status: str = "proposed", asked_by: str = "Alice",
+              date: str = "2026-09-01") -> str:
+    draft = _draft()
+    text = render_requirement(draft, number=number, asked_by=asked_by, date=date)
+    return text.replace("- **Status:** proposed", f"- **Status:** {status}")
+
+
+def _file(number: int = 7, *, status_line: str) -> str:
+    body = [
+        f"# REQ-{number:04d} — Pacote de fecho",
+        "",
+        status_line,
+        "- **Asked by:** Alice",
+        "- **Date:** 2026-09-01",
+        "",
+        "## Why",
+        "",
+        "porque sim",
+        "",
+        "## What must be true",
+        "",
+        "- [ ] o fecho gera o pacote completo",
+        "",
+        "## Decisions taken during execution",
+        "",
+        "| date | decision | where it came from |",
+        "|---|---|---|",
+        "| 2026-09-02 | shipped | #1 |",
+        "",
+    ]
+    return "\n".join(line for line in body if line is not None)
+
+
+def _repo(tmp_path: Path, files: dict[str, str], name: str = "docs-origin") -> Path:
+    src = tmp_path / name
+    src.mkdir()
+    _git("init", "-q", "-b", "main", cwd=src)
+    _git("config", "user.email", "t@t", cwd=src)
+    _git("config", "user.name", "t", cwd=src)
+    _git("config", "receive.denyCurrentBranch", "ignore", cwd=src)
+    for rel, text in files.items():
+        target = src / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8")
+    _git("add", "-A", cwd=src)
+    _git("commit", "-qm", "seed", cwd=src)
+    return src
+
+
+def _migrated(folder: Path, product: str = PRODUCT) -> None:
+    """Create the one-time migration marker on a folder with no requirements to carry over."""
+    folder.mkdir(parents=True, exist_ok=True)
+    load_corpus(folder, product=product)
+
+
+def _codes(corpus) -> set[str]:
+    return {f.code for f in corpus.findings}
+
+
+def _file_on_main(origin: Path, rel: str = PATH) -> str:
+    return _git("show", f"main:{rel}", cwd=origin).stdout
+
+
+# ── 1. the record decides the status, not the file's text ───────────────────────────────────────
+
+def test_a_file_that_says_accepted_without_a_record_is_not_accepted(tmp_path, store):
+    folder = tmp_path / "requirements"
+    _migrated(folder)
+    (folder / "0001-x.md").write_text(_file(1, status_line="- **Status:** accepted"))
+
+    corpus = load_corpus(folder, product=PRODUCT)
+
+    assert corpus.by_number(1).status == PROPOSED
+    assert corpus.by_number(1).is_promise is False
+    assert "status-disagrees-with-record" in _codes(corpus)
+
+
+@pytest.mark.parametrize("status_line", [
+    "- **Status:** proposed",
+    "- **Status:** accepted",
+    "- **Status:** observed",
+    "- **Status:** superseded-by 0002",
+    "- **Status:** dropped",
+    "- Status: probably fine?",
+    "",
+])
+def test_any_status_line_the_file_holds_is_ignored_when_the_record_says_accepted(
+        tmp_path, store, status_line):
+    folder = tmp_path / "requirements"
+    _migrated(folder)
+    text = _file(1, status_line=status_line)
+    (folder / "0001-x.md").write_text(text)
+    assert requirement_acceptance.record(
+        PRODUCT, number=1, revision=requirement_acceptance.revision_of(text),
+        by="ana", on="2026-10-11", path="0001-x.md")
+
+    req = load_corpus(folder, product=PRODUCT).by_number(1)
+
+    assert req.status == ACCEPTED
+    assert req.is_promise is True
+    assert req.accepted_by == "ana" and req.accepted_on == "2026-10-11"
+    assert req.accepted_revision == requirement_acceptance.revision_of(text)
+    if status_line != "- **Status:** accepted":
+        assert "status-disagrees-with-record" in _codes(load_corpus(folder, product=PRODUCT))
+
+
+def test_a_record_that_says_dropped_is_trusted_over_the_file_status_line(tmp_path, store):
+    folder = tmp_path / "requirements"
+    _migrated(folder)
+    text = _file(1, status_line="- **Status:** accepted")
+    (folder / "0001-x.md").write_text(text)
+    assert requirement_acceptance.record(
+        PRODUCT, number=1, status="dropped", revision=requirement_acceptance.revision_of(text),
+        by="ana", on="2026-10-11", path="0001-x.md")
+
+    corpus = load_corpus(folder, product=PRODUCT)
+
+    assert corpus.by_number(1).status == DROPPED
+    assert corpus.by_number(1).is_promise is False
+    assert "status-disagrees-with-record" in _codes(corpus)
+
+
+def test_parse_requirement_reads_the_status_from_the_record_it_is_given(tmp_path, store):
+    text = _file(1, status_line="- **Status:** accepted")
+    from beeverforge.product.requirement_acceptance import Acceptance
+
+    req, findings = parse_requirement(
+        Path("0001-x.md"), text,
+        acceptances={1: Acceptance(number=1, status=ACCEPTED, revision="rev", by="ana",
+                                   on="2026-10-11", path="0001-x.md")})
+
+    assert req.status == ACCEPTED
+    assert req.accepted_by == "ana"
+    assert not [f for f in findings if f.code == "status-disagrees-with-record"]
+
+
+# ── 2. accepting writes both halves, or says which ──────────────────────────────────────────────
+
+def test_accepting_writes_the_record_and_the_file_status_line_together(tmp_path, store):
+    origin = _repo(tmp_path, {PATH: _rendered(7)})
+    _migrated(origin / "requirements")
+
+    res = accept_requirement(language="en", docs_repo=DOCS, clone_url=str(origin),
+                             path=PATH, number=7, accepted_by=ADMIN, today="2026-10-11")
+
+    assert res.ok is True and res.existed is False
+    file_text = _file_on_main(origin)
+    assert "**Status:** accepted" in file_text
+    record = requirement_acceptance.read(PRODUCT)[7]
+    assert record.status == ACCEPTED
+    assert record.by == ADMIN and record.on == "2026-10-11"
+    assert record.revision == requirement_acceptance.revision_of(file_text)
+    loaded = load_corpus(origin / "requirements", product=PRODUCT).by_number(7)
+    assert loaded.status == ACCEPTED and loaded.is_promise
+    assert loaded.accepted_by == ADMIN and loaded.accepted_on == "2026-10-11"
+
+
+def test_a_second_acceptance_does_not_rewrite_who_agreed(tmp_path, store):
+    origin = _repo(tmp_path, {PATH: _rendered(7)})
+    _migrated(origin / "requirements")
+    assert accept_requirement(language="en", docs_repo=DOCS, clone_url=str(origin),
+                              path=PATH, number=7, accepted_by=ADMIN,
+                              today="2026-10-11").ok is True
+
+    again = accept_requirement(language="en", docs_repo=DOCS, clone_url=str(origin),
+                               path=PATH, number=7, accepted_by=OTHER, today="2026-10-12")
+
+    assert again.ok is True and again.existed is True
+    assert "already agreed" in again.detail
+    assert requirement_acceptance.read(PRODUCT)[7].by == ADMIN
+
+
+def test_a_file_that_cannot_be_flipped_leaves_no_record_written(tmp_path, store):
+    origin = _repo(tmp_path, {"requirements/0002-broken.md": "# REQ-0002 — x\n\ncorpo\n"})
+    _migrated(origin / "requirements")
+
+    res = accept_requirement(language="en", docs_repo=DOCS, clone_url=str(origin),
+                             path="requirements/0002-broken.md", number=2,
+                             accepted_by=ADMIN, today="2026-10-11")
+
+    assert res.ok is False
+    assert 2 not in requirement_acceptance.read(PRODUCT)
+    assert _git("log", "-1", "--format=%s", "main", cwd=origin).stdout.strip() == "seed"
+
+
+def test_a_record_that_could_not_be_written_says_the_file_was_written_and_is_not_accepted(
+        tmp_path, store, monkeypatch):
+    origin = _repo(tmp_path, {PATH: _rendered(7)})
+    _migrated(origin / "requirements")
+
+    class _Broken:
+        def record(self, rec):
+            return False
+
+    monkeypatch.setattr("beeverforge.observability.registry.deployment_metrics_sink",
+                        lambda: _Broken())
+
+    res = accept_requirement(language="en", docs_repo=DOCS, clone_url=str(origin),
+                             path=PATH, number=7, accepted_by=ADMIN, today="2026-10-11")
+
+    assert res.ok is False
+    assert "file" in res.detail and "record" in res.detail, res.detail
+    assert "**Status:** accepted" in _file_on_main(origin)
+    assert 7 not in requirement_acceptance.read(PRODUCT)
+    after = load_corpus(origin / "requirements", product=PRODUCT)
+    assert after.by_number(7).status == PROPOSED
+    assert "status-disagrees-with-record" in _codes(after)
+
+
+def test_a_module_acceptance_is_recorded_and_a_fresh_read_of_the_corpus_sees_it(
+        tmp_path, store, monkeypatch):
+    origin = _repo(tmp_path, {PATH: _rendered(7)})
+    _migrated(origin / "requirements")
+    monkeypatch.setattr("beeverforge.adapters.forge.registry.clone_url_for",
+                        lambda project, repo="", *, token=None: str(origin))
+    project = Project(name="books", repo_path="/work/books",
+                      product=ProductConfig(docs_repo=DOCS, admins=[ADMIN]))
+    ctx = ProductContext(
+        link=ProductLink(active=True, docs_repo=DOCS, kind="ok", reason="fine"),
+        corpus=load_corpus(origin / "requirements", product=PRODUCT),
+        docs_path=str(origin), docs_commit="abc123", requirements_dir="requirements")
+    mod = ProductModule(project, token="", context=ctx)
+
+    res = mod.accept(7, actor=ADMIN)
+
+    assert res.ok is True, res.detail
+    assert requirement_acceptance.read(PRODUCT)[7].by == ADMIN
+    fresh = load_corpus(origin / "requirements", product=PRODUCT).by_number(7)
+    assert fresh.status == ACCEPTED and fresh.is_promise
+
+
+def test_dropping_an_accepted_requirement_records_the_drop_and_the_corpus_reads_it(
+        tmp_path, store):
+    origin = _repo(tmp_path, {PATH: _rendered(7)})
+    _migrated(origin / "requirements")
+    assert accept_requirement(language="en", docs_repo=DOCS, clone_url=str(origin),
+                              path=PATH, number=7, accepted_by=ADMIN,
+                              today="2026-10-11").ok is True
+
+    res = drop_requirement(language="en", docs_repo=DOCS, clone_url=str(origin),
+                           path=PATH, number=7, dropped_by=ADMIN, reason="not needed",
+                           today="2026-10-12")
+
+    assert res.ok is True
+    record = requirement_acceptance.read(PRODUCT)[7]
+    assert record.status == DROPPED
+    loaded = load_corpus(origin / "requirements", product=PRODUCT).by_number(7)
+    assert loaded.status == DROPPED and loaded.is_promise is False
+
+
+# ── 3. the upgrade: existing requirements keep their status, and hand edits are not trusted ─────
+
+def test_existing_requirements_keep_their_status_across_the_upgrade(tmp_path, store):
+    folder = tmp_path / "requirements"
+    folder.mkdir()
+    accepted = _rendered(1, status="accepted", asked_by="ana", date="2026-01-02")
+    superseded = _rendered(2, status="superseded-by 0003", asked_by="rui", date="2026-01-03")
+    superseded = superseded.replace("- **Status:** superseded-by 0003",
+                                    "- **Status:** superseded-by 0003 (was accepted)")
+    (folder / "0001-accepted.md").write_text(accepted)
+    (folder / "0002-retired.md").write_text(superseded)
+    (folder / "0003-replacement.md").write_text(_rendered(3))
+    (folder / "0004-unreadable.md").write_text("# REQ-0004 — x\n\nno status line here\n")
+
+    corpus = load_corpus(folder, product=PRODUCT)
+
+    assert corpus.by_number(1).status == ACCEPTED and corpus.by_number(1).is_promise
+    assert corpus.by_number(2).status == SUPERSEDED and corpus.by_number(2).was_accepted
+    assert corpus.by_number(4).status == PROPOSED
+    records = requirement_acceptance.read(PRODUCT)
+    assert records[1].status == ACCEPTED
+    assert (records[1].by, records[1].on) == ("ana", "2026-01-02")
+    assert records[1].revision == requirement_acceptance.revision_of(accepted)
+    assert records[2].status == SUPERSEDED and records[2].was_accepted is True
+    assert 4 not in records
+    assert "status-missing" in _codes(corpus)
+
+
+def test_a_hand_edit_of_the_status_line_after_the_upgrade_is_reported_never_trusted(tmp_path, store):
+    folder = tmp_path / "requirements"
+    folder.mkdir()
+    original = _rendered(1, status="accepted", asked_by="ana", date="2026-01-02")
+    (folder / "0001-accepted.md").write_text(original)
+    assert load_corpus(folder, product=PRODUCT).by_number(1).status == ACCEPTED
+
+    (folder / "0001-accepted.md").write_text(
+        original.replace("- **Status:** accepted", "- **Status:** proposed"))
+    edited = load_corpus(folder, product=PRODUCT)
+    assert edited.by_number(1).status == ACCEPTED
+    assert "status-disagrees-with-record" in _codes(edited)
+
+    (folder / "0002-new.md").write_text(_rendered(2, status="accepted"))
+    added = load_corpus(folder, product=PRODUCT)
+    assert added.by_number(2).status == PROPOSED
+    assert "status-disagrees-with-record" in _codes(added)
+
+
+def test_an_installation_with_no_metrics_store_behaves_as_before(tmp_path, monkeypatch):
+    from beeverforge.observability.registry import metrics_sink_kind
+
+    monkeypatch.delenv("BEEVERFORGE_METRICS_SINK", raising=False)
+    monkeypatch.delenv("BEEVERFORGE_METRICS_TABLE", raising=False)
+    monkeypatch.delenv("BEEVERFORGE_METRICS_DB", raising=False)
+    assert metrics_sink_kind() == "null"
+    folder = tmp_path / "requirements"
+    folder.mkdir()
+    (folder / "0001-x.md").write_text(_rendered(1, status="accepted"))
+
+    corpus = load_corpus(folder, product=PRODUCT)
+
+    assert corpus.by_number(1).status == ACCEPTED
+    assert requirement_acceptance.store_enabled() is False
