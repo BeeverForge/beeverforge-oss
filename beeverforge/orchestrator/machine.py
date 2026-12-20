@@ -6428,7 +6428,10 @@ class JobRunner:
                                   branch=branch, pr_url=pr)
         self._unless_stopped("merge_pr")
         try:
-            self.forge.merge_pr(pr=pr)
+            # THE COMMIT THAT WAS CHECKED, where the forge can arm a merge of one: an armed merge
+            # otherwise takes what the branch holds when its checks end, a later push included
+            head = self._head(ws) if getattr(self.forge, "arms_a_named_head", False) else ""
+            self.forge.merge_pr(pr=pr, **({"head": head} if head else {}))
         except Exception as exc:  # e.g. a race re-drifted it, or the merge is truly blocked
             # THE WHOLE SENTENCE, AND THE ADDRESS (ADR-0049 D4). Truncating at 150 characters cut
             # the one part that is actionable: git's refusal opens with `error:` and names the file

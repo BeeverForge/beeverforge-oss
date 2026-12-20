@@ -36,6 +36,12 @@ lightweight merge queue without ordering machinery. Right before merging, `_auto
     merge — so nothing lands that wasn't validated against what it actually merges into;
   - `conflict` (textual) → `ON_HOLD` for a human (agent-assisted conflict resolution is a
     deferred, opt-in follow-up).
+- **names the commit it checked** (added 2026-12-19, #1303). An armed merge takes what the branch
+  holds when its checks end, so a commit pushed after the gates and the review would go in unread.
+  On a forge that can hold an armed merge to one commit (GitHub, the local forge) the merge is of
+  that commit or is refused, and a refusal holds the job. Azure DevOps can only complete a named
+  commit at once, which it refuses while its policies run, so there the job arms the merge of the
+  branch as it stands, as before.
 - **never crashes:** a rebase conflict, a failed post-rebase validation, or a forge that
   rejects the merge all resolve to a held job with a clear reason (engineering #1 — always
   emit a result).

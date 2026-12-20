@@ -2070,7 +2070,7 @@ class JobWorkflow:
 
     @workflow.signal
     async def human_merge_gate(self, answer: str, instruction: str = "", by: str = "",
-                               seal: str = "") -> None:
+                               seal: str = "", head: str = "") -> None:
         """The human's answer to a PR waiting on them (#68): 'merge' | 'adjust' | 'discard' |
         'review' (#181) | 'address' (#330, an adjust pass on the pull request's own comments).
 
@@ -2094,7 +2094,10 @@ class JobWorkflow:
         stored there; its `_decide_merge` wakes for it and the loop runs the one pass the gate
         runs. Every other answer with no gate open is still dropped."""
         if self._hears(answer):
-            self._gate = {"answer": answer, "instruction": instruction, "by": by, "seal": seal}
+            # `head`, when the answerer checked a commit: the merge is of THAT commit (a default,
+            # so an answer recorded before it existed replays without one)
+            self._gate = {"answer": answer, "instruction": instruction, "by": by, "seal": seal,
+                          **({"head": head} if head else {})}
 
     def _hears(self, answer: str) -> bool:
         """Whether `human_merge_gate` stores this answer: any of the gate's while the gate is
@@ -3894,7 +3897,7 @@ class JobWorkflow:
             if workflow.patched("signed-gates") and not await self._gate_sealed(
                     "human_merge_gate",
                     [gate.get("answer") or "", gate.get("instruction") or "",
-                     gate.get("by") or ""],
+                     gate.get("by") or "", *([gate["head"]] if gate.get("head") else [])],
                     gate.get("seal") or ""):
                 return None
             # A PERSON ANSWERED: what is done from here is theirs, not the Tech Lead's to precede
@@ -3920,13 +3923,15 @@ class JobWorkflow:
             if workflow.patched("merge-refusal-says-what-the-forge-said"):
                 refusal = await workflow.execute_activity(
                     merge_pr_saying_why,
-                    MergeCheckInput(project=params.project, pr_url=pr_url),
+                    MergeCheckInput(project=params.project, pr_url=pr_url,
+                                    head=str(gate.get("head") or "")),
                     start_to_close_timeout=timedelta(minutes=2), retry_policy=_RETRY)
                 merged_ok = not refusal
             else:
                 merged_ok = await workflow.execute_activity(
                     merge_pr_now,
-                    MergeCheckInput(project=params.project, pr_url=pr_url),
+                    MergeCheckInput(project=params.project, pr_url=pr_url,
+                                    head=str(gate.get("head") or "")),
                     start_to_close_timeout=timedelta(minutes=2), retry_policy=_RETRY)
             if merged_ok:
                 # ASKED IS NOT MERGED (#180). `merge_pr` triggers the merge, and the port says so:

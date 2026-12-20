@@ -2489,7 +2489,7 @@ _ADJUST_MAX_CHARS = 2000
 
 
 async def _answer_gate(*, project: str, issue: str, by: Actor, answer: str,
-                       instruction: str = "") -> tuple[dict | None, Outcome | None]:
+                       instruction: str = "", head: str = "") -> tuple[dict | None, Outcome | None]:
     """`(merge-wait dict, None)` or `(None, refusal)` — the part all three rows share."""
     from beeverforge.runtime.temporal import view as tv
     from beeverforge.util.causes import first_message
@@ -2504,7 +2504,8 @@ async def _answer_gate(*, project: str, issue: str, by: Actor, answer: str,
 
     try:
         gate = await tv.answer_merge_gate(client, found.name, issue, answer=answer,
-                                          instruction=instruction, by=str(by))
+                                          instruction=instruction, by=str(by),
+                                          **({"head": head} if head else {}))
     except gate_seal.KeyRefused as exc:
         # THE ANSWER COULD NOT BE SEALED (#742): the job IS waiting, and "not waiting on a merge"
         # would send the person to do again what they just did. The key's own refusal, by name.
@@ -2550,7 +2551,8 @@ async def _answer_gate(*, project: str, issue: str, by: Actor, answer: str,
     return gate, None
 
 
-async def _merge(*, project: str, issue: str, by: Actor, comment: str = "") -> Outcome:
+async def _merge(*, project: str, issue: str, by: Actor, comment: str = "",
+                 head: str = "") -> Outcome:
     """Land the PR a human-gated job is waiting on.
 
     TAKES NO `pr` PARAMETER, deliberately. The PR comes from the engine's own gate payload, so
@@ -2559,15 +2561,19 @@ async def _merge(*, project: str, issue: str, by: Actor, comment: str = "") -> O
     SAYS ASKED, NEVER MERGED. The forge can still refuse — branch protection this App cannot
     satisfy — and it reports that by returning False rather than raising, so the only honest
     thing this can claim is that the factory is now landing it. The workflow parks with the
-    reason if the forge says no."""
-    gate, bad = await _answer_gate(project=project, issue=issue, by=by, answer="merge")
+    reason if the forge says no.
+
+    `head` IS THE COMMIT THE ASKER CHECKED, when they name one: the forge merges that commit or
+    refuses, so a push after the check is never merged unread."""
+    gate, bad = await _answer_gate(project=project, issue=issue, by=by, answer="merge",
+                                   **({"head": head} if head else {}))
     if bad:
         return bad
     return done(
         f"#{issue}: merging the PR now — {by} approved it. The card moves to Merged when the "
         f"forge confirms; if branch protection refuses, the job parks and says so.",
         project=project, issue=issue, answer="merge", pr_url=(gate or {}).get("pr_url"),
-        by=str(by), comment=comment[:280])
+        by=str(by), comment=comment[:280], **({"head": head} if head else {}))
 
 
 async def _adjust(*, project: str, issue: str, instruction: str, by: Actor) -> Outcome:
@@ -15155,7 +15161,9 @@ CATALOG: dict[str, ActionSpec] = {
             run=_merge,
             refuses=(NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),
             required=("project", "issue"),
-            optional=("comment",),
+            optional=("comment", "head"),
+            params={"head": "the commit you checked, by its full name: that commit is merged or "
+                            "nothing is; empty merges the branch as it stands"},
             choose_when="when the gates passed and the review did not reject. The DECISION is "
                         "the human's and they have made it by asking; the execution is this "
                         "platform's, with its own credential — so say what you are relying on",
