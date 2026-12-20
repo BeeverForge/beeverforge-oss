@@ -4092,6 +4092,34 @@ def _product_module(name: str, *, by: Actor | None = None):
     return ProductModule(project, via=getattr(by, "via", "") or "api"), project, None
 
 
+def _schedule_requirements(project: str) -> None:
+    """Schedule one publication of `project`'s requirements after a write, off the action's path.
+    NEVER RAISES into the action."""
+    if not project:
+        return
+    try:
+        from beeverforge.observability import requirements_publication
+
+        requirements_publication.schedule_for(project)
+    except Exception as exc:  # noqa: BLE001 — telemetry never fails the write it describes
+        log.warning("BEEVERFORGE_REQUIREMENTS_PUBLICATION project=%s — %s: %s", project,
+                    type(exc).__name__, str(exc)[:160])
+
+
+def _publishes_requirements(action):
+    """Run `action`, then schedule the requirements publication once when it succeeded (#1180)."""
+    import functools
+
+    @functools.wraps(action)
+    async def wrapped(*args, **kwargs):
+        outcome = await action(*args, **kwargs)
+        if getattr(outcome, "ok", False):
+            _schedule_requirements(str(kwargs.get("project") or ""))
+        return outcome
+
+    return wrapped
+
+
 #: THE CODE EACH REFUSAL OF THE PRODUCT MODULE ANSWERS (#908). The keys are the module's closed
 #: vocabulary (`beeverforge.product.authoring.REFUSALS`), written here as words so this module does
 #: not import the product role on every front end's import path; the family test
@@ -4294,48 +4322,13 @@ async def _product_status(*, project: str, by: Actor) -> Outcome:
 
 
 async def _filed_by_requirement(proj) -> tuple[dict[int, dict], dict]:
-    """What was filed for each requirement (#488) — the cards citing it, from the board, and the
-    fronts its last breakdown left out (#564), from the ledger — and the row of a requirement
-    with neither. COUNTS, NEVER THE BREAKDOWN'S SENTENCES: those were told to the conversation
-    that asked for the breakdown, and pasted onto the row they were hundreds of words nobody could
-    act on. Each front left out travels as its whole title and its short cause
-    (`unfiled.left_out`), so the reason stays one click away on the row.
-
-    A board or a ledger that cannot be read costs its own column, never the list: the cards come
-    back as `None` (the page says they could not be read), the fronts left out as none."""
+    """What was filed for each requirement (#488) — the shared read in `product/filed.py`, run
+    off the event loop. The live list and the published row read the same function."""
     import asyncio
 
-    from beeverforge.product import board, unfiled
-    from beeverforge.product.filed import filed_for, nothing_filed
+    from beeverforge.product.filed import filed_by_requirement
 
-    try:
-        left_out = await asyncio.to_thread(unfiled.left_out, proj)
-    except Exception:  # the list stands without the not-filed counts, and the log says why
-        log.warning("the fronts not filed for %s could not be read", proj.name, exc_info=True)
-        left_out = {}
-    try:
-        outcomes = await asyncio.to_thread(unfiled.outcomes, proj)
-    except Exception:  # the list stands without what became of the parts, and the log says why
-        log.warning("what became of the missing parts of %s could not be read", proj.name,
-                    exc_info=True)
-        outcomes = {}
-    tickets, stages = None, {}
-    try:
-        read, error = await asyncio.to_thread(board.read_board, proj, limit=0)
-        if error and not read:
-            # THE BOARD'S OWN SENTENCE IS THE LOG LINE: a project that names no tracker answers
-            # this on every load, and raising it to log it wrote a traceback each time
-            log.warning("the board of %s could not be read, so each requirement's cards are "
-                        "left out of the list: %s", proj.name, error)
-        else:
-            stages = await asyncio.to_thread(board.stages_for, proj, read) if read else {}
-            tickets = read
-    except Exception:  # the list stands without the cards, and the log says why
-        log.warning("the board of %s could not be read, so each requirement's cards are left "
-                    "out of the list", proj.name, exc_info=True)
-        tickets, stages = None, {}
-    return (filed_for(tickets, stages, left_out, outcomes),
-            nothing_filed(None if tickets is None else []))
+    return await asyncio.to_thread(filed_by_requirement, proj)
 
 
 async def _product_requirements(*, project: str, by: Actor) -> Outcome:
@@ -5142,6 +5135,7 @@ async def _product_triage(*, project: str, by: Actor) -> Outcome:
                 measured_on=_measured_on(by))
 
 
+@_publishes_requirements
 async def _product_baseline(*, project: str, by: Actor, yes: object = False) -> Outcome:
     """The brownfield first pass: the whole codebase read and written up as OBSERVATIONS.
 
@@ -7152,6 +7146,7 @@ async def _product_propose(*, project: str, by: Actor, answer: object = None,
     return _write_outcome(result, did="proposed the requirement", project=proj.name)
 
 
+@_publishes_requirements
 async def _product_accept(*, project: str, number: str, by: Actor,
                           yes: object = False, force: object = False) -> Outcome:
     """Turn a written requirement into a PROMISE the factory defends (ADR-0032).
@@ -7582,6 +7577,7 @@ def _the_running_breakdown(number: int, filed: list[dict] | None) -> str:
             f"another, and it filed nothing{f': {detail}' if detail else '.'}")
 
 
+@_publishes_requirements
 async def _product_break_down(*, project: str, number: str, by: Actor,
                               missing: object = None, yes: object = False) -> Outcome:
     """Turn one ACCEPTED requirement into units of work because a person asked for it (#182).
@@ -7741,6 +7737,7 @@ def _the_parts_named(module, proj, requirement, titles: list[str]) -> tuple[str,
     return said, " " + parts_kept(language=lang)
 
 
+@_publishes_requirements
 async def _product_drop(*, project: str, number: str, by: Actor, reason: str = "",
                         yes: object = False) -> Outcome:
     """Drop a proposed requirement, with the reason recorded beside it."""
@@ -9070,6 +9067,7 @@ def _import_source(proj, source: object, *, by: Actor) -> tuple[Path | None, Out
     return candidate, None
 
 
+@_publishes_requirements
 async def _product_import(*, project: str, by: Actor, source: str = "", origin: str = "",
                           token: str = "", yes: object = False) -> Outcome:
     """Import a folder — or an archive of one — of requirements, facts and documents into the
@@ -9138,6 +9136,7 @@ async def _product_import(*, project: str, by: Actor, source: str = "", origin: 
                           landed=list(getattr(result, "landed", []) or []))
 
 
+@_publishes_requirements
 async def _product_file_defect(*, project: str, restated: str, by: Actor, violates: str = "",
                                severity: str = "", yes: object = False) -> Outcome:
     """Register a broken promise as work — classified, citing the requirement it violates.
@@ -10779,6 +10778,7 @@ async def _card_comment(*, project: str, issue: str, message: str, by: Actor) ->
     return done(f"said it on {issue} ({by})", project=proj.name, issue=str(issue))
 
 
+@_publishes_requirements
 async def _product_file_ticket(*, project: str, title: str, by: Actor, body: str = "",
                                yes: object = False) -> Outcome:
     """Open a card as the person described it — no requirement behind it, nothing started."""
