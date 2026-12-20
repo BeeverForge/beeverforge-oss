@@ -631,11 +631,12 @@ project's own, in the registry and never the manifest (the agent edits the manif
   from the repository's history alone: the last 150 first-parent changes of the base branch, with
   dependency and translation bot changes, empty changes and changes of more than 40 files left
   out, and a hot path a file changed in at least 10% of them. The reading is deterministic, calls
-  no model, works for any language and runs no command from the repository. It says in plain words
+  no model, works for any language and runs no command from the repository. It reads the base
+  branch from a checkout already on disk and never fetches a repository. It says in plain words
   how many neighbouring pairs share a file, how often a second lane would have waited on the change
   before it and how often a third lane would have waited on one of the two before it, with hot
-  paths left out too. A history of fewer than 40 changes, or one that cannot be read, says so in
-  the project's language and is never an error. Each number is a deployment setting with the
+  paths left out too. A history shorter than the configured minimum (40 changes by default), or one
+  that cannot be read, says so in the project's language and is never an error. Each number is a deployment setting with the
   script's default: `BEEVERFORGE_LANE_HISTORY_CHANGES` (`150`),
   `BEEVERFORGE_LANE_HISTORY_LOOK_BACK` (`400`), `BEEVERFORGE_LANE_HISTORY_MAX_FILES` (`40`),
   `BEEVERFORGE_LANE_HISTORY_MIN_CHANGES` (`40`) and `BEEVERFORGE_LANE_HOT_SHARE` (`0.10`). A

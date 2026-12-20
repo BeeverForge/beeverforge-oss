@@ -6,8 +6,10 @@ empty changes, and changes of more than 40 files. The files of each change are c
 of the next one and the one after, as the script does, and a hot path is a file changed in at least
 10% of the changes. Fewer than 40 changes is too little history, which is said and is never an
 error. It is deterministic, calls no model, works for any language, and runs no command from the
-repository: only `git log` and `git diff --name-only`, through `gitowner.run_git` as the
-repository's owner, hooks off and with no external diff.
+repository: one `git log` with each change's names against its first parent, through
+`gitowner.run_git` as the repository's owner, hooks off and with no external diff. It reads the
+base branch, never whichever branch happens to be checked out, and a project registered by clone
+URL reads only a checkout already on disk — it never fetches or asks for a token.
 
 THE PLAIN WORDS ARE THE POINT. For an operator deciding whether to raise a project's `lane`: how
 many of the neighbouring pairs hold share a file, how often a second lane would have waited on the
@@ -24,16 +26,19 @@ exactly as it did.
 
 from __future__ import annotations
 
+import copy
 import logging
 import os
 import re
 import subprocess
+import time
 from collections import Counter
 from collections.abc import Collection, Sequence
 from pathlib import Path
 from typing import NamedTuple
 
 from beeverforge import gitowner, gitpin
+from beeverforge.util.bounded import BoundedDict
 
 log = logging.getLogger("beeverforge.lanes.history")
 
@@ -63,9 +68,13 @@ HOT_LIST_CAP = 20
 #: One git call of the reading may take this long; past it the history cannot be read and says so.
 GIT_TIMEOUT = 60
 
-#: What git says when a read names HEAD on a branch with no commit yet.
-_UNBORN_WORDS = ("does not have any commits yet", "unknown revision",
-                 "ambiguous argument 'HEAD'")
+#: How long one reading is kept before the panel asks git again: a reading is a snapshot of the
+#: repository's history, not a live gauge, and the panel asks for it on every metrics read.
+READING_TTL_S = 60.0
+#: One entry per project, checkout, branch, language and settings this process has read; bounded
+#: by the registry's projects and their checkouts, never by requests.
+_READINGS: BoundedDict[tuple, tuple[float, dict]] = BoundedDict(128)
+_clock = time.monotonic
 
 _METRIC_KEYS = ("pairs", "pairs_shared", "file", "file_without_hot", "second_lane",
                 "second_lane_changes", "second_lane_waiting", "third_lane", "third_lane_changes",
@@ -139,6 +148,11 @@ def settings() -> Settings:
     return _settings_from_env()
 
 
+def forget_readings() -> None:
+    """Drop the cached readings, so the next call reads its repository again."""
+    _READINGS.clear()
+
+
 # ── what it says ────────────────────────────────────────────────────────────────────────────────
 
 def _say(key: str, language, **params: object) -> str:
@@ -190,6 +204,11 @@ def _pct(hits: int, total: int) -> int:
     return 100 * hits // total if total else 0
 
 
+def _share_text(share: float, language) -> str:
+    text = f"{share * 100:g}"
+    return text.replace(".", ",") if (language or "").lower().startswith("pt") else text
+
+
 def from_changes(changes: Sequence[Collection[str]], *, project: str = "", language=None,
                  settings: Settings | None = None) -> dict:
     """The block for `changes` — each change's paths, in chronological order, oldest first. Pure:
@@ -232,11 +251,11 @@ def from_changes(changes: Sequence[Collection[str]], *, project: str = "", langu
                       key=lambda pair: (-pair[1], pair[0]))
     hot_paths = [{"path": path, "changes": count} for path, count in hot_rows[:HOT_LIST_CAP]]
     hot_more = max(0, len(hot_rows) - HOT_LIST_CAP)
-    share_pct = f"{limits.hot_share * 100:g}"
+    share_pct = _share_text(limits.hot_share, language)
     if hot_rows:
         named = ", ".join(f"{path} ({count})" for path, count in hot_rows[:3])
         if len(hot_rows) > 3:
-            named += f" and {len(hot_rows) - 3} more"
+            named += _say("hot.more", language, n=len(hot_rows) - 3)
         hot_said = _say("hot", language, hot=len(hot_rows), files=len(counts), share=share_pct,
                         names=named)
     else:
@@ -290,7 +309,7 @@ def _run(repo: Path | str, args: Sequence[str]) -> tuple[str | None, tuple[str, 
         return None, ("unread", str(exc))
     if done.returncode != 0:
         said = _git_said(done)
-        if any(word in said for word in _UNBORN_WORDS):
+        if gitowner._no_commits_yet(repo, said):
             return None, ("no_commits", "")
         if not gitowner.is_repository(repo):
             return None, ("not_repo", "")
@@ -298,41 +317,122 @@ def _run(repo: Path | str, args: Sequence[str]) -> tuple[str | None, tuple[str, 
     return done.stdout or "", ("", "")
 
 
-def _kept_changes(repo: Path | str, limits: Settings) -> tuple[list[set[str]] | None,
-                                                               tuple[str, str]]:
-    """The last `changes` kept changes of the repository's first-parent history, newest first, or
-    `(None, cause)` when git could not be read."""
-    out, why = _run(repo, ["log", "HEAD", "--first-parent", "--no-color", "--no-ext-diff",
-                           "--format=%H|%P|%an", f"--max-count={limits.look_back}"])
+def _refs_dirs(repo: Path | str) -> tuple[Path, ...]:
+    """The `.git` directories holding the repository's refs, its own and a linked worktree's
+    common one, without running git."""
+    try:
+        found = gitowner._repository_at(str(repo))
+    except OSError:
+        return ()
+    if not found:
+        return ()
+    git_dir = found[1]
+    dirs = [git_dir]
+    try:
+        common = (git_dir / "commondir").read_text(encoding="utf-8").strip()
+    except OSError:
+        common = ""
+    if common:
+        path = Path(common)
+        if not path.is_absolute():
+            path = (git_dir / path).resolve()
+        if path not in dirs:
+            dirs.append(path)
+    return tuple(dirs)
+
+
+def _ref_value(dirs: Sequence[Path], ref: str) -> str:
+    """What `ref` names in `dirs`: a loose ref's text, else its `packed-refs` entry, else `""`."""
+    for directory in dirs:
+        try:
+            text = (directory / ref).read_text(encoding="utf-8", errors="replace").strip()
+        except OSError:
+            continue
+        if text:
+            return text
+    for directory in dirs:
+        try:
+            lines = (directory / "packed-refs").read_text(encoding="utf-8",
+                                                          errors="replace").splitlines()
+        except OSError:
+            continue
+        for line in lines:
+            if not line or line.startswith(("#", "^")):
+                continue
+            sha, _, name = line.partition(" ")
+            if name.strip() == ref:
+                return sha
+    return ""
+
+
+def _base_revision(repo: Path | str, branch: str = "") -> str:
+    """The revision the reading starts from: a base branch the caller named, else the repository's
+    own default branch (`refs/remotes/origin/HEAD`, else `main` or `master`), never whichever
+    branch happens to be checked out. `HEAD` only when the repository names no default branch."""
+    dirs = _refs_dirs(repo)
+    if branch:
+        if branch.startswith("refs/"):
+            return branch
+        if _ref_value(dirs, f"refs/heads/{branch}"):
+            return f"refs/heads/{branch}"
+        if _ref_value(dirs, f"refs/remotes/origin/{branch}"):
+            return f"refs/remotes/origin/{branch}"
+        return branch
+    origin_head = _ref_value(dirs, "refs/remotes/origin/HEAD")
+    if origin_head.startswith("ref:"):
+        target = origin_head.split(":", 1)[1].strip()
+        if target.startswith("refs/heads/"):
+            name = target[len("refs/heads/"):]
+            if _ref_value(dirs, f"refs/heads/{name}"):
+                return f"refs/heads/{name}"
+            if _ref_value(dirs, f"refs/remotes/origin/{name}"):
+                return f"refs/remotes/origin/{name}"
+            return target
+    for name in ("main", "master"):
+        if _ref_value(dirs, f"refs/heads/{name}"):
+            return f"refs/heads/{name}"
+    return "HEAD"
+
+
+def _kept_changes(repo: Path | str, limits: Settings,
+                  branch: str = "") -> tuple[list[set[str]] | None, tuple[str, str]]:
+    """The last `changes` kept changes of the base branch's first-parent history, newest first, or
+    `(None, cause)` when git could not be read. One `git log` gives each commit's changed names
+    against its first parent, so a reading is one read of git and not one call per commit."""
+    rev = _base_revision(repo, branch)
+    out, why = _run(repo, ["log", rev, "--first-parent", "-m", "--name-only",
+                           "--no-renames", "--no-ext-diff", "--no-color", "-z",
+                           "--format=%x1e%H|%P|%an%x1f", f"--max-count={limits.look_back}"])
     if out is None:
         return None, why
     kept: list[set[str]] = []
-    for line in out.splitlines():
+    for chunk in out.split("\x1e")[1:]:
         if len(kept) >= limits.changes:
             break
-        parts = line.split("|", 2)
+        header, _, rest = chunk.partition("\x1f")
+        parts = header.split("|", 2)
         if len(parts) < 3:
             continue
-        sha, parents, author = parts
+        _sha, parents, author = parts
         if not parents.strip() or BOT.search(author):
             continue
-        parent = parents.split()[0]
-        diff, why = _run(repo, ["diff", "--name-only", "--no-renames", "--no-ext-diff", "-z",
-                                parent, sha])
-        if diff is None:
-            return None, why
-        files = {path for path in diff.split("\0") if path}
+        if rest.startswith("\x00\n"):
+            rest = rest[3:]
+        elif rest.startswith("\x00"):
+            rest = rest[1:]
+        files = {path for path in rest.split("\x00") if path}
         if 1 <= len(files) <= limits.max_files:
             kept.append(files)
     return kept, ("", "")
 
 
 def from_repository(repo: Path | str, *, project: str = "", language=None,
-                    settings: Settings | None = None) -> dict:
-    """The block read from the repository at `repo`. Never raises for a history that is short or
-    cannot be read: it answers with a sentence. `project` and `language` decide the sentences."""
+                    settings: Settings | None = None, branch: str = "") -> dict:
+    """The block read from the repository at `repo`, from `branch` when named and otherwise from
+    the repository's own default branch. Never raises for a history that is short or cannot be
+    read: it answers with a sentence. `project` and `language` decide the sentences."""
     limits = settings or _settings_from_env()
-    kept, (key, cause) = _kept_changes(repo, limits)
+    kept, (key, cause) = _kept_changes(repo, limits, branch)
     if kept is None:
         if key == "unread":
             log.warning("BEEVERFORGE_LANE_HISTORY_UNREAD project=%s (%s)", project, cause)
@@ -376,16 +476,42 @@ def reading(subject, *, language=None, repo_path: Path | str | None = None,
         if repo_path is not None:
             repo: Path | str = Path(repo_path)
         else:
-            from beeverforge.factory import resolve_repo_path
+            from beeverforge.factory import looks_like_a_clone_url
 
-            repo = resolve_repo_path(project)
+            raw = str(getattr(project, "repo_path", "") or "").strip()
+            if looks_like_a_clone_url(raw):
+                from beeverforge.runtime.repo_cache import RepoCache
+
+                served = RepoCache().root / name
+                if not gitowner.is_repository(served):
+                    return _unreadable(name, language, "not_cached", settings=limits)
+                repo = served
+            else:
+                from beeverforge.factory import resolve_repo_path
+
+                repo = resolve_repo_path(project)
     except Exception as exc:  # noqa: BLE001 — never an error for a missing checkout
         log.warning("BEEVERFORGE_LANE_HISTORY_UNREAD project=%s (%s)", name, str(exc)[:160])
         if isinstance(exc, NoCodeYet):
             return _unreadable(name, language, "no_code", settings=limits)
         return _unreadable(name, language, "unread", settings=limits, cause=str(exc)[:160])
+    branch = ""
     try:
-        return from_repository(repo, project=name, language=language, settings=limits)
+        from beeverforge.loader import load_manifest_base_branch
+
+        branch = load_manifest_base_branch(project, default="")
+    except Exception as exc:  # noqa: BLE001 — a base branch nobody could name is the default
+        log.warning("BEEVERFORGE_LANE_HISTORY_BRANCH project=%s (%s)", name, str(exc)[:160])
+    key = (name, str(repo), branch, language, limits)
+    now = _clock()
+    hit = _READINGS.get(key)
+    if hit is not None and now - hit[0] < READING_TTL_S:
+        return copy.deepcopy(hit[1])
+    try:
+        got = from_repository(repo, project=name, language=language, settings=limits,
+                              branch=branch)
     except Exception as exc:  # noqa: BLE001 — the reading is always an answer
         log.warning("BEEVERFORGE_LANE_HISTORY_UNREAD project=%s (%s)", name, str(exc)[:160])
         return _unreadable(name, language, "unread", settings=limits, cause=str(exc)[:160])
+    _READINGS[key] = (now, copy.deepcopy(got))
+    return got

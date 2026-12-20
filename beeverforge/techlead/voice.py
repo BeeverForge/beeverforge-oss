@@ -1519,6 +1519,9 @@ LANE_HISTORY: dict[str, dict[str, str]] = {
               "changes: {names}.",
         "pt-BR": "{hot} de {files} arquivos são caminhos quentes, alterados em pelo menos "
                  "{share}% das mudanças: {names}."},
+    "hot.more": {
+        "en": " and {n} more",
+        "pt-BR": " e mais {n}"},
     "hot.none": {
         "en": "No file is a hot path: none changed in at least {share}% of the changes.",
         "pt-BR": "Nenhum arquivo é um caminho quente: nenhum foi alterado em pelo menos {share}% "
@@ -1542,6 +1545,11 @@ LANE_HISTORY: dict[str, dict[str, str]] = {
     "not_repo": {
         "en": "The repository is not a git checkout, so its history could not be read.",
         "pt-BR": "O repositório não é um checkout do git, então seu histórico não pôde ser lido."},
+    "not_cached": {
+        "en": "The repository has not been fetched to this machine yet, so there is no history "
+              "to read.",
+        "pt-BR": "O repositório ainda não foi buscado para esta máquina, então não há histórico "
+                 "para ler."},
     "git_missing": {
         "en": "`git` is not on this machine's PATH, so the repository's history could not be read.",
         "pt-BR": "O `git` não está no PATH desta máquina, então o histórico do repositório não "

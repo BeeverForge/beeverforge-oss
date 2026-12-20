@@ -39,6 +39,7 @@ ENV_VARS = (lane_history.ENV_CHANGES, lane_history.ENV_LOOK_BACK, lane_history.E
 def _the_scripts_defaults(monkeypatch):
     for name in ENV_VARS:
         monkeypatch.delenv(name, raising=False)
+    lane_history.forget_readings()
 
 
 def _settings(**kw) -> lane_history.Settings:
@@ -182,6 +183,28 @@ def test_what_it_says_is_plain_words_in_english_and_portuguese():
             assert block["said"][key], key
 
 
+def test_the_hot_paths_sentence_is_in_portuguese_beyond_three_paths():
+    changes = [{"a", "b", "c", "d"} for _ in range(4)]
+    en = lane_history.from_changes(changes, project="shop", language="en",
+                                   settings=_settings(hot_share=0.10))
+    pt = lane_history.from_changes(changes, project="shop", language="pt-BR",
+                                   settings=_settings(hot_share=0.10))
+
+    assert "and 1 more" in en["said"]["hot"]
+    assert " and " not in pt["said"]["hot"] and "e mais 1" in pt["said"]["hot"]
+
+
+def test_the_hot_share_is_written_with_the_languages_decimal_point():
+    changes = [{"a"} for _ in range(8)]
+    en = lane_history.from_changes(changes, project="shop", language="en",
+                                   settings=_settings(hot_share=0.125))
+    pt = lane_history.from_changes(changes, project="shop", language="pt-BR",
+                                   settings=_settings(hot_share=0.125))
+
+    assert "12.5%" in en["said"]["hot"]
+    assert "12,5%" in pt["said"]["hot"]
+
+
 # ── the git half: the script's filters, its first parent and the helpers it calls git by ─────────
 
 def test_history_is_read_from_the_first_parent_leaving_out_bots_huge_and_empty_changes(
@@ -223,6 +246,8 @@ def test_git_is_called_as_the_owner_with_hooks_off_and_no_external_diff(monkeypa
         if args[0] == "diff":
             assert "--no-ext-diff" in args, args
     assert any(args[0] == "log" and "--first-parent" in args for _, args, _ in seen)
+    assert [args[0] for _, args, _ in seen] == ["log"], "a reading is one git log, not a call per change"
+    assert "--no-ext-diff" in seen[0][1]
 
 
 def test_an_unreadable_or_short_history_is_said_and_never_raises(git_bed, tmp_path):
@@ -249,6 +274,32 @@ def test_an_unreadable_or_short_history_is_said_and_never_raises(git_bed, tmp_pa
                                          settings=lane_history.Settings())
     assert (short["readable"], short["enough"], short["reason"]) == (True, False, "too_short")
     assert "Only 0 changes" in short["said"]["headline"]
+
+
+def test_a_failed_read_with_head_present_is_unread_not_no_commits(git_bed, tmp_path):
+    repo = the_git_bed.a_repository_with_a_lane_history(git_bed, tmp_path / "shop")
+
+    got = lane_history.from_repository(repo, project="shop", language="en",
+                                       settings=lane_history.Settings(), branch="no-such-base")
+
+    assert got["readable"] is False
+    assert "no commits" not in got["said"]["headline"]
+    assert "could not be read" in got["said"]["headline"]
+
+
+def test_a_local_project_reads_the_base_branch_not_the_feature_branch_checked_out(git_bed,
+                                                                                  tmp_path):
+    repo = the_git_bed.a_repository_with_a_lane_history(git_bed, tmp_path / "shop")
+    the_git_bed._git(repo, "checkout", "-q", "-b", "feature")
+    (repo / "feature.txt").write_text("feature\n")
+    the_git_bed._git(repo, "add", "-A")
+    the_git_bed._git(repo, "commit", "-q", "-m", "feature")
+    project = SimpleNamespace(name="shop", repo_path=str(repo), language="en", lane=1)
+
+    got = lane_history.reading(project)
+
+    assert got["readable"] and got["enough"], got
+    assert got["changes"] == 41, "the reading took the feature branch's history, not the base's"
 
 
 def test_no_project_is_said_and_never_raises():
@@ -285,6 +336,33 @@ def test_reading_a_project_uses_the_served_checkout_and_never_raises(monkeypatch
     assert "the repository could not be read" in bad["said"]["headline"]
 
 
+def test_a_url_project_reads_an_existing_checkout_and_never_fetches(monkeypatch, git_bed,
+                                                                     tmp_path):
+    cache = tmp_path / "cache"
+    the_git_bed.a_repository_with_a_lane_history(git_bed, cache / "shop")
+    monkeypatch.setenv("BEEVERFORGE_REPO_CACHE", str(cache))
+    project = Project(name="shop", repo_path="https://example.invalid/o/shop.git",
+                      language="en", tracker=ProviderRef(kind="local", repo="shop", options={}))
+    asked = []
+
+    def refused(*_a, **_kw):
+        asked.append(True)
+        raise AssertionError("a panel read fetched the repository")
+
+    monkeypatch.setattr("beeverforge.factory.resolve_repo_path", refused)
+
+    got = lane_history.reading(project)
+
+    assert not asked and got["readable"] and got["enough"], got
+    assert got["changes"] == 41
+    missing = Project(name="gone", repo_path="https://example.invalid/o/gone.git", language="en",
+                      tracker=ProviderRef(kind="local", repo="gone", options={}))
+    absent = lane_history.reading(missing)
+
+    assert not asked and absent["readable"] is False
+    assert "has not been fetched" in absent["said"]["headline"]
+
+
 # ── the two surfaces: one function's answer, in the command and on the panel ─────────────────────
 
 def test_the_cli_json_is_the_dashboards_block_and_carries_the_reading(registered):
@@ -305,6 +383,24 @@ def test_the_cli_says_the_reading_in_plain_words(registered):
     assert "third lane would have waited" in printed.stdout
     assert "hot path" in printed.stdout
     assert "hot.txt" in printed.stdout
+
+
+def test_the_panel_does_not_run_git_on_every_request(monkeypatch, registered):
+    calls = []
+    real = gitowner.run_git
+
+    def spy(path, args, **kw):
+        calls.append(list(args))
+        return real(path, args, **kw)
+
+    monkeypatch.setattr(gitowner, "run_git", spy)
+    lane_history.forget_readings()
+
+    assert _api("shop")["autonomy"]["lane_history"]["changes"] == 41
+    first = len(calls)
+    assert first == 1
+    assert _api("shop")["autonomy"]["lane_history"]["changes"] == 41
+    assert len(calls) == first
 
 
 def test_a_short_or_unreadable_history_on_the_command_is_said_and_exits_zero(monkeypatch, tmp_path,
