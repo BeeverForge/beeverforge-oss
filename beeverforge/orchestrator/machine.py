@@ -151,6 +151,12 @@ _SETUP_TIMEOUT = 1800
 #: and to the same place.
 _CENSUS_TIMEOUT = 300
 _VALIDATION_TIMEOUT = 1800
+#: WHEN THE ATTENDED DRIVER READS A PINNED MERGE IT REQUESTED IN HAND (#1303): a fixed schedule
+#: adding to about a minute, not a `monotonic` deadline, so a test that patches `time.sleep`
+#: finishes at once. Azure DevOps completes asynchronously (the PATCH answered `active` and the
+#: pull request read `completed` six seconds later), so one read straight after the request would
+#: call a merge that is still landing a failure.
+_MERGE_LANDING_WAITS = (0, 5, 10, 15, 30)
 _E2E_POLL = 15  # seconds between polls of the dispatched e2e run (ADR-0008)
 _E2E_TIMEOUT = 1500  # give up watching the e2e run after ~25min (a stuck run reports, not hangs)
 _E2E_MAX_ERRORS = 5  # consecutive poll failures before we stop and report the REAL error
@@ -6924,19 +6930,34 @@ class JobRunner:
                                       "when the forge reads it clean", url=pr)
             self._set_state(ticket, JobState.PR_OPEN, needs_person=False)
             return None
-        if merge_in_hand and not self.forge.pr_merged(pr=pr):
-            return self._hold(
-                ticket, owner,
-                f"PR {pr} merge was requested at the commit that was checked ({head[:12]}) and "
-                f"the forge has not completed it yet — check the pull request and continue the "
-                f"card.",
-                JobState.ON_HOLD, branch=branch, pr_url=pr,
-            )
-        # merge_pr either merged NOW (CI green / no required checks) or ARMED auto-merge
-        # (required CI still pending). Only claim MERGED when it truly is; otherwise hand the
-        # durable workflow the CI-watch/repair/merge loop (ADR-0004) — a red CI gets fixed,
-        # not left armed forever.
-        merged = self.forge.pr_merged(pr=pr)
+        merged = False
+        if merge_in_hand:
+            # A FORGE THAT COMPLETES ASYNCHRONOUSLY IS READ AGAIN, NOT ONCE (#1303): Azure DevOps
+            # answers the completion request `active` and reads `completed` seconds later
+            # (measured), so a single read straight after it would call a merge still landing a
+            # failure. A few reads over at most a minute; a refusal raised above still holds.
+            for wait in _MERGE_LANDING_WAITS:
+                if wait:
+                    time.sleep(wait)
+                if self.forge.pr_merged(pr=pr):
+                    merged = True
+                    break
+            if not merged:
+                # THE REQUEST STANDS AND THE FORGE IS COMPLETING IT: as before a pinned merge
+                # existed, an accepted merge ends PR_OPEN, never ON_HOLD, and asks nobody.
+                self._landed(ticket, "armed", pr=pr, base=base)
+                self._emit(ticket, "pr", "merge requested at the checked commit — awaiting "
+                                          "the forge to complete it", url=pr)
+                result.state = JobState.PR_OPEN
+                result.auto_merge = True
+                self._set_state(ticket, JobState.PR_OPEN, needs_person=False)
+                return None
+        else:
+            # merge_pr either merged NOW (CI green / no required checks) or ARMED auto-merge
+            # (required CI still pending). Only claim MERGED when it truly is; otherwise hand the
+            # durable workflow the CI-watch/repair/merge loop (ADR-0004) — a red CI gets fixed,
+            # not left armed forever.
+            merged = self.forge.pr_merged(pr=pr)
         self._landed(ticket, "merged" if merged else "armed", pr=pr, base=base)
         if merged:
             self._emit(ticket, "pr", "auto-merge complete", url=pr)

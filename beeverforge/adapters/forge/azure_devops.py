@@ -1376,8 +1376,9 @@ class AzureReposForge(ForgeAdapter):
             })
 
     def force_merge_pinned(self, *, pr: str, head: str) -> None:
-        """Complete the pull request at `head` with a bypass reason — refused by the service when
-        the source moved past `head`."""
+        """Complete the pull request at `head` with the merge watch's own bypass reason — every
+        required check passed on this commit, not a person's instruction (#1303). Refused by the
+        service when the source moved past `head`."""
         if not head:
             raise RuntimeError(f"no head commit to pin the merge of {pr} to — not merged")
         client = self._client()
@@ -1388,7 +1389,8 @@ class AzureReposForge(ForgeAdapter):
             "status": "completed",
             "lastMergeSourceCommit": {"commitId": head},
             "completionOptions": self._completion_options(
-                bypass="merged by the delivery platform on an operator's explicit instruction"),
+                bypass="merged by the delivery platform's merge watch: every required check "
+                       "passed on this commit"),
         })
 
     def force_merge(self, *, pr: str) -> None:

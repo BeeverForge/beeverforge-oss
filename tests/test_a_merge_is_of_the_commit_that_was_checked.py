@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import subprocess
+import time
 import uuid
 from types import SimpleNamespace
 
@@ -25,7 +26,7 @@ from temporalio.worker import Worker
 from beeverforge import gate_seal
 from beeverforge.adapters.forge.github import GitHubForge
 from beeverforge.adapters.forge.local import LocalForge
-from beeverforge.contracts import JobState, Manifest, RunResult
+from beeverforge.contracts import AgentRunResult, JobState, Manifest, RunResult
 from beeverforge.contracts.checks import REPAIR, WAIT, CiDecision
 from beeverforge.contracts.run import PassAccount
 from beeverforge.runtime.temporal import view
@@ -303,6 +304,28 @@ def test_azure_devops_pins_a_force_merge_to_the_checked_commit():
     assert body["completionOptions"]["bypassReason"]
 
 
+def test_azure_devops_records_the_merge_watch_s_reason_and_the_operator_s_for_a_person():
+    """The self-heal's pinned merge and a person's merge are both recorded past the policies, each
+    with its own true reason: the watch's checks passed on that commit, or a person said so."""
+    watch = forge({"GET git/pullrequests/1": PR_MERGED,
+                   "PATCH git/repositories/fx-ado/pullrequests/1": {}})
+    watch.force_merge_pinned(pr="1", head=HEAD)
+    person = forge({"GET git/pullrequests/1": PR_MERGED,
+                    "PATCH git/repositories/fx-ado/pullrequests/1": {}})
+    person.force_merge(pr="1")
+
+    watched = watch.fake.body_for(
+        "PATCH", "git/repositories/fx-ado/pullrequests/1")["completionOptions"]
+    theirs = person.fake.body_for(
+        "PATCH", "git/repositories/fx-ado/pullrequests/1")["completionOptions"]
+    assert watched["bypassPolicy"] is True and theirs["bypassPolicy"] is True
+    assert "merge watch" in watched["bypassReason"]
+    assert "every required check passed on this commit" in watched["bypassReason"]
+    assert theirs["bypassReason"] == (
+        "merged by the delivery platform on an operator's explicit instruction")
+    assert watched["bypassReason"] != theirs["bypassReason"]
+
+
 # ── the job's own merge ─────────────────────────────────────────────────────────────────────────
 
 repo = skeleton.repo
@@ -412,6 +435,109 @@ def test_a_job_with_no_durable_watch_merges_the_checked_commit_in_hand(repo, tmp
 
     assert got.state is JobState.DONE
     assert len(asked) == 1 and len(asked[0]) == 40
+
+
+def test_a_merge_completing_asynchronously_is_read_again_until_it_lands(repo, tmp_path, monkeypatch):
+    """Azure DevOps completes asynchronously: the attended driver reads `pr_merged` again over a
+    bounded time and ends merged when it turns True, not held on a single early read."""
+    reads, slept, asked = [], [], []
+
+    class Forge(skeleton.FakeForge):
+        arms_a_named_head = False
+        pins_its_merge_at_once = True
+
+        def merge_pr(self, *, pr, head="", **more):
+            asked.append(head)
+
+        def pr_merged(self, *, pr):
+            reads.append("read")
+            return len(reads) >= 3
+
+    from beeverforge.orchestrator import machine as orchestrator_machine
+
+    monkeypatch.setattr(orchestrator_machine, "time",
+                        SimpleNamespace(sleep=slept.append, monotonic=time.monotonic))
+    runner = skeleton._runner(
+        repo, skeleton.FakeTracker(skeleton._sizing_ticket_id("#30")),
+        Manifest(merge_policy="auto", validate={"test": "true", "security": "true"}), tmp_path,
+        forge=Forge())
+    runner.merge_watch = False
+
+    got = runner.run("#30")
+
+    assert got.state is JobState.DONE
+    assert len(asked) == 1 and len(asked[0]) == 40
+    assert len(reads) >= 3
+    assert slept, "the job read the async completion without waiting between reads"
+
+
+def test_a_pinned_merge_still_completing_ends_pr_open_and_asks_nobody(repo, tmp_path, monkeypatch):
+    """Still not merged after the bounded reads and not refused: the completion request stands,
+    the job ends PR_OPEN as before a pinned merge existed, never ON_HOLD and asking nobody."""
+    reads, slept, asked = [], [], []
+
+    class Forge(skeleton.FakeForge):
+        arms_a_named_head = False
+        pins_its_merge_at_once = True
+
+        def merge_pr(self, *, pr, head="", **more):
+            asked.append(head)
+
+        def pr_merged(self, *, pr):
+            reads.append("read")
+            return False
+
+    from beeverforge.orchestrator import machine as orchestrator_machine
+
+    monkeypatch.setattr(orchestrator_machine, "time",
+                        SimpleNamespace(sleep=slept.append, monotonic=time.monotonic))
+    tracker = skeleton.FakeTracker(skeleton._sizing_ticket_id("#30"))
+    runner = skeleton._runner(
+        repo, tracker,
+        Manifest(merge_policy="auto", validate={"test": "true", "security": "true"}), tmp_path,
+        forge=Forge())
+    runner.merge_watch = False
+
+    got = runner.run("#30")
+
+    assert got.state is JobState.PR_OPEN and got.auto_merge is True
+    assert got.state is not JobState.ON_HOLD
+    assert len(asked) == 1 and len(asked[0]) == 40
+    assert len(reads) > 3 and sum(slept) <= 60
+    assert tracker.comments == [] and tracker.assign_history == [], "the job asked somebody"
+
+
+@pytest.mark.parametrize("human", [False, True], ids=["ci repair", "a person's adjust"])
+def test_a_real_repair_pass_records_the_head_it_pushed_on_its_pass_account(repo, tmp_path, human):
+    """`JobRunner.repair_ci` writes `PassAccount.head` for a CI repair and for an adjust pass
+    (`human=True`): the head the pass pushed, read from the branch, not a mocked account."""
+    _git("checkout", "-q", "-b", "beeverforge/9", cwd=repo)
+    (repo / "broken.py").write_text("x\n")
+    _git("add", "-A", cwd=repo)
+    _git("commit", "-qm", "wip", cwd=repo)
+    _git("push", "-qu", "origin", "beeverforge/9", cwd=repo)
+    _git("checkout", "-q", "main", cwd=repo)
+    _git("branch", "-D", "beeverforge/9", cwd=repo)
+
+    class _Agent:
+        def execute(self, *, sandbox, workspace, context):
+            raise AssertionError("a repair pass called execute")
+
+        def repair(self, *, sandbox, workspace, context, failure_log):
+            (workspace.path / "fixed.py").write_text("FIXED = True\n")
+            return AgentRunResult(ok=True, summary="fixed", cost_usd=0.01, actions=[])
+
+    runner = skeleton._runner(
+        repo, skeleton.FakeTracker(skeleton._sizing_ticket_id("#9")),
+        Manifest(validate={"test": "true"}), tmp_path, agent=_Agent())
+    got = runner.repair_ci(
+        "#9", "make the button blue" if human else "CI failed: test_x broke",
+        pr_url="https://forge/pr/1", human=human)
+
+    pushed = _git("rev-parse", "beeverforge/9", cwd=repo.parent / "origin.git")
+    assert got.state is JobState.PR_OPEN, got.note
+    assert [p.kind for p in got.agent_passes] == ["adjust" if human else "CI repair"]
+    assert [p.head for p in got.agent_passes] == [pushed]
 
 
 @pytest.mark.whole_tree

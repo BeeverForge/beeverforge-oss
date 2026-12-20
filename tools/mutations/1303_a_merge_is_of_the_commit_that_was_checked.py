@@ -272,4 +272,39 @@ MUTATIONS = [
      "                            return held",
      "                            self._refused_merge = None\n"
      "                            return held"),
+
+    ("an asynchronous pinned merge is read only once by the attended driver", MACHINE,
+     "            for wait in _MERGE_LANDING_WAITS:\n"
+     "                if wait:\n"
+     "                    time.sleep(wait)\n"
+     "                if self.forge.pr_merged(pr=pr):\n"
+     "                    merged = True\n"
+     "                    break\n",
+     "            for wait in (0,):\n"
+     "                if wait:\n"
+     "                    time.sleep(wait)\n"
+     "                if self.forge.pr_merged(pr=pr):\n"
+     "                    merged = True\n"
+     "                    break\n"),
+
+    ("a pinned merge still completing ends ON_HOLD instead of PR_OPEN", MACHINE,
+     "                result.state = JobState.PR_OPEN\n"
+     "                result.auto_merge = True\n"
+     "                self._set_state(ticket, JobState.PR_OPEN, needs_person=False)\n"
+     "                return None\n",
+     "                result.state = JobState.ON_HOLD\n"
+     "                result.auto_merge = True\n"
+     "                self._set_state(ticket, JobState.ON_HOLD, needs_person=False)\n"
+     "                return None\n"),
+
+    ("the pinned self-heal's merge is recorded as an operator's explicit instruction", AZURE,
+     "                bypass=\"merged by the delivery platform's merge watch: every required check \"\n"
+     "                       \"passed on this commit\"),\n",
+     "                bypass=\"merged by the delivery platform on an operator's explicit instruction\"),\n"),
+
+    ("a real repair pass records no head on its pass account", MACHINE,
+     "                kind=\"adjust\" if human else \"CI repair\", words=_pass_words(rep),\n"
+     "                head=self._head(ws))]\n",
+     "                kind=\"adjust\" if human else \"CI repair\", words=_pass_words(rep),\n"
+     "                head=\"\")]\n"),
 ]
