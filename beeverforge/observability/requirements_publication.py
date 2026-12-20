@@ -73,7 +73,7 @@ class Snapshot:
 
 
 def _slim_cards(cards: list) -> list[dict]:
-    """The cards a consumer needs: `ref`, `stage` and `closed` — no title (the board publishes it)."""
+    """The cards a consumer needs: `ref`, `stage` and `closed` — no title (the board has it)."""
     out = []
     for card in cards:
         if isinstance(card, dict):
@@ -310,7 +310,8 @@ def publish_project(project, *, after_action: bool = False, sink: object | None 
             return _read_snapshot(project)
 
         return publish_round(
-            name, read=read, sink=sink, state_path=project_memory_dir(project) / "requirements.json",
+            name, read=read, sink=sink,
+            state_path=project_memory_dir(project) / "requirements.json",
             clock=clock or (lambda: datetime.now(UTC)), until=until, after_action=after_action)
     except Exception as exc:  # telemetry never fails the work it describes
         log.warning("BEEVERFORGE_REQUIREMENTS_PUBLICATION project=%s — %s: %s", name,
