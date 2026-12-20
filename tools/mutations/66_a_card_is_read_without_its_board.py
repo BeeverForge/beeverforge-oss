@@ -57,6 +57,8 @@ MUTATIONS = [
      "    if False:\n"),
 
     ("the contract's routes table loses the card read", CONTRACT,
-     "| GET | `/api/v1/cards/{project}/{ref}` | floor; product, for a project with a product role | one card as the board's drawer reads it — no board, no other card, and its comments counted rather than inlined |\n",
+     "| GET | `/api/v1/cards/{project}/{ref}` | floor; product, for a project with a product "
+     "role | one card as the board's drawer reads it — no board, no other card, and its comments "
+     "counted rather than inlined |\n",
      ""),
 ]
