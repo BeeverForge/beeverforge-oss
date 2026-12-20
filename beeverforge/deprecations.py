@@ -73,6 +73,12 @@ REMOVALS: tuple[Removal, ...] = (
                  "and `openfactory.certify.thresholds/1`, read by `beeverforge certify verify`",
             paths=("beeverforge/certify/schema.py", "beeverforge/certify/verify.py",
                    "beeverforge/certify/pack.schema.json")),
+    Removal("openfactory-handoff", "1.1",
+            "OpenFactory 0.7's handoff contract name, `openfactory.handoff/1`, read by the "
+            "handoff check (`FORMER_SCHEMA` in `beeverforge/contracts/handoff.py`)",
+            said="OpenFactory 0.7's handoff contract name, `openfactory.handoff/1`, read by "
+                 "`beeverforge handoff check`",
+            paths=("beeverforge/contracts/handoff.py",)),
     Removal("openfactory-temporal-names", "1.0",
             "OpenFactory 0.7's Temporal task queue, polled by a second worker, and its "
             "`openfactory-` workflow ids, read beside BeeverForge's "

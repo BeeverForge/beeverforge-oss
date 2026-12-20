@@ -27,6 +27,7 @@ page — and a reader had to guess which one was current. There is now exactly o
 | [reference/limits.md](reference/limits.md) | every fixed bound that cuts a text or stops work: its value, what happens when it is reached, who is told, and the setting if there is one |
 | [reference/metrics.md](reference/metrics.md) | the `job` rows (attempt or ending) and the `card_transition` rows (transition or effect): what to count, and by which field |
 | [reference/product-role.md](reference/product-role.md) | switching on the product owner: context repo, per-person tokens, the release gate |
+| [reference/handoff.md](reference/handoff.md) | a producer hands a product to a deployment: the handoff folder, its manifest and answers, the limits, and `beeverforge handoff check` |
 | [reference/product-role-evaluation.md](reference/product-role-evaluation.md) | the product role's evaluation battery: writing its questions, running it, reading a score |
 | [reference/the-front-end-api.md](reference/the-front-end-api.md) | screens of your own: the credentials, the refusals, every route and the streams a front end may rely on, and the new panel ([BeeverForge/beeverforge-panel](https://github.com/BeeverForge/beeverforge-panel)), built on them alone |
 | [project.yaml.example](project.yaml.example) | the annotated manifest |

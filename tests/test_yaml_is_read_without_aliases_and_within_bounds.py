@@ -58,6 +58,7 @@ from beeverforge.adapters.tracker.parse import _split_front_matter
 from beeverforge.areas import Found, with_record
 from beeverforge.certify.verify import ThresholdsError, load_thresholds
 from beeverforge.cli import _builds_from_this_checkout
+from beeverforge.handoff import read_answers, read_manifest
 from beeverforge.knowledge import bundle, okf
 from beeverforge.knowledge.flows import FLOWS_FILE, read_flows
 from beeverforge.knowledge.system import tree
@@ -422,6 +423,11 @@ READERS: dict[str, Reader] = {
         Reader(lambda tmp, t, mp: _raised(
             lambda: load_manifest(_Project(), repo_root=_put(tmp / namespace.MANIFEST, t)
                                   .parent.parent), ValueError)),
+    # the handoff contract's two files: a refused YAML document is a ValueError in one sentence
+    "beeverforge/handoff.py::read_manifest":
+        Reader(lambda tmp, t, mp: _raised(lambda: read_manifest(t), ValueError)),
+    "beeverforge/handoff.py::read_answers":
+        Reader(lambda tmp, t, mp: _raised(lambda: read_answers(t), ValueError)),
     "beeverforge/onboarding/infer.py::_load_yaml":
         Reader(lambda tmp, t, mp: _load_pipeline(_put(tmp / ".gitlab-ci.yml", t)), absent=None,
                loader="counting"),
