@@ -125,6 +125,12 @@ def again(tmp_path, world, first):
     return run
 
 
+def test_the_merge_is_withdrawn_when_the_second_build_is_asked_for(first):
+    result, forge, _, _ = first(leaves_markers)
+
+    assert _held(result) and result.starts_over and forge.auto_merge_disabled
+
+
 def test_the_second_build_starts_from_the_current_base_and_the_first_is_kept_aside(again):
     result, forge, tracker, origin, tip = again()
 
@@ -272,6 +278,20 @@ async def test_a_card_the_base_made_impossible_goes_back_to_be_refined_and_is_no
 
     assert result.state is JobState.NEEDS_REFINEMENT and len(_RUNS) == 1
     assert "which limit applies now?" in result.note
+
+
+@pytest.mark.parametrize(("verdict", "says"), [
+    ("not_ready", "not ready to start"), ("waits", "waits for a card not delivered yet"),
+    ("undecided", "what it waits for is not decided yet")])
+async def test_a_pre_flight_stop_on_the_second_build_ends_skipped_with_the_pull_request_left(
+        env, verdict, says):
+    _HOLDS.append(True)
+    _VERDICTS.append(PreflightVerdict(verdict=verdict, reasons="the base made a card wait"))
+    async with _worker(env):
+        result = await _the_end(await gate._start(env.client))
+
+    assert result.state is JobState.SKIPPED and says in result.note
+    assert len(_RUNS) == 1 and len(_PREFLIGHTS) == 2
 
 
 async def test_a_card_with_an_open_pull_request_is_not_split(env):

@@ -85,7 +85,8 @@ class ConflictRecord(BaseModel):
     #: the gates on the result: "green", "red", or "not run"
     gates: str = "not run"
     #: the step that settled it, or what came after: "again" (the card is built again), "stopped"
-    #: (a usage limit; it is taken up again), "person" (one was asked)
+    #: (a usage limit; it is taken up again), "person" (one was asked), or "failed" (the step
+    #: raised, and the job ended or held as it would have)
     ended: str = ""
     cost_usd: float | None = None
     seconds: float = 0.0

@@ -12,6 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from beeverforge.adapters.sandbox.base import AgentStillRunning
 from beeverforge.contracts import AgentRunResult
 from tests.test_a_conflict_gets_a_builder_pass_before_anybody_is_called import (  # noqa: F401
     THE_BASES,
@@ -41,6 +42,14 @@ class Limited(Builder):
         return AgentRunResult(ok=False, pause_reason="rate_limit")
 
 
+class Interrupted(Builder):
+    """Its pass raises, as an agent that outlived its own step does."""
+
+    def repair(self, *, sandbox, workspace, context, failure_log):
+        raise AgentStillRunning("the agent's pass is over, and something it started could not "
+                                "be ended")
+
+
 @pytest.fixture
 def met(tmp_path, world):
     """`met(builder, may_start_over=, **with_)`: the one record the run leaves, and its result."""
@@ -67,8 +76,10 @@ def met(tmp_path, world):
     (Builder([leaves_markers]), {"may_start_over": True}, "conflict", ["pass"], "not run",
      "again"),
     (Limited(), {}, "conflict", ["pass"], "not run", "stopped"),
+    (Builder([resolves]), {"validate": {"test": "! grep -q 'ALPHA = 110' shared.py"}},
+     "conflict", ["pass"], "red", "person"),
 ], ids=["a pass", "a command", "a repair", "a repair that did not do", "a person", "built again",
-        "a usage limit"])
+        "a usage limit", "a pass, then gates red"])
 def test_the_record_says_what_was_tried_and_what_ended_it(
         met, builder, with_, kind, steps, gates, ended):
     record, _ = met(builder, **with_)
@@ -86,3 +97,14 @@ def test_the_record_names_the_files_the_other_card_and_its_own_cost(met):
     assert result.total_cost_usd == pytest.approx(0.03)
     [line] = [e for e in said if "conflict" in (e.data or {})]
     assert "shared.py" in line.message and "ended by pass" in line.message
+
+
+def test_a_record_whose_step_raised_is_closed_with_its_ending_time_and_journal_line(met):
+    said = []
+    record, result = met(Interrupted(), events=said)
+
+    assert (record.kind, record.steps, record.gates, record.ended) == (
+        "conflict", ["pass"], "not run", "failed")
+    assert record.seconds > 0 and record.cost_usd == pytest.approx(0.0)
+    [line] = [e for e in said if "conflict" in (e.data or {})]
+    assert "shared.py" in line.message and "ended by failed" in line.message

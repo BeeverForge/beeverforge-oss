@@ -98,8 +98,10 @@ MUTATIONS = [
      "                if False:\n", WATCH),
 
     ("the rebase-conflict hold no longer names its pull request", MACHINE,
-     'f"settle it\\n\\n{tried}{said}{shown}", JobState.ON_HOLD, branch=branch, pr_url=pr,',
-     'f"settle it\\n\\n{tried}{said}{shown}", JobState.ON_HOLD, branch=branch,', REBASED),
+     'f"settle it\\n\\n{tried}{said}{shown}{why}", JobState.ON_HOLD, branch=branch,\n'
+     '                pr_url=pr, hold_cause=cause, starts_over=starts_over,',
+     'f"settle it\\n\\n{tried}{said}{shown}{why}", JobState.ON_HOLD, branch=branch,\n'
+     '                hold_cause=cause, starts_over=starts_over,', REBASED),
 
     # RE-PINNED 2026-12-20: the park now names the gate and its tests and declares its cause
     ("the hold after a rebase whose gates failed no longer names its pull request", MACHINE,

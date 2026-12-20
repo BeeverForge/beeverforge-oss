@@ -111,6 +111,9 @@ _SAID: list[str] = []
 _DIAGNOSED: list[HoldSyncInput] = []
 #: whether the first run ends on the question, or with a pull request to watch
 _HELD = [True]
+#: whether a re-run's open pull request comes back as the machine's (True) or a person's (False,
+#: as `_already_delivered` hands it back)
+_RERUN_AUTO = [True]
 
 
 @activity.defn(name="run_job")
@@ -118,7 +121,8 @@ async def mock_run_job(inp: RunJobInput) -> RunResult:
     _RUNS.append(inp)
     held = _HELD[0] and len(_RUNS) == 1
     return RunResult(
-        ticket_id="#41", pr_url=people.PR, branch="beeverforge/41", auto_merge=not held,
+        ticket_id="#41", pr_url=people.PR, branch="beeverforge/41",
+        auto_merge=not held and _RERUN_AUTO[0],
         state=JobState.ON_HOLD if held else JobState.PR_OPEN,
         **({"note": "PR u conflicts with main and cannot be auto-rebased",
             "decision": conflict_question.asked("#41", MET, "en")} if held else {}))
@@ -164,6 +168,7 @@ MOCKS = [*(m for m in people.MOCKS if _named(m) not in {_named(o) for o in _OURS
 def _fresh():
     people._fresh.__wrapped__()
     gate._CI[0], gate._MSTATE[0], _HELD[0] = people.QUIET, "dirty", True
+    _RERUN_AUTO[0] = True
     _RUNS.clear(), _PASSES.clear(), _SAID.clear(), _DIAGNOSED.clear()
 
 
@@ -199,6 +204,20 @@ async def test_trying_again_runs_the_job_and_hands_the_builder_nothing_of_it(env
 
     assert result.state in (JobState.MERGED, JobState.DONE), result.note
     assert [r.decision for r in _RUNS] == ["", ""]
+
+
+async def test_trying_again_on_an_auto_project_gives_the_pull_request_to_the_machine_again(env):
+    _RERUN_AUTO[0] = False   # what `_already_delivered` hands back for an open pull request
+    async with _worker(env):
+        h = await gate._start(env.client)
+        await _stopped(h, env)
+        await _answers(h, "retry")
+
+        async def passing():
+            return list(_PASSES)
+        await gate._until("the retry's conflict pass", passing)
+        assert [p.auto for p in _PASSES] == [True]
+        await h.terminate()
 
 
 async def test_skipping_ends_the_card_as_skipped(env):

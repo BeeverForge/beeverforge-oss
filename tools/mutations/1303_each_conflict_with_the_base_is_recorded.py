@@ -47,6 +47,11 @@ MUTATIONS = [
      "met.files, met.cards = list(started.files), integration.cards(theirs, but=ticket.id)",
      "met.files = list(started.files)", NAMES),
 
+    ("a conflict whose step raised is left without its ending", RECORD,
+     "                met.ended = \"failed\" if raised else _ended(met, held)\n",
+     "                met.ended = _ended(met, held)\n",
+     only("test_a_record_whose_step_raised_is_closed_with_its_ending_time_and_journal_line")),
+
     ("the card's journal does not say it", RECORD,
      "            job._emit(ticket, \"note\", _in_words(met), conflict=met.model_dump())\n", "",
      NAMES),

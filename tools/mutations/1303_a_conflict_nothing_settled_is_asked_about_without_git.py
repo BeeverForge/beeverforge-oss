@@ -23,9 +23,9 @@ THE_NOTE = only("test_the_tech_leads_note_recommends_an_answer_and_no_resume")
 
 MUTATIONS = [
     ("the hold asks nothing", MACHINE,
-     "                hold_cause=cause, starts_over=self._starts_over(passed),\n"
+     "                pr_url=pr, hold_cause=cause, starts_over=starts_over,\n"
      "                decision=self._the_question_about(ticket, met, tried + said + shown))\n",
-     "                hold_cause=cause, starts_over=self._starts_over(passed))\n", THE_CARD),
+     "                pr_url=pr, hold_cause=cause, starts_over=starts_over)\n", THE_CARD),
 
     ("checks red on the new base ask nothing", MACHINE,
      "            decision=self._the_question_about(ticket, met, tried))\n", "        )\n",
@@ -74,6 +74,13 @@ MUTATIONS = [
     ("every park's note loses its command", LEAD,
      "    if ho is None or not asks:\n", "    if ho is None:\n",
      only("test_any_other_parks_note_keeps_its_command")),
+
+    ("trying again on an auto project waits for a person's merge", JOB,
+     "                    if act == \"resume\" and not parked.merge_refused and parked.pr_url:\n"
+     "                        retrying_the_conflict = parked.pr_url\n",
+     "                    if False:\n"
+     "                        retrying_the_conflict = parked.pr_url\n",
+     only("test_trying_again_on_an_auto_project_gives_the_pull_request_to_the_machine_again")),
 
     ("a note asked for on demand is not told the question",
      "beeverforge/actions/catalog.py",

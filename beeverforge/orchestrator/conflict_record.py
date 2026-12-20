@@ -37,13 +37,19 @@ def closes(onto_the_base):
     def kept(job: JobRunner, ticket, *args, **kwargs):
         before = len(vars(job).setdefault("_conflicts", []))
         began, spent = time.monotonic(), job._reported_cost()
-        held = onto_the_base(job, ticket, *args, **kwargs)
-        for met in job._conflicts[before:]:
-            met.ended = _ended(met, held)
-            met.seconds = round(time.monotonic() - began, 1)
-            cost = job._reported_cost()
-            met.cost_usd = None if cost is None else round(cost - (spent or 0.0), 4)
-            job._emit(ticket, "note", _in_words(met), conflict=met.model_dump())
+        held, raised = None, False
+        try:
+            held = onto_the_base(job, ticket, *args, **kwargs)
+        except BaseException:
+            raised = True
+            raise
+        finally:
+            for met in job._conflicts[before:]:
+                met.ended = "failed" if raised else _ended(met, held)
+                met.seconds = round(time.monotonic() - began, 1)
+                cost = job._reported_cost()
+                met.cost_usd = None if cost is None else round(cost - (spent or 0.0), 4)
+                job._emit(ticket, "note", _in_words(met), conflict=met.model_dump())
         return held
     return kept
 

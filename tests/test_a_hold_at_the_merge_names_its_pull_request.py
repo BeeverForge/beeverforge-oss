@@ -41,6 +41,7 @@ def _runner(rebase: str):
     for name in ("_onto_the_current_base", "_a_conflict_gets_a_builder_pass",
                  "_repair_a_rebase_that_validated_red", "_why_no_more_passes", "_head",
                  "_over_effort", "_over_cost_ceiling", "_unless_stopped", "_starts_over",
+                 "_starts_over_with_its_merge_withdrawn", "_withdrew_the_merge",
                  "_the_question_about"):
         setattr(runner, name, MethodType(getattr(JobRunner, name), runner))
     return runner

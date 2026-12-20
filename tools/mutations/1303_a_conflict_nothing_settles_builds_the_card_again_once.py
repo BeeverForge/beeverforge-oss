@@ -30,8 +30,10 @@ MUTATIONS = [
      "        return (passed\n", A_PERSON),
 
     ("a job with no budget left builds again", MACHINE,
-     "                and not self._why_no_more_passes())\n\n    def _a_conflict",
-     "                )\n\n    def _a_conflict", A_PERSON),
+     "        return (passed and getattr(self, \"_may_start_over\", False)\n"
+     "                and not self._why_no_more_passes())\n",
+     "        return (passed and getattr(self, \"_may_start_over\", False)\n"
+     "                )\n", A_PERSON),
 
     ("a review that did not run starts the card over", MACHINE,
      "self._starts_over(bool(written) and not unread)", "self._starts_over(bool(written))",
@@ -51,6 +53,18 @@ MUTATIONS = [
     ("an armed merge stands while the card is built again", MACHINE,
      "            if why := why or self._withdrew_the_merge(pr):\n", "            if why:\n",
      only("test_nothing_is_built_under_a_merge_that_could_not_be_withdrawn")),
+
+    ("the armed merge is left until the second build runs", MACHINE,
+     "        if why := self._withdrew_the_merge(pr):\n"
+     "            return False, f\"\\n\\nPR {pr} {why}\"\n",
+     "        if False:\n"
+     "            return False, f\"\\n\\nPR {pr} {why}\"\n",
+     only("test_the_merge_is_withdrawn_when_the_second_build_is_asked_for")),
+
+    ("a pre-flight stop on the second build still builds the card", WATCH,
+     "        if v.verdict == \"not_ready\":\n",
+     "        if v.verdict == \"not_ready\" and not again:\n",
+     only("test_a_pre_flight_stop_on_the_second_build_ends_skipped_with_the_pull_request_left")),
 
     ("a person's commit is built over", MACHINE,
      "ticket, branch, ticket.base_branch or self.manifest.base_branch) is not None:\n",

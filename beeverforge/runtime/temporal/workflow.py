@@ -5367,6 +5367,10 @@ class JobWorkflow:
         # (ADR-0049 slice 3d). It carries the live PR result, never a rebuilt one, so the
         # post-merge tail still has the branch, the manifest facts and the auto-merge flag.
         resume_into_merge: RunResult | None = None
+        # THE PULL REQUEST A CONFLICT'S "TRY AGAIN" GOES BACK TO ON AN AUTO PROJECT (#1303): the
+        # run it re-enters finds the pull request open and reads it again, since the conflict's
+        # hold came from the machine's own merge step. "" when the next run is not that retry.
+        retrying_the_conflict = ""
         # A RESUME OF A PARK WHOSE CAUSE WAS THE FILING (T7): back to `_file_the_documents` with
         # the result it parked from (`_unfiled`)
         resume_into_filing = False
@@ -5429,6 +5433,10 @@ class JobWorkflow:
                                                       spent_turns, decision)
                     step, lost_in_a_row = "", 0
                     self._starts_over = False
+                    if retrying_the_conflict:
+                        pr_url, retrying_the_conflict = retrying_the_conflict, ""
+                        if result.state == JobState.PR_OPEN and result.pr_url == pr_url:
+                            result.auto_merge = True
                     decision = ""  # consumed — a resumed choice applies to exactly one run
                     attempt += 1
                     spent_turns = max(spent_turns, result.spent_turns)
@@ -5854,6 +5862,11 @@ class JobWorkflow:
                 if conflict_question.asked_by(parked.decision):
                     # its two answers ARE the verbs: nothing of them is the builder's to read
                     act, choice = ("skip" if choice == SKIP else act), None
+                    # an in-run hold's "try again" re-runs the job on the open pull request; that
+                    # run is handed back as a person's gate (`_already_delivered`), so the machine
+                    # is told here that it still merges this pull request, as before the conflict
+                    if act == "resume" and not parked.merge_refused and parked.pr_url:
+                        retrying_the_conflict = parked.pr_url
                 if act == "resume" and parked.documents_unfiled and self._unfiled is not None:
                     # THE PARK WAS THE FILING (T7): the resume files the documents again
                     resume_into_filing, result = True, None

@@ -7138,6 +7138,18 @@ class JobRunner:
         return (passed and getattr(self, "_may_start_over", False)
                 and not self._why_no_more_passes())
 
+    def _starts_over_with_its_merge_withdrawn(self, pr: str, passed: bool) -> tuple[bool, str]:
+        """Whether the card starts over, withdrawing the pull request's automatic merge first —
+        and the sentence to add to the hold when that could not be done. An armed merge would take
+        what the second build pushes, and a pre-flight stop before that build must not leave it
+        armed (#1303): so it is withdrawn where the second build is asked for, not only when it
+        starts."""
+        if not self._starts_over(passed):
+            return False, ""
+        if why := self._withdrew_the_merge(pr):
+            return False, f"\n\nPR {pr} {why}"
+        return True, ""
+
     def _a_conflict_gets_a_builder_pass(
         self, ticket: Ticket, owner: str | None, ws: Workspace, pr: str, base: str, branch: str,
         result: RunResult,
@@ -7161,11 +7173,12 @@ class JobRunner:
                 cause = declared
             if put_back and not merge_conflict.put_back(self.sandbox, ws, tip):
                 shown += " The workspace could not be put back as it was; nothing was pushed."
+            starts_over, why = self._starts_over_with_its_merge_withdrawn(pr, passed)
             return self._hold(
                 ticket, owner,
                 f"PR {pr} conflicts with {base} and cannot be auto-rebased — the factory did not "
-                f"settle it\n\n{tried}{said}{shown}", JobState.ON_HOLD, branch=branch, pr_url=pr,
-                hold_cause=cause, starts_over=self._starts_over(passed),
+                f"settle it\n\n{tried}{said}{shown}{why}", JobState.ON_HOLD, branch=branch,
+                pr_url=pr, hold_cause=cause, starts_over=starts_over,
                 decision=self._the_question_about(ticket, met, tried + said + shown))
 
         tip = self._head(ws)
@@ -7354,14 +7367,15 @@ class JobRunner:
         shown = "" if not red else _failing_gates_said(
             validations, self._in_the_gates_reach())
         tried = f"{said}:\n\n" + _failing_gates_said(validations, self._in_the_gates_reach())
+        starts_over, why = self._starts_over_with_its_merge_withdrawn(pr, used)
         return self._hold(
             ticket, owner,
             f"PR {pr} rebased onto {base} but validations then failed — needs a human"
             + (f": {gates}{more}" if gates else "")
-            + f"\n\n{said}:" + (f"\n\n{shown}" if shown else ""),
+            + f"\n\n{said}:" + (f"\n\n{shown}" if shown else "") + why,
             JobState.ON_HOLD, branch=branch, pr_url=pr,
             hold_cause=PROJECT if absent else _cause_at_the_merge(said),
-            starts_over=self._starts_over(used),
+            starts_over=starts_over,
             decision=self._the_question_about(ticket, met, tried))
 
     def _decided_again(
