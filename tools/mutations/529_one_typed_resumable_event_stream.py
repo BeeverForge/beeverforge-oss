@@ -71,6 +71,7 @@ MUTATIONS = [
      "                pass\n"),
 
     ("the contract's routes table loses the events stream", CONTRACT,
-     "| GET | `/api/v1/events` | floor | every event the four streams push today, as one typed, resumable stream (stream, section 4) |\n",
+     "| GET | `/api/v1/events` | floor | every event the four streams push today, as one typed, "
+     "resumable stream (stream, section 4) |\n",
      ""),
 ]
