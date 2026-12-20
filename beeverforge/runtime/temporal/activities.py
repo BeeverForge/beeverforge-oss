@@ -1270,16 +1270,17 @@ async def _the_queue_map_in_its_budget(project) -> _QueueMap | None:
 
 
 async def _the_recorded_verdicts(project, refs: list[str]):
-    """The newest recorded readiness verdict of each of `refs` (`ready.newest_of`), one bounded
-    read off the event loop — `{}` when none was asked for, None when the record could not be read
-    (#1304): not read is unknown, never "no record"."""
+    """The recorded readiness verdicts of each of `refs` (`ready.verdicts_of`), newest first, one
+    bounded read off the event loop — `{}` when none was asked for, None when the record could not
+    be read (#1304): not read is unknown, never "no record". A later verdict of the same card and
+    digest without `touches` does not hide an earlier one's (review F4)."""
     from beeverforge.runtime import ready
 
     if not refs:
         return {}
     try:
-        found = await asyncio.wait_for(asyncio.to_thread(ready.newest_of, project, refs),
-                                       timeout=60)
+        found = await asyncio.wait_for(
+            asyncio.to_thread(ready.verdicts_of, project, refs), timeout=60)
     except Exception as exc:  # noqa: BLE001 — not read is unknown, never "no record"
         activity.logger.warning("BEEVERFORGE_OVERLAP_UNREAD the record of the cards' predicted "
                                 "paths could not be read (%s) — the cards wait rather than start "
@@ -1298,15 +1299,19 @@ def _the_sizer_paths(verdicts, ref: str, card) -> list[str]:
     the verdict was recorded for."""
     from beeverforge.runtime import endings
 
-    verdict = verdicts.get(canonical_ref(ref)) if verdicts else None
-    if verdict is None or not verdict.touches:
+    found = verdicts.get(canonical_ref(ref)) if verdicts else None
+    if not found:
         return []
     try:
-        return list(verdict.touches) if verdict.digest == endings.digest(card) else []
+        digest = endings.digest(card)
     except Exception as exc:  # noqa: BLE001 — a digest unread is no sizer paths
         activity.logger.info("the digest of #%s could not be read for its recorded paths (%s)",
                              str(ref).lstrip("#"), str(exc)[:120])
         return []
+    for verdict in found:
+        if verdict.touches and verdict.digest == digest:
+            return list(verdict.touches)
+    return []
 
 
 async def _the_paths_running_cards_changed(project, running: list[str], cards: dict[str, object]
@@ -1315,7 +1320,8 @@ async def _the_paths_running_cards_changed(project, running: list[str], cards: d
     changed, read through the forge's pull request of its job branch (`pr_for_head`,
     `changed_files`, each bounded and off the event loop). `changed[ref]` is None with a cause
     `(step, what it answered)` in `causes` when that could not be read; a card with no pull
-    request yet has changed nothing known: `[]`."""
+    request yet has changed nothing known: `[]`, and so has a forge with no list of files — it is
+    not asked, as the serial paths never asked it (review F2)."""
     from beeverforge.adapters.forge.base import changed_files_of
     from beeverforge.namespace import job_branch
 
@@ -1339,7 +1345,7 @@ async def _the_paths_running_cards_changed(project, running: list[str], cards: d
                 asyncio.to_thread(forge.pr_for_head, job_branch(ref.lstrip("#"))), timeout=30)
             if pr is None:
                 raise RuntimeError("the forge could not say whether its pull request exists")
-            if pr:
+            if pr and callable(getattr(forge, "changed_files", None)):
                 step = "files"
                 changed_files = await asyncio.wait_for(
                     asyncio.to_thread(changed_files_of, forge, pr=str(pr)), timeout=60)
@@ -7818,14 +7824,16 @@ async def not_beside_an_overlapping_card(project, lane: int, running: list, admi
     # branch is read only when the serial paths need it.
     known_running = [ref for ref in theirs if cards.get(ref) is not None]
     changed_needed = [ref for ref in known_running
-                      if serial_on or not _areas.has_its_own_areas(cards[ref])]
+                      if area_map is not None
+                      and (serial_on or not _areas.has_its_own_areas(cards[ref]))]
     changed, changed_causes = await _the_paths_running_cards_changed(project, changed_needed, cards)
     # THE PREDICTED PATHS (#1304): a person's areas, else the sizer's recorded paths for the
     # card's digest (a record that cannot be read is unknown, never a guess), else those its text
     # and contract name; a running card also carries what its branch changed.
     all_refs = list(dict.fromkeys([*admitted, *theirs]))
     record_refs = [ref for ref in all_refs
-                   if cards.get(ref) is not None
+                   if area_map is not None
+                   and cards.get(ref) is not None
                    and not _areas.has_its_own_areas(cards[ref])]
     verdicts = await _the_recorded_verdicts(project, record_refs)
     predictions: dict[str, object] = {}

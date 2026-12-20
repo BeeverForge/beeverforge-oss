@@ -66,6 +66,19 @@ class _Forge:
         return [ChangedFile(path=p, how="changed") for p in self.files[pr.rsplit("/", 1)[-1]]]
 
 
+class _ForgeWithoutFileList:
+    """A forge row with `pr_for_head` but no `changed_files`, as a shipped row without the
+    optional capability: its open pull request says nothing about the files it changed, and it is not
+    asked (review F2)."""
+
+    def __init__(self) -> None:
+        self.files: dict[str, list[str]] = {}
+
+    def pr_for_head(self, head: str, *, repo: str = ""):
+        number = head.rsplit("/", 1)[-1]
+        return f"https://forge/pr/{number}" if number in self.files else ""
+
+
 def _body(text: str, *, areas_: list[str] | None = None) -> str:
     fence = "" if areas_ is None else "---\nareas: [" + ", ".join(areas_) + "]\n---\n"
     return (fence + "## Objective\n" + text
@@ -122,14 +135,15 @@ def _scan() -> list[str]:
 
 
 def _record(shop, title: str, *, touches=(), kind=None, digest: str | None = None,
-            code_commit: str = "an-older-code-head", context_commit: str = "an-older-context-head"):
+            code_commit: str = "an-older-code-head", context_commit: str = "an-older-context-head",
+            at: str = ""):
     from beeverforge.runtime import endings, ready
 
     ticket = shop.tracker.get_ticket(shop.refs[title])
     ready.record(shop.project, ready.Verdict(
         card=str(ticket.id), digest=digest if digest is not None else endings.digest(ticket),
         ready=True, kind=kind or ready.REHEARSED, code_commit=code_commit,
-        context_commit=context_commit, touches=tuple(touches)))
+        context_commit=context_commit, touches=tuple(touches), at=at))
 
 
 # ── two lanes, no area map: the predicted paths decide ───────────────────────────────────────────
@@ -274,6 +288,23 @@ def test_the_sizers_recorded_paths_are_used_for_the_cards_digest_though_the_comm
         behind=shop.refs["Running"], area="api/orders.py")
 
 
+def test_a_later_verdict_without_touches_does_not_hide_the_sizers_paths(monkeypatch, tmp_path):
+    """A verdict recorded after a merge moved the commits can lack `touches` (`NOT_REHEARSED`, for
+    example a door in shadow that could not run): the sizer's paths for the card's digest stay
+    (review F4)."""
+    from beeverforge.runtime import ready
+
+    shop = _a_project(monkeypatch, tmp_path, forge=_Forge(),
+                      running={"Running": _body("Change web/page.tsx")},
+                      in_todo={"Waiting": _body("Change api/orders.py")})
+    _record(shop, "Running", touches=["api/orders.py"], at="2026-12-20T00:00:00+00:00")
+    _record(shop, "Running", kind=ready.NOT_REHEARSED, at="2026-12-20T00:01:00+00:00")
+
+    assert _scan() == []
+    assert lanes.recorded_overlaps("shop")[shop.refs["Waiting"]] == overlap.Hold(
+        behind=shop.refs["Running"], area="api/orders.py")
+
+
 def test_the_sizers_recorded_paths_for_another_digest_are_not_used(monkeypatch, tmp_path):
     shop = _a_project(monkeypatch, tmp_path, forge=_Forge(),
                       running={"Running": _body("Change web/page.tsx")},
@@ -300,6 +331,78 @@ def test_a_card_admitted_by_its_contract_has_the_paths_its_contract_and_text_nam
                                                           area="api/orders.py")
     assert holds[shop.refs["ByText"]] == overlap.Hold(behind=shop.refs["Running"],
                                                       area="web/page.tsx")
+
+
+# ── the declared map when the manifest cannot be read (review F3) ───────────────────────────────
+
+def test_a_manifest_that_cannot_be_read_does_not_compare_paths_more_finely_than_its_areas_map(
+        monkeypatch, tmp_path):
+    """The manifest declares `api: ['api/**']`; its read fails. Two cards changing different files
+    under `api/` are not compared file by file: the map is not known, so they are not finer than
+    the declared map (review F3)."""
+    shop = _a_project(monkeypatch, tmp_path, manifest="areas:\n  api: ['api/**']\n",
+                      in_todo={"First": _body("Change api/a.py"),
+                               "Second": _body("Change api/b.py")})
+
+    def unreadable(project):
+        raise TimeoutError("the manifest read timed out")
+
+    monkeypatch.setattr("beeverforge.loader.load_manifest", unreadable)
+
+    assert _scan() == [shop.refs["First"]]
+    assert lanes.recorded_overlaps("shop")[shop.refs["Second"]] == overlap.Hold(
+        behind=shop.refs["First"], area=U)
+
+
+def test_with_the_manifest_unreadable_a_cards_recorded_area_is_still_used(monkeypatch, tmp_path):
+    """The areas an earlier scan recorded on the card (`areas_found`, `areas_source`) are all there
+    is when the map cannot be read, as `of_card(card, None)` read them before (review F3): two
+    cards with the recorded area `api` are held behind each other."""
+    from beeverforge import areas as _areas
+
+    def recorded(text):
+        return _areas.with_record(_body(text), _areas.Found(["api"], "text"))
+
+    shop = _a_project(monkeypatch, tmp_path, manifest="areas:\n  api: ['api/**']\n",
+                      in_todo={"First": recorded("Change api/a.py"),
+                               "Second": recorded("Change api/b.py")})
+
+    def unreadable(project):
+        raise TimeoutError("the manifest read timed out")
+
+    monkeypatch.setattr("beeverforge.loader.load_manifest", unreadable)
+
+    assert _scan() == [shop.refs["First"]]
+    assert lanes.recorded_overlaps("shop")[shop.refs["Second"]] == overlap.Hold(
+        behind=shop.refs["First"], area="api")
+
+
+# ── a forge without a file list (review F2) ─────────────────────────────────────────────────────
+
+def test_a_forge_without_a_file_list_is_compared_by_predicted_paths_not_held_as_unknown(
+        monkeypatch, tmp_path):
+    forge = _ForgeWithoutFileList()
+    shop = _a_project(monkeypatch, tmp_path, forge=forge,
+                      running={"Running": _body("Change api/orders.py")},
+                      in_todo={"Waiting": _body("Change api/orders.py"),
+                               "Elsewhere": _body("Change docs/guide.md")})
+    forge.files[shop.refs["Running"]] = ["api/orders.py"]
+
+    assert _scan() == [shop.refs["Elsewhere"]]
+    assert lanes.recorded_overlaps("shop")[shop.refs["Waiting"]] == overlap.Hold(
+        behind=shop.refs["Running"], area="api/orders.py")
+
+
+def test_a_forge_without_a_file_list_does_not_hold_a_card_on_a_serial_path_it_did_not_change(
+        monkeypatch, tmp_path):
+    forge = _ForgeWithoutFileList()
+    shop = _a_project(monkeypatch, tmp_path, forge=forge,
+                      manifest="serial_paths: ['shared/**']\n",
+                      running={"Running": _body("Change web/page.tsx")},
+                      in_todo={"Waiting": _body("Change shared/x.py")})
+    forge.files[shop.refs["Running"]] = ["web/page.tsx"]
+
+    assert _scan() == [shop.refs["Waiting"]]
 
 
 # ── a read that fails is unknown, with the reason said ──────────────────────────────────────────
@@ -336,7 +439,7 @@ def test_a_record_that_cannot_be_read_counts_as_unknown_and_says_the_reason(monk
     def unreadable(project, refs):
         raise RuntimeError("the readiness store did not answer")
 
-    monkeypatch.setattr("beeverforge.runtime.ready.newest_of", unreadable)
+    monkeypatch.setattr("beeverforge.runtime.ready.verdicts_of", unreadable)
 
     assert _scan() == []
     hold = lanes.recorded_overlaps("shop")[shop.refs["Waiting"]]
@@ -361,7 +464,8 @@ def test_with_one_lane_nothing_new_is_read_or_computed_and_the_queue_is_as_today
         raise AssertionError("a one-lane project read or computed something new")
 
     monkeypatch.setattr(areas, "prediction_of", lambda *a, **k: must_not())
-    monkeypatch.setattr("beeverforge.runtime.ready.newest_of", lambda *a, **k: must_not())
+    monkeypatch.setattr("beeverforge.runtime.ready.verdicts_of",
+                        lambda *a, **k: must_not())
     monkeypatch.setattr(act, "_forge_for", lambda p: must_not())
 
     assert _scan() == [shop.refs["First"]]

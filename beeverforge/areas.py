@@ -261,6 +261,13 @@ def _prediction_of(card, area_map: Mapping[str, Sequence[str]] | None, *,
     found, source = record_of(str(getattr(card, "raw", "") or ""))
     if source == "card":
         return Prediction("areas", tuple(found)) if found else Prediction("unknown")
+    if area_map is None:
+        # THE MANIFEST COULD NOT BE READ, which is NOT "no map": without the map no path can be
+        # widened to the area a person declared, so the areas recorded on the card are all there
+        # is — never a comparison finer than the declared map (review F3).
+        if not found or UNKNOWN in found:
+            return Prediction("unknown")
+        return Prediction("areas", tuple(found))
     if changed_unread is not None:
         return Prediction("unknown", cause=str(changed_unread[0] or ""),
                           detail=str(changed_unread[1] or ""))
@@ -283,6 +290,8 @@ def prediction_of(card, area_map: Mapping[str, Sequence[str]] | None, *,
                   changed_unread: tuple[str, str] | None = None) -> Prediction:
     """What `card` is predicted to touch, as the hold compares it (#1304):
       * a person's `areas:` in the front matter → those area names, whatever the text says;
+      * with `area_map` None — the manifest could not be read, which is not "no map" — the areas
+        recorded on the card, else unknown, so the hold is never finer than a declared map;
       * else its predicted paths: the sizer's recorded paths when it has any, else those its text
         (objective and criteria) and its contract name; a running card's branch `changed` paths are
         added too, and a failed read (`changed_unread`) is unknown;

@@ -285,6 +285,10 @@ def _canonical(card: str) -> str:
 #: keep them (a `null` sink) is this the record; otherwise the store is read and this is filled
 #: from it. A BoundedDict: an evicted card is read from the store again, or rehearsed again.
 _LATEST: BoundedDict[tuple[str, str], Verdict] = BoundedDict(2048)
+#: The newest verdict carrying `touches` of each card, per process — the same fallback for a store
+#: that cannot keep verdicts (`verdicts_of`): a later one without `touches` does not hide the
+#: sizer's paths (review F4 of #1304).
+_LATEST_TOUCHES: BoundedDict[tuple[str, str], Verdict] = BoundedDict(2048)
 #: What the log said about a store that cannot keep verdicts, per process — said once.
 _SAID: BoundedDict[str, bool] = BoundedDict(64)
 
@@ -313,6 +317,8 @@ def record(project, verdict: Verdict) -> bool:
     card = _canonical(verdict.card)
     stamped = Verdict(**{**verdict.__dict__, "card": card, "at": verdict.at or _now()})
     _LATEST[(name, card)] = stamped
+    if stamped.touches:
+        _LATEST_TOUCHES[(name, card)] = stamped
     sink = _sink()
     if sink is None:
         return False
@@ -389,9 +395,50 @@ def newest_of(project, cards) -> dict[str, Verdict] | None:
     return out
 
 
+def verdicts_of(project, cards) -> dict[str, list[Verdict]] | None:
+    """Every recorded verdict of each of `cards`, newest first, by its canonical ref, in ONE read
+    of the store — for the hold of #1304, which reads the sizer's paths for a card's digest and
+    must not lose them under a later verdict without `touches` (review F4). None when the store
+    could not be read (said in the log): not known is never "no path"."""
+    name = str(getattr(project, "name", "") or "")
+    wanted = {_canonical(c) for c in cards or ()}
+    wanted.discard("")
+    if not wanted:
+        return {}
+    sink = _sink()
+    if sink is None:
+        out: dict[str, list[Verdict]] = {}
+        for ref in wanted:
+            seen: list[Verdict] = []
+            for v in (_LATEST.get((name, ref)), _LATEST_TOUCHES.get((name, ref))):
+                if v is not None and all(v is not one for one in seen):
+                    seen.append(v)
+            if seen:
+                seen.sort(key=lambda v: v.at, reverse=True)
+                out[ref] = seen
+        return out
+    try:
+        rows = sink.records_under(name, _VERDICT_PREFIX)
+    except Exception as exc:  # noqa: BLE001 — not known, said, and never "no verdict"
+        log.warning("%s %s — the verdicts could not be read (%s)", UNRECORDED, name,
+                    str(exc)[:160])
+        return None
+    out = {}
+    for row in rows:
+        v = Verdict.from_extra(row.get("extra") if isinstance(row, dict) else None)
+        ref = _canonical(v.card) if v is not None else ""
+        if v is not None and ref in wanted:
+            out.setdefault(ref, []).append(v)
+    for found in out.values():
+        found.sort(key=lambda v: v.at, reverse=True)
+    return out
+
+
 def forget(project, card: str) -> None:
     """Drop this process's memory of a card's verdict (the store keeps its rows)."""
-    _LATEST.pop((str(getattr(project, "name", "") or ""), _canonical(card)), None)
+    key = (str(getattr(project, "name", "") or ""), _canonical(card))
+    _LATEST.pop(key, None)
+    _LATEST_TOUCHES.pop(key, None)
 
 
 # ── the door ────────────────────────────────────────────────────────────────────────────────────
