@@ -445,8 +445,12 @@ def _loops(t: Target, **_flags) -> Went:
 
 def _records(t: Target, **_flags) -> Went:
     sink = _sink()
-    return Went(RECORDS, FORGOTTEN, {label: sink.forget(t.name, kind=kind)
-                                     for kind, label in RECORD_KINDS.items()})
+    counts = {label: sink.forget(t.name, kind=kind)
+              for kind, label in RECORD_KINDS.items()}
+    from beeverforge.runtime import lanes
+
+    lanes.forget(t.name)
+    return Went(RECORDS, FORGOTTEN, counts)
 
 
 def _intake(t: Target, **_flags) -> Went:

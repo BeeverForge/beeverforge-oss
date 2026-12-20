@@ -115,7 +115,7 @@ MUTATIONS = [
      "                                                    tracker=tracker, queue_map=queue_map,\n",
      "                                                    tracker=tracker,\n"),
     ("REVIEW F4: every card's record is read on every scan", ACTIVITIES,
-     "        elif last is None or (was is not None and was.area in overlap.SERIAL_KINDS):\n",
+     "        elif last is None or was is not None:\n",
      "        else:\n"),
     ("REVIEW F4: the last pass is not handed in", ACTIVITIES,
      "                                                    last=lanes.last_holds(project.name))\n",

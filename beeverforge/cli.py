@@ -2770,6 +2770,13 @@ def autonomy_cmd(
         for line in (rs["headline"], rs["second"], rs["third"], rs["hot"], rs["without_hot"]):
             if line:
                 typer.echo(f"    {line}")
+    measured = block.get("lane_measure")
+    if measured:
+        ms = measured["said"]
+        typer.echo(f"  {ms['title']}")
+        for line in (ms["headline"], ms["changed"], ms["idle"]):
+            if line:
+                typer.echo(f"    {line}")
 
 
 # #266: the upgrade in place of a 0.7 compose deployment (`onboarding/upgrade_from_openfactory.py`).

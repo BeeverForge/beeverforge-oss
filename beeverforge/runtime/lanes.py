@@ -327,6 +327,19 @@ def record(project: str, waits: dict[str, list[str]], overlaps: dict | None = No
         log.warning("the lane of %s could not be recorded for the board (%s)", project, exc)
 
 
+def forget(project: str) -> bool:
+    """Delete the lane record `record` last left for `project` — it goes with the project's other
+    records (`product/forget.py`). Returns whether a file was removed. Never raises."""
+    try:
+        _record_path(project).unlink()
+        return True
+    except FileNotFoundError:
+        return False
+    except OSError as exc:
+        log.warning("the lane record of %s could not be forgotten (%s)", project, exc)
+        return False
+
+
 def recorded(project: str) -> dict[str, list[str]]:
     """What `record` last left for `project`, `{}` when nothing was left or it cannot be read."""
     try:

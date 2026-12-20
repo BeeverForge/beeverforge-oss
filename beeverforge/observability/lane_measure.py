@@ -1,0 +1,304 @@
+"""What the hold for an overlap did, measured per project from the card's record (#1304, b).
+
+THREE QUESTIONS, ONE FUNCTION. Each wait for an overlap is a lifecycle record with the paths that
+held it and the card it waited for (`lifecycle/serial_hold.py`); each card's prediction and what its
+run changed are on its record (`lifecycle/lane_prediction.py`, `lifecycle/handed_back.py`). From
+those records this answers, for one project:
+
+  * what share of cards had a usable prediction — a prediction of paths or areas, never `unknown`
+    or `unread`;
+  * how often a card changed a path nobody predicted — the recorded `changed_paths` of a run whose
+    count is whole, compared with the card's recorded predicted paths (a directory prediction covers
+    the files beneath it, an area prediction the paths of that area);
+  * what share of the recorded time a lane with a card waiting was idle for an overlap — the union
+    of the waits' intervals over the span from the earliest to the latest time in the project's
+    records; an open wait runs to the latest recorded time.
+
+TOO FEW CARDS SAYS SO. Fewer cards than the configured minimum (the smallest sample of the issue's
+prediction table, 8, unless `BEEVERFORGE_LANE_MEASURE_MIN_CARDS` names another) is answered with a
+sentence and no percentage. A share with nothing to divide by is `None`, never 0.
+
+READ-ONLY. Rows in, a dict out: it reads no store, writes nothing, calls no door. The cost dashboard
+and `beeverforge autonomy` both call `measure` with the rows they already scanned, so they cannot
+disagree.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+from collections.abc import Iterable
+from datetime import UTC, datetime
+from typing import NamedTuple
+
+from beeverforge.areas import UNKNOWN, area_of
+
+log = logging.getLogger("beeverforge.lanes.measure")
+
+#: How few cards are too few to give a share: the smallest sample in the issue's prediction table.
+ENV_MIN_CARDS = "BEEVERFORGE_LANE_MEASURE_MIN_CARDS"
+DEFAULT_MIN_CARDS = 8
+
+_PREDICTION = "predicted"
+
+
+class Settings(NamedTuple):
+    """The measurement's settings: `min_cards` the fewest cards a project needs for a share."""
+
+    min_cards: int = DEFAULT_MIN_CARDS
+
+    def as_dict(self) -> dict:
+        return {"min_cards": self.min_cards}
+
+
+def _min_setting(name: str, default: int, *, low: int) -> int:
+    raw = (os.environ.get(name) or "").strip()
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+    except ValueError:
+        log.warning("%s=%r is not a whole number — %s is used", name, raw[:40], default)
+        return default
+    if value < low:
+        log.warning("%s=%r is below %d — %s is used", name, raw[:40], low, default)
+        return default
+    return value
+
+
+def settings() -> Settings:
+    """The measurement's settings as the environment stands now: the minimum of 8 cards unless
+    `BEEVERFORGE_LANE_MEASURE_MIN_CARDS` names another whole number of zero or more."""
+    return Settings(min_cards=_min_setting(ENV_MIN_CARDS, DEFAULT_MIN_CARDS, low=0))
+
+
+_settings_now = settings
+
+
+def _say(key: str, language, **params: object) -> str:
+    from beeverforge.techlead import voice
+
+    return voice.say(voice.LANE_MEASURE, key, language, **params)
+
+
+def _labels(language) -> dict:
+    return {key: _say(f"label.{key}", language)
+            for key in ("title", "usable", "changed", "idle", "cards")}
+
+
+def _said(project: str, language, headline: str, **more: str) -> dict:
+    return {"title": _say("title", language, project=project), "headline": headline,
+            "changed": more.get("changed", ""), "idle": more.get("idle", ""),
+            "labels": _labels(language)}
+
+
+def _empty(project: str, n: int, limits: Settings, language, *, enough: bool,
+           reason: str) -> dict:
+    headline = (_say("too_few", language, cards=n, needed=limits.min_cards)
+                if reason == "too_few_cards" else "")
+    return {"project": project, "readable": True, "enough": enough, "reason": reason,
+            "cards": n, "needed": limits.min_cards,
+            "usable": 0, "usable_pct": None,
+            "changed_known": 0, "missed": 0, "missed_pct": None,
+            "idle_seconds": 0.0, "span_seconds": 0.0, "idle_pct": None,
+            "settings": limits.as_dict(),
+            "said": _said(project, language, headline)}
+
+
+def _moment(value: object) -> datetime | None:
+    if isinstance(value, datetime):
+        found = value
+    else:
+        try:
+            found = datetime.fromisoformat(str(value or "").strip())
+        except ValueError:
+            return None
+    return found if found.tzinfo else found.replace(tzinfo=UTC)
+
+
+def _project_of(row: dict) -> str:
+    return str(row.get("pk") or row.get("project") or "")
+
+
+def _prediction(rows) -> tuple[str, tuple[str, ...]] | None:
+    """The newest prediction a card's rows hold, `(kind, values)`, or None when none is recorded."""
+    for row in reversed(rows):
+        facts = getattr(row, "facts", None) or {}
+        raw = facts.get(_PREDICTION)
+        if isinstance(raw, dict):
+            kind = str(raw.get("kind") or "")
+            values = tuple(str(v) for v in raw.get("values") or () if str(v).strip())
+            if kind in ("paths", "areas", "unknown", "unread"):
+                return kind, values
+        if "predicted_kind" in facts:
+            kind = str(facts.get("predicted_kind") or "")
+            values = tuple(str(v) for v in facts.get("predicted_paths") or ()
+                           if str(v).strip())
+            if kind in ("paths", "areas", "unknown", "unread"):
+                return kind, values
+    return None
+
+
+def _usable(prediction: tuple[str, tuple[str, ...]] | None) -> bool:
+    if prediction is None:
+        return False
+    kind, values = prediction
+    if kind not in ("paths", "areas") or not values:
+        return False
+    return not (kind == "areas" and UNKNOWN in values)
+
+
+def _changed(rows) -> tuple[list[str], int | None] | None:
+    """The newest run's `(changed_paths, changed_count)`, or None when none is recorded. A row
+    whose count is not a whole number is kept as unknown when no known one is present."""
+    first: tuple[list[str], int | None] | None = None
+    for row in reversed(rows):
+        facts = getattr(row, "facts", None) or {}
+        if "changed_paths" not in facts:
+            continue
+        listed = [str(p) for p in facts.get("changed_paths") or () if str(p)]
+        count = facts.get("changed_count")
+        known = count if isinstance(count, int) and not isinstance(count, bool) else None
+        if first is None:
+            first = (listed, known)
+        if known is not None:
+            return listed, known
+    return first
+
+
+def _covers(kind: str, values: tuple[str, ...], path: str) -> bool:
+    from beeverforge.orchestrator.validation import _touches
+
+    changed = str(path).strip().replace("\\", "/")
+    while changed.startswith("./"):
+        changed = changed[2:]
+    if kind == "areas":
+        if changed.strip("/") in values:
+            return True
+        return area_of(changed, None) in values
+    for value in values:
+        candidate = str(value).strip().replace("\\", "/")
+        if candidate.endswith("/"):
+            folder = candidate.rstrip("/")
+            if changed.strip("/") == folder or changed.strip("/").startswith(folder + "/"):
+                return True
+        elif any(ch in candidate for ch in "*?["):
+            if _touches(changed.strip("/"), candidate.strip("/")):
+                return True
+        elif changed.strip("/") == candidate.strip("/"):
+            return True
+    return False
+
+
+def _pct(hits: int, total: int) -> int | None:
+    return 100 * hits // total if total else None
+
+
+def _waits(rows) -> list[tuple[datetime, datetime | None]]:
+    """Each wait of one card's rows as `(start, end)`; `None` is still open."""
+    open_since: datetime | None = None
+    found: list[tuple[datetime, datetime | None]] = []
+    for row in rows:
+        event = str(getattr(row, "event", "") or "")
+        when = _moment(getattr(row, "ts", ""))
+        if event == "held_behind":
+            if open_since is None:
+                open_since = when
+        elif event == "hold_lifted":
+            if open_since is not None and when is not None:
+                if when >= open_since:
+                    found.append((open_since, when))
+                open_since = None
+    if open_since is not None:
+        found.append((open_since, None))
+    return found
+
+
+def _union_seconds(intervals: list[tuple[datetime, datetime]],
+                   start: datetime, end: datetime) -> float:
+    clamped = sorted((max(a, start), min(b, end)) for a, b in intervals
+                     if min(b, end) > max(a, start))
+    total, cur_a, cur_b = 0.0, None, None
+    for a, b in clamped:
+        if cur_b is None or a > cur_b:
+            if cur_b is not None:
+                total += (cur_b - cur_a).total_seconds()
+            cur_a, cur_b = a, b
+        elif b > cur_b:
+            cur_b = b
+    if cur_b is not None:
+        total += (cur_b - cur_a).total_seconds()
+    return total
+
+
+def _seconds_text(seconds: float) -> str:
+    return f"{int(round(seconds))} s"
+
+
+def measure(records: Iterable[dict], project: str, *, language=None,
+            settings: Settings | None = None) -> dict:
+    """The overlap measurement of `project` from `records` — the metrics store's rows as a scan
+    returns them, every project and every kind (it keeps its own). Never raises for a short
+    record: fewer cards than the minimum is a block with a sentence and no percentage."""
+    from beeverforge.lifecycle import record as card_record
+
+    limits = settings if settings is not None else _settings_now()
+    rows = list(records)
+    mine = [row for row in rows if _project_of(row) == project]
+    histories = card_record.histories(
+        [row for row in mine if row.get("kind") == card_record.KIND])
+    n = len(histories)
+    if n < limits.min_cards:
+        return _empty(project, n, limits, language, enough=False, reason="too_few_cards")
+
+    usable_cards = 0
+    changed_known = missed = 0
+    intervals: list[tuple[datetime, datetime | None]] = []
+    for history in histories.values():
+        card_rows = history.rows
+        prediction = _prediction(card_rows)
+        if _usable(prediction):
+            usable_cards += 1
+            change = _changed(card_rows)
+            if change is not None:
+                listed, count = change
+                whole = ((count is not None and count == len(listed))
+                         or (count is None and bool(listed)))
+                if whole:
+                    changed_known += 1
+                    kind, values = prediction
+                    if any(not _covers(kind, values, path) for path in listed):
+                        missed += 1
+        intervals.extend(_waits(card_rows))
+
+    moments = [when for row in mine if (when := _moment(row.get("ts"))) is not None]
+    span_start = min(moments) if moments else None
+    span_end = max(moments) if moments else None
+    span = ((span_end - span_start).total_seconds()
+            if span_start is not None and span_end is not None else 0.0)
+    # an open wait runs to the latest recorded time
+    if span_start is not None and span_end is not None:
+        closed = [(a, b if b is not None else span_end) for a, b in intervals]
+        idle = _union_seconds(closed, span_start, span_end)
+    else:
+        idle = 0.0
+
+    usable_pct = _pct(usable_cards, n)
+    missed_pct = _pct(missed, changed_known)
+    idle_pct = (int(100 * idle // span) if span > 0 else None)
+    headline = _say("usable", language, usable=usable_cards, cards=n, pct=usable_pct)
+    changed_sentence = (
+        _say("changed", language, missed=missed, known=changed_known, pct=missed_pct)
+        if missed_pct is not None else _say("changed.none", language))
+    idle_sentence = (
+        _say("idle", language, pct=idle_pct, idle=_seconds_text(idle),
+             span=_seconds_text(span)) if idle_pct is not None and intervals
+        else _say("idle.none", language))
+    return {"project": project, "readable": True, "enough": True, "reason": "",
+            "cards": n, "needed": limits.min_cards,
+            "usable": usable_cards, "usable_pct": usable_pct,
+            "changed_known": changed_known, "missed": missed, "missed_pct": missed_pct,
+            "idle_seconds": round(idle, 3), "span_seconds": round(span, 3),
+            "idle_pct": idle_pct, "settings": limits.as_dict(),
+            "said": _said(project, language, headline, changed=changed_sentence,
+                          idle=idle_sentence)}

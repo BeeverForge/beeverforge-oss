@@ -4942,8 +4942,21 @@ function _renderAutonomy(a){
       </div>
       <div class="said">${[hs.headline,hs.second,hs.third,hs.hot,hs.without_hot].filter(Boolean).map(t=>esc(t)+"<br>").join("")}</div>
     </div>`);
+  const m=a.lane_measure, ms=(m&&m.said)||{}, ml=ms.labels||{};
+  const pctOf=v=>v==null?"—":esc(String(v))+"%";
+  const measure=!m?"":(m.enough===false
+    ?`<div class="chartbox"><div class="k">${esc(ml.title||"")}</div><div class="said" style="margin:0">${esc(ms.headline||"")}</div></div>`
+    :`<div class="chartbox"><div class="k">${esc(ml.title||"")}</div>
+      <div class="tiles">
+        <div class="tile"><div class="k">${esc(ml.usable||"")}</div><div class="v">${pctOf(m.usable_pct)}</div></div>
+        <div class="tile"><div class="k">${esc(ml.changed||"")}</div><div class="v">${pctOf(m.missed_pct)}</div></div>
+        <div class="tile"><div class="k">${esc(ml.idle||"")}</div><div class="v">${pctOf(m.idle_pct)}</div></div>
+        <div class="tile"><div class="k">${esc(ml.cards||"")}</div><div class="v">${esc(String(m.cards||0))}</div></div>
+      </div>
+      <div class="said">${[ms.headline,ms.changed,ms.idle].filter(Boolean).map(t=>esc(t)+"<br>").join("")}</div>
+    </div>`);
   if(a.readable===false){
-    box.innerHTML=`<div class="chartbox"><div class="k">${esc(L.title||"")}</div><div class="said" style="margin:0">${esc(s.headline||"")}</div></div>${lane}`;
+    box.innerHTML=`<div class="chartbox"><div class="k">${esc(L.title||"")}</div><div class="said" style="margin:0">${esc(s.headline||"")}</div></div>${lane}${measure}`;
     return;
   }
   const pct=a.yield==null?"—":Math.round(a.yield*100)+"%";
@@ -4969,7 +4982,7 @@ function _renderAutonomy(a){
       <div class="chartbox"><div class="k">${esc(L.parks||"")}</div>
         <table><thead><tr><th>${esc(L.cause||"")}</th><th class="num">${esc(L.count||"")}</th></tr></thead>
         <tbody>${parks||`<tr><td colspan="2" class="sub" style="padding:12px">${esc(s.parks||"")}</td></tr>`}</tbody></table></div>
-    </div>${lane}`;
+    </div>${lane}${measure}`;
 }
 function _dashReset(){ ["fModel","fHarness","fRole","fKnow","fFrom","fTo"].forEach(id=>{$("#"+id).value=""}); _dashApply(); }
 function _mkChart(id,type,labels,data,color){

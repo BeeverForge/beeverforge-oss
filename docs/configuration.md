@@ -735,7 +735,7 @@ card that is running), whichever of the two is wider: an area `app/**` touches t
 sizer recorded; a card whose areas were only read from its own text is judged by the paths that
 text names. The board shows the waiting card with one sentence naming the other card and the path;
 the card's record (`card_transition`, events `held_behind` and `hold_lifted`) holds the same, once
-when the wait began and once when it ended, with `behind` and `path` in its facts.
+when the wait began and once when it ended, with `behind` and `paths` in its facts.
 
 **When it cannot be read.** A glob the manifest cannot take (absolute, with `..`, with a `[` it
 never closes, not a string) does not stop the manifest from loading, and it does not mean "no
@@ -749,6 +749,20 @@ areas alone, as before.
 **How to turn it off.** Serial paths are part of the overlap hold: `hold_overlap: false` in the
 project's registry entry turns them off with it, and with one lane they have no effect. A manifest
 without `serial_paths:` behaves exactly as the hold did before.
+
+**What the hold did, measured from the card's record.** Every wait for an overlap is a lifecycle
+record with the card it waited behind and the paths that held it, once when the wait begins
+(`held_behind`) and once when it ends (`hold_lifted`), never one per scan. A card's record also
+keeps its prediction and the paths its run changed (`changed_paths`, `changed_count`). From those
+records one function, `observability/lane_measure.py::measure`, answers per project on the panel
+and by `beeverforge autonomy <project> [--json]` (its `lane_measure` block): what share of cards
+had a usable prediction, how often a card changed a path nobody predicted (the predicted paths
+against `changed_paths`), and what share of the recorded time a lane with a card waiting was idle
+for an overlap (the union of the waits over the span of the project's records). A project with
+fewer cards than the configured minimum — 8 by default, the smallest sample of the issue's
+prediction table, `BEEVERFORGE_LANE_MEASURE_MIN_CARDS` — says so in the project's language
+instead of a percentage. The records are forgotten with the project, and a project with one lane
+reads and computes nothing new.
 
 ### Which card goes first: `pickup_priority`
 

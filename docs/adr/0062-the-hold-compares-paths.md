@@ -80,3 +80,35 @@ paths.
 - **Directories are coarse only when a prediction names one.** A directory named by an unsure
   prediction meets other directories, not the files beneath them; comparing one with every file
   beneath it would make the file rule as coarse as the top-level default.
+
+## Measurement of the hold (part b)
+
+**The hold is measured from the card's own record, per project, and the history it reads adds what
+more lanes would give.** The decision of part (b)'s first half:
+
+1. **Each wait is a lifecycle record.** With the hold on, every wait for an overlap — a path or
+   area overlap, a serial path's, an unknown or unread one — writes one `held_behind` row when it
+   begins and one `hold_lifted` row when it ends, never one per scan, with the card it waited
+   behind and the paths that held it. A conflict at a rebase keeps its record from #1303.
+2. **The card's record keeps its prediction and its change.** A card's prediction is recorded
+   where the hold computes it (at its start and with its outcomes), and the paths its run changed
+   (`changed_paths`, `changed_count`) travel on the outcome rows. A project with one lane, or
+   `hold_overlap: false`, reads and computes neither.
+3. **One function answers both surfaces.** `observability/lane_measure.py::measure` reads only
+   those records and answers: what share of cards had a usable prediction (paths or areas, never
+   unknown or unread), how often a card changed a path nobody predicted (predicted paths against
+   the run's `changed_paths`), and what share of the recorded time a lane with a card waiting was
+   idle for an overlap (the union of the waits over the span of the project's records). The panel
+   and `beeverforge autonomy` draw its `lane_measure` block, in the project's language.
+4. **Too few cards says so.** Fewer cards than the configured minimum (8 by default, the smallest
+   sample of the issue's prediction table; `BEEVERFORGE_LANE_MEASURE_MIN_CARDS`) is a sentence and
+   no percentage.
+5. **The records go with the project.** They are `card_transition` rows and the lane's state file,
+   both deleted by `project forget`.
+
+## Consequences added by the measurement
+
+- An operator sees from the factory's own record whether the prediction, the hold and the lane it
+  frees are worth building hot paths on (part (c)) and repairing collisions for (#1303, part (d)).
+- A wait is two rows over any length of waiting, not one per scan, and a card whose wait did not
+  change writes nothing.
