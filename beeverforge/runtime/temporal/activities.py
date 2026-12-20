@@ -1269,21 +1269,108 @@ async def _the_queue_map_in_its_budget(project) -> _QueueMap | None:
         return None
 
 
+async def _the_recorded_verdicts(project, refs: list[str]):
+    """The newest recorded readiness verdict of each of `refs` (`ready.newest_of`), one bounded
+    read off the event loop — `{}` when none was asked for, None when the record could not be read
+    (#1304): not read is unknown, never "no record"."""
+    from beeverforge.runtime import ready
+
+    if not refs:
+        return {}
+    try:
+        found = await asyncio.wait_for(asyncio.to_thread(ready.newest_of, project, refs),
+                                       timeout=60)
+    except Exception as exc:  # noqa: BLE001 — not read is unknown, never "no record"
+        activity.logger.warning("BEEVERFORGE_OVERLAP_UNREAD the record of the cards' predicted "
+                                "paths could not be read (%s) — the cards wait rather than start "
+                                "on a guess", str(exc)[:120])
+        return None
+    if found is None:
+        activity.logger.warning("BEEVERFORGE_OVERLAP_UNREAD the record of the cards' predicted "
+                                "paths could not be read — the cards wait rather than start on a "
+                                "guess")
+    return found
+
+
+def _the_sizer_paths(verdicts, ref: str, card) -> list[str]:
+    """The sizer's recorded paths of `card`, for the card's DIGEST (#1304): kept with the verdict
+    and outliving a move of the commits — the hold does not compare the commits, only the digest
+    the verdict was recorded for."""
+    from beeverforge.runtime import endings
+
+    verdict = verdicts.get(canonical_ref(ref)) if verdicts else None
+    if verdict is None or not verdict.touches:
+        return []
+    try:
+        return list(verdict.touches) if verdict.digest == endings.digest(card) else []
+    except Exception as exc:  # noqa: BLE001 — a digest unread is no sizer paths
+        activity.logger.info("the digest of #%s could not be read for its recorded paths (%s)",
+                             str(ref).lstrip("#"), str(exc)[:120])
+        return []
+
+
+async def _the_paths_running_cards_changed(project, running: list[str], cards: dict[str, object]
+        ) -> tuple[dict[str, list[str] | None], dict[str, tuple[str, str]]]:
+    """`(changed, causes)` (#1304): for each running card with a card, the files its branch has
+    changed, read through the forge's pull request of its job branch (`pr_for_head`,
+    `changed_files`, each bounded and off the event loop). `changed[ref]` is None with a cause
+    `(step, what it answered)` in `causes` when that could not be read; a card with no pull
+    request yet has changed nothing known: `[]`."""
+    from beeverforge.adapters.forge.base import changed_files_of
+    from beeverforge.namespace import job_branch
+
+    changed: dict[str, list[str] | None] = {}
+    causes: dict[str, tuple[str, str]] = {}
+    wanted = [ref for ref in running if cards.get(ref) is not None]
+    if not wanted:
+        return changed, causes
+    forge, unreached = None, ""
+    try:
+        forge = _forge_for(project)
+    except Exception as exc:  # noqa: BLE001 — an unreached forge holds, never guesses
+        unreached = str(exc)[:120] or type(exc).__name__
+    for ref in wanted:
+        step = "forge"
+        try:
+            if forge is None:
+                raise RuntimeError(unreached)
+            files: list[str] = []
+            pr = await asyncio.wait_for(
+                asyncio.to_thread(forge.pr_for_head, job_branch(ref.lstrip("#"))), timeout=30)
+            if pr is None:
+                raise RuntimeError("the forge could not say whether its pull request exists")
+            if pr:
+                step = "files"
+                changed_files = await asyncio.wait_for(
+                    asyncio.to_thread(changed_files_of, forge, pr=str(pr)), timeout=60)
+                if changed_files is None:
+                    raise RuntimeError(f"no list of the files of {pr}")
+                files = [c.path for c in changed_files]
+            changed[ref] = files
+        except Exception as exc:  # noqa: BLE001 — an unread change is unknown, never empty
+            answered = str(exc)[:120] or type(exc).__name__
+            activity.logger.warning("BEEVERFORGE_OVERLAP_UNREAD #%s: the files its branch changed "
+                                    "could not be read (%s: %s) — the cards wait rather than start "
+                                    "on a guess", ref.lstrip("#"), step, answered)
+            changed[ref], causes[ref] = None, (step, answered)
+    return changed, causes
+
+
 async def _what_each_card_touches_on_a_serial_path(
-        project, globs: list[str], area_map, admitted: list[str], running: list[str],
-        cards: dict[str, object]) -> tuple[dict[str, list[str] | None], dict[str, tuple[str, str]]]:
+        globs: list[str], area_map, admitted: list[str], running: list[str],
+        cards: dict[str, object], changed: dict[str, list[str] | None],
+        changed_causes: dict[str, tuple[str, str]]
+        ) -> tuple[dict[str, list[str] | None], dict[str, tuple[str, str]]]:
     """`(serials, causes)` (#1323): for each waiting card and each running one, the serial paths it
     touches — or None, and in `causes` which read failed (`overlap.UNREAD_CAUSES`) and what it
     answered, when that could not be read.
 
     THE PLATFORM READS: the cards (the board, already read by this scan or by `get_ticket`) and,
-    for each RUNNING card, its pull request's own files (`pr_for_head`, `changed_files`, each
-    bounded and off the event loop) — what the job changes, beside what its card predicted. A card
-    with no pull request yet is read by its text; a pull request whose files cannot be read is
-    None, never "touches nothing"; a forge that has no list of files is not asked."""
+    for each RUNNING card, its pull request's own files — read once for both the serial paths and
+    the predicted paths (`_the_paths_running_cards_changed`, #1304). A card with no pull request
+    yet is read by its text; a pull request whose files cannot be read is None, never "touches
+    nothing"."""
     from beeverforge import areas as _areas
-    from beeverforge.adapters.forge.base import changed_files_of
-    from beeverforge.namespace import job_branch
 
     serials: dict[str, list[str] | None] = {}
     causes: dict[str, tuple[str, str]] = {}
@@ -1292,38 +1379,20 @@ async def _what_each_card_touches_on_a_serial_path(
             serials[ref], causes[ref] = None, ("card", "")
         else:
             serials[ref] = _areas.serial_touched(cards[ref], area_map, globs)
-    forge, unreached = None, ""
-    if running:
-        try:
-            forge = _forge_for(project)
-        except Exception as exc:  # noqa: BLE001 — an unreached forge holds, never guesses
-            unreached = str(exc)[:120] or type(exc).__name__
     for ref in running:
         card = cards.get(ref)
         if card is None:
             serials[ref], causes[ref] = None, ("card", "")
-            continue
-        step = "forge"
-        try:
-            if forge is None:
-                raise RuntimeError(unreached)
-            files: list[str] = []
-            pr = await asyncio.wait_for(
-                asyncio.to_thread(forge.pr_for_head, job_branch(ref.lstrip("#"))), timeout=30)
-            if pr and callable(getattr(forge, "changed_files", None)):
-                step = "files"
-                changed = await asyncio.wait_for(
-                    asyncio.to_thread(changed_files_of, forge, pr=str(pr)), timeout=60)
-                if changed is None:
-                    raise RuntimeError(f"no list of the files of {pr}")
-                files = [c.path for c in changed]
-            serials[ref] = _areas.serial_touched(card, area_map, globs, files=files)
-        except Exception as exc:  # noqa: BLE001 — an unread card is held on, never guessed at
-            answered = str(exc)[:120] or type(exc).__name__
+        elif changed.get(ref) is None:
+            serials[ref] = None
+            causes[ref] = changed_causes.get(ref, ("forge", ""))
+            step, answered = causes[ref]
             activity.logger.warning("BEEVERFORGE_SERIAL_UNREAD #%s: what it touches could not be "
                                     "read (%s: %s) — a card that touches a serial path waits",
                                     ref.lstrip("#"), step, answered)
-            serials[ref], causes[ref] = None, (step, answered)
+        else:
+            serials[ref] = _areas.serial_touched(card, area_map, globs,
+                                                 files=changed[ref] or [])
     return serials, causes
 
 
@@ -7675,11 +7744,11 @@ async def not_beside_an_overlapping_card(project, lane: int, running: list, admi
                                          read: dict[str, object], *, tracker,
                                          queue_map=_READ_THE_MAP,
                                          last: dict | None = None) -> tuple[list[str], dict]:
-    """`(admitted, holds)`: `admitted` without the cards whose areas overlap a running card's, or
-    an earlier card's of this scan, and for each held card the `Hold` that says behind which card
-    and in which area (#1163). The running cards are those whose jobs hold a place in the lane,
-    parked ones too: a job holds its place until its pull request is merged or closed (ADR-0007),
-    so a held card starts by itself on a later scan.
+    """`(admitted, holds)`: `admitted` without the cards whose predicted paths or areas overlap a
+    running card's, or an earlier card's of this scan, and for each held card the `Hold` that says
+    behind which card and in which area or path (#1163, #1304). The running cards are those whose
+    jobs hold a place in the lane, parked ones too: a job holds its place until its pull request is
+    merged or closed (ADR-0007), so a held card starts by itself on a later scan.
 
     THE ONE HOLD AT EVERY DOOR THAT STARTS CARDS FROM THE QUEUE (ADR-0007: no path starts a card
     beyond its lane): the poller (`scan_todo`, inside `_within_the_projects_lane`'s read of what
@@ -7692,18 +7761,27 @@ async def not_beside_an_overlapping_card(project, lane: int, running: list, admi
 
     THE PLATFORM READS: the cards of the column (already read by this scan) and each running card
     (one `get_ticket`, bounded, off the event loop). A card that cannot be read — the tracker
-    failed or timed out — has no areas: it is `None`, and what that touches is a guess nobody
-    makes, so the waiting card is HELD with a sentence that says so and nothing is parked or
-    moved. With one lane, or the project's `hold_overlap` off, `admitted` is returned as it came.
+    failed or timed out — is `None`: what that touches is a guess nobody makes, so the waiting
+    card is HELD with a sentence that says so and nothing is parked or moved.
+
+    PREDICTED PATHS (#1304): with no `areas:` map, a card is compared by the paths it is predicted
+    to touch — the sizer's paths recorded for its digest (outliving a move of the commits), else
+    those its text and contract name — and a running card also by the paths its branch changed
+    (the forge's list of its pull request files). A declared map widens each path to its area; a
+    card with `areas:` in its front matter is compared by those; a directory prediction is
+    compared only with directories named, never with files beneath it; no predicted path is
+    unknown, overlapping everything. A forge or a record that cannot be read is unknown, with the
+    reason said, and starts nothing on a guess. With one lane, or the project's `hold_overlap`
+    off, `admitted` is returned as it came and none of this is read.
 
     SERIAL PATHS (#1323): when the manifest names `serial_paths:`, two cards that touch one never
     start together, whatever their areas. A running card's touched paths are read from its pull
-    request's files through the forge (`_what_each_card_touches_on_a_serial_path`); a card, a pull
-    request or a manifest list that cannot be read HOLDS the card that touches a serial path (or
-    every card with one ahead, for a refused list), with one sentence naming the cause, and
+    request's files through the forge (one read, shared with the predicted paths above); a card,
+    a pull request or a manifest list that cannot be read HOLDS the card that touches a serial path
+    (or every card with one ahead, for a refused list), with one sentence naming the cause, and
     nothing is started on a guess or parked. The wait and its end are written on the card's
-    record. A manifest with no serial paths reads nothing more and records nothing; the serial
-    paths come with the area map, in the same read of the manifest (review F4)."""
+    record. A manifest with no serial paths records nothing; the serial paths come with the area
+    map, in the same read of the manifest (review F4)."""
     from beeverforge import areas as _areas
     from beeverforge.runtime import overlap
     from beeverforge.runtime.waits import waits_of as card_waits
@@ -7716,12 +7794,9 @@ async def not_beside_an_overlapping_card(project, lane: int, running: list, admi
     # EVERY RUNNING CARD, those still in the column too: one that sits behind a card overlapping
     # it must hold that card, not be held behind it (review of #1163, F1)
     theirs = [str(r) for r in running if r not in (None, "")]
-    found: dict[str, list[str] | None] = {}
     cards: dict[str, object] = {}
     for ref in admitted:
-        card = read.get(ref)
-        cards[ref] = card
-        found[ref] = None if card is None else _areas.of_card(card, area_map)
+        cards[ref] = read.get(ref)
     for ref in theirs:
         card = read.get(ref)
         try:
@@ -7729,21 +7804,61 @@ async def not_beside_an_overlapping_card(project, lane: int, running: list, admi
                 card = await asyncio.wait_for(
                     asyncio.to_thread(tracker.get_ticket, ref.lstrip("#")), timeout=30)
             cards[ref] = card
-            found[ref] = _areas.of_card(card, area_map)
         except Exception as exc:  # noqa: BLE001 — an unread card is held on, never guessed at
             activity.logger.warning("BEEVERFORGE_OVERLAP_UNREAD #%s: its areas could not be read "
                                     "(%s) — the cards that would start beside it wait",
                                     ref.lstrip("#"), str(exc)[:120])
-            found[ref] = None
+            cards[ref] = None
     depends = {ref: card_waits(read.get(ref)) for ref in admitted}
     globs = [] if queue_map is None else queue_map.serial
     refused = [] if queue_map is None else queue_map.refused
+    serial_on = bool(globs and not refused)
+    # WHAT EACH RUNNING CARD CHANGED ON ITS BRANCH (#1304), read once for the predicted paths and
+    # the serial paths alike. A running card with a person's `areas:` is compared by those, so its
+    # branch is read only when the serial paths need it.
+    known_running = [ref for ref in theirs if cards.get(ref) is not None]
+    changed_needed = [ref for ref in known_running
+                      if serial_on or not _areas.has_its_own_areas(cards[ref])]
+    changed, changed_causes = await _the_paths_running_cards_changed(project, changed_needed, cards)
+    # THE PREDICTED PATHS (#1304): a person's areas, else the sizer's recorded paths for the
+    # card's digest (a record that cannot be read is unknown, never a guess), else those its text
+    # and contract name; a running card also carries what its branch changed.
+    all_refs = list(dict.fromkeys([*admitted, *theirs]))
+    record_refs = [ref for ref in all_refs
+                   if cards.get(ref) is not None
+                   and not _areas.has_its_own_areas(cards[ref])]
+    verdicts = await _the_recorded_verdicts(project, record_refs)
+    predictions: dict[str, object] = {}
+    for ref in all_refs:
+        card = cards.get(ref)
+        if card is None:
+            predictions[ref] = None
+            continue
+        if _areas.has_its_own_areas(card):
+            predictions[ref] = _areas.prediction_of(card, area_map)
+            continue
+        if verdicts is None:
+            predictions[ref] = _areas.Prediction(
+                "unknown", cause="record",
+                detail="the record of its predicted paths could not be read")
+            continue
+        sizer = _the_sizer_paths(verdicts, ref, card)
+        if ref in theirs:
+            running_changed = changed.get(ref)
+            changed_unread = None
+            if ref in changed_needed and running_changed is None:
+                changed_unread = changed_causes.get(ref, ("forge", ""))
+            predictions[ref] = _areas.prediction_of(
+                card, area_map, sizer_paths=sizer, changed=running_changed,
+                changed_unread=changed_unread)
+        else:
+            predictions[ref] = _areas.prediction_of(card, area_map, sizer_paths=sizer)
     serials: dict[str, list[str] | None] | None = None
     causes: dict[str, tuple[str, str]] = {}
     if globs and not refused:
         serials, causes = await _what_each_card_touches_on_a_serial_path(
-            project, globs, area_map or {}, admitted, theirs, cards)
-    kept, held = overlap.decide(admitted, theirs, found, depends_on=depends, serials=serials,
+            globs, area_map or {}, admitted, theirs, cards, changed, changed_causes)
+    kept, held = overlap.decide(admitted, theirs, predictions, depends_on=depends, serials=serials,
                                 serial_cause=causes, serial_refused=refused or None)
     if globs or refused:
         await asyncio.to_thread(_record_the_serial_waits, project, tracker, admitted, held, last)

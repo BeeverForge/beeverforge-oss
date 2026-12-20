@@ -340,13 +340,13 @@ docs:
 #                               #   until the answer is on it.
 
 # ── The areas a card touches ─────────────────────────────────────────────────
-# areas:                        # default none — each top-level directory of the repository is an
-#   api: ["src/api/**"]         #   area, and a file at the root belongs to `root`. Declare names
-#   docs: ["docs/**", "*.md"]   #   with path globs to group them as you do. A card's areas come
-#                               #   from its own `areas:` front matter, else the paths the sizer
-#                               #   names, else the paths in its text, else `unknown`. A map that
-#                               #   is malformed is refused with one sentence and the cards run
-#                               #   without areas.
+# areas:                        # default none — with a lane above one, cards are compared by the
+#   api: ["src/api/**"]         #   paths they are predicted to touch; declare names here to widen
+#   docs: ["docs/**", "*.md"]   #   a path to its area and hold two cards in the same area. A
+#                               #   card's areas come from its own `areas:` front matter, else the
+#                               #   paths the sizer names, else the paths in its text, else
+#                               #   `unknown`. A map that is malformed is refused with one sentence
+#                               #   and the cards run without areas.
 # areas_problem: ""             # set by the loader, never written: the sentence naming the bad
 #                               #   entry of a refused `areas:` map, empty when the map is fine.
 # serial_paths: []              # default none — path globs where two cards NEVER run together,

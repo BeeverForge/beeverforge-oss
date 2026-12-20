@@ -118,3 +118,16 @@ cards from the queue, the poller and the panel's "Scan TO-DO now", ask the same 
 (`activities.not_beside_an_overlapping_card`), so neither starts a card the other would hold. A
 start by name is not a pick from the queue and is not held for an overlap. A project turns the hold
 off with `hold_overlap: false`; it has no effect with a lane of one.
+
+
+## Amended 2026-12-20 — the hold compares paths (#1304, part a)
+
+**With a lane above one, the hold compares the paths a card is predicted to touch, not only the
+areas a top-level directory gives it** (ADR-0062). With no `areas:` map a card is compared by its
+predicted paths: the sizer's paths recorded for its digest (which outlive a move of the code and
+context commits), else the paths its text and contract name; a running card also by the paths its
+branch has changed. A declared `areas:` map widens a path to its area, and a card with `areas:` in
+its front matter is compared by those. A directory in a prediction meets other directories named,
+never every file beneath it; a card with no predicted path overlaps everything, as `unknown` did;
+and a forge or a record that cannot be read counts as unknown with the reason said. A project with
+one lane, or with `hold_overlap: false`, is unchanged and reads and computes nothing new.

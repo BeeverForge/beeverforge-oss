@@ -106,6 +106,12 @@ _SAID_OVERLAP: dict[str, dict[str, str]] = {
         "pt-BR": "{card} está esperando atrás de {behind}: as áreas de {unread} não puderam ser "
                  "lidas, então fica retido em vez de começar por palpite.",
     },
+    "overlaps_unknown_cause": {
+        "en": "{card} is waiting behind {behind}: {reason}, so it is held rather than started "
+              "beside it on a guess.",
+        "pt-BR": "{card} está esperando atrás de {behind}: {reason}, então fica retido em vez de "
+                 "começar ao lado dele por palpite.",
+    },
     # THE SERIAL PATHS (#1323): the path, or the cause, is named in the one sentence — the cause as
     # a word said in the sentence's own language (`_SAID_SERIAL_CAUSE`, `areas.SERIAL_REFUSED`),
     # never another sentence pasted in (review F3)
@@ -127,6 +133,20 @@ _SAID_OVERLAP: dict[str, dict[str, str]] = {
         "pt-BR": "{card} está esperando atrás de {behind}: os caminhos seriais do manifesto "
                  "foram recusados ({reason}), então nenhum cartão começa ao lado de outro.",
     },
+}
+
+#: WHY A CARD'S PREDICTED PATHS ARE UNKNOWN (#1304), by cause, in each language — `{unread}` is
+#: the card ahead. What the failing read answered is the record's and the log's to keep: a forge's
+#: words are in its own language, not the project's.
+_SAID_PREDICTION_CAUSE: dict[str, dict[str, str]] = {
+    "forge": {"en": "the forge did not answer what {unread} changed on its branch",
+              "pt-BR": "o forge não respondeu o que {unread} mudou no branch"},
+    "files": {"en": "the files of the pull request of {unread} could not be read",
+              "pt-BR": "não foi possível ler os arquivos do pull request de {unread}"},
+    "record": {"en": "the record of what {unread} is predicted to touch could not be read",
+               "pt-BR": "não foi possível ler o registro do que {unread} deve alterar"},
+    "": {"en": "what {unread} is predicted to touch could not be read",
+         "pt-BR": "não foi possível ler o que {unread} deve alterar"},
 }
 
 #: Which read failed, for a card held on a serial path because what one touches is not known
@@ -172,7 +192,8 @@ def said_overlaps(project: str, card, behind, area: str, *, unread="", detail=""
     and which area — or that the areas are not known, or that those of `unread` (the card ahead,
     or the waiting card itself) could not be read. A serial path's hold (#1323) names the path
     (`detail`), or which read failed (`cause`), or why the manifest's list was refused (`cause`,
-    and the entry, `detail`) — each in the sentence's own language."""
+    and the entry, `detail`) — each in the sentence's own language. A path hold whose read failed
+    (#1304) is `unknown` with the `cause` (`forge`, `files` or `record`), said in one sentence."""
     from beeverforge.areas import UNKNOWN, said_serial_refusal
     from beeverforge.runtime.overlap import SERIAL, SERIAL_REFUSED, SERIAL_UNREAD, UNREAD
 
@@ -185,6 +206,11 @@ def said_overlaps(project: str, card, behind, area: str, *, unread="", detail=""
         reason = _SAID_SERIAL_CAUSE.get(cause, _SAID_SERIAL_CAUSE[""])[lang].format(unread=who)
     elif area == SERIAL_REFUSED:
         reason = said_serial_refusal(cause, detail, lang)
+    elif area == UNKNOWN and cause:
+        reason = _SAID_PREDICTION_CAUSE.get(cause, _SAID_PREDICTION_CAUSE[""])[lang].format(
+            unread=who)
+        return _SAID_OVERLAP["overlaps_unknown_cause"][lang].format(
+            project=project, card=shown(card), behind=shown(behind), reason=reason)
     return _SAID_OVERLAP[key][lang].format(
         project=project, card=shown(card), behind=shown(behind), area=area,
         unread=who, detail=detail, reason=reason)

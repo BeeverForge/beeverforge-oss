@@ -313,7 +313,7 @@ class _Forge:
         if self.fail:
             raise RuntimeError(self.fail)
         number = head.rsplit("/", 1)[-1]
-        return f"https://forge/pr/{number}" if number in self.files else None
+        return f"https://forge/pr/{number}" if number in self.files else ""
 
     def changed_files(self, *, pr: str):
         from beeverforge.adapters.forge.base import ChangedFile
