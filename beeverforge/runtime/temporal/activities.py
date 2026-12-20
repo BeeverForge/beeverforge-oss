@@ -491,14 +491,31 @@ def _hearing_the_stop(runner):
     return runner
 
 
+def _the_attempt_was_cancelled() -> bool:
+    """Whether the engine has cancelled this activity, even before the heartbeat loop's
+    `CancelledError` handler has requested the stop: temporalio sets the activity's cancelled
+    event when the cancellation arrives. A thread that finishes in that window must not take a
+    step the next attempt owns. False outside an activity, where the tests set `_THE_STOP`."""
+    try:
+        return activity.is_cancelled()
+    except RuntimeError:
+        return False
+
+
 def _unless_stopped(step: str) -> None:
     """`JobRunner._unless_stopped`, for a step an activity takes on the forge or on a remote box
     itself, outside any runner (#452)."""
     stop = _THE_STOP.get()
-    if stop is not None and stop.confirm():
+    if stop is None:
+        return
+    if stop.confirm():
         _log.warning("BEEVERFORGE_JOB_STOPPED before %s — %s; nothing more is published", step,
                      stop.why or "a person stopped the job")
         raise JobStopped(step, stop.why)
+    if _the_attempt_was_cancelled():
+        _log.warning("BEEVERFORGE_JOB_STOPPED before %s — this attempt was cancelled; nothing "
+                     "more is published", step)
+        raise JobStopped(step, "this attempt was cancelled")
 
 
 def _stop_the_box(inp) -> int:

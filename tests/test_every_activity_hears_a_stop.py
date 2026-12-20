@@ -340,6 +340,42 @@ def _in_a_stopped_activity(call):
     return contextvars.copy_context().run(run)
 
 
+@pytest.mark.asyncio
+async def test_an_activity_cancelled_while_its_thread_waits_takes_no_step_after_it():
+    """The cancellation can reach the worker before the heartbeat loop's handler runs, so the
+    stop is not requested yet; the working thread asks the activity itself and takes no step."""
+    entered, go, done = threading.Event(), threading.Event(), threading.Event()
+    refused: list[bool] = []
+
+    async def work():
+        acts._THE_STOP.set(Stop())
+
+        def step():
+            entered.set()
+            try:
+                assert go.wait(5), "the case never released the thread"
+                try:
+                    acts._unless_stopped("apply what the remote box handed back")
+                except JobStopped:
+                    refused.append(True)
+                else:
+                    refused.append(False)
+            finally:
+                done.set()
+
+        await asyncio.to_thread(step)
+
+    env = ActivityEnvironment()
+    running = asyncio.create_task(env.run(work))
+    assert await asyncio.to_thread(entered.wait, 5), "the thread never reached its step"
+    env.cancel(TIMED_OUT)
+    go.set()
+    with pytest.raises(asyncio.CancelledError):
+        await running
+    assert await asyncio.to_thread(done.wait, 5), "the thread never left its step"
+    assert refused == [True], "an attempt that was cancelled took the step anyway"
+
+
 def test_the_steps_an_activity_takes_on_the_forge_itself_hear_the_stop():
     did: list[str] = []
     forge = SimpleNamespace(
