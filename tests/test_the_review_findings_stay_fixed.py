@@ -504,7 +504,7 @@ def test_the_real_probes_actually_wire_the_gate(tmp_path, monkeypatch):
                       tracker=ProviderRef(kind="github", repo="acme/demo"))
     asked: list[str] = []
 
-    def _gate(p, *, sandbox, repo=""):
+    def _gate(p, *, sandbox, repo="", may_recheck=False):
         asked.append(getattr(p, "name", "?"))
         return "held for a measured reason"
 

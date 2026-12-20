@@ -4489,7 +4489,7 @@ def poll(
     from beeverforge.box_prove import gate_reason
     from beeverforge.runtime.card_repo import _is_default_repo, _ref_repo
 
-    default_held = gate_reason(project, sandbox=box)
+    default_held = gate_reason(project, sandbox=box, may_recheck=True)
     held_by_repo: dict[str, str | None] = {}
     started = 0
     for num in queue:
@@ -4498,7 +4498,8 @@ def poll(
             held = default_held
         else:
             if card_repo not in held_by_repo:
-                held_by_repo[card_repo] = gate_reason(project, sandbox=box, repo=card_repo)
+                held_by_repo[card_repo] = gate_reason(project, sandbox=box, repo=card_repo,
+                                                     may_recheck=True)
             held = held_by_repo[card_repo]
         if held:
             typer.echo(f"  #{num} held — {held}")
@@ -4886,12 +4887,11 @@ def env_read_cmd(
             typer.echo("")
             _field_block(row, width=width)
 
-    # WHAT THE SCHEMA CANNOT SAY ABOUT THIS REPOSITORY — the block that is client 2 in its
-    # entirety. `available_stacks()` is node/python/security-oss/terraform and a `Component`
-    # requires BOTH `path` and `stack`, so a .NET 8 + SPFx client cannot declare a component at
-    # all. Emitting one anyway produces YAML `conformance` refuses; staying quiet lets a client
-    # discover it three days later. It is neither a proposal nor a failure, so it gets its own
-    # heading.
+    # WHAT THE SCHEMA CANNOT SAY ABOUT THIS REPOSITORY. A `Component` requires BOTH `path` and
+    # `stack`, so an area whose stack ships no preset (`available_stacks()`) cannot be declared as
+    # one at all. Emitting one anyway produces YAML `conformance` refuses; staying quiet lets a
+    # client discover it three days later. It is neither a proposal nor a failure, so it gets its
+    # own heading.
     # …minus anything a field above already said in the same words. A question printed twice is
     # twenty seconds of a room re-reading something it has read, and the ten seconds this report
     # gets are the whole product.

@@ -95,6 +95,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import tomllib
 from collections.abc import Callable
 from dataclasses import dataclass, replace
@@ -112,7 +113,7 @@ from beeverforge.contracts import Manifest
 # second list here would drift, and the first symptom of the drift would be a proposal that
 # reports a stack found inside a vendored dependency.
 from beeverforge.knowledge.generator import _walk_files
-from beeverforge.policy.presets import available_stacks
+from beeverforge.policy.presets import available_stacks, load_preset
 from beeverforge.util import yaml_io
 
 # --- tiers -------------------------------------------------------------------------------
@@ -1811,15 +1812,7 @@ def _dotnet_conventions(repo: Path, tree: _Tree) -> tuple[list[_Cmd], str]:
         target = projects[0]
         evidence = Evidence(path=target, excerpt=Path(target).name)
     else:
-        referenced: set[str] = set()
-        for rel in projects:
-            text = _read(repo / rel) or ""
-            for raw in _PROJECT_REFERENCE.findall(text):
-                # `Include="..\..\src\Functions\Functions.csproj"` — MSBuild writes Windows
-                # separators even in repositories that only ever build on Linux agents, so the
-                # path has to be normalised before it can be compared with a walked path.
-                relative = os.path.join(os.path.dirname(rel), raw.replace("\\", "/"))
-                referenced.add(Path(os.path.normpath(relative)).as_posix())
+        referenced = _referenced(repo, projects)
         roots = [p for p in projects if p not in referenced]
         if len(roots) == 1:
             target = roots[0]
@@ -2442,16 +2435,99 @@ def _setup_proposal(
     ), []
 
 
-def _components_proposal(stacks: list[StackSighting]) -> tuple[Proposal, list[str]]:
+_DOTNET_VERB = re.compile(r"\bdotnet (?:restore|build|test|format)\b")
+#: A project as a solution names it, in `.sln` and in `.slnx`.
+_SOLUTION_PROJECT = re.compile(r"""["']([^"']+\.(?:cs|fs|vb)proj)["']""", re.IGNORECASE)
+
+
+def _dotnet_targets(repo: Path, tree: _Tree, areas: list[str], whole: str) -> dict[str, str]:
+    """The solution or project each .NET area's gates name: the area's own solution, or the first
+    one that holds a project of the area. Where the repository has no solution it is `whole`, the
+    project that references the others.
+
+    An area none of these reaches has its own one project, and "" when that is not the answer
+    either: it has several, or ANOTHER AREA'S PROJECT REFERENCES IT, which may be its tests.
+    `dotnet test` on a project with no tests passes, so naming it would be a gate that is green
+    and ran nothing."""
+    solutions = sorted(tree.suffixed(".sln", ".slnx"), key=lambda p: (p.count("/"), p))
+    if not solutions and whole:
+        return dict.fromkeys(areas, whole)
+    holds = {s: [_beside(s, named) for named in _SOLUTION_PROJECT.findall(_read(repo / s) or "")]
+             for s in solutions}
+    projects = tree.suffixed(".csproj", ".fsproj", ".vbproj")
+    referenced = _referenced(repo, projects)
+    found: dict[str, str] = {}
+    for area in areas:
+        inside = f"{area}/"
+        own = [p for p in projects if p.startswith(inside)]
+        alone = own[0] if len(own) == 1 and own[0] not in referenced else ""
+        found[area] = next(
+            (s for s in solutions if s.startswith(inside)),
+            next((s for s in solutions if any(p.startswith(inside) for p in holds[s])), alone))
+    return found
+
+
+def _referenced(repo: Path, projects: list[str]) -> set[str]:
+    """The projects another one references."""
+    return {_beside(rel, raw) for rel in projects
+            for raw in _PROJECT_REFERENCE.findall(_read(repo / rel) or "")}
+
+
+def _beside(rel: str, named: str) -> str:
+    """`named` as the file `rel` writes it, from the repository's root. MSBuild writes Windows
+    separators even in repositories that only ever build on Linux agents."""
+    return Path(os.path.normpath(
+        os.path.join(os.path.dirname(rel), named.replace("\\", "/")))).as_posix()
+
+
+def _runs_for(command: str, area: str, targets: dict[str, str]) -> bool:
+    """Whether a command of the whole repository is this .NET area's too: it runs `dotnet`, and it
+    names the area's target or the area. A command that names neither is not this area's: it may
+    name a solution or a project in no area (a `build/Api.slnf`), or be a pipeline step that ran in
+    a subdirectory (`cd api && dotnet test`, `workingDirectory: api`), whose directory this pass
+    drops. A bare `dotnet test` at the root reaches no area whose target is elsewhere."""
+    if not _DOTNET_VERB.search(command):
+        return False
+    paths = command.replace("\\", "/")
+
+    def names(path: str) -> bool:
+        return bool(path) and re.search(rf"(?<![\w./-])(?:\./)?{re.escape(path)}(?![\w.-])",
+                                        paths) is not None
+    named = names(targets[area]) or names(area)
+    # A bare `dotnet test` whose pipeline step had `workingDirectory: api` (or `cd api && …`) is
+    # this module's reading of a command run in a subdirectory it dropped; at the root it reaches
+    # no area whose target is elsewhere, so it is not that area's too.
+    return named
+
+
+def _dotnet_gates_at(area: str, targets: dict[str, str], team: dict[str, str]) -> dict[str, str]:
+    """The `dotnet` preset's gates naming the area's target, which is not at the repository's root,
+    where the preset's commands look for one.
+
+    WITHOUT the roles `team`, the commands the repository's own pipeline runs, already runs for
+    this area: a component's gate wins over the repository's, and the team's command is the better
+    answer. ONE OF ANOTHER STACK IS NO ANSWER: the repository's `pytest` wins over a preset, so a
+    role left out for it would run `pytest` on a .NET change and never its tests."""
+    target = targets[area]
+    return {role: _DOTNET_VERB.sub(lambda verb: f"{verb[0]} {shlex.quote(target)}", command)
+            for role, command in load_preset("dotnet")["validate"].items()
+            if not _runs_for(team.get(role, ""), area, targets)}
+
+
+def _components_proposal(stacks: list[StackSighting], *,
+                         dotnet_targets: dict[str, str] | None = None,
+                         team: dict[str, str] | None = None) -> tuple[Proposal, list[str]]:
     """Components only when the repository is genuinely polyglot — and only when EVERY area can
     be expressed.
 
     A partial component map is worse than none: `Component` is how a diff is mapped back to the
     gates and the risk level that apply to it, so an area with no component silently inherits
     repo-wide treatment while `max_touched_components` counts a repository that is larger than the
-    map says. `available_stacks()` ships four presets (`node`, `python`, `security-oss`,
-    `terraform`) and `Component` requires BOTH `path` and `stack`, so a .NET or SPFx area cannot be
-    declared at all — which is client 2, entirely.
+    map says. `Component` requires BOTH `path` and `stack`, so an area whose stack has no preset
+    (`available_stacks()`) cannot be declared at all.
+
+    `dotnet_targets` is the solution or project each .NET area's commands need, and `team` the
+    gates the repository's own pipeline runs, by role (`_dotnet_gates_at`).
     """
     cannot: list[str] = []
     real = [s for s in stacks if s.stack != "security-oss"]
@@ -2514,7 +2590,7 @@ def _components_proposal(stacks: list[StackSighting]) -> tuple[Proposal, list[st
             cannot,
         )
 
-    components: dict[str, dict[str, str]] = {}
+    components: dict[str, dict[str, str | dict[str, str]]] = {}
     evidence: list[Evidence] = []
     for sighting in sorted(real, key=lambda s: s.stack):
         for root in sighting.roots:
@@ -2540,6 +2616,9 @@ def _components_proposal(stacks: list[StackSighting]) -> tuple[Proposal, list[st
         for directory in top:
             key = re.sub(r"[^a-z0-9_]+", "_", directory.lower()).strip("_") or sighting.stack
             components[key] = {"path": f"{directory}/**", "stack": sighting.stack}
+            if sighting.stack == "dotnet" and "/" in (dotnet_targets or {}).get(directory, ""):
+                components[key]["validate"] = _dotnet_gates_at(directory, dotnet_targets,
+                                                               team or {})
             evidence += [e for e in sighting.evidence if e.path.startswith(directory + "/")][:1]
     return (
         Proposal(
@@ -2614,6 +2693,7 @@ def infer(repo: str | Path, *, max_files: int = 20_000,
 
     detected = {s.stack for s in stacks}
     dotnet_note = ""
+    dotnet_cmds: list[_Cmd] = []
     if "python" in detected:
         commands += _python_conventions(root, tree)
     if "node" in detected:
@@ -2706,8 +2786,24 @@ def infer(repo: str | Path, *, max_files: int = 20_000,
         commands, test_cmd, ci_read, ci_seen, tree)
     notes += setup_questions
 
-    components_proposal, cannot = _components_proposal(stacks)
+    areas = sorted({r.split("/")[0] for s in stacks if s.stack == "dotnet" for r in s.roots})
+    dotnet_targets = _dotnet_targets(
+        root, tree, areas,
+        # what a convention cites IS the file it names
+        dotnet_cmds[0].evidence.path if dotnet_cmds else "")
+    # the command a convention made is this module's guess, without the preset's filter
+    guessed = {cmd.command for cmd in dotnet_cmds}
+    components_proposal, cannot = _components_proposal(
+        stacks, dotnet_targets=dotnet_targets,
+        team={name.removeprefix("validate."): field.value for name, field in fields.items()
+              if name.startswith("validate.") and field.known and field.value not in guessed})
     fields["components"] = components_proposal
+    unsaid = [f"`{area}/`" for area in areas if not dotnet_targets[area]]
+    if components_proposal.value and unsaid and not dotnet_note:
+        notes.append("which .NET solution or project are the gates of "
+                     f"{', '.join(unsaid)} to name? No solution holds it, and its own projects do "
+                     "not say which one runs its tests, so the preset's commands look for one at "
+                     "the root")
 
     # THE FIFTH FIELD, read from the same walk and with the same contract — files only, nothing
     # run. Its install step is the `setup:` just proposed, when the manifest declares none.
@@ -2869,6 +2965,8 @@ def propose(repo_path: str | Path) -> dict[str, dict[str, Any]]:
             for name, body in sorted(components.value.items()):
                 for attribute in ("path", "stack"):
                     emit(f"components.{name}.{attribute}", components, body[attribute])
+                for role, command in (body.get("validate") or {}).items():
+                    emit(f"components.{name}.validate.{role}", components, command)
         else:
             # `{}` and `None` both arrive here and they are NOT the same statement — `{}` is
             # "we read it: one stack, repo-wide gates are right" (and it is `observed`), `None` is
@@ -2948,13 +3046,19 @@ def render_yaml(proposal: ManifestProposal) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _render_components(value: dict[str, dict[str, str]]) -> list[str]:
+def _render_components(value: dict[str, dict[str, str | dict[str, str]]]) -> list[str]:
     if not value:
         return ["components: {}"]
     out = ["components:"]
     for name in sorted(value):
         out.append(f"  {name}:")
         for key in sorted(value[name]):
+            if isinstance(value[name][key], dict):
+                out.append(f"    {key}:")
+                # JSON's quoting is YAML's too, and a filter has quotes of its own
+                out += [f"      {role}: {json.dumps(command, ensure_ascii=False)}"
+                        for role, command in value[name][key].items()]
+                continue
             out.append(f"    {key}: {value[name][key]}")
     return out
 
