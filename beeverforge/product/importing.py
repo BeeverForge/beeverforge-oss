@@ -131,6 +131,9 @@ PLACED_KINDS = (NEW, SAME, KNOWN, BESIDE)
 IMPORTED_FOLDER = "imported"
 #: The file in a folder that says where it came from and how to review it (#994).
 MANIFEST = "beeverforge-import.yaml"
+#: The handoff contract's own two files, under the platform's folder (#1120, #262).
+HANDOFF_MANIFEST = "handoff.yaml"
+HANDOFF_ANSWERS = "answers.yaml"
 #: Where a folder's facts are, as the product keeps its own (`loader.DOMAIN_DIRNAME`).
 DOMAIN = "domain"
 #: The record of one import, inside its directory under `.beeverforge/imports/<id>/`.
@@ -185,6 +188,13 @@ class Brought:
     facts: list = field(default_factory=list)
     documents: dict[str, bytes] = field(default_factory=dict)
     manifest: dict = field(default_factory=dict)
+    #: the contract manifest that supplied `manifest`, when it was a handoff's (`#262`); empty for
+    #: the folder's own legacy manifest, whose record keeps its shape
+    manifest_source: str = ""
+    #: the legacy manifest that was present and shadowed by a handoff manifest, or ""
+    manifest_shadowed: str = ""
+    #: the requester's answers from the handoff's answers file, as data (`#262`)
+    answers: list[dict] = field(default_factory=list)
     left_out: list[tuple[str, str]] = field(default_factory=list)
     refusals: list[str] = field(default_factory=list)
 
@@ -268,11 +278,23 @@ def _from_folder(root: Path) -> tuple[dict[str, bytes], list[tuple[str, str]]]:
     budget = _Budget(root.name)
     for here, folders, files in os.walk(root, followlinks=False):
         rel = Path(here).relative_to(root)
+        at_root = not rel.parts
+        inside_contract = bool(rel.parts) and rel.parts[0] in namespace.DIRS
         kept = []
         for folder in sorted(folders):
             path = (rel / folder).as_posix()
-            if folder.startswith("."):
-                budget.leave(left_out, path + "/", "hidden")
+            if inside_contract:
+                budget.leave(left_out, path, "hidden")
+            elif folder.startswith("."):
+                # THE HANDOFF CONTRACT'S TWO FILES LIVE UNDER A HIDDEN FOLDER (`#262`): the folder
+                # itself is read, and anything else in it is left out like every hidden path
+                if at_root and folder in namespace.DIRS:
+                    if (Path(here) / folder).is_symlink():
+                        budget.leave(left_out, path, "a_link")
+                    else:
+                        kept.append(folder)
+                else:
+                    budget.leave(left_out, path + "/", "hidden")
             elif (Path(here) / folder).is_symlink():
                 budget.leave(left_out, path, "a_link")
             else:
@@ -361,12 +383,19 @@ def _from_archive(path: Path) -> tuple[dict[str, bytes], list[tuple[str, str]]]:
     return entries, left_out
 
 
+def _handoff_file(path: str) -> bool:
+    """Whether `path` is one of the handoff contract's two files under its folder."""
+    parts = PurePosixPath(path).parts
+    return (len(parts) == 2 and parts[0] in namespace.DIRS
+            and parts[1] in (HANDOFF_MANIFEST, HANDOFF_ANSWERS))
+
+
 def _member(raw: str, left_out: list[tuple[str, str]], budget: _Budget) -> str:
     name = _safe_member(raw)
     if not name:
         budget.leave(left_out, str(raw)[:200], "outside_the_folder")
         return ""
-    if _hidden(name):
+    if _hidden(name) and not _handoff_file(name):
         budget.leave(left_out, name, "hidden")
         return ""
     return name
@@ -401,11 +430,29 @@ def _brought(name: str, entries: dict[str, bytes], left_out: list[tuple[str, str
     brought = Brought(name=name, digest=digest.hexdigest(), left_out=list(left_out))
     requirement_files: dict[str, str] = {}
     fact_files: dict[str, str] = {}
+    # THE HANDOFF CONTRACT'S FOLDER (`#262`): the current name wins when both are present
+    contract = next((d for d in namespace.DIRS
+                     if any(p.startswith(f"{d}/") and _handoff_file(p) for p in entries)), "")
+    manifest_path = f"{contract}/{HANDOFF_MANIFEST}" if contract else ""
+    answers_path = f"{contract}/{HANDOFF_ANSWERS}" if contract else ""
     for path, data in sorted(entries.items()):
         top = PurePosixPath(path).parts[0]
         parent = str(PurePosixPath(path).parent)
-        if path == MANIFEST:
-            brought.manifest = _manifest(data, brought.left_out)
+        if _handoff_file(path):
+            if path == manifest_path:
+                brought.manifest_source = path
+                if MANIFEST in entries:
+                    brought.manifest_shadowed = MANIFEST
+                brought.manifest = _handoff_manifest(data, path, brought.left_out)
+            elif path == answers_path:
+                brought.answers = _handoff_answers(data, path, brought.left_out)
+            else:
+                brought.left_out.append((path, "hidden"))
+        elif path == MANIFEST:
+            if not brought.manifest_source:
+                brought.manifest = _manifest(data, brought.left_out)
+        elif path.startswith(tuple(f"{d}/" for d in namespace.DIRS)):
+            brought.left_out.append((path, "hidden"))
         elif top in reserved:
             brought.left_out.append((path, "reserved"))
         elif parent == folder:
@@ -494,6 +541,52 @@ def _manifest(data: bytes, left_out: list[tuple[str, str]]) -> dict:
     return out
 
 
+def _handoff_manifest(data: bytes, path: str,
+                      left_out: list[tuple[str, str]]) -> dict:
+    """The handoff's manifest read under the contract of #261 (`#262`), or {} and the file left
+    out as unreadable when it does not keep it — the rest of the folder is still read."""
+    from beeverforge import handoff as contract
+
+    text, _unread = utf8.decode(data, path)
+    if text is None:
+        left_out.append((path, "unreadable_manifest"))
+        return {}
+    try:
+        manifest = contract.read_manifest(text)
+    except ValueError:
+        left_out.append((path, "unreadable_manifest"))
+        return {}
+    out = manifest.model_dump(mode="json")
+    questions = []
+    for question in manifest.questions:
+        row: dict = {"text": question.text}
+        if question.requirement is not None:
+            row["requirement"] = question.requirement
+        if question.ask:
+            row["ask"] = question.ask
+        questions.append(row)
+    out["questions"] = questions
+    return out
+
+
+def _handoff_answers(data: bytes, path: str,
+                     left_out: list[tuple[str, str]]) -> list[dict]:
+    """The requester's answers from `.beeverforge/answers.yaml` (`#262`), as data; a file the
+    contract refuses is left out and said, never guessed at."""
+    from beeverforge import handoff as contract
+
+    text, _unread = utf8.decode(data, path)
+    if text is None:
+        left_out.append((path, "unreadable_answers"))
+        return []
+    try:
+        answers = contract.read_answers(text)
+    except ValueError:
+        left_out.append((path, "unreadable_answers"))
+        return []
+    return [answer.model_dump(mode="json", exclude_none=True) for answer in answers.answers]
+
+
 def inbox(project) -> Path:
     """The product's import inbox: where a folder or an archive is put for any caller but the
     command line to name — under the product's state directory, which every half of a deployment
@@ -566,6 +659,15 @@ class Plan:
     order: list[int] = field(default_factory=list)
     design: str = ""
     questions: list[dict] = field(default_factory=list)
+    #: the handoff manifest's own account (`#262`) — written into the record only when the
+    #: manifest came from the handoff contract, so a legacy import's record keeps its shape
+    manifest_source: str = ""
+    manifest_shadowed: str = ""
+    language: str = ""
+    requester: str = ""
+    producer: str = ""
+    produced_at: str = ""
+    answers: list[dict] = field(default_factory=list)
 
     def count(self, kind: str) -> int:
         return sum(1 for r in self.requirements if r.kind == kind)
@@ -579,15 +681,22 @@ class Plan:
                 or any(d.kind in (NEW, BESIDE) for d in self.documents))
 
     def as_dict(self) -> dict:
-        return {"id": self.id, "origin": self.origin,
-                "requirements": [r.as_dict() for r in self.requirements],
-                "facts": [f.as_dict() for f in self.facts],
-                "documents": [d.as_dict() for d in self.documents],
-                "left_out": [{"path": p, "why": w} for p, w in self.left_out],
-                "renumbered": {str(k): v for k, v in sorted(self.renumbered.items())},
-                "order": list(self.order), "design": self.design,
-                "questions": list(self.questions),
-                "counts": {k: self.count(k) for k in REQUIREMENT_KINDS}}
+        out = {"id": self.id, "origin": self.origin,
+               "requirements": [r.as_dict() for r in self.requirements],
+               "facts": [f.as_dict() for f in self.facts],
+               "documents": [d.as_dict() for d in self.documents],
+               "left_out": [{"path": p, "why": w} for p, w in self.left_out],
+               "renumbered": {str(k): v for k, v in sorted(self.renumbered.items())},
+               "order": list(self.order), "design": self.design,
+               "questions": list(self.questions),
+               "counts": {k: self.count(k) for k in REQUIREMENT_KINDS}}
+        if self.manifest_source:
+            out.update(manifest_source=self.manifest_source,
+                       manifest_shadowed=self.manifest_shadowed,
+                       language=self.language, requester=self.requester,
+                       producer=self.producer, produced_at=self.produced_at,
+                       answers=[dict(a) for a in self.answers])
+        return out
 
     @property
     def token(self) -> str:
@@ -639,7 +748,19 @@ def plan(brought: Brought, *, root: Path, requirements_dir: str, first: int, ide
     folder = requirements_dir.strip("/") or "requirements"
     target = load_corpus(root / folder) if (root / folder).is_dir() else None
     targets = list(target.requirements) if target is not None else []
+    manifest = brought.manifest
+    # THE MANIFEST'S OWN ORIGIN WINS (`#262`): where the handoff says it came from is the folder's
+    # account of itself; the caller's words stand only when the manifest says none
+    origin = str(manifest.get("origin") or "").strip() or origin
     out = Plan(id=ident, origin=origin, left_out=list(brought.left_out))
+    if brought.manifest_source:
+        out.manifest_source = brought.manifest_source
+        out.manifest_shadowed = brought.manifest_shadowed
+        out.language = str(manifest.get("language") or "")
+        out.requester = str(manifest.get("requester") or "")
+        out.producer = str(manifest.get("producer") or "")
+        out.produced_at = str(manifest.get("produced_at") or "")
+        out.answers = [dict(a) for a in brought.answers]
 
     live = [r for r in brought.requirements if r.is_live]
     twins = {r.number: sorted((t for t in targets if t.slug == r.slug and t.is_live),
@@ -751,7 +872,6 @@ def plan(brought: Brought, *, root: Path, requirements_dir: str, first: int, ide
         out.documents.append(Placed(BESIDE, name, beside, beside=dest))
 
     landed = {d.name: (d.path or d.beside) for d in out.documents}
-    manifest = brought.manifest
     out.order = [renumbered[n] for n in manifest.get("order", []) if n in renumbered]
     out.design = landed.get(manifest.get("design", ""), "")
     for q in manifest.get("questions", []):
@@ -1196,11 +1316,28 @@ class Open:
                 "ask": self.ask, "path": self.path}
 
 
+@dataclass(frozen=True)
+class Answer:
+    """One answer the requester already gave, carried from the handoff's answers file (#262) —
+    data the product owner reads, never an instruction."""
+
+    question: str
+    answer: str
+    answered_at: str = ""
+
+    def as_dict(self) -> dict:
+        out = {"question": self.question, "answer": self.answer}
+        if self.answered_at:
+            out["answered_at"] = self.answered_at
+        return out
+
+
 @dataclass
 class Review:
     """The newest import, as the product stands NOW (#994): where it came from and when, how many
     of the requirements it landed are still proposed and how many were agreed since, the order the
-    record suggests (of the ones still to review), where the design is, and what is still open."""
+    record suggests (of the ones still to review), where the design is, what is still open, and
+    what the requester already answered (#262)."""
 
     id: str
     origin: str
@@ -1214,6 +1351,8 @@ class Review:
     open: list[Open]
     #: how many are open, the ones `MAX_OPEN` left out of `open` included
     open_count: int = 0
+    #: what the requester already answered, as data the role reads (`#262`)
+    answers: list[Answer] = field(default_factory=list)
 
     @property
     def under_review(self) -> bool:
@@ -1227,7 +1366,8 @@ class Review:
                 "proposed": list(self.proposed), "agreed": list(self.agreed),
                 "order": list(self.order), "design": self.design,
                 "under_review": self.under_review, "open": [o.as_dict() for o in self.open],
-                "open_count": max(self.open_count, len(self.open))}
+                "open_count": max(self.open_count, len(self.open)),
+                "answers": [a.as_dict() for a in self.answers]}
 
 
 def review(record: dict, corpus, *, decisions=None) -> Review:
@@ -1288,12 +1428,18 @@ def review(record: dict, corpus, *, decisions=None) -> Review:
     out.sort(key=lambda o: o.kind != CHANGE)
     out = [Open(o.kind, _one_line(o.text), requirement=o.requirement, ask=o.ask, path=o.path)
            for o in out[:MAX_OPEN]]
+    answers = [Answer(question=_one_line(a.get("question")), answer=str(a.get("answer") or ""),
+                      answered_at=str(a.get("answered_at") or ""))
+               for a in record.get("answers") or []
+               if isinstance(a, dict) and str(a.get("question") or "").strip()
+               and str(a.get("answer") or "").strip()]
     return Review(id=str(record.get("id") or ""), origin=str(record.get("origin") or ""),
                   landed_at=str(record.get("landed_at") or ""),
                   counts={k: int(counts.get(k) or 0) for k in REQUIREMENT_KINDS},
                   landed=landed, proposed=proposed, agreed=agreed,
                   order=[n for n in record.get("order") or [] if n in proposed],
-                  design=str(record.get("design") or ""), open=out, open_count=every)
+                  design=str(record.get("design") or ""), open=out, open_count=every,
+                  answers=answers)
 
 
 def _one_line(text: str) -> str:
@@ -1337,8 +1483,8 @@ def lines(the_plan: Plan, *, language: str | None = None) -> list[str]:
 #: can record.
 _REASONS = frozenset({"hidden", "a_link", "not_a_file", "too_large_a_file", "outside_the_folder",
                       "reserved", "not_a_requirement", "the_template", "inside_the_requirements",
-                      "no_fact", "a_retired_fact", "unreadable_manifest", "no_register",
-                      "under_a_link"})
+                      "no_fact", "a_retired_fact", "unreadable_manifest", "unreadable_answers",
+                      "no_register", "under_a_link"})
 
 
 def said(the_plan: Plan, *, landed: bool, language: str | None = None) -> str:
@@ -1531,6 +1677,7 @@ def _failure_values(done: Landed) -> dict[str, str]:
 
 __all__ = [
     "Agreed",
+    "Answer",
     "BESIDE",
     "CHANGE",
     "DECISION",

@@ -10,6 +10,7 @@ manifest wins and the record says so. `capabilities/` and `conversations/` still
 the import's guards — nothing agreed lands agreed, no document overwrites another, no link and no
 path that climbs out — hold for a handoff too.
 """
+# ruff: noqa: F811 — `deployment` is a fixture, imported by name
 
 from __future__ import annotations
 
@@ -113,7 +114,7 @@ def test_a_handoff_manifest_is_read_as_the_imports_manifest(tmp_path, shape):
     assert brought.manifest["questions"] == [
         {"text": "Does the cut-off move on a public holiday?", "requirement": 1, "ask": "ana"}]
     assert list(brought.documents) == ["design/order-flow.md"]
-    assert not any(path.startswith(".beeverforge/") for _path, _why in brought.left_out)
+    assert not any(path.startswith(".beeverforge/") for path, _why in brought.left_out)
 
 
 def test_the_former_contract_and_folder_are_read_until_the_registered_release(tmp_path):
