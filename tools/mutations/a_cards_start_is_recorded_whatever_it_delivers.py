@@ -27,11 +27,11 @@ MUTATIONS = [
      f"{TEST}::test_the_attended_driver_records_the_start"),
     ("a start moves the card", TABLE,
      # re-pinned 2026-12-15: a comment read as an instruction moves nothing either; and again for
-     # #1323, whose two events move nothing too
-     "CardEvent.PICKED_UP,\n                                                 CardEvent.INSTRUCTED, "
-     "CardEvent.AMENDED,",
-     "\n                                                 CardEvent.INSTRUCTED, "
-     "CardEvent.AMENDED,",
+     # #1323, whose two events move nothing too; and again for the sizer's own fact (`sized`)
+     "CardEvent.PICKED_UP,\n                                                 CardEvent.SIZED, "
+     "CardEvent.INSTRUCTED,",
+     "\n                                                 CardEvent.SIZED, "
+     "CardEvent.INSTRUCTED,",
      "tests/test_the_card_lifecycle_does_what_its_table_says.py"),
     ("a run tried again by the engine is a second start", ACTIVITIES,
      "    record_start(project, issue, event_id=_this_activitys_event(\"picked_up\"), by=who)\n",
@@ -39,7 +39,8 @@ MUTATIONS = [
      f"{TEST}::test_a_run_tried_again_by_the_engine_is_one_start_and_a_second_run_another"),
     ("a start the door refused is silence", STARTED,
      "    if moved.refused:\n"
-     "        log.warning(\"BEEVERFORGE_CARD_START_UNRECORDED project=%s card=%s — %s\", name, card,\n"
+     "        log.warning(\"BEEVERFORGE_CARD_START_UNRECORDED project=%s card=%s — %s\", name, "
+     "card,\n"
      "                    moved.refused[:160])\n",
      "    if moved.refused:\n",
      f"{TEST}::test_a_start_that_cannot_be_recorded_is_said_and_the_run_goes_on"),
