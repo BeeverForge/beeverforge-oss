@@ -124,6 +124,9 @@ validate:
 # person is asked with the reason. A status that links to no workflow run of the repository is not
 # re-run: the person is asked at once, told so. Declare `rerun_workflow` when re-running the run
 # would not review again (a workflow that skips a head it already gave a status, for one).
+# A required check may also say `pending` while the review waits for the tests (the `ci` of its
+# commit has not passed): that is neither a verdict nor a refusal, the merge watch keeps waiting,
+# and it is not re-run: the end of `ci` starts the review.
 # A person's `resume` on such a question starts the wait over: the review of the head is waited for
 # again, and an inconclusive one is re-run once more. No agent runs for a verdict with no findings.
 # checks:

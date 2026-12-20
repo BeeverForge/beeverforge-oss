@@ -766,6 +766,16 @@ release manager decides so.
 - **A ruleset on `release/*`** (`release branches`): no deletion, no force-push, and changes only
   through a pull request, merged by squash. As on `main`, the pull request needs no approval, and
   its required check, `opus/semantic-review`, is the review.
+  - **When it starts, and what it calls (#1423).** The review follows the END of `ci` (the workflow
+    run's `completed` event, at any attempt), not its start. A `ci` that passed starts the review,
+    once for each head: a commit that has its verdict (Passed, Changes requested or Inconclusive,
+    in its status and in the pull request's comment) is not reviewed again after a re-run. A `ci`
+    that failed, was cancelled or was skipped calls no model: `opus/semantic-review` is
+    `pending`, "Waiting for ci to pass on <sha>", and a `ci` run again that ends green starts the
+    review. A review asked for by hand (`gh workflow run opus-semantic-review.yml -f pr=<n>`)
+    still starts at once. The call that names the files the review reads runs on `SELECTION_MODEL`
+    (`sonnet`) and the review on Opus; each answer is refused unless the model that was asked gave
+    it.
   - **No "Require linear history" rule.** GitHub checks it over the whole history of a branch being
     created. `main`'s history holds one merge commit, `dd8072e` (#1, from before `main` had the
     rule), so that rule refused the cut of `release/0.5` and would refuse every later one.

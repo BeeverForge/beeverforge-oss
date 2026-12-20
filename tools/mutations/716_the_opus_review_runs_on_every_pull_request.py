@@ -41,11 +41,13 @@ LISTING = ('            if ! git -C source --attr-source="$empty_tree" diff --ig
 MUTATIONS = [
     # 1. every pull request, and the ones that are not reviewed
     ("#716'S DEFECT: the review no longer starts from ci", REVIEW,
-     "  workflow_run:\n    workflows: [ci]\n    types: [requested]\n", ""),
+     "  workflow_run:\n    workflows: [ci]\n    types: [completed]\n", ""),
     ("ci runs only on pull requests into main", CI,
      "  pull_request:\n", "  pull_request:\n    branches: [main]\n"),
-    ("a ci re-run is reviewed again", REVIEW,
-     "        github.event.workflow_run.run_attempt == 1 &&\n", ""),
+    # RETIRED 2026-12-20: "a ci re-run is reviewed again". The review follows the END of ci, so a
+    # re-run that turns it green is a review (#1423); 1423_… holds the rows of that claim.
+    ("the ci run of a push to main is reviewed", REVIEW,
+     "        github.event.workflow_run.event == 'pull_request' &&\n", ""),
     ("a fork reaches the job that holds the credential", REVIEW,
      '            elif .head.repo.full_name != $repo then '
      '"#\\(.number) comes from another repository"\n',
@@ -130,10 +132,9 @@ MUTATIONS = [
      '          : gh workflow run opus-semantic-review.yml --repo "$GITHUB_REPOSITORY" \\\n'
      '            -f pr="$PR_NUMBER" -f only_if_missing=true'),
     ("any status at all counts as the review's", REVIEW,
-     """          statuses="$(gh api "repos/$GITHUB_REPOSITORY/commits/$head/statuses" \\
-            | jq '[.[] | select(.context == "opus/semantic-review")] | length')\"""",
-     """          statuses="$(gh api "repos/$GITHUB_REPOSITORY/commits/$head/statuses" \\
-            | jq 'length')\""""),
+     """            | jq -r '[.[] | select(.context == "opus/semantic-review")][0]"""
+     """.state // "none"')\"""",
+     """            | jq -r '[.[]][0].state // "none"')\""""),
     ("a gap is chased for ever", REVIEW,
      "(( ATTEMPT >= 5 ))", "(( ATTEMPT >= 500 ))"),
     ("the review job is renamed, and the last job no longer finds it", REVIEW,
@@ -155,8 +156,8 @@ MUTATIONS = [
      "    if: ${{ always() && needs.target.outputs.eligible == 'true' }}\n",
      "    if: ${{ needs.target.outputs.eligible == 'true' }}\n"),
     ("a run started to fill a gap reviews a head that already has its review", REVIEW,
-     "            elif (( statuses > 0 )); then\n              needed=false\n",
-     "            elif (( statuses > 0 )); then\n              needed=true\n"),
+     "            elif [[ \"$BY_CI\" != true ]] && (( statuses > 0 )); then\n              needed=false\n",
+     "            elif [[ \"$BY_CI\" != true ]] && (( statuses > 0 )); then\n              needed=true\n"),
     ("a run started to fill a gap reviews a head the pull request has left", REVIEW,
      '            if [[ "$current" != "$HEAD_SHA" ]]; then\n              needed=false\n',
      '            if [[ "$current" != "$HEAD_SHA" ]]; then\n              needed=true\n'),

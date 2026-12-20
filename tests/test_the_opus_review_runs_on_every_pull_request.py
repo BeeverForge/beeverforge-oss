@@ -127,7 +127,9 @@ class Runner:
                  "GITHUB_OUTPUT": str(output), "RUNNER_TEMP": str(temp),
                  "GITHUB_SERVER_URL": "https://github.example", "GITHUB_RUN_ID": "1",
                  "REVIEW_MARKER": "<!-- beeverforge-opus-semantic-review -->",
-                 "FACTORY_APP": FACTORY, "DEFAULT_BRANCH": "main", **env})
+                 "FACTORY_APP": FACTORY, "DEFAULT_BRANCH": "main",
+                 "SELECTION_MODEL": _workflow()["env"]["SELECTION_MODEL"],
+                 "VERDICTS": _workflow()["env"]["VERDICTS"], **env})
 
     @property
     def outputs(self) -> dict[str, str]:
@@ -1585,10 +1587,15 @@ OTHER_KEY = "sk-ant-api03-" + "Zx9_" * 10
 #: What `claude` 2.1.328 printed with no credential, recorded (its README says how).
 NOT_LOGGED_IN = (ROOT / "tests" / "fixtures" / "claude_cli" / "2.1.328"
                  / "json.stdout.jsonl").read_text(encoding="utf-8")
-#: A finished answer to the step's first call, which picks the files the review reads.
+#: A finished answer to the step's first call, which picks the files the review reads: by the
+#: model that selects (#1423), not by Opus.
 SELECTION = json.dumps({"type": "result", "subtype": "success", "is_error": False,
-                        "modelUsage": {"claude-opus-5-5": {}}, "result": "",
+                        "modelUsage": {f"claude-{_workflow()['env']['SELECTION_MODEL']}-5-5": {}},
+                        "result": "",
                         "structured_output": {"paths": [], "names": []}})
+
+#: The name the step gives the model of the first call.
+SELECTED = _workflow()["env"]["SELECTION_MODEL"].capitalize()
 
 #: A `claude` that writes down its prompt and its arguments, and answers its first `FAKE_FROM - 1`
 #: calls with `FAKE_SELECTION` and an exit of 0, and every later one with `FAKE_STDOUT`,
@@ -1645,7 +1652,8 @@ def test_a_review_claude_code_could_not_finish_says_what_it_answered(runner, git
     assert said.startswith("::error::Claude Code could not finish the review: ")
     assert "Not logged in · Please run /login" in said
     assert "terminal_reason api_error" in said and "models none" in said
-    assert said.endswith("Check the subscription and Opus access.")
+    assert said.endswith(f"Check the subscription and {SELECTED} access."), \
+        "the first call is the selection: the model that was asked is named"
 
 
 @pytest.mark.parametrize("stdout, stderr, reason", [
@@ -1656,7 +1664,7 @@ def test_a_review_claude_code_could_not_finish_says_what_it_answered(runner, git
 def test_a_review_claude_code_could_not_finish_says_what_it_wrote(runner, git_bed, stdout,
                                                                     stderr, reason):
     said = _the_error(_review_with_opus(runner, git_bed, stdout=stdout, stderr=stderr))
-    assert f": {reason}. Check the subscription and Opus access." in said
+    assert f": {reason}. Check the subscription and {SELECTED} access." in said
 
 
 def test_what_claude_code_said_is_written_with_no_credential_in_it(runner, git_bed):
@@ -1684,14 +1692,27 @@ def test_what_claude_code_said_is_cut_at_300_characters(runner, git_bed):
 
 
 def test_a_finished_answer_by_another_model_is_said_without_its_text(runner, git_bed):
-    """Exit 0 and no error, by a model that is not Opus: the step stops, naming the model, and
-    the model's text, which quotes the pull request, is not written."""
+    """Exit 0 and no error, by a model that is not the one asked (Opus for the selection): the
+    step stops, naming the model that was asked, and the model's text, which quotes the pull
+    request, is not written."""
     answer = json.dumps({"type": "result", "subtype": "success", "is_error": False,
-                         "modelUsage": {"claude-sonnet-5-5": {}}, "result": "THE MODEL'S TEXT"})
+                         "modelUsage": {"claude-opus-5-5": {}}, "result": "THE MODEL'S TEXT"})
     said = _the_error(_review_with_opus(runner, git_bed, stdout=answer, exit=0))
-    assert said.startswith("::error::Claude Code answered, but not with a finished answer by Opus")
-    assert "models claude-sonnet-5-5" in said and "subtype success" in said
+    assert said.startswith(
+        f"::error::Claude Code answered, but not with a finished answer by {SELECTED}")
+    assert "models claude-opus-5-5" in said and "subtype success" in said
     assert "THE MODEL'S TEXT" not in said
+
+
+def test_the_review_is_refused_when_the_model_that_selected_gave_it(runner, git_bed):
+    """The second call is Opus's: an answer by the selection model is no review."""
+    answer = json.dumps({"type": "result", "subtype": "success", "is_error": False,
+                         "modelUsage": {f"claude-{SELECTED.lower()}-5-5": {}}, "result": "",
+                         "structured_output": {"verdict": "pass", "report": "fine",
+                                               "findings": []}})
+    said = _the_error(_review_with_opus(runner, git_bed, stdout=answer, exit=0, at_call=2))
+    assert said.startswith("::error::Claude Code answered, but not with a finished answer by Opus")
+    assert (runner.tmp / "runner-temp" / "claude-calls").read_text().strip() == "2"
 
 
 def test_the_second_call_claude_code_could_not_finish_says_why_too(runner, git_bed):
@@ -2118,8 +2139,19 @@ def test_a_verdict_is_the_pull_requests_own_and_of_this_head(runner):
 
     assert ran.returncode == 0 and runner.outputs["eligible"] == "false"
     assert [call[-1] for call in _started(runner)] == ["started_by_workflow=true"] * 3
-    assert [call[5] for call in _started(runner)] == ["pr=11", "pr=12", "pr=13"], \
+    assert [call[6] for call in _started(runner)] == ["pr=11", "pr=12", "pr=13"], \
         "the three that have no verdict of this head's are each reviewed; #10 is not"
+
+
+def test_review_unavailable_is_no_verdict_in_a_status_or_a_comment(runner):
+    """The review could not be made (a usage limit, a model that did not answer): the commit is
+    reviewed when `ci` ends again, and a re-run after the limit resets is how."""
+    runner.answers[STATUSES] = [_verdict("Review unavailable")]
+    runner.answers[_comments(10)] = [_review_comment("Review unavailable")]
+
+    ran = _resolve(runner)
+
+    assert runner.outputs["eligible"] == "true", ran.stdout
 
 
 def test_a_verdict_status_without_its_comment_is_reviewed_again(runner):
@@ -2132,7 +2164,10 @@ def test_a_verdict_status_without_its_comment_is_reviewed_again(runner):
     assert runner.outputs["eligible"] == "true", ran.stdout
 
 
-def test_a_comment_without_the_status_is_reviewed_again(runner):
+@pytest.mark.parametrize("held", [[], [_waiting()], [_verdict("Review unavailable")]],
+                         ids=["no status", "waiting for ci", "unavailable"])
+def test_a_comment_without_the_status_is_reviewed_again(runner, held):
+    runner.answers[STATUSES] = held
     runner.answers[_comments(10)] = [_review_comment("Passed")]
 
     ran = _resolve(runner)
@@ -2322,7 +2357,7 @@ def test_an_answer_is_refused_unless_every_model_that_gave_it_is_the_one_asked(
     ran, _ = _asks(runner, asked, answered_by)
 
     assert ran.returncode == 1
-    assert f"not with a finished answer by {asked}" in ran.stdout
+    assert f"not with a finished answer by {asked.capitalize()}" in ran.stdout
 
 
 def test_a_model_that_is_not_a_family_is_not_accepted_as_one(runner):

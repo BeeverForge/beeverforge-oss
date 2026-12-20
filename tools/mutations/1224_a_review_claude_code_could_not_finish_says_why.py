@@ -22,8 +22,8 @@ MUTATIONS = [
      'echo "::error::Claude Code could not finish the review: $(said "$output"). Check',
      'echo "::error::Claude Code could not finish the review. Check'),
     ("an answer that is not Opus's stops the step in silence", REVIEW,
-     '              echo "::error::Claude Code answered, but not with a finished answer by Opus: '
-     '$(said "$output"). Check the subscription and Opus access."\n',
+     '              echo "::error::Claude Code answered, but not with a finished answer by $label: '
+     '$(said "$output"). Check the subscription and $label access."\n',
      ""),
     ("an answer with no verdict stops the step in silence", REVIEW,
      '            echo "::error::Opus answered, but not with a verdict and a report the review '
