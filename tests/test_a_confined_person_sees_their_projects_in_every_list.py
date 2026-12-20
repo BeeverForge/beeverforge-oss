@@ -1,5 +1,3 @@
-"""A person confined to some projects sees only those projects in every list."""
-
 from __future__ import annotations
 
 import json
@@ -21,7 +19,6 @@ PROJECTS = ("alpha", "beta", "gamma")
 CONFINED = "confined@acme.example"
 OPEN_TOKEN = "open-secret"
 
-#: The eight lists #1176 opens, each under both names it is served at.
 LISTS = tuple(p for base in ("/api/projects", "/api/product/projects", "/api/jobs",
                              "/api/temporal/jobs", "/api/attention", "/api/inbox",
                              "/api/decisions", "/api/coordinator/messages")
@@ -145,7 +142,6 @@ def _headers(token: str) -> dict[str, str]:
 
 
 def _items(body):
-    """The list rows of a list answer, confined or not."""
     if isinstance(body, list):
         return body
     return body["items"] if "items" in body else body["jobs"]
