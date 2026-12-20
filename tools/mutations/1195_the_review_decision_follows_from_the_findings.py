@@ -50,8 +50,9 @@ MUTATIONS = [
      "    if not shown:\n"),
     ("the repair brief does not name the failed criteria",
      _MACHINE,
-     "    for c in _failed_criteria(review):\n"
-     "        found.append(f\"- [criterion not met] {c}\")\n",
+     "    for c in _failed_checks(review):\n"
+     "        evidence = f\": {c.evidence}\" if c.evidence else \"\"\n"
+     "        found.append(f\"- [criterion not met] {c.criterion}{evidence}\")\n",
      ""),
     ("a review rejected only on a failed criterion is not actionable (the job escalates)",
      _MACHINE,

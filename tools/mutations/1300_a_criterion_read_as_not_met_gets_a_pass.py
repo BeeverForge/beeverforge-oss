@@ -24,8 +24,12 @@ MUTATIONS = [
      "    if advisory:\n        return bool(_failed_criteria(review))\n",
      '    if advisory:\n        return review.decision == "rejected"\n'),
     ("the builder brief leaves out the criterion not met", MACHINE,
-     "    for c in _failed_criteria(review):\n",
+     "    for c in _failed_checks(review):\n",
      "    for c in ():\n"),
+    ("the builder brief leaves out the evidence of the criterion not met", MACHINE,
+     "        evidence = f\": {c.evidence}\" if c.evidence else \"\"\n"
+     "        found.append(f\"- [criterion not met] {c.criterion}{evidence}\")\n",
+     "        found.append(f\"- [criterion not met] {c.criterion}\")\n"),
     ("one advisory criterion gets more than one builder pass", MACHINE,
      "                    and rev_attempts < self.manifest.review_repair_max_attempts\n",
      "                    and rev_attempts <= self.manifest.review_repair_max_attempts\n"),

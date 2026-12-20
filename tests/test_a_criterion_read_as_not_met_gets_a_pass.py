@@ -28,7 +28,11 @@ from beeverforge.contracts import (
     Ticket,
 )
 from beeverforge.contracts.project import Project, ProviderRef
-from beeverforge.orchestrator.merge_policy import should_auto_merge
+from beeverforge.orchestrator.merge_policy import (
+    plan_of,
+    should_auto_merge,
+    the_plan_holds_for_a_person,
+)
 from beeverforge.review import settles
 from beeverforge.testing.local_flow import run_flow
 
@@ -119,6 +123,18 @@ def test_an_advisory_criterion_read_as_not_met_gets_one_builder_pass_with_the_fi
         "an advisory review no longer comments as advisory")
 
 
+def test_the_brief_carries_the_evidence_of_a_criterion_not_met_with_no_finding(repo, tmp_path):
+    reviewer = _Reviewer(_review(met=False, finding=False), _review(met=True))
+    agent = _Agent()
+
+    _flow(repo, tmp_path, reviewer, agent)
+
+    assert len(agent.briefs) == 1, "a failed criterion with no finding sent the builder no pass"
+    assert CRITERIA[1] in agent.briefs[0], "the brief does not name the criterion not met"
+    assert "no caller imports feature.py" in agent.briefs[0], (
+        "the brief does not carry the review's evidence for the criterion not met")
+
+
 def test_an_advisory_rejection_that_is_only_findings_still_gets_no_repair_pass(repo, tmp_path):
     rejected = ReviewResult(
         decision="rejected", score=40, summary="the change has a high finding",
@@ -147,6 +163,11 @@ def test_still_not_met_after_the_advisory_pass_goes_to_the_tech_lead_not_a_merge
         "the bounded review-repair pass ran more than once")
     assert result.review.decision == "rejected" and result.state is JobState.PR_OPEN
     assert not should_auto_merge(Manifest(merge_policy="auto", review_mode="advisory"), result)
+    held = plan_of(result)
+    assert held.not_met == ((1, "no caller imports feature.py"),), (
+        "the merge is not held by the criterion the review found not met")
+    assert the_plan_holds_for_a_person(result), (
+        "the unmet criterion was not kept for a person over a named check")
     wanted = settles.by_a_pass(result)
     assert wanted is not None and CRITERIA[1] in wanted.instruction, (
         "what is still not met did not open for the Tech Lead's pass")

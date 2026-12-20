@@ -903,6 +903,8 @@ def test_a_document_whose_criterion_the_review_reads_as_not_met_gets_one_pass_in
     assert agent.repairs == 1 and len(reviewer.read) == 2
     assert A_RECORD_CARD.acceptance_criteria[0].text in agent.briefs[0], (
         "the brief does not name the criterion the review read as not met")
+    assert "read: section 2" in agent.briefs[0], (
+        "the brief does not carry the review's evidence for the criterion not met")
     assert result.documents[0].text == better, "the repaired text was not what was carried"
     assert "then dropped" in reviewer.read[1] and "then dropped" not in reviewer.read[0], (
         "the second review did not read the repaired record")

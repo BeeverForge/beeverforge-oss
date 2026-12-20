@@ -45,6 +45,7 @@ from beeverforge.adapters.sandbox.base import (
 from beeverforge.adapters.sandbox.stopping import JobStopped, Stop
 from beeverforge.adapters.tracker.base import TrackerAdapter
 from beeverforge.contracts import (
+    AcceptanceCheck,
     AgentRunMetric,
     AgentRunResult,
     DecisionRequest,
@@ -1722,8 +1723,12 @@ def _actionable_review(review: ReviewResult) -> bool:
     return bool(review.findings) or bool(_failed_criteria(review))
 
 
+def _failed_checks(review: ReviewResult) -> list[AcceptanceCheck]:
+    return [c for c in review.acceptance if c.status == "failed"]
+
+
 def _failed_criteria(review: ReviewResult) -> list[str]:
-    return [c.criterion for c in review.acceptance if c.status == "failed"]
+    return [c.criterion for c in _failed_checks(review)]
 
 
 def _a_review_earns_a_repair(review: ReviewResult, *, advisory: bool) -> bool:
@@ -2115,8 +2120,9 @@ def _review_repair_brief(review: ReviewResult) -> _Brief:
     role the failing-gate log plays for the validation-repair loop. The findings are a model's
     reading of an agent's diff: somebody else's words, so they are the fenced half."""
     found = [f"Reviewer summary: {review.summary}" if review.summary else ""]
-    for c in _failed_criteria(review):
-        found.append(f"- [criterion not met] {c}")
+    for c in _failed_checks(review):
+        evidence = f": {c.evidence}" if c.evidence else ""
+        found.append(f"- [criterion not met] {c.criterion}{evidence}")
     # fixed here only what is in this pull request's scope (#1195); a rejection whose findings
     # are ALL out of scope has nothing else to hand over, so it keeps handing them all — unless a
     # failed criterion is there to hand over, which then stands alone
