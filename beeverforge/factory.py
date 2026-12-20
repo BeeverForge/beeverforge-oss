@@ -709,7 +709,7 @@ def drain_queued_effects(project, *, tracker_for, clock=None) -> int:
 
 
 def build_runner(project, issue: str, *, sandbox: str, image: str, review: bool, events=None,
-                 repo_key: str | None = None, change: int = 0):
+                 repo_key: str | None = None, change: int = 0, stop=None):
     """Assemble a JobRunner for one ticket: tracker + forge + agent + sandbox +
     reviewer + manifest + bot identity, credentials from env. `events` overrides the
     default journal (e.g. a Tee that also streams to stdout in a Fargate task).
@@ -720,7 +720,11 @@ def build_runner(project, issue: str, *, sandbox: str, image: str, review: bool,
     single-repo project has always used, so nothing moves for them.
 
     `change` is which change of the card the runner builds (#448 slice 4, `JobRunner.change`) —
-    the branch's name follows it, so every runner of one job must be handed the same number."""
+    the branch's name follows it, so every runner of one job must be handed the same number.
+
+    `stop` is the job's `Stop`, which the runner and its box are told of (`JobRunner.hears`): the
+    box then ends what each pass leaves running (#455). A driver that hands one ends the work when
+    it is itself ended, because a stoppable box's commands leave the driver's process group."""
     from beeverforge.adapters.agent import build_executor, build_reviewer
     from beeverforge.adapters.forge.registry import build_forge
     from beeverforge.adapters.sandbox.registry import build_sandbox
@@ -774,7 +778,7 @@ def build_runner(project, issue: str, *, sandbox: str, image: str, review: bool,
     # 2026-08-24). Each axis now asks the credential registry for ITS vendor's provider, which
     # is the App minter for the reference vendor and None for a vendor that declares none.
     # THE JOB'S WRITES SURVIVE THE FORGE'S RATE LIMIT (#699): queued and applied after its reset
-    return JobRunner(
+    runner = JobRunner(
         project=project,  # ADR-0027: the gate needs to know whose board this is
         change=change,  # #448 slice 4: which change of the card — it names the branch
         # the REGISTRY decides which provider — the factory composes a runner, it does not pick
@@ -815,6 +819,9 @@ def build_runner(project, issue: str, *, sandbox: str, image: str, review: bool,
         # The instruction was written down and not followed, in the file that wrote it.
         notifier=notifier_for_project(project),
     )
+    if stop is not None:
+        runner.hears(stop)
+    return runner
 
 
 def build_promotion_runner(project, issue: str):

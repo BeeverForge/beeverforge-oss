@@ -171,6 +171,11 @@ hour five. A turn-capped run still stops on turns first.
 Deliberately *not* a rate-limit pause: a pause auto-resumes on a timer because the limit lifts by
 itself, and a four-hour run does not get better by waiting. A human decides: resume, split, or drop.
 
+The wall ends everything the call started, not only the shell the box ran, and so does a call that
+returned: an agent still writing to the checkout would do it beside the next step. A job whose box
+cannot confirm that its agent ended parks and says so (#455, `run_the_pass` in
+`beeverforge/adapters/sandbox/base.py`), and ends everything else it runs before it keeps the work.
+
 The wall is the innermost of three nested clocks, and the ordering is load-bearing — only the
 innermost one produces an explanation. See `sdlc/adapters/sandbox/timeouts.py`.
 

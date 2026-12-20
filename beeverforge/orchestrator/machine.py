@@ -35,6 +35,7 @@ from beeverforge.adapters.notify.base import Level, NullNotifier
 from beeverforge.adapters.notify.base import Notifier as NotifierT
 from beeverforge.adapters.reviewer.base import ReviewerAdapter, ReviewInput
 from beeverforge.adapters.sandbox.base import (
+    AgentStillRunning,
     BranchHeldElsewhere,
     DaemonTimedOut,
     PushRefused,
@@ -3152,6 +3153,7 @@ class JobRunner:
         except BaseException:
             self._give_back_the_product()
             raise
+        building = False  # no builder has worked in this workspace yet (`_beside_a_running_agent`)
         try:
             self._the_box_opens_the_product(ticket, ws)
             # WHAT THE CARD DELIVERS AND THE RECORDS IT IS LENT (T7), decided from the card and
@@ -3272,20 +3274,21 @@ class JobRunner:
                             f"project registry), or turn `planner_stage` off in its "
                             f"`.beeverforge/project.yaml`.",
                             JobState.ON_HOLD, branch=branch, hold_cause=UNKNOWN)
-                # A WALLED PLANNER MAY STILL BE WRITING (#980): the box's wall kills only the shell
-                # it started (`run_and_stream`, its `TimeoutExpired` branch), so the harness and
-                # what it spawned run on, and the reading above sees only the tree at that moment;
-                # a later write was swept into the executor's commit. Same gate as the reading
-                # (`before` is set only when measured), same cause, and nothing preserved.
+                # A WALLED PLANNER MAY STILL BE WRITING (#980): a box that cannot end all a command
+                # started (`base.run_the_pass`: one with no stop, or an add-on's) kills only its
+                # shell at the wall, so the harness runs on, and the reading above sees only the
+                # tree at that moment; a later write was swept into the executor's commit. Same
+                # gate as the reading (`before` is set only when measured), same cause, and
+                # nothing preserved.
                 if before is not None and plan_result.walled:
                     self._emit(ticket, "warning", "the planner hit the box's wall-clock wall and "
                                "may still be running", role="planner")
                     return self._hold(
                         ticket, owner,
-                        f"the planner hit the box's wall-clock wall and was stopped. The box "
-                        f"stops only the shell it started, so the `{self.agent.name}` harness, "
-                        f"whose planner is read-only by instruction only, may still be running "
-                        f"and writing to this workspace after the check read it. The job "
+                        f"the planner hit the box's wall-clock wall and was stopped. The "
+                        f"`{self.agent.name}` harness's planner is read-only by instruction only, "
+                        f"and a box that could not end everything it started leaves it able to "
+                        f"write to this workspace after the check read it. The job "
                         f"stopped before the executor ran and before anything was pushed, and "
                         f"the workspace is discarded. The planner runs on the executor's "
                         f"harness: run this project's executor on another harness (the "
@@ -3327,6 +3330,7 @@ class JobRunner:
             # rule; the executor is not handed it.
             ctx.size_rule = ""
             self._set_state(ticket, JobState.IMPLEMENTING)
+            building = True
             agent_result = self.agent.execute(sandbox=self.sandbox, workspace=ws, context=ctx)
             for action in agent_result.actions:
                 self._emit(ticket, "agent_action", _without_credentials(action), role="executor")
@@ -3916,6 +3920,8 @@ class JobRunner:
                 self._notify(f"{ticket.id} {ready}", "info")
                 self._offer_preview(ticket, pr, branch, ws)
             return self._charged(result)
+        except AgentStillRunning as exc:
+            return self._beside_a_running_agent(ticket, owner, ws, branch, exc, keeps=building)
         finally:
             # BEFORE THE WORKTREE GOES (#259): an attempt that ran past its time limit while its
             # job goes on keeps what the agent wrote on the job's branch, HOWEVER THE WALK ENDED —
@@ -4560,6 +4566,9 @@ class JobRunner:
                              for t in names] or None,
                 agent_passes=list(passes) if pushed else [],
             )))
+        except AgentStillRunning as exc:
+            return as_left(self._beside_a_running_agent(ticket, owner, ws, branch, exc,
+                                                        pr_url=pr_url, merge_refused=True))
         finally:
             self._clean_up_the_box(ticket, ws)
             self._give_back_the_product()
@@ -4760,6 +4769,10 @@ class JobRunner:
                 ticket_id=ticket.id, state=JobState.PR_OPEN, branch=branch, review=review,
                 code_changed=False, auto_merge=merges, **head,
             ))
+        except AgentStillRunning as exc:
+            return self._beside_a_running_agent(ticket, self._owner_of(ticket_ref), ws, branch,
+                                                exc, pr_url=pr_url, merge_refused=True,
+                                                code_changed=False)
         finally:
             self._clean_up_the_box(ticket, ws)
             # AFTER THE BOX, whose mount it was: the product's documents lent to this reading
@@ -5299,6 +5312,38 @@ class JobRunner:
             extra.setdefault("refinement_cause", refinement.classify())
         return self._charged(  # the spend before the park
             RunResult(ticket_id=ticket.id, state=state, note=reason, **extra))  # type: ignore[arg-type]
+
+    def _beside_a_running_agent(self, ticket: Ticket, owner: str | None, ws: Workspace,
+                                branch: str, exc: AgentStillRunning, *, keeps: bool = False,
+                                **extra: object) -> RunResult:
+        """NO STEP RUNS BESIDE AN AGENT THAT OUTLIVED ITS OWN (#455): the box could not confirm
+        that what a pass started has ended, so the job parks and says so. `keeps`, for a run whose
+        builder has worked: what is on disk is committed and pushed to the job's branch, as any
+        hold keeps it. A pass over an open pull request pushes nothing: the pull request stays as
+        it was last pushed.
+
+        EVERYTHING THE JOB RUNS IS ENDED BEFORE THAT COMMIT (#506), what `setup:` started included:
+        the job is over, and a commit made beside the agent races its last writes. Where even that
+        cannot be confirmed the work is kept all the same, because nothing else holds it, and the
+        card says what such a commit can hold."""
+        where = "The pull request stays as it was last pushed."
+        if not extra.get("pr_url"):
+            where = "Nothing was pushed: no builder had worked on it yet."
+        if keeps:
+            stop = getattr(self, "stop", None)
+            ended = stop is not None and stop.end_the_job()
+            self._clear_the_lock_a_killed_git_left(ws)  # left as it is when not proven stale
+            extra["resume_handle"] = self._preserve_for_hold(ticket, ws, None)
+            where = _where_the_work_is(branch, self._preserve_outcome,
+                                       self._kept_after_cleanup(ws), self._preserve_refusal)
+            if ended:
+                where = f"Everything the job still ran was then ended. {where}"
+            elif self._preserve_outcome not in ("nothing-written", "not-committed"):
+                where += (" It was committed while something the agent started may still have been "
+                          "writing, so a file in it can be half written.")
+        return self._hold(ticket, owner, f"{exc}. The job stopped there, so that no validation or "
+                          f"review ran beside it. {where}", JobState.ON_HOLD,
+                          branch=branch, hold_cause=ENVIRONMENT, **extra)
 
     def _call_a_person(self, ticket: Ticket, owner: str | None, reason: str, state: JobState, *,
                        operators_only: bool) -> None:
@@ -6094,7 +6139,7 @@ class JobRunner:
 
         ONLY WHEN ITS OWNER IS PROVEN GONE (review of #504), since removing a lock a live git holds
         is the corruption the lock exists to prevent: the box's stop ends every process the job
-        started (`stop_ends_its_processes` — the container box's does not), the kill finished
+        started (`stop_ends_its_processes`; one that does not say is not trusted), the kill finished
         clean (`Stop.kill_clean`: its sweeps found nothing new and everything it killed stopped
         running, within a bound), and no process this worker can read holds the lock open
         (`stopping.holders`; a git writing the index holds its lock open, a killed one holds
@@ -6114,8 +6159,8 @@ class JobRunner:
         if not here.exists():
             return None
         if not getattr(self.sandbox, "stop_ends_its_processes", False):
-            # THE CONTAINER BOX (review of #504): its stop ends the `docker exec` client, not the
-            # process in the container, and the worker cannot see into it — nothing here is proof
+            # A BOX THAT DOES NOT SAY IT DOES (review of #504; the container box did not until
+            # #506): the worker cannot see into it, and nothing here is proof
             return _lock_kept_said(here, "this box's stop does not end the processes inside it, "
                                          "so a git there may still hold it")
         stop = getattr(self, "stop", None)

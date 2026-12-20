@@ -4231,18 +4231,32 @@ def _drive_one(view, issue: str, *, sandbox: str, image: str, review: bool = Tru
     )
 
     started = time.monotonic()
-    runner = build_runner(view, issue, sandbox=sandbox, image=image, review=review)
+    from beeverforge.adapters.sandbox.stopping import Stop
+
+    stop = Stop()
+    runner = build_runner(view, issue, sandbox=sandbox, image=image, review=review, stop=stop)
     # WHAT PEOPLE SAID ON THE CARD SINCE ITS LAST RUN is this run's instruction here too (K7): a
     # card that ended needing refinement, then was commented on and requeued, runs on the one
     # machine with the comment, as the worker hands it (`endings.instruction_for`, never raises)
     from beeverforge.runtime import endings
+    from beeverforge.runtime.host import _restore, _stop_on_signals
 
     said = endings.instruction_for(view, issue, tracker=getattr(runner, "tracker", None))
     # THE CARD'S START, ON ITS RECORD, as the worker writes it: never raises
     from beeverforge.lifecycle.started import record_start
 
     record_start(view, str(issue), tracker=getattr(runner, "tracker", None))
-    result = runner.run(issue, **({"said_since": said} if said else {}))
+    # A `kill` OR A CLOSED TERMINAL ENDS THE AGENT TOO (#455): its pass runs in a process group of
+    # its own, which neither signal reaches, so both are raised here as Ctrl-C is
+    previous = _stop_on_signals()
+    try:
+        result = runner.run(issue, **({"said_since": said} if said else {}))
+    except KeyboardInterrupt:
+        # between two passes no command is waited on, and what `setup:` left is in its own group
+        stop.request("the attended run was interrupted")
+        raise
+    finally:
+        _restore(previous)
     the_outcomes_go_through_the_door(view, issue, result)
     # WHAT THE RUN CHANGED IS COMPARED WITH THE PLAN ITS DOOR RECORDED, here as on the worker
     # (`ready.compared`, mechanical: no model). A measure never costs a finished run its result
