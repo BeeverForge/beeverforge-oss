@@ -290,6 +290,27 @@ def test_a_guideline_the_worker_cannot_open_is_named_and_the_card_is_still_sized
                for r in caplog.records)
 
 
+@pytest.mark.parametrize("harness", EVERY_HARNESS)
+def test_a_guideline_whose_file_cannot_be_checked_is_named_and_the_card_is_still_sized(
+        harness, tmp_path, monkeypatch):
+    """A guideline under a directory the worker may not enter fails its stat: named as unread
+    and the card is still sized."""
+    root = _write(tmp_path, {"rules/money.md": MONEY, "rules/hidden.md": "a rule nobody may stat"})
+    original = Path.is_file
+
+    def refuse(self, *args, **kwargs):
+        if self.resolve() == (root / "rules" / "hidden.md").resolve():
+            raise PermissionError(13, "Permission denied", str(self))
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "is_file", refuse)
+    prompt = _sized(harness, root, _manifest("rules/hidden.md", "rules/money.md"), monkeypatch)
+
+    assert MONEY in prompt and "a rule nobody may stat" not in prompt
+    assert "- rules/hidden.md (could not be read: PermissionError)" in prompt[
+        prompt.index(UNREAD_HEADING):]
+
+
 def test_the_builders_brief_names_it_too_and_the_log_says_the_remedy(tmp_path, caplog):
     """One file saved in Latin-1 raised out of `build_context`: no card of the project was sized
     and no job had a context."""
