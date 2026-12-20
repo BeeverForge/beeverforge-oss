@@ -26,6 +26,8 @@ from beeverforge.contracts import (
 )
 from beeverforge.orchestrator import base_red
 
+pytestmark = pytest.mark.usefixtures("a_temp_directory_of_its_own")
+
 _GATE = f"{sys.executable} -m pytest -q -p no:cacheprovider tests"
 _RED = "def test_{n}():\n    assert False, 'red'\n"
 _GREEN = "def test_{n}():\n    assert True\n"
