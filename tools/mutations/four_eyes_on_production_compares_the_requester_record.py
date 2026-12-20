@@ -36,7 +36,8 @@ MUTATIONS = [
      "        from beeverforge.adapters.tracker.registry import build_tracker\n\n"
      "        _raw = getattr(build_tracker(project).get_ticket(ref), \"raw\", \"\") or \"\"\n"
      "        _parsed = requester_fields(_raw)\n"
-     "        record = (requester_record.Record(card=ref, requester=_parsed.get(\"requester\") or \"\",\n"
+     "        record = (requester_record.Record(card=ref, requester=_parsed.get(\"requester\") "
+     "or \"\",\n"
      "                                          conversation=\"\", at=\"\")\n"
      "                  if _parsed.get(\"requester\") else None)\n"),
     ("four eyes is on even when the deployment leaves the setting unset", CATALOG,
