@@ -44,9 +44,10 @@ GOOD = "correct horse battery staple"
 
 ENGINE = "/api/temporal/stream"
 FEED = "/api/jobs/acme/7/stream"
+EVENTS = "/api/v1/events"
 #: Every route the dynamic cases drive. `test_every_stream_route_is_DRIVEN_here` holds this equal
 #: to what `app.routes` says, so a third stream cannot arrive without a case of its own.
-STREAMS = [ENGINE, FEED]
+STREAMS = [ENGINE, FEED, EVENTS]
 
 #: What a frame carries once the case has revoked the credential. The point of every case below:
 #: this must never reach the reader.
@@ -670,7 +671,8 @@ def test_every_stream_route_is_DRIVEN_here():
     seam ends it. A third stream gets both or the suite says which it lacks."""
     from beeverforge.api import app as api
 
-    templated = {"/api/jobs/{project}/{issue}/stream": FEED, "/api/temporal/stream": ENGINE}
+    templated = {"/api/jobs/{project}/{issue}/stream": FEED, "/api/temporal/stream": ENGINE,
+                 "/api/v1/events": EVENTS}
     routes = set(stream_routes(api.app))
     assert routes == set(templated), (
         f"{sorted(routes - set(templated))} stream(s) have no case in this file — add each to "
