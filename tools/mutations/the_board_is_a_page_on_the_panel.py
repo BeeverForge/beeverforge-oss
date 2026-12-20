@@ -148,7 +148,8 @@ MUTATIONS = [
      "<b>this panel holds one itself</b>, which needs no\n          account anywhere${hostedBoards?`; ",
      "${hostedBoards?`", SLICE),
 
-    ("the deeper addresses stop being served, so a bookmarked board is the server's own 404", APP,
-     '@app.get("/p/{project}/board")\n@app.get("/p/{project}/card/{ref:path}")\n',
-     "", SLICE),
+    ("the deeper addresses stop being served, so a bookmarked board is the server's own 404",
+     "beeverforge/frontend.py",
+     '("/p/{project}/board", project_page)',
+     '("/p/{project}/boards", project_page)', SLICE),
 ]

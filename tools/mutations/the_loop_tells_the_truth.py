@@ -129,6 +129,8 @@ MUTATIONS = [
     ("the page renders an unreadable diff and an empty one the same way", PANEL,
      "  const diff = p.diff === null", "  const diff = false", SLICE),
 
-    ("the deeper address stops being served, so a pull request nobody can link to", APP,
-     '@app.get("/p/{project}/pr/{ref}")\n', "", SLICE),
+    ("the deeper address stops being served, so a pull request nobody can link to",
+     "beeverforge/frontend.py",
+     '("/p/{project}/pr/{ref}", project_page)',
+     '("/p/{project}/prs/{ref}", project_page)', SLICE),
 ]

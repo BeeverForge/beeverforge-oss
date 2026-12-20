@@ -565,10 +565,8 @@ itself is the next slice of #679.
 
 ## 5. What is not here yet
 
-This is slice 1 of #561. The default front end still ships with the API, in the same process and
-image, and is turned off by its setting; moving it into a module of its own, built only on this
-contract, and a guide with a minimal example are the slices after it. Until that guide, the worked
-example is [BeeverForge/beeverforge-panel](https://github.com/BeeverForge/beeverforge-panel) (above):
+The default front end is the module `beeverforge/frontend.py`, on this contract; the guide is
+[`building-a-front-end.md`](building-a-front-end.md). The worked example is [BeeverForge/beeverforge-panel](https://github.com/BeeverForge/beeverforge-panel) (above):
 the panel built outside this tree on this contract alone, which the compose file runs as the
 service `panel` when `.env.compose` turns it on, and which replaces the default front end at
 BeeverForge/beeverforge-panel#20. Only the reads that declare

@@ -32,6 +32,7 @@ under node.
 TEST = "tests/test_a_stream_ends_when_its_credential_does.py"
 
 APP = "beeverforge/api/app.py"
+FRONT = "beeverforge/frontend.py"
 PAGE = "beeverforge/api/panel.html"
 
 _ASKED_BEFORE = (
@@ -191,9 +192,8 @@ MUTATIONS = [
      ""),
 
     # ── 7. the page ─────────────────────────────────────────────────────────────────────────────
-    ("the server stops serving the event's name, and the page listens for `undefined`", APP,
-     "        \"stream_ended\": STREAM_ENDED_EVENT,\n",
-     ""),
+    ("the server stops serving the event's name, and the page listens for `undefined`", FRONT,
+     '"stream_ended": ENDED,', '"stream_ended": "x",'),
 
     ("the engine stream does not listen for its own end", PAGE,
      "  source.addEventListener(STREAM_ENDED,()=>{\n"

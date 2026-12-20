@@ -3,6 +3,7 @@
 TEST = "tests/test_the_floor_and_the_inbox_agree.py"
 LADDER = "beeverforge/floor/ladder.py"
 APP = "beeverforge/api/app.py"
+FRONT = "beeverforge/frontend.py"
 PANEL = "beeverforge/api/panel.html"
 SCHED = "beeverforge/scheduler.py"
 ACT = "beeverforge/runtime/temporal/activities.py"
@@ -49,13 +50,13 @@ MUTATIONS = [
      "  merging:`Auto-merge armed — ${VOCAB.merge_wait.auto}`,",
      '  merging:"Auto-merge armed — waiting for CI / the merge",'),
 
-    ("the page is served with its vocabulary unresolved", APP,
+    ("the page is served with its vocabulary unresolved", FRONT,
      '    return page.replace("__VOCABULARY__", json.dumps(_panel_vocabulary(), '
      "ensure_ascii=False))", "    return page"),
 
-    ("the served vocabulary drops a state the engine names", APP,
-     '        "alarm": sorted(ATTENTION_STATES),',
-     '        "alarm": sorted(ATTENTION_STATES - {"paused"}),'),
+    ("the served vocabulary drops a state the engine names", FRONT,
+     '"alarm": sorted(ATTENTION_STATES),',
+     '"alarm": sorted(ATTENTION_STATES - {"paused"}),'),
 
     # ── the vendor's claim, and the rule with one home ──────────────────────────────────────────
     ("the resume sweep obeys the vendor's `retry_at` again", SCHED,

@@ -12,7 +12,7 @@ The claims, each a row:
 """
 
 TEST = "tests/test_the_default_front_end_is_a_setting.py"
-APP = "beeverforge/api/app.py"
+APP = "beeverforge/frontend.py"
 DEPLOYMENT = "beeverforge/onboarding/deployment.py"
 
 MUTATIONS = [
@@ -27,8 +27,7 @@ MUTATIONS = [
      'os.environ.get(DEFAULT_FRONT_END_ENV, "").strip().lower()',
      'os.environ.get(DEFAULT_FRONT_END_ENV, "off").strip().lower()'),
     ("the 404 does not say why", APP,
-     'return JSONResponse({"detail": _NO_FRONT_END}, status_code=404',
-     'return JSONResponse({"detail": "Not Found"}, status_code=404'),
+     'f"is off ({DEFAULT_FRONT_END_ENV}=off)."', 'f"is off."'),
 
     # 2. a value that is neither
     ("a typo takes the page away", APP,

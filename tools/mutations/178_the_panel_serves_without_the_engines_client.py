@@ -27,6 +27,7 @@ TEST = "tests/test_the_panel_serves_without_the_engines_client.py"
 UP = "tests/test_the_engine_starts_only_beside_the_library_its_worker_runs_on.py"
 
 APP = "beeverforge/api/app.py"
+FRONT = "beeverforge/frontend.py"
 CLI = "beeverforge/cli.py"
 CATALOG = "beeverforge/actions/catalog.py"
 HOST = "beeverforge/runtime/host.py"
@@ -41,7 +42,7 @@ WORKFLOW = "beeverforge/runtime/temporal/workflow.py"
 MUTATIONS = [
     # ── 1. the page's words ─────────────────────────────────────────────────────────────────────
     ("THE DEFECT ITSELF: the page fetches its words from the modules that import the engine",
-     APP,
+     FRONT,
      "    from beeverforge.runtime.temporal.vocabulary import ATTENTION_STATES, merge_wait_note\n",
      "    from beeverforge.runtime.temporal.view import ATTENTION_STATES\n"
      "    from beeverforge.runtime.temporal.workflow import merge_wait_note\n"),

@@ -46,7 +46,7 @@ MUTATIONS = [
     ("the comment's link does not walk into the preview", PAGE,
      "    if(first && first.url) location.assign(safeUrl(first.url));",
      "    if(false) location.assign(safeUrl(first.url));"),
-    ("the comment's route is not served", APP,
-     '@app.get("/p/{project}/preview/{ref:path}")\n',
-     ""),
+    ("the comment's route is not served", "beeverforge/frontend.py",
+     '("/p/{project}/preview/{ref:path}", project_page)',
+     '("/p/{project}/preview/{ref:path}/x", project_page)'),
 ]
