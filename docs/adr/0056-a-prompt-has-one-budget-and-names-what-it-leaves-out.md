@@ -356,7 +356,8 @@ project that declares no guideline keeps the text it had, byte for byte.
 
 - **No file twice.** The rehearsal hands the sizer each file once, on every harness: one named
   under two keys, or the size rule's document listed among the guidelines too. A size rule longer
-  than its own cut keeps the guideline, which is then the only whole copy.
+  than its own cut keeps the guideline, which is then the only whole copy; a decision record that
+  is the same file as the rule stays under Constraints, as it did before.
 - **A guideline nobody could read is named in the prompt**, with why (missing, refused, unreadable),
   in the sizer's text and in the brief. One that was not UTF-8 raised out of `build_context`; it now
   costs itself, not the card.

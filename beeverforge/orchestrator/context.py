@@ -159,7 +159,7 @@ def _read_or_dropped(path: Path, *, source: str, name: str, open_at: str | None,
         return _read(path, source=source, name=name, open_at=open_at)
     except UnicodeDecodeError as exc:
         _log.warning("%s — the agent runs WITHOUT it.", _not_utf8(name, exc))
-        _dropped(trace, layer, name, UNREADABLE, f"not UTF-8 ({exc.reason}) — save it as UTF-8")
+        _dropped(trace, layer, name, UNREADABLE, "not UTF-8")
         return None
 
 
@@ -821,7 +821,7 @@ def build_context(
                                         trace=trace, layer=named_by)
             except OSError as exc:
                 unread.append(f"{g} (could not be read: {type(exc).__name__})")
-                _dropped(trace, named_by, g, UNREADABLE, f"could not be read ({exc.strerror})")
+                _dropped(trace, named_by, g, UNREADABLE, "could not be read")
                 _log.warning("%s names %r, which could not be read (%s) — the agent runs WITHOUT "
                              "that guideline; make it readable by the worker.", named_by, g, exc)
                 continue
@@ -977,7 +977,7 @@ def inlined_document_bytes(manifest: Manifest, repo_path: Path, *,
             continue
         try:
             constraints.append(p.read_text()[:_MAX_DOC_CHARS])
-        except UnicodeDecodeError:
+        except (OSError, UnicodeDecodeError):
             continue
     operator = operator_guidelines.gather()
     framework = [d.text for d in
@@ -998,7 +998,7 @@ def inlined_document_bytes(manifest: Manifest, repo_path: Path, *,
         if doc is not None and doc.is_file():
             try:
                 texts.append(doc.read_text()[:_MAX_DOC_CHARS])
-            except UnicodeDecodeError:
+            except (OSError, UnicodeDecodeError):
                 continue
     return {
         "docs.constraints": _inlined_bytes(constraints),

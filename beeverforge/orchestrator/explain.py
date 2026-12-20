@@ -219,8 +219,10 @@ SAY: dict[str, dict[str, str]] = {
                                               "pt-BR": "o próprio repositório, não um arquivo"},
     "why.could not be resolved": {"en": "could not be resolved",
                                   "pt-BR": "não pôde ser resolvido"},
-    "why.could not be read": {"en": "could not be read: save it as UTF-8, readable by the worker",
-                              "pt-BR": "não pôde ser lido: salve-o em UTF-8, legível pelo worker"},
+    "why.not UTF-8": {"en": "not UTF-8 — save it as UTF-8",
+                      "pt-BR": "não é UTF-8 — salve-o em UTF-8"},
+    "why.could not be read": {"en": "could not be read — save it as UTF-8, readable by the worker",
+                              "pt-BR": "não pôde ser lido — salve-o em UTF-8, legível pelo worker"},
 }
 
 
@@ -384,6 +386,9 @@ def _fate(t, language: str) -> str:
         if t.layer == ctx.PROFILE and t.detail:
             return _say(SAY, "missing.name", language, detail=t.detail)
         return _say(SAY, "missing", language)
+    if t.fate == ctx.UNREADABLE:
+        return _say(SAY, "unreadable", language,
+                    detail=_say(SAY, f"why.{t.detail}", language).removeprefix("why."))
     return _say(SAY, t.fate, language, detail=t.detail)
 
 

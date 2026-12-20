@@ -10,6 +10,7 @@ _BASE = "beeverforge/adapters/agent/base.py"
 _TECHLEAD = "beeverforge/adapters/agent/techlead.py"
 _CONTEXT = "beeverforge/orchestrator/context.py"
 _REHEARSAL = "beeverforge/runtime/rehearsal.py"
+_EXPLAIN = "beeverforge/orchestrator/explain.py"
 
 MUTATIONS = [
     # ── every harness, under the brief's rules ───────────────────────────────────────────────────
@@ -57,8 +58,15 @@ MUTATIONS = [
      "(False and not d.truncated\n"),
     ("a size rule that was cut drops the guideline that holds its whole text",
      _REHEARSAL,
+     "                                  and is_project_guideline(d.source)\n"
      "                                  and d.text.strip() in ctx.size_rule)):\n",
-     "                                  )):\n"),
+     "                                  and is_project_guideline(d.source))):\n"),
+    ("a constraint that is the size rule's file leaves the brief",
+     _REHEARSAL,
+     "                                  and is_project_guideline(d.source)\n"
+     "                                  and d.text.strip() in ctx.size_rule)):\n",
+     "                                  and d.text.strip() in ctx.size_rule)):\n",
+     TEST + "::test_the_size_rules_file_declared_as_a_constraint_stays_in_the_claudes_brief"),
 
     # ── one nobody can read ──────────────────────────────────────────────────────────────────────
     ("a guideline the worker cannot open stops the sizing, and every job of the project",
@@ -75,8 +83,7 @@ MUTATIONS = [
      TEST + "::test_a_guideline_the_worker_cannot_open_is_named_and_the_card_is_still_sized"),
     ("…and is not traced, so `beeverforge explain` does not list it",
      _CONTEXT,
-     '                _dropped(trace, named_by, g, UNREADABLE, '
-     'f"could not be read ({exc.strerror})")\n',
+     '                _dropped(trace, named_by, g, UNREADABLE, "could not be read")\n',
      "",
      TEST + "::test_a_guideline_the_worker_cannot_open_is_named_and_the_card_is_still_sized"),
     ("a guideline that is not UTF-8 is dropped without its name",
@@ -102,17 +109,41 @@ MUTATIONS = [
     ("the doctor's sizing crashes on a non-UTF-8 decision record",
      _CONTEXT,
      "            constraints.append(p.read_text()[:_MAX_DOC_CHARS])\n"
-     "        except UnicodeDecodeError:\n",
+     "        except (OSError, UnicodeDecodeError):\n",
      "            constraints.append(p.read_text()[:_MAX_DOC_CHARS])\n"
-     "        except LookupError:\n",
+     "        except OSError:\n",
      "tests/test_a_utf16_document_does_not_stop_build_context.py"
      "::test_the_doctor_sizing_survives_a_non_utf8_document"),
     ("the doctor's sizing crashes on a non-UTF-8 guideline",
      _CONTEXT,
      "                texts.append(doc.read_text()[:_MAX_DOC_CHARS])\n"
-     "            except UnicodeDecodeError:\n",
+     "            except (OSError, UnicodeDecodeError):\n",
      "                texts.append(doc.read_text()[:_MAX_DOC_CHARS])\n"
-     "            except LookupError:\n",
+     "            except OSError:\n",
      "tests/test_a_utf16_document_does_not_stop_build_context.py"
      "::test_the_doctor_sizing_survives_a_non_utf8_document"),
+    ("the doctor's sizing crashes on a decision record the worker cannot open",
+     _CONTEXT,
+     "            constraints.append(p.read_text()[:_MAX_DOC_CHARS])\n"
+     "        except (OSError, UnicodeDecodeError):\n",
+     "            constraints.append(p.read_text()[:_MAX_DOC_CHARS])\n"
+     "        except UnicodeDecodeError:\n",
+     "tests/test_a_utf16_document_does_not_stop_build_context.py"
+     "::test_the_doctor_sizing_survives_a_document_it_cannot_open"),
+    ("the doctor's sizing crashes on a guideline the worker cannot open",
+     _CONTEXT,
+     "                texts.append(doc.read_text()[:_MAX_DOC_CHARS])\n"
+     "            except (OSError, UnicodeDecodeError):\n",
+     "                texts.append(doc.read_text()[:_MAX_DOC_CHARS])\n"
+     "            except UnicodeDecodeError:\n",
+     "tests/test_a_utf16_document_does_not_stop_build_context.py"
+     "::test_the_doctor_sizing_survives_a_document_it_cannot_open"),
+    ("an unreadable document's fate is shown in English under pt-BR",
+     _EXPLAIN,
+     '    if t.fate == ctx.UNREADABLE:\n'
+     '        return _say(SAY, "unreadable", language,\n'
+     '                    detail=_say(SAY, f"why.{t.detail}", language).removeprefix("why."))\n',
+     '    if False:\n'
+     '        return ""\n',
+     TEST + "::test_explain_names_an_unreadable_guideline_in_the_readers_language"),
 ]

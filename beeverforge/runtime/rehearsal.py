@@ -588,14 +588,19 @@ def _each_document_once(ctx, size_rule: str | None) -> list:
     (a guideline of the project and of a component, a guideline a constraints glob also finds): the
     later copy stays, the one with the last word. And the size rule's document may stay listed
     among the guidelines (docs/configuration.md): its words are already first in the prompt, so it
-    is not said again — unless the rule was cut, when the guideline is the only whole copy."""
+    is not said again — unless the rule was cut, when the guideline is the only whole copy. Only
+    a copy among the guidelines is dropped: a constraint that is the same file stays, under its
+    own heading, as it did before the guidelines were deduplicated."""
     import posixpath
+
+    from beeverforge.adapters.agent.base import is_project_guideline
 
     rule = posixpath.normpath(size_rule) if size_rule else None
     kept, seen = [], set()
     for d in reversed(ctx.documents):
         at = posixpath.normpath(d.open_at) if d.open_at and not d.cited else None
         if at and (at in seen or (at == rule and not d.truncated
+                                  and is_project_guideline(d.source)
                                   and d.text.strip() in ctx.size_rule)):
             continue
         seen.add(at)
