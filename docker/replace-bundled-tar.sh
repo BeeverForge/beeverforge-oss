@@ -12,6 +12,9 @@
 #
 # NOT TAR 8, where the other known flaws are fixed: its API is another one, and npm, pacote and
 # node-gyp still ask for `tar@^7`. With it `npm pack`, `npm install` and `node-gyp install` fail.
+# THE TAR 8 FOLLOW-UP IS TRACKED ON #770 (comment 7874654194, 2026-12-19): when npm and node-gyp
+# release a version that takes `tar@^8`, move this pin, or remove this script if the npm the images
+# install already bundles tar 8.0.2 or later.
 #
 # RUN IT AFTER THE LAST `npm install` OF AN IMAGE. It fails the build when a copy below the pin is
 # left: one of another major, which 7.5.24 cannot stand in for, or one whose version it cannot
