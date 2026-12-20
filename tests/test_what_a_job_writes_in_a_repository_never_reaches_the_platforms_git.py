@@ -14,6 +14,7 @@ Planted for real, with the programs and the two https servers of the rebase's pr
 
 from __future__ import annotations
 
+import ast
 import os
 import subprocess
 from pathlib import Path
@@ -39,6 +40,7 @@ from tests.test_a_rebase_before_merge_never_reads_what_the_job_wrote_in_its_git_
     _ran,
     forge_and_thief,  # noqa: F401 — a fixture
 )
+from tests.the_tree_read_once import parsed
 
 git_bed = the_git_bed.git_bed
 
@@ -81,6 +83,52 @@ def _in_place(config: Path, text: str) -> None:
 
 def _master(root: Path) -> Path:
     return root / repo_cache._MASTERS_DIRNAME / "p"
+
+
+def _collect_proposal_calls(node, rel, proposes, makers, callers, clones, historical, frame=None):
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        frame = node.name
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+        name = node.func.id
+        if name in proposes:
+            callers.add((rel, frame))
+        if name in makers:
+            clones.add((rel, frame))
+            if any(kw.arg == "history" and isinstance(kw.value, ast.Constant)
+                   and kw.value.value is True for kw in node.keywords):
+                historical.add((rel, frame))
+    for child in ast.iter_child_nodes(node):
+        _collect_proposal_calls(child, rel, proposes, makers, callers, clones, historical, frame)
+
+
+@pytest.mark.whole_tree
+def test_every_propose_caller_clones_its_checkout_without_history():
+    """Every caller of `propose_manifest.propose` takes its checkout from `clone_for_proposal`
+    without `history`; the one `history=True` clone is `onboard._backfill`, which never calls
+    `propose`."""
+    root = Path(__file__).resolve().parents[1]
+    callers, clones, historical = set(), set(), set()
+    for path in sorted((root / "beeverforge").rglob("*.py")):
+        tree = parsed(path)
+        proposes, makers = set(), set()
+        for node in ast.walk(tree):
+            if (isinstance(node, ast.ImportFrom)
+                    and node.module == "beeverforge.onboarding.propose_manifest"):
+                for alias in node.names:
+                    if alias.name == "propose":
+                        proposes.add(alias.asname or alias.name)
+                    if alias.name == "clone_for_proposal":
+                        makers.add(alias.asname or alias.name)
+        if not proposes:
+            continue
+        _collect_proposal_calls(tree, path.relative_to(root).as_posix(), proposes, makers,
+                                callers, clones, historical)
+    assert callers, "no propose caller was found"
+    assert callers <= clones, ("propose callers whose function makes no clone_for_proposal call: "
+                               f"{sorted(callers - clones)}")
+    assert not (callers & historical), (
+        f"a propose caller clones with history=True: {sorted(callers & historical)}")
+    assert historical == {("beeverforge/onboarding/onboard.py", "_backfill")}, sorted(historical)
 
 
 # ── the repository cache ────────────────────────────────────────────────────────────────────────
@@ -175,6 +223,23 @@ def test_a_snapshot_copies_the_object_metadata_beside_the_objects(side, cache):
     assert copied.read_text() == "" and copied.stat().st_nlink == 1
     _in_place(copied, f"{side.decoy}\n")
     assert alternates.read_text() == ""
+
+
+def test_the_head_the_cache_reads_is_read_in_the_scrubbed_environment(side, monkeypatch):
+    from beeverforge.adapters.sandbox.worktree import _scrubbed_env
+
+    seen = []
+    real = repo_cache._git
+
+    def spy(args, cwd=None, env=None, base=None):
+        if args == ["rev-parse", "HEAD"]:
+            seen.append(base)
+        return real(args, cwd=cwd, env=env, base=base)
+
+    monkeypatch.setattr(repo_cache, "_git", spy)
+
+    assert repo_cache._head(side.files) == _git(side.files, "rev-parse", "HEAD")
+    assert seen == [_scrubbed_env()]
 
 
 def test_a_program_named_in_the_served_checkout_neither_sees_a_credential_nor_says_it_is_clean(
@@ -555,3 +620,24 @@ def test_the_history_of_a_checkout_runs_a_planted_program_with_no_credential(sid
 
     assert out.usable and out.head
     assert _ran(ran) == {"gpg": {""}}
+
+
+def test_the_sparse_masters_object_prefetch_covers_a_nested_cones_parent_directories(
+        side, served_forge, monkeypatch):
+    """Cone mode checks out the files directly in every parent of a listed directory too, so the
+    prefetch must fetch those blobs before the credential-free checkout runs."""
+    seed = side.forge.parent / "seed"
+    for name in ("web/src", "web/img", "api"):
+        (seed / name).mkdir(parents=True, exist_ok=True)
+    _commit(seed, {"web/index.html": "<p>\n", "web/src/a.ts": "a = 1\n",
+                   "web/img/logo.png": "png\n", "api/x.py": "x = 1\n"}, "a nested cone")
+    _git(seed, "push", "-q", str(side.forge), "main")
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", "filter.planted.smudge")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", "cat")
+    cache = SparseRepoCache(root=side.root / "cache")
+
+    served = cache.sync("p", served_forge, "main")
+
+    assert served is not None, cache.failure
+    assert (served / "web/index.html").read_text() == "<p>\n"

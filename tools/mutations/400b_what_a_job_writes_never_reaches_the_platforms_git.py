@@ -51,6 +51,9 @@ CLONE_FILTER = _t("test_the_masters_clone_runs_a_filter_the_repository_names_wit
 CONFIG_ONLY = _t("test_the_caches_credentialed_calls_read_no_user_or_system_git_config")
 SPARSE_FILTER = _t(
     "test_the_sparse_masters_checkout_runs_a_filter_the_repository_names_with_no_credential")
+SPARSE_PARENT = _t(
+    "test_the_sparse_masters_object_prefetch_covers_a_nested_cones_parent_directories")
+HEAD_SCRUB = _t("test_the_head_the_cache_reads_is_read_in_the_scrubbed_environment")
 
 MUTATIONS = [
     # ── 1. the cache ───────────────────────────────────────────────────────────────────────────
@@ -117,6 +120,20 @@ MUTATIONS = [
      '                               "origin"]),\n',
      "tests/test_a_value_reaches_git_behind_the_end_of_options_marker.py::"
      "test_every_git_argv_for_a_remote_puts_its_values_behind_the_marker"),
+    ("the sparse master's object prefetch forgets the files directly in a nested cone's parent "
+     "directory", CACHE,
+     '    return any(path.startswith(f"{d}/") or d.startswith(f"{parent}/") for d in cone)\n',
+     '    return any(path.startswith(f"{d}/") for d in cone)\n',
+     SPARSE_PARENT),
+    ("the head the cache reads of a tree is read in the worker's whole environment", CACHE,
+     '    rc, out = _git(["rev-parse", "HEAD"], cwd=path, base=_scrubbed_env())\n',
+     '    rc, out = _git(["rev-parse", "HEAD"], cwd=path)\n', HEAD_SCRUB),
+
+    ("a propose caller clones its checkout with history, so the proposal reads a partial clone",
+     "beeverforge/onboarding/preview_product.py",
+     "    checkout, why = clone_for_proposal(clone_url=url)\n",
+     "    checkout, why = clone_for_proposal(clone_url=url, history=True)\n",
+     TEST + "::test_every_propose_caller_clones_its_checkout_without_history"),
 
     # ── 2. the local forge ─────────────────────────────────────────────────────────────────────
     ("the local forge's git runs in the worker's whole environment", LOCAL,

@@ -190,7 +190,9 @@ def _git(args: list[str], cwd: Path | None = None, env: dict[str, str] | None = 
 
 
 def _head(path: Path) -> str:
-    rc, out = _git(["rev-parse", "HEAD"], cwd=path)
+    from beeverforge.adapters.sandbox.worktree import _scrubbed_env
+
+    rc, out = _git(["rev-parse", "HEAD"], cwd=path, base=_scrubbed_env())
     return out.strip() if rc == 0 else ""
 
 
@@ -810,10 +812,15 @@ _USERINFO_URL = gitcredential.USERINFO_URL
 
 def _in_the_cone(path: str, cone: list[str] | None) -> bool:
     """Whether `path` is checked out by `cone` (`sparse_cone`'s answer): every file when nothing is
-    left out, the root's files and those under any listed directory otherwise."""
+    left out; otherwise the root's files, those under any listed directory, and the files directly
+    in a parent directory of one — cone mode includes a written directory's parents' own files so
+    it can reach it."""
     if cone is None:
         return True
-    return "/" not in path or any(path.startswith(f"{d}/") for d in cone)
+    if "/" not in path:
+        return True
+    parent = path.rsplit("/", 1)[0]
+    return any(path.startswith(f"{d}/") or d.startswith(f"{parent}/") for d in cone)
 
 
 def _credential_env(clone_url: str) -> tuple[str, dict[str, str]]:
