@@ -82,13 +82,13 @@ MUTATIONS = [
      "r\"|`(?:\\./)?([\\w\\-]+\\.ZZZ)`\", re.IGNORECASE)", CORPUS),
 
     ("a rejected document earns no repair in a blocking project", MACHINE,
+     "        while (_a_review_earns_a_repair(result.review, advisory=advisory)\n"
      "               and attempts < self.manifest.review_repair_max_attempts\n"
-     "               and _actionable_review(result.review) and not not_a_verdict(result.review)\n"
      "               and not self._over_cost_ceiling(total_cost)):\n            attempts += 1\n"
      "            self._set_state(ticket, JobState.REPAIRING)\n            rep = self._repair(ws, "
      "self._build_context(ticket, ws),\n                               _review_repair_brief",
-     "               and False\n"
-     "               and _actionable_review(result.review) and not not_a_verdict(result.review)\n"
+     "        while (False\n"
+     "               and attempts < self.manifest.review_repair_max_attempts\n"
      "               and not self._over_cost_ceiling(total_cost)):\n            attempts += 1\n"
      "            self._set_state(ticket, JobState.REPAIRING)\n            rep = self._repair(ws, "
      "self._build_context(ticket, ws),\n                               _review_repair_brief"),

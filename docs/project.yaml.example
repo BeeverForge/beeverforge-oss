@@ -29,8 +29,9 @@ merge_policy: human
 # ── ADR-0014 knobs (safe defaults shown — omit to accept them) ───────────────
 # planner_stage: false   # false = SINGLE agent (investigate+plan+implement in one pass). Set
 #                        # true only for a weaker model that needs a separate read-only planner.
-# review_mode: advisory  # advisory = the review runs and COMMENTS on the PR but never blocks
-#                        # or triggers a repair loop. "blocking" = old behaviour. "off" = skip.
+# review_mode: advisory  # advisory = the review runs and COMMENTS on the PR but never blocks;
+#                        # a criterion read as not met still earns one builder pass. Findings that
+#                        # are not criteria trigger no repair. "blocking" = old behaviour. "off" = skip.
 
 # ── Knowledge Layer (ADR-0017 · docs/knowledge-layer.md) ─────────────────────
 # knowledge_map: true    # DEFAULT true (ADR-0035, on since 2026-08-02) — declare `false` to
@@ -219,6 +220,17 @@ validate:
 # protected_paths:
 #   - "infra/**"
 
+# ── Derived files: what a command writes ─────────────────────────────────────
+# A generated API description, a lock file, a snapshot: the file (a path or a glob, read as a
+# component's `path` is) and the command that writes it. When a change conflicts with the base
+# ONLY in files named here, the factory takes each as the base has it, runs its command with the
+# change merged in, and runs every gate: no builder pass, no model call. A command that fails, that
+# changes a file not named here, or whose result fails a gate leaves the conflict to the builder.
+# Leave it out and such a conflict gets a builder pass, as any other does.
+# derived_files:
+#   "openapi.json": "make openapi"
+#   "package-lock.json": "npm install --package-lock-only"
+
 # ── Components: only if the repo is polyglot / has risk zones ────────────────
 # Maps a diff area to a stack + risk. A HIGH-risk component always stays human-gated at merge,
 # even under merge_policy: auto.
@@ -332,6 +344,10 @@ docs:
 # preflight:                    # the cheap read-only pass that sizes a ticket before spending
 #   enabled: true               #   on it. Defaults are on; declare only to tune.
 #   code_check: true            #   default true — give the sizer a read-only checkout to explore
+#   unmeetable_criteria: on     #   default on — hold a criterion that asks for what no pass can
+#                               #   produce (a manual run, a run on a live lane, "recorded in the PR
+#                               #   description", a person's check), naming and quoting it and
+#                               #   asking for a test CI runs; `off` skips only this check
 #   gather: false               #   default false — ADR-0048: after sizing, and only under
 #                               #   `okf_gate: enforce`, author what the bundle does not know about
 #                               #   the files the change will touch, ask the product role, and ask

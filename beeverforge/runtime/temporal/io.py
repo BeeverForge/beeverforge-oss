@@ -391,6 +391,17 @@ class CiRepairInput(BaseModel):
     change: int = 0
 
 
+class ConflictPassInput(CiRepairInput):
+    """One pass on an open pull request the forge reports in conflict with its base (#1303)."""
+
+    #: whether the machine merges this pull request, and what its first decision read
+    #: (`RunResult.decision_inputs`): a pass rewrites the change, so the merge is decided again
+    auto: bool = False
+    decided_from: dict | None = None
+    #: whether the job runs with a reviewer, as its first attempt did
+    review: bool = True
+
+
 class AdjustedInput(BaseModel):
     """A person's adjust pass rewrote the pull request (#413, #448): the card's door records
     `adjusted`, the live preview is rebuilt from the new head, and the requester is told the pass
@@ -1386,6 +1397,8 @@ class OnboardInput(BaseModel):
     with_preview: bool = False
     sandbox: str = "container"
     skip_context: bool = False
+    #: skip what an earlier onboarding left open (#215)
+    resume: bool = False
     asked_by: str = ""
     display: str = ""
     via: str = ""

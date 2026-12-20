@@ -263,7 +263,7 @@ def _two_repositories(monkeypatch, tmp_path, *, cards, unproven=("acme/web",)):
         def get_ticket(self, ref):
             return tickets[ref]
 
-    def _gate(project, *, sandbox, repo=""):
+    def _gate(project, *, sandbox, repo="", may_recheck=False):
         return (f"the box for {repo} has never been proven — run …" if repo in unproven
                 else None)
 

@@ -317,10 +317,10 @@ environments: {}          # map of name → target; e.g. {staging: {...}, prod: 
 # while believing it had one. The loader now says so out loud when a manifest declares them.
 # Use `max_cost_usd` for a real ceiling.
 
-# Bounded review-repair (ADR-0006). On a REJECTED review with actionable findings, the
-# executor gets this many autonomous fix attempts (+ an independent re-review) before the PR
-# is handed to a human. Default 1 (the review is subjective — more rounds risk ping-pong);
-# 0 disables (straight to human). Tune per project.
+# Bounded review-repair (ADR-0006). A criterion the review reads as not met earns this many
+# autonomous builder passes (+ an independent re-review) in either review mode; on a REJECTED
+# review with actionable findings, blocking mode earns them too. Default 1 (the review is
+# subjective — more rounds risk ping-pong); 0 disables (straight to human). Tune per project.
 review_repair_max_attempts: 1
 
 # On-demand e2e (ADR-0008). A ticket with the `e2e_label` isn't implemented — the platform
@@ -343,11 +343,13 @@ post_merge_deploy:
 > a human, so the common case (a fixable rejection) self-heals and the floor-at-merge queue
 > keeps flowing. The cap is the anti-ping-pong mechanism; raise it only if usage shows it helps.
 >
-> **It requires `review_mode: blocking`, and the default is `advisory`.** Under `advisory` the
-> review is reported and never gates, so a rejection has nothing to react to and this loop never
-> runs — on default settings, no ticket has ever self-healed from a rejected review. Documenting
-> the attempt count without the mode that reaches it described a behaviour no default deployment
-> has.
+> **An unmet criterion gets that pass in either review mode (#1300).** A criterion the review
+> reads as not met earns one builder pass with the reviewer's finding even under `advisory`,
+> because the acceptance gate holds the merge for it anyway; what is still not met after it goes
+> to the Tech Lead's pass, not straight to the person who asked for the card. `advisory` keeps
+> its meaning for findings that are not criteria: those stay a comment and trigger no repair.
+> Under `review_mode: blocking`, a rejected review with actionable findings gets the loop as
+> before.
 
 > **`e2e_workflow` — deliberate e2e, not every-PR (ADR-0008).** e2e is heavy, so it comes off
 > the PR CI and runs when you drop an `e2e`-labelled ticket: the platform dispatches the
@@ -366,7 +368,13 @@ post_merge_deploy:
 > product owner. `enabled: false` admits cards without that call (recorded as not rehearsed);
 > `code_check: false` keeps the call from exploring the checkout, and the platform still verifies
 > every citation against it. A pre-flight that cannot run starts nothing where the door is a
-> `gate`, and starts the card unjudged where it stands in shadow (its default). The in-run plan gate
+> `gate`, and starts the card unjudged where it stands in shadow (its default). A criterion that
+> asks for a run on a live or real lane, factory, deployment or instance, a manual run, a result
+> recorded in the pull request description (or a run's result recorded on the card), or a person's
+> check is held before sizing or splitting even in shadow, naming the criterion, quoting it and
+> asking for a test CI runs; a criterion that only mentions a lane or says it is not needed ("n/a
+> because ...") is not held. The check is part of the pre-flight: `preflight.enabled: false` skips
+> it with the rest, and `preflight.unmeetable_criteria: off` skips only this check (default `on`). The in-run plan gate
 > remains as a second net during the transition. Effort is governed by the TICKET-wide `effort_budget_turns` (default
 > **400**, cumulative across executor + repairs + recoveries + resumes); a stop mid-work
 > triggers the autonomous recovery ladder (`recovery_max_attempts`, default **2**:
@@ -531,6 +539,12 @@ the line reads the manifest's text and says so, and a link is then left to the j
 organisation's central standards belong in `BEEVERFORGE_GUIDELINES_DIR`, the operator's setting
 (see `docs/reference/configuration.md`), not in a path the manifest points out to.
 
+**A job reads the rules from the commit it started from** (#5): the decision records, the
+guidelines, the files a profile names and the size rule, for every pass and for the review. A
+merge on the base branch reaches the next job even while the operator's clone lags behind it, and
+a change cannot rewrite the rule it is checked against. A rule file that is not committed is not
+read. `beeverforge explain` and `beeverforge doctor` read the checkout as it is on disk.
+
 #### `knowledge_map` — the generated module map (opt-in, OFF by default)
 
 The three tiers above are HAND-WRITTEN by the project. A fourth input is GENERATED: a
@@ -658,6 +672,20 @@ busy: a path every card touches would keep the project to one card at a time. A 
 to the repository (`dir/**` covers the whole subtree; a path without glob characters covers itself
 and what is under it). Good candidates are files with a single head or a generated lock, such as
 migrations, a lock file or a schema snapshot.
+
+**A file a command writes** (a generated API description, a lock file, a snapshot) has nothing in it
+to resolve by hand. Name it with its command, and a conflict with the base only in such files is
+settled by running the command on the base and the change together, with no model:
+
+```yaml
+derived_files:
+  "openapi.json": "make openapi"
+  "package-lock.json": "npm install --package-lock-only"
+```
+
+The key is a path or a glob, read as `serial_paths` reads one. The command runs in the job's box,
+where the gates run, and every gate runs on what it wrote. A command that fails, that changes a file
+no row names, or whose result fails a gate leaves the conflict to a builder pass.
 
 Two cards that both touch a serial path never run together, whatever their areas; the second waits
 behind the first through the same hold, and starts by itself once the first card's pull request is

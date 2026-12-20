@@ -36,15 +36,16 @@ MUTATIONS = [
      "            measure=lambda texts: sum(len(t.encode()) for t in texts))"),
     ("the records are fitted first and the guidelines into what remains",
      _MACHINE,
-     # re-pinned: the records are fitted with the product's design records the job was lent
-     "        guidelines = guidelines_for(self.manifest, self.repo_path, bare)\n"
-     "        constraints = records_for(self.manifest, self.repo_path,\n"
-     "                                  bare.model_copy(update={\"guidelines\": guidelines}),\n"
-     "                                  records=getattr(self, \"_lent_records\", None))\n",
-     "        constraints = records_for(self.manifest, self.repo_path, bare,\n"
-     "                                  records=getattr(self, \"_lent_records\", None))\n"
-     "        guidelines = guidelines_for(self.manifest, self.repo_path,\n"
-     "                                    bare.model_copy("
+     # re-pinned: the records are fitted with the product's design records the job was lent, both
+     # read as the job's base commit has them (#5)
+     "            guidelines = guidelines_for(self.manifest, rules, bare)\n"
+     "            constraints = records_for(self.manifest, rules,\n"
+     "                                      bare.model_copy(update={\"guidelines\": guidelines}),\n"
+     "                                      records=getattr(self, \"_lent_records\", None))\n",
+     "            constraints = records_for(self.manifest, rules, bare,\n"
+     "                                      records=getattr(self, \"_lent_records\", None))\n"
+     "            guidelines = guidelines_for(self.manifest, rules,\n"
+     "                                        bare.model_copy("
      "update={\"constraints\": constraints}))\n"),
     ("a guideline left out is not said in the log",
      _CONTEXT,
