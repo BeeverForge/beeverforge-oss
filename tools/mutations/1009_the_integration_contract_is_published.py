@@ -1,0 +1,85 @@
+"""#1009, proven by breaking it: the integration contract each release publishes.
+
+Run:  .venv/bin/python tools/mutate.py \
+      tools/mutations/1009_the_integration_contract_is_published.py
+"""
+
+TEST = "tests/test_the_integration_contract_is_published.py"
+
+CONTRACT = "beeverforge/api/contract.py"
+ASSEMBLY = "scripts/collect-release-assets.sh"
+WORKFLOW = ".github/workflows/release.yml"
+ADDRESSING = "beeverforge/product/addressing.py"
+DELIVERY = "beeverforge/observability/delivery.py"
+ENVIRON = "beeverforge/environ.py"
+CATALOG = "beeverforge/actions/catalog.py"
+
+MUTATIONS = [
+    # ── every entry of the part's scope is in the generated file ─────────────────────────────────
+    ("an action is left out of the contract", CONTRACT,
+     '    for name, spec in sorted(actions.CATALOG.items()):\n        listed[name] = {',
+     '    for name, spec in sorted(actions.CATALOG.items()):\n        continue\n'
+     '        listed[name] = {'),
+    ("an action's required and optional parameters are dropped", CONTRACT,
+     '            "required": list(spec.required),\n'
+     '            "optional": list(spec.optional),',
+     '            "required": [],\n'
+     '            "optional": [],'),
+    ("an action's refusal reasons are dropped", CONTRACT,
+     '            "refusals": list(actions.reasons(name)),',
+     '            "refusals": [],'),
+    ("a parameter added to an action in the catalogue is not named by the committed file",
+     CATALOG,
+     '            name="resume",\n'
+     '            summary="tell a parked job to carry on — optionally picking one of the options it "\n'
+     '                    "offered",\n'
+     '            run=_resume,\n'
+     '            refuses=(NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),\n'
+     '            required=("project", "issue"),',
+     '            name="resume",\n'
+     '            summary="tell a parked job to carry on — optionally picking one of the options it "\n'
+     '                    "offered",\n'
+     '            run=_resume,\n'
+     '            refuses=(NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),\n'
+     '            required=("project", "issue", "planted"),'),
+    ("the GET API paths are left out", CONTRACT,
+     '    return sorted(path for path, ops in document()["paths"].items() if "get" in ops)',
+     '    return []'),
+    ("a published read model is left out of the registry", CONTRACT,
+     '    ("beeverforge.observability.board_publication", "MODEL"),\n', ""),
+    ("a published read model added to the code without the contract is not caught", DELIVERY,
+     "", 'MODEL = "planted"\n'),
+    ("the credential names are left out", CONTRACT,
+     '    credentials = sorted(name for name in read if environ.holds_a_credential(name))',
+     "    credentials = []"),
+    ("a credential name added to the code without the file is not caught", ENVIRON,
+     "", '_PLANTED = os.environ.get("PLANTED_CREDENTIAL_TOKEN")\n'),
+    ("the environment names are left out", CONTRACT,
+     '    environment = sorted(name for name in read if not environ.holds_a_credential(name))',
+     "    environment = []"),
+    ("an addressing rule is left out", CONTRACT,
+     '        "rules": {reason: addressing.RULE_MEANS[reason] for reason in addressing.REASONS},',
+     '        "rules": {},'),
+    ("an addressing rule added without its meaning is not caught", ADDRESSING,
+     "REASONS = (DIRECT, ASKED, MENTION, REPLY)",
+     'REASONS = (DIRECT, ASKED, MENTION, REPLY, "planted")'),
+
+    # ── the check refuses a drift, and says how to write the file again ─────────────────────────
+    ("the check passes a file whose action parameter changed", CONTRACT,
+     "        if committed != expected:", "        if False:"),
+    ("the check's refusal does not name the command that writes it again", CONTRACT,
+     '            print(f"{target} is not what the code generates. Write it again with:\\n\\n"\n'
+     '                  f"    {COMMAND}\\n", file=sys.stderr)',
+     '            print(f"{target} differs.\\n", file=sys.stderr)'),
+
+    # ── the tool answers what a release has ─────────────────────────────────────────────────────
+    ("the tool answers yes for a parameter the action does not take", CONTRACT,
+     "    if param not in (*required, *optional):", "    if False:"),
+
+    # ── the release attaches it and checks it before publishing ────────────────────────────────
+    ("the release assembly does not attach the contract", ASSEMBLY,
+     'cp docs/reference/integration-contract.json "$dist/"\n', ""),
+    ("the release workflow never runs the contract check", WORKFLOW,
+     "        run: python -m beeverforge.api.contract --check",
+     "        run: python -m beeverforge.api.contract"),
+]
