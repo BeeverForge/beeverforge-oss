@@ -1364,6 +1364,53 @@ def _sizer_result_text(res) -> str:
 
     return final_text(res)
 
+
+def _harness_failure_line(res) -> str:
+    """The first non-empty line of a sizer harness failure, for the card and the impediment (#247).
+
+    ONE LINE, because the degrade sentence is a single line on the card and the whole error is the
+    harness's output, which can run for pages."""
+    for line in (_sizer_result_text(res) or getattr(res, "summary", "") or "").splitlines():
+        if line.strip():
+            return line.strip()[:300]
+    return "the harness returned no error text"
+
+
+def _a_sizing_failed_in_the_harness(project, issue: str, error: str) -> None:
+    """File the impediment when the sizer's harness cannot run (#247), once for the project.
+
+    ONE FAILED SIZING DOES NOT SHOW THAT. A card can fail a harness that works: the turn cap, the
+    wall, a prompt too large to hand over (`agent.base.prompt_too_large_result`) all end `ok=False`
+    with no pause reason, as an unsupported model does. Filed for one of those, the impediment says
+    the harness cannot run, the next card closes it, and the two alternate. So the harness is asked
+    the proof's one word, as the sizer runs it (`judging_harness.ask`): one that answers can run,
+    and the failure stays on its card. One that is rate limited lifts by itself, as a paused pass
+    does. Nothing is asked when this process already filed it: the answer would add nothing."""
+    from beeverforge.ops import impediment
+    from beeverforge.runtime import judging_harness
+
+    if impediment.reported(project, impediment.HARNESS_CANNOT_RUN):
+        return
+    asked = judging_harness.ask(project)
+    if asked.answered or asked.cause == "rate_limit":
+        activity.logger.info("the sizing of %s failed and its harness (%s) %s: the failure is that "
+                             "card's, and no impediment is filed", issue, asked.where,
+                             "answers" if asked.answered else "is rate limited")
+        return
+    said = (asked.detail if error in asked.detail
+            else f"{error} — asked for one word: {asked.detail}")
+    impediment.report(project, impediment.HARNESS_CANNOT_RUN,
+                      f"role sizer, {asked.where}: {said}")
+
+
+def _the_sizer_harness_worked(project) -> None:
+    """Close the sizer-harness impediment on the next sizing that succeeds (#247)."""
+    from beeverforge.ops import impediment
+
+    impediment.resolved(project, impediment.HARNESS_CANNOT_RUN,
+                        evidence="the sizer harness answered and produced a verdict")
+
+
 def _parse_verdict(text: str) -> PreflightVerdict | None:
     """Extract the sizer's LAST fenced JSON block. None → caller degrades to fit. Tolerates
     prose around the block and minor sloppiness; never raises."""
@@ -1979,8 +2026,17 @@ def _do_preflight(inp: PreflightInput) -> PreflightVerdict:
                             **({"waits_unread": words} if words else {}),
                             explore=bool(manifest.preflight.code_check) and checkout is not None,
                             said_since=said)
-        if not res.ok and res.pause_reason:
-            return unsized(f"agent paused: {res.pause_reason}")
+        if not res.ok:
+            if res.pause_reason:
+                return unsized(f"agent paused: {res.pause_reason}")
+            # A FAILED PASS ANSWERED NOTHING (#247): its text is the harness's error, not a verdict
+            # nobody could parse, so it is never parsed. The card says the cause; a harness that
+            # cannot run at all is filed once, where an operator looks
+            error = _harness_failure_line(res)
+            logs.announce(activity.logger, f"BEEVERFORGE_PREFLIGHT: harness failed — {error}",
+                          logging.WARNING)
+            _a_sizing_failed_in_the_harness(project, inp.issue, error)
+            return unsized(f"harness failed: {error}")
         sizer_text = _sizer_result_text(res)
         verdict = _parse_verdict(sizer_text)
         if verdict is None:
@@ -1989,6 +2045,7 @@ def _do_preflight(inp: PreflightInput) -> PreflightVerdict:
                                            f"({len(sizer_text)} chars) "
                                            f"tail={sizer_text[-300:]!r}", logging.WARNING)
             return unsized("unparseable verdict")
+        _the_sizer_harness_worked(project)
     except NotImplementedError:
         return unsized("adapter has no sizer")
     except Exception as exc:  # noqa: BLE001

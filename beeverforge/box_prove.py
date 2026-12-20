@@ -14,7 +14,8 @@ that the toolbox can even execute in that image; run the client's own `setup:` a
 against untouched `main`; check the harness endpoint is reachable through whatever network the box
 has. Green means *your tests passed inside the factory* — and it costs **no agent work**: nothing
 here asks an agent to do anything. The one model call it makes is a one-word smoke (`_ONE_WORD`)
-inside the box, on every box kind, to show the harness accepts the credential it has there (#740).
+inside the box, on every box kind, to show the harness accepts the credential it has there (#740);
+the same word is asked of the worker's own copy, which the judging passes run (#247).
 
 ORDER MATTERS AND STOPPING MATTERS. An unpullable image would make the next six checks fail for the
 same reason and report it six different ways; a `setup:` that fails makes `validate:` a second,
@@ -60,6 +61,7 @@ from beeverforge.util.filelock import FileLock, Waited
 
 if TYPE_CHECKING:
     from beeverforge.adapters.agent.base import DocumentFit
+    from beeverforge.runtime.judging_harness import Answer
 
 log = logging.getLogger("beeverforge.box_prove")
 
@@ -463,6 +465,11 @@ class Probes:
     #: failed. The adapters already draw this line (`pause_reason` ∈ {rate_limit, auth}); this
     #: reads it instead of flattening it.
     harness_answers: Callable[[], tuple[bool, str, str] | None] | None = None
+    #: THE SAME QUESTION, ASKED OF THE OTHER COPY (#247): the passes that judge — the pre-flight's
+    #: sizer first — run the worker's own CLI and not the box's, so a box that answers says nothing
+    #: of them. One `judging_harness.Answer` per harness and model those roles run. None = an older
+    #: Probes; the station is skipped rather than invented.
+    judging_harnesses: Callable[[], list[Answer]] | None = None
     #: WHAT THIS MACHINE OFFERS THE CLIENT'S COMMANDS when the box runs no image: the harness's own
     #: version, which is what `toolchain` is for an image. It is the fact that can move underneath
     #: a host proof — an upgraded CLI is the same shape of change as a rebuilt image — and it is
@@ -747,8 +754,8 @@ def _record_the_red_set(proof: Proof, p: Probes, gates: dict[str, list[str]]) ->
 def prove(project: str, image: str, p: Probes, *,
           on_stage: Callable[[str, str], None] | None = None) -> Proof:
     """Prove this box can build and test this project. No agent is given work: the harness is
-    asked one read-only, one-word question (the `harness answer` station), and nothing else here
-    reaches a model.
+    asked one read-only, one-word question (the `harness answer` station), the worker's own copy of
+    it is asked the same (`judging harness`), and nothing else here reaches a model.
 
     `on_stage(kind, text)` REPORTS WHILE IT HAPPENS, and it is not decoration. This command pulls
     an image, installs a client's dependencies and runs their whole test suite — up to 1800s per
@@ -1254,6 +1261,32 @@ def prove(project: str, image: str, p: Probes, *,
                  "re-run this when the harness answers again; nothing about this box changed, "
                  "and everything else here was proven"),
                 advisory=True))
+
+    # ── and the OTHER copy: the one the judging passes run, on the worker ─────────────────────────
+    #
+    # THE BOX'S HARNESS IS NOT THE SIZER'S (#247). Everything above is about the copy a job is
+    # given; the pre-flight sizes a card on the worker's own. Measured 2026-10-23: the proof passed,
+    # the worker's copy was too old for the model, and 23 of 23 cards went unsized.
+    #
+    # ADVISORY, WHATEVER IT SAID. A pickup is held by what a job needs, and the box just proved it
+    # can build and test. Where the sizer cannot run, the door before the lane already decides
+    # whether a card waits or starts unsized; holding every card here too would stop a deployment
+    # that works today, for a pass no job makes.
+    for asked in (p.judging_harnesses() if p.judging_harnesses is not None else []):
+        who = f"{asked.where}, which the worker runs for: {', '.join(asked.roles)}"
+        if asked.answered:
+            proof.findings.append(Finding("judging harness", True, f"{who} — answered"))
+            continue
+        proof.findings.append(Finding(
+            "judging harness", False, f"{who} — did not answer: {_tail(asked.detail)}",
+            ("wait for the window to reset and re-run this if you want the answer; those passes "
+             "pause on the same limit until then"
+             if asked.cause == "rate_limit" else
+             "this is the worker's own copy of the CLI, not the one the box runs: update it or "
+             "sign it in on the worker, or give the role a model it can run (`beeverforge project "
+             "set-model <project> <model> --role <role>`). Until it answers, those passes fail the "
+             "same way: the tech lead's is the one that sizes a card"),
+            advisory=True))
 
     # ── the trust store the harness will actually load ───────────────────────────────────────────
     #
@@ -2260,6 +2293,16 @@ def box_probes(project, image: str, *, repo_path: Path | None = None, manifest=N
                            f"stopped"), ""
         return what_one_answer_means(got)
 
+    def _judges() -> list[Answer]:
+        """The worker's own harness, asked for each group of roles that judge on it (#247) — and
+        not for a proof the worker gave up on: this question does not go through `_in_box`."""
+        from beeverforge.runtime import judging_harness
+
+        if abandoned is not None and abandoned.is_set():
+            return []
+        return [judging_harness.ask(project, roles)
+                for roles in judging_harness.roles_on_this_worker(project)]
+
     def _trust_files() -> dict[str, int | None] | None:
         """Ask the box to count, and parse `NAME <count>` lines. Anything it did not print is a
         variable that is not set there — which is the correct answer, not a missing one."""
@@ -2392,6 +2435,7 @@ def box_probes(project, image: str, *, repo_path: Path | None = None, manifest=N
             run_streaming=lambda cmd, on_line: _in_box(cmd, on_line),
             harness_reachable=_reachable,
             harness_answers=_answers,
+            judging_harnesses=_judges,
             setup_commands=lambda: list(manifest.setup),
             validate_commands=lambda: gate_commands(manifest.validation),
             advisory_gates=lambda: advisory_gates(manifest.validation),

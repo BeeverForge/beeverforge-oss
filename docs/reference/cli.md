@@ -256,7 +256,9 @@ box (a few tokens, recorded as spend); on a box that runs an image it is asked o
 variables are present there. It runs on the planner model tier (`BEEVERFORGE_PLANNER_MODEL`) and
 the harness is stopped after 120 seconds. A credential the harness itself refuses fails the proof
 with the harness's own words; a rate limit, a vendor or network failure, or no answer within those
-120 seconds is advisory and leaves the proof standing.
+120 seconds is advisory and leaves the proof standing. The worker's own copy of the harness, which
+sizes cards and runs the other judging passes, is asked the same question on the model those roles
+run; its line (`judging harness`) names its path and version and is always advisory.
 Each project is proven on a branch and in a working tree of its own, so two projects proved at
 once never meet. A second `box prove` or `box answer` of a project while a proof of it is running
 (onboarding's included, from this process or any other on the machine) is refused with one
