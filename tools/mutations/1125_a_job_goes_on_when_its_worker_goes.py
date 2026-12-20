@@ -43,7 +43,8 @@ MUTATIONS = [
      "                    pass\n"),
     ("a review re-run that lost its worker parks the job on a person", W,
      "                if _the_job_lost_its_worker(exc) and workflow.patched(_A_JOB_GOES_ON):\n"
-     "                    raise  # the worker went, not the forge: the next one runs this step again\n",
+     "                    raise  # the worker went, not the forge: "
+     "the next one runs this step again\n",
      ""),
     ("a new head read that lost its worker leaves it unread", W,
      "            if _the_job_lost_its_worker(exc) and workflow.patched(_A_JOB_GOES_ON):\n"
