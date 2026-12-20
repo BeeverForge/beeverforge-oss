@@ -602,6 +602,11 @@ class Project(BaseModel):
     # pointer (`docs_repo:`), which this must agree with — see beeverforge/product/config.py.
     product: ProductConfig | None = None
 
+    #: THE ROLE GRANTS THAT HOLD ON THIS PROJECT ALONE (ADR-0057 D3): role name → subject ids or
+    #: group names. The aliases `admins` (operator) and `product.admins` (product-owner) keep
+    #: working beside it, and a name is never taken away where it is written.
+    roles: dict[str, list[str]] = Field(default_factory=dict)
+
     #: WHERE this project's work runs (ADR-0037). Absent → the framework's image and today's
     #: behaviour, which is every project that exists right now.
     box: BoxConfig | None = None
