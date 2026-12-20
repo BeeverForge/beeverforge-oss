@@ -50,9 +50,10 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import time
 import uuid
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 
 from beeverforge import gitcredential, gitowner, gitpin
@@ -272,12 +273,37 @@ def does_not_answer(clone_url: str) -> str:
     return "" if rc == 0 else (out.strip() or f"git answered {rc}")
 
 
+@contextlib.contextmanager
+def _a_configuration_of_its_own() -> Iterator[dict[str, str]]:
+    """The cache's forge door: the workload's scrubbed environment with no user or system git or
+    ssh configuration in reach, as `host_push._own_configuration_only` gives a push (#400).
+
+    A URL CARRYING THE PLATFORM'S CREDENTIAL REACHES THE FORGE AND NOTHING AN EARLIER JOB WROTE IN
+    THE USER'S OR THE SYSTEM'S GIT CONFIGURATION (#744): an `insteadOf` there cannot rewrite it,
+    and a helper there cannot be asked. Deployment entries set through `GIT_CONFIG_COUNT` stay:
+    they are the environment's, not a file."""
+    from beeverforge.adapters.sandbox.host_push import _own_configuration_only
+
+    scratch = Path(tempfile.mkdtemp(prefix="beeverforge-cache-"))
+    try:
+        yield _own_configuration_only(scratch)
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+
+
 def _the_remotes_head(clone_url: str) -> tuple[int, str]:
-    """`ls-remote`'s answer. A refusal is one more trouble here: the clone that follows says it."""
+    """`ls-remote`'s answer. A refusal is one more trouble here: the clone that follows says it.
+
+    A URL carrying the platform's credential reads no user or system git configuration (#400)."""
     try:
         with gitowner.upload_pack(clone_url) as served:
-            rc, out = _git(gitpin.pinned(["ls-remote", "--symref", *served, "--", clone_url,
-                                          "HEAD"]), env=gitcredential.forge_env(clone_url))
+            args = gitpin.pinned(["ls-remote", "--symref", *served, "--", clone_url, "HEAD"])
+            if gitcredential.carries_credential(clone_url):
+                with _a_configuration_of_its_own() as alone:
+                    rc, out = _git(args, env=gitcredential.forge_env(clone_url, alone),
+                                   base=alone)
+            else:
+                rc, out = _git(args, env=gitcredential.forge_env(clone_url))
     except gitowner.Refused as exc:
         return 128, str(exc)
     return rc, out
@@ -457,10 +483,21 @@ class RepoCache:
                 # for. An empty ask lets git pick, which is what it means. `--no-local`, like every
                 # clone the platform runs (#594): a path is read through the pack protocol, never
                 # copied file by file while the source's own maintenance repacks it.
-                rc, out = _git(gitpin.pinned(["clone", "--no-local", *read,
-                                              *(["--branch", base_branch] if base_branch else []),
-                                              "--", clone_url, str(master)]),
-                               env=gitcredential.forge_env(clone_url))
+                from beeverforge.adapters.sandbox.worktree import _scrubbed_env
+
+                clone = gitpin.pinned(["clone", "--no-local", *read,
+                                       *(["--branch", base_branch] if base_branch else []),
+                                       "--", clone_url, str(master)])
+                if gitcredential.carries_credential(clone_url):
+                    with _a_configuration_of_its_own() as alone:
+                        rc, out = _git(clone, env=gitcredential.forge_env(clone_url, alone),
+                                       base=alone)
+                else:
+                    # THE FILTER THE WORKING TREE NAMES RUNS IN THE JOB'S ENVIRONMENT (#400), as
+                    # the master's reset does: a worker credential is not in it.
+                    clean = _scrubbed_env()
+                    rc, out = _git(clone, env=gitcredential.forge_env(clone_url, clean),
+                                   base=clean)
             if rc != 0:
                 # GIT'S WHOLE SENTENCE (#592): the last 160 characters cut inside the object's path,
                 # and the words before it, what git was doing when the file was not there, were
@@ -639,16 +676,26 @@ class RepoCache:
         from beeverforge.adapters.sandbox.worktree import _scrubbed_env
 
         clean = _scrubbed_env()
+        if gitcredential.carries_credential(clone_url):
+            with _a_configuration_of_its_own() as alone:
+                return RepoCache._reset_as_the_forge(path, base_branch, clone_url, alone)
+        return RepoCache._reset_as_the_forge(path, base_branch, clone_url, clean)
+
+    @staticmethod
+    def _reset_as_the_forge(path: Path, base_branch: str, clone_url: str,
+                            base: dict[str, str]) -> bool:
+        """`_reset`'s steps in `base`: the workload's own, with no user or system configuration in
+        reach when the forge URL carried the platform's credential (#400)."""
         spec = f"+refs/heads/{base_branch}:refs/remotes/origin/{base_branch}"
         with gitowner.upload_pack(clone_url) as served:
             fetch = (gitpin.pinned(["fetch", *served, "--", clone_url, spec]) if clone_url
                      else gitpin.pinned(["fetch", "--", "origin", base_branch]))
-            steps = ((fetch, gitcredential.forge_env(clone_url, clean)),
+            steps = ((fetch, gitcredential.forge_env(clone_url, base)),
                      (["checkout", "-f", base_branch], None),
                      (["reset", "--hard", f"origin/{base_branch}"], None),
                      (["clean", "-fdx"], None))
             for args, env in steps:
-                rc, _ = _git(args, cwd=path, env=env, base=clean)
+                rc, _ = _git(args, cwd=path, env=env, base=base)
                 if rc != 0:
                     return False
         # a checkout cloned before this was fixed still holds a token in .git/config
@@ -761,6 +808,14 @@ def _plan(node: _Dir, prefix: str, *, top: bool = False) -> tuple[list[str] | No
 _USERINFO_URL = gitcredential.USERINFO_URL
 
 
+def _in_the_cone(path: str, cone: list[str] | None) -> bool:
+    """Whether `path` is checked out by `cone` (`sparse_cone`'s answer): every file when nothing is
+    left out, the root's files and those under any listed directory otherwise."""
+    if cone is None:
+        return True
+    return "/" not in path or any(path.startswith(f"{d}/") for d in cone)
+
+
 def _credential_env(clone_url: str) -> tuple[str, dict[str, str]]:
     """`(public, env)`: the URL git may WRITE DOWN, and the environment that lets it authenticate
     without writing anything down.
@@ -820,6 +875,23 @@ def _remote_tip(public: str, base_branch: str, env: dict[str, str],
     tip = tips.get(f"refs/heads/{branch}") or (tips.get("HEAD", "") if branch and branch == symref
                                                else "")
     return branch, tip
+
+
+@contextlib.contextmanager
+def _sparse_environments(clone_url: str, credential: dict[str, str]
+                         ) -> Iterator[tuple[dict[str, str], dict[str, str]]]:
+    """`(the forge's environment, the checkout's)` for one sparse sync (#400).
+
+    WITH A CREDENTIALED URL the forge's environment carries the credential's rewrite and reads no
+    user or system configuration (`_a_configuration_of_its_own`); the checkout's keeps no rewrite,
+    so a filter the tree names runs with no token. Without one both are what the sync always
+    passed: the credential env is only the prompt off."""
+    if gitcredential.carries_credential(clone_url):
+        with _a_configuration_of_its_own() as alone:
+            clean = {**alone, "GIT_TERMINAL_PROMPT": "0"}
+            yield {**alone, **credential}, clean
+    else:
+        yield credential, dict(credential)
 
 
 class SparseRepoCache(RepoCache):
@@ -882,7 +954,8 @@ class SparseRepoCache(RepoCache):
                     # WITHDRAWN BEFORE THE MASTER IS TOUCHED: a sync that dies half-way must not
                     # leave the last good sync's window open over a master that moved since
                     self._withdraw_fresh(project)
-                    got = self._sync_served(project, public, base_branch, env)
+                    with _sparse_environments(clone_url, env) as (auth, clean):
+                        got = self._sync_served(project, public, base_branch, auth, clean)
                     # A HELD TREE IS NOT FRESH (#747): it stands at the commit a job's worktree
                     # holds, not the forge's, and a window over it served that old commit again
                     # for `fresh_for` seconds after the job let go (measured: the first sync after
@@ -965,8 +1038,8 @@ class SparseRepoCache(RepoCache):
             log.info("BEEVERFORGE_CACHE: %s is served without a freshness window (%s)", project,
                      _one_reason(exc))
 
-    def _sync_served(self, project: str, public: str, base_branch: str,
-                     env: dict[str, str]) -> Path | None:
+    def _sync_served(self, project: str, public: str, base_branch: str, auth: dict[str, str],
+                     clean: dict[str, str]) -> Path | None:
         """THE PERSON'S REPOSITORY IS SERVED BY ITS OWNER (#733), for the whole sync: the ls-remote
         and the clone name the served side, and the fetch and the partial clone's later fetches
         of blobs, which git starts itself from `origin`, find it in the environment. Never in the
@@ -974,16 +1047,17 @@ class SparseRepoCache(RepoCache):
         refusal is raised, and `sync` keeps its cause and remedy in `failure`."""
         with gitowner.upload_pack(public) as option:
             if option:
-                env = {**env, **gitcredential.appended(
-                    {**os.environ, **env}, "remote.origin.uploadpack",
+                auth = {**auth, **gitcredential.appended(
+                    {**os.environ, **auth}, "remote.origin.uploadpack",
                     gitowner.served_command(option))}
-            return self._sync_sparse(project, public, base_branch, env, option)
+            return self._sync_sparse(project, public, base_branch, auth, clean, option)
 
     def _sync_sparse(self, project: str, public: str, base_branch: str,
-                     env: dict[str, str], option: Sequence[str] = ()) -> Path | None:
+                     auth: dict[str, str], clean: dict[str, str],
+                     option: Sequence[str] = ()) -> Path | None:
         served = self.root / project
         master = self.root / _MASTERS_DIRNAME / project
-        branch, tip = _remote_tip(public, base_branch, env, option)
+        branch, tip = _remote_tip(public, base_branch, auth, option)
         branch = branch or current_branch(master)
         ready = False
         if (branch and (master / ".git").exists()
@@ -1004,26 +1078,27 @@ class SparseRepoCache(RepoCache):
                 ready = True
             else:
                 spec = f"+refs/heads/{branch}:refs/remotes/origin/{branch}"
-                fetched = _git_out(gitpin.pinned(["fetch", "--", "origin", spec]), master, env)
+                fetched = _git_out(gitpin.pinned(["fetch", "--", "origin", spec]), master,
+                                   auth)
                 if fetched.returncode != 0:
                     # UNREACHABLE IS NOT CORRUPT: the master is kept for the turn after, and
                     # this turn is told — never served code it could not bring up to date
                     return self._failed(project, fetched.stderr or fetched.stdout)
-                ready = self._checkout(master, f"origin/{branch}", env, branch=branch)
+                ready = self._checkout(master, f"origin/{branch}", auth, clean, branch=branch)
         if not ready:
             shutil.rmtree(master, ignore_errors=True)
             master.parent.mkdir(parents=True, exist_ok=True)
             cloned = _git_out(gitpin.pinned(["clone", "--no-local", "--filter=blob:none",
                                              "--no-checkout", *option,
                                              *(["--branch", base_branch] if base_branch else []),
-                                             "--", public, str(master)]), None, env)
+                                             "--", public, str(master)]), None, auth)
             if cloned.returncode != 0:
                 return self._failed(project, cloned.stderr or cloned.stdout)
             _mark_the_master(master)
-            if not self._checkout(master, "HEAD", env):
+            if not self._checkout(master, "HEAD", auth, clean):
                 return self._failed(project, self.failure or "the checkout failed")
         self.partial = _git_out(["config", "--get", "remote.origin.promisor"], master,
-                                env).stdout.strip() == "true"
+                                clean).stdout.strip() == "true"
         if self._needs_publish(served, master):
             self._publish(project, served, master)
         return served
@@ -1039,16 +1114,44 @@ class SparseRepoCache(RepoCache):
             return None
         return [line for line in text.splitlines() if line]
 
-    def _checkout(self, master: Path, rev: str, env: dict[str, str], *, branch: str = "") -> bool:
+    def _checkout(self, master: Path, rev: str, auth: dict[str, str], clean: dict[str, str],
+                  *, branch: str = "") -> bool:
         """The cone of `rev`, then `rev` checked out through it — on the MASTER only.
 
         The cone is set BEFORE the checkout, so a directory of weight never has its blobs fetched
-        only to be deleted a moment later."""
-        listed = _git_out(["ls-tree", "-r", "-z", "--name-only", rev], master, env)
+        only to be deleted a moment later.
+
+        THE CONE'S OBJECTS COME FIRST, WITH THE FORGE'S ENVIRONMENT, AND THE CHECKOUT RUNS WITHOUT
+        IT (#400). A partial clone fetches a missing blob as it writes the file, and git hands every
+        process a checkout starts — a smudge filter the tree names, Git LFS's among them — the
+        environment it runs in. The credential that reaches the forge is in that environment
+        (`_credential_env`), so the blobs are fetched here, by a `git fetch` that runs no filter,
+        and the checkout, reset and clean then run in `clean`: the workload's own environment,
+        with the cone's objects already local and no user or system git configuration in reach."""
+        listed = _git_out(["ls-tree", "-r", "-z", rev], master, clean)
         if listed.returncode != 0:
             self.failure = _scrub(listed.stderr)
             return False
-        cone, self.left_out = sparse_cone(p for p in listed.stdout.split("\0") if p)
+        entries: list[tuple[str, str, str]] = []
+        for record in listed.stdout.split("\0"):
+            if not record:
+                continue
+            meta, _, path = record.partition("\t")
+            _, kind, oid = meta.split(" ", 2)
+            entries.append((path, kind, oid))
+        cone, self.left_out = sparse_cone(path for path, _, _ in entries)
+        wanted = [oid for path, kind, oid in entries
+                  if kind == "blob" and _in_the_cone(path, cone)]
+        if wanted:
+            fetched = _git_out(
+                gitpin.pinned(["-c", "maintenance.auto=false", "-c", "gc.auto=0",
+                               "fetch", "--no-tags", "--no-write-fetch-head",
+                               "--recurse-submodules=no", "--filter=blob:none", "--stdin",
+                               "origin"]),
+                master, auth, stdin="".join(f"{oid}\n" for oid in wanted))
+            if fetched.returncode != 0:
+                self.failure = _scrub(fetched.stderr or fetched.stdout)
+                return False
         try:
             (master / ".git" / _LEFT_OUT_FILE).write_text(
                 "".join(f"{d}\n" for d in self.left_out), encoding="utf-8")
@@ -1060,13 +1163,13 @@ class SparseRepoCache(RepoCache):
             steps.append((["sparse-checkout", "set", "--cone", "--stdin"],
                           "".join(f"{d}\n" for d in cone)))
         elif _git_out(["config", "--bool", "core.sparseCheckout"], master,
-                      env).stdout.strip() == "true":
+                      clean).stdout.strip() == "true":
             steps.append((["sparse-checkout", "disable"], None))
         steps.append((["checkout", "-f", "-B", branch, rev] if branch
                       else ["reset", "--hard", rev], None))
         steps.append((["clean", "-fdx"], None))
         for args, stdin in steps:
-            done = _git_out(args, master, env, stdin=stdin)
+            done = _git_out(args, master, clean, stdin=stdin)
             if done.returncode != 0:
                 self.failure = _scrub(done.stderr or done.stdout)
                 return False

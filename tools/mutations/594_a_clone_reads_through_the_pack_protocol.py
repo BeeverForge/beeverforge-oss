@@ -20,8 +20,8 @@ MUTATIONS = [
     # 1. the clones a path reaches
     ("TODAY'S DEFECT: the cache clones a path file by file", CACHE,
      # RE-PINNED 2026-11-25, with the row below: a repository on this machine is served as its owner
-     '                rc, out = _git(gitpin.pinned(["clone", "--no-local", *read,\n',
-     '                rc, out = _git(gitpin.pinned(["clone", *read,\n'),
+     '                clone = gitpin.pinned(["clone", "--no-local", *read,\n',
+     '                clone = gitpin.pinned(["clone", *read,\n'),
     ("the box clones the cache file by file again, without hardlinks", BOX,
      '["clone", "--no-local", *_quietly(served), "--", str(repo_path),\n',
      '["clone", "--local", "--no-hardlinks", *_quietly(served), "--", str(repo_path),\n'),

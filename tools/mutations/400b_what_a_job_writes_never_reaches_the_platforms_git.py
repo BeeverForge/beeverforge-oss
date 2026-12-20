@@ -47,6 +47,10 @@ CREDENTIAL = _t("test_a_proposals_credential_goes_to_the_forge_whatever_the_proo
 REPLACED = _t("test_a_checkout_whose_git_directory_was_replaced_is_not_pushed")
 WORKTREE_CONFIG = _t("test_a_snapshot_copies_the_attributes_and_lfs_configuration_beside_its_git")
 RESET_FILTER = _t("test_the_masters_reset_runs_a_filter_the_repository_names_with_no_credential")
+CLONE_FILTER = _t("test_the_masters_clone_runs_a_filter_the_repository_names_with_no_credential")
+CONFIG_ONLY = _t("test_the_caches_credentialed_calls_read_no_user_or_system_git_config")
+SPARSE_FILTER = _t(
+    "test_the_sparse_masters_checkout_runs_a_filter_the_repository_names_with_no_credential")
 
 MUTATIONS = [
     # ── 1. the cache ───────────────────────────────────────────────────────────────────────────
@@ -82,12 +86,29 @@ MUTATIONS = [
      "            return shutil.copy2(source, target)\n",
      "", WORKTREE_CONFIG),
     ("the master's reset runs a filter the tree names in the worker's whole environment", CACHE,
-     "                rc, _ = _git(args, cwd=path, env=env, base=clean)\n",
+     "                rc, _ = _git(args, cwd=path, env=env, base=base)\n",
      "                rc, _ = _git(args, cwd=path, env=env, base=None)\n", RESET_FILTER),
+    ("the master's clone runs a filter the tree names in the worker's whole environment", CACHE,
+     "                    clean = _scrubbed_env()\n"
+     "                    rc, out = _git(clone, env=gitcredential.forge_env(clone_url, clean),\n"
+     "                                   base=clean)\n",
+     "                    clean = _scrubbed_env()\n"
+     "                    rc, out = _git(clone, env=gitcredential.forge_env(clone_url, clean),\n"
+     "                                   base=None)\n", CLONE_FILTER),
+    ("the cache's forge door reads the user's and the system's git configuration", CACHE,
+     "        yield _own_configuration_only(scratch)\n",
+     "        yield {**os.environ}\n", CONFIG_ONLY),
     ("the sparse master's checkout runs a filter in the worker's whole environment", CACHE,
      "                          timeout=_GIT_TIMEOUT, env={**_scrubbed_env(), **env}, check=False)",
      "                          timeout=_GIT_TIMEOUT, env={**os.environ, **env}, check=False)",
      RESET_FILTER),
+    ("the sparse master's checkout is handed the environment that reaches the forge", CACHE,
+     "            done = _git_out(args, master, clean, stdin=stdin)\n",
+     "            done = _git_out(args, master, auth, stdin=stdin)\n", SPARSE_FILTER),
+    ("the sparse master's objects are fetched in the checkout's credential-free environment", CACHE,
+     '                master, auth, stdin="".join(f"{oid}\\n" for oid in wanted))\n',
+     '                master, clean, stdin="".join(f"{oid}\\n" for oid in wanted))\n',
+     SPARSE_FILTER),
 
     # ── 2. the local forge ─────────────────────────────────────────────────────────────────────
     ("the local forge's git runs in the worker's whole environment", LOCAL,

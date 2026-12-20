@@ -43,10 +43,8 @@ MUTATIONS = [
     ("the cache's remote probe reads the machine's transports again", CACHE,
      # RE-PINNED 2026-11-25: a repository on this machine is served as its owner
      # RE-PINNED (#744): the call carries the cleared credential helper as its env
-     '            rc, out = _git(gitpin.pinned(["ls-remote", "--symref", *served, "--", clone_url,\n'
-     '                                          "HEAD"]), env=gitcredential.forge_env(clone_url))',
-     '            rc, out = _git(["ls-remote", "--symref", *served, "--", clone_url, "HEAD"],\n'
-     '                           env=gitcredential.forge_env(clone_url))'),
+     '            args = gitpin.pinned(["ls-remote", "--symref", *served, "--", clone_url, "HEAD"])\n',
+     '            args = ["ls-remote", "--symref", *served, "--", clone_url, "HEAD"]\n'),
     ("the preview's head read reads the machine's transports again", DEMAND,
      # RE-PINNED 2026-12-02 (#733): the read names the side that serves a person's repository
      '            return subprocess.run(gitpin.argv(["ls-remote", "--heads", *served, "--", remote,\n'

@@ -28,6 +28,8 @@ from beeverforge.onboarding.propose_manifest import clone_for_proposal, propose
 from beeverforge.runtime import repo_cache
 from beeverforge.runtime.repo_cache import RepoCache, SparseRepoCache
 from tests import the_git_bed
+from tests.test_744_a_platform_credential_never_asks_the_operators_helper import _serve
+from tests.test_744_every_credentialed_host_call_clears_the_helper import _backend
 from tests.test_a_rebase_before_merge_never_reads_what_the_job_wrote_in_its_git_directory import (
     HOOKS,
     TOKEN,
@@ -244,6 +246,105 @@ def test_the_masters_reset_runs_a_filter_the_repository_names_with_no_credential
 
     assert _git(again, "rev-parse", "HEAD") == moved
     assert _ran(ran) == {"smudge": {""}}
+
+
+def test_the_masters_clone_runs_a_filter_the_repository_names_with_no_credential(side,
+                                                                                 monkeypatch):
+    """A filter named in the repository's own `.gitattributes` may run while the master is cloned,
+    as Git LFS does, but it sees no worker credential."""
+    seed = side.forge.parent / "seed"
+    _commit(seed, {".gitattributes": "secret.txt filter=planted\n", "secret.txt": "one\n"},
+            "a filtered file")
+    _git(seed, "push", "-q", str(side.forge), "main")
+    ran = side.root / "ran"
+    smudge = side.root / "smudge"
+    smudge.write_text(f"#!/bin/sh\necho \"smudge:$BEEVERFORGE_FORGE_TOKEN\" >> '{ran}'\ncat\n")
+    smudge.chmod(0o755)
+    global_config = side.root / "gitconfig"
+    global_config.write_text("[user]\n\tname = test\n\temail = test@example.invalid\n"
+                             "[commit]\n\tgpgsign = false\n"
+                             f"[filter \"planted\"]\n\tclean = cat\n\tsmudge = {smudge}\n")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(global_config))
+
+    served = RepoCache(root=side.root / "cache").sync("p", str(side.forge), "main")
+
+    assert served is not None and (served / "secret.txt").read_text() == "one\n"
+    assert _ran(ran) == {"smudge": {""}}
+
+
+@pytest.mark.parametrize("level", ["user", "system"])
+@CACHES
+def test_the_caches_credentialed_calls_read_no_user_or_system_git_config(
+        side, cache, forge_and_thief, monkeypatch, level):  # noqa: F811
+    """A rewrite a job wrote in the user's or the system's git configuration cannot send the
+    cache's credential anywhere but the forge (#400): its remote probe, its fetch and its clone."""
+    (port, at_the_forge, _), (thief, at_the_thief, _) = (forge_and_thief["forge"],
+                                                         forge_and_thief["thief"])
+    public = f"https://127.0.0.1:{port}/o/r.git"
+    url = f"https://x-access-token:{TOKEN}@{public[len('https://'):]}"
+    config = side.root / f"{level}-gitconfig"
+    suites = os.environ.get("GIT_CONFIG_GLOBAL", "")
+    config.write_text((f"[include]\n\tpath = {suites}\n" if suites else "")
+                      + f"[url \"https://127.0.0.1:{thief}/\"]\n\tinsteadOf = https://\n"
+                      + f"\tinsteadOf = {public}\n")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL" if level == "user" else "GIT_CONFIG_SYSTEM",
+                       str(config))
+
+    # a refresh of a marked master: the fetch (whole) or probe and fetch (sparse), and the clone
+    root = side.root / "cache"
+    assert cache(root=root).sync("p", str(side.forge), "main") is not None
+    _git(_master(root), "remote", "set-url", "origin", public)
+    assert cache(root=root).sync("p", url, "main") is None
+    assert at_the_thief == [], "the configuration's rewrite was asked with the token"
+    assert any("Basic" in said for said in at_the_forge), "the forge was never asked"
+    at_the_forge.clear()
+
+    # a first sync: the remote probe and the clone
+    assert cache(root=side.root / "fresh").sync("p", url, "main") is None
+    assert at_the_thief == [], "the configuration's rewrite was asked with the token"
+    assert any("Basic" in said for said in at_the_forge), "the forge was never asked"
+
+
+@pytest.fixture
+def served_forge(side, monkeypatch):
+    """The side's forge over loopback https, serving a partial clone, for the credential's URL."""
+    seed = side.forge.parent / "seed"
+    _commit(seed, {".gitattributes": "secret.txt filter=planted\n", "secret.txt": "one\n"},
+            "a filtered file")
+    _git(seed, "push", "-q", str(side.forge), "main")
+    _git(side.forge, "config", "uploadpack.allowFilter", "true")
+    _git(side.forge, "config", "uploadpack.allowAnySHA1InWant", "true")
+    where = side.root / "forge-https"
+    where.mkdir()
+    serving = _serve(_backend(side.forge.parent), where, monkeypatch)
+    port = next(serving)
+    try:
+        yield f"https://x-access-token:{TOKEN}@127.0.0.1:{port}/forge.git"
+    finally:
+        next(serving, None)
+
+
+def test_the_sparse_masters_checkout_runs_a_filter_the_repository_names_with_no_credential(
+        side, served_forge, monkeypatch):
+    """The sparse master's `checkout` and `reset` run the tree's filters with the job's
+    environment, not the forge's: the credential's rewrite reaches the fetch, not the filter."""
+    record = side.root / "filter-ran"
+    smudge = side.root / "smudge"
+    smudge.write_text(f"#!/bin/sh\nprintf 'smudge\\n' >> '{record}'\n"
+                      f"env | grep -F '{TOKEN}' >> '{record}' || true\ncat\n")
+    smudge.chmod(0o755)
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", "filter.planted.smudge")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", str(smudge))
+    cache = SparseRepoCache(root=side.root / "cache")
+
+    served = cache.sync("p", served_forge, "main")
+
+    assert served is not None, cache.failure
+    assert cache.partial is True
+    assert (served / "secret.txt").read_text() == "one\n"
+    lines = record.read_text().splitlines()
+    assert lines and set(lines) == {"smudge"}, lines
 
 
 # ── the local forge ─────────────────────────────────────────────────────────────────────────────

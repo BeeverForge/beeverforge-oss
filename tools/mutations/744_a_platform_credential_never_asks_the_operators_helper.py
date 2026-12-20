@@ -102,21 +102,24 @@ MUTATIONS = [
      "        env.update(gitcredential.helper_cleared(os.environ))\n", ENTRIES),
 
     ("the cache's clone asks the operator's helper", CACHE,
-     '                                              "--", clone_url, str(master)]),\n'
-     "                               env=gitcredential.forge_env(clone_url))",
-     '                                              "--", clone_url, str(master)]))', CLONE),
+     '                        rc, out = _git(clone, env=gitcredential.forge_env(clone_url, alone),\n'
+     "                                       base=alone)\n",
+     "                        rc, out = _git(clone, env=None,\n"
+     "                                       base=alone)\n", CLONE),
 
     ("the cache's fetch asks the operator's helper", CACHE,
-     "            steps = ((fetch, gitcredential.forge_env(clone_url, clean)),",
+     "            steps = ((fetch, gitcredential.forge_env(clone_url, base)),",
      "            steps = ((fetch, None),", FETCH),
 
     ("the cache's remote probe asks the operator's helper", CACHE,
-     '                                          "HEAD"]), env=gitcredential.forge_env(clone_url))',
-     '                                          "HEAD"]))', HEAD),
+     '                    rc, out = _git(args, env=gitcredential.forge_env(clone_url, alone),\n'
+     "                                   base=alone)\n",
+     '                    rc, out = _git(args, base=alone)\n', HEAD),
 
     ("the cache's remote probe asks the operator's helper to store the token that worked", CACHE,
-     '                                          "HEAD"]), env=gitcredential.forge_env(clone_url))',
-     '                                          "HEAD"]))', STORED),
+     '                    rc, out = _git(args, env=gitcredential.forge_env(clone_url, alone),\n'
+     "                                   base=alone)\n",
+     '                    rc, out = _git(args, base=alone)\n', STORED),
 
     ("no URL is read as carrying a credential", BUILDER,
      '    return bool(USERINFO_URL.search(url or ""))', "    return False", CT_BASE),

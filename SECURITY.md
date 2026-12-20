@@ -119,8 +119,10 @@ interesting surface is well-defined:
   environment with hooks off. A filter or a `core.fsmonitor` program named there can still run
   then, as Git LFS does, with nothing the job's own commands do not already hold. The same
   environment is given to the git the platform runs in three other repositories those jobs can
-  write: the cache's served checkout and the hidden copy's reset, which share neither git's
-  configuration nor the working tree's attributes and LFS configuration with each other; the local
+  write: the cache's served checkout and the hidden copy's clone, reset and checkout, which share
+  neither git's configuration nor the working tree's attributes and LFS configuration with each
+  other, and whose clone, fetch and remote probe with a forge URL read no user-level or system git
+  configuration; the local
   forge's, whose merges, rebases and diffs run in the person's own repository, hooks included; and
   the checkout an onboarding proves before it proposes a manifest, which is then pushed from a
   repository of the host's own. A worktree workload runs as the worker's user all the same, so this

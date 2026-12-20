@@ -244,8 +244,8 @@ MUTATIONS = [
 
     # 8. the cache
     ("the cache's probe is served as root", CACHE,
-     "        with gitowner.upload_pack(clone_url) as served:\n            rc, out",
-     "        with gitowner.upload_pack('') as served:\n            rc, out"),
+     "        with gitowner.upload_pack(clone_url) as served:\n            args = gitpin.pinned(",
+     "        with gitowner.upload_pack('') as served:\n            args = gitpin.pinned("),
     ("the probe raises a refusal", CACHE,
      "    except gitowner.Refused as exc:\n        return 128, str(exc)",
      "    except KeyError as exc:\n        return 128, str(exc)"),
