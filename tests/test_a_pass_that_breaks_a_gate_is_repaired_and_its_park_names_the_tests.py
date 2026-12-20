@@ -682,7 +682,7 @@ GATE_CALL_SITES = {
     "run": [False, False],
     "_the_gates_after": [False],
     "_the_adjusted_change_passes_its_gates": [False, False],
-    "_auto_merge": [False],
+    "_onto_the_current_base": [False],
     "_a_conflict_gets_a_builder_pass": [False],
     "_repair_a_rebase_that_validated_red": [False],
     "_decided_again": [True],

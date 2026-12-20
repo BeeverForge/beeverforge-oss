@@ -113,6 +113,7 @@ from beeverforge.runtime.temporal.activities import (
     say_who_acts,
     scan_projects,
     scan_todo,
+    settle_conflict,
     settle_ticket,
     split_ticket,
     start_jobs,
@@ -216,7 +217,7 @@ WORKER_ACTIVITIES = [
     # answers the gate, hours later, with an unknown-activity-type error.
     # …and #181's fourth: re-review. Same rule — a person presses it hours later, and an
     # unregistered activity fails at exactly that moment.
-    merge_pr_now, merge_pr_saying_why, close_pr, adjust_pr, review_pr,
+    merge_pr_now, merge_pr_saying_why, close_pr, adjust_pr, review_pr, settle_conflict,
     answer_review_threads,  # …and #1273's: the threads a pass answered, replied to and resolved
     # K8: what a re-review came to, said on the card — the same rule as the line above
     say_the_re_review,

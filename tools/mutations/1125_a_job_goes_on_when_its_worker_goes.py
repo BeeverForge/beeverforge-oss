@@ -43,7 +43,8 @@ MUTATIONS = [
      "                    pass\n"),
     ("a review re-run that lost its worker parks the job on a person", W,
      "                if _the_job_lost_its_worker(exc) and workflow.patched(_A_JOB_GOES_ON):\n"
-     "                    raise  # the worker went, not the forge: the next one runs this step again\n",
+     "                    raise  # the worker went, not the forge: "
+     "the next one runs this step again\n",
      ""),
     ("a new head read that lost its worker leaves it unread", W,
      "            if _the_job_lost_its_worker(exc) and workflow.patched(_A_JOB_GOES_ON):\n"
@@ -62,11 +63,11 @@ MUTATIONS = [
      "            self._in_hand = self._bounds = None     # an",
      "            self._bounds = None     # an"),
     ("a watch that goes on has its repairs again", W,
-     "            deadline, attempts, pause_resumes, rebases = self._bounds_kept\n",
+     "            deadline, attempts, pause_resumes, rebases, conflicts = self._bounds_kept\n",
      "            deadline = self._bounds_kept[0]\n"),
     ("a watch that goes on starts its deadline again", W,
-     "            deadline, attempts, pause_resumes, rebases = self._bounds_kept\n",
-     "            _, attempts, pause_resumes, rebases = self._bounds_kept\n"),
+     "            deadline, attempts, pause_resumes, rebases, conflicts = self._bounds_kept\n",
+     "            _, attempts, pause_resumes, rebases, conflicts = self._bounds_kept\n"),
     ("the pass done again says it is the first", W,
      "        self._done_again += 1\n", ""),
     ("a launcher answers the pass done again with the task that was lost", ACTS,

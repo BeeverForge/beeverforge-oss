@@ -97,6 +97,7 @@ from beeverforge.runtime.temporal.io import (
     CiRepairInput,
     ClaimId,
     ClaimInput,
+    ConflictPassInput,
     CoordinatorInput,
     CoordinatorItem,
     CoordinatorSayInput,
@@ -5681,6 +5682,64 @@ async def repair_ci(inp: CiRepairInput) -> RunResult:
     return await _heartbeat_while(
         lambda: _the_worker_applies(inp.project, inp.issue, applied, _run_ci_repair(inp, run_id)),
         f"{inp.project}#{inp.issue} ci-repair", stop=Stop(), box=inp
+    )
+
+
+@activity.defn
+async def settle_conflict(inp: ConflictPassInput) -> RunResult:
+    """One pass on an open pull request that conflicts with its base (#1303): the branch put on the
+    latest base, validated and reviewed. Idempotent by job tag, one task per attempt, as
+    `repair_ci`."""
+    run_id = _the_pass_is_called("c", inp)
+    applied = _this_activitys_event("handed-back")
+    return await _heartbeat_while(
+        lambda: _the_worker_applies(inp.project, inp.issue, applied,
+                                    _run_conflict_pass(inp, run_id)),
+        f"{inp.project}#{inp.issue} conflict", stop=Stop(), box=inp
+    )
+
+
+def _run_conflict_pass(inp: ConflictPassInput, run_id: str | None = None) -> RunResult:
+    project = ProjectRegistry().get(inp.project)
+    if not installed_box_traits(inp.sandbox).remote:
+        view, repo_key = _runner_view(project, inp.issue)
+        runner = _hearing_the_stop(build_runner(
+            view, inp.issue, sandbox=inp.sandbox,
+            image=_resolved_image(project, sandbox=inp.sandbox), review=inp.review,
+            repo_key=repo_key, change=inp.change,
+            branch_prefix=inp.branch_prefix,
+        ))
+        return runner.settle_a_conflict(inp.issue, inp.pr_url, auto=inp.auto,
+                                        decided_from=inp.decided_from)
+
+    from beeverforge.observability.registry import journal_for
+    from beeverforge.paths import events_file
+    from beeverforge.runtime.boxed_job import BoxConfig
+
+    repo, _ = _ref_repo(project, inp.issue)  # C-18: where the card's pull request lives
+
+    def box(references):
+        return BoxConfig(
+            project=inp.project, issue=inp.issue, repo=repo, review=inp.review,
+            board_owner=project.tracker.options.get("board_owner"),
+            board_number=project.tracker.options.get("board_number"),
+            tracker_kind=project.tracker.kind,
+            forge_kind=(project.forge.kind if project.forge else None) or project.tracker.kind,
+            # #162, as in `_box_for`
+            tracker_options=box_options(project, "tracker", references=references),
+            forge_options=box_options(project, "forge", references=references),
+        )
+
+    # THE REPAIR'S FLAG TOO: a box image from before this pass reads that one alone, asks what
+    # there is to repair and launches nothing, where no flag it knows would build the card again
+    return _remote_launch(
+        project, inp.sandbox, box, variant="-conflict",
+        extra_env={"BEEVERFORGE_PR": inp.pr_url, "BEEVERFORGE_CI_REPAIR": "1",
+                   "BEEVERFORGE_CONFLICT": "auto" if inp.auto else "person",
+                   **_the_decided_env(inp.decided_from), **_the_change_env(inp.change),
+                   **_the_prefix_env(inp.branch_prefix)},
+        journal=journal_for(events_file(project, inp.issue), dedup=True),
+        timeout=1800, run_id=run_id,
     )
 
 

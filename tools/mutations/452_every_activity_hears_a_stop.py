@@ -10,6 +10,7 @@ ACTIVITIES = "beeverforge/runtime/temporal/activities.py"
 MACHINE = "beeverforge/orchestrator/machine.py"
 WORKFLOW = "beeverforge/runtime/temporal/workflow.py"
 VOICE = "beeverforge/techlead/voice.py"
+BOXED = "beeverforge/runtime/boxed_job.py"
 DOCS = "docs/configuration.md"
 
 TEST = "tests/test_every_activity_hears_a_stop.py"
@@ -57,6 +58,7 @@ MUTATIONS = [
     _unheard("a CI repair", "ci-repair", _LOCAL + "[ci-repair]"),
     _unheard("an adjust pass", "adjust", _LOCAL + "[adjust]"),
     _unheard("a re-review", "re-review", _LOCAL + "[re-review]"),
+    _unheard("a conflict pass", "conflict", _LOCAL + "[conflict]"),
     _unheard("the staging phase", "staging", _REMOTE + "[staging]", ","),
     _unheard("the release phase", "release", _REMOTE + "[release]", ","),
     ("a job's own run does not name its remote box", ACTIVITIES,
@@ -69,8 +71,18 @@ MUTATIONS = [
     ("the re-review's runner is not told of the stop", ACTIVITIES,
      "        return _hearing_the_stop(build_runner(\n", "        return (build_runner(\n",
      _LOCAL + "[re-review]"),
+    ("the conflict pass's runner is not told of the stop", ACTIVITIES,
+     "        runner = _hearing_the_stop(build_runner(\n", "        runner = (build_runner(\n",
+     _LOCAL + "[conflict]"),
+    ("a conflict pass in a remote box is built without the stop", BOXED,
+     "        stop=Stop(), **_of_the_change(cfg),\n    ).settle_a_conflict(",
+     "        **_of_the_change(cfg),\n    ).settle_a_conflict(",
+     TEST + "::test_a_new_pass_cannot_be_written_without_the_stop"),
 
     # ── the steps on the forge ──
+    ("a conflict pass pushes the branch after the stop", MACHINE,
+     '            self._unless_stopped("publish_branch after a rebase")\n', "",
+     TEST + "::test_a_conflict_pass_merges_nothing_after_the_stop"),
     ("a repair is pushed after the stop", MACHINE,
      'self._unless_stopped("publish_branch after a repair")', "pass", PUSH),
     ("reviewers are asked after the stop", MACHINE,

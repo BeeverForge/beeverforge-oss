@@ -159,6 +159,11 @@ MUTATIONS = [
      "                                change=params.change, branch_prefix=params.branch_prefix,\n",
      "                                change=params.change,\n",
      T + "test_the_job_hands_its_prefix_to_the_run_the_repair_the_adjust_and_the_re_review"),
+    ("the conflict pass is not handed the prefix",
+     "beeverforge/runtime/temporal/workflow.py",
+     "                    branch_prefix=params.branch_prefix, review=params.review, auto=auto,\n",
+     "                    review=params.review, auto=auto,\n",
+     T + "test_every_pass_a_job_is_handed_and_every_runner_built_carries_the_prefix"),
     ("the park names the product's branch",
      "beeverforge/runtime/temporal/workflow.py",
      "                park_branch = job_branch(params.issue, change=params.change,\n"
@@ -194,6 +199,16 @@ MUTATIONS = [
      "            repo_key=repo_key, change=inp.change,\n"
      "        )).review_pr(",
      T + "test_the_worker_builds_every_runner_with_the_jobs_prefix"),
+    ("the worker builds the conflict pass's runner with the product's name",
+     "beeverforge/runtime/temporal/activities.py",
+     "            repo_key=repo_key, change=inp.change,\n"
+     "            branch_prefix=inp.branch_prefix,\n"
+     "        ))\n"
+     "        return runner.settle_a_conflict(",
+     "            repo_key=repo_key, change=inp.change,\n"
+     "        ))\n"
+     "        return runner.settle_a_conflict(",
+     T + "test_the_worker_builds_every_runner_with_the_jobs_prefix"),
     ("an adjust repairs on the product's name",
      "beeverforge/runtime/temporal/activities.py",
      "                           branch_prefix=inp.branch_prefix,\n"
@@ -215,6 +230,12 @@ MUTATIONS = [
     ("a remote repair is not told the prefix",
      "beeverforge/runtime/temporal/activities.py",
      "**_the_change_env(inp.change), **_the_prefix_env(inp.branch_prefix)},",
+     "**_the_change_env(inp.change)},",
+     T + "test_a_remote_box_works_under_the_jobs_prefix_and_not_its_own_machines"),
+    ("a remote conflict pass is not told the prefix",
+     "beeverforge/runtime/temporal/activities.py",
+     "**_the_change_env(inp.change),\n"
+     "                   **_the_prefix_env(inp.branch_prefix)},",
      "**_the_change_env(inp.change)},",
      T + "test_a_remote_box_works_under_the_jobs_prefix_and_not_its_own_machines"),
     ("a remote box reads the prefix of its own machine",

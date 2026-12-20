@@ -405,6 +405,17 @@ class CiRepairInput(BaseModel):
     branch_prefix: str = ""
 
 
+class ConflictPassInput(CiRepairInput):
+    """One pass on an open pull request the forge reports in conflict with its base (#1303)."""
+
+    #: whether the machine merges this pull request, and what its first decision read
+    #: (`RunResult.decision_inputs`): a pass rewrites the change, so the merge is decided again
+    auto: bool = False
+    decided_from: dict | None = None
+    #: whether the job runs with a reviewer, as its first attempt did
+    review: bool = True
+
+
 class AdjustedInput(BaseModel):
     """A person's adjust pass rewrote the pull request (#413, #448): the card's door records
     `adjusted`, the live preview is rebuilt from the new head, and the requester is told the pass

@@ -440,6 +440,25 @@ def run_ci_repair(cfg: BoxConfig, *, workdir: Path, token: str | None, human: bo
     ).repair_ci(cfg.issue, ci_log, pr_url=pr, human=human, **({"given": given} if given else {}))
 
 
+def run_conflict_pass(cfg: BoxConfig, *, workdir: Path, token: str | None):
+    """Put the open pull request's branch on its latest base, INSIDE the task (#1303): one builder
+    pass on what conflicts, the gates, the review."""
+    from beeverforge.factory import build_runner
+    from beeverforge.observability.registry import journal_for
+    from beeverforge.paths import events_file
+
+    project = _register(cfg, workdir, token)
+    events = journal_for(events_file(project, cfg.issue), live=True)
+    decided = _decided_from(os.environ.get("BEEVERFORGE_DECIDED_FROM"))
+    print("BEEVERFORGE_PHASE: conflict", flush=True)
+    return build_runner(
+        project, cfg.issue, sandbox="worktree", image="", review=cfg.review, events=events,
+        stop=Stop(), **_of_the_change(cfg),
+    ).settle_a_conflict(cfg.issue, os.environ.get("BEEVERFORGE_PR", ""),
+                        auto=os.environ.get("BEEVERFORGE_CONFLICT") == "auto",
+                        decided_from=decided)
+
+
 def run_review_pass(cfg: BoxConfig, *, workdir: Path, token: str | None):
     """Read the open pull request again and publish a fresh verdict — a person asked (#181).
 
@@ -566,6 +585,9 @@ def main() -> int:
             # dispatched as a repair, which would run an agent and push on a pull request whose
             # owner asked only to have it read.
             result = run_review_pass(cfg, workdir=workdir, token=token)
+        elif os.environ.get("BEEVERFORGE_CONFLICT"):
+            # BEFORE the repair's, whose flag it carries too for a box older than this pass
+            result = run_conflict_pass(cfg, workdir=workdir, token=token)
         elif os.environ.get("BEEVERFORGE_CI_REPAIR") or os.environ.get("BEEVERFORGE_ADJUST"):
             result = run_ci_repair(cfg, workdir=workdir, token=token,
                                    human=bool(os.environ.get("BEEVERFORGE_ADJUST")))
