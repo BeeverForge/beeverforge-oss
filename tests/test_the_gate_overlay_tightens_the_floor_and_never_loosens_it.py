@@ -40,7 +40,10 @@ def _clean_overlay(monkeypatch):
 
 def _write_overlay(root: Path, text: str) -> Path:
     root.mkdir(parents=True, exist_ok=True)
-    (root / gate_overlay.FILE).write_text(text, encoding="utf-8")
+    gates = root / gate_overlay.FILE
+    gates.write_text(text, encoding="utf-8")
+    root.chmod(0o700)
+    gates.chmod(0o600)
     return root
 
 
@@ -230,6 +233,7 @@ def test_a_gates_file_that_links_out_of_the_overlay_directory_is_refused(monkeyp
     outside.write_text("protected_paths: ['**']\n", encoding="utf-8")
     root = tmp_path / "overlay"
     root.mkdir()
+    root.chmod(0o700)
     (root / gate_overlay.FILE).symlink_to(outside)
     monkeypatch.setenv(ENV, str(root))
     monkeypatch.setenv(KIND, gate_overlay.DIR)
