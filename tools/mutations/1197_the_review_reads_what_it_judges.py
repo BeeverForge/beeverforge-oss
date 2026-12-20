@@ -87,7 +87,7 @@ MUTATIONS = [
      GAPS),
     # 4. no tools, and the rule
     ("the model that reads strangers' text may open files", REVIEW,
-     '--restricted --model opus --tools "" ', '--restricted --model opus --tools "Read" ',
+     '--restricted --model "$model" --tools "" ', '--restricted --model "$model" --tools "Read" ',
      NO_TOOL),
     ("the review is not told that unread code is no defect", REVIEW,
      "          Code you have not read is not a defect. Never write",
