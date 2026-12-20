@@ -24,4 +24,15 @@ MUTATIONS = [
      "            log.warning(\"BEEVERFORGE_PR_MILESTONE_NOT_SET",
      "        except (subprocess.SubprocessError, OSError) as exc:\n"
      "            log.warning(\"BEEVERFORGE_PR_MILESTONE_NOT_SET"),
+    # a place in the tree, not this adapter: the guard reads every subclass and wrapper
+    ("a GitHubForge subclass defines open_pr without work_items",
+     "tests/a_forge_with_threads.py",
+     "class GitHubThreads(GitHubForge):\n"
+     "    \"\"\"The real adapter over a `gh` that answers from `threads`.\"\"\"\n\n"
+     "    def __init__(self, *threads: Thread) -> None:\n",
+     "class GitHubThreads(GitHubForge):\n"
+     "    \"\"\"The real adapter over a `gh` that answers from `threads`.\"\"\"\n\n"
+     "    def open_pr(self, *, head, base, title, body, repo=\"\"):\n"
+     "        raise NotImplementedError\n\n"
+     "    def __init__(self, *threads: Thread) -> None:\n"),
 ]
