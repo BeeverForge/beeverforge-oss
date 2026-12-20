@@ -248,6 +248,18 @@ nothing; a table with its own TTL deletes by itself) is said as `BEEVERFORGE_MET
 The worker creates the schedule at boot, with the others (`schedule.ensure_all`), and the
 durable engine's UI lists it beside the poller.
 
+### Audit records are kept for a year
+
+Every call to an action — allowed or refused — writes one append-only row of kind `audit` in the
+deployment's metrics store (`observability/audit.py`), under one deployment-wide partition. The
+row carries the actor, identity provider and transport, action, redacted parameters, outcome,
+reason, correlation id, deployment, project and product when there is one, and time. The local
+default is the shared sqlite file (`BEEVERFORGE_METRICS_SINK=sqlite` on compose), so `beeverforge
+audit` and `GET /api/v1/audit` read it without a shell; a deployment with no store configured
+drops the row and behaves as it did. **A row is kept for 365 days** (`audit.RETENTION_DAYS`):
+every read shows it until then, and the store's ordinary purge removes it after that. A backup
+taken while it is live carries it with the rest of the metrics store, for the same keep window.
+
 ### Product conversations are kept for good
 
 The rows of the product role's conversations (`kind="message"`) used to expire 180 days after they

@@ -48,18 +48,23 @@ def audit_store(tmp_path, monkeypatch):
     return audit
 
 
-async def _seed(audit):
-    ana = actions.Actor(id="ana", display="Ana", via="panel", admin=True)
-    bia = actions.Actor(id="bia", display="Bia", via="panel", admin=True)
-    await actions.perform("skip", by=ana, project="demo", issue="1")
-    await actions.perform("skip", by=ana, project="demo", issue="2")
-    await actions.perform("skip", by=bia, project="other", issue="3")
-    refused = await actions.perform("skip", by=bia, project="demo", issue="bad ref!")
-    assert not refused.ok
+def _seed(audit):
+    import asyncio
+
+    async def go():
+        ana = actions.Actor(id="ana", display="Ana", via="panel", admin=True)
+        bia = actions.Actor(id="bia", display="Bia", via="panel", admin=True)
+        await actions.perform("skip", by=ana, project="demo", issue="1")
+        await actions.perform("skip", by=ana, project="demo", issue="2")
+        await actions.perform("skip", by=bia, project="other", issue="3")
+        refused = await actions.perform("skip", by=bia, project="demo", issue="bad ref!")
+        assert not refused.ok
+
+    asyncio.run(go())
     return audit.records()
 
 
-async def _gated(monkeypatch, *tokens):
+def _gated(monkeypatch, *tokens):
     from beeverforge.api.app import app
 
     if "panel" in tokens:
@@ -72,18 +77,18 @@ async def _gated(monkeypatch, *tokens):
 # ── the route lists what the CLI lists, with the same filters and bound ─────────────────────────
 
 @pytest.mark.parametrize("path", ["/api/v1/audit", "/api/audit"])
-async def test_the_read_route_lists_audit_records_with_the_same_filters_and_bound(
+def test_the_read_route_lists_audit_records_with_the_same_filters_and_bound(
         path, audit_store, monkeypatch):
     from beeverforge import cli
     from beeverforge.observability import audit
 
-    records = await _seed(audit)
+    records = _seed(audit)
     since = min(r.ts for r in records)
     until = max(r.ts for r in records)
-    client = await _gated(monkeypatch, "panel")
+    client = _gated(monkeypatch, "panel")
     headers = {"Authorization": "Bearer the-operator"}
 
-    def route(*params):
+    def route(**params):
         r = client.get(path, params=params, headers=headers)
         assert r.status_code == 200, r.text
         return r.json()
@@ -107,18 +112,19 @@ async def test_the_read_route_lists_audit_records_with_the_same_filters_and_boun
         {"limit": 2},
     ]
     for params in cases:
-        assert route(**params) == cli_(*(x for pair in params.items() for x in pair)), params
+        flags = [x for name, value in params.items() for x in (f"--{name}", str(value))]
+        assert route(**params) == cli_(*flags), params
     assert len(route()) == 4
     assert len(route(limit=1)) == 1
     assert route(project="other")[0]["project"] == "other"
 
 
-async def test_the_route_declares_its_bound_and_refuses_an_invalid_filter_by_sentence(
+def test_the_route_declares_its_bound_and_refuses_an_invalid_filter_by_sentence(
         audit_store, monkeypatch):
     from beeverforge.observability import audit
 
-    await _seed(audit)
-    client = await _gated(monkeypatch, "panel")
+    _seed(audit)
+    client = _gated(monkeypatch, "panel")
     headers = {"Authorization": "Bearer the-operator"}
 
     for params, word in (
@@ -137,9 +143,9 @@ async def test_the_route_declares_its_bound_and_refuses_an_invalid_filter_by_sen
 
 # ── the gate refuses a caller without the floor area, by name ──────────────────────────────────
 
-async def test_a_product_scoped_caller_is_refused_by_name(audit_store, monkeypatch):
-    await _seed(audit_store)
-    client = await _gated(monkeypatch, "panel", "product")
+def test_a_product_scoped_caller_is_refused_by_name(audit_store, monkeypatch):
+    _seed(audit_store)
+    client = _gated(monkeypatch, "panel", "product")
 
     r = client.get("/api/v1/audit", headers={"Authorization": "Bearer the-analyst"})
 
@@ -148,18 +154,18 @@ async def test_a_product_scoped_caller_is_refused_by_name(audit_store, monkeypat
     assert "product" in detail and "floor" in detail, detail
     assert "scoped to product" in detail, detail
     # …and a missing credential is the contract's 401.
-    anonymous = await _gated(monkeypatch, "panel")
+    anonymous = _gated(monkeypatch, "panel")
     assert anonymous.get("/api/v1/audit").status_code == 401
 
 
-async def test_the_audit_route_is_read_only(audit_store, monkeypatch):
-    client = await _gated(monkeypatch, "panel")
+def test_the_audit_route_is_read_only(audit_store, monkeypatch):
+    client = _gated(monkeypatch, "panel")
     headers = {"Authorization": "Bearer the-operator"}
 
     assert client.post("/api/v1/audit", headers=headers, json={}).status_code == 405
 
 
-async def test_the_audit_route_is_not_private_to_the_default_panel(audit_store, monkeypatch):
+def test_the_audit_route_is_not_private_to_the_default_panel(audit_store, monkeypatch):
     """A front end of one's own reads the same typed model the /api/v1 contract describes."""
     from beeverforge.api import read_models
     from beeverforge.api.app import app

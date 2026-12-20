@@ -164,6 +164,10 @@ class JobParams(BaseModel):
     #: branch its repairs push to. "" is the product's own, which is what a history that predates
     #: the field worked under. Handed to every pass, beside `change`.
     branch_prefix: str = ""
+    #: THE CORRELATION ID OF THE ACTION THAT STARTED THIS JOB (#43): carried into `RunJobInput`
+    #: and the job's events so a record of who asked for what leads to the journal of what it
+    #: started. Empty on a job no action started, and on a history recorded before it.
+    correlation_id: str = ""
 
     def traits(self) -> BoxTraits:
         """What the WORKFLOW may ask about this job's box, with no I/O: the stamped traits, else the
@@ -233,6 +237,10 @@ class RunJobInput(BaseModel):
     #: whether the job waits for its repository's turn to merge (#1324): with more than one lane
     #: the run then opens its pull request and merges nothing. False is every job recorded before.
     merges_in_turn: bool = False
+    #: THE CORRELATION ID OF THE ACTION THAT STARTED THIS JOB (#43), so every event the pass
+    #: writes into the journal carries the id in the action's audit record. Empty on a job no
+    #: action started.
+    correlation_id: str = ""
 
 
 class PreflightInput(BaseModel):
@@ -240,6 +248,8 @@ class PreflightInput(BaseModel):
 
     project: str
     issue: str
+    #: THE CORRELATION ID OF THE ACTION OR JOB THAT ASKED FOR THIS PASS (#43); empty for none.
+    correlation_id: str = ""
 
 
 class PreflightVerdict(BaseModel):
@@ -329,6 +339,8 @@ class SplitInput(BaseModel):
     #: refuse a child without its own criteria (#1148). False on an input written before this
     #: field, so a split already in flight is carried out as it was proposed.
     child_criteria_required: bool = False
+    #: THE CORRELATION ID OF THE ACTION OR JOB THAT CAUSED THIS SPLIT (#43); empty for none.
+    correlation_id: str = ""
 
 
 #: What `pr_mergeable_state` answers, in place of `clean`/`unstable`, for a pull request the
@@ -1174,6 +1186,9 @@ class HoldSyncInput(BaseModel):
     #: The card's own branch, for the diagnosis to read the code the pull request holds and not the
     #: main line (#1022). `""` for an input recorded before this field: the base, as before.
     branch: str = ""
+    #: THE CORRELATION ID OF THE ACTION THAT STARTED THE JOB (#43), for the ending line written
+    #: into its journal; empty on a history recorded before this field or a job no action started.
+    correlation_id: str = ""
     #: THE WHOLE CAUSE of a job that failed past its retries (`RunResult.failure`), for the
     #: diagnosis to read after the note, which is the short sentence. `""` for an input recorded
     #: before this field and for every park that has none.

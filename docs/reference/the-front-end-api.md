@@ -129,6 +129,7 @@ means any credential the deployment issued.
 | GET | `/api/actions` | floor | deprecated alias of `/api/v1/actions` |
 | GET | `/api/address` | floor | deprecated alias of `/api/v1/address` |
 | GET | `/api/attention` | floor | deprecated alias of `/api/v1/attention` |
+| GET | `/api/audit` | floor | deprecated alias of `/api/v1/audit` |
 | GET | `/api/board/{project}` | floor; product, for a project with a product role and without `?pr=` | deprecated alias of `/api/v1/board/{project}` |
 | GET | `/api/budget` | floor | deprecated alias of `/api/v1/budget` |
 | GET | `/api/coordinator/messages` | floor | deprecated alias of `/api/v1/coordinator/messages` |
@@ -180,6 +181,7 @@ means any credential the deployment issued.
 | GET | `/api/v1/preview/{project}/{unit}` | every credential | one unit's preview, and a key into it |
 | GET | `/api/v1/address` | floor | how a repository address would be read, before a project is added |
 | GET | `/api/v1/attention` | floor | the jobs that need a person |
+| GET | `/api/v1/audit` | floor | the durable audit records: who asked the factory to do what, allowed or refused, filtered by `actor`, `action`, `project`, `outcome`, `since` and `until`, at most `limit` (1 to 1000, default 100) — the same filters and bound as `beeverforge audit` |
 | GET | `/api/v1/board/{project}` | floor; product, for a project with a product role and without `?pr=` | a project's board, as its tracker holds it |
 | GET | `/api/v1/budget` | floor | the API budget of the trackers this deployment reads |
 | GET | `/api/v1/coordinator/messages` | floor | the tech-lead's recent narrated updates |
@@ -206,6 +208,14 @@ means any credential the deployment issued.
 | GET | `/api/v1/whoami` | every credential | who this credential is, and which areas it may act in |
 | GET | `/api/whoami` | every credential | deprecated alias of `/api/v1/whoami` |
 <!-- routes:end -->
+
+**The audit read.** `GET /api/v1/audit` (and its unversioned alias) lists the durable records
+`POST /api/act/{name}` writes on every call — including refusals — from the deployment's metrics
+store, oldest first, at most `limit` (1 to 1000; default 100) newest matches. `actor` matches an
+actor id or display, `action` one action, `project` one project, `outcome` is `ok`, `refused` or a
+refusal code or reason, and `since`/`until` are inclusive ISO-8601 bounds; a malformed filter is a
+400 in one sentence, and a store that cannot be read is a 503. A credential scoped away from the
+floor is refused there by name. `beeverforge audit` reads the same function with the same options.
 
 **Payloads.** The API describes its own HTTP routes at `/openapi.json` (and `/docs`), served
 whether or not the default front end is on, and the same description is committed with the code

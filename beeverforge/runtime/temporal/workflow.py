@@ -2750,6 +2750,8 @@ class JobWorkflow:
                 may_start_over=(workflow.patched(_A_CONFLICT_STARTS_OVER)
                                 and not self._started_over),
                 merges_in_turn=workflow.patched(_MERGES_IN_ITS_TURN),
+                # the action that started this job put its audit record's id here (#43)
+                correlation_id=params.correlation_id,
             ),
             # strictly MORE than the agent's own wall, so the wall fires first and the
             # stop arrives as a diagnosis rather than a silent cancel — see timeouts.py
@@ -3150,7 +3152,8 @@ class JobWorkflow:
         call = workflow.execute_activity(
             record_outcome,
             HoldSyncInput(project=params.project, issue=params.issue, state=state,
-                          note=(note or "")[:400], pr_url=pr_url),
+                          note=(note or "")[:400], pr_url=pr_url,
+                          correlation_id=params.correlation_id),
             start_to_close_timeout=timedelta(minutes=2),
             retry_policy=_RETRY,
         )
@@ -5361,7 +5364,8 @@ class JobWorkflow:
         try:
             v = await workflow.execute_activity(
                 preflight_check,
-                PreflightInput(project=params.project, issue=params.issue),
+                PreflightInput(project=params.project, issue=params.issue,
+                               correlation_id=params.correlation_id),
                 start_to_close_timeout=timedelta(minutes=20),
                 heartbeat_timeout=timedelta(seconds=120),
                 retry_policy=_ONCE,  # a flaky gate must not delay the job — degrade instead
@@ -5407,7 +5411,8 @@ class JobWorkflow:
             while True:
                 try:
                     split_in = SplitInput(project=params.project, issue=params.issue,
-                                          children=v.children, reasons=v.reasons)
+                                          children=v.children, reasons=v.reasons,
+                                          correlation_id=params.correlation_id)
                     if workflow.patched("split-requires-child-criteria"):
                         split_in.child_criteria_required = v.child_criteria_required
                     note = await workflow.execute_activity(

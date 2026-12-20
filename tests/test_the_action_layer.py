@@ -1576,7 +1576,8 @@ async def test_start_launches_a_local_subprocess_by_default(monkeypatch, _start_
     # who did not name one while `BEEVERFORGE_SANDBOX` sat in the compose file being read by the durable
     # path alone. `_start_env` sets no Fargate cluster, so `default_sandbox()` infers the local
     # container.
-    assert argv[-5:] == ["run", "demo", "7", "--sandbox", "container"]
+    assert argv[-7:-1] == ["run", "demo", "7", "--sandbox", "container", "--correlation-id"]
+    assert argv[-1] and len(argv[-1]) <= 128, "the local start passes its correlation id"
 
 
 async def test_start_creates_the_log_file_before_launching(monkeypatch, _start_env, tmp_path):

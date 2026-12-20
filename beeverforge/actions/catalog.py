@@ -1289,7 +1289,8 @@ async def _scan(*, project: str, by: Actor) -> Outcome:
                     JobParams(project=proj.name, issue=issue, sandbox=scan_sandbox,
                               image=scan_image, adjust_passes=proj.adjust_passes,
                               branch_prefix=prefix,  # #742
-                              shared_board=shared_board(proj)),  # #749
+                              shared_board=shared_board(proj),  # #749
+                              correlation_id=by.correlation_id),
                     id=f"beeverforge-{proj.name}-{issue}", task_queue=TASK_QUEUE,
                 )
                 started.append(issue)
@@ -1454,7 +1455,8 @@ async def _start(*, project: str, issue: str, by: Actor, sandbox: str = "",
     log_dir.mkdir(parents=True, exist_ok=True)
     out = (log_dir / f"{issue}-run.log").open("w")
     subprocess.Popen(  # noqa: S603 — fixed argv, no shell, every element is ours or validated
-        [sys.executable, "-m", "beeverforge.cli", "run", found.name, issue, "--sandbox", sandbox],
+        [sys.executable, "-m", "beeverforge.cli", "run", found.name, issue, "--sandbox", sandbox,
+         "--correlation-id", by.correlation_id],
         stdout=out, stderr=out,
     )
     return done(f"#{issue}: started ({sandbox}) — {by} asked. Follow it at {log_dir}.{unchecked}"
@@ -1623,7 +1625,8 @@ async def _start_durable(found, issue: str, *, by: Actor, sandbox: str, promote:
                            branch_prefix=await asyncio.to_thread(  # #742
                                job_branch.for_a_new_job, found, issue),
                            adjust_passes=found.adjust_passes,
-                           shared_board=shared_board(found))  # #749
+                           shared_board=shared_board(found),  # #749
+                           correlation_id=by.correlation_id)
     except ValueError as exc:
         return refused(INVALID, str(exc))
     except job_branch.PullRequestUnread as exc:

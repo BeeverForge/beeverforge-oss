@@ -19,9 +19,11 @@ JOB_RECORD = "beeverforge/observability/job_record.py"
 
 MUTATIONS = [
     ("TODAY'S DEFECT: the attended driver journals no ending", CLI,
-     '        record_ending(view, str(issue), state, by=BY_THE_ATTENDED_DRIVER, note=result.note '
-     'or "")\n',
-     "        pass\n"),
+     '        with audit.correlation_scope(correlation_id):\n'
+     '            record_ending(view, str(issue), state, by=BY_THE_ATTENDED_DRIVER,\n'
+     '                          note=result.note or "")\n',
+     '        with audit.correlation_scope(correlation_id):\n'
+     "            pass\n"),
     ("the ending carries no `by`, so it reads as the box's progress", JOB_RECORD,
      '        data={"reason": (note or "").strip() or None, "by": by,\n',
      '        data={"reason": (note or "").strip() or None,\n'),

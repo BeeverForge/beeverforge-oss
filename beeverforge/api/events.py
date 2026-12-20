@@ -165,6 +165,7 @@ class LogData(EventData):
     ts: str
     job_id: str
     ticket_id: str
+    correlation_id: str = ""
     kind: EventKind
     message: str
     data: dict[str, Any] = Field(default_factory=dict)

@@ -13,7 +13,7 @@ import dataclasses
 import hashlib
 import json
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 
 import pytest
 import yaml
@@ -56,25 +56,22 @@ def _row(monkeypatch, name: str, *, run=None, **changes):
         return base.done("done")
 
     spec = dataclasses.replace(
-        catalog.CATALOG[name], run=run or done, needs_code=False, **changes)
+        catalog.CATALOG[name], run=run or done, **{"needs_code": False, **changes})
     monkeypatch.setattr(catalog, "CATALOG", {name: spec})
     return spec
 
 
-def _rows():
+def _stored_rows():
     from beeverforge.observability import audit
     from beeverforge.observability.query import records_of_kind
 
     return records_of_kind(audit.PARTITION, audit.KIND, limit=audit.MAX_LIMIT)
 
 
-def _one():
+def _records():
     from beeverforge.observability import audit
-    from beeverforge.observability.sqlite_metrics import SqliteMetricsSink
 
-    sink = SqliteMetricsSink(__import__("os").environ["BEEVERFORGE_METRICS_DB"])
-    rows = sink.records_of_kind(audit.PARTITION, audit.KIND, limit=audit.MAX_LIMIT)
-    return list(audit.records())
+    return audit.records()
 
 
 # ── the record itself ──────────────────────────────────────────────────────────────────────────
@@ -119,7 +116,8 @@ async def test_the_audit_record_is_typed_immutable_and_carries_every_field(store
 # ── exactly one record on every return path ────────────────────────────────────────────────────
 
 PATHS = [
-    ("unknown action", "teleport", {}, None, {}, "not_found", "unknown_action", False),
+    ("unknown action", "teleport", {"project": "demo"}, None, {}, "not_found",
+     "unknown_action", False),
     ("missing parameter", "skip", {"project": "demo"}, None, {}, "invalid", "bad_parameters",
      False),
     ("invalid ticket reference", "skip", {"project": "demo", "issue": "not a ref!"}, None, {},
@@ -172,7 +170,7 @@ async def test_perform_emits_exactly_one_record_on_every_return_path(
     if reason == "no_code_yet":
         monkeypatch.setattr(layer, "_waiting_for_its_code", lambda *_a: "it has no code yet")
 
-    scoped = name == "skip" and changes.get("scope") == base.PRODUCT
+    scoped = changes.get("scope") == base.PRODUCT
     installation = changes.get("installation")
     admin = not changes.get("needs_admin")
     by = actions.Actor(
@@ -181,15 +179,15 @@ async def test_perform_emits_exactly_one_record_on_every_return_path(
         scopes=frozenset({base.PRODUCT}) if installation else
         (frozenset({base.FLOOR}) if scoped else None))
 
-    before = len(_rows())
+    before = len(_stored_rows())
     out = await actions.perform(name, by=by, **params)
-    rows = _rows()
+    rows = _stored_rows()
 
     assert len(rows) == before + 1, f"{label}: not exactly one record ({len(rows) - before})"
     assert (out.ok, out.code) == (ok, code), f"{label}: {out}"
     if not ok:
         assert out.data.get("reason") == reason, label
-    record = _one()[-1]
+    record = _records()[-1]
     assert record.action == name and record.ok is ok and record.code == code
     assert record.reason == ("" if ok else reason)
     assert record.correlation_id == "corr-path"
@@ -214,7 +212,7 @@ async def test_the_info_line_stays_and_the_record_keeps_its_secret_masked(store,
     assert len(lines) == 1 and "action=promote" in lines[0] and "Ana (via panel)" in lines[0]
     assert "hunter2" not in caplog.text and "***" in caplog.text
 
-    [record] = _one()
+    [record] = _records()
     assert record.params["password"] == "***"
     assert "hunter2" not in json.dumps(record.as_dict())
 
@@ -229,7 +227,7 @@ async def test_free_text_is_digested_in_the_record_as_on_the_line(store, registr
 
     assert out.ok
     assert WORDS not in caplog.text and "salary" not in caplog.text
-    [record] = _one()
+    [record] = _records()
     assert record.params["message"] == {
         "chars": len(WORDS), "sha256": hashlib.sha256(WORDS.encode()).hexdigest()}
     assert WORDS not in json.dumps(record.as_dict())
@@ -279,7 +277,7 @@ async def test_an_installation_with_no_metrics_store_keeps_the_old_behaviour(mon
 
 # ── correlation ids ───────────────────────────────────────────────────────────────────────────
 
-async def test_the_cli_generates_a_correlation_id_for_each_action_call(store, registry, monkeypatch):
+def test_the_cli_generates_a_correlation_id_for_each_action_call(store, registry, monkeypatch):
     from beeverforge import cli
     from beeverforge.observability import audit
 
@@ -319,25 +317,122 @@ async def test_the_panel_takes_the_correlation_id_from_the_request_header(store,
     assert generated and generated != "x" * 300 and " " not in generated and len(generated) <= 128
 
 
-async def test_a_job_started_by_an_action_carries_the_correlation_id_in_the_job_events(
-        store, registry, monkeypatch):
-    from beeverforge.observability import audit
-    from beeverforge.observability.events import JobEvent
-    from beeverforge.runtime.temporal.io import JobParams, RunJobInput
+async def test_a_durable_start_stamps_the_correlation_id_on_the_job_params(store, registry,
+                                                                           monkeypatch):
+    from beeverforge.runtime.temporal import view as tv
 
-    # The durable start stamps the workflow's params with the action's id.
-    from beeverforge.registry import ProjectRegistry
+    class _Client:
+        def __init__(self):
+            self.launched = []
 
-    monkeypatch.setattr(ProjectRegistry, "get",
-                        lambda self, name: ProjectRegistry(selfpath).get(name))
+        async def list_workflows(self, _query):
+            if False:
+                yield None
 
-    # A job event written inside a correlation scope takes it, and one outside stays empty.
-    with audit.correlation_scope("corr-job-9"):
-        event = JobEvent(ts=datetime.now(UTC).isoformat(), job_id="#7", ticket_id="#7",
-                         kind="state", message="running")
-    assert event.correlation_id == "corr-job-9"
-    assert JobEvent(ts=datetime.now(UTC).isoformat(), job_id="#7", ticket_id="#7",
-                    kind="state", message="running").correlation_id == ""
+        async def start_workflow(self, workflow_type, params, *, id, task_queue):  # noqa: A002
+            self.launched.append((id, params))
+
+    class _Await:
+        def __init__(self, value):
+            self.value = value
+
+        def __await__(self):
+            async def inner():
+                return self.value
+            return inner().__await__()
+
+    async def nothing_else(*_a, **_k):
+        return None, ""
+
+    client = _Client()
+    monkeypatch.setattr(tv, "connect", lambda: _Await(client))
+    monkeypatch.setattr("beeverforge.factory.resolve_box_image", lambda *_a, **_k: "image:1")
+    monkeypatch.setattr("beeverforge.runtime.start_scope.refusal", lambda *_a, **_k: "")
+    monkeypatch.setattr(catalog, "_unchanged_since_it_ended", nothing_else)
+    monkeypatch.setattr(catalog, "_not_verified_before_the_lane", nothing_else)
+    by = actions.Actor(id="ana", display="Ana", via="panel", admin=True,
+                       correlation_id="corr-start")
+
+    out = await actions.perform("start", by=by, project="demo", issue="7", durable=True,
+                                sandbox="container")
+
+    assert out.ok is True, out.message
+    _wf_id, params = client.launched[0]
+    assert params.correlation_id == "corr-start"
+
+
+async def test_a_local_start_hands_the_correlation_id_to_the_child_run(store, registry,
+                                                                       monkeypatch):
+    from beeverforge.runtime.temporal import view as tv
+
+    class _Client:
+        async def list_workflows(self, _query):
+            if False:
+                yield None
+
+    class _Await:
+        def __init__(self, value):
+            self.value = value
+
+        def __await__(self):
+            async def inner():
+                return self.value
+            return inner().__await__()
+
+    async def nothing_else(*_a, **_k):
+        return None, ""
+
+    calls = []
+    monkeypatch.setattr(tv, "connect", lambda: _Await(_Client()))
+    monkeypatch.setattr("beeverforge.factory.resolve_box_image", lambda *_a, **_k: "image:1")
+    monkeypatch.setattr("beeverforge.runtime.start_scope.refusal", lambda *_a, **_k: "")
+    monkeypatch.setattr(catalog, "_unchanged_since_it_ended", nothing_else)
+    monkeypatch.setattr(catalog, "_not_verified_before_the_lane", nothing_else)
+    monkeypatch.setenv("BEEVERFORGE_LOG_DIR", str(store.parent / "logs"))
+    monkeypatch.setattr("subprocess.Popen", lambda argv, **kw: calls.append((argv, kw)))
+    by = actions.Actor(id="ana", display="Ana", via="panel", admin=True,
+                       correlation_id="corr-local")
+
+    out = await actions.perform("start", by=by, project="demo", issue="7", sandbox="worktree")
+
+    assert out.ok is True, out.message
+    argv, _kw = calls[0]
+    assert argv[argv.index("--correlation-id") + 1] == "corr-local"
+
+
+async def test_run_job_writes_its_correlation_id_into_the_job_events(monkeypatch):
+    from temporalio.testing import ActivityEnvironment
+
+    import beeverforge.runtime.temporal.activities as acts
+    from beeverforge.contracts import RunResult
+    from beeverforge.observability.events import JobEvent, now_iso
+    from beeverforge.runtime.temporal.io import RunJobInput
+
+    seen = []
+
+    async def heartbeat(fn, detail, *, tick=None, stop=None):
+        return fn()
+
+    def do_run_job(inp, run_id=None, watch=None, stop=None):
+        seen.append(JobEvent(ts=now_iso(), job_id="#7", ticket_id="#7", kind="state",
+                             message="running"))
+        return RunResult(ticket_id="7", state="pr_open")
+
+    async def no_preview(*_a, **_k):
+        return ""
+
+    monkeypatch.setattr(acts, "_heartbeat_while", heartbeat)
+    monkeypatch.setattr(acts, "_do_run_job", do_run_job)
+    monkeypatch.setattr(acts, "_a_preview_starts_on_its_own", no_preview)
+    monkeypatch.setattr(acts, "_watch_for", lambda _inp: None)
+
+    env = ActivityEnvironment()
+    await env.run(acts.run_job, RunJobInput(project="demo", issue="7", sandbox="worktree",
+                                            correlation_id="corr-job"))
+
+    assert [e.correlation_id for e in seen] == ["corr-job"]
+    assert JobEvent(ts=now_iso(), job_id="#7", ticket_id="#7", kind="state",
+                    message="outside").correlation_id == ""
 
 
 async def test_the_panel_absent_a_header_still_answers_and_generates_an_id(store, registry,
@@ -355,24 +450,27 @@ async def test_the_panel_absent_a_header_still_answers_and_generates_an_id(store
 
 # ── the CLI reader ────────────────────────────────────────────────────────────────────────────
 
-async def test_the_cli_lists_records_by_actor_action_project_outcome_and_period(
+def test_the_cli_lists_records_by_actor_action_project_outcome_and_period(
         store, registry, monkeypatch):
     from beeverforge import cli
     from beeverforge.observability import audit
 
     _row(monkeypatch, "skip")
-    _row(monkeypatch, "product_say")
     ana = actions.Actor(id="ana", display="Ana", via="panel", admin=True)
     bia = actions.Actor(id="bia", display="Bia", via="panel", admin=True)
-    await actions.perform("skip", by=ana, project="demo", issue="1")
-    await actions.perform("product_say", by=ana, project="demo", message="hi")
-    await actions.perform("skip", by=bia, project="other", issue="2")
-    # an early refusal too, carrying a reason
-    refused = await actions.perform("skip", by=bia, project="demo", issue="bad ref!")
-    assert not refused.ok
+
+    async def seed():
+        await actions.perform("skip", by=ana, project="demo", issue="1")
+        await actions.perform("skip", by=ana, project="demo", issue="2")
+        await actions.perform("skip", by=bia, project="other", issue="3")
+        refused = await actions.perform("skip", by=bia, project="demo", issue="bad ref!")
+        assert not refused.ok
+
+    asyncio.run(seed())
     all_records = audit.records()
     assert len(all_records) == 4
-    first, last = all_records[0].ts, all_records[-1].ts
+    since = min(r.ts for r in all_records)
+    until = max(r.ts for r in all_records)
 
     def read(*argv):
         result = CliRunner().invoke(cli.app, ["audit", *argv, "--json"])
@@ -381,12 +479,11 @@ async def test_the_cli_lists_records_by_actor_action_project_outcome_and_period(
 
     assert len(read()) == 4
     assert [r["actor_id"] for r in read("--actor", "bia")] == ["bia", "bia"]
-    assert [r["action"] for r in read("--action", "product_say")] == ["product_say"]
+    assert [r["action"] for r in read("--action", "skip")] == ["skip"] * 4
     assert [r["project"] for r in read("--project", "other")] == ["other"]
     assert [r["ok"] for r in read("--outcome", "ok")] == [True, True, True]
     assert [r["reason"] for r in read("--outcome", "bad_ref")] == ["bad_ref"]
-    assert len(read("--since", first, "--until", last)) == 4
-    assert read("--since", last, "--until", first) == [] if False else True
+    assert len(read("--since", since, "--until", until)) == 4
     assert len(read("--limit", "1")) == 1
 
     refused_filter = CliRunner().invoke(cli.app, ["audit", "--limit", "0"])

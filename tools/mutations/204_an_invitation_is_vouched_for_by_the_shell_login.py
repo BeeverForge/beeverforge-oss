@@ -46,9 +46,11 @@ MUTATIONS = [
     # the line the log prints shows the display alone, so only the actor itself says this
     ("the actor's id is not the login",
      SOURCE,
-     "    who = _shell_user()\n    return asyncio.run(act_layer.perform(\n"
-     "        name, by=act_layer.Actor(id=who, ",
-     "    who = _shell_user()\n    return asyncio.run(act_layer.perform(\n"
-     "        name, by=act_layer.Actor(id=\"cli\", ",
+     "    who = _shell_user()\n    from beeverforge.observability.audit import new_correlation_id\n\n"
+     "    return asyncio.run(act_layer.perform(\n"
+     "        name, by=act_layer.Actor(id=who, display=who, via=\"cli\", admin=True,\n",
+     "    who = _shell_user()\n    from beeverforge.observability.audit import new_correlation_id\n\n"
+     "    return asyncio.run(act_layer.perform(\n"
+     "        name, by=act_layer.Actor(id=\"cli\", display=who, via=\"cli\", admin=True,\n",
      TEST + "::test_the_shell_prints_the_link_once_and_names_who_vouched"),
 ]

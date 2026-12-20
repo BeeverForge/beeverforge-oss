@@ -37,8 +37,10 @@ MUTATIONS = [
     ("the workflow's exit writes no ending", ACTIVITIES,
      "    await asyncio.to_thread(_the_row)     # never raises: telemetry is additive\n", ""),
     ("the workflow's exit does not hand the pull request on", WORKFLOW,
-     '                          note=(note or "")[:400], pr_url=pr_url),', 
-     '                          note=(note or "")[:400]),'),
+     '                          note=(note or "")[:400], pr_url=pr_url,\n'
+     '                          correlation_id=params.correlation_id),',
+     '                          note=(note or "")[:400],\n'
+     '                          correlation_id=params.correlation_id),'),
     ("the attended driver writes no ending", CLI,
      '    record_job_ending(project=view.name, issue=str(issue), state=state, '
      'pr_url=result.pr_url or "")\n', ""),

@@ -80,7 +80,10 @@ MetricKind = Literal["agent_run", "job", "product_sweep", "techlead_watch", "age
                      "card_readiness",
                      # One ESCAPED or FALSE HOLD, counted once (ready-before-the-lane §4): read by
                      # the costs read and the operators' view, and what feeds the labelled set.
-                     "readiness_count"]
+                     "readiness_count",
+                     # One call to `actions.perform`, allowed or refused (#43): the durable audit
+                     # record, append-only, under its own kind (`observability/audit.py`).
+                     "audit"]
 
 
 class MetricRecord(BaseModel):

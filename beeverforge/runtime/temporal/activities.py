@@ -894,8 +894,7 @@ def _watch_for(inp: RunJobInput) -> HarnessWatch | None:
         return None
 
 
-@activity.defn
-async def run_job(inp: RunJobInput) -> RunResult:
+async def _run_job(inp: RunJobInput) -> RunResult:
     """Drive one ticket to a PR: get_ticket → sandbox → execute → validate →
     review → open PR. The whole existing JobRunner, as one durable step.
 
@@ -934,6 +933,16 @@ async def run_job(inp: RunJobInput) -> RunResult:
             "job's result is returned without it, and the card's button starts one",
             inp.project, inp.issue, _A_PREVIEW_STARTS_WITHIN)
     return result
+
+
+@activity.defn
+async def run_job(inp: RunJobInput) -> RunResult:
+    """Drive one ticket to a PR, with the correlation id of the action that started it (#43): every
+    event the pass writes into the journal carries it."""
+    from beeverforge.observability import audit
+
+    with audit.correlation_scope(getattr(inp, "correlation_id", "")):
+        return await _run_job(inp)
 
 
 def _the_worker_applies(project_name: str, issue: str, event_id: str, result: RunResult
@@ -4067,8 +4076,7 @@ def _do_split(inp: SplitInput) -> str:
     return f"split into {links}"
 
 
-@activity.defn
-async def split_ticket(inp: SplitInput) -> str:
+async def _split_ticket(inp: SplitInput) -> str:
     """ADR-0013 D3 — the autonomous splitter: children created with the .a/.b naming, parent
     linked + closed. The children land in Backlog; sequencing stays a human decision."""
     from beeverforge.adapters.rate_limit import RateLimited
@@ -4087,16 +4095,28 @@ async def split_ticket(inp: SplitInput) -> str:
 
 
 @activity.defn
+async def split_ticket(inp: SplitInput) -> str:
+    """The autonomous splitter, with the correlation id of the action or job that caused it (#43)."""
+    from beeverforge.observability import audit
+
+    with audit.correlation_scope(getattr(inp, "correlation_id", "")):
+        return await _split_ticket(inp)
+
+
+@activity.defn
 async def preflight_check(inp: PreflightInput) -> PreflightVerdict:
     """THE JOB'S PRE-FLIGHT, NOW THAT READINESS IS BEFORE THE LANE (ready-before-the-lane): the card
     was checked at its door, before the job existed (`ready_to_start`, the scan, a start by name,
     the ask to queue); here the job only reads the verdict its door recorded, for the card as it
     reads now — no model and no checkout while the lane is held (`ready.in_the_job`). `unverified`
     ends the job without a pass and leaves the card in its queue for the next door."""
+    from beeverforge.observability import audit
     from beeverforge.runtime import ready
 
-    return await _heartbeat_while(
-        lambda: ready.in_the_job(inp.project, inp.issue), f"preflight {inp.project}#{inp.issue}")
+    with audit.correlation_scope(getattr(inp, "correlation_id", "")):
+        return await _heartbeat_while(
+            lambda: ready.in_the_job(inp.project, inp.issue),
+            f"preflight {inp.project}#{inp.issue}")
 
 
 @activity.defn
@@ -6606,8 +6626,7 @@ async def the_claim_id() -> ClaimId:
     return ClaimId(deployment=claims.deployment_id(), configured=claims.deployment_id_configured())
 
 
-@activity.defn
-async def record_outcome(inp: HoldSyncInput) -> str:
+async def _record_outcome(inp: HoldSyncInput) -> str:
     """Write a job's TERMINAL state into its journal — the record that outlives the engine.
 
     THE LIE THIS ENDS (pilot, 2026-08-17). The journal is written by the in-box orchestrator, and
@@ -6669,6 +6688,15 @@ async def record_outcome(inp: HoldSyncInput) -> str:
             inp.project, inp.issue, inp.state, str(exc)[:160])
         recorded = "unrecorded"
     return recorded
+
+
+@activity.defn
+async def record_outcome(inp: HoldSyncInput) -> str:
+    """Write a job's terminal state into its journal, carrying the job's correlation id (#43)."""
+    from beeverforge.observability import audit
+
+    with audit.correlation_scope(getattr(inp, "correlation_id", "")):
+        return await _record_outcome(inp)
 
 
 #: How long an activity that tells a requester something waits for it — well inside its two

@@ -26,10 +26,24 @@ EventKind = Literal[
 ]
 
 
+def _correlation_id() -> str:
+    """The correlation id of the work in this context (#43), or `""` outside one."""
+    try:
+        from beeverforge.observability.audit import current_correlation_id
+
+        return current_correlation_id()
+    except Exception:  # noqa: BLE001 — a journal line must never fail over a label
+        return ""
+
+
 class JobEvent(BaseModel):
     ts: str  # ISO-8601 UTC
     job_id: str
     ticket_id: str
+    #: THE CORRELATION ID OF THE ACTION OR JOB SCOPE THAT WROTE THIS LINE (#43): the action's
+    #: audit record and the events of a job it started share it. Empty outside a scope and on a
+    #: line written before the field existed.
+    correlation_id: str = Field(default_factory=_correlation_id)
     kind: EventKind
     message: str
     data: dict = Field(default_factory=dict)

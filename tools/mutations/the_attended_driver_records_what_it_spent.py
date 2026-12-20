@@ -55,7 +55,8 @@ MUTATIONS = [
      "                              review=True).run(str(num))", TEST),
 
     ("`run` goes back to driving the job itself, past the record", CLI,
-     "    result = _drive_one(view, issue, sandbox=box, image=resolved, review=review)",
+     "    result = _drive_one(view, issue, sandbox=box, image=resolved, review=review,\n"
+     "                        correlation_id=correlation_id or \"\")",
      "    result = build_runner(view, issue, sandbox=box, image=resolved,\n"
      "                          review=review).run(issue)", TEST),
 

@@ -1254,6 +1254,20 @@ def _subject(request: Request):
 _LABEL_MAX = 80
 
 
+def _correlation_of(connection) -> str:
+    """The correlation id a request may pass in `X-Correlation-Id`, or `""`.
+
+    A HEADER IS UNTRUSTED INPUT: only the documented shape (at most `CORRELATION_MAX` safe
+    characters) is taken; anything else is ignored and `perform` generates a fresh id. It is a
+    label for the audit record and the job's events, never an authority or a credential."""
+    from beeverforge.observability.audit import CORRELATION_HEADER, sanitize_correlation_id
+
+    try:
+        return sanitize_correlation_id(connection.headers.get(CORRELATION_HEADER) or "")
+    except Exception:  # noqa: BLE001 — a connection without headers names no correlation id
+        return ""
+
+
 def _label_of(request) -> str:
     """What an anonymous caller SAYS it is — `X-BeeverForge-Actor` — and nothing more.
 
@@ -1336,7 +1350,9 @@ def _actor_of(connection, subject, *, label: str = "", credential: str = "") -> 
                          conversation=_conversation_of(connection, subject),
                          label="" if known else label,
                          subject=subject if known else None,
-                         credential=str(credential or "") if known else "")
+                         credential=str(credential or "") if known else "",
+                         identity_provider=str(getattr(subject, "via", "") or ""),
+                         correlation_id=_correlation_of(connection))
 
 
 #: The cookie a browser nobody has identified carries, so that ITS conversation with the product
@@ -4399,6 +4415,34 @@ def _has_form_login() -> bool:
         return _form_login() is not None
     except StoreUnreadable:
         return False
+
+
+@_read("/api/audit", read_models.AuditRead, refusals={
+    400: "a filter was not a valid value — `since` or `until` not ISO-8601, an unknown `outcome`, "
+         "or `limit` outside 1 to 1000",
+    503: "the deployment's metrics store could not be read"})
+def audit_read(actor: str | None = None, action: str | None = None,
+               project: str | None = None, outcome: str | None = None,
+               since: str | None = None, until: str | None = None, limit: int = 100) -> list[dict]:
+    """The durable audit records: who asked the factory to do what, allowed or refused.
+
+    The same filters and bound as `beeverforge audit` (`observability/audit.py::records`): `actor`
+    matches an actor id or display, `action` one action, `project` one project, `outcome` is `ok`,
+    `refused` or a refusal code or reason, `since` and `until` are inclusive ISO-8601 bounds, and
+    `limit` is 1 to 1000 (default 100), the newest matching records in chronological order. A
+    malformed filter is a 400 in one sentence; a store that was named and cannot be read is a 503.
+    The route is a read of the floor: a credential scoped to another area is refused by the gate."""
+    from beeverforge.observability import audit
+    from beeverforge.observability.query import StoreUnreadable
+
+    try:
+        found = audit.records(actor=actor, action=action, project=project, outcome=outcome,
+                              since=since, until=until, limit=limit)
+    except audit.FilterError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    except StoreUnreadable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from None
+    return [record.as_dict() for record in found]
 
 
 @_read("/api/actions", read_models.ActionsRead)
