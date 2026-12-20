@@ -28,7 +28,8 @@ MUTATIONS = [
     ("a breakdown card opens without a requester record", MODULE,
      "        who = (requester_identity(getattr(requirement, \"asked_by\", \"\") or \"\")\n"
      "               or filing.requester or filing.by)\n"
-     "        requester_record.record_opened(getattr(self, \"project\", None), ref, requester=who,\n"
+     "        requester_record.record_opened(getattr(self, \"project\", None), ref, "
+     "requester=who,\n"
      "                                       conversation=filing.conversation)\n",
      "        _ = filing.by\n"),
     ("card_create opens without a requester record", CATALOG,
@@ -51,7 +52,8 @@ MUTATIONS = [
      "        from beeverforge.adapters.tracker.registry import build_tracker\n\n"
      "        _raw = getattr(build_tracker(proj).get_ticket(ref), \"raw\", \"\") or \"\"\n"
      "        _fields = requester_fields(_raw)\n"
-     "        record = (requester_record.Record(card=ref, requester=_fields.get(\"requester\") or \"\",\n"
+     "        record = (requester_record.Record(card=ref, requester=_fields.get(\"requester\") "
+     "or \"\",\n"
      "                                          conversation=\"\", at=\"\")\n"
      "                  if _fields.get(\"requester\") else None)\n"),
     ("a card with no record is not told it has none", CATALOG,

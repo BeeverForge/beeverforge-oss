@@ -2,9 +2,9 @@
 
 The card's own text belongs to the tracker, and the tracker lets people write it. A requester read
 from a `requester:` front-matter key or a `Pedido por:` line can therefore be forged by anybody who
-can edit the card — including, on a hosted tracker, somebody whose role only lets them open an issue.
-So the core keeps the requester it knew when it opened a card in a store of its own, beside the
-project's memory, and a read returns that record instead of parsing the card.
+can edit the card — including, on a hosted tracker, somebody whose role only lets them open an
+issue. So the core keeps the requester it knew when it opened a card in a store of its own, beside
+the project's memory, and a read returns that record instead of parsing the card.
 
 A RECORD IS WRITTEN WHEN THE CORE OPENS A CARD, by `record_opened`: the card's reference, the
 requester's identity as the core knows it, the conversation the request came from, and when. It is
