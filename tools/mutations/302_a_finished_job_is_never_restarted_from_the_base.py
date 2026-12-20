@@ -76,13 +76,10 @@ MUTATIONS = [
      "            pr, status = \"\", \"\"\n"),
 
     # ── claim 4: the self-heal carries the handle ─────────────────────────────────────────────
+    # RE-PINNED 2026-12-20: the test's connection reset takes the service-try self-heal arm,
+    # which assigns the handle to `resume_handle` in the same sentence as `result`
     ("the self-heal drops the parked attempt's handle, so preserved work is rebuilt from the base",
      WORKFLOW,
-     "                            resume_handle = parked.resume_handle\n"
-     "                            result = None\n"
-     "                            continue\n"
-     "                        if act == \"skip\":\n",
-     "                            result = None\n"
-     "                            continue\n"
-     "                        if act == \"skip\":\n"),
+     "                    result, resume_handle = None, parked.resume_handle\n",
+     "                    result = None\n"),
 ]
