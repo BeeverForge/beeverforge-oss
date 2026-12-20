@@ -47,7 +47,7 @@ from pydantic import BaseModel, ConfigDict
 from starlette.routing import compile_path
 
 from beeverforge import __version__, actions, doors, former_names
-from beeverforge.api import read_models
+from beeverforge.api import event_feed, read_models
 from beeverforge.api.project_route import AboutItsProject
 from beeverforge.contracts.forge_capabilities import asked
 from beeverforge.contracts.project import Project
@@ -3325,9 +3325,13 @@ async def stream(ws: WebSocket) -> None:
         # THE FIRST FRAME IS A FULL SNAPSHOT, so a client that connects mid-conversation renders
         # immediately instead of waiting for the next thing to change. A stream that only carries
         # deltas makes an empty screen indistinguishable from a quiet factory.
-        await ws.send_text(json.dumps({"kind": "hello", "tick": _STREAM_TICK}))
+        hello = {"kind": "hello", "tick": _STREAM_TICK}
+        await ws.send_text(json.dumps(hello))
+        event_feed.feed().publish("/api/stream", hello)
         first = await asyncio.to_thread(_stream_snapshot, project)
-        await ws.send_text(json.dumps({"kind": "update", "project": project, **first}))
+        first_frame = {"kind": "update", "project": project, **first}
+        await ws.send_text(json.dumps(first_frame))
+        event_feed.feed().publish_floor(first_frame)
         last = first
         while True:
             # THE DIFF IS STILL PER SUBSCRIBER, because two people watching the same project may
@@ -3337,22 +3341,27 @@ async def stream(ws: WebSocket) -> None:
             if for_project is _CREDENTIAL_ENDED:
                 # The `bye` the page already reads, carrying the same typed answer the event
                 # streams end with; 1008 (policy) for a refusal, 1011 when nobody could be asked.
-                await ws.send_text(json.dumps({"kind": "bye", "reason": snap.get("detail", ""),
-                                               "ended": snap}))
+                bye = {"kind": "bye", "reason": snap.get("detail", ""), "ended": snap}
+                await ws.send_text(json.dumps(bye))
+                event_feed.feed().publish("/api/stream", bye, project=project)
                 await ws.close(code=_close_code(snap["why"]), reason=snap["why"])
                 return
             if for_project != project:
                 continue
             changed = {k: v for k, v in snap.items() if last.get(k) != v}
             if changed:
-                await ws.send_text(json.dumps({"kind": "update", "project": project, **changed}))
+                changed_frame = {"kind": "update", "project": project, **changed}
+                await ws.send_text(json.dumps(changed_frame))
+                event_feed.feed().publish_floor(changed_frame)
                 last = snap
     except WebSocketDisconnect:
         pass
     except Exception as exc:  # noqa: BLE001 — say goodbye rather than vanish
         log.warning("the panel stream ended (%s)", str(exc)[:200])
         try:
-            await ws.send_text(json.dumps({"kind": "bye", "reason": str(exc)[:200]}))
+            goodbye = {"kind": "bye", "reason": str(exc)[:200]}
+            await ws.send_text(json.dumps(goodbye))
+            event_feed.feed().publish("/api/stream", goodbye, project=project)
         except Exception as bye_failed:  # noqa: BLE001 — the socket is likely already gone
             # SAID, NOT SWALLOWED — `test_no_silent_failures` caught this as a bare `pass` and it
             # was right to. "The socket is already gone" is the LIKELY cause and not a measured
@@ -3480,6 +3489,7 @@ async def job_stream(project: str, issue: str, request: Request) -> StreamingRes
             if len(seen) > emitted:
                 for line in seen[emitted:]:
                     yield f"data: {line}\n\n"
+                    event_feed.feed().publish_log(project, issue, line)
                 emitted = len(seen)
                 yield f"id: v2-{emitted}\n\n"  # a reconnect resumes from this count
             else:
@@ -3820,6 +3830,7 @@ async def temporal_stream(request: Request) -> StreamingResponse:
             payload = json.dumps(frame, sort_keys=True)
             if payload != last:
                 yield f"data: {payload}\n\n"
+                event_feed.feed().publish_temporal(frame)
                 last = payload
             else:
                 # HEARTBEAT: with no state change nothing would traverse the wire, and App
@@ -3829,6 +3840,129 @@ async def temporal_stream(request: Request) -> StreamingResponse:
                 # the stream alive; EventSource ignores it but the socket stays open.
                 yield ": hb\n\n"
             await asyncio.sleep(2)
+
+    return _event_stream(request, gen())
+
+
+#: The one typed stream every told event of this process arrives on (#529). Born under `/api/v1/`,
+#: like every other new read, with no unversioned alias; the four streams above stay until a
+#: deprecation is decided.
+EVENTS_STREAM_PATH = "/api/v1/events"
+EVENT_STREAM_TICK = 2.0
+
+
+def _event_about_card(envelope: dict, project: str, ref: str) -> bool:
+    """Whether `envelope` names the card `ref` of `project` — its run's `ticket_id`, issue or ref."""
+    from beeverforge.contracts.refs import canonical_ref
+
+    if envelope.get("project") != project:
+        return False
+    data = envelope.get("data") or {}
+    return any(isinstance(data.get(key), str) and canonical_ref(data[key]) == ref
+               for key in ("ticket_id", "issue", "ref"))
+
+
+async def _event_temporal_once(feed, *, force: bool = False) -> None:
+    """Read the durable jobs through their read (`temporal_jobs`) and publish the frame."""
+    try:
+        frame = await temporal_jobs()
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:  # noqa: BLE001 — one failed read is a dropped frame, not a dead stream
+        log.info("the unified stream could not read the engine's jobs (%s)", str(exc)[:200])
+        return
+    if isinstance(frame, dict):
+        feed.publish_temporal(frame, force=force)
+
+
+async def _event_card_once(feed, project: str, ref: str) -> None:
+    """Read the card's journal through its read (`_events`) and publish its new lines."""
+    try:
+        lines = await asyncio.to_thread(_events, project, ref)
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        log.info("the unified stream could not read %s#%s's journal (%s)", project, ref,
+                 str(exc)[:200])
+        return
+    if isinstance(lines, list):
+        feed.publish_log_lines(project, ref, lines)
+
+
+@app.get(EVENTS_STREAM_PATH)
+async def events_stream(request: Request, product: str = "", card: str = "",
+                        cursor: str = "") -> StreamingResponse:
+    """Every event the four streams push today, on one typed, resumable stream (`#529`).
+
+    Each frame is the envelope of `docs/reference/events.schema.json` (`kind`, `id`, `at`,
+    `project`, `product`, `data`), sent as an unnamed server-sent event with `id: <n>`; a client
+    that reconnects with `Last-Event-ID: <n>` (or `?cursor=<n>`) gets every event after it, in
+    order, none lost and none repeated. Without an id it starts at the next event. `?product=<key>`
+    narrows to one product's events and `?card=<project>/<ref>` to one card's run. The existing
+    four streams keep working."""
+    from beeverforge.actions import _clean_ref
+
+    last_id = (request.headers.get("last-event-id") or cursor or "").strip()
+    start: int | None = None
+    if last_id:
+        if not last_id.isdigit():
+            raise HTTPException(status_code=400,
+                                detail=f"that event id is not one this stream gave: {last_id!r}")
+        start = int(last_id)
+    card_project = card_ref = ""
+    if card:
+        card_project, sep, card_ref = card.partition("/")
+        if not sep or not card_project or not card_ref:
+            raise HTTPException(status_code=400,
+                                detail="card must name a project and a card as <project>/<ref>")
+        clean, problem = _clean_ref(card_ref)
+        if problem:
+            raise HTTPException(status_code=400, detail=problem)
+        card_ref = clean
+    actor = await asyncio.to_thread(_actor, request)
+    can_product = actor.scopes is None or actions.PRODUCT in actor.scopes
+    person = actor.id or ""
+
+    def _sends(record: dict) -> bool:
+        if record.get("only_person") and record["only_person"] != person:
+            return False
+        if record["source"] == "/api/product/stream" and not can_product:
+            return False
+        envelope = record["envelope"]
+        if product and envelope.get("product") != product:
+            return False
+        if card_ref and not _event_about_card(envelope, card_project, card_ref):
+            return False
+        return True
+
+    async def gen():
+        feed = event_feed.feed()
+        seen = feed.latest() if start is None else start
+        await _event_temporal_once(feed, force=True)
+        if card_ref:
+            await _event_card_once(feed, card_project, card_ref)
+        resynced = False
+        while True:
+            records, expired = feed.after(seen)
+            sent = False
+            if expired and not resynced:
+                resynced = True
+                yield f"data: {json.dumps(feed.resync_frame(), sort_keys=True)}\n\n"
+                seen = feed.latest()
+                sent = True
+            else:
+                for record in records:
+                    seen = record["seq"]
+                    if _sends(record):
+                        yield (f"id: {record['id']}\ndata: "
+                               f"{json.dumps(record['envelope'], sort_keys=True)}\n\n")
+                        sent = True
+            if not sent:
+                yield ": hb\n\n"
+            await asyncio.sleep(EVENT_STREAM_TICK)
+            await _event_temporal_once(feed)
+            if card_ref:
+                await _event_card_once(feed, card_project, card_ref)
 
     return _event_stream(request, gen())
 
