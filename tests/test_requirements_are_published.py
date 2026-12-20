@@ -27,8 +27,6 @@ from __future__ import annotations
 
 import asyncio
 import fcntl
-import json
-import shutil
 import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
