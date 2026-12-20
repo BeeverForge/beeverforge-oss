@@ -4007,7 +4007,7 @@ class JobWorkflow:
                 ConflictPassInput(
                     project=params.project, issue=params.issue, pr_url=pr_url,
                     sandbox=params.sandbox, attempt=self._conflict_runs, change=params.change,
-                    review=params.review, auto=auto,
+                    branch_prefix=params.branch_prefix, review=params.review, auto=auto,
                     decided_from=result.decision_inputs()),
                 start_to_close_timeout=timedelta(seconds=ACTIVITY_CEILING),
                 heartbeat_timeout=timedelta(seconds=120),

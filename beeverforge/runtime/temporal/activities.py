@@ -5444,6 +5444,7 @@ def _run_conflict_pass(inp: ConflictPassInput, run_id: str | None = None) -> Run
             view, inp.issue, sandbox=inp.sandbox,
             image=_resolved_image(project, sandbox=inp.sandbox), review=inp.review,
             repo_key=repo_key, change=inp.change,
+            branch_prefix=inp.branch_prefix,
         ).settle_a_conflict(inp.issue, inp.pr_url, auto=inp.auto, decided_from=inp.decided_from)
 
     from beeverforge.observability.registry import journal_for
@@ -5470,7 +5471,8 @@ def _run_conflict_pass(inp: ConflictPassInput, run_id: str | None = None) -> Run
         project, inp.sandbox, box, variant="-conflict",
         extra_env={"BEEVERFORGE_PR": inp.pr_url, "BEEVERFORGE_CI_REPAIR": "1",
                    "BEEVERFORGE_CONFLICT": "auto" if inp.auto else "person",
-                   **_the_decided_env(inp.decided_from), **_the_change_env(inp.change)},
+                   **_the_decided_env(inp.decided_from), **_the_change_env(inp.change),
+                   **_the_prefix_env(inp.branch_prefix)},
         journal=journal_for(events_file(project, inp.issue), dedup=True),
         timeout=1800, run_id=run_id,
     )
