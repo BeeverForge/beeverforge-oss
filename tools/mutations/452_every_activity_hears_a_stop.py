@@ -30,6 +30,8 @@ PAGE = ("tests/test_one_attempt_of_a_job_works_at_a_time.py::"
         "test_the_configuration_page_scopes_the_kept_run_to_a_local_box")
 NOTHING = TEST + "::test_a_timed_out_repair_that_wrote_nothing_leaves_the_pull_request_as_it_was"
 CANCELLED = TEST + "::test_an_activity_cancelled_while_its_thread_waits_takes_no_step_after_it"
+ENGINE = ("tests/test_a_stopped_job_ends_its_agent_and_publishes_nothing.py::"
+          "test_the_runner_asks_the_engine_through_the_heartbeat_loop")
 _CUT = "tests/test_a_conflict_gets_a_builder_pass_before_anybody_is_called.py::test_an_attempt"
 CONFLICT = _CUT + "_that_runs_out_of_time_in_the_pass_pushes_no_half_merge"
 FINISHED = _CUT + "_that_runs_out_of_time_after_the_merge_was_checked_keeps_it"
@@ -99,6 +101,13 @@ MUTATIONS = [
     ("an attempt that is over still takes the step that applies what its box handed back",
      ACTIVITIES, "        return activity.is_cancelled()\n", "        return False\n",
      CANCELLED),
+    ("the engine is asked about the workflow id only, not the attempt's run", ACTIVITIES,
+     "            handle = client.get_workflow_handle(info.workflow_id, "
+     "run_id=info.workflow_run_id)\n"
+     "            asked = asyncio.run_coroutine_threadsafe(handle.describe(), loop)\n",
+     "            handle = client.get_workflow_handle(info.workflow_id, run_id=None)\n"
+     "            asked = asyncio.run_coroutine_threadsafe(handle.describe(), loop)\n",
+     ENGINE),
     ("the workflow cancels the read it leaves behind while the job goes on", WORKFLOW,
      "            over.cancel()\n", "            work.cancel()\n",
      TEST + "::test_the_workflow_cancels_no_jobs_work_activity_while_the_job_goes_on"),

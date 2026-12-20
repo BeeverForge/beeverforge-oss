@@ -784,10 +784,16 @@ async def test_the_runner_asks_the_engine_through_the_heartbeat_loop(answer, sto
     client = _Client(said)
     stop = Stop()
 
-    confirmed = await ActivityEnvironment(client=client).run(
-        _heartbeat_while, stop.confirm, "p#1", stop=stop)
+    async def asked():
+        from temporalio import activity
 
-    assert client.asked, "the runner's thread never asked the engine"
+        here = activity.info()
+        return (await _heartbeat_while(stop.confirm, "p#1", stop=stop),
+                (here.workflow_id, here.workflow_run_id))
+
+    confirmed, run = await ActivityEnvironment(client=client).run(asked)
+
+    assert client.asked == [run], "asked about another workflow or run, or never asked"
     assert confirmed is stopped and stop.requested is stopped
 
 
