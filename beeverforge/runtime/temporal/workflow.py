@@ -2379,14 +2379,20 @@ class JobWorkflow:
             # and silence here is indistinguishable from nothing having happened.
             workflow.logger.warning("could not narrate %r for #%s", kind, self._params.issue)
 
-    async def _gate_sealed(self, kind: str, fields: list[str], seal: str) -> bool:
+    async def _gate_sealed(self, kind: str, fields: list[str], seal: str, *,
+                           keep_on_a_lost_worker: bool = False) -> bool:
         """Whether a human gate's answer carries the panel's seal over exactly `fields`. Checked
         in an activity so the verdict is recorded; anything but an empty refusal — including the
         check itself failing — is NO, the direction an authorization check must fail in.
 
         A REFUSAL IS RECORDED where the panel reads it (`gate_refused`, and the merge gate's
         `note`): the likeliest cause is a panel and a worker holding different keys, and then
-        every answer vanishes — which nobody must learn from a worker log."""
+        every answer vanishes — which nobody must learn from a worker log.
+
+        `keep_on_a_lost_worker` lets a worker that went away during the check carry the answer on
+        to the one that replaces it (#1125): the check itself did not fail, and a job that goes on
+        must not drop the person's words with it. Gated on `_A_JOB_GOES_ON`, so a history recorded
+        before it replays the old drop."""
         if seal and seal in self._seals_used:
             refused = "this answer was already acted on once — answer the gate again from the panel"
         else:
@@ -2394,7 +2400,10 @@ class JobWorkflow:
                 refused = await workflow.execute_activity(
                     verify_gate_seal, GateSealInput(kind=kind, fields=fields, seal=seal),
                     start_to_close_timeout=timedelta(minutes=1), retry_policy=_ONCE)
-            except ActivityError:
+            except ActivityError as exc:
+                if (keep_on_a_lost_worker and _the_job_lost_its_worker(exc)
+                        and workflow.patched(_A_JOB_GOES_ON)):
+                    raise
                 refused = "the seal could not be checked"
         if refused:
             workflow.logger.warning("dropped an answer to %s: %s", kind, refused)
@@ -3936,12 +3945,19 @@ class JobWorkflow:
             self._re_review_said = ""
             # ONLY THE PANEL'S ANSWER IS ACTED ON (`gate_seal`). One sent straight to the engine
             # is consumed and dropped, and the watch carries on as if nobody had answered.
-            if workflow.patched("signed-gates") and not await self._gate_sealed(
-                    "human_merge_gate",
-                    [gate.get("answer") or "", gate.get("instruction") or "",
-                     gate.get("by") or ""],
-                    gate.get("seal") or ""):
-                return None
+            if workflow.patched("signed-gates"):
+                try:
+                    sealed = await self._gate_sealed(
+                        "human_merge_gate",
+                        [gate.get("answer") or "", gate.get("instruction") or "",
+                         gate.get("by") or ""],
+                        gate.get("seal") or "", keep_on_a_lost_worker=True)
+                except ActivityError:
+                    if self._gate is None:
+                        self._gate = gate  # the next worker checks the same answer (#1125)
+                    raise
+                if not sealed:
+                    return None
             # A PERSON ANSWERED: what is done from here is theirs, not the Tech Lead's to precede
             self._a_person_answered, self._lead = True, None
         self._in_hand = (dict(gate), self._review_passes, self._adjust_passes)

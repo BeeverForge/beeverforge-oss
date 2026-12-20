@@ -40,6 +40,7 @@ from beeverforge.runtime.temporal.io import (
     CiRepairInput,
     FiledDocuments,
     FileDocumentsInput,
+    GateSealInput,
     GatherVerdict,
     JobParams,
     MergeCheckInput,
@@ -192,10 +193,10 @@ async def env():
         await e.shutdown()
 
 
-def _worker(env, **kw) -> Worker:
+def _worker(env, seal=None, **kw) -> Worker:
     return Worker(env.client, task_queue=TQ, workflows=[JobWorkflow],
                   activities=[_run, _status, _checks, _repair_ci, _adjust, _merge, _close,
-                              _review, _file, _who, *QUIET],
+                              _review, _file, _who, seal or SEAL_CHECK, *QUIET[1:]],
                   workflow_runner=UnsandboxedWorkflowRunner(), max_cached_workflows=0, **kw)
 
 
@@ -240,6 +241,32 @@ async def test_a_worker_restarted_in_the_middle_of_a_run_runs_it_again_on_the_ne
 
     assert result.state is JobState.MERGED, result
     assert [r.attempt for r in RUNS] == [0, 1], "a launcher would take the second for the first"
+
+
+async def test_a_worker_that_went_while_the_seal_was_checked_does_not_drop_the_answer(env):
+    """A person's answer survives the worker that went away while its seal was checked: the next
+    worker checks the same seal and acts on it, once."""
+    real = SEAL_CHECK
+    calls = {"made": 0}
+
+    @activity.defn(name="verify_gate_seal")
+    async def seal(inp: GateSealInput):
+        calls["made"] += 1
+        if calls["made"] == 1:
+            raise _gone()
+        return await real(inp)
+
+    CHECKS[:], PASSES[:] = ["pending"] * 12, ["done"]
+    async with _worker(env, seal=seal):
+        h = await _start(env, "done")
+        await _at_its_merge(env, h)
+        await answer_merge_gate(h, "merge", "", "roberta")
+        result = await _ends(h)
+
+    assert calls["made"] == 2, "the answer was dropped with the worker that went"
+    assert result.state is JobState.MERGED, result
+    assert PASSED == ["merge"], PASSED
+    assert len(RUNS) == 1
 
 
 async def test_an_activity_cancelled_while_the_job_goes_on_is_run_again(env, monkeypatch):

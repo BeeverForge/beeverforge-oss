@@ -3275,6 +3275,18 @@ class JobRunner:
                         ticket, plan_result.pause_reason, plan_result.retry_at, branch=branch,
                         ws=ws, resume_handle=plan_result.resume_handle,
                     )
+                # A PLANNER THAT ENDED FAILED IS NOT A PLAN (#1125): the adapter continued its
+                # session once and the harness died again, and its answer is the stream's note,
+                # not a plan to build from. Park as a failed executor pass does, keeping the
+                # session a person's Resume goes on from.
+                if not plan_result.ok:
+                    handle = self._preserve_for_hold(ticket, ws, plan_result.resume_handle)
+                    why = (self._effort_reason() if self._over_effort()
+                           else f"agent stopped: {_without_credentials(plan_result.summary)}")
+                    return self._hold(
+                        ticket, owner, why, JobState.ON_HOLD, branch=branch,
+                        resume_handle=handle, spent_turns=self._turns,
+                    )
                 ctx.plan = (plan_result.summary or plan_result.raw_output or "").strip()
                 plan_cost = plan_result.cost_usd or 0.0
                 self._emit(ticket, "note", f"plan ready: {_without_credentials(ctx.plan)[:200]}",

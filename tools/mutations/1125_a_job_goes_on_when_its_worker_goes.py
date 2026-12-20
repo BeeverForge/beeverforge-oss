@@ -33,6 +33,14 @@ MUTATIONS = [
      "        except ZeroDivisionError as exc:  # noqa: BLE001 — a filing that could not run is"),
     ("what a person asked for goes with the worker", W,
      "            self._held_pass, self._review_passes, self._adjust_passes = self._in_hand\n", ""),
+    ("an answer is dropped when its worker goes while the seal is checked", W,
+     "                        gate.get(\"seal\") or \"\", keep_on_a_lost_worker=True)\n",
+     "                        gate.get(\"seal\") or \"\")\n"),
+    ("a seal check that lost its worker keeps the answer but stops the job", W,
+     "                    if self._gate is None:\n"
+     "                        self._gate = gate  # the next worker checks the same answer"
+     " (#1125)\n",
+     "                    pass\n"),
     ("a pass that was lost is counted as made", W,
      "self._held_pass, self._review_passes, self._adjust_passes = self._in_hand\n",
      "self._held_pass = self._in_hand[0]\n"),

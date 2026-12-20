@@ -54,6 +54,8 @@ MUTATIONS = [
     ("the park does not say the session was continued", ADAPTER,
      '        res.summary += " (its session had been continued once, after ending the same way)"\n',
      ""),
+    ("a planner's second miss is built from as its plan", MACHINE,
+     "                if not plan_result.ok:\n", "                if False:\n"),
     ("the second miss goes up the recovery ladder", MACHINE,
      "                   and agent_result.missed_results < 2\n", ""),
     ("the first miss parks, as it did", MACHINE,

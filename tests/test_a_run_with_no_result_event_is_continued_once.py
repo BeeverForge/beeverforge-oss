@@ -147,6 +147,21 @@ def test_a_plan_that_was_cut_is_continued_before_anything_is_built(job):
     assert result.state is JobState.PR_OPEN, result.note
 
 
+def test_a_plan_that_was_cut_twice_parks_instead_of_building_from_the_note(job):
+    """Its summary is the stream's sentence, not a plan; the job parks and keeps the session."""
+    result, sessions, _ = job((KILLED, _stream(_init("p1"), _working("p1", "a.py"))),
+                              (KILLED, _stream(_init("p1"), _working("p1", "b.py"))),
+                              (0, _stream(_init("s1"), _result("s1"))),
+                              manifest=Manifest(validate={"test": "true"},
+                                                planner_stage=True))
+
+    assert result.state is JobState.ON_HOLD, result.note
+    assert sessions == ["", "p1"], "the executor was run on a failed plan"
+    assert "no result event in agent output. What the stream shows:" in result.note
+    assert "continued once" in result.note
+    assert result.resume_handle, "a person's Resume has no session to go on from"
+
+
 def test_an_agent_error_goes_up_the_recovery_ladder_as_before(job):
     """A run that SAID it failed is not a cut one: one continue, then a fresh recovery, then it
     parks, and no run is added to them."""
