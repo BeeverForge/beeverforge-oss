@@ -94,7 +94,8 @@ MUTATIONS = [
      "{0,2}[ \\t]*(?:\\r?\\n|\\Z)){3,}", "{0,2}[ \\t]*(?:\\n|\\Z)){3,}",
      "tests/test_a_private_key_is_withheld_wherever_credentials_are.py"),
     ("the on-demand read of the failure waits for ever", CATALOG,
-     '        park = await tv._within(f"for the failure of #{ref}", tv.job_handle(\n'
+     # RE-PINNED (#145): bounded as a job's question, whose silence is not the engine's
+     "        park = await tv.ask_a_job(tv.job_handle(\n"
      "            client, project, ref).query(JobWorkflow.awaiting_action))\n",
      "        park = await tv.job_handle(client, project, ref).query("
      "JobWorkflow.awaiting_action)\n"),
