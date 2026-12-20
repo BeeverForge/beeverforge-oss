@@ -4886,12 +4886,11 @@ def env_read_cmd(
             typer.echo("")
             _field_block(row, width=width)
 
-    # WHAT THE SCHEMA CANNOT SAY ABOUT THIS REPOSITORY — the block that is client 2 in its
-    # entirety. `available_stacks()` is node/python/security-oss/terraform and a `Component`
-    # requires BOTH `path` and `stack`, so a .NET 8 + SPFx client cannot declare a component at
-    # all. Emitting one anyway produces YAML `conformance` refuses; staying quiet lets a client
-    # discover it three days later. It is neither a proposal nor a failure, so it gets its own
-    # heading.
+    # WHAT THE SCHEMA CANNOT SAY ABOUT THIS REPOSITORY. A `Component` requires BOTH `path` and
+    # `stack`, so an area whose stack ships no preset (`available_stacks()`) cannot be declared as
+    # one at all. Emitting one anyway produces YAML `conformance` refuses; staying quiet lets a
+    # client discover it three days later. It is neither a proposal nor a failure, so it gets its
+    # own heading.
     # …minus anything a field above already said in the same words. A question printed twice is
     # twenty seconds of a room re-reading something it has read, and the ten seconds this report
     # gets are the whole product.

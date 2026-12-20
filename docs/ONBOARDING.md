@@ -1093,6 +1093,20 @@ components:
   infra: { path: terraform/, stack: terraform, risk: high }
 ```
 
+A component's `stack` brings the gates that ship for it: `python`, `node`, `terraform`, `dotnet`
+(and `security-oss`). They run at the repository's root, and a gate the component or the repository
+declares wins over the one that ships. **`dotnet`** restores, builds, runs the tests and checks the
+format (`dotnet format --verify-no-changes`). Its tests leave out the categories `Integration`,
+`E2E`, `EndToEnd` and `External`, which need what the box does not have, and an older target runs on
+the next newer runtime the box carries. Declare the gate yourself when:
+
+- the solution is not at the root. `onboard` proposes the gates with the path of each area's own
+  solution, or of the one that holds its projects, and asks when it cannot tell which. A `dotnet`
+  command your pipeline already runs for the area stays the gate; another stack's does not stand
+  for it;
+- a project targets the .NET Framework (`net48`), which does not run on Linux: pass `--framework`;
+- the tests run on Microsoft.Testing.Platform, whose filter is written another way.
+
 **Multi-repo, one product** — register ONCE (the "main" repository is the default) and put all
 the repos' cards on the same board. **The card carries its repository**: on GitHub Projects a
 card IS an issue in a repo, and the factory follows it — clone, box, branch, PR, CI watch, all
