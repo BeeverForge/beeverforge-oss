@@ -531,6 +531,12 @@ the line reads the manifest's text and says so, and a link is then left to the j
 organisation's central standards belong in `BEEVERFORGE_GUIDELINES_DIR`, the operator's setting
 (see `docs/reference/configuration.md`), not in a path the manifest points out to.
 
+**A job reads the rules from the commit it started from** (#5): the decision records, the
+guidelines, the files a profile names and the size rule, for every pass and for the review. A
+merge on the base branch reaches the next job even while the operator's clone lags behind it, and
+a change cannot rewrite the rule it is checked against. A rule file that is not committed is not
+read. `beeverforge explain` and `beeverforge doctor` read the checkout as it is on disk.
+
 #### `knowledge_map` — the generated module map (opt-in, OFF by default)
 
 The three tiers above are HAND-WRITTEN by the project. A fourth input is GENERATED: a

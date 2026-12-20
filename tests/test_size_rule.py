@@ -41,6 +41,12 @@ def test_a_declared_rule_is_read_with_its_number(tmp_path):
     assert got.rule == SizeRule(RULE, 500) and got.problem == ""
 
 
+def test_a_rule_with_a_byte_order_mark_is_read_without_it(tmp_path):
+    (tmp_path / "rule.md").write_bytes(("\ufeff" + RULE + "\n").encode("utf-8"))
+    got = read_size_rule(_manifest(size_rule="rule.md", size_rule_max_lines=500), tmp_path)
+    assert got.rule == SizeRule(RULE, 500) and got.problem == ""
+
+
 def test_a_rule_that_cannot_be_read_says_so(tmp_path):
     (tmp_path / "empty.md").write_text("  \n")
     for named in ("missing.md", "../outside.md", "empty.md"):
@@ -363,18 +369,25 @@ def test_build_context_carries_the_rule_into_every_brief(tmp_path):
 # ---- where the job's repo is --------------------------------------------------------------
 
 
-def test_plan_gate_reads_the_rule_where_the_jobs_repo_really_is(tmp_path):
-    # A container or remote box: the registry's `repo_path` is not a checkout holding the rule, and
-    # `ws.path` is the in-container mount. The job's own checkout on this machine is `host_path`.
+def test_plan_gate_reads_the_rule_where_the_jobs_repo_really_is(git_bed, tmp_path):
+    # The job's own checkout on this machine is `host_path`, and the rule is read from the commit
+    # it started from there (#5) — never from the working tree the agent edits; `repo_path` is the
+    # shared base clone, which on a container or remote box holds nothing to read.
+    from test_walking_skeleton import FakeTracker, _runner, _sizing_ticket
+
     from beeverforge.adapters.sandbox.base import Workspace
 
-    runner, ticket = _gate_runner(tmp_path, _manifest(size_rule="rule.md",
-                                                      size_rule_max_lines=500))
-    (runner.repo_path / "rule.md").unlink()  # the base clone carries no rule
-    host = tmp_path / "host-clone"
-    host.mkdir()
-    (host / "rule.md").write_text(RULE)
-    ws = Workspace(path=Path("/work"), host_path=host, branch="b", base_branch="main")
+    host = _a_repo_with_the_rule(git_bed, tmp_path)
+    base_commit = subprocess.run(["git", "-C", str(host), "rev-parse", "main"], check=True,
+                                 capture_output=True, text=True).stdout.strip()
+    ticket = _sizing_ticket()
+    base_clone = tmp_path / "base-clone"
+    base_clone.mkdir()
+    runner = _runner(base_clone, FakeTracker(ticket),
+                     _manifest(size_rule="rule.md", size_rule_max_lines=500), tmp_path)
+    ws = Workspace(path=Path("/work"), host_path=host, branch="b", base_branch="main",
+                   base_commit=base_commit)
+    (host / "rule.md").unlink()  # the working tree no longer has the rule; the base commit does
     held = {}
     runner._hold = lambda t, owner, why, state, **kw: held.update(why=why) or "held"
     assert runner._plan_gate(ticket, "## Estimate\n- lines: 900\n", None, "b", ws=ws) == "held"
@@ -401,9 +414,13 @@ def test_the_rule_reaches_the_planner_and_not_the_executor_or_a_repair(tmp_path)
 
 
 def _a_repo_with_the_rule(git_bed, tmp_path) -> Path:
-    """A clone with a remote, from the bed, whose base clone carries the rule."""
-    repo = the_git_bed.a_hosted_door(git_bed, tmp_path / "door") / "myapp"
+    """A repository with a remote, from the bed, whose base branch carries the rule: a job reads it
+    from the commit it starts from (#5), so a file nobody committed is no rule of the project."""
+    repo = the_git_bed.a_repository_with_an_origin(git_bed, tmp_path / "door")
     (repo / "rule.md").write_text(RULE)
+    for args in (["add", "rule.md"], ["commit", "-q", "-m", "the rule"],
+                 ["push", "-q", "origin", "main"]):
+        subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
     return repo
 
 
