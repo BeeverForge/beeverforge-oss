@@ -34,7 +34,8 @@ def _keys(item: WorkItem) -> set[str]:
 
 
 def _gh_node(number: int, *, state="OPEN", reason=None, kind="Bug", parent=None, status=None,
-             project=3, owner="acme", labels=("bug",), closed=None, updated="2026-03-01T00:00:00Z"):
+             project=3, owner="acme", labels=("bug",), closed=None, updated="2026-03-01T00:00:00Z",
+             milestone=None):
     items = []
     if status is not None:
         items.append({"project": {"number": project, "owner": {"login": owner}},
@@ -43,6 +44,7 @@ def _gh_node(number: int, *, state="OPEN", reason=None, kind="Bug", parent=None,
             "closedAt": closed, "updatedAt": updated,
             "issueType": {"name": kind} if kind else None,
             "labels": {"nodes": [{"name": x} for x in labels]},
+            "milestone": {"title": milestone} if milestone else None,
             "parent": parent, "projectItems": {"nodes": items}}
 
 
@@ -86,7 +88,7 @@ def github(monkeypatch):
 
 def test_github_yields_each_field_from_one_graphql_page(github):
     fake = _Gh([_gh_page([
-        _gh_node(12, status="In Progress",
+        _gh_node(12, status="In Progress", milestone="v2.0",
                  parent={"number": 7, "repository": {"nameWithOwner": "acme/web"}}),
         _gh_node(11, state="CLOSED", reason="NOT_PLANNED", closed=CLOSED, status="Done"),
         _gh_node(10, state="CLOSED", reason="DUPLICATE", closed=CLOSED, kind=None,
@@ -100,7 +102,7 @@ def test_github_yields_each_field_from_one_graphql_page(github):
     assert page.cursor == "Y3Vyc29yOjM="
     first, second, third = page.items
     assert first == WorkItem(ref="12", state="open", type="Bug", labels=["bug"], parent="7",
-                             column="In Progress", opened_at=CREATED,
+                             column="In Progress", opened_at=CREATED, release="v2.0",
                              updated_at="2026-03-01T00:00:00Z")
     assert (second.state, second.closed_at, second.closing_reason, second.column) == (
         "closed", CLOSED, "wont_do", "Done")
@@ -109,6 +111,7 @@ def test_github_yields_each_field_from_one_graphql_page(github):
     assert third.type is None and third.parent is None and third.column is None
     assert third.labels == []
     query = fake.var(0, "query")
+    assert "milestone { title }" in query
     assert "UPDATED_AT" in query and "DESC" in query
     assert fake.var(0, "first") == "3"
 
@@ -202,12 +205,13 @@ def test_github_an_empty_repository_is_an_empty_page(github):
 
 
 def _jira_issue(key, *, status="Em andamento", category="indeterminate", resolution=None,
-                resolved=None, kind="Story", parent=None, labels=("web",)):
+                resolved=None, kind="Story", parent=None, labels=("web",), fix_versions=()):
     fields = {"issuetype": {"name": kind} if kind else None, "labels": list(labels),
               "status": {"name": status, "statusCategory": {"key": category}},
               "created": "2026-01-05T10:00:00.000+0000", "updated": "2026-03-01T00:00:00.000+0000",
               "resolution": {"name": resolution} if resolution else None,
-              "resolutiondate": resolved}
+              "resolutiondate": resolved,
+              "fixVersions": [{"name": name} for name in fix_versions]}
     if parent:
         fields["parent"] = {"key": parent}
     return {"key": key, "fields": fields}
@@ -244,7 +248,7 @@ def jira(monkeypatch):
 
 def test_jira_yields_each_field_and_its_status_is_the_column(jira):
     fake = _Jira([{"issues": [
-        _jira_issue("DAR-3", parent="DAR-1"),
+        _jira_issue("DAR-3", parent="DAR-1", fix_versions=("v2.0", "v3.0")),
         _jira_issue("DAR-2", status="Cancelado", category="done", resolution="Won't Do",
                     resolved="2026-02-01T12:00:00.000+0000"),
         _jira_issue("DAR-1", status="Concluído", category="done", resolution="Done",
@@ -258,7 +262,7 @@ def test_jira_yields_each_field_and_its_status_is_the_column(jira):
     assert page.cursor
     first, second, third = page.items
     assert first == WorkItem(ref="DAR-3", state="open", type="Story", labels=["web"],
-                             parent="DAR-1", column="Em andamento",
+                             parent="DAR-1", column="Em andamento", release="v2.0",
                              opened_at="2026-01-05T10:00:00.000+0000",
                              updated_at="2026-03-01T00:00:00.000+0000")
     assert (second.state, second.closing_reason, second.closed_at) == (
@@ -269,6 +273,7 @@ def test_jira_yields_each_field_and_its_status_is_the_column(jira):
     assert third.type is None and third.labels == []
     payload = fake.calls[0][2]
     # newest first, ties by the issue key: a stable order a token can resume
+    assert "fixVersions" in payload["fields"]
     assert payload["maxResults"] == 3 and payload["jql"].endswith("ORDER BY updated DESC, key DESC")
     assert "nextPageToken" not in payload
 
@@ -417,9 +422,11 @@ class _Ado:
 
 
 def _ado_row(number, *, state="Doing", kind="Bug", tags="Web; Urgent", parent=None,
-             column="Doing", closed=None, changed="2026-03-01T00:00:00Z"):
+             column="Doing", closed=None, changed="2026-03-01T00:00:00Z", release=None):
     fields = {"System.Id": number, "System.WorkItemType": kind, "System.State": state,
               "System.CreatedDate": CREATED, "System.ChangedDate": changed}
+    if release:
+        fields["System.IterationPath"] = release
     if tags:
         fields["System.Tags"] = tags
     if parent:
@@ -438,7 +445,8 @@ def _azure(rows, **kw):
 
 
 def test_azure_yields_each_field_from_its_batch_read_a_page_at_a_time():
-    tracker = _azure([_ado_row(30, parent=7), _ado_row(29, state="Removed", closed=CLOSED),
+    tracker = _azure([_ado_row(30, parent=7, release="Project\\Sprint 12"),
+                      _ado_row(29, state="Removed", closed=CLOSED),
                       _ado_row(28, state="Done", closed=CLOSED, tags="", column="")])
 
     page = tracker.work_items(page_size=2)
@@ -446,8 +454,12 @@ def test_azure_yields_each_field_from_its_batch_read_a_page_at_a_time():
     assert isinstance(tracker, HistoryReadable)
     assert page.cursor
     first, second = page.items
+    from beeverforge.adapters.tracker.azure_devops import _HISTORY_FIELDS
+
+    assert "System.IterationPath" in _HISTORY_FIELDS
     assert first == WorkItem(ref="30", state="open", type="Bug", labels=["Web", "Urgent"],
                              parent="7", column="Doing", opened_at=CREATED,
+                             release="Project\\Sprint 12",
                              updated_at="2026-03-01T00:00:00Z")
     assert (second.state, second.closing_reason, second.closed_at) == ("closed", "wont_do", CLOSED)
 
@@ -571,6 +583,7 @@ def test_the_file_board_yields_each_field_it_keeps_and_no_field_it_does_not(boar
     assert by["3"].type is None and by["3"].closed_at is None
     assert by["1"].opened_at and by["1"].labels == []
     assert _keys(by["1"]) == {"ref", "state", "labels", "column", "opened_at", "updated_at"}
+    assert by["1"].release is None
 
 
 def test_the_file_board_pages_newest_updated_first(board):
@@ -628,7 +641,20 @@ def test_the_file_board_with_no_cards_is_an_empty_page(board):
     assert board.work_items() == WorkItemPage()
 
 
-# ── one shape for all four ───────────────────────────────────────────────────────────────────────
+# ── blank is absent, and one shape for all four ──────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("blank", ["", "   ", "\n\t "])
+def test_a_blank_release_is_absent_never_an_empty_string(blank):
+    item = WorkItem(ref="1", release=blank)
+
+    assert item.release is None and "release" not in item.published()
+
+
+def test_a_release_the_tracker_gives_is_published_as_it_spells_it():
+    item = WorkItem(ref="1", release="2027 Q1")
+
+    assert item.release == "2027 Q1" and item.published()["release"] == "2027 Q1"
 
 
 def test_every_shipped_tracker_row_reads_history():
