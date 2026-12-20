@@ -640,20 +640,31 @@ project's own, in the registry and never the manifest (the agent edits the manif
   lane, how many run, the card each waiting card waits behind and the parked cards that hold the
   lane.
 
-### Cards that touch the same areas wait: `hold_overlap`
+### Cards that touch the same files wait: `hold_overlap`
 
-With a lane above one, a card whose areas (see `areas:` in the manifest) overlap those of a card
-that is running — or parked with its pull request open — is **held**, and the next card that does
-not overlap starts in the free place. It starts by itself once the other card's pull request is
-merged or closed. A card with unknown areas overlaps everything (it never starts beside another card
-and none starts beside it), so a project with no area map keeps one card at a time. A running card
-whose areas cannot be read holds the waiting card too, with a sentence that says so; nothing is
-parked. The board shows the card as waiting, with the card and area it waits behind.
+With a lane above one, a card whose predicted paths overlap those of a card that is running — or
+parked with its pull request open — is **held**, and the next card that does not overlap starts in
+the free place. It starts by itself once the other card's pull request is merged or closed.
 
-It is on by default when the lane is more than one and has no effect with one lane. Turn it off
-with `hold_overlap: false` in the project's registry entry (the operator's, never the manifest).
-The poller and the panel's "Scan TO-DO now" button apply the same hold; the button's answer says,
-for each card it held, which card and which area it waits behind.
+A card's predicted paths are the sizer's paths recorded for the card's digest (kept with its
+verdict and still used after a move of the code or context commits, while the card's text is the
+same), else the paths its objective, acceptance criteria and contract name. A card whose contract
+is complete is admitted with no sizer call, so its contract's `code:` and bare path references and
+its text are what is compared. A running card is compared by what its branch has changed (the
+forge's list of its pull request files) and by what it predicted. A declared `areas:` map widens
+each path to its area, so two paths in the same area still wait; a card with `areas:` in its front
+matter is compared by those areas and not by its text. A directory in a prediction is compared only
+with directories named by other predictions, never with every file beneath it, and two files in one
+directory no longer wait for each other. A card with no predicted path overlaps everything (it
+never starts beside another card and none starts beside it). A forge read or a record that cannot
+be read counts as unknown and says why; nothing is parked. The board shows the card as waiting,
+with the card and the path or area it waits behind.
+
+It is on by default when the lane is more than one and has no effect with one lane: a one-lane
+project reads and computes nothing new. Turn it off with `hold_overlap: false` in the project's
+registry entry (the operator's, never the manifest). The poller and the panel's "Scan TO-DO now"
+button apply the same hold; the button's answer says, for each card it held, which card and which
+path or area it waits behind.
 
 #### Serial paths: where two cards never run together
 
