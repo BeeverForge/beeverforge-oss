@@ -3252,7 +3252,7 @@ class JobRunner:
                     return self._hold(ticket, owner, self._unaskable(before, "before the planner "
                                       "ran"), JobState.ON_HOLD, branch=branch,
                                       hold_cause=ENVIRONMENT)
-                plan_result = self.agent.plan(sandbox=self.sandbox, workspace=ws, context=ctx)
+                plan_result = self.agent.plan(sandbox=self._agents_box(), workspace=ws, context=ctx)
                 for action in plan_result.actions:
                     self._emit(ticket, "agent_action", _without_credentials(action), role="planner")
                 self._emit_credential(ticket, plan_result)
@@ -4177,9 +4177,9 @@ class JobRunner:
                                         brief=brief.one_text, **also))
 
     def _agents_box(self):
-        """The box as a CODING pass is handed it: the test runs the agent starts in it are bounded
+        """The box as an agent pass is handed it: the test runs the agent starts in it are bounded
         (#639). The gates, the reviewer and the platform's own commands use `self.sandbox`."""
-        return session_tests.for_the_agent(self.sandbox, self.manifest)
+        return session_tests.for_the_agent(self.sandbox, self.manifest, self.repo_path)
 
     def _take_the_names(self, res: AgentRunResult) -> AgentRunResult:
         """Keep the tests this pass's hand-over names (`contracts/handover.py`), whatever pass it

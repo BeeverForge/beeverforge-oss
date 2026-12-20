@@ -23,15 +23,15 @@ file (`scoped_tests.py`, copied beside this one).
 
 from __future__ import annotations
 
-import argparse
 import os
 import sys
 import threading
 
 import pytest
 
-#: The most workers a run may start: a number, `auto`, or "" when the project's test command names
-#: none — then what its own `addopts` name, else 1, which is what a pytest without `-n` is.
+#: The most workers a run may start: a number, `auto`, or "" when the project's configuration names
+#: none — the host reads it from the base checkout, never from the tree this run reads — else 1,
+#: which is what a pytest without `-n` is.
 WORKERS = "BEEVERFORGE_TEST_WORKERS"
 #: Set by a run for what it starts: a pytest-xdist worker, or a test that runs pytest itself. Both
 #: are inside a run that is already bounded, so the guard leaves them alone.
@@ -53,11 +53,6 @@ _said: list[str] = []
 
 def _most_workers(config) -> int:
     declared = os.environ.get(WORKERS, "")
-    if not declared:
-        parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
-        parser.add_argument("-n", "--numprocesses", default="")
-        declared = parser.parse_known_args([str(a) for a in config.getini("addopts")])[0
-                                           ].numprocesses
     if declared in ("auto", "logical"):
         return max(1, config.hook.pytest_xdist_auto_num_workers(config=config))
     return max(1, int(declared)) if declared.isdigit() else 1

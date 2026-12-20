@@ -1187,7 +1187,7 @@ class _Runner:
             agent = self.p.executor()
             ctx = self.p.context(self.ticket, self.workspace)
             # the box as a job hands it to its builder: the test runs it starts are bounded (#639)
-            result = agent.execute(sandbox=for_the_agent(self.box, manifest),
+            result = agent.execute(sandbox=for_the_agent(self.box, manifest, self.p.repo_path()),
                                    workspace=self.workspace, context=ctx)
         except PromptBudgetError as exc:
             # THE DEPLOYMENT'S SETTING, NOT THE HARNESS (#364): the context refuses a budget nobody

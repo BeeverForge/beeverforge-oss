@@ -51,6 +51,9 @@ MUTATIONS = [
     ("the first pass is handed the bare box", MACHINE,
      "self.agent.execute(sandbox=self._agents_box(), workspace=ws,",
      "self.agent.execute(sandbox=self.sandbox, workspace=ws,"),
+    ("the planner is handed the bare box", MACHINE,
+     "plan_result = self.agent.plan(sandbox=self._agents_box(), workspace=ws, context=ctx)",
+     "plan_result = self.agent.plan(sandbox=self.sandbox, workspace=ws, context=ctx)"),
     ("a repair is handed the bare box", MACHINE,
      "self.agent.repair(sandbox=self._agents_box(), workspace=ws, context=context,\n"
      "                                    failure_log=brief.words",
@@ -78,8 +81,18 @@ MUTATIONS = [
      "asked += [rest] * int(times) if star and times.isdigit() else [spec]", "asked += [spec]"),
     ("a run that was cut does not say so", GUARD,
      "    if cut:\n", "    if False:\n"),
-    ("what the project's configuration names is not read", GUARD,
-     '    if not declared:\n', "    if False:\n"),
+    ("the bound is read from the agent's own pytest configuration again", GUARD,
+     "    return max(1, int(declared)) if declared.isdigit() else 1\n",
+     "    if not declared:\n"
+     "        words = [str(a) for a in config.getini(\"addopts\")]\n"
+     "        declared = (words[words.index(\"-n\") + 1]\n"
+     "                    if \"-n\" in words and words.index(\"-n\") + 1 < len(words) else \"\")\n"
+     "    return max(1, int(declared)) if declared.isdigit() else 1\n"),
+    ("the configured number is not read from the base checkout", HOST,
+     "    most = workers_declared(commands) or configured_workers(commands, repo_path)\n",
+     "    most = workers_declared(commands)\n",
+     "tests/test_an_agents_own_test_runs_fit_the_box.py"
+     "::test_a_gate_with_no_number_takes_the_one_the_project_configured"),
     ("a second run is not refused", GUARD,
      # re-pinned for #1125: the guard refuses other things too
      '        raise pytest.UsageError(\n            "beeverforge: another test run',
@@ -91,7 +104,12 @@ MUTATIONS = [
     ("the lock is kept after the run", GUARD,
      "        _let_go(held)\n", "        config._held = held\n"),
     ("the largest number the gates declare is the bound", HOST,
-     "return str(numbers[0]) if numbers", "return str(numbers[-1]) if numbers"),
+     "             for command in commands for run in pytest_arguments(command)}\n"
+     "    numbers = sorted(int(n) for n in named if n.isdigit() and int(n) > 0)\n"
+     '    return str(numbers[0]) if numbers',
+     "             for command in commands for run in pytest_arguments(command)}\n"
+     "    numbers = sorted(int(n) for n in named if n.isdigit() and int(n) > 0)\n"
+     '    return str(numbers[-1]) if numbers'),
     ("a gate that sets PYTHONPATH gets the guard, and loses it", HOST,
      "            and not any(re.search(r\"(?<!\\w)PYTHONPATH=\", c) for c in commands))",
      "            )"),

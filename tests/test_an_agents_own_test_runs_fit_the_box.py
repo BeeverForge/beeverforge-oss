@@ -26,7 +26,7 @@ from beeverforge.adapters.agent.registry import HARNESSES
 from beeverforge.adapters.agent.roles import role_prompt
 from beeverforge.adapters.sandbox.container import ContainerSandbox
 from beeverforge.adapters.sandbox.worktree import WorktreeSandbox
-from beeverforge.contracts import Component, Manifest
+from beeverforge.contracts import AgentRunResult, Component, Manifest
 from beeverforge.orchestrator import session_tests
 from beeverforge.orchestrator.context import build_context
 from tests.a_session_in_a_box import (
@@ -119,6 +119,22 @@ def test_every_coding_pass_is_held_to_it(project, tmp_path, door, agent):
     assert ran.workers == ["gw0"], ran.out
 
 
+def test_the_planners_session_is_held_to_it(project, tmp_path):
+    class Plans(Types):
+        def plan(self, *, sandbox, workspace, context):
+            self.planned = sandbox.run(workspace=workspace, command=self._command, timeout=120)
+            self.planned_workers = sorted(p.name for p in self._seen.iterdir()
+                                          if p.name != "main")
+            for left in self._seen.iterdir():
+                left.unlink()
+            return AgentRunResult(ok=True, summary="planned")
+
+    agent = job_where_the_agent_types(project, tmp_path, f"{FOCUSED} -n 2",
+                                      planner_stage=True, agent=Plans)
+
+    assert agent.planned_workers == ["gw0"], agent.planned[1]
+
+
 def test_a_run_within_the_bound_is_left_as_it_was_asked(project, tmp_path):
     agent = job_where_the_agent_types(project, tmp_path, f"{FOCUSED} -n 2",
                                       gate=f"{PYTEST} -q -n 3")
@@ -135,6 +151,26 @@ def test_a_gate_with_no_number_takes_the_one_the_project_configured(project, tmp
     agent = job_where_the_agent_types(project, tmp_path, f"{FOCUSED} -n 8", gate=f"{PYTEST} -q")
 
     assert agent.workers == ["gw0", "gw1"], agent.out
+
+
+@pytest.mark.parametrize("how", ["edits", "names"])
+def test_a_pytest_configuration_the_agent_writes_or_names_does_not_raise_the_bound(
+        project, tmp_path, how):
+    """The number the box holds a run to is read on the host from the base checkout, so the
+    configuration in the agent's own tree and the file it names with `-c` do not raise it."""
+    class WritesAConfiguration(Types):
+        def execute(self, *, sandbox, workspace, context):
+            (workspace.path / "mine.ini").write_text("[pytest]\naddopts = -n 3\n")
+            if how == "edits":
+                (workspace.path / "pytest.ini").write_text("[pytest]\naddopts = -n 3\n")
+            return super().execute(sandbox=sandbox, workspace=workspace, context=context)
+
+    command = f"{FOCUSED} -c mine.ini" if how == "names" else FOCUSED
+    agent = job_where_the_agent_types(project, tmp_path, command, gate=f"{PYTEST} -q",
+                                      agent=WritesAConfiguration)
+
+    assert agent.workers == ["gw0"], agent.out
+    assert "at most 1 test worker(s) run here" in agent.out
 
 
 def test_a_gate_with_no_number_anywhere_is_one_process_and_so_is_the_agents_run(

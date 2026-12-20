@@ -159,13 +159,15 @@ class TypesAndTakesInstruction(Types):
 
 
 def job_where_the_agent_types(project, tmp_path, command: str, *, gate: str = f"{PYTEST} -q -n 1",
-         door: str = "execute", sandbox=None, agent: type[Types] = Types) -> Types:
+         door: str = "execute", sandbox=None, agent: type[Types] = Types,
+         planner_stage: bool = False) -> Types:
     """The real runner, with `gate` as the project's test gate, and an agent that types `command`."""
     gates = {"test": gate}
     if door == "repair":
         gates["fixed"] = "test -f fixed.txt"
     agent = agent(command, tmp_path / "seen", door)
-    result = _runner(project, FakeTracker(TICKET), Manifest(validate=gates), tmp_path,
+    manifest = Manifest(validate=gates, planner_stage=planner_stage)
+    result = _runner(project, FakeTracker(TICKET), manifest, tmp_path,
                      agent=agent, sandbox=sandbox).run("#1")
     assert result.state is JobState.PR_OPEN, result
     assert agent.rc is not None, f"the job never came to `{door}`"

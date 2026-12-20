@@ -11,21 +11,26 @@ Two halves over one reading of the manifest's `validate:`:
   an agent's session is theirs.
 
 WHAT GETS AROUND THE GUARD, said plainly: no pytest or pytest-xdist flag that sets a number of
-workers, and no `PYTEST_ADDOPTS`. An agent that unloads the plugin by its name, or runs pytest in
-an environment it emptied (`env -i`, `tox`), does; so does one that sets the plugin's own
-variables, which are plain environment variables like the rest: `BEEVERFORGE_TEST_WORKERS=8` raises
-the bound, and `BEEVERFORGE_TEST_RUN=1` marks the run as one inside a run that is already bounded,
-which the plugin leaves alone (a worker, or a test that runs pytest). The brief tells the agent not
-to. A command that REPLACES `PYTHONPATH` fails by the plugin's name rather than running unbounded.
+workers, no `PYTEST_ADDOPTS`, and no pytest configuration file the agent edits or names with `-c`:
+the host reads the configured number from the base checkout and exports it. An agent that unloads
+the plugin by its name, or runs pytest in an environment it emptied (`env -i`, `tox`), does; so
+does one that sets the plugin's own variables, which are plain environment variables like the
+rest: `BEEVERFORGE_TEST_WORKERS=8` raises the bound, and `BEEVERFORGE_TEST_RUN=1` marks the run as
+one inside a run that is already bounded, which the plugin leaves alone (a worker, or a test that
+runs pytest). The brief tells the agent not to. A command that REPLACES `PYTHONPATH` fails by the
+plugin's name rather than running unbounded.
 """
 
 from __future__ import annotations
 
 import argparse
+import configparser
 import functools
 import logging
+import os
 import re
 import shlex
+import tomllib
 from pathlib import Path
 
 from beeverforge.adapters.agent.base import HowToTest
@@ -108,6 +113,125 @@ def workers_declared(commands) -> str:
     return str(numbers[0]) if numbers else "auto" if named & {"auto", "logical"} else ""
 
 
+_CONFIG_FILES = (("pytest.ini", "pytest"), (".pytest.ini", "pytest"),
+                 ("pyproject.toml", ""), ("tox.ini", "pytest"), ("setup.cfg", "tool:pytest"))
+
+
+def _config_named(run: list[str]) -> str | None:
+    """The config file a pytest run names with `-c`/`--config-file`, or None."""
+    for i, word in enumerate(run):
+        if word in ("-c", "--config-file"):
+            return run[i + 1] if i + 1 < len(run) else None
+        if word.startswith("--config-file="):
+            return word.partition("=")[2]
+        if word.startswith("-c") and not word.startswith("--") and len(word) > 2:
+            return word[2:]
+    return None
+
+
+def _declared_in(path: Path, section: str) -> list[str] | None:
+    """The words of a config file's `addopts`: [] when it has none, None when the file is not a
+    pytest configuration this can read. `section` "" is a pyproject's
+    `[tool.pytest.ini_options]`."""
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    if not section:
+        try:
+            doc = tomllib.loads(text)
+        except (tomllib.TOMLDecodeError, ValueError):
+            return None
+        table = doc.get("tool")
+        table = table.get("pytest") if isinstance(table, dict) else None
+        table = table.get("ini_options") if isinstance(table, dict) else None
+        if not isinstance(table, dict):
+            return None
+        raw = table.get("addopts", [])
+    else:
+        parser = configparser.ConfigParser(interpolation=None, strict=False)
+        try:
+            parser.read_string(text)
+        except configparser.Error:
+            return None
+        if not parser.has_section(section):
+            return None
+        raw = parser.get(section, "addopts", fallback="")
+    if isinstance(raw, list):
+        return [str(a) for a in raw]
+    if not isinstance(raw, str):
+        return []
+    try:
+        return shlex.split(raw)
+    except ValueError:
+        return None
+
+
+def _inside(root: Path, path: Path) -> bool:
+    try:
+        resolved = path.resolve()
+    except OSError:
+        return False
+    return resolved == root or root in resolved.parents
+
+
+def _config_words(root: Path, where: str, run: list[str]) -> list[str]:
+    """The `addopts` words of the pytest configuration this run would read from the base checkout:
+    the file `-c` names, else the first configuration at the run's folder or above it."""
+    named = _config_named(run)
+    if named is not None:
+        path = Path(os.path.normpath(os.path.join(str(root), where, named)))
+        if not _inside(root, path) or not path.is_file():
+            return []
+        section = ("" if path.name == "pyproject.toml"
+                   else "tool:pytest" if path.name == "setup.cfg" else "pytest")
+        return _declared_in(path, section) or []
+    start = Path(os.path.normpath(os.path.join(str(root), where)))
+    if not _inside(root, start):
+        return []
+    for folder in (start, *start.parents):
+        if folder != root and root not in folder.parents:
+            continue
+        for name, section in _CONFIG_FILES:
+            path = folder / name
+            if path.is_file():
+                words = _declared_in(path, section)
+                if words is not None:
+                    return words
+        if folder == root:
+            break
+    return []
+
+
+def _workers_in(words: list[str]) -> str:
+    parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+    parser.add_argument("-n", "--numprocesses", nargs="?", default="")
+    try:
+        return parser.parse_known_args(words)[0].numprocesses or ""
+    except SystemExit:
+        return ""
+
+
+def configured_workers(commands, repo_path) -> str:
+    """The smallest number of workers the project's pytest configuration gives, read from the base
+    checkout for each gate's pytest run: `auto` when that is all they say, "" when none names any or
+    there is no checkout to read. Read on the host, never from the tree the run reads (#639)."""
+    if repo_path is None:
+        return ""
+    root = Path(repo_path).resolve()
+    named: set[str] = set()
+    for command in commands:
+        where = workdir_of(command)
+        if where is None:
+            continue
+        for run in pytest_arguments(command):
+            declared = _workers_in(_config_words(root, where, run))
+            if declared:
+                named.add(declared)
+    numbers = sorted(int(n) for n in named if n.isdigit() and int(n) > 0)
+    return str(numbers[0]) if numbers else "auto" if named & {"auto", "logical"} else ""
+
+
 def scoped_command(command: str) -> str:
     """A pytest gate's own command, for the tests of the files an agent names: the same words, so
     the same markers, configuration and interpreter, without the coverage floor a few tests cannot
@@ -151,13 +275,15 @@ def _scoped(commands) -> list[str]:
     return list(dict.fromkeys(filter(None, map(scoped_command, commands))))
 
 
-def for_the_agent(box, manifest: Manifest):
-    """`box` as a coding pass is handed it: guarded where the project's gates run pytest, and the
-    box itself where they do not."""
+def for_the_agent(box, manifest: Manifest, repo_path=None):
+    """`box` as an agent pass is handed it: guarded where the project's gates run pytest, and the
+    box itself where they do not. `repo_path` is the base checkout whose pytest configuration the
+    host reads for a gate that names no number, never the tree the agent's run reads."""
     commands = _test_commands(manifest)
     if not _guarded(commands):
         return box
-    return GuardedBox(box, {WORKERS: workers_declared(commands), CAP: str(SESSION_TEST_SECONDS),
+    most = workers_declared(commands) or configured_workers(commands, repo_path)
+    return GuardedBox(box, {WORKERS: most, CAP: str(SESSION_TEST_SECONDS),
                             SCOPED: "\n  ".join(_scoped(commands))})
 
 

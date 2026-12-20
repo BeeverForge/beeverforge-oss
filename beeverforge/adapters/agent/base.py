@@ -123,9 +123,10 @@ class HowToTest(BaseModel):
     #: The project's own test commands as `gate: command`, each as its `validate:` writes it.
     commands: list[str] = Field(default_factory=list)
     #: The most workers a pytest run of the session gets (a number, `auto`, or `configured` where
-    #: no gate names one: the box then reads the project's own pytest configuration, which the
-    #: brief cannot, and gives 1 where that names none), or "" where the box holds the session to
-    #: nothing: the project's gates do not run pytest. Then the next two are empty as well.
+    #: no gate names one: the host then reads the project's own pytest configuration from the base
+    #: checkout, which the brief cannot, and gives 1 where that names none), or "" where the box
+    #: holds the session to nothing: the project's gates do not run pytest. Then the next two are
+    #: empty as well.
     workers: str = ""
     #: The command for the tests that cover a file, one for each pytest gate.
     scoped: list[str] = Field(default_factory=list)
