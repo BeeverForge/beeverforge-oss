@@ -137,7 +137,6 @@ MUTATIONS = [
      "            proposal = infer(checkout)\n",
      TEST + "::test_the_onboarding_proposes_what_the_declared_template_runs"),
     ("the run's other repositories are not declared", ONBOARD,
-     "                                          declared=repos)\n",
-     "                                          declared=())\n",
+     "abandoned=abandoned, declared=repos)\n", "abandoned=abandoned, declared=())\n",
      TEST + "::test_the_run_s_other_repositories_are_declared"),
 ]

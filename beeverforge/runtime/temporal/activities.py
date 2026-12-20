@@ -6961,7 +6961,7 @@ async def scan_todo(inp: ScanInput) -> list[str]:
         try:
             return await asyncio.wait_for(
                 asyncio.to_thread(
-                    lambda: gate_reason(project, sandbox=default_sandbox(),
+                    lambda: gate_reason(project, sandbox=default_sandbox(), may_recheck=True,
                                         **({"repo": repo} if repo else {}))),
                 timeout=60)
         except Exception as exc:  # noqa: BLE001 — undecided (incl. timeout) is its own verdict
@@ -9908,7 +9908,7 @@ def _do_onboard(inp: OnboardInput, abandoned=None) -> dict:
         project, repos=onboard.repositories(project, inp.sources), with_preview=inp.with_preview,
         sandbox=inp.sandbox, skip_context=inp.skip_context,
         create_context=onboard.through_product_init(by), open_preview=previews_opened_as(by),
-        abandoned=abandoned)
+        abandoned=abandoned, approved_by=by.display or by.id, resume=inp.resume)
     activity.logger.info("BEEVERFORGE_ONBOARD %s: %s", inp.project, document["detail"])
     return document
 

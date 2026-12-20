@@ -78,6 +78,17 @@ def _remote_has_no_such_branch(fetch_output: str) -> bool:
     return any(marker in (fetch_output or "").lower() for marker in _NO_SUCH_REF)
 
 
+def rules_at_fork(repo_path: Path, base_branch: str, branch: str) -> str | None:
+    """The commit `branch` left `base_branch` at, or None when git cannot say (#5).
+
+    A LOCAL-FORGE RESUME IN A NEW PROCESS PINS THE RULES HERE: the box records no `base_commit`
+    for a local forge, and `base_branch` can have moved since the job started (another card
+    merged). Where the job's branch forked from the base is the commit it started from, so a fresh
+    `Workspace` reads the same rules the first process did rather than `main`'s new tip."""
+    rc, out = _run(["git", "-C", str(repo_path), "merge-base", base_branch, branch])
+    return (out.strip() or None) if rc == 0 else None
+
+
 def _is_this_repo(remote_url: str | None, repo_path) -> bool:
     """Whether the 'remote' is the repository we are already standing in (ADR-0049 D3).
 
@@ -1382,9 +1393,14 @@ class WorktreeSandbox(SandboxAdapter):
             base_commit = self._read_the_forges_base(
                 repo_path=repo_path, wt=wt, base_branch=base_branch, branch=branch,
                 remote_url=remote_url, from_base=start == base_branch or placeholder)
+        # A LOCAL-FORGE RESUME IN A NEW PROCESS KEEPS THE RULES AT WHERE THE BRANCH LEFT THE BASE
+        # (#5): the box records no `base_commit` there, and the branch's `main` can have moved
+        # since the job started (another card merged). The merge base is the commit the job was
+        # cut from, so a fresh `Workspace` pins the same rules the first process did.
+        rules_commit = rules_at_fork(repo_path, base_branch, branch) if keep else None
         # host_path == path here: the worktree IS on the orchestrator's filesystem.
         return Workspace(path=wt, host_path=wt, branch=branch, base_branch=base_branch,
-                         base_commit=base_commit, lease=lease)
+                         base_commit=base_commit, rules_commit=rules_commit, lease=lease)
 
     def prepare_tip(
         self, *, repo_path: Path, base_branch: str, branch: str, remote_url: str | None = None,
