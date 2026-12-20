@@ -49,16 +49,10 @@ MUTATIONS = [
      "\n\ndef test_a_synchronous_one(closing):\n    pass\n",
      ASYNC_ONLY),
     ("the split test asserts before the scheduled publication ran", SPLIT,
-     "    board_publication.schedule(\"a-busy-worker\", lambda: time.sleep(0.3))\n"
-     "    _split(tracker, body=PARENT_BODY)\n"
-     "    # the publication runs on the process's worker AFTER the action returns: read it "
-     "once it ran,\n"
-     "    # or a loaded machine reads the list before the worker reached it\n"
-     "    board_publication.drain()\n",
-     "    board_publication.schedule(\"a-busy-worker\", lambda: time.sleep(0.3))\n"
-     "    _split(tracker, body=PARENT_BODY)\n"
-     "    # the publication runs on the process's worker AFTER the action returns: read it "
-     "once it ran,\n"
-     "    # or a loaded machine reads the list before the worker reached it\n",
+     "        threading.Timer(1.0, release_busy.set).start()\n"
+     "        board_publication.drain()\n"
+     "        assert len(CHILDREN) > 1\n",
+     "        threading.Timer(1.0, release_busy.set).start()\n"
+     "        assert len(CHILDREN) > 1\n",
      SPLIT_CASE),
 ]
