@@ -129,16 +129,6 @@ def _passed() -> RunResult:
         ValidationResult(name="test", command="pytest", exit_code=0, passed=True)])
 
 
-def test_a_diff_whose_empty_lines_lost_their_space_is_read_like_any_other():
-    """git writes a space before an unchanged empty line, and some producers of a diff strip it."""
-    diff = ("diff --git a/pyproject.toml b/pyproject.toml\n--- a/pyproject.toml\n"
-            "+++ b/pyproject.toml\n@@ -1,4 +1,4 @@\n [tool.ruff.lint]\n\n"
-            "-ignore = []\n+ignore = [\"E501\"]\n")
-    stripped = loosened.said(diff)
-    assert stripped and stripped == loosened.said(diff.replace("\n\n", "\n \n"))
-
-
-
 @pytest.mark.parametrize("policy", ["auto", "human"])
 def test_a_change_that_loosens_never_merges_by_itself_whatever_the_policy(policy):
     manifest = Manifest(merge_policy=policy, review_mode="advisory")

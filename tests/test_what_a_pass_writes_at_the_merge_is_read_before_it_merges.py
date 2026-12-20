@@ -1,17 +1,11 @@
 """What an agent writes after the review approved a change is read again before it may merge.
 
-THE HOLE. The merge step sends the builder in for a conflict, and for a rebase the gates refused.
-Both passes wrote code AFTER the verdict, and the job then published it and merged: no second
-review, and none of the guards every other pass's diff goes through. A `noqa`, a rule on the ignore
-list, an edit of the gates' own files, or a change a reviewer would refuse went in on an approval of
-something else. ADR-0003 asks for a re-validation and a re-review before the merge.
-
-Driven through the real `JobRunner.run`, the real worktree box and real git; the builder, the
-reviewer and the forge are the fakes. BOTH ROADS take every case: a conflict the pass resolves, and
-a red rebase the pass repairs.
-
-AND THE WORKFLOW FILES: no pass may change one, and the merge of the base must not lose the ones the
-base changed.
+Both passes of the merge step (a conflict, a rebase the gates refused) write code AFTER the verdict.
+A `noqa`, a rule on the ignore list, an edit of the gates' own files, or a change a reviewer would
+refuse must not go in on an approval of something else (ADR-0003). Driven through the real
+`JobRunner.run`, the real worktree box and real git; the builder, the reviewer and the forge are the
+fakes, and BOTH ROADS take every case. AND THE WORKFLOW FILES: no pass may change one, and the merge
+of the base must not lose the ones the base changed.
 """
 # ruff: noqa: F811 — fixtures imported by name
 
@@ -25,7 +19,7 @@ from beeverforge.contracts import (
     JobState,
     ReviewResult,
 )
-from tests import test_walking_skeleton as skeleton
+from beeverforge.orchestrator import JobRunner
 from tests.test_a_conflict_gets_a_builder_pass_before_anybody_is_called import (  # noqa: F401
     BOTH,
     THE_BASES,
@@ -183,6 +177,28 @@ def test_a_review_that_reached_its_limit_pauses_with_the_pull_request_named(road
     assert result.state is JobState.PAUSED and not forge.merged and result.pr_url == PR
 
 
+@pytest.mark.parametrize("handle", ["", "forge"], ids=["run again", "resumed from the branch"])
+def test_a_job_resumed_after_that_limit_merges_nothing_on_the_old_approval(
+        road, monkeypatch, handle):
+    """The pull request is open, so the run hands it to the merge watch with no verdict and no
+    merge of its own: a person merges it, or a new reading does (`review_pr`)."""
+    limit = ReviewResult(decision="rejected", score=0, pause_reason="rate_limit",
+                         summary="the limit was reached")
+    jobs = []
+    starts = JobRunner.run
+    monkeypatch.setattr(JobRunner, "run", lambda self, *a, **kw: (
+        jobs.append(self), starts(self, *a, **kw))[1])
+    paused, reader, forge, box = road(_nothing, _verdict(), limit)
+    assert paused.state is JobState.PAUSED
+    forge.pr_for_head = lambda branch: PR      # what every shipped forge answers
+
+    result = jobs[0].run("#41", resume_handle=handle)
+
+    assert result.state is JobState.PR_OPEN and result.pr_url == PR
+    assert result.review is None and result.auto_merge is False and not forge.merged
+    assert len(reader.diffs) == 2 and len(set(box.pushed_tips)) == 2      # nothing ran again
+
+
 def test_a_change_approved_again_merges_and_only_the_cards_own_change_was_read(road):
     result, reader, forge, _ = road(_nothing)
 
@@ -251,8 +267,21 @@ def test_the_merge_keeps_the_workflows_the_base_changed_and_none_of_the_passes(t
     assert _git("show", f"{tip}:shared.py", cwd=origin) == BOTH.strip()
     assert _git("ls-tree", "-r", "--name-only", tip, ".github", cwd=origin).split() == [
         WORKFLOW, ".github/workflows/old.yml"]
-    # the base's change is nobody's dropped work, and the pull request does not say it is
-    assert "pull_request" not in forge.opened["body"] and WORKFLOW not in forge.opened["body"]
+    # what the pass did there is put to a person with its diff, measured from the base's files
+    body = forge.opened["body"]
+    assert "a human must apply them separately" in body
+    assert f"- `{WORKFLOW}`" in body and "- `.github/workflows/mine.yml`" in body
+    assert "-on: pull_request\n+on: never" in body and "on: push\n+" not in body
+
+
+def test_a_workflow_the_base_changed_is_nobodys_dropped_work(tmp_path, world):
+    _with_workflows(world, {WORKFLOW: "on: push\n"})
+    runner, _, forge, _, _ = the_job(
+        tmp_path, world, builder=Builder([resolves]),
+        base_files={"shared.py": THE_BASES, WORKFLOW: "on: pull_request\n"})
+
+    assert runner.run("#41").state is JobState.DONE
+    assert WORKFLOW not in forge.opened["body"] and "must apply" not in forge.opened["body"]
 
 
 def test_a_workflow_file_in_conflict_gets_no_pass(tmp_path, world):
@@ -295,25 +324,3 @@ def test_a_workflow_change_a_pass_staged_is_dropped_like_any_other(tmp_path, wor
     tip = box.pushed_tips[-1]
     assert _git("show", f"{tip}:{WORKFLOW}", cwd=origin) == "on: push"
     assert _git("ls-tree", "-r", "--name-only", tip, ".github", cwd=origin) == WORKFLOW
-
-
-# ── the commit the job merges ──────────────────────────────────────────────────────────────────
-
-@pytest.mark.parametrize("arms", [True, False])
-def test_the_jobs_own_merge_names_the_commit_it_checked_where_the_forge_can_hold_it(
-        tmp_path, world, arms):
-    asked: list[dict] = []
-
-    class Forge(skeleton.FakeForge):
-        arms_a_named_head = arms
-
-        def merge_pr(self, *, pr, **more):
-            asked.append(more)
-            super().merge_pr(pr=pr)
-
-    runner, box, _, _, _ = the_job(
-        tmp_path, world, base_files={"other.txt": "x\n"}, builder=Builder())
-    runner.forge = Forge()
-
-    assert runner.run("#41").state is JobState.DONE
-    assert asked == [{"head": box.pushed_tips[-1]} if arms else {}]

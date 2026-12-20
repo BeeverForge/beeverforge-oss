@@ -1,16 +1,11 @@
 """What the platform does in the box when the base moved under a card and the rebase conflicted.
 
-A rebase that conflicts is aborted by the box and answers "conflict", leaving the tree clean. That
-used to end the job on a hold for a person, on a line that runs one card at a time: the card behind
-it waited too. A model given the card, the change and the base resolves most of these in a minute,
-so the job asks one builder pass first (`JobRunner._a_conflict_gets_a_builder_pass`).
-
-THIS MODULE IS THE GIT THE PLATFORM RUNS ITSELF, never the builder's word for what it did: it puts
-the workspace in the state "the base merged into the branch, conflicts marked", reads back which
-files are left unresolved after the pass, and puts the tree back when the job gives up. Plain git
-through `SandboxAdapter.run`, except for the base itself: the box has no credential to fetch it, so
-the host brings it in (`bring_the_base`, `adapters/sandbox/host_base.py`) and says which commit it
-is. A box that cannot leaves the job to hold as it did.
+The job asks one builder pass before a person (`JobRunner._a_conflict_gets_a_builder_pass`). THIS
+IS THE GIT THE PLATFORM RUNS ITSELF, never the builder's word for what it did: the base merged into
+the branch with the conflicts marked, what is left unresolved after the pass, and the tree put back
+when the job gives up. Plain git through `SandboxAdapter.run`, except for the base itself: the box
+has no credential to fetch it, so the host brings it in (`bring_the_base`, `host_base.py`) and says
+which commit it is. A box that cannot leaves the job to hold as it did.
 """
 
 from __future__ import annotations
@@ -44,7 +39,7 @@ _SAID_CHARS = 300
 WORKFLOWS = ".github/workflows"
 
 
-def _in_the_box(
+def in_the_box(
         sandbox: SandboxAdapter, ws: Workspace, command: str, what: str) -> tuple[int | None, str]:
     """One command in the box. `(None, why)` when the box raised (a timed-out daemon, a refused
     exec): the caller reads that as "could not", never as an answer."""
@@ -63,7 +58,7 @@ def _words(out: str) -> str:
 def unmerged(sandbox: SandboxAdapter, ws: Workspace) -> list[str] | None:
     """The paths the index still holds unmerged (`git ls-files -u`), in order, or None when git
     could not be asked. NONE IS NOT "NONE LEFT": a check that could not run proves nothing."""
-    rc, out = _in_the_box(sandbox, ws, "git ls-files -u -z", "list the unmerged files")
+    rc, out = in_the_box(sandbox, ws, "git ls-files -u -z", "list the unmerged files")
     if rc != 0:
         return None
     paths: list[str] = []
@@ -86,7 +81,7 @@ def with_markers(sandbox: SandboxAdapter, ws: Workspace, files: list[str]) -> li
     for start in range(0, len(files), _FILES_PER_COMMAND):
         chunk = files[start:start + _FILES_PER_COMMAND]
         listed = " ".join(shlex.quote(f) for f in chunk)
-        rc, out = _in_the_box(
+        rc, out = in_the_box(
             sandbox, ws,
             f"for f in {listed}; do if [ -f \"$f\" ] && grep -qEI -e {shlex.quote(_MARKER)} "
             f"-- \"$f\"; then printf '%s\\0' \"$f\"; fi; done; true",
@@ -145,34 +140,41 @@ def latest_base(sandbox: SandboxAdapter, ws: Workspace, base: str, remote_url: s
 def workflow_entries(sandbox: SandboxAdapter, ws: Workspace) -> str | None:
     """The index's entries under `.github/workflows` (`git ls-files -s`), or None when git could
     not be asked. Two equal answers are the same files with the same contents."""
-    rc, out = _in_the_box(sandbox, ws, f"git ls-files -s -- {WORKFLOWS}", "list the workflow files")
+    rc, out = in_the_box(sandbox, ws, f"git ls-files -s -- {WORKFLOWS}", "list the workflow files")
     return out.strip("\n") if rc == 0 else None
+
+
+def _index_as_merged(entries: str) -> str:
+    steps = [f"git rm -rfq --cached --ignore-unmatch -- {WORKFLOWS}"]
+    if entries:
+        steps.append(f"printf '%s\\n' {shlex.quote(entries)} | git update-index --index-info")
+    return " && ".join(steps)
+
+
+def index_as_merged(sandbox: SandboxAdapter, ws: Workspace, entries: str) -> bool:
+    """The index under `.github/workflows` as git merged it, the files untouched: what the tree
+    then differs from it by is what a pass wrote there. False when git could not."""
+    return in_the_box(sandbox, ws, _index_as_merged(entries),
+                      "put the index of the workflow files back as git merged them")[0] == 0
 
 
 def workflows_as_merged(entries: str) -> str:
     """The command that leaves `.github/workflows` as git merged it (`entries`), in the index and
     in the tree, whatever a pass wrote or staged there.
 
-    THE ORDINARY COMMIT PUTS THE WORKFLOWS BACK AS `HEAD` HAS THEM, and `HEAD` is the card's own
-    tip here: that would take out of the merge what the base changed in them, and the squash of
-    the pull request would then take it out of the base. Joined by `&&`: a step that fails is a
-    merge that is not committed."""
-    steps = [f"git rm -rfq --cached --ignore-unmatch -- {WORKFLOWS}"]
-    if entries:
-        steps.append(f"printf '%s\\n' {shlex.quote(entries)} | git update-index --index-info")
-        steps.append(f"git checkout -q -- {WORKFLOWS}")
-    steps.append(f"git clean -fdq -- {WORKFLOWS}")
-    return " && ".join(steps)
+    NOT AS `HEAD` HAS THEM, as the ordinary commit does: `HEAD` is the card's tip here, and the
+    squash would take what the base changed there out of the base. Joined by `&&`: a step that
+    fails is a merge that is not committed."""
+    checkout = f"git checkout -q -- {WORKFLOWS} && " if entries else ""
+    return f"{_index_as_merged(entries)} && {checkout}git clean -fdq -- {WORKFLOWS}"
 
 
 def start(sandbox: SandboxAdapter, ws: Workspace, *, base: str, remote_url: str | None,
           as_the_bot: str) -> Started:
     """Merge the latest base into the branch and stop before committing.
 
-    AS THE JOB'S BOT (`as_the_bot`, the environment its commits are made with): git asks who merges
-    even when it is told not to commit, and a box has no git identity of its own. Without it the
-    merge was refused ("Committer identity unknown") before any conflict was marked, and every
-    conflict went to a person, as the rebase's once did (#276).
+    AS THE JOB'S BOT (`as_the_bot`): git asks who merges even when it is told not to commit, and a
+    box has no git identity of its own ("Committer identity unknown", as the rebase's once, #276).
 
     git exits 1 for a merge that stopped on conflicts and 0 for one that did not; anything else
     (unrelated histories, a lock) is a refusal, and a conflict exit with no
@@ -180,7 +182,7 @@ def start(sandbox: SandboxAdapter, ws: Workspace, *, base: str, remote_url: str 
     latest = latest_base(sandbox, ws, base, remote_url)
     if latest.unread:
         return Started(False, said=latest.unread)
-    rc, out = _in_the_box(sandbox, ws, f"{as_the_bot}{_MERGE}{latest.tip}",
+    rc, out = in_the_box(sandbox, ws, f"{as_the_bot}{_MERGE}{latest.tip}",
                           "merge the base into the branch")
     if rc not in (0, 1):
         return Started(False, said=f"git merge exited {rc if rc is not None else 'without an exit'}"
@@ -221,7 +223,7 @@ def merged(sandbox: SandboxAdapter, ws: Workspace, tip: str, started: Started) -
     tip it had and whose second is the base that was fetched, with no merge left in progress and
     the workflow files as git merged them. The pass could have committed, reset or left the merge
     half done; only this says what the branch is."""
-    rc, _ = _in_the_box(
+    rc, _ = in_the_box(
         sandbox, ws,
         f"test \"$(git rev-parse HEAD^1)\" = {shlex.quote(tip)} && "
         f"test \"$(git rev-parse HEAD^2)\" = {shlex.quote(started.base_sha)} && "
@@ -234,7 +236,7 @@ def put_back(sandbox: SandboxAdapter, ws: Workspace, tip: str) -> bool:
     """The branch as it was before the merge: no merge in progress, no staged or modified file, the
     commit it had. True only when git itself confirms it — a tree that could not be put back is
     said, never assumed clean. Nothing is pushed from here either way."""
-    rc, out = _in_the_box(
+    rc, out = in_the_box(
         sandbox, ws,
         f"git merge --abort 2>/dev/null; git reset -q --hard {shlex.quote(tip)} && "
         "test -z \"$(git status --porcelain --untracked-files=no)\" && "

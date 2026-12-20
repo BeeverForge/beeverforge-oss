@@ -126,7 +126,15 @@ from beeverforge.product.delivery import BOTH, DOCUMENTS, OUTBOX, Delivery, Unde
 from beeverforge.product.model import WITHHELD_CREDENTIAL, scrub_credentials
 from beeverforge.review import threads
 from beeverforge.techlead import voice as tl_voice
-from beeverforge.techlead.classify import CODE, ENVIRONMENT, PROJECT, REQUIREMENT, TREE, UNKNOWN
+from beeverforge.techlead.classify import (
+    CODE,
+    ENVIRONMENT,
+    PROJECT,
+    REQUIREMENT,
+    TREE,
+    UNKNOWN,
+    classify,
+)
 
 _SETUP_TIMEOUT = 1800
 #: The census ENUMERATES; it does not build. `_SETUP_TIMEOUT` is sized for `dotnet restore`
@@ -298,12 +306,10 @@ def _gates_brief(validations: list[ValidationResult],
 def _conflict_brief(files: tuple[str, ...], base: str, other_side: str = "") -> _Brief:
     """The one builder pass a merge conflict gets before a person is called.
 
-    THE WORKSPACE IS ALREADY IN THE STATE THE PASS WORKS FROM: the base merged into this card's
-    branch, the conflicts marked in the files, the merge not yet committed (the platform commits
-    it, after reading what the pass left). The file names come from git and the repository, so
-    they are the fenced half; the rules are the instruction. THE BASE'S CHANGE IS SOMEBODY ELSE'S
-    MERGED WORK: a pass that "resolves" by keeping its own side everywhere turns every red gate
-    green and drops what another card landed, so the order says both sides, and says it twice."""
+    The base is already merged into the card's branch, the conflicts marked and nothing committed.
+    The file names and the other side come from the repository, so they are the fenced half; the
+    rules are the instruction. THE BASE'S CHANGE IS SOMEBODY ELSE'S MERGED WORK: a pass that keeps
+    its own side everywhere turns every gate green and drops it, so the order says both, twice."""
     return _Brief(
         instruction=(
             f"`{base}` moved while this card was being built, and what was merged to it meanwhile "
@@ -355,6 +361,16 @@ def _never_ran_reason(validations: list[ValidationResult]) -> str:
     return (f"a gate could not run, so nothing was proven about this diff: {named}{more}. "
             f"No repair was attempted — the command is missing where the gates run, which is not "
             f"something the code can fix.")
+
+
+def _cause_at_the_merge(said: str) -> str:
+    """What a hold of the merge step declares itself to be, read from the platform's OWN sentence:
+    a service that did not answer, a job at its limit, a gate that could not run; else the change.
+    The note also shows what the project named or printed, and left undeclared that would decide: a
+    gate that printed "connection refused", or a file called `rate_limit.py`, read as a service to
+    wait for, and the job tried again by itself with nobody called."""
+    cause = classify(said).cause
+    return CODE if cause == UNKNOWN else cause
 
 
 #: How much of a failing gate a park note shows (#11): the card holds the short form, the journal
@@ -6518,9 +6534,8 @@ class JobRunner:
         # `resume` ran the whole job again from `spec_validation` over a merge already made.
         #
         # A CONFLICT, AND A REBASE THAT THEN VALIDATED RED, ARE A BUILDER'S JOB BEFORE THEY ARE A
-        # PERSON'S (ADR-0010: a card that parks holds its line). The hold sentence that opens each
-        # note is unchanged — `classify` and `memory.signature` read the first line — and the
-        # lines under it say what was tried and what is left: what a person diagnosing it reads.
+        # PERSON'S (ADR-0010: a card that parks holds its line). Each hold opens with the sentence
+        # it always had, and the lines under it say what was tried and what is left.
         if status == "conflict":
             held = self._a_conflict_gets_a_builder_pass(
                 ticket, owner, ws, pr, base, branch, result)
@@ -6539,7 +6554,11 @@ class JobRunner:
             self._unless_stopped("publish_branch after a rebase")
             # the lease is the tip this run pushed for the pull request: only somebody else's
             # push since then refuses it, and `_publish` keeps that before replacing it (#11)
-            if (refused := self._publish(ticket, ws, branch)) is not None:
+            try:
+                refused = self._publish(ticket, ws, branch)
+            except RuntimeError as exc:  # a merge commit can carry what the forge will not take
+                refused = f"PR {pr} could not be updated after {base} was brought in: {exc}"
+            if refused is not None:
                 return self._hold(ticket, owner, refused, JobState.ON_HOLD,
                                   branch=branch, pr_url=pr)
             if (written := result.agent_passes[read:]) and (held := self._decided_again(
@@ -6547,10 +6566,7 @@ class JobRunner:
                 return held
         self._unless_stopped("merge_pr")
         try:
-            # THE COMMIT THIS JOB CHECKED, where the forge holds an armed merge to one: a push that
-            # lands between the check and the merge is refused, never merged unread
-            head = self._head(ws) if getattr(self.forge, "arms_a_named_head", False) else ""
-            self.forge.merge_pr(pr=pr, **({"head": head} if head else {}))
+            self.forge.merge_pr(pr=pr)
         except Exception as exc:  # e.g. a race re-drifted it, or the merge is truly blocked
             # THE WHOLE SENTENCE, AND THE ADDRESS (ADR-0049 D4). Truncating at 150 characters cut
             # the one part that is actionable: git's refusal opens with `error:` and names the file
@@ -6619,30 +6635,41 @@ class JobRunner:
                     f"${self.manifest.max_cost_usd:.2f})")
         return ""
 
+    def _paused_as_it_was_read(self, ticket: Ticket, rep: AgentRunResult, ws: Workspace, pr: str,
+                               branch: str, tip: str) -> RunResult:
+        """A pass at the merge reached its limit, and NOTHING OF IT IS PUSHED: a pause pushes what
+        the workspace holds, here to a pull request that was read and approved. So the branch goes
+        back to `tip`, the commit the pull request has, first; one that cannot is not pushed."""
+        kept = bool(tip) and merge_conflict.put_back(self.sandbox, ws, tip)
+        paused = self._paused(ticket, rep.pause_reason, rep.retry_at, branch=branch,
+                              ws=ws if kept else None, resume_handle=rep.resume_handle)
+        paused.pr_url = pr
+        return paused
+
     def _a_conflict_gets_a_builder_pass(
         self, ticket: Ticket, owner: str | None, ws: Workspace, pr: str, base: str, branch: str,
         result: RunResult,
     ) -> RunResult | None:
         """The rebase conflicted: ONE builder pass resolves it before anybody is called.
 
-        On a line that runs one card at a time, the card that parked on a conflict held every card
-        behind it (six once waited so, and a model given the card, the change and the base
-        resolved it in under a minute). The base is merged into the branch in the box with the
-        conflicts marked, the builder is sent in through the door every pass leaves by, and THE
-        PLATFORM reads what is left — no file unmerged, no marker line — before it commits the merge
-        and runs the gates. Returns None when the branch ends in a merge commit that passed them
-        (the caller publishes it and has it read again), else the hold, with the tree put back where
-        it was: nothing half merged is ever pushed. One pass per job: `_auto_merge` runs once and
-        this has no loop. A WORKFLOW FILE IN CONFLICT GETS NO PASS: no pass may change one."""
+        The base is merged into the branch in the box with the conflicts marked, the builder is sent
+        in as the `integrator`, and THE PLATFORM reads what is left — no file unmerged, no marker
+        line — before it commits the merge and runs the gates. Returns None when the branch ends in
+        a merge commit that passed them (the caller publishes it and has it read again), else the
+        hold, with the tree put back where it was: nothing half merged is ever pushed. One pass:
+        `_auto_merge` runs once and this has no loop. A WORKFLOW FILE IN CONFLICT GETS NONE."""
         tried = ""
 
-        def hold(said: str, *, put_back: bool = True) -> RunResult:
+        def hold(said: str, shown: str = "", *, put_back: bool = True) -> RunResult:
+            """`said` is the platform's own sentence; `shown`, what the project named or printed."""
+            cause = _cause_at_the_merge(said)
             if put_back and not merge_conflict.put_back(self.sandbox, ws, tip):
-                said += " The workspace could not be put back as it was; nothing was pushed."
+                shown += " The workspace could not be put back as it was; nothing was pushed."
             return self._hold(
                 ticket, owner,
                 f"PR {pr} conflicts with {base} and cannot be auto-rebased — needs a human "
-                f"rebase\n\n{tried}{said}", JobState.ON_HOLD, branch=branch, pr_url=pr)
+                f"rebase\n\n{tried}{said}{shown}", JobState.ON_HOLD, branch=branch, pr_url=pr,
+                hold_cause=cause)
 
         tip = self._head(ws)
         if not tip:
@@ -6658,15 +6685,14 @@ class JobRunner:
         if not started.ok:
             return hold(f"that could not be done ({started.said}), and the branch is as it was.")
         passed = False
+        conflicted = ", ".join(f"`{f}`" for f in started.files)
         if started.files:
             mine = [f for f in started.files if f.startswith(f"{merge_conflict.WORKFLOWS}/")]
             if mine:
                 return hold("no pass was made: a workflow file is in conflict, and only a person "
-                            "may change one. Files in conflict: "
-                            + ", ".join(f"`{f}`" for f in started.files) + ".")
+                            "may change one.", f" Files in conflict: {conflicted}.")
             if (limit := self._why_no_more_passes()):
-                return hold(f"no pass was made: {limit}. Files in conflict: "
-                            + ", ".join(f"`{f}`" for f in started.files) + ".")
+                return hold(f"no pass was made: {limit}.", f" Files in conflict: {conflicted}.")
             self._emit(ticket, "pr", f"{base} advanced and conflicts with this change in "
                        f"{len(started.files)} file(s) — a builder pass resolves them", url=pr)
             try:
@@ -6689,19 +6715,15 @@ class JobRunner:
             result.total_cost_usd = self._reported_cost()
             passed = True
             if rep.pause_reason:
-                # NO HALF MERGE IS PRESERVED: the pause pushes what the workspace holds
-                merge_conflict.put_back(self.sandbox, ws, tip)
-                return self._paused(ticket, rep.pause_reason, rep.retry_at, branch=branch, ws=ws,
-                                    resume_handle=rep.resume_handle)
+                return self._paused_as_it_was_read(ticket, rep, ws, pr, branch, tip)
             left = merge_conflict.what_is_left(self.sandbox, ws, started.files)
             if left:
-                return hold("a builder pass was made and the conflict is not resolved ("
-                            + "; ".join(left) + "). Files that conflicted: "
-                            + ", ".join(f"`{f}`" for f in started.files) + ".")
+                return hold("a builder pass was made and the conflict is not resolved",
+                            f" ({'; '.join(left)}). Files that conflicted: {conflicted}.")
         try:
             self._commit(ws, ticket, merging=started)
         except RuntimeError as exc:  # git's own sentence, redacted by the box
-            return hold(f"the merge could not be committed ({str(exc)[:300]}).")
+            return hold("the merge could not be committed", f" ({str(exc)[:300]}).")
         if not merge_conflict.merged(self.sandbox, ws, tip, started):
             return hold("after the pass the branch does not end in the merge of the latest "
                         f"`{base}`.")
@@ -6712,8 +6734,9 @@ class JobRunner:
         _, result.validations = self._validate(ws, ticket)
         if not _all_passed(result.validations):
             return hold("the conflict was resolved and merged, and the gates then failed:\n\n"
-                        + (_never_ran_reason(result.validations)
-                           or _failing_gates_said(result.validations, self._in_the_gates_reach())))
+                        + _never_ran_reason(result.validations), "" if _never_ran(
+                            result.validations) else _failing_gates_said(
+                                result.validations, self._in_the_gates_reach()))
         self._emit(ticket, "pr", f"{base} advanced — " + (
             "its conflict resolved by a builder pass and " if passed else "merged in, and ")
             + "the merge re-validated", url=pr)
@@ -6727,13 +6750,11 @@ class JobRunner:
         """The rebase was clean and the gates then failed on the rebased tree: the SAME repair a
         red gate gets while the card is built, once, before a person is called.
 
-        ITS BOUND IS THE BUILD'S (`repair_max_attempts`), counted on `result.repair_attempts` where
-        the build's own passes are — a second counter would let one job spend the bound twice — and
-        it stops where the build's loop stops: a gate that could not run, a failure that reads only
-        what the commit drops, one the new base has too (#1143), the effort budget and the cost
+        ITS BOUND IS THE BUILD'S (`repair_max_attempts`), counted where the build's own passes are,
+        and it stops where the build's loop stops: a gate that could not run, a failure that reads
+        only what the commit drops, one the new base has too (#1143), the effort budget and the cost
         ceiling. None when the gates are green after it (the caller publishes it and has it read
-        again), else the hold: the same sentence as before, and under it the gates that failed and
-        whether a pass was made."""
+        again), else the hold, with the gates that failed and whether a pass was made."""
         said = ""
         validations = result.validations
         limit = self._why_no_more_passes()
@@ -6764,15 +6785,15 @@ class JobRunner:
             self._count(rep, "repair")
             result.total_cost_usd = self._reported_cost()
             if rep.pause_reason:
-                return self._paused(ticket, rep.pause_reason, rep.retry_at, branch=branch, ws=ws,
-                                    resume_handle=rep.resume_handle)
+                return self._paused_as_it_was_read(ticket, rep, ws, pr, branch, ws.lease or "")
             try:
                 self._commit(ws, ticket)
             except RuntimeError as exc:  # never a crash at the merge: it holds, naming git
                 return self._hold(
                     ticket, owner, f"PR {pr} rebased onto {base} but validations then failed — "
                     f"needs a human\n\nA repair pass was made and its work could not be "
-                    f"committed ({str(exc)[:300]}).", JobState.ON_HOLD, branch=branch, pr_url=pr)
+                    f"committed ({str(exc)[:300]}).", JobState.ON_HOLD, branch=branch, pr_url=pr,
+                    hold_cause=CODE)
             result.agent_passes.append(PassAccount(
                 kind=f"gate repair {attempts}", words=_pass_words(rep), head=self._head(ws)))
             _, result.validations = self._validate(ws, ticket)
@@ -6785,17 +6806,15 @@ class JobRunner:
             ticket, owner,
             f"PR {pr} rebased onto {base} but validations then failed — needs a human\n\n"
             f"{said}:\n\n" + _failing_gates_said(validations, self._in_the_gates_reach()),
-            JobState.ON_HOLD, branch=branch, pr_url=pr)
+            JobState.ON_HOLD, branch=branch, pr_url=pr, hold_cause=_cause_at_the_merge(said))
 
     def _decided_again(
         self, ticket: Ticket, owner: str | None, ws: Workspace, pr: str, base: str, branch: str,
         result: RunResult, written: list[PassAccount],
     ) -> RunResult | None:
-        """WHAT AN AGENT WROTE AFTER THE VERDICT IS NOT ADMITTED BY IT (ADR-0003). The pass that
-        resolved a conflict, or repaired a rebase the gates refused, had the whole checkout in hand,
-        and the review, the suppression scan and the protected paths had all read the change before
-        it: a `noqa` it added, a rule it put on the ignore list, a gate's own file it edited would
-        have merged on an approval of something else.
+        """WHAT AN AGENT WROTE AFTER THE VERDICT IS NOT ADMITTED BY IT (ADR-0003): a `noqa` the pass
+        added, a rule it put on the ignore list, a gate's own file it edited would have merged on
+        an approval of something else.
 
         SO ITS CHANGE GOES THROUGH WHAT EVERY OTHER PASS'S DOES, measured on the base it now stands
         on (`ws.base_commit`, read before the pass), and `should_auto_merge` is asked again on that
@@ -6857,7 +6876,7 @@ class JobRunner:
             JobState.ON_HOLD, branch=branch, pr_url=pr, validations=result.validations,
             review=result.review, added_suppressions=result.added_suppressions,
             suppression_details=result.suppression_details,
-            checks_loosened=result.checks_loosened, **({} if unread else {"hold_cause": CODE}))
+            checks_loosened=result.checks_loosened, hold_cause=_cause_at_the_merge(unread))
 
     def _over_cost_ceiling(self, cost: float) -> bool:
         """True once cumulative agent spend passes the manifest ceiling (ADR-0002) — the
@@ -7338,6 +7357,10 @@ class JobRunner:
                 "git clean -fdq .github/workflows 2>/dev/null; "
             )
         else:
+            # THE INDEX FIRST, AS GIT MERGED IT: what the tree differs from it by is the pass's own
+            # change, named to a person like any other; the base's is nobody's dropped work
+            if merge_conflict.index_as_merged(self.sandbox, ws, merging.workflows):
+                self._note_stripped_workflows(ws, ticket, since="")
             strip_workflows = merge_conflict.workflows_as_merged(merging.workflows) + " && "
         # BY EXIT CODE, NOT `|| true` (#172). git commit exits 1 for "nothing to commit", and that
         # stays quiet; but a box whose git refuses the workspace ("detected dubious ownership")
@@ -7375,9 +7398,11 @@ class JobRunner:
             f"git refused to commit the job's work in the box (exit {rc}: {words}), so nothing "
             "was committed; make git usable on this workspace in the box.")
 
-    def _note_stripped_workflows(self, ws: Workspace, ticket: Ticket) -> None:
+    def _note_stripped_workflows(self, ws: Workspace, ticket: Ticket, *,
+                                 since: str = "HEAD") -> None:
         """Record (and announce) any `.github/workflows/**` change about to be stripped. Purely
-        observational — best-effort, and a failure here must never block the commit."""
+        observational — best-effort, and a failure here must never block the commit. `since` is
+        what the change is measured from: `HEAD`, or "" for the index (a merge in progress)."""
         try:
             rc, out = self.sandbox.run(
                 workspace=ws,
@@ -7402,9 +7427,9 @@ class JobRunner:
             return
         # porcelain lines are "XY path" (and "XY old -> new" on a rename) — we want the paths
         entries = [(ln[:2], ln[3:].strip().split(" -> ")[-1].strip('"'))
-                   for ln in out.splitlines() if ln.strip()]
+                   for ln in out.splitlines() if ln.strip() and (since or ln[1:2] != " ")]
         paths = {path for _, path in entries}
-        self._keep_the_dropped_diff(ws, entries)
+        self._keep_the_dropped_diff(ws, entries, since)
         known: set[str] = getattr(self, "_stripped_workflows", set())
         fresh = sorted(p for p in paths if p and p not in known)
         if not fresh:
@@ -7577,7 +7602,8 @@ class JobRunner:
         self._set_state(ticket, JobState.NEEDS_WORKFLOW_CHANGE, reason=result.note)
         return self._charged(result)
 
-    def _keep_the_dropped_diff(self, ws: Workspace, entries: list[tuple[str, str]]) -> None:
+    def _keep_the_dropped_diff(self, ws: Workspace, entries: list[tuple[str, str]],
+                               since: str = "HEAD") -> None:
         """Keep, per workflow file about to be stripped, its diff against HEAD — new files too — so
         a person applies it with `git apply` and never rebuilds it (#1122). HEAD is the base's
         workflow files, because every commit before this one stripped them too. The latest diff of
@@ -7590,7 +7616,7 @@ class JobRunner:
             quoted = shlex.quote(path)
             diff = "git diff --no-ext-diff --src-prefix=a/ --dst-prefix=b/"
             command = (f"{diff} --no-index -- /dev/null {quoted}" if status == "??"
-                       else f"{diff} HEAD -- {quoted}")
+                       else f"{diff} {since} -- {quoted}")
             try:
                 rc, text = self.sandbox.run(workspace=ws, command=command, timeout=60)
             except Exception as exc:  # the strip itself still runs

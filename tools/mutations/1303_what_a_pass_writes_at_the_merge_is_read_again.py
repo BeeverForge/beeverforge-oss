@@ -3,19 +3,18 @@ it merges (#1303, ADR-0003 amended) — proven by breaking it.
 
 THE CLAIMS. The platform, not the pass, says the conflict is resolved (rows 1-4). Code written after
 the verdict goes through every guard and a new review, measured from the base it stands on, and the
-old verdict admits none of it (rows 5-13). No pass changes a workflow file, and the merge keeps the
-ones the base changed (rows 14-16). The merge names the commit that was checked (rows 17-21).
+old verdict admits none of it (rows 5-16). No pass changes a workflow file, the merge keeps the ones
+the base changed, and a person is told what a pass did there (rows 17-22). A pass stopped by its
+limit pushes nothing (rows 23-24), and a hold is what the platform says it is, never what a gate
+printed or a file is called (rows 25-28), a refused push included.
 """
 
 CONFLICT = "tests/test_a_conflict_gets_a_builder_pass_before_anybody_is_called.py"
 AGAIN = "tests/test_what_a_pass_writes_at_the_merge_is_read_before_it_merges.py"
-HEAD = "tests/test_a_merge_is_of_the_commit_that_was_checked.py"
 TEST = AGAIN
 
 MACHINE = "beeverforge/orchestrator/machine.py"
 MERGE = "beeverforge/orchestrator/merge_conflict.py"
-GITHUB = "beeverforge/adapters/forge/github.py"
-LOCAL = "beeverforge/adapters/forge/local.py"
 HOST = "beeverforge/adapters/sandbox/host_base.py"
 BROUGHT = "tests/test_the_host_brings_the_base_in_for_a_conflict.py"
 
@@ -90,23 +89,38 @@ MUTATIONS = [
     ("a workflow change a pass staged is committed", MACHINE,
      "                \"git reset -q -- .github/workflows 2>/dev/null; \"\n", ""),
 
-    ("the job's merge names no commit", MACHINE,
-     "            self.forge.merge_pr(pr=pr, **({\"head\": head} if head else {}))\n",
-     "            self.forge.merge_pr(pr=pr)\n"),
+    ("a workflow change made in the merge is dropped unsaid", MACHINE,
+     "                self._note_stripped_workflows(ws, ticket, since=\"\")\n",
+     "                pass\n"),
 
-    ("a commit is named to a forge that cannot arm it", MACHINE,
-     "self._head(ws) if getattr(self.forge, \"arms_a_named_head\", False) else \"\"\n",
-     "self._head(ws)\n"),
+    ("what the base changed in a workflow is said to be the pass's", MACHINE,
+     "if ln.strip() and (since or ln[1:2] != \" \")]\n", "if ln.strip()]\n"),
 
-    ("the local forge takes a short name for the commit", LOCAL,
-     "        if checked and self._sha(head, where) != checked:",
-     "        if checked and not self._sha(head, where).startswith(checked):", HEAD),
+    ("the dropped change is shown from the card's file, not the base's", MACHINE,
+     "                       else f\"{diff} {since} -- {quoted}\")\n",
+     "                       else f\"{diff} HEAD -- {quoted}\")\n"),
 
-    ("a push GitHub does not show yet is a refusal", GITHUB,
-     "        for wait in (*(self._THE_PUSH_SHOWS if head else ()), None):\n",
-     "        for wait in (None,):\n", HEAD),
+    ("a repair stopped by its limit pushes its half", MACHINE,
+     "                return self._paused_as_it_was_read(ticket, rep, ws, pr, branch, "
+     "ws.lease or \"\")\n",
+     "                return self._paused(ticket, rep.pause_reason, rep.retry_at, branch=branch, "
+     "ws=ws, resume_handle=rep.resume_handle)\n", CONFLICT),
 
-    ("a merge GitHub refuses for another reason is asked again", GITHUB,
-     "            if wait is None or self.pr_head_sha(pr=pr) == head:\n",
-     "            if wait is None:\n", HEAD),
+    ("a tree that could not be put back is pushed", MACHINE,
+     "                              ws=ws if kept else None, resume_handle",
+     "                              ws=ws, resume_handle", CONFLICT),
+
+    ("a file's name or a gate's output decides a conflict's hold", MACHINE,
+     "            cause = _cause_at_the_merge(said)\n",
+     "            cause = _cause_at_the_merge(said + shown)\n", CONFLICT),
+
+    ("a gate's output decides the hold after a rebase", MACHINE,
+     "pr_url=pr, hold_cause=_cause_at_the_merge(said))\n", "pr_url=pr)\n", CONFLICT),
+
+    ("a push the forge refuses fails the job instead of holding it", MACHINE,
+     "            except RuntimeError as exc:  # a merge commit",
+     "            except ZeroDivisionError as exc:  # a merge commit", CONFLICT),
+
+    ("a service that did not answer is called the change's fault", MACHINE,
+     "    return CODE if cause == UNKNOWN else cause\n", "    return CODE\n", CONFLICT),
 ]

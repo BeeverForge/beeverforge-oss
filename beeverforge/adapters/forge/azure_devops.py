@@ -376,21 +376,6 @@ def _identity_named(identity) -> str:
 _BUILD_LOGS_READ = 2
 
 
-def _the_steps_that_failed(records: list[dict]) -> list[dict]:
-    """The records of a build whose logs say why it failed: its failed STEPS, and what holds them
-    (the job, the phase) only when no step failed with a log of its own.
-
-    A failed step fails everything around it, and the job's log is every step's, one after another,
-    the machine's preparation included. Read beside the step's it made the excerpt too long to be
-    whole, and a log that was not read whole cannot say "no changed file is named here": on a real
-    build 38 lines told it all, 557 were read, and an agent was paid for a test that had failed by
-    chance (#756). An agent lost or a job past its time fails with no failed step: there the job's
-    log is the one there is."""
-    failed = [r for r in records if str(r.get("result") or "").lower() == "failed"
-              and (r.get("log") or {}).get("id")]
-    return [r for r in failed if str(r.get("type") or "").lower() == "task"] or failed
-
-
 def _red_build_policies(evaluations: list[dict]) -> list[dict]:
     """The blocking build policies whose latest run failed, in the service's order."""
     return [ev for ev in evaluations
@@ -1248,13 +1233,8 @@ class AzureReposForge(ForgeAdapter):
             opts["bypassReason"] = bypass
         return opts
 
-    def merge_pr(self, *, pr: str, repo: str = "", head: str = "") -> None:
+    def merge_pr(self, *, pr: str, repo: str = "") -> None:
         """Trigger the merge, on the `auto` policy only.
-
-        A HEAD THE CALLER CHECKED IS COMPLETED DIRECTLY, never armed: auto-complete merges what
-        the branch holds when its policies pass, so a commit pushed after the check would go in
-        unread. The completion names `lastMergeSourceCommit` as the checked commit, and this
-        vendor refuses it when the source moved. The caller checked every policy green first.
 
         `repo` PICKS THE PROJECT AND THE PR'S OWN REPOSITORY STILL DECIDES — see `_pr`,
         which measured why: a project-wide id resolves the repository by itself here, and a
@@ -1278,11 +1258,6 @@ class AzureReposForge(ForgeAdapter):
         target = urllib.parse.quote(self._repo_of(pr_data))
         pr_id = int(pr_data["pullRequestId"])
         path = f"git/repositories/{target}/pullrequests/{pr_id}"
-        if head:
-            client.call("PATCH", path, body={
-                "status": "completed", "lastMergeSourceCommit": {"commitId": head},
-                "completionOptions": self._completion_options()})
-            return
         try:
             client.call("PATCH", path, body={"autoCompleteSetBy": {"id": self._me(client)},
                                              "completionOptions": self._completion_options()})
@@ -2182,8 +2157,12 @@ class AzureReposForge(ForgeAdapter):
                 log.warning("could not read the timeline of build %s (%s)",
                             build_id, str(exc)[:160])
                 continue
-            for record in _the_steps_that_failed(timeline.get("records") or []):
+            for record in timeline.get("records") or []:
+                if str(record.get("result") or "").lower() != "failed":
+                    continue
                 log_id = (record.get("log") or {}).get("id")
+                if not log_id:
+                    continue
                 try:
                     lines = client.values(f"build/builds/{build_id}/logs/{log_id}")
                 except AzureDevOpsError as exc:

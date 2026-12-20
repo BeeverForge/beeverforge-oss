@@ -823,12 +823,8 @@ class LocalForge:
                           self.project, _pr_number(pr)))
         return True
 
-    #: The merge is made while the caller waits, so a named commit is held to (`merge_pr`)
-    arms_a_named_head = True
-
-    def merge_pr(self, *, pr: str, repo: str = "", head: str = "") -> None:
-        """Fast-forward the base onto the head. RAISES with git's sentence when refused. A `head`
-        the caller checked is the commit that may go in: a branch that moved past it is refused.
+    def merge_pr(self, *, pr: str, repo: str = "") -> None:
+        """Fast-forward the base onto the head. RAISES with git's sentence when refused.
 
         STRICTER THAN THE HOSTED *TRIGGER*, and deliberately so: `merge_pr_now` reads success as
         *no exception* and the workflow settles MERGED on it. A refused fast-forward that returned
@@ -842,11 +838,7 @@ class LocalForge:
             raise KeyError(f"no pull request {pr!r} on {self.project!r}")
         if row["state"] == "merged":
             return  # idempotent: a retried activity must not fail on work already done
-        checked = head
         base, head, where = row["base"], row["head"], self._where(row)
-        if checked and self._sha(head, where) != checked:  # whole: a short name matches others
-            raise RuntimeError(f"the branch {head} is not at {checked[:10]} any more: it moved "
-                               f"after the change was checked, and nothing was merged")
 
         # A PROPOSAL THE BASE MOVED UNDER, IN A BARE REPOSITORY, IS REBASED BEFORE ANYTHING IS READ
         # (#142): the fast-forward below is the only merge this row makes, and it refuses a head

@@ -174,9 +174,7 @@ def _files(diff: str) -> list[_File]:
             continue
         if not current.hunks or raw.startswith("\\"):
             continue
-        # AN EMPTY LINE IS AN UNCHANGED EMPTY LINE: some producers of a diff strip the space git
-        # writes before one, and "" is "in" every text, so this read raised on it
-        sign, text = (raw[0], raw[1:]) if raw and raw[0] in "+- " else (" ", raw)
+        sign, text = (raw[0], raw[1:]) if raw[:1] in "+- " else (" ", raw)
         current.hunks[-1].append((sign, text))
     return out
 

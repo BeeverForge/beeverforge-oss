@@ -96,7 +96,6 @@ no setting to turn it on: a project that wants a person at every merge has `merg
 - **A workflow file is never resolved by a pass.** What the base changed under `.github/workflows/`
   goes into the merge as git merged it, what a pass did there is put back, and a conflict in one of
   those files goes to a person.
-- **The merge names the commit that was checked**, on a forge that can hold an armed merge to one.
 
 What a pass leaves unresolved still holds for a person, with the branch as it was and the files
 named, and a clean rebase is unchanged. The pass spends what the job has left: at its effort budget
