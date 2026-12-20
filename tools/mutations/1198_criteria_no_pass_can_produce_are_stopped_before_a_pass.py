@@ -88,12 +88,38 @@ MUTATIONS = [
      "a test CI runs (stories.md)\")\n"),
 
     ("a split refused at the door is taken for a split that failed", READY,
-     "            refusal = _the_split_refused(exc)\n"
+     "            refusal = _the_split_refused(exc, acts.ApplicationError)\n"
      "            if refusal:\n",
-     "            refusal = _the_split_refused(exc)\n"
+     "            refusal = _the_split_refused(exc, acts.ApplicationError)\n"
      "            if False:\n",
      "tests/test_a_card_is_rehearsed_before_the_lane.py::"
      "test_a_split_refused_at_the_door_holds_the_parent_for_refinement_with_the_reason"),
+
+    ("the split refusal reaches for the engine's library from the door again", READY,
+     "    cur: BaseException | None = exc\n"
+     "    seen: set[int] = set()\n"
+     "    while cur is not None and id(cur) not in seen:\n"
+     "        seen.add(id(cur))\n"
+     "        if isinstance(cur, error) and getattr(cur, \"type\", \"\") == \"SplitRefused\":\n",
+     "    from temporalio.exceptions import ApplicationError  # noqa: F401\n"
+     "    cur: BaseException | None = exc\n"
+     "    seen: set[int] = set()\n"
+     "    while cur is not None and id(cur) not in seen:\n"
+     "        seen.add(id(cur))\n"
+     "        if isinstance(cur, error) and getattr(cur, \"type\", \"\") == \"SplitRefused\":\n",
+     "tests/test_no_front_end_pays_for_the_engines_client_by_accident.py::"
+     "test_every_reach_for_the_engine_from_outside_it_is_guarded_or_named"),
+
+    ("the door's split refusal imports the engine's activities itself again", READY,
+     "    name = str(getattr(project, \"name\", \"\") or \"\")\n"
+     "    log.warning(\"BEEVERFORGE_SPLIT_REFUSED_AT_THE_DOOR %s %s — %s\", name, card, "
+     "refusal[:300])\n",
+     "    from beeverforge.runtime.temporal import activities as acts  # noqa: F401\n"
+     "    name = str(getattr(project, \"name\", \"\") or \"\")\n"
+     "    log.warning(\"BEEVERFORGE_SPLIT_REFUSED_AT_THE_DOOR %s %s — %s\", name, card, "
+     "refusal[:300])\n",
+     "tests/test_no_front_end_pays_for_the_engines_client_by_accident.py::"
+     "test_every_reach_for_the_engine_from_outside_it_is_guarded_or_named"),
 
     ("the unmeetable criterion's hold is not put to the product owner", ACTIVITIES,
      "            _pf_emit(events, inp.project, inp.issue, \"note\", f\"not ready — {why}\",\n"
