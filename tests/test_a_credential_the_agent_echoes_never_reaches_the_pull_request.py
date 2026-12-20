@@ -321,6 +321,21 @@ def test_a_long_text_is_searched_in_time_linear_in_its_size(before: str, piece: 
     linear(model.scrub_credentials, lambda n: before + piece * (n // len(piece)), 50_000)
 
 
+def test_a_url_scheme_is_read_from_where_its_run_starts_and_never_from_inside_it():
+    """#446, with no clock: the span a match starts from. The work grew with the square of a run
+    because every word start inside it read the rest of the run again, for a `://` that was not
+    there. Searched from the middle of a long run, the pattern now finds nothing, where read from
+    every word start it found a match that began there and spanned the rest of the run. Read once
+    from the run's own start, the whole text costs the sum of its runs."""
+    run = "some-words-" * 5_000
+    text = run + "https://user:secret@host/"
+    whole = model._USERINFO.search(text)
+
+    assert whole and whole.span() == (0, len(text) - len("host/")), "the run is read once, whole"
+    for inside in (len("some-"), len(run) // 2, len(run) - 1):
+        assert model._USERINFO.search(text, inside) is None, f"a scheme was read from {inside}"
+
+
 def test_a_key_whose_begin_was_cut_away_is_withheld_after_other_lines():
     """The run before an END line is taken whole, and one that no END line follows is kept."""
     body = "\n".join([KEY_BODY] * 2)

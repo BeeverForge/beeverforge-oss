@@ -326,7 +326,9 @@ def scrub_spend(text: str) -> str:
 #: A TOKEN GLUED TO THE WORD BEFORE IT (`tokenghp_…`, `GH_ghp_…`) is read by each prefix no word
 #: ends in (#444). `highs_…` and `weighs_…` hold `gh[pousr]_`, so glued it needs the 36 characters
 #: GitHub writes: `highs_20261219T101500Z` stays. THE COST, ACCEPTED: `sk-` and `AKIA` are read
-#: only where a word starts, because `task-…` and `risk-…` hold one; glued, they are quoted.
+#: only where a word starts, because `task-…` and `risk-…` hold one; glued, they are quoted. And a
+#: word that ends in `gh` and a letter of `pousr` and holds 36 letters and digits right after its
+#: `_` (`weighs_` and a 36-character id) is withheld, though it is no token.
 _CREDENTIAL_SHAPES = re.compile(
     r"\b(?:gh[pousr]_[A-Za-z0-9]{16,}|AKIA[0-9A-Z]{16}|sk-[A-Za-z0-9_-]{16,})"
     r"|gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{16,}"
@@ -346,9 +348,9 @@ _PEM_TAIL = re.compile(r"(?:[A-Za-z0-9+/=]++[ \t]*+\n)*+[A-Za-z0-9+/=]*+[ \t]*+"
                        r"(-----END [A-Z0-9 ]*PRIVATE KEY-----)?")
 _BASE64_LINES = re.compile(r"(?:^[A-Za-z0-9+/]{60,76}={0,2}[ \t]*(?:\r?\n|\Z)){3,}", re.M)
 #: A URL's scheme is read ONCE, from where its run of scheme characters starts, whatever its length.
-#: Read from every word start, 200 KB of hyphenated words took 12 s: each word ran to the end of the
-#: line looking for its `://` (#446). So a scheme written against a `_` or a digit is read too
-#: (`url_https://…`).
+#: Read from every word start, 200 KB of hyphenated words took 12 s on the machine that measured
+#: #446 and 5 s on the one that fixed it: each word ran to the end of the line looking for its
+#: `://`. So a scheme written against a `_` or a digit is read too (`url_https://…`).
 _USERINFO = re.compile(
     r"(?<![a-zA-Z0-9+.-])([0-9+.-]*[a-zA-Z][a-zA-Z0-9+.-]*://)[^\s/@]+@")
 #: The value of an `Authorization` header after a one-token scheme named by HTTP or a forge

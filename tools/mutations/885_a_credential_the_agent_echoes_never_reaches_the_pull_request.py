@@ -50,6 +50,7 @@ MODEL = "beeverforge/product/model.py"
 #: The preservation property: the cuts that withhold too much must turn THIS test red.
 PROSE = TEST + "::test_plain_prose_is_quoted_exactly_as_before"
 GROWTH = TEST + "::test_a_long_text_is_searched_in_time_linear_in_its_size"
+SPAN = TEST + "::test_a_url_scheme_is_read_from_where_its_run_starts_and_never_from_inside_it"
 WORDS = TEST + "::test_a_word_that_holds_a_prefix_is_no_token"
 NAME = TEST + "::test_a_secret_named_name_is_read_whole_and_only_from_where_it_starts"
 
@@ -267,6 +268,9 @@ MUTATIONS = [
     ("a URL's scheme is read from every word start again", MODEL,
      '    r"(?<![a-zA-Z0-9+.-])([0-9+.-]*[a-zA-Z][a-zA-Z0-9+.-]*://)[^\\s/@]+@")\n',
      '    r"(\\b[a-zA-Z][a-zA-Z0-9+.-]*://)[^\\s/@]+@")\n', GROWTH),
+    ("a URL's scheme is read from inside its run (the match span)", MODEL,
+     '    r"(?<![a-zA-Z0-9+.-])([0-9+.-]*[a-zA-Z][a-zA-Z0-9+.-]*://)[^\\s/@]+@")\n',
+     '    r"(\\b[a-zA-Z][a-zA-Z0-9+.-]*://)[^\\s/@]+@")\n', SPAN),
     ("a URL's scheme is read to 32 characters only, from a word start", MODEL,
      '    r"(?<![a-zA-Z0-9+.-])([0-9+.-]*[a-zA-Z][a-zA-Z0-9+.-]*://)[^\\s/@]+@")\n',
      '    r"(?<![a-zA-Z0-9+.-])([a-zA-Z][a-zA-Z0-9+.-]{0,31}://)[^\\s/@]+@")\n'),
