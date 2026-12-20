@@ -76,7 +76,7 @@ def test_the_gate_is_asked_of_the_CARDS_OWN_repository(queued, monkeypatch):
     closed, which is the defect the unattended path was taught out of."""
     asked: list[str] = []
     monkeypatch.setattr("beeverforge.box_prove.gate_reason",
-                        lambda project, *, sandbox, repo="": (asked.append(repo), None)[1])
+                        lambda project, *, sandbox, repo="", may_recheck=False: (asked.append(repo), None)[1])
     # THE CARD BELONGS SOMEWHERE ELSE. Which repository a card names is `_ref_repo`'s reading and
     # has its own guards; what this one is about is whether `poll` carries that answer into the
     # gate — so the reading is pinned and the branch under it is exercised for real.

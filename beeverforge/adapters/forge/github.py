@@ -356,6 +356,16 @@ class GitHubForge(ForgeAdapter):
     #: What this forge is called in a sentence a person or an agent reads (`base.display_name`).
     display_name = "GitHub"
 
+    #: WHAT THIS FORGE CAN DO BEYOND THE PORT (`contracts/forge_capabilities.py`, #1299). The core
+    #: asks for nothing that is not here, and a contract test holds each name.
+    capabilities = frozenset({
+        "merge_gates", "named_check", "check_findings", "rerun_failed", "rerun_check",
+        "review_comments", "answer_threads", "pr_ended_by", "claims", "release_claims",
+        "changed_files", "file_link", "deploy_history", "run_contents", "test_run",
+        "change_requests", "releases", "create_repository", "branch_protection",
+        "credential_permissions", "published_releases",
+    })
+
     #: GRAPHQL POINTS ONE DELIVERY PAGE COSTS (#935). GitHub charges a query by the nodes it may
     #: return — each connection's `first` over 100, rounded up, summed — and `_MERGED_QUERY` and
     #: `_RELEASES_QUERY` each ask ONE connection of at most 100 nodes with nothing nested in it:
@@ -825,11 +835,12 @@ class GitHubForge(ForgeAdapter):
         """The login of whoever merged `pr` — or, closed without merging, whoever closed it — or
         `""`: still open, or not readable (#766).
 
-        NOT ON THE PORT, ASKED THROUGH `getattr` like `pr_events`: it only NAMES the person in the
-        note a job leaves when its pull request was merged or closed outside it, and a forge that
-        cannot say leaves the note without a name rather than failing the ending. A pull request
-        has no field for who closed it without merging (`mergedBy` is the merge's): the actor of
-        its last `closed` event is that person, read from the issue's events
+        NOT ON THE PORT, BUT DECLARED, AS `pr_ended_by` (`contracts/forge_capabilities.py`), and
+        asked through `asked`: it only NAMES the person in the note a job leaves when its pull
+        request was merged or closed outside it, and a forge that cannot say leaves the note
+        without a name rather than failing the ending. A pull request has no field for who closed
+        it without merging (`mergedBy` is the merge's): the actor of its last `closed` event is
+        that person, read from the issue's events
         (`repos/<repo>/issues/<n>/events`), the same record the forge's own page shows."""
         import json as _json
 

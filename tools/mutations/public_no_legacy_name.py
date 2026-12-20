@@ -138,15 +138,16 @@ MUTATIONS = [
     ("a job branch is minted under the old prefix",
      "beeverforge/namespace.py",
      # re-pinned 2026-10-04: a card's later change has a name of its own (#448)
-     "else f\"{BRANCH_PREFIX}/{bare}\"",
-     "else f\"sdlc/{bare}\"",
+     # …and 2026-12-19: its prefix is the job's own (#742)
+     "    name = f\"{prefix or BRANCH_PREFIX}/{bare}\"\n",
+     "    name = f\"sdlc/{bare}\"\n",
      BRANCH),
     ("the runner asks a remote for the branch again",
      "beeverforge/orchestrator/machine.py",
      # re-pinned 2026-10-04: the runner names which change of the card it builds (#448)
-     "        return namespace.job_branch(ticket.id, change=self.change)",
+     "        return namespace.job_branch(ticket.id, change=self.change, prefix=self.branch_prefix)",
      "        self.forge.push_remote()\n"
-     "        return namespace.job_branch(ticket.id, change=self.change)",
+     "        return namespace.job_branch(ticket.id, change=self.change, prefix=self.branch_prefix)",
      BRANCH),
     # ── the stale document path ────────────────────────────────────────────────────────────────
     ("the refusal points at a document that does not exist",

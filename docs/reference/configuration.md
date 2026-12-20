@@ -122,7 +122,37 @@ projects:
       cache_volume: beeverforge_cache                # skip a full install per job
       cpus: "4"
       memory: "8g"
+      setup_identity_env: ACME_FEED_TOKEN     # what `setup:` alone reads a minted token from (unset: nothing)
 ```
+
+**`box.setup_identity_env` hands `setup:`, and nothing else in the box, a token minted from the
+machine's identity**, for a private package source on a deployment that stores no token. It names the
+variable your `setup:` reads. It needs a forge that declares `identity: workload` and is refused by
+name otherwise, as it is when `box.env` lists the same variable or `box.cache_volume` is set (an agent's
+pass writes into that volume, and a later `setup:` that holds the token could run what it wrote). Read what it reaches in
+[SECURITY.md](../../SECURITY.md) ("Credential reach") before you turn it on: on Azure DevOps the token
+also reaches the repositories and the boards.
+
+- **`setup:` has to leave nothing behind.** When it ends, the platform looks for the token in the box:
+  in a process `setup:` left running and in the files it wrote, a `.npmrc` or a credentials file
+  included. The job stops before any agent pass and names what it found, so have `setup:` remove the
+  file, or end the build server it started, as its last step. Any process counts, because it was
+  started with the token: a `setup:` that starts a service your gates need (a database, say) cannot be
+  handed it. On a worktree box the file stays until somebody removes it, and the next job stops there
+  too.
+- **A job hands it over on merged code only**, when it starts fresh from the project's base branch. A
+  job resumed after a stop, a CI repair and a card stacked on another run `setup:` without it, because
+  their checkout holds commits an agent wrote and nobody merged. **What that costs you:** when your
+  `setup:` cannot do without the private source, those attempts fail at `setup:` and go to the
+  operators. If the tool's error only says that a package was not found, the builder gets its one pass
+  at it first.
+- **A proof hands it to the `setup:` it is asked to prove**, which during onboarding, or with
+  `beeverforge box prove --ref`, is not merged yet. `beeverforge env check --restore` hands it to the
+  base branch's. The rehearsal of onboarding runs `setup:` without
+  it, and so does a remote box, which says so in the worker's log.
+- **It works in the container box, and in the worktree box on Linux.**
+- **Whether your package service accepts such a token was not measured.** `beeverforge box prove` runs
+  your `setup:` with it and shows the answer.
 
 **The box image's pull credential is a reference, used for the pull and never handed to the box.**
 `box.pull_credential` names the registry's secret the way `token_env` names an axis's
@@ -630,6 +660,7 @@ read or ignored, never their values; rename them to `BEEVERFORGE_*` before 1.1, 
 | `BEEVERFORGE_PROD_APPROVERS` | deployment-wide release allowlist (the manifest's `prod_approvers` is the per-project form) |
 | `BEEVERFORGE_APPROVAL_STEP_UP_SECONDS` | how recently, in seconds, a production approver must have proved who they are before `approve_prod` or `promote` counts. Unset: `300` (five minutes); `0` turns the step-up off. With the local provider the approver sends their own password again, as `proof` or in the panel's approval dialog under their own name; with `oidc` their sign-in must be no older than this, and `/auth/login?step_up=1` asks the issuer for `max_age` equal to it. An approval by the approver store's name and password is accepted in this release whatever the window: with nobody signed in, or from a signed-in person under their own id once their own step-up did not pass, as for a person signed in with a `BEEVERFORGE_PANEL_TOKENS` row, who has no password to step up with. A value that is not a whole number of seconds refuses every approval, by name, until it is corrected |
 | `BEEVERFORGE_APPROVERS` / `BEEVERFORGE_APPROVERS_FILE` | the hashed release passwords, when `~/.beeverforge/approvers.json` cannot be mounted. `BEEVERFORGE_APPROVERS` (JSON, login → hash) wins: while it is set the file is neither read nor written, and a value that is not a JSON object means nobody can approve — `beeverforge approver list` says which. Mint an entry with `BEEVERFORGE_APPROVERS= beeverforge approver add <login>` and copy it from the file |
+| `BEEVERFORGE_JOB_BRANCH_PREFIX` | what the branch of every JOB starts with, for a repository whose CI accepts only names of its own convention: `feature` gives `feature/<card>`, and `feature/<card>-2` for a later change of the card. Unset → `beeverforge`. One lower-case word of up to 40 letters, digits, `-` and `_` that starts with a letter; with any other value no job starts, and each door that would start one, the worker's log and `beeverforge doctor` (`job_branches`) name this variable. **Set it for the worker and the panel alike**: each reads its own environment when it starts a job. The job then keeps the prefix it started under, in its repairs, its resumes and a remote box, whatever the variable says later. A NEW job of a card whose pull request is still open also goes on from that pull request's branch, which the card's record names (a pull request opened before the record kept it, or on a deployment that keeps no record, is looked for under `beeverforge` alone). When the forge cannot say whether it is open, the card is not started. Choose a prefix nobody else in the repository uses with a card's bare number: `feature/12` is the factory's branch for card 12, and it pushes there. The platform's other branches (box proof, onboarding, rehearsal) stay under `beeverforge/` |
 | `BEEVERFORGE_SANDBOX` | which box every job runs in: `worktree` \| `container` \| the kind an installed box add-on registers (`fargate`, from the AWS add-on). Unset → `container`. **Never inferred** — a cloud deployment DECLARES `BEEVERFORGE_SANDBOX=fargate`; setting only the add-on's cluster coordinates leaves every job in a local container |
 | `BEEVERFORGE_CREDENTIAL_STORE` | which store the deployment's own credentials are asked of before the environment: `env` (unset means this — the environment alone) \| `file` \| the kind an installed add-on registers. Never inferred; a kind nobody installed refuses every credential by name rather than falling back ([the credential store](#the-credential-store)). An installed add-on's kind is a supported value: its package registers `credential_store.<kind>` in the `beeverforge.adapters` entry-point group, the store is asked before the environment, and its refusal is final — nothing falls back to the variable. What a worker asks for at start is the engine's credential: `TEMPORAL_API_KEY`, and `TEMPORAL_TLS_KEY` beside it or in its place; the forge's `BEEVERFORGE_FORGE_TOKEN` / `BEEVERFORGE_BOT_TOKEN` and the harness's `BEEVERFORGE_AGENT_TOKENS` / `CLAUDE_CODE_OAUTH_TOKEN` / `ANTHROPIC_API_KEY` are asked of the same store when a job or a check needs them |
 | `BEEVERFORGE_CREDENTIAL_DIR` | the file store's directory, where the deployment's secret files are mounted (`/run/secrets`). A reference `file:<name>` names one file in it. Withheld from a worktree workload |
@@ -669,6 +700,11 @@ read or ignored, never their values; rename them to `BEEVERFORGE_*` before 1.1, 
 | `TEMPORAL_AUTH_REFRESH_SECONDS` | how often the worker and the panel read `TEMPORAL_API_KEY` again from where it is stored (a file rewritten in place, a store that answers a fresh token). A key that changed is handed to the client they already hold: no reconnect, no restart. Set it below a short-lived token's lifetime. A re-read the store refuses drops the key at once: the client presents no key from that read on, as a new connection would be refused. A re-read that answers nothing — the key gone from the store, or the store not answering (unreachable, a timeout) — keeps the key the client has for `BEEVERFORGE_STORED_TOKEN_TTL` after the store last answered one, then the client presents no key; either way the engine then refuses what needs one. Each change of state is said once in the log, a refusal apart from a store that did not answer and from a key nobody holds, by name and never by value. Read when the client is made: a changed interval applies to the next client, not to the one already held. Unset, or not a finite number of seconds above zero → `60` |
 | `BEEVERFORGE_MAX_CONCURRENT_JOBS` · `BEEVERFORGE_JOBS_PER_PROJECT` · `BEEVERFORGE_MAX_TURNS` · `BEEVERFORGE_AGENT_TIMEOUT` | the floor, the lane per project and the job's limits: [below](#the-floor-the-limits-and-the-state-directory), with their defaults |
 | `BEEVERFORGE_LANE_HELD_TELL_AFTER_HOURS` | how long cards may wait behind a pull request a person holds at its merge gate before the card's requester (in their conversation) and the operators (on the card, and `BEEVERFORGE_LANE_HELD` in the log) are told — how many cards wait, the first three, and what to do; said again every 24 hours while it lasts, at most 7 times per wait, the seventh saying it is the last. A gate with no card behind it waits for the 48-hour telling alone. Unset, or not a number → `4`; bounded `1` to `72` |
+| `BEEVERFORGE_LANE_HISTORY_CHANGES` | how many kept changes of the base branch's history `lane_history` reads for what a second and a third lane would give. Unset → `150`. A value that is not a positive whole number is the default, said in the log |
+| `BEEVERFORGE_LANE_HISTORY_LOOK_BACK` | how many first-parent commits of the base branch are examined to find those changes. Unset → `400`. A value that is not a positive whole number is the default, said in the log |
+| `BEEVERFORGE_LANE_HISTORY_MAX_FILES` | the largest change kept: a change of more files is left out. Unset → `40`. A value that is not a positive whole number is the default, said in the log |
+| `BEEVERFORGE_LANE_HISTORY_MIN_CHANGES` | the least history that is not too short: fewer changes than this says so and is never an error. Unset → `40`. A value that is not a whole number of zero or more is the default, said in the log |
+| `BEEVERFORGE_LANE_HOT_SHARE` | the share of the changes a file must be in to be a hot path. Unset → `0.10`. A value that is not a number between 0 and 1 is the default, said in the log |
 | `BEEVERFORGE_PREVIEW_RUNTIME` | which runtime runs a preview: `compose` \| `none` \| the kind an installed add-on registers. Unset → `none`; the compose stack's file sets `compose`. The deployment's to name, never a repository's ([setup/previews.md](../setup/previews.md)) |
 | `BEEVERFORGE_PREVIEW_REACH` · `BEEVERFORGE_PANEL_CONTAINER` · `BEEVERFORGE_PREVIEW_PORTS` | how the panel reaches a preview: `network` (unset means this) — the worker joins the panel's container, `beeverforge-panel` on the compose stack, to each preview's own network — or `loopback`, one machine: exposed services on 127.0.0.1 at ports within `lo-hi` |
 | `BEEVERFORGE_PREVIEW_DOMAIN` | the domain previews are served under; the worker and the panel must agree. Unset → no preview is served; the compose stack's file sets `preview.localhost`. Sharing a plain-http panel's registrable domain fails `beeverforge doctor` |

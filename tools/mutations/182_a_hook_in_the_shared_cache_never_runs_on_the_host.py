@@ -41,9 +41,9 @@ MUTATIONS = [
 
     ("the concept renewal reads the cache's history with its hooks (#384's review)",
      "beeverforge/onboarding/history.py",
-     # RE-PINNED 2026-12-02 (#733): the read runs as the repository's owner, hooks off in `options`
-     'options=[*gitpin.HOOKLESS, "-c", "core.quotePath=false"])',
-     'options=["-c", "core.quotePath=false"])', CACHE_GUARD),
+     # RE-PINNED 2026-12-19 (#400): the read runs as the repository's owner, hooks off in its argv
+     '["git", *gitpin.HOOKLESS, "-c", "core.quotePath=false", "-C", at, *args]',
+     '["git", "-c", "core.quotePath=false", "-C", at, *args]', CACHE_GUARD),
 
     ("the system layer reads a source checkout's commit with its hooks (#384's review)",
      "beeverforge/knowledge/system/refresh.py",

@@ -26,8 +26,9 @@ MUTATIONS = [
      "        if False:"),
 
     ("the worktree is cut from a placeholder and never reset onto the card's base", WORKTREE,
-     "                remote_url=remote_url, from_base=start == base_branch or placeholder)",
-     "                remote_url=remote_url, from_base=start == base_branch)"),
+     # RE-PINNED 2026-12-19 (#454): `_added` answers it
+     "        return keep, start == base_branch or placeholder, lease\n",
+     "        return keep, start == base_branch, lease\n"),
 
     ("the worktree box says a missing base as a network failure", WORKTREE,
      "            if _remote_has_no_such_branch(out):\n"

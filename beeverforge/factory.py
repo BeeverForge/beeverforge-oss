@@ -23,7 +23,8 @@ log = logging.getLogger("beeverforge.factory")
 #: its credential scrub, and both are real. `guidelines`: the container mounts that directory
 #: read-only and the worktree already has it — the box is the host — so neither ignores it, and a
 #: warning naming it would send an operator to fix what works (#318, review of #328).
-_EVERY_BOX_HONOURS = frozenset({"extra_env", "guidelines"})
+#: `setup_credential`: each box hands it to `setup:` and looks for it afterwards (#570).
+_EVERY_BOX_HONOURS = frozenset({"extra_env", "guidelines", "setup_credential"})
 
 
 def _warn_if_a_pause_will_cost_a_second_pass(project, sandbox: str) -> None:
@@ -544,6 +545,12 @@ def box_knobs(project) -> dict:
 
     if (pull := pull_credential_of(declared)) is not None:
         knobs["pull_credential"] = pull
+    # WHAT `setup:` ALONE IS HANDED (#570): the variable and who mints it, refused by name here
+    # when this deployment's forge does not run as the machine's identity.
+    from beeverforge.credentials import setup_credential_of
+
+    if (lent := setup_credential_of(project)) is not None:
+        knobs["setup_credential"] = lent
     # The harness toolbox (ADR-0037 D2) is a DEPLOYMENT fact, not a project one: it is the same
     # volume for every project on this worker, and a client has no business naming it. Absent →
     # the box mounts nothing and the harness has to be in the image, which is the pre-D2 world and
@@ -710,7 +717,7 @@ def drain_queued_effects(project, *, tracker_for, clock=None) -> int:
 
 
 def build_runner(project, issue: str, *, sandbox: str, image: str, review: bool, events=None,
-                 repo_key: str | None = None, change: int = 0, stop=None):
+                 repo_key: str | None = None, change: int = 0, branch_prefix: str = "", stop=None):
     """Assemble a JobRunner for one ticket: tracker + forge + agent + sandbox +
     reviewer + manifest + bot identity, credentials from env. `events` overrides the
     default journal (e.g. a Tee that also streams to stdout in a Fargate task).
@@ -722,6 +729,8 @@ def build_runner(project, issue: str, *, sandbox: str, image: str, review: bool,
 
     `change` is which change of the card the runner builds (#448 slice 4, `JobRunner.change`) —
     the branch's name follows it, so every runner of one job must be handed the same number.
+    `branch_prefix` is the other half of that name (#742, `JobParams.branch_prefix`), for the same
+    reason the job's own and not read from the environment here; "" is the product's.
 
     `stop` is the job's `Stop`, which the runner and its box are told of (`JobRunner.hears`): the
     box then ends what each pass leaves running (#455). A driver that hands one ends the work when
@@ -782,6 +791,7 @@ def build_runner(project, issue: str, *, sandbox: str, image: str, review: bool,
     runner = JobRunner(
         project=project,  # ADR-0027: the gate needs to know whose board this is
         change=change,  # #448 slice 4: which change of the card — it names the branch
+        branch_prefix=branch_prefix,  # #742: the prefix this job was started under
         # what the journal says the pass runs in: nothing, for a box that runs no image (#694)
         box_image=image if installed_box_traits(sandbox).honours_image else "",
         # the REGISTRY decides which provider — the factory composes a runner, it does not pick

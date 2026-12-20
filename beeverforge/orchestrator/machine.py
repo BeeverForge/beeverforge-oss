@@ -17,6 +17,7 @@ import shlex
 import subprocess
 import time
 from collections.abc import Callable
+from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -42,9 +43,11 @@ from beeverforge.adapters.sandbox.base import (
     SandboxAdapter,
     Workspace,
 )
+from beeverforge.adapters.sandbox.setup_credential import SetupCredential, StillHeld, lent
 from beeverforge.adapters.sandbox.stopping import JobStopped, Stop
 from beeverforge.adapters.tracker.base import TrackerAdapter
 from beeverforge.contracts import (
+    AcceptanceCheck,
     AgentRunMetric,
     AgentRunResult,
     DecisionRequest,
@@ -88,10 +91,12 @@ from beeverforge.contracts.run import (
     SetupRepair,
 )
 from beeverforge.contracts.state import PROGRESS_MARKS
+from beeverforge.credentials import CredentialUnavailable
 from beeverforge.observability import EventKind, EventSink, JobEvent, NullEventSink, now_iso
 from beeverforge.orchestrator import (
     base_red,
     base_red_hold,
+    base_rules,
     integration,
     merge_conflict,
     setup_failure,
@@ -102,6 +107,7 @@ from beeverforge.orchestrator.errors import SetupFailed, SpecValidationError
 from beeverforge.orchestrator.merge_policy import (
     auto_but_for_the_look,
     format_review,
+    named_check_unread,
     review_event,
     should_auto_merge,
 )
@@ -109,7 +115,7 @@ from beeverforge.orchestrator.outcomes import hands_back
 from beeverforge.orchestrator.read_only_pass import Unreadable, fingerprint, written
 from beeverforge.orchestrator.risk import assess as risk_assess
 from beeverforge.orchestrator.risk import of_attempt as risk_of_attempt
-from beeverforge.orchestrator.setup_failure import REPOSITORY, whose
+from beeverforge.orchestrator.setup_failure import CREDENTIAL, REPOSITORY, whose
 from beeverforge.orchestrator.size_rule import plan_over_rule, read_size_rule
 from beeverforge.orchestrator.validation import (
     applicable_validations,
@@ -1733,8 +1739,25 @@ def _actionable_review(review: ReviewResult) -> bool:
     return bool(review.findings) or bool(_failed_criteria(review))
 
 
+def _failed_checks(review: ReviewResult) -> list[AcceptanceCheck]:
+    return [c for c in review.acceptance if c.status == "failed"]
+
+
 def _failed_criteria(review: ReviewResult) -> list[str]:
-    return [c.criterion for c in review.acceptance if c.status == "failed"]
+    return [c.criterion for c in _failed_checks(review)]
+
+
+def _a_review_earns_a_repair(review: ReviewResult, *, advisory: bool) -> bool:
+    """Whether the review-repair loop runs (ADR-0006): in blocking mode a rejection with
+    something actionable, and in either mode a criterion the review read as not met (#1300).
+
+    Advisory review still keeps its meaning for findings that are not criteria: a rejection made
+    only of those is a comment a person reads, not a builder pass."""
+    if not_a_verdict(review):
+        return False
+    if advisory:
+        return bool(_failed_criteria(review))
+    return review.decision == "rejected" and _actionable_review(review)
 
 
 # The bot marks a ticket it is actively working with this label (a GitHub App can't be an issue
@@ -2113,8 +2136,9 @@ def _review_repair_brief(review: ReviewResult) -> _Brief:
     role the failing-gate log plays for the validation-repair loop. The findings are a model's
     reading of an agent's diff: somebody else's words, so they are the fenced half."""
     found = [f"Reviewer summary: {review.summary}" if review.summary else ""]
-    for c in _failed_criteria(review):
-        found.append(f"- [criterion not met] {c}")
+    for c in _failed_checks(review):
+        evidence = f": {c.evidence}" if c.evidence else ""
+        found.append(f"- [criterion not met] {c.criterion}{evidence}")
     # fixed here only what is in this pull request's scope (#1195); a rejection whose findings
     # are ALL out of scope has nothing else to hand over, so it keeps handing them all — unless a
     # failed criterion is there to hand over, which then stands alone
@@ -2596,6 +2620,9 @@ class JobRunner:
     #: and every runner of the same job (the run, a repair, an adjust, a re-review) is built with
     #: the same number, so they all find the branch the open pull request tracks.
     change: int = 0
+    #: THE PREFIX THIS JOB'S BRANCH WAS STARTED UNDER (#742), the other half of that name and the
+    #: same on every runner of the job. "" is the product's own.
+    branch_prefix: str = ""
     #: THE IMAGE THIS RUNNER'S BOX RUNS, "" for a box that runs none of ours to name, and the one
     #: the job was launched with ("" when nobody said): what `_names_its_box` writes (#694).
     box_image: str = ""
@@ -2692,19 +2719,22 @@ class JobRunner:
     def _review_constraints(self, ticket: Ticket, diff: str, validations) -> dict[str, list[str]]:
         """What every review of this job is handed from the project's documents, as the
         `ReviewInput` fields that carry it: the decision records (#81, ADR-0001 D-9) and the
-        project's guidelines (#1149), both as `build_context` resolves them, read from `repo_path` —
-        the base the job started from — and not from the worktree the agent edits, fitted to what
-        this review's own prompt (its card, diff and validations) leaves of the operator's prompt
-        budget (`adapters.reviewer.fit`). In ADR-0056's order: the guidelines are fitted first, and
-        the records into what they leave, so the house rules are the last left out."""
+        project's guidelines (#1149), both as `build_context` resolves them, read from the commit
+        the job started from (`base_rules`) and not from the worktree the agent edits, fitted to
+        what this review's own prompt (its card, diff and validations) leaves of the operator's
+        prompt budget (`adapters.reviewer.fit`). In ADR-0056's order: the guidelines are fitted
+        first, and the records into what they leave, so the house rules are the last left out."""
         from beeverforge.adapters.reviewer.fit import guidelines_for, records_for
 
         bare = ReviewInput(ticket=ticket, diff=diff, validations=list(validations),
                            **self._documents_for_review())
-        guidelines = guidelines_for(self.manifest, self.repo_path, bare)
-        constraints = records_for(self.manifest, self.repo_path,
-                                  bare.model_copy(update={"guidelines": guidelines}),
-                                  records=getattr(self, "_lent_records", None))
+        with base_rules.as_the_base_has_them(
+                getattr(self, "_job_tree", None), self.manifest, None,
+                otherwise=self.repo_path) as rules:
+            guidelines = guidelines_for(self.manifest, rules, bare)
+            constraints = records_for(self.manifest, rules,
+                                      bare.model_copy(update={"guidelines": guidelines}),
+                                      records=getattr(self, "_lent_records", None))
         return {"constraints": constraints, "guidelines": guidelines}
 
     def _documents_for_review(self) -> dict:
@@ -2824,8 +2854,10 @@ class JobRunner:
         branch nobody watched — an agent ran, money was spent, and the repair appeared to have
         done nothing. The second spelling left on 2026-08-25; the property stays, in one place.
 
-        A LATER CHANGE OF THE SAME CARD HAS A NAME OF ITS OWN (#448 slice 4, `self.change`)."""
-        return namespace.job_branch(ticket.id, change=self.change)
+        A LATER CHANGE OF THE SAME CARD HAS A NAME OF ITS OWN (#448 slice 4, `self.change`), and a
+        deployment may choose the prefix (#742): the one the job STARTED under, handed to every
+        runner of it, because the property above is lost the day a runner reads the setting."""
+        return namespace.job_branch(ticket.id, change=self.change, prefix=self.branch_prefix)
 
     def _already_delivered(self, ticket: Ticket, owner: str | None,
                            branch: str) -> RunResult | None:
@@ -3746,17 +3778,18 @@ class JobRunner:
                 if not_a_verdict(result.review):
                     return self._unfinished_review_hold(ticket, owner, ws, branch, result)
                 # ADR-0014: in ADVISORY mode the findings are posted to the PR (below) as a comment
-                # for a human — they never trigger the repair loop or block the merge. The
-                # deterministic gates + the executor's own TDD are the quality floor.
-                # Review-repair loop (ADR-0006, BLOCKING only): a REJECTED review with actionable
-                # findings earns a bounded autonomous fix — feed the findings to the executor,
-                # re-run every gate, and take an INDEPENDENT re-review — before handing to a human.
+                # for a human — they never block the merge, and findings that are not criteria
+                # never trigger the repair loop. The deterministic gates + the executor's own TDD
+                # are the quality floor.
+                # Review-repair loop (ADR-0006, and #1300): a REJECTED review with actionable
+                # findings earns a bounded autonomous fix in blocking mode; a criterion the
+                # review read as not met earns one in either mode — feed the findings to the
+                # executor, re-run every gate, and take an INDEPENDENT re-review — before handing
+                # to a human (or to the Tech Lead's pass at the merge gate).
                 rev_attempts = 0
                 while (
-                    not advisory
-                    and result.review.decision == "rejected"
+                    _a_review_earns_a_repair(result.review, advisory=advisory)
                     and rev_attempts < self.manifest.review_repair_max_attempts
-                    and _actionable_review(result.review)
                     and not self._over_cost_ceiling(total_cost)
                 ):
                     rev_attempts += 1
@@ -3944,7 +3977,8 @@ class JobRunner:
                 # `headline` is the one renderer, shared with the panel, so the two surfaces
                 # cannot come to describe the same verdict differently — and it treats an absent
                 # review as its own answer rather than as a clean one.
-                said = self._what_the_plan_says(ticket, result) + _review_sentence(result)
+                said = (self._what_the_plan_says(ticket, result) + _review_sentence(result)
+                        + named_check_unread(self.manifest, result, self.forge))
                 ready = self._say("job.pr-ready", pr=pr, review=said)
                 self._say_on_ticket(ticket.id, ready)
                 result.state = JobState.PR_OPEN
@@ -4555,9 +4589,9 @@ class JobRunner:
             # hand, three lines up. Asking for this from outside would mean a fresh clone.
             #
             # REPAIR-REPAIR IS NOT THIS LOOP'S JOB. A rejection is reported, not acted on: the
-            # bounded review-repair loop belongs to `run()` in blocking mode, and a human gate is
-            # already where this path ends. The point is that the person deciding sees a verdict
-            # about the code they are deciding on.
+            # bounded review-repair loop belongs to `run()` (`_a_review_earns_a_repair`), and a
+            # human gate is already where this path ends. The point is that the person deciding
+            # sees a verdict about the code they are deciding on.
             if self.reviewer is not None and self.manifest.review_mode != "off":
                 self._set_state(ticket, JobState.REVIEWING)
                 review = self._review(
@@ -4912,17 +4946,24 @@ class JobRunner:
         work, whose validations then fail for reasons that have nothing to do with the diff.
 
         Both call sites used to call `sandbox.run` and throw the result away (ADR-0037 D3)."""
-        for cmd in self.manifest.setup:
-            rc, out = self.sandbox.run(workspace=ws, command=cmd, timeout=_SETUP_TIMEOUT)
-            if rc == 0:
-                continue
-            tail = "\n".join((out or "").splitlines()[-40:])
-            self._emit(ticket, "warning", f"setup failed: {cmd} (exit {rc})")
-            raise SetupFailed(
-                f"the environment could not be prepared — `{cmd}` exited {rc}."
-                + (f"\n\n```\n{tail}\n```" if tail else ""),
-                command=cmd, exit_code=rc, output=out or "",
-            )
+        try:
+            with self._the_setup_credential(ticket, ws, at_base=at_base) as handed:
+                for cmd in self.manifest.setup:
+                    rc, out = self.sandbox.run(workspace=ws, command=cmd, timeout=_SETUP_TIMEOUT)
+                    if rc == 0:
+                        continue
+                    tail = "\n".join((out or "").splitlines()[-40:])
+                    self._emit(ticket, "warning", f"setup failed: {cmd} (exit {rc})")
+                    raise SetupFailed(
+                        f"the environment could not be prepared — `{cmd}` exited {rc}."
+                        + (f"\n\n```\n{tail}\n```" if tail else ""),
+                        command=cmd, exit_code=rc, output=out or "", agent_may_follow=not handed,
+                    )
+        except (StillHeld, CredentialUnavailable) as exc:
+            # NO AGENT PASS AFTER THIS (#570): the box may still hold the machine's credential, or
+            # the one `setup:` needs could not be had
+            also = f"\n\n{exc.__cause__}" if isinstance(exc.__cause__, SetupFailed) else ""
+            raise SetupFailed(f"{exc}{also}", agent_may_follow=False) from exc
         # THE CENSUS'S "BEFORE", AND `at_base` IS THE WHOLE OF ITS CORRECTNESS. The inventory
         # command imports the test suite, so it needs the dependencies `setup:` just installed, and
         # this is the last moment of setup — but "the last moment of setup" is not the same fact as
@@ -4942,6 +4983,22 @@ class JobRunner:
         # to widen from inside this PR.
         if at_base:
             self._census_before = self._take_census(ws)
+
+    def _the_setup_credential(self, ticket: Ticket, ws: Workspace, *, at_base: bool):
+        """What `setup:` runs inside (`setup_credential.lent`, #570): handed the token the project
+        turned on ONLY ON MERGED CODE, a checkout of the project's own base branch. A resumed or
+        repaired attempt, and a card stacked on another, check out commits an agent may have
+        written and nobody has merged, and `setup:` runs what the repository's files say: there it
+        runs without the token, and the journal says so."""
+        credential = getattr(self.sandbox, "setup_credential", None)
+        if not isinstance(credential, SetupCredential) or not self.manifest.setup:
+            return nullcontext("")
+        merged = at_base and ws.base_branch == self.manifest.base_branch
+        self._emit(ticket, "note", f"`setup:` is handed a credential minted from this machine's "
+                                   f"identity as `${credential.env}`, and nothing else is" if merged
+                   else f"`setup:` is not handed `${credential.env}`: this checkout carries "
+                        f"commits that are not on `{self.manifest.base_branch}`")
+        return lent(self.sandbox, ws) if merged else nullcontext("")
 
     def _no_mend_yet(self) -> None:
         """This call has given the builder no turn on its workspace: what the turn leaves behind
@@ -4969,9 +5026,11 @@ class JobRunner:
         it removed (`_run_setup`)."""
         from beeverforge.contracts.criteria import is_a_test_path
 
-        cause = whose(failed)
-        if cause != REPOSITORY or self._over_effort():
-            return self._unprepared(ticket, branch, str(failed), cause=cause, failed=failed)
+        # no command failed when it was the credential that stopped the job (`_run_setup`)
+        cause = whose(failed) if failed.command or failed.agent_may_follow else CREDENTIAL
+        if cause != REPOSITORY or self._over_effort() or not failed.agent_may_follow:
+            return self._unprepared(ticket, branch, str(failed), cause=cause,
+                                    failed=failed if failed.command else None)
         self._set_state(ticket, JobState.REPAIRING)
         self._emit(ticket, "note", f"the workspace could not be prepared (`{failed.command}`) — "
                                    f"the builder has one pass to repair the repository's files")
@@ -5634,6 +5693,7 @@ class JobRunner:
         what this card was lent or None: never what a previous pass of this runner was lent."""
         self._the_box_reads_the_product(ticket, ws)
         self._lent_records = self._the_records_lent(ticket)
+        self._job_tree = ws  # whose base commit the project's own rules are read at (#5)
 
     def _the_box_reads_the_product(self, ticket: Ticket, ws: Workspace) -> None:
         """WHAT WAS LENT IS OPENED FROM INSIDE THE BOX BEFORE ANY PASS IS TOLD IT IS THERE
@@ -5944,10 +6004,10 @@ class JobRunner:
         self._emit(ticket, "review", _review_said(result.review),
                    findings=len(result.review.findings),
                    detail=_review_event_detail(result.review), cost_usd=result.review.cost_usd)
+        advisory = self.manifest.review_mode != "blocking"
         attempts = 0
-        while (self.manifest.review_mode == "blocking" and result.review.decision == "rejected"
+        while (_a_review_earns_a_repair(result.review, advisory=advisory)
                and attempts < self.manifest.review_repair_max_attempts
-               and _actionable_review(result.review) and not not_a_verdict(result.review)
                and not self._over_cost_ceiling(total_cost)):
             attempts += 1
             self._set_state(ticket, JobState.REPAIRING)
@@ -6501,10 +6561,12 @@ class JobRunner:
         # THE PROJECT'S OWN SIZE RULE (#1146): a plan whose estimate is over its number is held the
         # way a SPLIT verdict is. A rule that cannot be read holds nothing — said once, and the
         # plan runs, as the pre-flight does for the same fault.
-        # READ WHERE THE JOB'S REPO REALLY IS: `ws.host_path` is the job's own checkout on this
-        # machine (a container box's `ws.path` is the in-container mount, not a path here), and
-        # `repo_path` is the shared base clone, which on a remote box is not the checkout at all.
-        read = read_size_rule(self.manifest, (ws.host_path if ws else None) or self.repo_path)
+        # FROM THE COMMIT THE JOB STARTED FROM (#5), as the planner's brief reads it — never from
+        # the working tree the agent edits, which a repair or a second pass could have rewritten.
+        with base_rules.as_the_base_has_them(
+                ws, self.manifest, getattr(self, "_profile", None),
+                otherwise=self.repo_path) as rules:
+            read = read_size_rule(self.manifest, rules)
         if read.problem:
             self._emit(ticket, "warning", f"size rule not applied — {read.problem}")
             return None
@@ -7194,6 +7256,18 @@ class JobRunner:
 
     def _build_context(self, ticket: Ticket, ws: Workspace | None = None, *,
                        sizing: bool = False) -> AgentContext:
+        """One pass's context. THE PROJECT'S RULES COME FROM THE COMMIT THE JOB STARTED FROM (#5):
+        not from the shared base clone, which can be behind the forge, and not from the job's
+        working tree, where a repair pass would read what the change itself wrote (`base_rules`).
+        When git cannot read that commit both this and `_review_constraints` fall back to the same
+        operator clone, never to the agent-writable tree, and the log says so."""
+        tree = ws.host_path if ws is not None and ws.host_path is not None else self.repo_path
+        with base_rules.as_the_base_has_them(ws, self.manifest, getattr(self, "_profile", None),
+                                             otherwise=self.repo_path) as rules:
+            return self._context_under(rules, tree, ticket, ws, sizing=sizing)
+
+    def _context_under(self, rules: Path, tree: Path, ticket: Ticket, ws: Workspace | None, *,
+                       sizing: bool) -> AgentContext:
         # The knowledge bundle is read from the JOB'S OWN CHECKOUT (`ws.host_path`), not from the
         # shared base clone — the map an agent verifies against must describe the code it is
         # looking at. And freshness is decided ONCE, on the clean initial checkout, then reused
@@ -7201,7 +7275,7 @@ class JobRunner:
         # workspace, so recomputing there would judge the bundle stale against the agent's own
         # uncommitted changes (a false positive that drops the map exactly when it is still
         # valid). `ws=None` (or a sandbox with no host-visible path) degrades to repo_path.
-        ctx = build_context(self.manifest, self.repo_path, ticket,
+        ctx = build_context(self.manifest, rules, ticket, index_path=tree,
                             knowledge_map=getattr(self, "_knowledge_map", None),
                             knowledge_path=ws.host_path if ws else None,
                             knowledge_bundle_dir=self._knowledge_bundle(

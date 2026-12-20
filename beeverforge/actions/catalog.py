@@ -28,7 +28,7 @@ import logging
 import re
 import uuid
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from datetime import timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -1214,6 +1214,8 @@ async def _scan(*, project: str, by: Actor) -> Outcome:
         return refused(INVALID, why, started=[], skipped=todo, todo=todo, running=running)
     try:
         scan_image = resolve_box_image(proj, sandbox=scan_sandbox)
+        # …and the prefix this deployment asks for its job branches is one (#742), before any card
+        namespace.job_branch_prefix()
     except ValueError as exc:
         return refused(INVALID, str(exc), started=[], skipped=todo, todo=todo, running=running)
 
@@ -1226,7 +1228,9 @@ async def _scan(*, project: str, by: Actor) -> Outcome:
     not_ready: list[str] = []
     #: …and the ones somebody took out of the queue while they were being checked
     taken_out: list[str] = []
-    from beeverforge.runtime import authorised
+    #: why a card was left for the next scan: its open pull request could not be asked about (#742)
+    unread_pull_requests: list[str] = []
+    from beeverforge.runtime import authorised, job_branch
     from beeverforge.runtime import ready as _ready
     try:
         for issue in todo:
@@ -1265,10 +1269,18 @@ async def _scan(*, project: str, by: Actor) -> Outcome:
                 taken_out.append(issue)
                 continue
             try:
+                prefix = await asyncio.to_thread(job_branch.for_a_new_job, proj, issue)
+            except job_branch.PullRequestUnread as exc:
+                log.warning("BEEVERFORGE_JOB_BRANCH_UNREAD %s#%s: %s", proj.name, issue, exc)
+                skipped.append(issue)
+                unread_pull_requests.append(str(exc))
+                continue
+            try:
                 await client.start_workflow(
                     "JobWorkflow",
                     JobParams(project=proj.name, issue=issue, sandbox=scan_sandbox,
                               image=scan_image, adjust_passes=proj.adjust_passes,
+                              branch_prefix=prefix,  # #742
                               shared_board=shared_board(proj)),  # #749
                     id=f"beeverforge-{proj.name}-{issue}", task_queue=TASK_QUEUE,
                 )
@@ -1297,12 +1309,15 @@ async def _scan(*, project: str, by: Actor) -> Outcome:
             msg += f" — {len(skipped)} left in TO-DO ({held})."
     elif turned_away or not_ready or taken_out or waiting_on_a_card or overlaps:
         msg = "Nothing was started."
+    elif unread_pull_requests:
+        msg = "Nothing was started."
     else:
         msg = "All TO-DO items are already running."
     unverified = ("" if not not_ready else
                   " Not started, not verified before the lane — each told why, or checked again "
                   "at the next pickup: " + ", ".join("#" + r.lstrip("#") for r in not_ready)
                   + ".")
+    held_said += "".join(f" {why}" for why in unread_pull_requests)
     return done(msg + away + unverified + held_said, started=started, skipped=skipped,
                 todo=todo, running=running, turned_away=turned_away, not_ready=not_ready,
                 overlaps={ref: {"behind": h.behind, "area": h.area, "unread": h.unread,
@@ -1378,6 +1393,15 @@ async def _start(*, project: str, issue: str, by: Actor, sandbox: str = "",
         return await _start_durable(found, issue, by=by, sandbox=sandbox, promote=promote,
                                     force=_said_yes(force), as_it_is=as_it_is,
                                     unverified=unverified)
+
+    from beeverforge.runtime import job_branch
+
+    try:
+        await asyncio.to_thread(job_branch.for_a_new_job, found, issue)
+    except namespace.BadJobBranchPrefix as exc:
+        return refused(INVALID, str(exc))
+    except job_branch.PullRequestUnread as exc:
+        return refused(UNAVAILABLE, str(exc))
 
     # A SHARED BOARD'S CARD IS CLAIMED BY ITS DURABLE JOB (#749). The detached `beeverforge run`
     # claims nothing, so on a board another deployment works it could work a card that deployment
@@ -1556,8 +1580,11 @@ async def _the_lane_of_a_start(client, found, issue: str, *, by: Actor,
 async def _start_durable(found, issue: str, *, by: Actor, sandbox: str, promote: bool,
                          force: bool = False, as_it_is: str = "",
                          unverified: str = "") -> Outcome:
+    import asyncio
+
     from beeverforge.adapters.sandbox.registry import durable_refusal
     from beeverforge.factory import resolve_box_image
+    from beeverforge.runtime import job_branch
     from beeverforge.runtime.claims import shared_board
     from beeverforge.runtime.temporal.io import JobParams
 
@@ -1583,10 +1610,14 @@ async def _start_durable(found, issue: str, *, by: Actor, sandbox: str, promote:
     try:
         params = JobParams(project=found.name, issue=issue, sandbox=sandbox, promote=promote,
                            image=resolve_box_image(found, sandbox=sandbox),
+                           branch_prefix=await asyncio.to_thread(  # #742
+                               job_branch.for_a_new_job, found, issue),
                            adjust_passes=found.adjust_passes,
                            shared_board=shared_board(found))  # #749
     except ValueError as exc:
         return refused(INVALID, str(exc))
+    except job_branch.PullRequestUnread as exc:
+        return refused(UNAVAILABLE, str(exc))
     bad, forced_note = await _the_lane_of_a_start(client, found, issue, by=by, force=force)
     if bad is not None:
         return bad
@@ -2759,7 +2790,7 @@ async def _recheck(*, project: str, issue: str, by: Actor) -> Outcome:
     name rather than watching a deploy that has not happened."""
     import asyncio
 
-    from beeverforge.namespace import job_branch
+    from beeverforge.runtime.job_branch import pull_request_of
     from beeverforge.runtime.temporal import TASK_QUEUE
     from beeverforge.util.causes import first_message
 
@@ -2777,7 +2808,7 @@ async def _recheck(*, project: str, issue: str, by: Actor) -> Outcome:
         return refused(INVALID, f"{proj.name} declares no deploy to watch (`post_merge_deploy`), "
                                 f"so there is nothing to check again.")
     try:
-        pr = await asyncio.to_thread(forge.pr_for_head, job_branch(issue))
+        pr, _ = await asyncio.to_thread(pull_request_of, proj, issue, forge)
         merged = bool(pr) and await asyncio.to_thread(forge.pr_merged, pr=pr)
     except Exception as exc:  # noqa: BLE001 — the forge not answering is said, not guessed
         return refused(UNAVAILABLE, f"the forge did not answer about #{issue}'s pull request "
@@ -3654,7 +3685,8 @@ async def _diagnose(*, project: str, issue: str, by: Actor) -> Outcome:
             f"A diagnosis costs an agent pass and a checkout; ask when it parks.")
 
     # THE BRANCH OF THE CHANGE THAT PARKED, as the workflow clones it (`job_branch(issue,
-    # change=params.change)`): the job says which change it is on in its park, from the second on.
+    # change=params.change)`): the job says which change it is on in its park, from the second on,
+    # and the prefix it was started under when that is not the product's own (#742).
     try:
         change = int(act.get("change") or 0)
     except (TypeError, ValueError):
@@ -3666,7 +3698,8 @@ async def _diagnose(*, project: str, issue: str, by: Actor) -> Outcome:
                                  note=diagnosis.with_the_whole_cause(
                                      str(act.get("note") or ""),
                                      await _the_whole_failure_of(client, found.name, ref)),
-                                 branch=job_branch(ref, change=change))
+                                 branch=job_branch(ref, change=change,
+                                                   prefix=str(act.get("branch_prefix") or "")))
     if ho is None:
         return refused(
             FAILED,
@@ -9631,8 +9664,8 @@ async def _delivered_by_a_later_run(proj, tracker, board, issue: str, *,
 
     from beeverforge.contracts.refs import canonical_ref
     from beeverforge.lifecycle import CardEvent, reading
-    from beeverforge.namespace import job_branch
     from beeverforge.runtime import later_deploy
+    from beeverforge.runtime.job_branch import pull_request_of
     from beeverforge.util.causes import first_message
 
     ref = canonical_ref(issue)
@@ -9652,7 +9685,7 @@ async def _delivered_by_a_later_run(proj, tracker, board, issue: str, *,
     if watch is None:
         return {**out, "why": "the project declares no deploy to watch"}
     try:
-        pr = await asyncio.to_thread(forge.pr_for_head, job_branch(ref))
+        pr, _ = await asyncio.to_thread(pull_request_of, proj, ref, forge)
         merge = await asyncio.to_thread(forge.merge_commit_sha, pr=pr) if pr else None
     except Exception as exc:  # noqa: BLE001 — said; looked at again next round
         return {**out, "why": f"the forge did not answer about its pull request "
@@ -12780,7 +12813,8 @@ def previews_opened_as(by: Actor):
 
 
 async def _onboard(*, project: str, by: Actor, sources: object = None, with_preview: bool = False,
-                   sandbox: str = "", skip_context: bool = False) -> Outcome:
+                   sandbox: str = "", skip_context: bool = False,
+                   estimate: bool = False, resume: bool = False) -> Outcome:
     """Onboard a project's repositories — `beeverforge onboard` as a row (#237).
 
     Per repository, the registry's own and every one of `sources`: clone and read it, propose its
@@ -12797,6 +12831,14 @@ async def _onboard(*, project: str, by: Actor, sources: object = None, with_prev
     are far longer than a request may be held open. Either way every step is journaled, where
     `/api/jobs/<project>/onboard/events` reads it, each event stamped with its run's own mark
     (`data.run`): the journal keeps every onboarding the project had, under the one handle.
+
+    `estimate` STARTS NOTHING (#215): it answers the repositories and what the agent passes may
+    cost, for a person to read before they ask. The ask itself is the consent, as it was, and the
+    run records who gave it beside that estimate. Anything but true or false is refused before
+    this runs (`_check_params`): a word read as false would start the spending it asked about.
+
+    `resume` GOES ON FROM WHAT AN EARLIER RUN LEFT OPEN: what has its pull request open is skipped
+    and named in `data.skipped`, where a plain second ask proves and backfills it again.
 
     ONE FLIGHT PER PROJECT (`onboard.workflow_id`): a second ask while one runs is refused by the
     engine as already started, and this answers the same handle, `joined`. Asked again once it has
@@ -12834,12 +12876,22 @@ async def _onboard(*, project: str, by: Actor, sources: object = None, with_prev
         return refused(INVALID, f"{found.name} names no repository in its registry entry and no "
                                 f"source was given — there is nothing to onboard. Nothing was "
                                 f"done.", project=found.name)
+    if estimate:
+        costs = await asyncio.to_thread(onboard.agent_cost, found, repos,
+                                        skip_context=skip_context is True, resume=resume)
+        return done(f"onboarding {found.name} opens a pull request on: {', '.join(repos)}. The "
+                    f"agent passes: {costs.sentence()}. Nothing was started.",
+                    project=found.name, state=onboard.ESTIMATED, handle=None, joined=False,
+                    repositories=repos, expected={**asdict(costs),
+                                                  "said": costs.sentence()},
+                    repos=None, context=None, run=None)
     box_kind = (sandbox or "").strip().lower() or default_sandbox()
     if onboard.here() is not None:
         document = await asyncio.to_thread(
             onboard.onboard_the_product, found, repos=repos, with_preview=with_preview is True,
             sandbox=box_kind, skip_context=skip_context is True,
-            create_context=onboard.through_product_init(by), open_preview=previews_opened_as(by))
+            create_context=onboard.through_product_init(by), open_preview=previews_opened_as(by),
+            approved_by=by.display or by.id, resume=resume)
         return done(document["detail"], state=onboard.ONBOARDED, handle=None, joined=False,
                     repositories=repos, **document)
     # A BOX THE WORKER CANNOT PROVE IN IS REFUSED HERE, as `box_prove` refuses it: every repository
@@ -12865,7 +12917,7 @@ async def _onboard(*, project: str, by: Actor, sources: object = None, with_prev
         await client.start_workflow(
             "OnboardWorkflow",
             OnboardInput(project=found.name, sources=repos, with_preview=with_preview is True,
-                         sandbox=box_kind, skip_context=skip_context is True,
+                         sandbox=box_kind, skip_context=skip_context is True, resume=resume,
                          asked_by=by.id, display=by.display, via=by.via,
                          scopes=None if by.scopes is None else sorted(by.scopes)),
             id=handle, task_queue=TASK_QUEUE, execution_timeout=onboard.ONBOARD_FLIGHT)
@@ -14509,8 +14561,8 @@ def _the_context_step(name: str) -> dict | None:
     seed that failed once is finished by the next run (review of #106). A failure is said and
     never raised: the registration before it is worth keeping. Moved from `beeverforge project
     init` with the command (#741)."""
-    from beeverforge.adapters.forge.base import RepositoryCreatingForge
     from beeverforge.adapters.forge.registry import build_forge
+    from beeverforge.contracts.forge_capabilities import can
     from beeverforge.product.onboard import seed_context_repository
     from beeverforge.registry import ProjectRegistry
 
@@ -14518,7 +14570,7 @@ def _the_context_step(name: str) -> dict | None:
     try:
         project = ProjectRegistry().get(name)
         forge = build_forge(project)
-        if not isinstance(forge, RepositoryCreatingForge):
+        if not can(forge, "create_repository"):
             return None
         created, where = seed_context_repository(project, docs, sources=[name])
         there = where or forge.clone_url(docs)
@@ -16911,7 +16963,7 @@ CATALOG: dict[str, ActionSpec] = {
             run=_onboard,
             refuses=(INVALID, NOT_FOUND, UNAVAILABLE, FAILED),
             required=("project",),
-            optional=("sources", "with_preview", "sandbox", "skip_context"),
+            optional=("sources", "with_preview", "sandbox", "skip_context", "estimate", "resume"),
             params={"sources": "the product's other repositories, comma-separated, each named as "
                                "this project's forge names one — the registry's own is always "
                                "included",
@@ -16920,7 +16972,11 @@ CATALOG: dict[str, ActionSpec] = {
                     "sandbox": "which box proves each repository — default: the one this "
                                "deployment runs",
                     "skip_context": "only the source repositories — leave the context "
-                                    "repository and its backfill for later"},
+                                    "repository and its backfill for later",
+                    "estimate": "start nothing — answer the repositories and what the agent "
+                                "passes may cost",
+                    "resume": "skip each repository whose onboarding pull request is open, and "
+                              "the backfill when the context's is"},
         ),
         ActionSpec(
             name="onboard_status",

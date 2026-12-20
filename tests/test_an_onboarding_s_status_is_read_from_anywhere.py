@@ -143,7 +143,7 @@ def test_a_project_never_onboarded_is_an_answer_and_not_a_refusal(registered):
 
 def test_a_record_written_before_the_passes_were_counted_is_read(registered):
     with _job(registered).running() as run:
-        del run.said["spend"]
+        del run.said["spend"], run.said["expected"]
         run.end(job.DONE, "onboarded")
 
     read = _status(registered.name)

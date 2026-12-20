@@ -208,6 +208,14 @@ file and switches four things on:
    commands and the harness's version rather than an image digest, and says out loud that it is the
    weaker of the two proofs.
 
+**Amended 2026-12-19 (#497): a host harness upgrade is re-checked, not re-proven.** On this runtime
+the harness is the machine's own CLI, and an upgrade changes the proof's `toolchain` line without
+touching the client's `setup:` or `validate:` results. When that line is the only fact that moved,
+the freshness check re-runs only the harness stations (`harness`, `harness auth`, `harness
+answer`, `network`) and refreshes the proof in place when they pass; ADR-0037 D5 carries the
+failure, unreadable and other-moved-fact rules. This keeps a one-patch CLI update from costing an
+hour of held floor on the runtime whose whole point is that it needs no operator.
+
 ## What this does NOT mean
 
 - **Not that compose or the cloud lose anything.** No row of theirs is edited. `fargate` and its

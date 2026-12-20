@@ -200,11 +200,18 @@ def _git(repo: Path | str, args: list[str], *,
 
 def _as_the_owner(repo: Path | str, args: list[str], timeout: int) -> subprocess.CompletedProcess:
     """`_git`'s call, with a refusal as git's exit 128 and its cause and remedy as the words."""
+    from beeverforge.adapters.sandbox.worktree import _scrubbed_env
+
     try:
         # hooks off (#182, #384's review): the knowledge refresh reads the shared repo cache's
-        # history through here, and a pass can write that cache's hooks
-        return gitowner.run_git(repo, args, timeout=timeout,
-                                options=[*gitpin.HOOKLESS, "-c", "core.quotePath=false"])
+        # history through here, and a pass can write that cache's hooks. In the workload's
+        # scrubbed environment (#400): `log.showSignature` and `gpg.program` in a configuration a
+        # job wrote would otherwise run it with the worker's credentials.
+        with gitowner.running_as_owner(str(repo)) as (at, how):
+            return subprocess.run(
+                ["git", *gitpin.HOOKLESS, "-c", "core.quotePath=false", "-C", at, *args],
+                capture_output=True, text=True, timeout=timeout, check=False,
+                **{"env": _scrubbed_env(), **how})
     except gitowner.Refused as exc:
         return subprocess.CompletedProcess(args, 128, "", str(exc))
 

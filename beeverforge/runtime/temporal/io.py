@@ -157,6 +157,12 @@ class JobParams(BaseModel):
     #: environment may name another. A history that predates the field reads False, and replays
     #: without a claim, as it ran.
     shared_board: bool = False
+    #: THE PREFIX OF THIS JOB'S BRANCH (#742), stamped by whoever starts the job
+    #: (`job_branch.for_a_new_job`), for `language`'s reason: the workflow may not read the
+    #: environment, and a setting changed while this job's pull request is open must not move the
+    #: branch its repairs push to. "" is the product's own, which is what a history that predates
+    #: the field worked under. Handed to every pass, beside `change`.
+    branch_prefix: str = ""
 
     def traits(self) -> BoxTraits:
         """What the WORKFLOW may ask about this job's box, with no I/O: the stamped traits, else the
@@ -194,6 +200,8 @@ class RunJobInput(BaseModel):
     #: first run.
     another_pass: str = ""
     change: int = 0
+    #: `JobParams.branch_prefix` (#742): with `change`, the name of the branch this run works on
+    branch_prefix: str = ""
     #: WHAT AN EARLIER ATTEMPT OF THIS JOB WROTE IN ITS OUTBOX (T7): the documents the card
     #: delivers into the context repository, carried by a pause or a hold and written back into
     #: the next attempt's outbox before its builder runs — a pause loses none of them. Empty on a
@@ -389,6 +397,8 @@ class CiRepairInput(BaseModel):
     attempt: int = 0
     #: which change of the card the pull request is (#448 slice 4) — it names the branch
     change: int = 0
+    #: `JobParams.branch_prefix` (#742), the other half of that name
+    branch_prefix: str = ""
 
 
 class AdjustedInput(BaseModel):
@@ -439,6 +449,8 @@ class AdjustInput(BaseModel):
     by: str = ""
     #: which change of the card the pull request is (#448 slice 4) — it names the branch
     change: int = 0
+    #: `JobParams.branch_prefix` (#742), the other half of that name
+    branch_prefix: str = ""
 
 
 class AnswerThreadsInput(BaseModel):
@@ -471,6 +483,8 @@ class ReviewPassInput(BaseModel):
     attempt: int = 1
     #: which change of the card the pull request is (#448 slice 4) — it names the branch
     change: int = 0
+    #: `JobParams.branch_prefix` (#742), the other half of that name
+    branch_prefix: str = ""
     #: WHAT THE FIRST MERGE DECISION READ (`RunResult.decision_inputs`, K8 of the call of
     #: 2026-12-11): handed to the re-review so it asks the same `should_auto_merge` on its new
     #: verdict. `None` — a history from before it — decides nothing again.
@@ -1386,6 +1400,8 @@ class OnboardInput(BaseModel):
     with_preview: bool = False
     sandbox: str = "container"
     skip_context: bool = False
+    #: skip what an earlier onboarding left open (#215)
+    resume: bool = False
     asked_by: str = ""
     display: str = ""
     via: str = ""
