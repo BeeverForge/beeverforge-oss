@@ -15,11 +15,13 @@ every job branch was `beeverforge/<card>`. `BEEVERFORGE_JOB_BRANCH_PREFIX=featur
 
 from __future__ import annotations
 
+import ast
 import asyncio
 import os
 import subprocess
 import sys
 from datetime import timedelta
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -43,6 +45,7 @@ from beeverforge.runtime.temporal.workflow import JobWorkflow
 from tests.test_a_project_runs_only_as_many_cards_as_its_lane import button  # noqa: F401
 from tests.test_a_projects_lane_is_its_own_and_nothing_bypasses_it import (  # noqa: F401
     command_line,
+    spawned,
     start,
 )
 from tests.test_the_box_hands_its_outcomes_back import (  # noqa: F401
@@ -52,6 +55,7 @@ from tests.test_the_box_hands_its_outcomes_back import (  # noqa: F401
 )
 from tests.test_whatever_the_roles_cite_can_be_opened import _git as _git_in
 from tests.test_whatever_the_roles_cite_can_be_opened import git_bed, records  # noqa: F401
+from tests.the_tree_read_once import parsed
 
 SETTING = namespace.JOB_BRANCH_PREFIX_ENV
 BAD = ["feature/", "Feature", "1feature", "..", "feat.ure", "fea ture", "-feature", "_feature",
@@ -88,10 +92,10 @@ def _project(**more) -> Project:
                    tracker=ProviderRef(kind="github", repo="o/acme"), **more)
 
 
-def _its_pull_request_opened_from(project, branch: str) -> str:
+def _its_pull_request_opened_from(project, branch: str, *, needs_person: bool = True) -> str:
     """A card whose job opened a pull request from `branch`, through the door the worker uses."""
     card = _a_card_the_box_is_working(project)
-    result = _handed(HandedBack(state=JobState.PR_OPEN, needs_person=True))
+    result = _handed(HandedBack(state=JobState.PR_OPEN, needs_person=needs_person))
     result.branch, result.pr_url = branch.format(card=card), f"https://x/pr/{card}"
     act._the_worker_applies("acme", card, "handed-back-run-1", result)  # noqa: SLF001
     return card
@@ -264,6 +268,30 @@ async def test_the_scan_button_starts_nothing_and_says_why(button, monkeypatch):
     assert client.launched == []
 
 
+async def test_a_detached_start_is_refused_in_a_sentence(start, spawned, monkeypatch):
+    start([])
+    monkeypatch.setenv(SETTING, "Feature/")
+
+    out = await actions.perform("start", by=actions.SYSTEM, project="tar", issue="58",
+                                durable=False, sandbox="container")
+
+    assert out.code == actions.INVALID and SETTING in out.message
+    assert spawned == []
+
+
+async def test_a_detached_start_whose_pull_request_cannot_be_asked_about_is_refused(
+        start, forge, spawned, monkeypatch):
+    start([])
+    forge(unread=True)
+    monkeypatch.setenv(SETTING, "feature")
+
+    out = await actions.perform("start", by=actions.SYSTEM, project="tar", issue="58",
+                                durable=False, sandbox="container")
+
+    assert out.code == actions.UNAVAILABLE and "`beeverforge/58`" in out.message
+    assert spawned == []
+
+
 def test_the_command_line_ends_in_a_sentence(command_line, monkeypatch):
     from beeverforge.runtime.temporal import starter
 
@@ -424,6 +452,23 @@ def test_a_pull_request_from_before_the_record_kept_its_branch_is_found_under_ou
     assert job_branch.for_a_new_job(deployment, "7") == ""
 
 
+def test_a_telling_of_the_pull_request_does_not_erase_the_branch_its_job_opened_from(
+        deployment, forge, monkeypatch):
+    from beeverforge.lifecycle import CardEvent, transition
+    from beeverforge.lifecycle.handed_back import gate_event
+
+    card = _its_pull_request_opened_from(deployment, "feature/{card}", needs_person=False)
+    pr_url = f"https://x/pr/{card}"
+    transition(deployment, card, CardEvent.PR_OPENED, by="the workflow",
+               facts={"pr_url": pr_url, "review": "", "needs_person": True, "note": "",
+                      "preview_url": ""}, event_id=gate_event(pr_url))
+    monkeypatch.setenv(SETTING, "task")
+    asked = forge({f"feature/{card}": pr_url})
+
+    assert job_branch.for_a_new_job(deployment, card) == "feature"
+    assert asked.asked == [(f"feature/{card}", "")]
+
+
 def test_a_card_whose_record_cannot_be_read_keeps_the_job_alive(deployment, monkeypatch):
     """A store that cannot be built for the card's record is a record that cannot be read, not a
     failed job: telemetry that cannot be written does not touch the work it measures."""
@@ -533,6 +578,52 @@ async def test_the_job_hands_its_prefix_to_the_run_the_repair_the_adjust_and_the
     handed = [*runs, *bed._REPAIRS, *bed._ADJUSTS, *bed._READS]  # noqa: SLF001
     assert {type(i) for i in handed} == {RunJobInput, CiRepairInput, AdjustInput, ReviewPassInput}
     assert {i.branch_prefix for i in handed} == {"feature"}
+
+
+def test_no_pass_or_workflow_reads_the_job_branch_setting():
+    root = Path(__file__).resolve().parent.parent
+    offenders = []
+    for rel in ("beeverforge/runtime/temporal/workflow.py",
+                "beeverforge/runtime/temporal/activities.py",
+                "beeverforge/orchestrator/machine.py",
+                "beeverforge/runtime/boxed_job.py"):
+        for node in ast.walk(parsed(root / rel)):
+            if isinstance(node, ast.Name) and node.id in (
+                    "job_branch_prefix", "JOB_BRANCH_PREFIX_ENV"):
+                offenders.append(f"{rel}:{node.lineno} {node.id}")
+            elif isinstance(node, ast.Attribute) and node.attr in (
+                    "job_branch_prefix", "JOB_BRANCH_PREFIX_ENV"):
+                offenders.append(f"{rel}:{node.lineno} {node.attr}")
+            elif (isinstance(node, ast.Constant) and isinstance(node.value, str)
+                    and "BEEVERFORGE_JOB_BRANCH_PREFIX" in node.value):
+                offenders.append(f"{rel}:{node.lineno} {node.value[:60]}")
+    assert not offenders, offenders
+
+
+@pytest.mark.whole_tree
+def test_every_pass_a_job_is_handed_and_every_runner_built_carries_the_prefix():
+    root = Path(__file__).resolve().parent.parent
+    missing, sites = [], []
+    for path in sorted((root / "beeverforge").rglob("*.py")):
+        for node in ast.walk(parsed(path)):
+            if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)):
+                continue
+            name = node.func.id
+            where = f"{path.relative_to(root)}:{node.lineno}"
+            if name in ("CiRepairInput", "AdjustInput", "ReviewPassInput", "JobParams"):
+                sites.append(where)
+                if "branch_prefix" not in {kw.arg for kw in node.keywords}:
+                    missing.append(f"{where} {name} has no branch_prefix")
+            elif name == "build_runner":
+                sites.append(where)
+                carried = any(kw.arg is None and isinstance(kw.value, ast.Call)
+                              and isinstance(kw.value.func, ast.Name)
+                              and kw.value.func.id == "_of_the_change"
+                              for kw in node.keywords)
+                if "branch_prefix" not in {kw.arg for kw in node.keywords} and not carried:
+                    missing.append(f"{where} build_runner has no branch_prefix")
+    assert len(sites) >= 12, f"the scan found only {sites} — it is looking at the wrong tree"
+    assert not missing, missing
 
 
 def test_a_pass_past_its_limit_parks_on_the_branch_the_job_works_on():
@@ -766,6 +857,33 @@ def test_a_forge_that_could_not_say_is_not_a_card_with_no_pull_request(deploymen
     monkeypatch.setenv(SETTING, "feature")
 
     assert job_branch.pull_request_of(deployment, "7", _Forge(unread=True))[0] is None
+
+
+@pytest.mark.whole_tree
+def test_every_other_reader_of_a_cards_pull_request_asks_that_one_function():
+    root = Path(__file__).resolve().parent.parent
+    allowed = {root / "beeverforge" / rel for rel in (
+        "onboarding/propose_manifest.py", "orchestrator/machine.py",
+        "product/authoring.py", "runtime/job_branch.py")}
+    direct = []
+    for path in sorted((root / "beeverforge").rglob("*.py")):
+        for node in ast.walk(parsed(path)):
+            if (isinstance(node, ast.Attribute) and node.attr == "pr_for_head"
+                    and path not in allowed):
+                direct.append(f"{path.relative_to(root)}:{node.lineno}")
+    assert not direct, direct
+    readers = ("actions/catalog.py", "preview/demand.py", "preview/siblings.py",
+               "runtime/card_state.py", "runtime/test_evidence.py",
+               "runtime/temporal/activities.py")
+    missing = []
+    for rel in readers:
+        found = any(
+            isinstance(node, ast.Name) and node.id == "pull_request_of"
+            or isinstance(node, ast.Attribute) and node.attr == "pull_request_of"
+            for node in ast.walk(parsed(root / "beeverforge" / rel)))
+        if not found:
+            missing.append(rel)
+    assert not missing, missing
 
 
 def test_the_readers_ask_through_that_one_function(deployment, monkeypatch):

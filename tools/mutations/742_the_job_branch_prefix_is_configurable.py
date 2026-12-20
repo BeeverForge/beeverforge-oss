@@ -280,4 +280,73 @@ MUTATIONS = [
      "beside ours\n",
      "        pass\n",
      T + "test_a_record_is_credited_to_the_card_whose_branch_added_it"),
+    ("a detached start starts a card whose pull request cannot be asked about",
+     "beeverforge/actions/catalog.py",
+     "    from beeverforge.runtime import job_branch\n\n"
+     "    try:\n"
+     "        await asyncio.to_thread(job_branch.for_a_new_job, found, issue)\n"
+     "    except namespace.BadJobBranchPrefix as exc:\n"
+     "        return refused(INVALID, str(exc))\n"
+     "    except job_branch.PullRequestUnread as exc:\n"
+     "        return refused(UNAVAILABLE, str(exc))\n\n"
+     "    # A SHARED BOARD'S CARD IS CLAIMED BY ITS DURABLE JOB (#749). The detached "
+     "`beeverforge run`\n",
+     "    from beeverforge.runtime import job_branch\n\n"
+     "    # A SHARED BOARD'S CARD IS CLAIMED BY ITS DURABLE JOB (#749). The detached "
+     "`beeverforge run`\n",
+     T + "test_a_detached_start_whose_pull_request_cannot_be_asked_about_is_refused"),
+    ("a later telling of the pull request erases the branch its job opened from",
+     "beeverforge/runtime/job_branch.py",
+     "            if not branch and \"job_state\" not in facts:\n"
+     "                continue\n",
+     "            if False:\n"
+     "                continue\n",
+     T + "test_a_telling_of_the_pull_request_does_not_erase_the_branch_its_job_opened_from"),
+    ("a pass input built in the package carries no branch prefix",
+     "beeverforge/runtime/temporal/workflow.py",
+     "                        branch_prefix=params.branch_prefix,\n"
+     "                        source=REVIEW_THREAD",
+     "                        source=REVIEW_THREAD",
+     T + "test_every_pass_a_job_is_handed_and_every_runner_built_carries_the_prefix"),
+    ("a job params built in the package carries no branch prefix",
+     "beeverforge/runtime/temporal/activities.py",
+     "                          branch_prefix=prefix,\n",
+     "",
+     T + "test_every_pass_a_job_is_handed_and_every_runner_built_carries_the_prefix"),
+    ("a runner built in the package carries no branch prefix",
+     "beeverforge/cli.py",
+     "build_runner(view, issue, sandbox=sandbox, image=image, branch_prefix=prefix,\n",
+     "build_runner(view, issue, sandbox=sandbox, image=image,\n",
+     T + "test_every_pass_a_job_is_handed_and_every_runner_built_carries_the_prefix"),
+    ("a running cards serial paths look under the product's name only",
+     "beeverforge/runtime/temporal/activities.py",
+     "            pr, _ = await asyncio.wait_for(\n"
+     "                asyncio.to_thread(job_branch.pull_request_of, project, ref.lstrip(\"#\"), forge),\n"
+     "                timeout=30)\n",
+     "            pr = await asyncio.wait_for(\n"
+     "                asyncio.to_thread(lambda: forge.pr_for_head(f\"beeverforge/{ref}\")),\n"
+     "                timeout=30)\n",
+     T + "test_every_other_reader_of_a_cards_pull_request_asks_that_one_function"),
+    ("a card waited on as a prerequisite looks under the product's name only",
+     "beeverforge/runtime/temporal/activities.py",
+     "                url, _ = await asyncio.to_thread(job_branch.pull_request_of, project, spelled,\n"
+     "                                                 forge)\n",
+     "                url = forge.pr_for_head(f\"beeverforge/{spelled}\")\n",
+     T + "test_every_other_reader_of_a_cards_pull_request_asks_that_one_function"),
+    ("a recheck looks under the product's name only",
+     "beeverforge/actions/catalog.py",
+     "        pr, _ = await asyncio.to_thread(pull_request_of, proj, issue, forge)\n",
+     "        pr = forge.pr_for_head(f\"beeverforge/{issue}\")\n",
+     T + "test_every_other_reader_of_a_cards_pull_request_asks_that_one_function"),
+    ("a delivery read through a later deploy looks under the product's name only",
+     "beeverforge/actions/catalog.py",
+     "        pr, _ = await asyncio.to_thread(pull_request_of, proj, ref, forge)\n",
+     "        pr = forge.pr_for_head(f\"beeverforge/{ref}\")\n",
+     T + "test_every_other_reader_of_a_cards_pull_request_asks_that_one_function"),
+    ("a pass or workflow reads the deployment's setting itself",
+     "beeverforge/runtime/temporal/workflow.py",
+     "    branch = job_branch(params.issue, change=params.change, prefix=params.branch_prefix)\n",
+     "    branch = job_branch(params.issue, change=params.change, prefix=__import__(\"os\")\n"
+     "                       .environ.get(\"BEEVERFORGE_JOB_BRANCH_PREFIX\", \"\"))\n",
+     T + "test_no_pass_or_workflow_reads_the_job_branch_setting"),
 ]

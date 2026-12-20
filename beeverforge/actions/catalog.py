@@ -1394,6 +1394,15 @@ async def _start(*, project: str, issue: str, by: Actor, sandbox: str = "",
                                     force=_said_yes(force), as_it_is=as_it_is,
                                     unverified=unverified)
 
+    from beeverforge.runtime import job_branch
+
+    try:
+        await asyncio.to_thread(job_branch.for_a_new_job, found, issue)
+    except namespace.BadJobBranchPrefix as exc:
+        return refused(INVALID, str(exc))
+    except job_branch.PullRequestUnread as exc:
+        return refused(UNAVAILABLE, str(exc))
+
     # A SHARED BOARD'S CARD IS CLAIMED BY ITS DURABLE JOB (#749). The detached `beeverforge run`
     # claims nothing, so on a board another deployment works it could work a card that deployment
     # holds: refused here, before anything is spawned, in the sentence the CLI says too.

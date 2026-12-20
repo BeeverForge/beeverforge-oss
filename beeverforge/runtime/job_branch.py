@@ -49,9 +49,14 @@ def recorded_prefix(project, card: str) -> str:
                         getattr(project, "name", "?"), spelled, str(exc)[:160])
             return ""
         for row in reversed(getattr(history, "rows", ()) or ()):
-            if str(getattr(row, "event", "") or "") == "pr_opened":
-                prefix, slash, _ = str((row.facts or {}).get(BRANCH) or "").partition("/")
-                return prefix if slash else ""
+            if str(getattr(row, "event", "") or "") != "pr_opened":
+                continue
+            facts = row.facts or {}
+            branch = str(facts.get(BRANCH) or "")
+            if not branch and "job_state" not in facts:
+                continue
+            prefix, slash, _ = branch.partition("/")
+            return prefix if slash else ""
     return ""
 
 
