@@ -29,7 +29,19 @@ served tree keeps it as it is while a marked worktree still stands on disk, sayi
 `BEEVERFORGE_CACHE_HELD`. Git deletes the marker with the admin directory on `worktree remove` and
 `prune`, and a marker older than its bound (`gitworktrees.JOB_MARKER_MAX_AGE`: a day, or the
 configured job ceiling plus a margin when that is longer) stops holding, said as
-`BEEVERFORGE_CACHE_HOLD_EXPIRED`. A held key is served at its old commit until then.
+`BEEVERFORGE_CACHE_HOLD_EXPIRED`.
+
+A KEY HAS TWO SERVED PLACES, SO OVERLAPPING JOBS CANNOT HOLD IT FOR EVER (#93). Each hold is
+bounded, and the holds together were not: with two jobs at once one always stood on the tree while
+there was work waiting, and the manifest read from it stayed at the commit it had when the work
+began. Measured with 40 jobs of 10 to 60 minutes waiting (`tools/measure_how_long_a_key_is_held.py`,
+virtual time, the real cache and box): the last jobs were handed a tree the base had moved past
+587 minutes before with two at once, 375 with three and 125 with eight. So a sync that finds
+`<root>/<key>` held publishes at `<root>/.beside/<key>` and answers that. The next jobs start there
+and the first place drains; with both held the newer one is answered, so the other still drains.
+The same runs then gave 0, 25 and 31 minutes, and no tree can be behind for longer than the jobs
+already on it run. The sparse cache keeps one place: a product turn holds it for minutes, and its
+views name the place they stand on.
 
 THE CREDENTIAL NEVER RESTS IN THE CHECKOUT. `git clone <url-with-token>` persists that URL in
 `.git/config`, and agents DO run over this cache — the pre-flight sizer explores it. A sizer reads
@@ -37,8 +49,8 @@ ticket text, which anyone able to file an issue can write, so a ticket instructi
 `.git/config` and repeat what it finds would exfiltrate a live App token into a public comment. So
 `origin` is rewritten to the tokenless URL immediately after cloning, and every later fetch passes
 the credentialed URL as an argument instead — which git does not persist. (The Slack bot already
-scrubbed for exactly this reason; the cache had not.) Snapshots hardlink the master's config, so
-they inherit the scrubbed remote.
+scrubbed for exactly this reason; the cache had not.) A snapshot's config is a copy of the
+master's, so it names the scrubbed remote too.
 """
 
 from __future__ import annotations
@@ -50,9 +62,10 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import time
 import uuid
-from collections.abc import Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 
 from beeverforge import gitcredential, gitowner, gitpin
@@ -114,11 +127,22 @@ _LINKLESS_ROOTS: set[str] = set()
 #: Where a sparse master remembers what its cone left out, so an unmoved turn can say it without
 #: listing the tree again.
 _LEFT_OUT_FILE = "beeverforge-left-out"
+#: Written into a master's `.git` once this version cloned it. A snapshot copies its configuration
+#: (#400), and a master without this mark may have shared it before that, even if a later rewrite
+#: of the file (by rename, as git does) broke the hardlink and left a job's keys behind.
+_OWN_CONFIGURATION_MARK = "beeverforge-own-configuration"
+#: Working-tree files git reads as configuration. They are copied into a snapshot, never linked:
+#: written in place in the served tree they would otherwise name a filter or an LFS address for
+#: the master's next reset (#400).
+_WORKTREE_CONFIGURATION = frozenset({".gitattributes", ".lfsconfig"})
 
 _MASTERS_DIRNAME = ".masters"
 _STAGING_DIRNAME = ".staging"
 _TRASH_DIRNAME = ".trash"
 _LOCKS_DIRNAME = ".locks"
+#: A key's second served place, used while jobs stand on the first (#93). The directory's own name
+#: stays the key, which is what a log, a worktree's path and a person read.
+_BESIDE_DIRNAME = ".beside"
 #: Where a sparse key remembers when it was last brought up, for which branch and over which
 #: commit: the freshness window of `SparseRepoCache` (#369). Beside the locks, so every process on
 #: the root reads it.
@@ -152,6 +176,18 @@ def _key_lock(root: Path, key: str) -> FileLock:
     return FileLock(Path(root) / _LOCKS_DIRNAME / f"{key}.lock")
 
 
+def served_places(root: Path, key: str) -> tuple[Path, Path]:
+    """Where `key` may be served from: its own place, then the one used while jobs stand on that
+    (#93)."""
+    return Path(root) / key, Path(root) / _BESIDE_DIRNAME / key
+
+
+def served_lock(served: Path) -> FileLock:
+    """The key's lock for a checkout at either of its places."""
+    root = served.parent
+    return _key_lock(root.parent if root.name == _BESIDE_DIRNAME else root, served.name)
+
+
 def _scrub(text: str) -> str:
     """A token must never reach a log line — the whole point of an error string is to be pasted
     somewhere."""
@@ -167,20 +203,23 @@ def _scrub_remote(path: Path, clone_url: str) -> None:
         _git(gitpin.pinned(["remote", "set-url", "--", "origin", public]), cwd=path)
 
 
-def _git(args: list[str], cwd: Path | None = None,
-         env: dict[str, str] | None = None) -> tuple[int, str]:
+def _git(args: list[str], cwd: Path | None = None, env: dict[str, str] | None = None,
+         base: Mapping[str, str] | None = None) -> tuple[int, str]:
     # The credential prompt is off, merged last so neither the caller nor the process turns it
     # back on: a call with no credential would wait on `Username for ...` at the terminal, and
     # the worker until the timeout.
     p = subprocess.run(["git", *gitpin.HOOKLESS, *args], cwd=cwd, capture_output=True, text=True,
-                       timeout=_GIT_TIMEOUT, env={**os.environ, **(env or {}),
+                       timeout=_GIT_TIMEOUT, env={**(os.environ if base is None else base),
+                                                  **(env or {}),
                                                   "GIT_TERMINAL_PROMPT": "0",
                                                   "GCM_INTERACTIVE": "never"})
     return p.returncode, (p.stdout or "") + (p.stderr or "")
 
 
 def _head(path: Path) -> str:
-    rc, out = _git(["rev-parse", "HEAD"], cwd=path)
+    from beeverforge.adapters.sandbox.worktree import _scrubbed_env
+
+    rc, out = _git(["rev-parse", "HEAD"], cwd=path, base=_scrubbed_env())
     return out.strip() if rc == 0 else ""
 
 
@@ -219,7 +258,16 @@ def _is_object_name(text: str) -> bool:
 
 
 def _worktree_dirty(path: Path) -> bool:
-    rc, out = _git(["status", "--porcelain"], cwd=path)
+    """Whether anything in `path` differs from its commit.
+
+    IN THE ENVIRONMENT A JOB HAS, NOT THE WORKER'S (#400). On the worktree box the jobs of a project
+    write in the served tree's git directory, and `status` runs the filters its configuration
+    names. `core.fsmonitor` is off (empty: before git 2.36 `false` is a program's name), because
+    the program named there also answers what changed."""
+    from beeverforge.adapters.sandbox.worktree import _scrubbed_env
+
+    rc, out = _git(["-c", "core.fsmonitor=", "status", "--porcelain"], cwd=path,
+                   base=_scrubbed_env())
     return rc != 0 or bool(out.strip())
 
 
@@ -254,12 +302,37 @@ def does_not_answer(clone_url: str) -> str:
     return "" if rc == 0 else (out.strip() or f"git answered {rc}")
 
 
+@contextlib.contextmanager
+def _a_configuration_of_its_own() -> Iterator[dict[str, str]]:
+    """The cache's forge door: the workload's scrubbed environment with no user or system git or
+    ssh configuration in reach, as `host_push._own_configuration_only` gives a push (#400).
+
+    A URL CARRYING THE PLATFORM'S CREDENTIAL REACHES THE FORGE AND NOTHING AN EARLIER JOB WROTE IN
+    THE USER'S OR THE SYSTEM'S GIT CONFIGURATION (#744): an `insteadOf` there cannot rewrite it,
+    and a helper there cannot be asked. Deployment entries set through `GIT_CONFIG_COUNT` stay:
+    they are the environment's, not a file."""
+    from beeverforge.adapters.sandbox.host_push import _own_configuration_only
+
+    scratch = Path(tempfile.mkdtemp(prefix="beeverforge-cache-"))
+    try:
+        yield _own_configuration_only(scratch)
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+
+
 def _the_remotes_head(clone_url: str) -> tuple[int, str]:
-    """`ls-remote`'s answer. A refusal is one more trouble here: the clone that follows says it."""
+    """`ls-remote`'s answer. A refusal is one more trouble here: the clone that follows says it.
+
+    A URL carrying the platform's credential reads no user or system git configuration (#400)."""
     try:
         with gitowner.upload_pack(clone_url) as served:
-            rc, out = _git(gitpin.pinned(["ls-remote", "--symref", *served, "--", clone_url,
-                                          "HEAD"]), env=gitcredential.forge_env(clone_url))
+            args = gitpin.pinned(["ls-remote", "--symref", *served, "--", clone_url, "HEAD"])
+            if gitcredential.carries_credential(clone_url):
+                with _a_configuration_of_its_own() as alone:
+                    rc, out = _git(args, env=gitcredential.forge_env(clone_url, alone),
+                                   base=alone)
+            else:
+                rc, out = _git(args, env=gitcredential.forge_env(clone_url))
     except gitowner.Refused as exc:
         return 128, str(exc)
     return rc, out
@@ -319,6 +392,63 @@ def _kept(exc: Exception) -> slice:
     return slice(None) if isinstance(exc, gitowner.Refused) else _GITS_TAIL
 
 
+def _link_or_copy(master: Path) -> Callable[[str, str], object]:
+    """How a snapshot of `master` takes each file: a hardlink for a working-tree file or an object,
+    which git only ever replaces whole, and a copy for the rest of `.git`.
+
+    A LINKED `.git/config` WAS THE MASTER'S OWN (#400). Git replaces that file too, but a job on the
+    worktree box is not git: one that wrote it in place wrote the configuration of the hidden
+    master, whose next fetch carries the forge's credential. The rest (HEAD, the refs, the index,
+    `info/`, hooks) is as small, and nothing a job writes there should reach the master either.
+    `objects/info` holds alternates and commit-graph, metadata about objects rather than the
+    objects themselves, and is copied with the rest of `.git`. Git LFS keeps its objects under
+    `.git/lfs`, by content, as git does its own. `.gitattributes` and `.lfsconfig` in the working
+    tree are configuration git reads on the master's next reset, so they are copied too: a job
+    writing one in place in the served tree must not change what the master's checkout runs."""
+    git_dir = master / ".git"
+    shared = tuple(f"{git_dir / name}{os.sep}" for name in ("objects", "lfs"))
+    object_metadata = f"{git_dir / 'objects' / 'info'}{os.sep}"
+
+    def take(source: str, target: str) -> object:
+        if source.startswith(f"{git_dir}{os.sep}"):
+            if not source.startswith(shared) or source.startswith(object_metadata):
+                return shutil.copy2(source, target)
+        elif Path(source).name in _WORKTREE_CONFIGURATION:
+            return shutil.copy2(source, target)
+        return os.link(source, target)
+
+    return take
+
+
+def _mark_the_master(master: Path) -> None:
+    """Record that `master` was cloned after #400. A mark that cannot be written costs a reclone at
+    the next sync, said in the log."""
+    try:
+        (master / ".git" / _OWN_CONFIGURATION_MARK).write_text("created after #400\n")
+    except OSError as exc:
+        log.warning("BEEVERFORGE_CACHE: could not mark %s as holding its own configuration (%s) — "
+                    "it will be cloned again at its next sync", master, _one_reason(exc))
+
+
+def _a_snapshot_holds_its_configuration(master: Path) -> bool:
+    """Whether `master` may share its configuration with a snapshot: a version before #400 linked
+    it there, so a job may have written it. A master cloned since then carries
+    `_OWN_CONFIGURATION_MARK`; one without the mark is cloned again, once, even where a rewrite
+    since (a `remote set-url` by rename) broke the hardlink and left the job's keys behind."""
+    git_dir = master / ".git"
+    if (git_dir / _OWN_CONFIGURATION_MARK).exists():
+        try:
+            shared = (git_dir / "config").stat().st_nlink > 1
+        except OSError:
+            return False
+    else:
+        shared = True
+    if shared:
+        log.info("BEEVERFORGE_CACHE: %s shares its git configuration with a checkout jobs could "
+                 "write, as earlier versions left it, so it is cloned again", master)
+    return shared
+
+
 class RepoCache:
     def __init__(self, root: Path | None = None) -> None:
         self.root = Path(root) if root else default_root()
@@ -336,10 +466,10 @@ class RepoCache:
         message about reachability. `clone_for_proposal` already had this parameter and says the
         same thing; the cache did not, so the two answers to one question disagreed.
 
-        The returned path is STABLE across syncs, and its content is only ever replaced by an
-        atomic swap — a caller still reading the tree a previous sync returned is never reset,
-        cleaned, or deleted underneath. And no swap happens while a running job's worktree stands
-        on the served tree (`_needs_publish`): the tree is then returned at its old commit.
+        The returned path is one of the key's two places (`served_places`), and its content is only
+        ever replaced by an atomic swap — a caller still reading the tree a previous sync returned
+        is never reset, cleaned, or deleted underneath. And no swap happens while a running job's
+        worktree stands on that tree (`_needs_publish`): the other place is then returned.
 
         `project` is only a cache key, so one project may keep several checkouts under distinct
         keys (its code, its documentation repo) without them colliding."""
@@ -358,7 +488,6 @@ class RepoCache:
             return None
 
     def _sync(self, project: str, clone_url: str, base_branch: str) -> Path | None:
-        served = self.root / project
         master = self.root / _MASTERS_DIRNAME / project
         # UNNAMED IS ASKED OF THE REMOTE, not of the checkout. `_reset` needs a name for its
         # refspec, and taking that name from the existing tree made "the repository's own default"
@@ -368,6 +497,7 @@ class RepoCache:
         # throw away a working checkout.
         wanted = base_branch or remote_default_branch(clone_url) or current_branch(master)
         if not (wanted and (master / ".git").exists()
+                and not _a_snapshot_holds_its_configuration(master)
                 and self._reset(master, wanted, clone_url)):
             # missing or corrupt → drop and reclone (the degrade ladder's middle rung).
             # Only the hidden master is dropped; the served tree stays whole throughout. A source
@@ -381,10 +511,21 @@ class RepoCache:
                 # for. An empty ask lets git pick, which is what it means. `--no-local`, like every
                 # clone the platform runs (#594): a path is read through the pack protocol, never
                 # copied file by file while the source's own maintenance repacks it.
-                rc, out = _git(gitpin.pinned(["clone", "--no-local", *read,
-                                              *(["--branch", base_branch] if base_branch else []),
-                                              "--", clone_url, str(master)]),
-                               env=gitcredential.forge_env(clone_url))
+                from beeverforge.adapters.sandbox.worktree import _scrubbed_env
+
+                clone = gitpin.pinned(["clone", "--no-local", *read,
+                                       *(["--branch", base_branch] if base_branch else []),
+                                       "--", clone_url, str(master)])
+                if gitcredential.carries_credential(clone_url):
+                    with _a_configuration_of_its_own() as alone:
+                        rc, out = _git(clone, env=gitcredential.forge_env(clone_url, alone),
+                                       base=alone)
+                else:
+                    # THE FILTER THE WORKING TREE NAMES RUNS IN THE JOB'S ENVIRONMENT (#400), as
+                    # the master's reset does: a worker credential is not in it.
+                    clean = _scrubbed_env()
+                    rc, out = _git(clone, env=gitcredential.forge_env(clone_url, clean),
+                                   base=clean)
             if rc != 0:
                 # GIT'S WHOLE SENTENCE (#592): the last 160 characters cut inside the object's path,
                 # and the words before it, what git was doing when the file was not there, were
@@ -392,10 +533,24 @@ class RepoCache:
                 log.warning("BEEVERFORGE_CACHE: clone failed for %s (%s)",
                             project, _scrub(out).strip()[-2000:])
                 return None
+            _mark_the_master(master)
             _scrub_remote(master, clone_url)
-        if self._needs_publish(served, master):
-            self._publish(project, served, master)
-        return served
+        return self._serve(project, master)
+
+    def _serve(self, project: str, master: Path) -> Path:
+        """The place of `project` that stands at the master's commit, published there when it has
+        to be; or, with a running job on each, the one published last (#93).
+
+        THE SECOND IS ASKED ONLY WHEN THE FIRST IS HELD, so a key nobody overlaps on has one tree,
+        as before. With both held every new job goes to the same one, the newer, and the other
+        loses its jobs one by one: neither is behind for longer than the jobs already on it run."""
+        places = served_places(self.root, project)
+        for place in places:
+            if self._needs_publish(place, master):
+                self._publish(project, place, master)
+            if not self.held:
+                return place
+        return max(places, key=lambda place: place.stat().st_mtime)
 
     def _needs_publish(self, served: Path, master: Path) -> bool:
         """Whether the served snapshot must be replaced: absent, corrupt, behind the master's
@@ -473,7 +628,8 @@ class RepoCache:
 
         Hardlinks, not copies: git never modifies a working-tree or object file in place (it
         unlinks and recreates), so a snapshot stays frozen while the master moves on, at the cost
-        of directory metadata only. The displaced tree is parked under the grace window rather
+        of directory metadata and of the few small files of `.git` that are copied
+        (`_link_or_copy`). The displaced tree is parked under the grace window rather
         than deleted, because a reader may still hold it. The swap itself is two renames — a
         name-based reader can catch a sub-millisecond gap between them and degrade exactly as it
         already must for any sync that returns None."""
@@ -481,7 +637,8 @@ class RepoCache:
         staging_root.mkdir(parents=True, exist_ok=True)
         stage = staging_root / f"{project}{_SLOT_SEP}{uuid.uuid4().hex[:8]}"
         try:
-            shutil.copytree(master, stage, symlinks=True, copy_function=os.link)
+            shutil.copytree(master, stage, symlinks=True,
+                            copy_function=_link_or_copy(master))
         except OSError as exc:
             # A FILESYSTEM WITHOUT HARDLINKS STILL GETS A CORRECT SNAPSHOT, AND IS TOLD WHAT IT
             # COSTS. This fallback was silent, and every sentence above about "metadata, not
@@ -507,6 +664,8 @@ class RepoCache:
             os.rename(served, slot)
             os.utime(slot)  # rename keeps the dir's old mtime; purge ages by arrival, not creation
             self._bound_displaced(project, trash_root)
+        served.parent.mkdir(parents=True, exist_ok=True)
+        os.utime(stage)     # when it was published, not the master's own mtime (`_serve`)
         os.rename(stage, served)
 
     def _say_linkless(self, exc: OSError) -> None:
@@ -557,16 +716,29 @@ class RepoCache:
         stored remote deliberately carries no credential (see the module docstring). The explicit
         refspec keeps `origin/<base>` meaning what it always did — without it the fetch would only
         move FETCH_HEAD and the reset below would silently use a stale ref."""
+        from beeverforge.adapters.sandbox.worktree import _scrubbed_env
+
+        clean = _scrubbed_env()
+        if gitcredential.carries_credential(clone_url):
+            with _a_configuration_of_its_own() as alone:
+                return RepoCache._reset_as_the_forge(path, base_branch, clone_url, alone)
+        return RepoCache._reset_as_the_forge(path, base_branch, clone_url, clean)
+
+    @staticmethod
+    def _reset_as_the_forge(path: Path, base_branch: str, clone_url: str,
+                            base: dict[str, str]) -> bool:
+        """`_reset`'s steps in `base`: the workload's own, with no user or system configuration in
+        reach when the forge URL carried the platform's credential (#400)."""
         spec = f"+refs/heads/{base_branch}:refs/remotes/origin/{base_branch}"
         with gitowner.upload_pack(clone_url) as served:
             fetch = (gitpin.pinned(["fetch", *served, "--", clone_url, spec]) if clone_url
                      else gitpin.pinned(["fetch", "--", "origin", base_branch]))
-            steps = ((fetch, gitcredential.forge_env(clone_url)),
+            steps = ((fetch, gitcredential.forge_env(clone_url, base)),
                      (["checkout", "-f", base_branch], None),
                      (["reset", "--hard", f"origin/{base_branch}"], None),
                      (["clean", "-fdx"], None))
             for args, env in steps:
-                rc, _ = _git(args, cwd=path, env=env)
+                rc, _ = _git(args, cwd=path, env=env, base=base)
                 if rc != 0:
                     return False
         # a checkout cloned before this was fixed still holds a token in .git/config
@@ -679,6 +851,19 @@ def _plan(node: _Dir, prefix: str, *, top: bool = False) -> tuple[list[str] | No
 _USERINFO_URL = gitcredential.USERINFO_URL
 
 
+def _in_the_cone(path: str, cone: list[str] | None) -> bool:
+    """Whether `path` is checked out by `cone` (`sparse_cone`'s answer): every file when nothing is
+    left out; otherwise the root's files, those under any listed directory, and the files directly
+    in a parent directory of one — cone mode includes a written directory's parents' own files so
+    it can reach it."""
+    if cone is None:
+        return True
+    if "/" not in path:
+        return True
+    parent = path.rsplit("/", 1)[0]
+    return any(path.startswith(f"{d}/") or d.startswith(f"{parent}/") for d in cone)
+
+
 def _credential_env(clone_url: str) -> tuple[str, dict[str, str]]:
     """`(public, env)`: the URL git may WRITE DOWN, and the environment that lets it authenticate
     without writing anything down.
@@ -705,10 +890,16 @@ def _credential_env(clone_url: str) -> tuple[str, dict[str, str]]:
 def _git_out(args: list[str], cwd: Path | None, env: dict[str, str],
              stdin: str | None = None) -> subprocess.CompletedProcess:
     """One git command with its streams apart — a listing read from stdout must not carry a warning
-    git wrote to stderr."""
+    git wrote to stderr.
+
+    IN THE ENVIRONMENT A JOB HAS, NOT THE WORKER'S (#400): the master's checkout and clean can
+    run a filter the tree's `.gitattributes` names, as Git LFS does, and it must not see a
+    credential."""
+    from beeverforge.adapters.sandbox.worktree import _scrubbed_env
+
     return subprocess.run(["git", *gitpin.HOOKLESS, *args], cwd=cwd, capture_output=True,
                           text=True, input=stdin,
-                          timeout=_GIT_TIMEOUT, env={**os.environ, **env}, check=False)
+                          timeout=_GIT_TIMEOUT, env={**_scrubbed_env(), **env}, check=False)
 
 
 def _remote_tip(public: str, base_branch: str, env: dict[str, str],
@@ -732,6 +923,23 @@ def _remote_tip(public: str, base_branch: str, env: dict[str, str],
     tip = tips.get(f"refs/heads/{branch}") or (tips.get("HEAD", "") if branch and branch == symref
                                                else "")
     return branch, tip
+
+
+@contextlib.contextmanager
+def _sparse_environments(clone_url: str, credential: dict[str, str]
+                         ) -> Iterator[tuple[dict[str, str], dict[str, str]]]:
+    """`(the forge's environment, the checkout's)` for one sparse sync (#400).
+
+    WITH A CREDENTIALED URL the forge's environment carries the credential's rewrite and reads no
+    user or system configuration (`_a_configuration_of_its_own`); the checkout's keeps no rewrite,
+    so a filter the tree names runs with no token. Without one both are what the sync always
+    passed: the credential env is only the prompt off."""
+    if gitcredential.carries_credential(clone_url):
+        with _a_configuration_of_its_own() as alone:
+            clean = {**alone, "GIT_TERMINAL_PROMPT": "0"}
+            yield {**alone, **credential}, clean
+    else:
+        yield credential, dict(credential)
 
 
 class SparseRepoCache(RepoCache):
@@ -794,7 +1002,8 @@ class SparseRepoCache(RepoCache):
                     # WITHDRAWN BEFORE THE MASTER IS TOUCHED: a sync that dies half-way must not
                     # leave the last good sync's window open over a master that moved since
                     self._withdraw_fresh(project)
-                    got = self._sync_served(project, public, base_branch, env)
+                    with _sparse_environments(clone_url, env) as (auth, clean):
+                        got = self._sync_served(project, public, base_branch, auth, clean)
                     # A HELD TREE IS NOT FRESH (#747): it stands at the commit a job's worktree
                     # holds, not the forge's, and a window over it served that old commit again
                     # for `fresh_for` seconds after the job let go (measured: the first sync after
@@ -877,8 +1086,8 @@ class SparseRepoCache(RepoCache):
             log.info("BEEVERFORGE_CACHE: %s is served without a freshness window (%s)", project,
                      _one_reason(exc))
 
-    def _sync_served(self, project: str, public: str, base_branch: str,
-                     env: dict[str, str]) -> Path | None:
+    def _sync_served(self, project: str, public: str, base_branch: str, auth: dict[str, str],
+                     clean: dict[str, str]) -> Path | None:
         """THE PERSON'S REPOSITORY IS SERVED BY ITS OWNER (#733), for the whole sync: the ls-remote
         and the clone name the served side, and the fetch and the partial clone's later fetches
         of blobs, which git starts itself from `origin`, find it in the environment. Never in the
@@ -886,19 +1095,21 @@ class SparseRepoCache(RepoCache):
         refusal is raised, and `sync` keeps its cause and remedy in `failure`."""
         with gitowner.upload_pack(public) as option:
             if option:
-                env = {**env, **gitcredential.appended(
-                    {**os.environ, **env}, "remote.origin.uploadpack",
+                auth = {**auth, **gitcredential.appended(
+                    {**os.environ, **auth}, "remote.origin.uploadpack",
                     gitowner.served_command(option))}
-            return self._sync_sparse(project, public, base_branch, env, option)
+            return self._sync_sparse(project, public, base_branch, auth, clean, option)
 
     def _sync_sparse(self, project: str, public: str, base_branch: str,
-                     env: dict[str, str], option: Sequence[str] = ()) -> Path | None:
+                     auth: dict[str, str], clean: dict[str, str],
+                     option: Sequence[str] = ()) -> Path | None:
         served = self.root / project
         master = self.root / _MASTERS_DIRNAME / project
-        branch, tip = _remote_tip(public, base_branch, env, option)
+        branch, tip = _remote_tip(public, base_branch, auth, option)
         branch = branch or current_branch(master)
         ready = False
-        if branch and (master / ".git").exists():
+        if (branch and (master / ".git").exists()
+                and not _a_snapshot_holds_its_configuration(master)):
             # UNMOVED, AND WHOLE. The tip the forge names is the commit the master stands on, on
             # that branch, with nothing out of place — a checkout this process was killed in the
             # middle of stands on the right commit with a torn tree, and is checked out again.
@@ -915,25 +1126,27 @@ class SparseRepoCache(RepoCache):
                 ready = True
             else:
                 spec = f"+refs/heads/{branch}:refs/remotes/origin/{branch}"
-                fetched = _git_out(gitpin.pinned(["fetch", "--", "origin", spec]), master, env)
+                fetched = _git_out(gitpin.pinned(["fetch", "--", "origin", spec]), master,
+                                   auth)
                 if fetched.returncode != 0:
                     # UNREACHABLE IS NOT CORRUPT: the master is kept for the turn after, and
                     # this turn is told — never served code it could not bring up to date
                     return self._failed(project, fetched.stderr or fetched.stdout)
-                ready = self._checkout(master, f"origin/{branch}", env, branch=branch)
+                ready = self._checkout(master, f"origin/{branch}", auth, clean, branch=branch)
         if not ready:
             shutil.rmtree(master, ignore_errors=True)
             master.parent.mkdir(parents=True, exist_ok=True)
             cloned = _git_out(gitpin.pinned(["clone", "--no-local", "--filter=blob:none",
                                              "--no-checkout", *option,
                                              *(["--branch", base_branch] if base_branch else []),
-                                             "--", public, str(master)]), None, env)
+                                             "--", public, str(master)]), None, auth)
             if cloned.returncode != 0:
                 return self._failed(project, cloned.stderr or cloned.stdout)
-            if not self._checkout(master, "HEAD", env):
+            _mark_the_master(master)
+            if not self._checkout(master, "HEAD", auth, clean):
                 return self._failed(project, self.failure or "the checkout failed")
         self.partial = _git_out(["config", "--get", "remote.origin.promisor"], master,
-                                env).stdout.strip() == "true"
+                                clean).stdout.strip() == "true"
         if self._needs_publish(served, master):
             self._publish(project, served, master)
         return served
@@ -949,16 +1162,44 @@ class SparseRepoCache(RepoCache):
             return None
         return [line for line in text.splitlines() if line]
 
-    def _checkout(self, master: Path, rev: str, env: dict[str, str], *, branch: str = "") -> bool:
+    def _checkout(self, master: Path, rev: str, auth: dict[str, str], clean: dict[str, str],
+                  *, branch: str = "") -> bool:
         """The cone of `rev`, then `rev` checked out through it — on the MASTER only.
 
         The cone is set BEFORE the checkout, so a directory of weight never has its blobs fetched
-        only to be deleted a moment later."""
-        listed = _git_out(["ls-tree", "-r", "-z", "--name-only", rev], master, env)
+        only to be deleted a moment later.
+
+        THE CONE'S OBJECTS COME FIRST, WITH THE FORGE'S ENVIRONMENT, AND THE CHECKOUT RUNS WITHOUT
+        IT (#400). A partial clone fetches a missing blob as it writes the file, and git hands every
+        process a checkout starts — a smudge filter the tree names, Git LFS's among them — the
+        environment it runs in. The credential that reaches the forge is in that environment
+        (`_credential_env`), so the blobs are fetched here, by a `git fetch` that runs no filter,
+        and the checkout, reset and clean then run in `clean`: the workload's own environment,
+        with the cone's objects already local and no user or system git configuration in reach."""
+        listed = _git_out(["ls-tree", "-r", "-z", rev], master, clean)
         if listed.returncode != 0:
             self.failure = _scrub(listed.stderr)
             return False
-        cone, self.left_out = sparse_cone(p for p in listed.stdout.split("\0") if p)
+        entries: list[tuple[str, str, str]] = []
+        for record in listed.stdout.split("\0"):
+            if not record:
+                continue
+            meta, _, path = record.partition("\t")
+            _, kind, oid = meta.split(" ", 2)
+            entries.append((path, kind, oid))
+        cone, self.left_out = sparse_cone(path for path, _, _ in entries)
+        wanted = [oid for path, kind, oid in entries
+                  if kind == "blob" and _in_the_cone(path, cone)]
+        if wanted:
+            fetched = _git_out(
+                gitpin.pinned(["-c", "maintenance.auto=false", "-c", "gc.auto=0",
+                               "fetch", "--no-tags", "--no-write-fetch-head",
+                               "--recurse-submodules=no", "--filter=blob:none", "--stdin",
+                               "--", "origin"]),
+                master, auth, stdin="".join(f"{oid}\n" for oid in wanted))
+            if fetched.returncode != 0:
+                self.failure = _scrub(fetched.stderr or fetched.stdout)
+                return False
         try:
             (master / ".git" / _LEFT_OUT_FILE).write_text(
                 "".join(f"{d}\n" for d in self.left_out), encoding="utf-8")
@@ -970,13 +1211,13 @@ class SparseRepoCache(RepoCache):
             steps.append((["sparse-checkout", "set", "--cone", "--stdin"],
                           "".join(f"{d}\n" for d in cone)))
         elif _git_out(["config", "--bool", "core.sparseCheckout"], master,
-                      env).stdout.strip() == "true":
+                      clean).stdout.strip() == "true":
             steps.append((["sparse-checkout", "disable"], None))
         steps.append((["checkout", "-f", "-B", branch, rev] if branch
                       else ["reset", "--hard", rev], None))
         steps.append((["clean", "-fdx"], None))
         for args, stdin in steps:
-            done = _git_out(args, master, env, stdin=stdin)
+            done = _git_out(args, master, clean, stdin=stdin)
             if done.returncode != 0:
                 self.failure = _scrub(done.stderr or done.stdout)
                 return False

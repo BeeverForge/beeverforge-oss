@@ -244,8 +244,9 @@ MUTATIONS = [
     ("a component's guidelines are filled after the operator tier: the #359 inversion for the "
      "other half of the project tier",
      BASE,
-     '    if source == "docs.guidelines" or source.startswith("components."):\n',
-     '    if source == "docs.guidelines":\n',
+     # re-pinned for #1008: the question moved to `is_project_guideline`, which the sizer asks too
+     '    return source == "docs.guidelines" or source.startswith("components.")\n',
+     '    return source == "docs.guidelines"\n',
      PRIORITY),
 
     ("a profile's additions are filled before the operator tier",
@@ -267,8 +268,9 @@ MUTATIONS = [
 
     ("the one log line per brief that leaves documents out is gone",
      BASE,
-     "    if fit.left_out:\n",
-     "    if False:\n"),
+     # re-pinned for #1008: the line moved to `say_what_was_left_out`, which the sizer calls too
+     "    if not fit.left_out:\n        return\n",
+     "    if True:\n        return\n"),
 
     ("a cut line no longer says where the rest is: an operator document, named by a bare "
      "filename, opens nowhere",

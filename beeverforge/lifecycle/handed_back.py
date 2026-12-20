@@ -49,6 +49,7 @@ import logging
 
 from beeverforge.contracts.state import JobState
 from beeverforge.lifecycle.table import CardEvent
+from beeverforge.runtime.job_branch import BRANCH
 
 log = logging.getLogger("beeverforge.lifecycle.handed_back")
 
@@ -132,6 +133,10 @@ def apply(project, card: str, result, *, event_id: str = "", tracker=None) -> li
         own = f"{event_id}-{index}" if event_id else ""
         if event is CardEvent.PR_OPENED:
             facts.update(_at_the_gate(project, card, result, back, own))
+            # THE BRANCH IT IS OPEN FROM (#742): a deployment may change the prefix of its job
+            # branches, and the next job of this card goes on where this pull request is
+            if opened_from := str(getattr(result, "branch", "") or ""):
+                facts[BRANCH] = opened_from
         if event in (CardEvent.PR_OPENED, CardEvent.MERGED):
             facts.update(the_repair(result))
         if event is CardEvent.REFUSED:

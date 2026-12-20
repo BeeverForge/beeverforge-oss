@@ -48,7 +48,7 @@ PR = "https://github.com/acme/shop/pull/7"
 
 def test_a_row_that_keeps_no_comments_is_answered_by_name_not_with_an_empty_list():
     said = review_comments_of(object(), PR)
-    assert isinstance(said, CommentsNotListed) and "keeps no review comments" in str(said)
+    assert isinstance(said, CommentsNotListed) and "cannot read the review comments" in str(said)
 
 
 def test_a_read_that_failed_is_not_an_empty_listing():

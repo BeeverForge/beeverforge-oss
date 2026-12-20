@@ -1,18 +1,18 @@
 """Which test files cover a changed file of a Python project (#1125, #1124).
 
-ONE MAP, READ ON BOTH SIDES: by the platform, to check a repair on the tests it can have broken,
-and by the pytest plugin in an agent's box (`session_guard.py`, which this file is copied beside)
-that names the files the agent asks about. So the standard library only, and nothing newer than
-Python 3.8.
+ONE MAP, FOR BOTH SIDES, so the standard library only, and nothing newer than Python 3.8: the
+pytest plugin in an agent's box (`session_guard.py`, which this file is copied beside) reads it
+for the tests of the files the agent names, and the platform's scoped check of a repair (#1124) is
+to read the same map.
 
 A changed file is covered by the test files that import it (wherever in the file, or by its dotted
 name in a string, as `monkeypatch.setattr("pkg.mod.name", …)` writes it) or are named for it
 (`test_mod.py`, `mod_test.py`, `test_pkg_mod.py`). A changed test file covers itself.
 
 IT FAILS CLOSED. A file it cannot place (anything but Python, a `conftest.py`, a module no test
-file names) has no answer, None, and the caller runs everything. And what it does place is a
-guess about what the change can reach, never a verdict: a test further away is found by the full
-run, which is the only one that counts.
+file names) has no answer, None; the plugin then refuses the run with `no test file is known to
+cover ...` and runs nothing. And what it does place is a guess about what the change can reach,
+never a verdict: a test further away is found by the full run, which is the only one that counts.
 """
 
 from __future__ import annotations

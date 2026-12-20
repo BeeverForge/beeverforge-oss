@@ -960,6 +960,7 @@ def _remote_calls(s: Scene, call) -> list[list[str]]:
 
 def _what_it_was(scene, call) -> None:
     from beeverforge import gitpin
+    from beeverforge.adapters.sandbox.worktree import _scrubbed_env
 
     expected = _remote_calls(scene, call)
     scene.calls.clear()
@@ -977,6 +978,9 @@ def _what_it_was(scene, call) -> None:
     if call in FORGE:
         for done in mine:
             assert done.how.pop("input", "") is not None
+            # what runs in the person's repository holds no credential of the worker's (#400)
+            if done.argv[1] == "-C":
+                assert done.how.pop("env") == _scrubbed_env(), done
             assert done.how == {"capture_output": True, "text": True, "timeout": 60,
                                 "check": False}, done
             assert done.argv[1] == "-C" or done.argv == ["git", "patch-id", "--stable"], done

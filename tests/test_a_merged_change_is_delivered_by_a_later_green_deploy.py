@@ -321,26 +321,35 @@ def test_azure_devops_lists_the_builds_and_answers_ancestry_by_the_commit_diff(m
 
     forge = AzureReposForge.__new__(AzureReposForge)
     forge.repo, forge.organization, forge.project = "app", "acme", "Acme"
+    forge._repo_guid = ""
 
     class _Client:
         def call(self, method, path, *, params=None, **_kw):
+            if path == "git/repositories/app":
+                return {"id": "repo-guid"}
             if path.endswith("diffs/commits"):
                 return ({"behindCount": 0, "aheadCount": 3, "commonCommit": MERGE}
                         if params["targetVersion"] == "c4" else
                         {"behindCount": 2, "aheadCount": 1, "commonCommit": "zz"})
+            assert path == "build/builds/41/timeline", path
             return {"records": [
                 {"id": "s", "name": "Deploy", "type": "Stage", "result": "failed"},
                 {"id": "t", "parentId": "s", "name": "AzureWebApp", "type": "Task",
                  "result": "failed", "log": {"id": 12, "url": "https://ado/log/12"}}]}
 
-        def values(self, path, **_kw):
+        def values(self, path, *, params=None, **_kw):
+            if path == "build/definitions":
+                assert params["name"] == "deploy"
+                return [{"id": 7}]
+            if path == "build/builds":
+                assert params["definitions"] == "7"
+                return [{"id": 41, "sourceVersion": "c4", "status": "completed",
+                         "result": "succeeded", "queueTime": "t",
+                         "_links": {"web": {"href": "https://ado/b/41"}}}]
+            assert path == "build/builds/41/logs/12", path
             return ["a", "ERROR the slot is locked"]
 
     monkeypatch.setattr(forge, "_client", lambda: _Client(), raising=False)
-    monkeypatch.setattr(forge, "_definition_id", lambda workflow: 7, raising=False)
-    monkeypatch.setattr(forge, "_builds", lambda **kw: [
-        {"id": 41, "sourceVersion": "c4", "status": "completed", "result": "succeeded",
-         "queueTime": "t", "_links": {"web": {"href": "https://ado/b/41"}}}], raising=False)
     assert forge.deploy_runs(workflow="deploy", branch="main") == [
         {"id": "41", "sha": "c4", "status": "success", "url": "https://ado/b/41", "at": "t"}]
     assert forge.contains(sha=MERGE, commit="c4") is True

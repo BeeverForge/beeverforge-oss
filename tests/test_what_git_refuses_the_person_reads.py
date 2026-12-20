@@ -235,7 +235,7 @@ def test_the_auto_hold_carries_the_WHOLE_sentence_and_the_address():
 
     from beeverforge.orchestrator import machine
 
-    src = inspect.getsource(machine.JobRunner._auto_merge)
+    src = inspect.getsource(machine.JobRunner._merge_it)  # the merge itself, apart from the rebase
     assert "str(exc)[:150]" not in src, "the sentence is truncated before the file name"
     # THIS hold's call, not the function's: a lease refused after the rebase holds with the
     # address too (#11), and would answer for this one

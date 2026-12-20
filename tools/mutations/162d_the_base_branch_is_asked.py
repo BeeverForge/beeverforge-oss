@@ -32,18 +32,18 @@ MUTATIONS = [
     ("an unnamed sync clones a branch called nothing", CACHE,
      # RE-PINNED 2026-11-25, with the row below: a repository on this machine is served as its owner
      # RE-PINNED (#744), with the row below: the clone carries the cleared credential helper
-     '                rc, out = _git(gitpin.pinned(["clone", "--no-local", *read,\n'
-     '                                              *(["--branch", base_branch] if base_branch else []),\n'
-     '                                              "--", clone_url, str(master)]),',
-     '                rc, out = _git(gitpin.pinned(["clone", "--no-local", *read, "--branch",\n'
-     '                                              base_branch, "--", clone_url, str(master)]),'),
+     '                clone = gitpin.pinned(["clone", "--no-local", *read,\n'
+     '                                       *(["--branch", base_branch] if base_branch else []),\n'
+     '                                       "--", clone_url, str(master)])\n',
+     '                clone = gitpin.pinned(["clone", "--no-local", *read, "--branch",\n'
+     '                                       base_branch, "--", clone_url, str(master)])\n'),
 
     ("…and the reverse: a NAMED branch is ignored, every sync lands on the default", CACHE,
-     '                rc, out = _git(gitpin.pinned(["clone", "--no-local", *read,\n'
-     '                                              *(["--branch", base_branch] if base_branch else []),\n'
-     '                                              "--", clone_url, str(master)]),',
-     '                rc, out = _git(gitpin.pinned(["clone", "--no-local", *read, "--", clone_url,\n'
-     '                                              str(master)]),'),
+     '                clone = gitpin.pinned(["clone", "--no-local", *read,\n'
+     '                                       *(["--branch", base_branch] if base_branch else []),\n'
+     '                                       "--", clone_url, str(master)])\n',
+     '                clone = gitpin.pinned(["clone", "--no-local", *read, "--", clone_url,\n'
+     '                                       str(master)])\n'),
 
     # The remote-vs-cache cuts live in 162f, whose TEST file holds their guards — this plan
     # predates `remote_default_branch` existing.

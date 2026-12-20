@@ -154,7 +154,8 @@ def test_a_relative_gitdir_under_a_symlinked_cache_root_holds_the_sync(job, capl
     served_head = _head(served)
     origin.advance()
     with caplog.at_level(logging.WARNING, logger="beeverforge.repo_cache"):
-        assert cache.sync("p", origin.url, "main") == served
+        other = cache.sync("p", origin.url, "main")
+    assert other != served, "the base that moved is served beside it (#93)"
     rc, said = _answers(ws.path)
     assert rc == 0, f"the job's worktree lost its git directory to the sync: {said.strip()}"
     assert _head(served) == served_head

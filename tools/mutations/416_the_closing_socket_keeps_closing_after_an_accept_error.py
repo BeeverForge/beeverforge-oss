@@ -16,6 +16,11 @@ CHECK = LOGS + "::test_the_closing_socket_keeps_closing_what_it_takes_after_an_a
 
 TEST = CHECK
 
+# RETIRED 2026-12-19 (#425 review F3): `closing` is an asyncio server on the test's own loop, so
+# the accept-thread helper these rows cut is gone; an asyncio server keeps accepting after an
+# accept error by construction. The closing fixture's live claim is carried by the #425 plan.
+SUPERSEDED_BY = "425_1159_the_closing_fixture_and_the_board_worker_do_not_race.py"
+
 MUTATIONS = [
     ("an accept that fails ends the thread, as if the socket were closed", LOGS,
      "            stop.wait(pause)\n            continue\n",

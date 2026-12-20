@@ -91,7 +91,12 @@ def _bound_the_workers(config) -> None:
         return  # no pytest-xdist here: a run is one process already
     most = _most_workers(config)
     if option.numprocesses:
-        asked, option.maxprocesses = option.numprocesses, min(option.maxprocesses or most, most)
+        asked = option.numprocesses
+        if hasattr(option, "maxprocesses"):
+            option.maxprocesses = min(option.maxprocesses or most, most)
+        else:
+            # xdist before 1.24.0 has no --maxprocesses: its -n is the number it starts
+            option.numprocesses = min(asked, most)
         cut = not isinstance(asked, int) or asked > most
     else:
         option.tx, cut = _the_tx_specs(option.tx or [], most)  # `--tx 8*popen`: no `-n`

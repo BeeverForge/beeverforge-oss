@@ -420,6 +420,20 @@ class Manifest(BaseModel):
                 "this build already understands, so it is refused rather than guessed at."
             )
         return v
+
+    @field_validator("derived_files")
+    @classmethod
+    def _a_derived_file_is_named_and_has_its_command(cls, v: dict[str, str]) -> dict[str, str]:
+        for pattern, command in v.items():
+            if not pattern.strip(" */?."):
+                raise ValueError(
+                    f"`derived_files` names {pattern!r}, which is every file: a conflict in one "
+                    "written by hand would be settled by dropping the change. Name the files the "
+                    "command writes.")
+            if not command.strip():
+                raise ValueError(f"`derived_files.{pattern}` needs the command that writes it")
+        return v
+
     setup: list[str] = Field(default_factory=list)  # how to install deps
     base_branch: str = "main"
 
@@ -453,6 +467,13 @@ class Manifest(BaseModel):
     # may tighten it; `floor.yaml` states the reason about its own gates and it holds here word for
     # word — an off switch for the floor is the first thing that gets set.
     protected_paths: list[str] = Field(default_factory=list)
+
+    # THE FILES A COMMAND WRITES, and the command that writes each (#1303): a generated API
+    # description, a lock file, a snapshot. Keyed by path or glob, read as a component's `path` is.
+    # A conflict with the base that is only in these is settled by running their commands on the
+    # base and the card together, in the box the gates run in, with no model
+    # (`orchestrator/derived_files.py`). Absent → such a conflict gets a builder pass, as any other.
+    derived_files: dict[str, str] = Field(default_factory=dict)
 
     # WHERE A REQUIRED CHECK'S FINDINGS LIVE, by the check's name (`CheckDecl`). Absent → no check
     # is read for findings, and every decision on the checks is what it was.

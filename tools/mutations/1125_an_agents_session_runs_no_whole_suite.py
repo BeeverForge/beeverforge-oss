@@ -30,7 +30,7 @@ MUTATIONS = [
     ("the refusal does not say what to run", GUARD,
      'os.environ.get(SCOPED, "pytest --tests-for <file or "\n            "module>")', '"that"'),
     ("the refusal prints another project's command", HOST,
-     'SCOPED: "\\n  ".join(_scoped(commands))', 'SCOPED: "pytest"'),
+     'SCOPED: "\\n  ".join(shown)', 'SCOPED: "pytest"'),
 
     # ── 2: the scoped command ─────────────────────────────────────────────────────────────────
     ("the option chooses nothing", GUARD,
@@ -51,11 +51,49 @@ MUTATIONS = [
      "              if not folders or any(p.startswith(f + os.sep) for f in folders)]",
      "              ]"),
     ("the option is given to what follows the pytest", HOST,
-     "    if not any(map(_ends_a_command, words[first:])) and first < len(words):",
-     "    if first < len(words):"),
+     '        if boundary == "end":\n', "        if True:\n"),
+    ("a chained gate loses its pytest arguments", HOST,
+     "            own = command[:spans[cut][0]].rstrip()\n",
+     '            own = " ".join(words[:cut - 1])\n',
+     "tests/test_an_agents_session_runs_no_whole_suite.py"
+     "::test_the_scoped_command_is_the_gates_own"),
+    ("a chained gate re-quotes the words before pytest", HOST,
+     "            own = command[:spans[cut][0]].rstrip()\n",
+     '            own = " ".join(w if _ends_a_command(w) else shlex.quote(w) '
+     "for w in words[:cut])\n",
+     "tests/test_an_agents_session_runs_no_whole_suite.py"
+     "::test_the_scoped_command_is_the_gates_own"),
+    ("a redirection splits the gate command", HOST,
+     '            if (kinds[cut] == "redir" and cut and raws[cut - 1].isdigit()\n'
+     "                    and spans[cut][0] == spans[cut - 1][1]):\n"
+     "                cut -= 1\n",
+     "",
+     "tests/test_an_agents_session_runs_no_whole_suite.py"
+     "::test_the_scoped_command_is_the_gates_own"),
     ("a few tests are held to the coverage of all", HOST,
-     '    no_floor = " --no-cov" if any(w.startswith("--cov") for w in words) else ""\n',
-     '    no_floor = ""\n'),
+     '        no_floor = " --no-cov" if any(w.startswith("--cov") for w in args) else ""\n',
+     '        no_floor = ""\n'),
+    ("a shell shape outside the closed set is answered", HOST,
+     "    if _unsafe(text):\n        return None\n",
+     "    if _unsafe(text):\n        pass\n",
+     "tests/test_an_agents_session_runs_no_whole_suite.py"
+     "::test_the_scoped_command_is_answered_only_for_gates_it_understands"),
+    ("a second pytest in a chain is answered", HOST,
+     '        if any(word.rsplit("/", 1)[-1] == "pytest" for word in words[i:]):\n'
+     "            return None\n",
+     "        if False:\n            return None\n",
+     "tests/test_an_agents_session_runs_no_whole_suite.py"
+     "::test_the_scoped_command_is_answered_only_for_gates_it_understands"),
+    ("a disagreement between the two readers is answered", HOST,
+     "    if not words or not spans or len(spans) != len(words):\n        return None\n",
+     "    if not words or not spans:\n        return None\n",
+     "tests/test_an_agents_session_runs_no_whole_suite.py"
+     "::test_a_disagreement_between_the_two_word_readers_is_refused"),
+    ("a gate written over two lines is not joined before it is shown", HOST,
+     "    own = _scoped_own(_normalized(command)[0])\n",
+     "    own = _scoped_own(command)\n",
+     "tests/test_an_agents_session_runs_no_whole_suite.py"
+     "::test_every_command_the_brief_and_the_refusal_print_is_runnable"),
 
     # ── 3: the cap ────────────────────────────────────────────────────────────────────────────
     ("there is no cap", HOST,
@@ -71,9 +109,9 @@ MUTATIONS = [
 
     # ── 4: what is said ───────────────────────────────────────────────────────────────────────
     ("the brief does not give the command", AGENT,
-     '                  *(f"  `{_one_line(command, 4000)}`" for command in how.scoped),\n', ""),
+     '                      *(f"  `{_one_line(command, 4000)}`" for command in how.scoped),\n', ""),
     ("the brief still says to run the whole suite here", AGENT,
-     "    if how.scoped:\n", "    if False:\n"),
+     "    if how.scoped or how.general:\n", "    if False:\n"),
     ("the role does not name the command", ROLE,
      "(`--tests-for <file or module>`)", ""),
 ]

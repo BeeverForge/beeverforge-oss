@@ -99,6 +99,8 @@ GREEN_ANSWERS: dict[str, Any] = {
     # The vendor's own remedy is only asked for a forge that is NOT reachable; on this machine it
     # is, so the row says nothing and nothing here reads a registry.
     "forge_remedy": lambda what: "",
+    # a forge whose adapter declares every capability (#1299)
+    "forge_limits": lambda: ("the forge", [], True),
     "board_columns": lambda: ["Backlog", "TO-DO", "In progress", "In review", "Needs Action",
                               "Done"],
     "pickup_column": lambda: "TO-DO",
@@ -194,6 +196,9 @@ GREEN_ANSWERS: dict[str, Any] = {
     # nothing here reads this machine's home, environment or add-ons. A test about an upgraded
     # deployment names what it still uses.
     "former_names": lambda checkout: [],
+    # The product's own job-branch prefix (#742), so no `job_branches` line. A test about that
+    # line names the prefix it is asked for, or one no branch can have.
+    "job_branch_prefix": lambda: "beeverforge",
     # No Jira scope that misses what the factory creates (#105, #810), so no `jira_scope_create`
     # line. A test about that line names its own `(ok, sentence)`.
     "jira_scope_create": lambda: (True, ""),

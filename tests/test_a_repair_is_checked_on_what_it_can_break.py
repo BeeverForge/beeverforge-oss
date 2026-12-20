@@ -225,7 +225,8 @@ def test_the_park_note_keeps_the_failed_test_when_pytest_prints_multiline_explan
 
     assert "FAILED tests/test_far.py::test_far" in said, said
     assert "1 failed, 2 passed in 0.03s" in said, said
-    tail = [line[4:] for line in said.splitlines()[3:]]
+    lines = said.splitlines()
+    tail = [line[4:] for line in lines[lines.index("    $ pytest -q") + 1:]]
     assert len(tail) == 5 and all(len(line) <= 160 for line in tail), said
     assert sum(len(line) + 1 for line in tail) <= 400, said
 
@@ -303,7 +304,8 @@ def test_a_park_after_a_scoped_check_says_what_was_run(shop, tmp_path):
 
     assert ran == ["whole", ["tests/test_pricing.py"]], "a red on its own tests needs no more"
     assert result.state is JobState.ON_HOLD
-    assert "`test` exited 1:\n\n" in result.note and ", on " not in result.note, result.note
+    assert "`test` exited 1, 1 failing test:\n\n" in result.note, result.note
+    assert ", on " not in result.note, result.note
     assert result.validations[0].ran_only == ["tests/test_pricing.py"]
     assert "only the tests the repair can have changed" in _said(sink)[-1]
 

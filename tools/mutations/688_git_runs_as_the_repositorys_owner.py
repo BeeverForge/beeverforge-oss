@@ -206,8 +206,8 @@ MUTATIONS = [
      "    with gitowner.upload_pack('') as served:"),
     # RE-PINNED 2026-12-19 (#382): the rebase's fetch left the box for the host's own repository
     ("the rebase before a merge is served as root", FETCH,
-     "    with gitowner.upload_pack(target) as served:",
-     "    with gitowner.upload_pack('') as served:"),
+     "    with gitowner.upload_pack(target) as served:\n        rc, out = run(gitpin.argv([*_HOOK",
+     "    with gitowner.upload_pack('') as served:\n        rc, out = run(gitpin.argv([*_HOOK"),
     ("the rebase's refusal does not lead with git's words", FETCH,
      '        raise gitowner.Refused(words, detail=f"{what} ({rc})")',
      '        raise gitowner.Refused(f"{what} ({rc})", words)'),
@@ -238,13 +238,14 @@ MUTATIONS = [
     ("the keep's fetch is served as root", PUSH,
      "gitowner.upload_pack(target) as read", "gitowner.upload_pack('') as read"),
     ("the keep's push is received as root", PUSH,
-     "gitowner.receive_pack(target) as received:\n        theirs",
-     "gitowner.receive_pack('') as received:\n        theirs"),
+     # RE-PINNED 2026-12-19 (#400): the keep clears a helper set through the environment first
+     "gitowner.upload_pack(target) as read, gitowner.receive_pack(target) as received:",
+     "gitowner.upload_pack(target) as read, gitowner.receive_pack('') as received:"),
 
     # 8. the cache
     ("the cache's probe is served as root", CACHE,
-     "        with gitowner.upload_pack(clone_url) as served:\n            rc, out",
-     "        with gitowner.upload_pack('') as served:\n            rc, out"),
+     "        with gitowner.upload_pack(clone_url) as served:\n            args = gitpin.pinned(",
+     "        with gitowner.upload_pack('') as served:\n            args = gitpin.pinned("),
     ("the probe raises a refusal", CACHE,
      "    except gitowner.Refused as exc:\n        return 128, str(exc)",
      "    except KeyError as exc:\n        return 128, str(exc)"),

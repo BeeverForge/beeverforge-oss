@@ -1,8 +1,9 @@
 """#1125, #1124 — which test files cover a changed file of a Python project.
 
 One map, for the tests an agent runs on the files it changed and for the check of a repair. It may
-choose too much; what it must never do is place a file it cannot: `None` sends the caller to the
-whole suite. The trees here are real files on disk.
+choose too much; what it must never do is place a file it cannot: `None` means there is no answer,
+and the plugin refuses the run rather than running the whole suite. The trees here are real files
+on disk.
 """
 
 from __future__ import annotations
@@ -87,7 +88,7 @@ def test_the_changed_files_are_covered_together_each_test_once(tmp_path):
     "shop/alone.py", "README.md", "pyproject.toml", "tests/conftest.py", "conftest.py",
     "shop/data.json", "gone/module.py"])
 def test_a_file_the_map_cannot_place_leaves_no_answer(tmp_path, cannot_place):
-    """Even beside one it can: the caller runs everything."""
+    """Even beside one it can: no answer, so the plugin refuses the run."""
     root = _tree(tmp_path, {"tests/test_a.py": "from shop import pricing\nimport conftest"})
 
     assert select(root, ["shop/pricing.py", cannot_place]) is None
@@ -130,6 +131,15 @@ def test_only_the_projects_own_folders_are_read(tmp_path):
     root = _tree(tmp_path, {**theirs, "env/pyvenv.cfg": ""})
 
     assert select(root, ["shop/pricing.py"]) is None
+
+
+def test_the_map_docstring_says_a_file_it_cannot_place_refuses_the_run():
+    """The docstring said an unplaceable file left the caller running everything; the plugin refuses."""
+    from beeverforge.orchestrator import scoped_tests
+
+    said = scoped_tests.__doc__ or ""
+    assert "caller runs everything" not in said
+    assert "refuses the run with `no test file is known to\ncover" in said
 
 
 @pytest.mark.parametrize("name, files", [

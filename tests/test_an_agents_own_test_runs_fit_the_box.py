@@ -96,6 +96,22 @@ def test_the_executors_role_sends_it_to_that_section():
 
 # ═══ what the box lets it start ═════════════════════════════════════════════════════════════════
 
+def test_a_pytest_xdist_without_maxprocesses_is_still_held_to_the_bound(monkeypatch):
+    """xdist before 1.24.0 has no --maxprocesses option; its -n count is capped directly."""
+    from types import SimpleNamespace
+
+    from beeverforge.orchestrator import session_guard
+
+    monkeypatch.setenv(session_guard.WORKERS, "2")
+    monkeypatch.setattr(session_guard, "_said", [])
+    option = SimpleNamespace(numprocesses=8, tx=[])
+
+    session_guard._bound_the_workers(SimpleNamespace(option=option))
+
+    assert option.numprocesses == 2
+    assert "at most 2 test worker(s)" in session_guard._said[0]
+
+
 @pytest.mark.parametrize("asked", [
     "-n 8", "-n auto", "-n logical", "--numprocesses=8 --maxprocesses=8",
     "--dist load --tx 8*popen", "--dist load --tx 3*3*popen",

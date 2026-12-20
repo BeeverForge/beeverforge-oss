@@ -130,8 +130,9 @@ MUTATIONS = [
 
     # the on-demand diagnosis reads the branch of the change that parked (#1080)
     ("the on-demand diagnosis clones the card's first branch again", CATALOG,
-     "                                 branch=job_branch(ref, change=change))",
-     "                                 branch=job_branch(ref))", CHANGE_TEST),
+     # RE-PINNED (#742): …and the prefix the job was started under
+     "                                 branch=job_branch(ref, change=change,\n",
+     "                                 branch=job_branch(ref,\n", CHANGE_TEST),
 
     ("the park stops saying which change it is on (awaiting_action)", WORKFLOW,
      "        return {**payload, \"change\": change} if payload and change else payload",

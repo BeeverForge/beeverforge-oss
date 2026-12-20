@@ -20,8 +20,9 @@ raises the bound, `BEEVERFORGE_TEST_RUN=1` marks the run as one inside a run tha
 bounded, which the plugin leaves alone (a worker, or a test that runs pytest),
 `BEEVERFORGE_TEST_SECONDS=0` removes the cap, and `BEEVERFORGE_TEST_SCOPED` changes the command
 the refusal prints. Where the project's own bound is `auto`, `PYTEST_XDIST_AUTO_NUM_WORKERS`
-changes the count it reads. The brief tells the agent not to. A command that REPLACES `PYTHONPATH`
-fails by the plugin's name rather than running unbounded.
+changes the count it reads. A command that names every test file, or a `-k` that matches almost
+everything, gets past the refusal; the cap still ends it. The brief tells the agent not to. A
+command that REPLACES `PYTHONPATH` fails by the plugin's name rather than running unbounded.
 """
 
 from __future__ import annotations
@@ -72,16 +73,82 @@ def _test_commands(manifest: Manifest) -> dict[str, str]:
     return found
 
 
+def _normalized(command: str) -> tuple[str, list[int]]:
+    """The command as `_words` reads it: a line continuation is a space, a newline is `;`, and
+    the ends are trimmed. `where` is the command's own offset of each character of it."""
+    chars: list[str] = []
+    where: list[int] = []
+    i = 0
+    while i < len(command):
+        if command[i] == "\\" and i + 1 < len(command) and command[i + 1] == "\n":
+            chars.append(" ")
+            where.append(i)
+            i += 2
+        else:
+            chars.append(command[i])
+            where.append(i)
+            i += 1
+    left, right = 0, len(chars)
+    while left < right and chars[left].isspace():
+        left += 1
+    while right > left and chars[right - 1].isspace():
+        right -= 1
+    chars, where = chars[left:right], where[left:right]
+    text: list[str] = []
+    offsets: list[int] = []
+    for char, at in zip(chars, where, strict=True):
+        if char == "\n":
+            text.extend((" ", ";", " "))
+            offsets.extend((at, at, at))
+        else:
+            text.append(char)
+            offsets.append(at)
+    return "".join(text), offsets
+
+
 def _words(command: str) -> list[str]:
     """A shell command's words, its operators (`&&`, `|`, `;`, a new line) among them as words of
     their own; [] for one this cannot read."""
-    lexer = shlex.shlex(command.replace("\\\n", " ").strip().replace("\n", " ; "), posix=True,
-                        punctuation_chars=True)
+    text, _ = _normalized(command)
+    lexer = shlex.shlex(text, posix=True, punctuation_chars=True)
     lexer.whitespace_split, lexer.commenters = True, ""
     try:
         return list(lexer)
     except ValueError:
         return []
+
+
+def _spans(command: str) -> list[tuple[int, int]]:
+    """The `(start, end)` offsets in `command` of each raw word, in the order `_words` returns
+    them: quotes and expansions kept as written. [] when a quote is unclosed."""
+    text, where = _normalized(command)
+    spans: list[tuple[int, int]] = []
+    i = 0
+    while i < len(text):
+        if text[i].isspace():
+            i += 1
+            continue
+        start = i
+        if text[i] in _SHELL_WORDS:
+            while i < len(text) and text[i] in _SHELL_WORDS:
+                i += 1
+        else:
+            while i < len(text) and not text[i].isspace() and text[i] not in _SHELL_WORDS:
+                if text[i] in "'\"":
+                    quote = text[i]
+                    i += 1
+                    while i < len(text) and text[i] != quote:
+                        i += (2 if quote == '"' and text[i] == "\\" and i + 1 < len(text)
+                              else 1)
+                    if i >= len(text):
+                        return []
+                    i += 1
+                elif text[i] == "\\":
+                    i += 2
+                else:
+                    i += 1
+        spans.append((where[start], where[min(i, len(text)) - 1] + 1))
+    return spans
 
 
 def _ends_a_command(word: str) -> bool:
@@ -235,22 +302,231 @@ def configured_workers(commands, repo_path) -> str:
     return str(numbers[0]) if numbers else "auto" if named & {"auto", "logical"} else ""
 
 
+_SHELL_KEYWORDS = frozenset({"if", "then", "else", "elif", "fi", "for", "while", "until",
+                             "do", "done", "case", "esac", "select", "function", "time",
+                             "coproc", "in", "!"})
+_SHELL_NAMES = frozenset({"sh", "bash", "zsh", "dash", "ksh", "fish", "ash", "csh", "tcsh"})
+_RUNNER_COMMANDS = frozenset({"uv", "poetry", "pdm", "pipenv", "pipx", "hatch", "rye"})
+_SAFE_RUNNER_TOKEN = re.compile(r"[-A-Za-z0-9_./:@%+=,]+")
+_ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
+
+
+def _is_assignment(word: str) -> bool:
+    return bool(_ASSIGNMENT.match(word))
+
+
+def _one_line(command: str) -> bool:
+    """Whether the command, apart from its leading and trailing space, has no new line that is
+    not a `\\` continuation: a gate on two lines is not one this can extend."""
+    first = next((i for i, ch in enumerate(command) if not ch.isspace()), len(command))
+    last = len(command)
+    while last > first and command[last - 1].isspace():
+        last -= 1
+    for i in range(first, last):
+        if command[i] not in "\n\r":
+            continue
+        slashes = 0
+        j = i - 1
+        while j >= 0 and command[j] == "\\":
+            slashes += 1
+            j -= 1
+        if slashes % 2 == 0:
+            return False
+    return True
+
+
+def _unsafe(text: str) -> bool:
+    """Whether the shell text runs a subshell or brace group, a command substitution, backticks
+    or a here-document: a shape the scoped command does not understand."""
+    quote = ""
+    i = 0
+    while i < len(text):
+        ch = text[i]
+        if quote == "'":
+            if ch == "'":
+                quote = ""
+            i += 1
+        elif quote == '"':
+            if ch == "\\" and i + 1 < len(text):
+                i += 2
+            elif ch == '"':
+                quote = ""
+                i += 1
+            elif ch == "`" or (ch == "$" and i + 1 < len(text) and text[i + 1] == "("):
+                return True
+            else:
+                i += 1
+        elif ch == "\\" and i + 1 < len(text):
+            i += 2
+        elif ch in "'\"":
+            quote = ch
+            i += 1
+        elif ch == "`" or (ch == "$" and i + 1 < len(text) and text[i + 1] == "("):
+            return True
+        elif ch in "(){}":
+            return True
+        elif ch == "<" and i + 1 < len(text) and text[i + 1] == "<":
+            return True
+        else:
+            i += 1
+    return False
+
+
+def _kind(word: str, raw: str) -> str:
+    if raw != word or not raw or not all(ch in _SHELL_WORDS for ch in raw):
+        return "word"
+    if raw in ("&&", "||", ";", "|"):
+        return "sep"
+    if "<" in raw or ">" in raw:
+        return "redir"
+    return "op"
+
+
+def _runner_tokens_ok(tokens: list[str]) -> bool:
+    """Whether the words before pytest are a runner this can extend: Python running the module,
+    `uv run` and its peers, or none at all (pytest itself)."""
+    if not tokens:
+        return True
+    if not all(_SAFE_RUNNER_TOKEN.fullmatch(token) for token in tokens):
+        return False
+    if any(token in _SHELL_KEYWORDS or token in ("-c", "-e")
+           or token.rsplit("/", 1)[-1] in _SHELL_NAMES for token in tokens):
+        return False
+    first = tokens[0].rsplit("/", 1)[-1]
+    if re.fullmatch(r"python(3(\.\d+)?)?", first) and tokens[-1] == "-m":
+        return True
+    return first in _RUNNER_COMMANDS and "run" in tokens[1:]
+
+
+def _pytest_at(segment: list[int], words: list[str]) -> int | None:
+    """Where among these words the pytest invocation starts, or None if they run no pytest."""
+    start = 0
+    while start < len(segment) and _is_assignment(words[segment[start]]):
+        start += 1
+    if start >= len(segment):
+        return None
+    first = words[segment[start]].rsplit("/", 1)[-1]
+    if first == "pytest":
+        return start
+    if re.fullmatch(r"python(3(\.\d+)?)?", first) or first in _RUNNER_COMMANDS:
+        return next((at for at in range(start + 1, len(segment))
+                     if words[segment[at]].rsplit("/", 1)[-1] == "pytest"), None)
+    return None
+
+
+def _runner_understood(runner: str) -> bool:
+    """Whether `runner_of`'s answer can be printed as a command of its own."""
+    try:
+        tokens = shlex.split(runner)
+    except ValueError:
+        return False
+    at = next((i for i, token in enumerate(tokens)
+               if token.rsplit("/", 1)[-1] == "pytest"), None)
+    if at is None:
+        return False
+    before = tokens[:at]
+    if any(token in _SHELL_KEYWORDS or token.rsplit("/", 1)[-1] in _SHELL_NAMES
+           for token in before):
+        return False
+    start = 0
+    while start < len(before) and _is_assignment(before[start]):
+        start += 1
+    return _runner_tokens_ok(before[start:])
+
+
+def _scoped_own(command: str) -> str | None:
+    """The gate's own words before the option, or None for a shape this does not understand."""
+    if runner_of(command) is None or not _one_line(command):
+        return None
+    text, _ = _normalized(command)
+    if _unsafe(text):
+        return None
+    words = _words(command)
+    spans = _spans(command)
+    if not words or not spans or len(spans) != len(words):
+        return None
+    raws = [command[start:end] for start, end in spans]
+    kinds = [_kind(word, raw) for word, raw in zip(words, raws, strict=True)]
+    i = 0
+    while i < len(words):
+        segment: list[int] = []
+        while i < len(words) and kinds[i] == "word":
+            segment.append(i)
+            i += 1
+        if not segment:
+            return None
+        boundary = kinds[i] if i < len(words) else "end"
+        at = _pytest_at(segment, words)
+        if at is None:
+            if boundary != "sep" or words[i] != "&&":
+                return None
+            first = next((words[k] for k in segment
+                          if not _is_assignment(words[k])), words[segment[-1]])
+            if first in _SHELL_KEYWORDS or first.rsplit("/", 1)[-1] in _SHELL_NAMES:
+                return None
+            i += 1
+            continue
+        before = [words[k] for k in segment[:at]]
+        start = 0
+        while start < len(before) and _is_assignment(before[start]):
+            start += 1
+        if not _runner_tokens_ok(before[start:]) or boundary == "op":
+            return None
+        if any(word.rsplit("/", 1)[-1] == "pytest" for word in words[i:]):
+            return None
+        args = [words[k] for k in segment[at + 1:]]
+        no_floor = " --no-cov" if any(w.startswith("--cov") for w in args) else ""
+        if boundary == "end":
+            own = command.strip()
+        else:
+            cut = i
+            if (kinds[cut] == "redir" and cut and raws[cut - 1].isdigit()
+                    and spans[cut][0] == spans[cut - 1][1]):
+                cut -= 1
+            own = command[:spans[cut][0]].rstrip()
+        return f"{own}{no_floor}"
+    return None
+
+
 def scoped_command(command: str) -> str:
     """A pytest gate's own command, for the tests of the files an agent names: the same words, so
     the same markers, configuration and interpreter, without the coverage floor a few tests cannot
-    reach. "" for a gate that runs no pytest. A command that goes on after its pytest
-    (`pytest && x`) is cut to that, or the option would be given to what follows."""
-    runner, where = runner_of(command), workdir_of(command)
+    reach. It answers only for a gate it fully understands: optional `NAME=value` words and plain
+    `x &&` commands before one pytest, then pytest's own arguments up to the end or the first
+    `&&`, `||`, `;`, `|` or redirection; anything else, and a gate that runs no pytest, gives "".
+    The text before the option is kept as written, quotes and expansions included, on one line: a
+    backslash followed by a newline is one space, and any other newline is not understood; a file
+    descriptor directly before a redirection goes with the redirection."""
+    if not _one_line(command):
+        return ""
+    own = _scoped_own(_normalized(command)[0])
+    return f"{own} --tests-for <file or module>" if own is not None else ""
+
+
+def _general_command(command: str) -> str:
+    """The general form for a pytest gate whose own command is not understood: the project's
+    runner when `runner_of` knows one, else `pytest`, and no other option of the gate."""
+    runner = runner_of(command)
     if runner is None:
         return ""
-    words = _words(command)
-    first = next((i for i, w in enumerate(words) if w.rsplit("/", 1)[-1] == "pytest"), len(words))
-    if not any(map(_ends_a_command, words[first:])) and first < len(words):
-        own = command.strip()
-    else:
-        own = (f"cd {shlex.quote(where)} && " if where else "") + runner
-    no_floor = " --no-cov" if any(w.startswith("--cov") for w in words) else ""
-    return f"{own}{no_floor} --tests-for <file or module>"
+    if not _runner_understood(runner):
+        runner = "pytest"
+    return f"{runner} --tests-for <file or module>"
+
+
+def _scoped_parts(commands) -> tuple[list[str], list[str]]:
+    """The specific scoped commands and the general ones, each in gate order without repeats."""
+    specific: list[str] = []
+    general: list[str] = []
+    for command in commands:
+        if runner_of(command) is None:
+            continue
+        own = scoped_command(command)
+        if own:
+            specific.append(own)
+        else:
+            general.append(_general_command(command))
+    return list(dict.fromkeys(specific)), list(dict.fromkeys(general))
 
 
 def _guarded(commands) -> bool:
@@ -269,13 +545,9 @@ def how_to_test(manifest: Manifest) -> HowToTest | None:
     told = HowToTest(commands=[f"{name}: {command}" for command, name in commands.items()])
     if _guarded(commands):
         told.workers = workers_declared(commands) or "configured"
-        told.scoped = _scoped(commands)
+        told.scoped, told.general = _scoped_parts(commands)
         told.minutes = SESSION_TEST_SECONDS // 60
     return told
-
-
-def _scoped(commands) -> list[str]:
-    return list(dict.fromkeys(filter(None, map(scoped_command, commands))))
 
 
 def for_the_agent(box, manifest: Manifest, repo_path=None):
@@ -285,9 +557,13 @@ def for_the_agent(box, manifest: Manifest, repo_path=None):
     commands = _test_commands(manifest)
     if not _guarded(commands):
         return box
+    specific, general = _scoped_parts(commands)
+    shown = [*specific, *general]
+    if general:
+        shown.append("(the project's other options are not in it)")
     most = workers_declared(commands) or configured_workers(commands, repo_path)
     return GuardedBox(box, {WORKERS: most, CAP: str(SESSION_TEST_SECONDS),
-                            SCOPED: "\n  ".join(_scoped(commands))})
+                            SCOPED: "\n  ".join(shown)})
 
 
 class GuardedBox:

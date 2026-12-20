@@ -88,8 +88,8 @@ def test_the_card_still_gets_the_short_tail(repo, tmp_path):  # noqa: F811
     assert result.state is JobState.ON_HOLD
     assert len(result.validations[0].output_tail.splitlines()) == 40
     assert len(result.note.splitlines()) < 30
-    assert "`test` exited 1:\n\n    $ " in result.note, result.note
-    assert ", on " not in result.note and "failing test" not in result.note, result.note
+    assert "`test` exited 1, 3 failing tests:\n\n" in result.note, result.note
+    assert ", on " not in result.note, result.note
 
 
 def test_the_failures_do_not_cross_the_engine(repo, tmp_path):  # noqa: F811

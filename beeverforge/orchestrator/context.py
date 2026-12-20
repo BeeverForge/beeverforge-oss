@@ -155,15 +155,26 @@ def _not_utf8(name: str, exc: UnicodeDecodeError) -> str:
 
 
 def _read_or_dropped(path: Path, *, source: str, name: str, open_at: str | None,
-                     trace: list[Traced] | None, layer: str) -> InlinedDocument | None:
-    """`_read`, or a document left out and named (#427): a constraint or guideline that is not
-    UTF-8 costs itself, never the job — the agent runs without it and both the trace and the log
-    say which file, why and the remedy."""
+                     trace: list[Traced] | None, layer: str,
+                     catch_oserror: bool = True) -> InlinedDocument | None:
+    """`_read`, or a document left out and named (#427, #1008): a constraint or guideline that is
+    not UTF-8, or that the worker may not open, costs itself, never the job — the agent runs
+    without it and both the trace and the log say which file, why and the remedy.
+
+    `catch_oserror=False` lets a caller that names the manifest guideline itself record the
+    `OSError`'s own class in the prompt's unread list."""
     try:
         return _read(path, source=source, name=name, open_at=open_at)
     except UnicodeDecodeError as exc:
         _log.warning("%s — the agent runs WITHOUT it.", _not_utf8(name, exc))
         _dropped(trace, layer, name, UNREADABLE, f"not UTF-8 ({exc.reason}) — save it as UTF-8")
+        return None
+    except OSError as exc:
+        if not catch_oserror:
+            raise
+        _log.warning("%s names %r, which could not be read (%s) — the agent runs WITHOUT it; "
+                     "make it readable by the worker.", layer, name, exc)
+        _dropped(trace, layer, name, UNREADABLE, "could not be read")
         return None
 
 
@@ -356,7 +367,11 @@ def _resolve_tier(docs: list[Path], profile: ResolvedProfile | None,
         unreadable_replacement = False
         if substitute is not None:
             doc = _inside(repo_path, substitute)
-            if doc is not None and doc.is_file():
+            try:
+                present = doc is not None and doc.is_file()
+            except OSError:
+                present = doc is not None
+            if present:
                 at = None if layer == FRAMEWORK else substitute
                 try:
                     replacement = _read(doc, source=layer, name=p.name, open_at=at)
@@ -365,6 +380,12 @@ def _resolve_tier(docs: list[Path], profile: ResolvedProfile | None,
                     _log.warning("%s — the %s %s is used instead; check the format.",
                                  _not_utf8(substitute, exc), source, p.name)
                     _dropped(trace, layer, substitute, UNREADABLE, _not_utf8(substitute, exc))
+                except OSError as exc:
+                    unreadable_replacement = True
+                    _log.warning("%s names %r, which could not be read (%s) — the %s %s is used "
+                                 "instead; make it readable by the worker.",
+                                 layer, substitute, exc, source, p.name)
+                    _dropped(trace, layer, substitute, UNREADABLE, "could not be read")
                 else:
                     out.append(_kept(trace, layer, p.name, replacement, fate=REPLACED,
                                      detail=substitute))
@@ -447,7 +468,11 @@ def _org_defaults(profile: ResolvedProfile | None = None,
 
     for extra in profile.extra_guidelines():
         doc = _inside(repo_path, extra)
-        if doc is not None and doc.is_file():
+        try:
+            present = doc is not None and doc.is_file()
+        except OSError:
+            present = doc is not None
+        if present:
             read = _read_or_dropped(doc, source=PROFILE, name=extra, open_at=extra, trace=trace,
                                     layer=PROFILE)
             if read is not None:
@@ -842,27 +867,44 @@ def build_context(
     guidelines += _resolve_tier(operator.guideline_docs, profile, repo_path,
                                 source="operator's own", layer=OPERATOR, trace=trace,
                                 open_at=_operator_open_at(operator_root))
+    unread: list[str] = []
     for named_by, g in guideline_paths:
         # CONTAINED (#329): the manifest is the repository's, so what it names is read from it
         doc = _inside(repo_path, g, named_by=named_by)
         if doc is None:
-            _dropped(trace, named_by, g, REFUSED, _why_refused(repo_path, g))
+            why = _why_refused(repo_path, g)
+            unread.append(f"{g} ({why})")
+            _dropped(trace, named_by, g, REFUSED, why)
             continue
-        if doc.is_file():
-            read = _read_or_dropped(doc, source=named_by, name=g, open_at=g, trace=trace,
-                                    layer=named_by)
-            if read is not None:
-                guidelines.append(_kept(trace, named_by, g, read))
-        else:
-            _dropped(trace, named_by, g, MISSING)
-            # Same rule as the two globs above, which had the warning while this list dropped
-            # entries in silence (v2 verification pass, 2026-08-10): a guideline the manifest
-            # NAMES and the checkout lacks degrades the agent quietly — a rule the team wrote
-            # down and nobody is following, with nothing saying so.
-            _log.warning(
-                "%s names %r and no such file exists in the checkout — the agent runs WITHOUT "
-                "that guideline; check the path.", named_by, g
-            )
+        try:
+            if not doc.is_file():
+                unread.append(f"{g} (missing)")
+                _dropped(trace, named_by, g, MISSING)
+                # Same rule as the two globs above, which had the warning while this list dropped
+                # entries in silence (v2 verification pass, 2026-08-10): a guideline the manifest
+                # NAMES and the checkout lacks degrades the agent quietly — a rule the team wrote
+                # down and nobody is following, with nothing saying so.
+                _log.warning(
+                    "%s names %r and no such file exists in the checkout — the agent runs WITHOUT "
+                    "that guideline; check the path.", named_by, g
+                )
+                continue
+            # A FILE THAT CANNOT BE READ COSTS ITSELF, NEVER THE PASS (#1008): one saved in Latin-1
+            # raised out of here and left every card of the project unsized and every job without a
+            # context. Not UTF-8 is `_read_or_dropped`'s (#427, traced and logged there); a file the
+            # worker cannot open (or stat) is this one's. Each is named in the prompt as unread.
+            read = _read_or_dropped(doc, source=named_by, name=g, open_at=g,
+                                    trace=trace, layer=named_by, catch_oserror=False)
+        except OSError as exc:
+            unread.append(f"{g} (could not be read: {type(exc).__name__})")
+            _dropped(trace, named_by, g, UNREADABLE, "could not be read")
+            _log.warning("%s names %r, which could not be read (%s) — the agent runs WITHOUT "
+                         "that guideline; make it readable by the worker.", named_by, g, exc)
+            continue
+        if read is None:
+            unread.append(f"{g} (could not be read: not UTF-8)")
+            continue
+        guidelines.append(_kept(trace, named_by, g, read))
 
     indexed = index_path or repo_path
     index_lines = [
@@ -942,6 +984,7 @@ def build_context(
         ticket=ticket,
         size_rule=rule_block(read.rule) if read.rule else "",
         documents=constraints + guidelines,
+        guidelines_unread=unread,
         prompt_budget=budget,
         doc_index="\n".join(index_lines),
         knowledge_map=knowledge_map,
@@ -1000,11 +1043,11 @@ def inlined_document_bytes(manifest: Manifest, repo_path: Path, *,
         if p.name in moved:
             continue
         doc = _inside(repo, p.relative_to(repo).as_posix(), named_by="docs.constraints")
-        if doc is None or not doc.is_file():
-            continue
         try:
+            if doc is None or not doc.is_file():
+                continue
             constraints.append(doc.read_text(encoding="utf-8-sig")[:_MAX_DOC_CHARS])
-        except UnicodeDecodeError:
+        except (OSError, UnicodeDecodeError):
             continue
     operator = operator_guidelines.gather()
     framework = [d.text for d in
@@ -1022,10 +1065,12 @@ def inlined_document_bytes(manifest: Manifest, repo_path: Path, *,
     for named_by, g in declared_guidelines(manifest):
         texts = by_source.setdefault(named_by, [])
         doc = _inside(repo, g, named_by=named_by)
-        if doc is not None and doc.is_file():
+        if doc is not None:
             try:
+                if not doc.is_file():
+                    continue
                 texts.append(doc.read_text(encoding="utf-8-sig")[:_MAX_DOC_CHARS])
-            except UnicodeDecodeError:
+            except (OSError, UnicodeDecodeError):
                 continue
     return {
         "docs.constraints": _inlined_bytes(constraints),

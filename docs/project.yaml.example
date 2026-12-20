@@ -224,6 +224,18 @@ validate:
 # protected_paths:
 #   - "infra/**"
 
+# ── Derived files: what a command writes ─────────────────────────────────────
+# A generated API description, a lock file, a snapshot: the file (a path or a glob, read as a
+# component's `path` is) and the command that writes it. When a change conflicts with the base
+# ONLY in files named here, the factory takes each as the base has it, runs its command with the
+# change merged in, and runs every gate: no builder pass, no model call. A command that fails or
+# writes nothing, a change to a file not named here, or a result that fails a gate, leaves the
+# conflict to the builder.
+# Leave it out and such a conflict gets a builder pass, as any other does.
+# derived_files:
+#   "openapi.json": "make openapi"
+#   "package-lock.json": "npm install --package-lock-only"
+
 # ── Components: only if the repo is polyglot / has risk zones ────────────────
 # Maps a diff area to a stack + risk. A HIGH-risk component always stays human-gated at merge,
 # even under merge_policy: auto.
@@ -349,13 +361,13 @@ docs:
 #                               #   until the answer is on it.
 
 # ── The areas a card touches ─────────────────────────────────────────────────
-# areas:                        # default none — each top-level directory of the repository is an
-#   api: ["src/api/**"]         #   area, and a file at the root belongs to `root`. Declare names
-#   docs: ["docs/**", "*.md"]   #   with path globs to group them as you do. A card's areas come
-#                               #   from its own `areas:` front matter, else the paths the sizer
-#                               #   names, else the paths in its text, else `unknown`. A map that
-#                               #   is malformed is refused with one sentence and the cards run
-#                               #   without areas.
+# areas:                        # default none — with a lane above one, cards are compared by the
+#   api: ["src/api/**"]         #   paths they are predicted to touch; declare names here to widen
+#   docs: ["docs/**", "*.md"]   #   a path to its area and hold two cards in the same area. A
+#                               #   card's areas come from its own `areas:` front matter, else the
+#                               #   paths the sizer names, else the paths in its text, else
+#                               #   `unknown`. A map that is malformed is refused with one sentence
+#                               #   and the cards run without areas.
 # areas_problem: ""             # set by the loader, never written: the sentence naming the bad
 #                               #   entry of a refused `areas:` map, empty when the map is fine.
 # serial_paths: []              # default none — path globs where two cards NEVER run together,

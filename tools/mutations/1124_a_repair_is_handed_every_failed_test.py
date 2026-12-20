@@ -72,7 +72,5 @@ MUTATIONS = [
     ("a test name longer than its share pushes the output past the cap", SAID,
      "        if all(len(one) <= most for one in fitted):\n",
      "        if True:\n"),
-    ("the card's gate line counts its failed tests, so its format changes", MACHINE,
-     '        blocks.append(f"`{v.name}` exited {v.exit_code}:\\n\\n{body}")',
-     '        blocks.append(f"`{v.name}` exited {v.exit_code}, 1 failing test:\\n\\n{body}")'),
+    # RETIRED 2026-12-20: main's park note now counts the failing tests (the #1222/#1250 plan covers it).
 ]
