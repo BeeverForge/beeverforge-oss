@@ -50,7 +50,7 @@ def test_the_metrics_sinks_that_exist_are_all_registered():
 
 # ── an unknown kind raises, naming what is supported ────────────────────────────────────────────
 
-@pytest.mark.parametrize("kind", ["postgres", "otel", "typo", ""])
+@pytest.mark.parametrize("kind", ["postgres", "loki", "typo", ""])
 def test_an_unknown_event_sink_raises_rather_than_dropping_events(kind, tmp_path):
     """Falling back to Null would be the worst possible default: the factory would run with no
     journal at all, the panel would show an empty feed, and it would look exactly like a job that
@@ -59,7 +59,7 @@ def test_an_unknown_event_sink_raises_rather_than_dropping_events(kind, tmp_path
         build_event_sink(kind, path=tmp_path / "j.jsonl")
 
 
-@pytest.mark.parametrize("kind", ["postgres", "otel", "typo", ""])
+@pytest.mark.parametrize("kind", ["postgres", "loki", "typo", ""])
 def test_an_unknown_metrics_sink_raises_rather_than_dropping_telemetry(kind, tmp_path):
     with pytest.raises(ValueError, match="unknown metrics sink"):
         build_metrics_sink(kind, path=tmp_path / "m.db")

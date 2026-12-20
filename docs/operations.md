@@ -143,6 +143,33 @@ the agent's tool uses (e.g. `Edit: app/health.py`, `Bash: pytest`) are journaled
 answer from structured data instead of scraping logs. Sinks are pluggable —
 file/in-memory now, Postgres later — behind one `EventSink` Protocol.
 
+### Exporting telemetry to OpenTelemetry
+
+Both observability axes carry an `otel` row, so a deployment that already runs an OpenTelemetry
+collector can select it in configuration: `BEEVERFORGE_EVENT_SINK=otel` for the journal and
+`BEEVERFORGE_METRICS_SINK=otel` for the metrics store. Nothing changes for a deployment that sets
+neither.
+
+```
+BEEVERFORGE_OTEL_ENDPOINT=https://collector.example:4318
+BEEVERFORGE_OTEL_HEADERS=authorization=file:otel-auth
+```
+
+The exporter speaks OTLP/HTTP JSON. `event.otel` POSTs each job event to `<endpoint>/v1/logs` as
+one log record: its message as the body, its timestamp, `job_id`, `ticket_id`, `kind` and `data`
+(JSON, as one attribute) as attributes, and `error`/`warning` mapped to OTLP `ERROR`/`WARN`
+severities. `metrics.otel` POSTs each metric record to `<endpoint>/v1/metrics`: one
+`beeverforge.records` gauge of value 1 carrying the record's dimensions (`project`, `ticket`,
+`kind`, `role`, `model`, `harness`, `state`, `title`, `pr_url`, `knowledge`, and `extra` as JSON)
+as attributes, plus one `beeverforge.<field>` gauge for each numeric field the record carries
+(`cost_usd`, `num_turns`, tokens, `wall_s`, and the rest of the record's numeric columns).
+
+Every header value in `BEEVERFORGE_OTEL_HEADERS` is a credential reference read through the
+credential store (`authorization=file:otel-auth`, `authorization=OTEL_TOKEN`), never a literal
+written in the variable. The endpoint must be `https`, or `http` to loopback alone; a redirect is
+not followed, so a header secret reaches one address only. An export that fails is a warning naming
+the collector and the status, and an event lost to it never fails the job or the build.
+
 Speed note: the first run is slow (cold caches — `pip install` / `npm ci` + the
 full suite). A **persistent dependency cache** is available and off unless you ask for it: set
 `box.cache_volume` in the project's registry entry and the container box mounts that Docker
