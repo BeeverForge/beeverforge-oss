@@ -28,8 +28,8 @@ CASES = {
         {"installation": True},
         actions.Actor(id="ba", via="panel", admin=True, scopes=frozenset({base.PRODUCT})),
         "DENIED_INSTALLATION"),
-    "as not admin": (
-        {"needs_admin": True}, actions.Actor(id="eng", via="slack"), "DENIED"),
+    "as not holding the role": (
+        {"role": "operator"}, actions.Actor(id="eng", via="slack"), "DENIED"),
 }
 
 

@@ -1763,12 +1763,23 @@ def _a_product_admin(project, by: Actor) -> bool:
     NARROWER THAN `needs_admin` ON PURPOSE. On the panel every credential that got in is `admin`,
     a product-scoped one included, which is right for starting a preview of somebody's change and
     wrong for letting a preview run what that change declares (#348)."""
-    from beeverforge.product.module import may_act
-
     if getattr(by, "via", "") == "cli":
         return True
-    return may_act(project, str(getattr(by, "id", "") or ""), via=str(getattr(by, "via", "") or
-                                                                     "api"))
+    if by.has_role("product-owner"):
+        return True
+    product = getattr(project, "product", None)
+    names = {str(getattr(by, "id", "") or "")}
+    names.update(str(g) for g in (getattr(by, "groups", ()) or ()))
+    names.discard("")
+    return bool(names & {str(a) for a in (getattr(product, "admins", None) or ())})
+
+
+def _needs_product_owner(by: Actor, project, *, doing: str) -> Outcome | None:
+    """`None` for a product-owner (or the CLI), else the refusal naming the role."""
+    if _a_product_admin(project, by):
+        return None
+    return refused(DENIED, f"{doing} is a product admin's to do — it needs the product-owner "
+                           f"role; ask somebody who holds it.")
 
 
 async def _preview_own_shape(*, project: str, unit: str, by: Actor) -> Outcome:
@@ -4897,8 +4908,8 @@ def _waiting_said(proj, *, staged: int,
 
 
 def _vouched(by: Actor) -> bool:
-    """Whether this row vouches for `by` as an operator: an admin who may enter the floor."""
-    return bool(by.admin) and by.may_enter(FLOOR)
+    """Whether this row vouches for `by` as an operator: an actor holding operator in the floor."""
+    return by.has_role("operator") and by.may_enter(FLOOR)
 
 
 def _answers_parks(proj, by: Actor) -> bool:
@@ -5172,6 +5183,9 @@ async def _product_baseline(*, project: str, by: Actor, yes: object = False) -> 
         return bad
     del module  # the pass runs on the worker; this resolved the project and the product role
 
+    denied = _needs_product_owner(by, proj, doing="reading the whole codebase")
+    if denied is not None:
+        return denied
     if not _said_yes(yes):
         return refused(
             INVALID,
@@ -5179,14 +5193,7 @@ async def _product_baseline(*, project: str, by: Actor, yes: object = False) -> 
             f"its documentation repository — it spends real money and writes. Send `yes` to "
             f"confirm.", project=proj.name)
 
-    import asyncio
-
-    from beeverforge.product.module import may_act, unauthorized_message
-
     via = getattr(by, "via", "") or "api"
-    if not await asyncio.to_thread(lambda: may_act(proj, by.id, via=via)):
-        return refused(DENIED, unauthorized_message(proj), project=proj.name)
-
     client, bad_engine = await _connected()
     if bad_engine:
         return bad_engine
@@ -5387,9 +5394,7 @@ async def _product_sessions(*, project: str, by: Actor) -> Outcome:
     registered: dict[str, dict] = {}
     held_items: dict[str, object] = {}
     shared_readable = True
-    from beeverforge.product.module import may_act
-
-    admin = may_act(proj, by.id, via=getattr(by, "via", "") or "api")
+    admin = by.has_role("product-owner")
     try:
         for item in shared.listed(product_key(proj)):
             # A NEEDS-ACTION CONVERSATION is read by the person asked and the admins alone
@@ -5538,11 +5543,8 @@ def _may_read_it(proj, by: Actor, item) -> bool:
 
 def _may_manage(proj, by: Actor, item) -> bool:
     """Who may rename or delete a shared conversation: the person who opened it (or shared it),
-    and the product's admins — the people the project allows (`module.may_act`)."""
-    from beeverforge.product.module import may_act
-
-    return bool(by.id) and (item.created_by == by.id
-                            or may_act(proj, by.id, via=getattr(by, "via", "") or "api"))
+    and the product's product-owners (ADR-0057 D3)."""
+    return bool(by.id) and (item.created_by == by.id or by.has_role("product-owner"))
 
 
 def _manageable(proj, by: Actor, thread: str, *, verb: str):
@@ -5799,7 +5801,6 @@ async def _product_time(*, project: str, by: Actor, period: str = "day", since: 
         return bad
     from beeverforge.memory import transcript
     from beeverforge.product import time_spent
-    from beeverforge.product.module import may_act
 
     period, shape = str(period or "day").strip().lower(), str(format or "json").strip().lower()
     if period not in time_spent.PERIODS:
@@ -5810,7 +5811,7 @@ async def _product_time(*, project: str, by: Actor, period: str = "day", since: 
         start, end = time_spent.window(since, until)
     except ValueError as exc:
         return refused(INVALID, str(exc))
-    admin = may_act(proj, by.id, via=getattr(by, "via", "") or "api")
+    admin = by.has_role("product-owner")
     lookback = (start - timedelta(days=1)).isoformat() if start is not None else ""
 
     def _read() -> list[dict]:
@@ -5880,11 +5881,10 @@ async def _product_file_attachment(*, project: str, by: Actor, attachment: str,
     from beeverforge.api.product_chat import conversation_for
     from beeverforge.product import attachments as files
     from beeverforge.product.key import product_key
-    from beeverforge.product.module import may_act
 
-    if not may_act(proj, by.id, via=getattr(by, "via", "") or "api"):
-        return refused(DENIED, "filing a document writes to the product's context repository, and "
-                               "that is a product admin's to do — ask one to file it.")
+    denied = _needs_product_owner(by, proj, doing="filing a document")
+    if denied is not None:
+        return denied
     asked_room = str(room).strip().lower() in ("1", "true", "yes")
     conversation, why = conversation_for(by, proj, {"room": asked_room, "session": session})
     if not conversation:
@@ -6103,12 +6103,12 @@ async def _product_document_delete(*, project: str, by: Actor, id: str = "",  # 
     if bad:
         return bad
     from beeverforge.product import documents_view
-    from beeverforge.product.module import may_act
 
     if not str(id or "").strip():
         return refused(INVALID, "say which document to delete — and say yes: nothing was deleted.")
-    if not may_act(proj, by.id, via=getattr(by, "via", "") or "api"):
-        return refused(DENIED, "deleting a document is a product admin's to do — ask one.")
+    denied = _needs_product_owner(by, proj, doing="deleting a document")
+    if denied is not None:
+        return denied
     if (read_only := _a_record_of_the_code(id)) is not None:
         return read_only
     try:
@@ -6151,13 +6151,12 @@ async def _product_discard_attachment(*, project: str, by: Actor, attachment: st
     from beeverforge.product import attachments as files
     from beeverforge.product.conversation import is_room
     from beeverforge.product.key import product_key
-    from beeverforge.product.module import may_act
 
     asked_room = str(room).strip().lower() in ("1", "true", "yes")
     conversation, why = conversation_for(by, proj, {"room": asked_room, "session": session})
     if not conversation:
         return refused(DENIED, why)
-    if is_room(conversation) and not may_act(proj, by.id, via=getattr(by, "via", "") or "api"):
+    if is_room(conversation) and not _a_product_admin(proj, by):
         return refused(DENIED, "a file in the project's room is everybody's — a product admin "
                                "takes it out.")
     found = files.find(product_key(proj), conversation=conversation, ident=attachment)
@@ -6241,11 +6240,10 @@ async def _product_conversation_context(*, project: str, by: Actor, session: str
     from beeverforge.api.product_chat import staged_for
     from beeverforge.product import conversation_context, shared
     from beeverforge.product.key import product_key
-    from beeverforge.product.module import may_act
 
     corpus = ctx.corpus if getattr(ctx, "available", False) else None
     tickets, stages = await _the_whole_board(proj)
-    admin = may_act(proj, by.id, via=getattr(by, "via", "") or "api")
+    admin = by.has_role("product-owner")
     identity = _tracker_identity(proj, by)
 
     def _gather() -> dict:
@@ -7076,7 +7074,7 @@ def _confirm_once(project: str, intent: str, ref: str, by: Actor) -> Outcome:
     from beeverforge.actions.floor_intents import FLOOR_ROWS
 
     spec = CATALOG.get(FLOOR_ROWS.get(intent, intent))
-    if spec is not None and ((spec.needs_admin and not by.admin) or not by.may_enter(spec.scope)):
+    if spec is not None and (not by.has_role(spec.role) or not by.may_enter(spec.scope)):
         log.info("DENIED %s #%s typed by %s on %s: not staged", intent, ref, by, project)
         return _said_done(intent, f"#{ref}", refused(DENIED, f"{by} is not allowed to {intent}."),
                           project, {"performed": None, "issue": ref},
@@ -7629,11 +7627,11 @@ async def _product_break_down(*, project: str, number: str, by: Actor,
             INVALID, "nothing was filed: `missing` is the title of each part the requirement "
                      "lacks, a list or one per line.", project=proj.name, number=num)
 
-    from beeverforge.product.module import _not_a_promise, may_act, unauthorized_message
+    from beeverforge.product.module import _not_a_promise
 
-    via = getattr(by, "via", "") or "api"
-    if not await asyncio.to_thread(lambda: may_act(proj, by.id, via=via)):
-        return refused(DENIED, unauthorized_message(proj), project=proj.name, number=num)
+    denied = _needs_product_owner(by, proj, doing="breaking a requirement down")
+    if denied is not None:
+        return denied
     ctx = await asyncio.to_thread(module.context)
     if not ctx.available:
         return refused(UNAVAILABLE, ctx.reason or "the product corpus could not be read.",
@@ -7803,12 +7801,9 @@ async def _product_release(*, project: str, issue: str, by: Actor,
             f"nothing was released: this puts #{ref} in front of the client's users, with your "
             f"name on it as the approval. That needs `yes`.")
 
-    from beeverforge.product.module import may_act, unauthorized_message
-
-    via = getattr(by, "via", "") or "api"
-    if not await asyncio.to_thread(lambda: may_act(proj, by.id, via=via)):
-        return refused(DENIED, unauthorized_message(proj))
-
+    denied = _needs_product_owner(by, proj, doing="releasing a delivery")
+    if denied is not None:
+        return denied
     from beeverforge.lifecycle import CardEvent
     from beeverforge.product.release import release
 
@@ -8175,7 +8170,7 @@ async def _product_board(*, project: str, by: Actor, card: str = "") -> Outcome:
     shown = read["card"]
     if (shown and shown.get("readable") and shown.get("open") and shown.get("started")
             and not shown.get("finished")):
-        vouched = bool(by.admin) and by.may_enter(FLOOR)
+        vouched = by.has_role("operator") and by.may_enter(FLOOR)
         shown["adjust"] = await asyncio.to_thread(
             lambda: module.adjust_view(shown["ref"], actor=by.id, vouched=vouched))
         # …AND ITS OTHER HALF, "THIS IS IT" (#448 slice 3): drawn only where the module says this
@@ -8807,7 +8802,7 @@ async def _product_withdraw_card(*, project: str, number: str, reason: str, by: 
     # the first cut). The floor's rows already vouch for one; on this surface an operator is the
     # actor the transport says is an admin AND who may enter the floor — a product-scoped
     # credential never is, so a business analyst gains nothing by it.
-    operator = bool(by.admin) and by.may_enter(FLOOR)
+    operator = by.has_role("operator") and by.may_enter(FLOOR)
     # THE FLOOR'S WORD FOR THE SAME CLOSE (`_closes_delivered`, #162, #979). A removal records
     # nothing delivered, and a card whose pull request merged is never removed (`_withdraw_refusal`)
     delivered = not removing and await asyncio.to_thread(_closes_delivered, proj, stage.key,
@@ -8841,7 +8836,7 @@ async def _product_adjust(*, project: str, number: str, instruction: str, by: Ac
     bar = [line.strip().lstrip("-*").strip() for line in str(criteria or "").splitlines()]
     # AN OPERATOR IS VOUCHED FOR as on `product_withdraw_card` (#384): an admin who may enter
     # the floor — a product-scoped credential never is
-    vouched = bool(by.admin) and by.may_enter(FLOOR)
+    vouched = by.has_role("operator") and by.may_enter(FLOOR)
     result = await asyncio.to_thread(
         lambda: module.send_back(ref, actor=by.id, instruction=instruction,
                                  criteria=[c for c in bar if c], vouched=vouched))
@@ -8925,7 +8920,7 @@ async def _product_accept_change(*, project: str, number: str, by: Actor,
     ref = str(number or "").strip().lstrip("#")
     if not ref:
         return refused(INVALID, "say which card.")
-    vouched = bool(by.admin) and by.may_enter(FLOOR)
+    vouched = by.has_role("operator") and by.may_enter(FLOOR)
     # WHERE "IT WENT IN" IS TOLD when no delivery of the card names a conversation: this person's
     # own (`Actor.conversation`, #33 slice 3), or nowhere
     where = str(getattr(by, "conversation", "") or "")
@@ -8966,16 +8961,13 @@ async def _product_record_decision(*, project: str, number: str, decision: str, 
         return refused(INVALID, f"nothing was recorded on requirement {num} without `yes`.")
     where = f"{by} ({getattr(by, 'via', '') or 'api'})"
     from beeverforge.product import action_sessions
-    from beeverforge.product.module import may_act
 
     def write():
         # AN ANSWER TO AN OPEN QUESTION CLOSES IT THROUGH THIS DOOR TOO (2026-12-13): the questions
-        # are the requirement's, not a conversation's. Asked only for somebody whose decision is
-        # recorded: the refusal below costs no model call
+        # are the requirement's, not a conversation's. The row already required product-owner.
         lang = getattr(proj, "language", None)
         settles, spoken = action_sessions.settles_of(
-            proj, module, num, said, language=lang) if may_act(
-                proj, by.id, via=getattr(module, "_via", "api")) else ([], {})
+            proj, module, num, said, language=lang) if _a_product_admin(proj, by) else ([], {})
         result = module.record_decision(num, decision=said, actor=by.id, where=where,
                                         **({"settles": settles} if settles else {}))
         follow = (action_sessions.after_an_answer(proj, module, num, language=lang, spoken=spoken,
@@ -9089,18 +9081,18 @@ async def _product_import(*, project: str, by: Actor, source: str = "", origin: 
     import asyncio
 
     from beeverforge.product import importing
-    from beeverforge.product.module import may_act, unauthorized_message
     from beeverforge.product.voice import import_said
 
     module, proj, bad = _product_module(project, by=by)
     if bad:
         return bad
     lang = getattr(proj, "language", None)
-    if not await asyncio.to_thread(lambda: may_act(proj, by.id, via=by.via or "api")):
+    denied = _needs_product_owner(by, proj, doing="importing into the product")
+    if denied is not None:
         if not _said_yes(yes):
             return refused(INVALID, import_said("no_yes", language=lang), project=proj.name,
                            written=False)
-        return refused(DENIED, unauthorized_message(proj), project=proj.name)
+        return denied
     where, bad = _import_source(proj, source, by=by)
     if bad:
         return bad
@@ -11434,7 +11426,7 @@ async def _env_check(*, project: str, by: Actor, restore: bool = False) -> Outco
     found, bad = _project(project)
     if bad:
         return bad
-    if restore is True and not (by.via == "cli" and by.admin):
+    if restore is True and not (by.via == "cli" and by.has_role("admin")):
         return refused(INVALID, f"`setup:` is run for this check in a shell where the factory runs "
                                 f"— `beeverforge env check {found.name} --restore`. Nothing was "
                                 f"started.", project=found.name)
@@ -15075,8 +15067,44 @@ async def _product_init(*, project: str, by: Actor, source: object = None,
                                    create_context=_said_yes(create_context))
 
 
+_PRODUCT_OWNER_ROWS = frozenset({
+    "preview_own_shape", "product_accept", "product_align_card", "product_baseline",
+    "product_break_down", "product_close_card", "product_confirm_capability",
+    "product_correct_card", "product_correct_split", "product_document_audience",
+    "product_document_delete", "product_drop", "product_file_attachment", "product_import",
+    "product_ingest", "product_promote", "product_propose", "product_queue",
+    "product_record_decision", "product_refine_card", "product_refresh", "product_release",
+    "product_reorder", "reopen_acceptance",
+})
+_REQUESTER_ROWS = frozenset({
+    "preview_rebuild", "preview_start", "preview_stop", "product_accept_change", "product_adjust",
+    "product_announce", "product_answer", "product_discard_attachment", "product_document_upload",
+    "product_file_defect", "product_file_ticket", "product_memory_correct", "product_note_fact",
+    "product_outside", "product_outside_ask_again", "product_outside_done",
+    "product_resume_parked", "product_say", "product_session_delete", "product_session_rename",
+    "product_session_share", "product_shared_create", "product_stop", "product_withdraw_card",
+})
+_APPROVER_ROWS = frozenset({"approve_prod", "promote"})
+
+
+def _role_of(spec: ActionSpec) -> str:
+    if spec.installation:
+        return "admin"
+    if spec.name in _APPROVER_ROWS:
+        return "approver"
+    if spec.scope == PRODUCT:
+        if spec.name in _PRODUCT_OWNER_ROWS:
+            return "product-owner"
+        return "requester" if spec.name in _REQUESTER_ROWS else "viewer"
+    return "operator" if spec.needs_admin else "viewer"
+
+
+def _with_its_role(spec: ActionSpec) -> ActionSpec:
+    return replace(spec, role=_role_of(spec))
+
+
 CATALOG: dict[str, ActionSpec] = {
-    spec.name: spec for spec in (
+    spec.name: _with_its_role(spec) for spec in (
         ActionSpec(
             name="resume",
             summary="tell a parked job to carry on — optionally picking one of the options it "
