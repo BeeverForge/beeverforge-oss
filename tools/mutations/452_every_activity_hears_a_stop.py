@@ -23,6 +23,14 @@ PUSH = TEST + "::test_a_repair_stopped_during_its_pass_is_not_pushed"
 WITHDRAWN = TEST + "::test_the_merge_is_withdrawn_whenever_the_stop_arrives_and_nobody_is_asked"
 RED_BASE = TEST + "::test_a_stop_during_the_withdrawal_for_a_red_base_asks_nobody"
 VERDICT = TEST + "::test_a_verdict_read_before_the_stop_is_not_written_after_it"
+REVIEW_NOTHING = TEST + ("::test_a_re_review_writes_nothing_to_the_branch_and_only_the_verdict_"
+                         "to_the_forge")
+PROMOTION_LOCAL = TEST + ("::test_promotion_on_every_local_kind_is_refused_before_it_reads_the_"
+                          "project")
+ENGINE_BY_RUN = TEST + ("::test_the_engine_is_asked_about_the_stopped_attempts_own_run_not_a_"
+                        "later_one")
+EARLIER_BY_RUN = TEST + ("::test_the_earlier_attempt_ends_when_its_own_run_was_terminated_and_a_"
+                         "later_run_runs")
 KEPT = TEST + "::test_a_timed_out_ci_repair_keeps_its_work_with_the_merge_withdrawn_first"
 NOT_PUSHED = TEST + "::test_unfinished_work_that_may_not_reach_the_pull_request_is_said"
 LOST = TEST + "::test_unfinished_work_a_box_discards_is_said_lost"
@@ -76,6 +84,12 @@ MUTATIONS = [
      'self._unless_stopped("request_reviewers on a red base")', "pass", RED_BASE),
     ("a verdict is written on the pull request after the stop", MACHINE,
      'self._unless_stopped("edit the pull request\'s body")', "pass", VERDICT),
+    ("a re-review pushes the branch after it writes the verdict", MACHINE,
+     "            self._republish_review(pr_url, review=review)\n",
+     "            self._republish_review(pr_url, review=review)\n"
+     "            self.sandbox.publish_branch(workspace=ws, "
+     "remote_url=self.forge.push_remote())\n",
+     REVIEW_NOTHING),
     ("an activity comments after the stop", ACTIVITIES,
      '    _unless_stopped("comment on the pull request")', "    pass", FORGE),
     ("failed jobs are re-run after the stop", ACTIVITIES,
@@ -95,6 +109,12 @@ MUTATIONS = [
      "    except TimeoutError as exc:\n", UNENDED),
     ("a stopped job launches its task", ACTIVITIES,
      '    _unless_stopped("launch on the remote box")\n', "", NO_LAUNCH),
+    ("a promotion on a local box is refused by name before the project is read", ACTIVITIES,
+     "    if not installed_box_traits(sandbox).remote:\n"
+     "        what, remedy = no_local_promotion(sandbox, phase)\n"
+     '        raise ApplicationError(f"{what}. Either {remedy} — nothing was promoted.",\n'
+     "                               non_retryable=True)\n",
+     "", PROMOTION_LOCAL),
     ("what a stopped task handed back is applied to the card", ACTIVITIES,
      '    _unless_stopped("apply what the remote box handed back")'
      '  # its task was ended, or is void\n', "", _REMOTE + "[run]"),
@@ -108,6 +128,20 @@ MUTATIONS = [
      "            handle = client.get_workflow_handle(info.workflow_id, run_id=None)\n"
      "            asked = asyncio.run_coroutine_threadsafe(handle.describe(), loop)\n",
      ENGINE),
+    ("the stopped attempt's engine answer reads a later run of the same workflow id", ACTIVITIES,
+     "            handle = client.get_workflow_handle(info.workflow_id, "
+     "run_id=info.workflow_run_id)\n"
+     "            asked = asyncio.run_coroutine_threadsafe(handle.describe(), loop)\n",
+     "            handle = client.get_workflow_handle(info.workflow_id)\n"
+     "            asked = asyncio.run_coroutine_threadsafe(handle.describe(), loop)\n",
+     ENGINE_BY_RUN),
+    ("the earlier attempt is not seen as stopped by asking about a later run", ACTIVITIES,
+     "            handle = client.get_workflow_handle(info.workflow_id, "
+     "run_id=info.workflow_run_id)\n"
+     "            asked = asyncio.run_coroutine_threadsafe(handle.describe(), loop)\n",
+     "            handle = client.get_workflow_handle(info.workflow_id)\n"
+     "            asked = asyncio.run_coroutine_threadsafe(handle.describe(), loop)\n",
+     EARLIER_BY_RUN),
     ("the workflow cancels the read it leaves behind while the job goes on", WORKFLOW,
      "            over.cancel()\n", "            work.cancel()\n",
      TEST + "::test_the_workflow_cancels_no_jobs_work_activity_while_the_job_goes_on"),

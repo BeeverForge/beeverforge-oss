@@ -15,9 +15,11 @@ import ast
 import asyncio
 import contextvars
 import os
+import shlex
 import signal
 import subprocess
 import threading
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -26,6 +28,7 @@ from temporalio.activity import ActivityCancellationDetails
 from temporalio.testing import ActivityEnvironment
 
 from beeverforge.adapters.forge.base import Reran
+from beeverforge.adapters.sandbox.registry import BOXES
 from beeverforge.adapters.sandbox.stopping import JobStopped, Stop
 from beeverforge.contracts import AgentRunResult, JobState, Manifest, RunResult
 from beeverforge.observability import InMemoryEventSink
@@ -89,6 +92,35 @@ class _Box(stopped._Box):
     def publish_branch(self, *, workspace, remote_url=None) -> None:
         super().publish_branch(workspace=workspace, remote_url=remote_url)
         self.writes.append("push")
+
+
+class _RecordingBox(_Box):
+    """The worktree box, recording every command, push and the workspace's state before cleanup."""
+
+    def __init__(self, *, root: Path, hooks) -> None:
+        super().__init__(root=root, hooks=hooks)
+        self.commands: list[str] = []
+        self.pushes: list[str] = []
+        self.status = ""
+        self.head = ""
+
+    def run(self, *, workspace, command, timeout, on_output=None):
+        self.commands.append(command)
+        return super().run(workspace=workspace, command=command, timeout=timeout,
+                           on_output=on_output)
+
+    def publish_branch(self, *, workspace, remote_url=None) -> None:
+        self.pushes.append(workspace.branch)
+        super().publish_branch(workspace=workspace, remote_url=remote_url)
+
+    def cleanup(self, *, workspace) -> None:
+        self.head = subprocess.run(
+            ["git", "-C", str(workspace.path), "rev-parse", "HEAD"],
+            capture_output=True, text=True).stdout.strip()
+        self.status = subprocess.run(
+            ["git", "-C", str(workspace.path), "status", "--porcelain"],
+            capture_output=True, text=True).stdout
+        super().cleanup(workspace=workspace)
 
 
 class _Pass:
@@ -329,6 +361,58 @@ def test_a_verdict_read_before_the_stop_is_not_written_after_it(a_pass):
     assert made.writes == [] and made.forge.opened["body"] == BODY
 
 
+def _mutating_git(command: str) -> bool:
+    """Whether `command` runs `git add`, `git commit` or `git push` (not `worktree add`)."""
+    for part in command.replace("&&", ";").replace("||", ";").split(";"):
+        words = shlex.split(part)
+        for i, word in enumerate(words):
+            if word != "git":
+                continue
+            rest = words[i + 1:]
+            while rest and rest[0].startswith("-"):
+                flag = rest.pop(0)
+                if flag in ("-C", "-c", "--git-dir", "--work-tree") and rest:
+                    rest.pop(0)
+            if rest[:1] == ["worktree"]:
+                rest = rest[1:]
+            if rest[:1] and rest[0] in ("add", "commit", "push", "reset", "stash"):
+                return True
+    return False
+
+
+def test_a_re_review_writes_nothing_to_the_branch_and_only_the_verdict_to_the_forge(a_pass,
+                                                                                     tmp_path):
+    """#452/#872: `review_pr` reads the tip and writes one thing on the forge — the verdict."""
+    made = a_pass(review=True)
+    origin = made.runner.repo_path.parent / "origin.git"
+
+    def git(*args: str) -> str:
+        return subprocess.run(["git", *args], check=True, capture_output=True,
+                              text=True).stdout.strip()
+
+    branch_before = git("--git-dir", str(origin), "rev-parse", f"refs/heads/{BRANCH}")
+    commits_before = git("--git-dir", str(origin), "rev-list", "--count",
+                         f"refs/heads/{BRANCH}")
+    box = _RecordingBox(root=tmp_path / "recording", hooks=made.hooks)
+    box.writes = made.writes
+    made.runner.sandbox = box
+
+    got = made.runner.review_pr("#1", pr_url=PR)
+
+    assert got.state is JobState.PR_OPEN and got.review is not None
+    assert box.pushes == [], f"the re-review pushed the branch: {box.pushes}"
+    assert not any(_mutating_git(command) for command in box.commands), (
+        f"the re-review ran a commit or staging command: {box.commands}")
+    assert box.status == "", f"the re-review left work staged or written: {box.status!r}"
+    assert box.head == branch_before
+    assert git("--git-dir", str(origin), "rev-parse", f"refs/heads/{BRANCH}") == branch_before
+    assert git("--git-dir", str(origin), "rev-list", "--count",
+               f"refs/heads/{BRANCH}") == commits_before
+    assert made.writes == ["body"], "the re-review wrote more on the forge than the verdict"
+    body = made.forge.opened["body"]
+    assert body != BODY and "looks correct against the criteria" in body
+
+
 def _in_a_stopped_activity(call):
     """`call`, on a thread whose activity's job the engine says was stopped."""
     def run():
@@ -494,6 +578,135 @@ def test_a_job_already_stopped_launches_nothing(a_task):
         _in_a_stopped_activity(lambda: acts._run_promotion("demo", "1", "release", {}, "run-1",
                                                            sandbox="nomad"))
     assert a_task.launched == []
+
+
+LOCAL_KINDS = tuple(sorted(kind for kind, row in BOXES.items() if not row[0].remote))
+
+
+@pytest.mark.parametrize("phase", ["staging", "release"])
+@pytest.mark.parametrize("kind", LOCAL_KINDS)
+def test_promotion_on_every_local_kind_is_refused_before_it_reads_the_project(kind, phase,
+                                                                             monkeypatch):
+    from temporalio.exceptions import ApplicationError
+
+    from beeverforge.after_merge import no_local_promotion
+
+    read, launched = [], []
+
+    class _Registry:
+        def get(self, name):
+            read.append(name)
+            raise AssertionError("the project was read before the local-box refusal")
+
+    monkeypatch.setattr(acts, "ProjectRegistry", _Registry)
+    monkeypatch.setattr(acts, "_remote_launch",
+                        lambda *a, **k: launched.append((a, k)) or None)
+
+    with pytest.raises(ApplicationError) as refused:
+        acts._run_promotion("demo", "1", phase, {}, "run-1", sandbox=kind)
+
+    what, remedy = no_local_promotion(kind, phase)
+    assert refused.value.non_retryable
+    assert str(refused.value) == f"{what}. Either {remedy} — nothing was promoted."
+    assert read == [] and launched == []
+
+
+class _RunsByID:
+    """An engine client answering `describe` by `(workflow_id, run_id)`: a named run answers its
+    own status, and `run_id=None` answers the workflow's newest run."""
+
+    def __init__(self, runs: dict[tuple[str, str], object], newest: object) -> None:
+        self.runs, self.newest, self.asked = runs, newest, []
+
+    def get_workflow_handle(self, workflow_id, run_id=None):
+        self.asked.append((workflow_id, run_id))
+        status = self.runs.get((workflow_id, run_id), self.newest)
+
+        class _Handle:
+            async def describe(self):
+                return SimpleNamespace(status=status)
+
+        return _Handle()
+
+
+_ENGINE_WF = "beeverforge-demo-1"
+_STOPPED_RUN, _NEW_RUN = "run-stopped", "run-new"
+_STOPPED_ANSWER = "its workflow was terminated in the engine (a stop)"
+
+
+async def test_the_engine_is_asked_about_the_stopped_attempts_own_run_not_a_later_one():
+    from temporalio.client import WorkflowExecutionStatus
+
+    client = _RunsByID({(_ENGINE_WF, _STOPPED_RUN): WorkflowExecutionStatus.TERMINATED,
+                        (_ENGINE_WF, _NEW_RUN): WorkflowExecutionStatus.RUNNING},
+                       WorkflowExecutionStatus.RUNNING)
+    env = ActivityEnvironment(client=client)
+    env.info = replace(env.info, workflow_id=_ENGINE_WF, workflow_run_id=_STOPPED_RUN)
+
+    async def asked():
+        ask = acts._the_engine_asked(asyncio.get_running_loop())
+        return await asyncio.to_thread(ask)
+
+    answer = await env.run(asked)
+
+    assert answer == _STOPPED_ANSWER
+    assert client.asked == [(_ENGINE_WF, _STOPPED_RUN)], (
+        "the engine was asked about a later run of the same workflow id")
+
+
+class _EarlierAttempt:
+    """An attempt at work on a real thread, which ends when told to and keeps what its stop says."""
+
+    def __init__(self, inp, ask) -> None:
+        self.stop = Stop()
+        self.stop.ask = ask
+        self.up = threading.Event()
+        self.kept: bool | None = None
+        self.thread = threading.Thread(target=acts._at_work(inp, self.stop, self._work),
+                                       daemon=True)
+        self.thread.start()
+        assert self.up.wait(30)
+
+    def _work(self) -> None:
+        self.up.set()
+        self.stop._event.wait(30)
+        with self.stop.keeping() as keep:
+            self.kept = keep
+
+    def over(self) -> None:
+        self.stop.request("the test is over")
+        self.thread.join(30)
+
+
+async def test_the_earlier_attempt_ends_when_its_own_run_was_terminated_and_a_later_run_runs():
+    from temporalio.client import WorkflowExecutionStatus
+
+    from beeverforge.runtime.temporal.io import RunJobInput
+
+    client = _RunsByID({(_ENGINE_WF, _STOPPED_RUN): WorkflowExecutionStatus.TERMINATED,
+                        (_ENGINE_WF, _NEW_RUN): WorkflowExecutionStatus.RUNNING},
+                       WorkflowExecutionStatus.RUNNING)
+    stopped_env = ActivityEnvironment(client=client)
+    stopped_env.info = replace(stopped_env.info, workflow_id=_ENGINE_WF,
+                               workflow_run_id=_STOPPED_RUN)
+
+    async def stopped_ask():
+        return acts._the_engine_asked(asyncio.get_running_loop())
+
+    ask = await stopped_env.run(stopped_ask)
+    inp = RunJobInput(project="p", issue="#1", sandbox="worktree")
+    before = _EarlierAttempt(inp, ask)
+    new_env = ActivityEnvironment()
+    new_env.info = replace(new_env.info, workflow_id=_ENGINE_WF, workflow_run_id=_NEW_RUN)
+    try:
+        await new_env.run(acts._the_earlier_attempt_ends, inp, "the new attempt")
+        assert before.kept is False, "a stopped attempt's work was kept"
+        assert before.stop.why == _STOPPED_ANSWER
+        assert client.asked == [(_ENGINE_WF, _STOPPED_RUN)], (
+            "the earlier attempt asked about a later run of the same workflow id")
+    finally:
+        before.over()
+    assert acts._AT_WORK == {}
 
 
 WORKFLOW = (Path(__file__).resolve().parents[1] / "beeverforge" / "runtime" / "temporal"
