@@ -210,7 +210,8 @@ the oldest of those lines give way first, so the cost, the review and the newest
 
 - **Merge — on the current base (ADR-0003).** Before merging, the branch is rebased onto the
   latest base; if the base moved, **every gate re-runs** on the rebased result and the branch
-  is re-pushed, then squash-merged. A real textual conflict or a failed re-validation →
+  is re-pushed, then squash-merged. A real textual conflict or a failed re-validation gets one
+  builder pass, and what it wrote is validated and reviewed again; what that does not settle →
   `on_hold` for a human. It **never crashes**.
 - **CI-aware merge (ADR-0004).** When required GitHub checks gate the merge, a durable loop
   watches CI: green → merge; **red → a bounded autonomous repair** (re-invoke the executor on
@@ -244,7 +245,7 @@ the oldest of those lines give way first, so the cost, the review and the newest
 | Outcome | Meaning | Set by |
 |---|---|---|
 | `needs_refinement` | Under-specified spec, or the plan is too large (`SPLIT NEEDED` / over the sizing budget) | Spec, Plan (ADR-0002) |
-| `on_hold` | Gates unfixable after the repair loop, an unresolvable merge conflict, or the merge/approval deadline elapsed | Test, Merge, Wait-for-merge |
+| `on_hold` | Gates unfixable after the repair loop, a merge conflict one builder pass did not settle, or the merge/approval deadline elapsed | Test, Merge, Wait-for-merge |
 | `paused` → resumes | The agent hit a usage/rate limit — the workflow sleeps durably and retries | Code (any agent stage) |
 | forced human review | The diff silences a gate (suppression), or policy = human, or a high-risk component was touched | Review, PR |
 

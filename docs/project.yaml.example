@@ -19,12 +19,19 @@ merge_policy: human
 #   # that commit passed), pinned to that commit; a pass on an older commit does not count. A rejected
 #   # blocking review, a hard suppression, a protected path or a high-risk component still go to a
 #   # person. Omit it and NOT VERIFIED always goes to a person.
+# resolve_review_threads: { bots: true, people: false }
+#   # Whose review threads the factory resolves after a pass it ran has answered them, each with a
+#   # one-line reply (the commit that fixed it, or why it does not apply). `bots` is on, so a
+#   # repository that requires resolved conversations does not hold a ready PR on an automated
+#   # reviewer's note. `people` is off: their threads get the reply and stay theirs to close. Turned
+#   # on, only a person's thread that the pass FIXED is resolved. One still open never is.
 
 # ── ADR-0014 knobs (safe defaults shown — omit to accept them) ───────────────
 # planner_stage: false   # false = SINGLE agent (investigate+plan+implement in one pass). Set
 #                        # true only for a weaker model that needs a separate read-only planner.
-# review_mode: advisory  # advisory = the review runs and COMMENTS on the PR but never blocks
-#                        # or triggers a repair loop. "blocking" = old behaviour. "off" = skip.
+# review_mode: advisory  # advisory = the review runs and COMMENTS on the PR but never blocks;
+#                        # a criterion read as not met still earns one builder pass. Findings that
+#                        # are not criteria trigger no repair. "blocking" = old behaviour. "off" = skip.
 
 # ── Knowledge Layer (ADR-0017 · docs/knowledge-layer.md) ─────────────────────
 # knowledge_map: true    # DEFAULT true (ADR-0035, on since 2026-08-02) — declare `false` to
@@ -124,6 +131,9 @@ validate:
 # person is asked with the reason. A status that links to no workflow run of the repository is not
 # re-run: the person is asked at once, told so. Declare `rerun_workflow` when re-running the run
 # would not review again (a workflow that skips a head it already gave a status, for one).
+# A required check may also say `pending` while the review waits for the tests (the `ci` of its
+# commit has not passed): that is neither a verdict nor a refusal, the merge watch keeps waiting,
+# and it is not re-run: the end of `ci` starts the review.
 # A person's `resume` on such a question starts the wait over: the review of the head is waited for
 # again, and an inconclusive one is re-run once more. No agent runs for a verdict with no findings.
 # checks:
@@ -323,6 +333,10 @@ docs:
 # preflight:                    # the cheap read-only pass that sizes a ticket before spending
 #   enabled: true               #   on it. Defaults are on; declare only to tune.
 #   code_check: true            #   default true — give the sizer a read-only checkout to explore
+#   unmeetable_criteria: on     #   default on — hold a criterion that asks for what no pass can
+#                               #   produce (a manual run, a run on a live lane, "recorded in the PR
+#                               #   description", a person's check), naming and quoting it and
+#                               #   asking for a test CI runs; `off` skips only this check
 #   gather: false               #   default false — ADR-0048: after sizing, and only under
 #                               #   `okf_gate: enforce`, author what the bundle does not know about
 #                               #   the files the change will touch, ask the product role, and ask
@@ -331,13 +345,13 @@ docs:
 #                               #   until the answer is on it.
 
 # ── The areas a card touches ─────────────────────────────────────────────────
-# areas:                        # default none — each top-level directory of the repository is an
-#   api: ["src/api/**"]         #   area, and a file at the root belongs to `root`. Declare names
-#   docs: ["docs/**", "*.md"]   #   with path globs to group them as you do. A card's areas come
-#                               #   from its own `areas:` front matter, else the paths the sizer
-#                               #   names, else the paths in its text, else `unknown`. A map that
-#                               #   is malformed is refused with one sentence and the cards run
-#                               #   without areas.
+# areas:                        # default none — with a lane above one, cards are compared by the
+#   api: ["src/api/**"]         #   paths they are predicted to touch; declare names here to widen
+#   docs: ["docs/**", "*.md"]   #   a path to its area and hold two cards in the same area. A
+#                               #   card's areas come from its own `areas:` front matter, else the
+#                               #   paths the sizer names, else the paths in its text, else
+#                               #   `unknown`. A map that is malformed is refused with one sentence
+#                               #   and the cards run without areas.
 # areas_problem: ""             # set by the loader, never written: the sentence naming the bad
 #                               #   entry of a refused `areas:` map, empty when the map is fine.
 # serial_paths: []              # default none — path globs where two cards NEVER run together,

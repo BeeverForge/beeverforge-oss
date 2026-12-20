@@ -75,8 +75,10 @@ MUTATIONS = [
      "        return self.repo_path"),
 
     ("the diff is taken in the project's repository — `pr_diff() answered None`", FORGE,
-     "        p = self._git(\"diff\", f\"{row['base']}...{row['head']}\", cwd=where)",
-     "        p = self._git(\"diff\", f\"{row['base']}...{row['head']}\")"),
+     # RE-PINNED 2026-12-19 (#400): the diff is written by git alone, whatever a config names
+     "        p = self._git(\"diff\", *_AS_COMMITTED, f\"{row['base']}...{row['head']}\", "
+     "cwd=where)",
+     "        p = self._git(\"diff\", *_AS_COMMITTED, f\"{row['base']}...{row['head']}\")"),
 
     ("the merge's head is looked for in the project's repository — `the branch is gone from this "
      "repository — nothing to merge`", FORGE,

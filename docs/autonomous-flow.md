@@ -80,7 +80,7 @@ sequenceDiagram
 | 8 | **Repair** | `repairing` | the box | If validation fails, a **bounded** repair loop (capped by `repair_max_attempts` and the `max_cost_usd` ceiling) — never infinite. Past the cost ceiling → `on_hold`. |
 | 9 | **Review** | `reviewing` | the box | An automated review pass over the diff; its notes are posted to the PR. (This is a second agent pass, so it adds a few minutes.) |
 | 10 | **PR** | `pr_open` | GitHub | Find-or-create the PR (idempotent — re-runs reuse the same PR). |
-| 11 | **Merge** | `merged` | GitHub | `merge_policy: auto` → **merge on the current base** (ADR-0003): rebase onto the latest base first; if it moved, **re-run every gate** on the rebased result + re-push, then squash-merge. A textual conflict or a failed re-validation → `on_hold` for a human; it never crashes. Otherwise waits for a human merge. |
+| 11 | **Merge** | `merged` | GitHub | `merge_policy: auto` → **merge on the current base** (ADR-0003): rebase onto the latest base first; if it moved, **re-run every gate** on the rebased result + re-push, then squash-merge. A textual conflict or a failed re-validation gets one builder pass, validated and reviewed again; what that does not settle → `on_hold` for a human; it never crashes. Otherwise waits for a human merge. |
 | 12 | **Wait-for-merge** | `pr_open` | Temporal | Durable poll of merge status every **2 min** for the first hour, then every **15 min** (`workflow.py`: `_CI_POLL`, `_CI_FAST_WINDOW`, `_CI_SLOW_POLL`). The hour **starts again** when something makes the pull request move soon: a pass pushed a new head, a merge was ordered (by a person or by the policy), the branch was updated. Whether the pull request was **completed or abandoned** is asked on its own, **every minute**, for as long as the job waits — in this watch or parked — so an ending on the forge needs no command here; an approval is not an ending, and a forge that cannot be read is said on the wait and asked again. Bounded by **`merge_deadline_days` = 14**. Not merged in time → `on_hold`. |
 | 12b | **Knowledge refresh** | (no state — post-merge) | Worker | Only when the project sets `knowledge_map: true` (ADR-0017) AND has a context repository declared (`product.docs_repo`) — otherwise a no-op (`"no-context"`). Regenerates the module map from the base branch's new state and publishes one commit into the context repository's `.okf/repos/<source>/`. Started at the merge and run **on its own**: the job does not wait for it, so the lane is free at the next pickup. Bounded (**35 min**), tried again twice when it fails, and then said once to the operators — a merged ticket is never held or failed by it. Writes nothing when no source changed. |
 | 12c | **Deploy watch** | (no state — post-merge) | Worker | Only when the project declares `post_merge_deploy:`. Follows YOUR deploy workflow's run on the merge commit and reports success/failure/timeout. It never gates: the ticket is already done. |
@@ -127,6 +127,13 @@ credential never loses work:
   Temporal timer, not a running process. The worker can restart, be redeployed, or crash
   mid-wait — the job **resumes from the exact same point**. Nothing needs to stay open on
   your laptop.
+- **A restarted worker.** An install ends the run the worker had in hand. The job goes on by
+  itself: the run starts again with the session and the decision it had, and a job that was
+  watching its open pull request goes back to it without running the builder, with the repairs it
+  had left and the same deadline. Twice in a row, the card parks and names the cause
+  (`BEEVERFORGE_JOB_GOES_ON` in the worker's log is the first of the two). A run that finished, a
+  watch that ended by itself or one that had lasted an hour ends the row; a repair that finished
+  inside a watch does not.
 - **Zero cost while waiting.** A paused/waiting job has **no box running** — it's
   just a timer. You pay nothing for a job that's blocked on a rate limit or an approval.
 - **Idempotent side-effects.** Re-running an issue reuses the same workflow id, the same

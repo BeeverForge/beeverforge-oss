@@ -680,6 +680,27 @@ def test_the_door_reads_the_card_after_the_start_check_wrote_on_it(world):
     assert door(world, ref).ok and len(world.model.prompts) == 1, "and it is not judged twice"
 
 
+def test_the_verdict_digest_is_taken_after_the_sizer_paths_are_written_on_the_card(world):
+    """THE AREAS WRITE IS BEFORE THE DIGEST. `_record_the_areas` writes the sizer's paths into
+    the card's front matter, which is part of `endings.digest`; the verdict keeps those paths and
+    is recorded for the card as it reads after that write, or the hold would never match them
+    (review Q1 of #1304)."""
+    from beeverforge import areas
+
+    world.model.answer = answer(step())
+    ref = queued(world)
+    before = endings.digest(_tracker(world).get_ticket(ref))
+
+    assert door(world, ref).ok
+
+    written = _tracker(world).get_ticket(ref)
+    assert areas.record_of(written.raw) == (["src"], "sizer")
+    verdict = ready.latest(world.project, ref)
+    assert verdict.touches == ("src/invoices",)
+    assert verdict.digest == endings.digest(written)
+    assert verdict.digest != before
+
+
 def test_a_verdict_is_recorded_with_what_the_run_is_handed_after_the_start_checks_writes(world):
     """What a person said on the card is read again after the start check wrote on it, through the
     function the run reads it through — and the verdict is recorded with THAT. Whatever that
@@ -1293,6 +1314,50 @@ def test_a_card_too_large_is_split_at_the_door_by_the_real_split(world):
     assert [r.event for r in history(world, ref).rows][-1] == "closed"
 
 
+def test_a_split_refused_at_the_door_holds_the_parent_for_refinement_with_the_reason(world):
+    """A PROPOSED SPLIT THE DOOR MAY NOT CARRY OUT (#1198): no child is filed, and the parent is
+    held as the card's content — back in the backlog awaiting refinement with the refusal's
+    sentence, its product owner asked, and the operators told nothing: it is not a split that
+    failed. Before, every door logged SPLIT_AT_THE_DOOR_FAILED and retried it; only after TRIES
+    doors were the operators told "split failed" and the card went to be split by hand."""
+    world.model.answer = answer(step(), verdict="split", children=[
+        {"title": "part 1", "objective": "o",
+         "criteria": ["The report is recorded in the PR description."]},
+        {"title": "part 2", "objective": "o", "criteria": ["the export works"]}])
+    ref = queued(world, "Export the list", ("The export lists every row.",))
+
+    out = door(world, ref)
+
+    assert not out.ok and not out.split and not out.could_not_run, out
+    assert "recorded in the PR or card" in out.said
+    assert "write the condition as a test CI runs" in out.said
+    assert [t for t in _tracker(world).list_tickets() if "auto-split of" in t.title] == []
+    assert _tracker(world).get_ticket(ref).state == "open"
+    assert _column(world, ref) == "backlog", "the parent is held as the card's content"
+    [(card, reason, _how)] = world.asked
+    assert card == f"#{ref}" and "recorded in the PR or card" in reason
+    assert world.told == [], "not a split that failed: nothing for the operators"
+
+
+def test_the_card_held_for_a_criterion_no_pass_can_produce_is_put_to_its_product_owner(world):
+    """Step 2b's refusal is the card's content, as every start-check refusal is: its product owner
+    is asked, and no agent pass is spent. Before, the hold passed `ask=False` and nobody was
+    asked."""
+    criterion = "The report is recorded in the PR description."
+    ref = queued(world, "Export the list", (criterion,))
+
+    out = door(world, ref)
+
+    assert not out.ok and not out.could_not_run, out
+    assert "criterion 1 asks for a result recorded in the PR or card" in out.said
+    assert f'It reads: "{criterion}"' in out.said
+    assert world.model.prompts == [], "no agent pass before the card is held"
+    assert _column(world, ref) == "backlog"
+    [(card, reason, how)] = world.asked
+    assert card == f"#{ref}" and "recorded in the PR or card" in reason
+    assert how["found_by"] == endings.START_CHECK
+
+
 def test_a_split_that_fails_is_tried_again_and_then_is_the_product_owners_to_split_by_hand(
         world, monkeypatch):
     """The card is too large and the split cannot be made (the forge refuses the children). It
@@ -1524,3 +1589,23 @@ async def test_the_poller_starts_only_what_its_door_verified(env):
 
     assert asked == [["11", "12"]], "asked before any job of them exists"
     assert started == [["12"]] and result == {"acme": ["12"]}
+
+
+def test_a_recorded_ready_verdict_is_not_judged_again_for_a_criterion_no_pass_can_produce(world):
+    from beeverforge.runtime import endings, ready
+
+    ref = queued(world, "Export the totals",
+                 ("The export matches one run on a live factory lane.",))
+    ticket = _tracker(world).get_ticket(ref)
+    commits = ready.commits_now(world.project, ticket)
+    assert commits and commits.get("code"), "the fixture's code head must be readable"
+    ready.record(world.project, ready.Verdict(
+        card=str(ticket.id), digest=endings.digest(ticket), ready=True,
+        kind=ready.REHEARSED, code_commit=commits["code"],
+        context_commit=str(commits.get("context") or "")))
+
+    out = door(world, ref)
+
+    assert out.ok, out.said
+    assert world.model.prompts == [], "an already-ready card is not judged again"
+    assert _column(world, ref) != "backlog", "and it is not sent back for refinement"

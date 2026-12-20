@@ -19,6 +19,7 @@ GraphQL has no row: every GraphQL call here is `gh api graphql`, and `gh` finds 
 from __future__ import annotations
 
 import os
+import re
 
 PUBLIC = "github.com"
 
@@ -35,6 +36,13 @@ def host() -> str:
         if named:
             return PUBLIC if named.endswith("." + PUBLIC) else named
     return PUBLIC
+
+
+def path_here(address: str) -> str:
+    """What follows the host in an address on this deployment's GitHub, or "" for an address on
+    any other host (#163, #533): what names a repository there names another one here."""
+    found = re.match(rf"(?:https?://)?{re.escape(host())}/(.*)", address or "", re.IGNORECASE)
+    return found.group(1) if found else ""
 
 
 def is_server() -> bool:

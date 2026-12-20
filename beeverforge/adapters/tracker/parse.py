@@ -3,7 +3,9 @@
 Convention (shared across projects — strong convention on the human/agent interface,
 ADR-0001): optional YAML front-matter (depends_on, base_branch, relevant_docs)
 followed by markdown sections: `## Objective`, `## Context`, `## Acceptance criteria`
-(a bullet list), `## In scope`, `## Out of scope`. One more is written by the platform itself: a
+(a bullet list), `## In scope`, `## Out of scope`. The LEVEL is part of the convention: only `## `
+opens a section, and `headings_at_another_level` is how a refusal names one that did not (#98).
+One more is written by the platform itself: a
 card the pre-flight sizer split from a parent carries `## From the parent card (#N)`, the parent's
 other sections as its author wrote them, demoted to `### ` (#624; `carried_sections` reads them
 off the parent, `Ticket.from_parent` holds them on the child).
@@ -193,6 +195,53 @@ def section_names(body: str) -> list[str]:
     `Critérios de Aceite` would send them looking for a line that is not there."""
     _fm, md = _split_front_matter(body)
     return [written for written, _norm, _text in _sections(md)]
+
+
+#: A heading at any level but the one that opens a section (`_sections`).
+_OTHER_LEVEL = re.compile(r"(?:#|#{3,6})[ \t]+\S")
+#: A code fence's marker and what follows it on its line, at any indent (a fence under a bullet is
+#: indented).
+_FENCE = re.compile(r"\s*(`{3,}|~{3,})(.*)$")
+
+
+def code_lines(lines: list[str]) -> list[bool]:
+    """For each line, whether it belongs to a code fence, the two marker lines included.
+
+    As CommonMark closes one: on a line of the opener's character, at least as long, with nothing
+    after it; a fence never closed runs to the end. A line that opens and closes backticks on
+    itself is a code span, not a fence."""
+    out: list[bool] = []
+    opener = ""
+    for line in lines:
+        inside = bool(opener)
+        found = _FENCE.match(line)
+        if found:
+            marker, rest = found.groups()
+            if not opener:
+                if marker[0] == "~" or "`" not in rest:
+                    opener, inside = marker, True
+            elif marker[0] == opener[0] and len(marker) >= len(opener) and not rest.strip():
+                opener = ""
+        out.append(inside)
+    return out
+
+
+def headings_at_another_level(body: str) -> list[str]:
+    """The headings of `body` that open no section because they are not `## ` (#98) — as written,
+    with their marks, in order.
+
+    THE LEVEL STAYS STRICT, AND THE REFUSAL NAMES WHAT IT SKIPPED. Reading any level as a section
+    would open the sections a split child carries from its parent, which are demoted to `### ` for
+    exactly that reason (`FROM_THE_PARENT`). But an author who picked Heading 3 in Jira's editor
+    was told the card had "no sections at all"."""
+    lines = _split_front_matter(body or "")[1].splitlines()
+    return [line.strip() for line, code in zip(lines, code_lines(lines), strict=True)
+            if not code and _OTHER_LEVEL.match(line)]
+
+
+def names_the_criteria(heading: str) -> bool:
+    """Whether a heading, at whatever level it was written, means the acceptance criteria."""
+    return _CANONICAL.get(_normalise(heading)) == "acceptance criteria"
 
 
 def _split_sections(md: str) -> dict[str, str]:

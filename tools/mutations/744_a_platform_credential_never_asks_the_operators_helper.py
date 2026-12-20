@@ -40,13 +40,8 @@ CLONE = _t("test_a_credentialed_clone_through_the_repo_cache_never_asks_the_oper
 FETCH = _t("test_a_credentialed_fetch_through_the_repo_cache_never_asks_the_operators_helper")
 HEAD = _t("test_the_remotes_head_asked_with_a_credential_never_asks_the_operators_helper")
 STORED = _t("test_a_call_that_authenticates_never_asks_the_operators_helper_to_store_the_token")
-WT_BASE = _t("test_the_worktree_boxs_forge_fetch_never_asks_the_operators_helper")
-WT_RESUME = _t("test_the_worktree_boxs_resume_fetch_never_asks_the_operators_helper")
-WT_REVIEW = _t("test_the_worktree_boxs_review_fetch_never_asks_the_operators_helper")
-WT_REBASE = _t("test_the_worktree_boxs_rebase_fetch_never_asks_the_operators_helper")
 CT_BASE = _t("test_the_container_boxs_forge_fetch_never_asks_the_operators_helper")
 CT_BRANCH = _t("test_the_container_boxs_branch_fetch_never_asks_the_operators_helper")
-CT_REBASE = _t("test_the_container_boxs_rebase_fetch_never_asks_the_operators_helper")
 MODULE_ENV = _e("test_a_modules_own_environment_is_kept_beside_the_cleared_helper")
 AUTHORING = _e("test_the_product_roles_direct_write_never_asks_the_operators_helper")
 CAPABILITY = _e("test_a_capabilitys_confirmation_never_asks_the_operators_helper")
@@ -72,7 +67,6 @@ OWNERS_BASE = ("tests/test_git_runs_as_the_repositorys_owner.py::"
 
 BUILDER = "beeverforge/gitcredential.py"
 CACHE = "beeverforge/runtime/repo_cache.py"
-WORKTREE = "beeverforge/adapters/sandbox/worktree.py"
 CONTAINER = "beeverforge/adapters/sandbox/container.py"
 AUTHORING_FILE = "beeverforge/product/authoring.py"
 PRODUCT_ONBOARD_FILE = "beeverforge/product/onboard.py"
@@ -108,24 +102,27 @@ MUTATIONS = [
      "        env.update(gitcredential.helper_cleared(os.environ))\n", ENTRIES),
 
     ("the cache's clone asks the operator's helper", CACHE,
-     '                                              "--", clone_url, str(master)]),\n'
-     "                               env=gitcredential.forge_env(clone_url))",
-     '                                              "--", clone_url, str(master)]))', CLONE),
+     '                        rc, out = _git(clone, env=gitcredential.forge_env(clone_url, alone),\n'
+     "                                       base=alone)\n",
+     "                        rc, out = _git(clone, env=None,\n"
+     "                                       base=alone)\n", CLONE),
 
     ("the cache's fetch asks the operator's helper", CACHE,
-     "            steps = ((fetch, gitcredential.forge_env(clone_url)),",
+     "            steps = ((fetch, gitcredential.forge_env(clone_url, base)),",
      "            steps = ((fetch, None),", FETCH),
 
     ("the cache's remote probe asks the operator's helper", CACHE,
-     '                                          "HEAD"]), env=gitcredential.forge_env(clone_url))',
-     '                                          "HEAD"]))', HEAD),
+     '                    rc, out = _git(args, env=gitcredential.forge_env(clone_url, alone),\n'
+     "                                   base=alone)\n",
+     '                    rc, out = _git(args, base=alone)\n', HEAD),
 
     ("the cache's remote probe asks the operator's helper to store the token that worked", CACHE,
-     '                                          "HEAD"]), env=gitcredential.forge_env(clone_url))',
-     '                                          "HEAD"]))', STORED),
+     '                    rc, out = _git(args, env=gitcredential.forge_env(clone_url, alone),\n'
+     "                                   base=alone)\n",
+     '                    rc, out = _git(args, base=alone)\n', STORED),
 
     ("no URL is read as carrying a credential", BUILDER,
-     '    return bool(USERINFO_URL.search(url or ""))', "    return False", WT_BASE),
+     '    return bool(USERINFO_URL.search(url or ""))', "    return False", CT_BASE),
 
     ("every URL is read as carrying a credential, so a `forge: local` path loses the person's "
      "own configuration", BUILDER,
@@ -134,7 +131,7 @@ MUTATIONS = [
     # ── the worktree box ───────────────────────────────────────────────────────────────────────
     ("the boxes' forge environment clears no helper", BUILDER,
      "    return {**base, **helper_cleared(base)}",
-     "    return None", WT_BASE),
+     "    return None", CT_BASE),
 
     ("a module's own environment is handed back with every helper still in it", BUILDER,
      "    return forge_env(remote_url, env) or dict(env)", "    return dict(env)", PROBE),
@@ -143,27 +140,13 @@ MUTATIONS = [
      "    base = os.environ if env is None else env",
      "    base = os.environ", MODULE_ENV),
 
-    ("the worktree box reads the forge's base asking the operator's helper", WORKTREE,
-     '                                    f"refs/heads/{base_branch}"]), timeout=180,\n'
-     "                       env=gitcredential.forge_env(remote_url))",
-     '                                    f"refs/heads/{base_branch}"]), timeout=180)', WT_BASE),
+    # RETIRED 2026-12-19 (#400): the worktree box's three fetches run in the host's own repository,
+    # as the rebase's below, so no configuration file a helper could be in is read. The one a
+    # deployment sets through the environment is a row of the #400 plan.
 
-    ("the worktree box's resume fetch asks the operator's helper", WORKTREE,
-     '                                        f"+{branch}:refs/remotes/origin/{branch}"]), '
-     "timeout=180,\n"
-     "                           env=gitcredential.forge_env(remote_url))",
-     '                                        f"+{branch}:refs/remotes/origin/{branch}"]), '
-     "timeout=180)", WT_RESUME),
-
-    ("the worktree box's review fetch asks the operator's helper", WORKTREE,
-     "                                timeout=180, env=gitcredential.forge_env(remote_url))",
-     "                                timeout=180)", WT_REVIEW),
-
-    ("the worktree box's rebase fetch asks the operator's helper", WORKTREE,
-     '        rc, out = _run(gitpin.argv(["-C", wp, "fetch", "--", target, base]), timeout=180,\n'
-     "                       env=gitcredential.forge_env(remote_url))",
-     '        rc, out = _run(gitpin.argv(["-C", wp, "fetch", "--", target, base]), timeout=180)',
-     WT_REBASE),
+    # RETIRED 2026-12-19 (#382): the rebase's fetch, both boxes', runs in the host's own repository
+    # and reads no configuration file a helper could be in. The one a deployment sets through the
+    # environment is the row "a helper the deployment set is asked" of the #382 plan.
 
     # ── the container box ──────────────────────────────────────────────────────────────────────
     ("the container box's forge door drops the environment it built", CONTAINER,
@@ -183,14 +166,6 @@ MUTATIONS = [
     ("a checked step of the container box forgets the forge it reaches", CONTAINER,
      "    rc, out = _from_the_forge(args, remote_url)",
      "    rc, out = _from_the_forge(args, None)", CT_BRANCH),
-
-    ("the container box's rebase fetch asks the operator's helper", CONTAINER,
-     '            rc, out = _from_the_forge(gitpin.argv(["-C", hc, "fetch", *served, "--", target, '
-     "base]),\n"
-     "                                      remote_url)",
-     '            rc, out = _from_the_forge(gitpin.argv(["-C", hc, "fetch", *served, "--", target, '
-     "base]),\n"
-     "                                      None)", CT_REBASE),
 
     # ── a runner reads the forge off the command line it runs ──────────────────────────────────
     ("no command line is read as reaching a forge with a credential", BUILDER,
@@ -213,17 +188,18 @@ MUTATIONS = [
 
     # ── the onboarding: the manifest proposal, the context onboarding and the reachability probe
     # share the proposal's runner ──────────────────────────────────────────────────────────────
+    # RE-PINNED 2026-12-19 (#400): a call in the proposal's checkout brings its own environment
     ("a manifest proposal's git runner asks the operator's helper", PROPOSE_FILE,
-     "                           env=gitcredential.forge_env(gitcredential.reached(args)))",
-     "                           env=None)", PROPOSAL),
+     "                               env=env or gitcredential.forge_env(gitcredential.reached(args)))",
+     "                               env=env)", PROPOSAL),
 
     ("the context's reachability probe asks the operator's helper", PROPOSE_FILE,
-     "                           env=gitcredential.forge_env(gitcredential.reached(args)))",
-     "                           env=None)", REACHABILITY),
+     "                               env=env or gitcredential.forge_env(gitcredential.reached(args)))",
+     "                               env=env)", REACHABILITY),
 
     ("the context onboarding's clone asks the operator's helper", PROPOSE_FILE,
-     "                           env=gitcredential.forge_env(gitcredential.reached(args)))",
-     "                           env=None)", CONTEXT_ONBOARDING),
+     "                               env=env or gitcredential.forge_env(gitcredential.reached(args)))",
+     "                               env=env)", CONTEXT_ONBOARDING),
 
     # ── product/onboard.py and product/before_code.py ─────────────────────────────────────────
     ("seeding a context repository clones and pushes asking the operator's helper",

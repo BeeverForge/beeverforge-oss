@@ -744,6 +744,43 @@ NARRATION: dict[str, dict[str, str]] = {
         "pt-BR": "O pull request {pr} foi mergeado em {base} antes de a parada chegar a este job, "
                  "então o código está em {base}. Mova este cartão para Done à mão para que ele não "
                  "seja pego de novo."},
+    # ── a repair pass the engine ended at its time limit, and what became of its work (#452) ─────
+    "job.repair-timed-out.pushed": {
+        "en": "The repair pass ran past its time limit and was ended. What it wrote is on the pull "
+              "request's branch `{branch}`. No gate and no review has read it, so its automatic "
+              "merge was withdrawn.",
+        "pt-BR": "A passada de reparo passou do limite de tempo e foi encerrada. O que ela "
+                 "escreveu está no branch do pull request, `{branch}`. Nenhum gate e nenhuma "
+                 "revisão leu isso, então o merge automático foi retirado."},
+    "job.repair-timed-out.not-kept": {
+        "en": "The repair pass ran past its time limit and was ended. {where}",
+        "pt-BR": "A passada de reparo passou do limite de tempo e foi encerrada. {where}"},
+    "job.repair-timed-out.asked": {
+        "en": "The repair pass ran past its time limit and was ended. Nothing was pushed, because "
+              "the project's gates did not run on what it wrote. The pull request is as it was.",
+        "pt-BR": "A passada de reparo passou do limite de tempo e foi encerrada. Nada foi "
+                 "enviado, porque os gates do projeto não rodaram sobre o que ela escreveu. O "
+                 "pull request está como estava."},
+    "job.repair-timed-out.armed": {
+        "en": "The repair pass ran past its time limit and was ended. Nothing was pushed, because "
+              "the pull request's automatic merge could not be withdrawn, and no gate and no "
+              "review has read what it wrote. The pull request is as it was.",
+        "pt-BR": "A passada de reparo passou do limite de tempo e foi encerrada. Nada foi "
+                 "enviado, porque o merge automático do pull request não pôde ser retirado, e "
+                 "nenhum gate e nenhuma revisão leu o que ela escreveu. O pull request está como "
+                 "estava."},
+    "job.repair-timed-out.local": {
+        "en": " Its work is committed on the local branch `{branch}` in the repository at "
+              "`{kept}` on this worker; push it to the forge by hand before resuming, because a "
+              "Resume starts from the forge's branch and deletes that local branch.",
+        "pt-BR": " O trabalho dela está no branch local `{branch}`, no repositório em `{kept}` "
+                 "deste worker; envie-o ao forge à mão antes de retomar, porque o Resume começa "
+                 "pelo branch do forge e apaga esse branch local."},
+    "job.repair-timed-out.lost": {
+        "en": " Its work was discarded with the workspace when the job ended, so nothing of it is "
+              "kept.",
+        "pt-BR": " O trabalho dela foi descartado com o workspace quando o job terminou, então "
+                 "nada dele foi guardado."},
     # ── the pull request's OWN review section, when a pass has rewritten the code under it ──────
     #
     # THE SAME FACT THE GATE SHOWS, ON THE OTHER SURFACE (#187). `review.verdict.headline` says
@@ -1488,4 +1525,93 @@ AUTONOMY: dict[str, dict[str, str]] = {
     "cause.gate": {"en": "a check only a person settles",
                    "pt-BR": "uma verificação que só uma pessoa resolve"},
     "cause.unknown": {"en": "nobody could tell", "pt-BR": "ninguém soube dizer"},
+}
+
+#: What the reading from history says to an operator (#1304, part b): what a second and a third
+#: lane would have given, read from the repository's history alone — `observability/lane_history.py`
+#: decides the numbers and these frame them, in the project's language.
+LANE_HISTORY: dict[str, dict[str, str]] = {
+    "title": {
+        "en": "{project} — what a second and a third lane would give, read from the repository's "
+              "history",
+        "pt-BR": "{project} — o que uma segunda e uma terceira fila dariam, lidas do histórico do "
+                 "repositório"},
+    "headline": {
+        "en": "Of the {changes} changes read, {shared} of {pairs} neighbouring pairs share a file "
+              "({file}%).",
+        "pt-BR": "Das {changes} mudanças lidas, {shared} de {pairs} pares vizinhos compartilham um "
+                 "arquivo ({file}%)."},
+    "second": {
+        "en": "A second lane would have waited on {waiting} of {total} changes ({pct}%): each "
+              "shares a file with the one before it.",
+        "pt-BR": "Uma segunda fila teria esperado em {waiting} de {total} mudanças ({pct}%): cada "
+                 "uma compartilha um arquivo com a anterior."},
+    "third": {
+        "en": "A third lane would have waited on {waiting} of {total} changes ({pct}%): each "
+              "shares a file with one of the two before it.",
+        "pt-BR": "Uma terceira fila teria esperado em {waiting} de {total} mudanças ({pct}%): cada "
+                 "uma compartilha um arquivo com uma das duas anteriores."},
+    "hot": {
+        "en": "{hot} of {files} files are hot paths, changed in at least {share}% of the "
+              "changes: {names}.",
+        "pt-BR": "{hot} de {files} arquivos são caminhos quentes, alterados em pelo menos "
+                 "{share}% das mudanças: {names}."},
+    "hot.more": {
+        "en": " and {n} more",
+        "pt-BR": " e mais {n}"},
+    "hot.none": {
+        "en": "No file is a hot path: none changed in at least {share}% of the changes.",
+        "pt-BR": "Nenhum arquivo é um caminho quente: nenhum foi alterado em pelo menos {share}% "
+                 "das mudanças."},
+    "without_hot": {
+        "en": "Leaving hot paths out, {file}% of neighbouring pairs share a file; a second lane "
+              "would wait {second}% of the time and a third {third}%.",
+        "pt-BR": "Sem os caminhos quentes, {file}% dos pares vizinhos compartilham um arquivo; "
+                 "uma segunda fila esperaria {second}% das vezes e uma terceira {third}%."},
+    "too_short": {
+        "en": "Only {changes} changes could be read; fewer than {needed} is too little history "
+              "to say what a second or a third lane would give.",
+        "pt-BR": "Só {changes} mudanças puderam ser lidas; menos de {needed} é histórico curto "
+                 "demais para dizer o que uma segunda ou uma terceira fila dariam."},
+    "unread": {
+        "en": "The repository's history could not be read: {cause}.",
+        "pt-BR": "Não foi possível ler o histórico do repositório: {cause}."},
+    "no_commits": {
+        "en": "The repository has no commits yet, so there is no history to read.",
+        "pt-BR": "O repositório ainda não tem commits, então não há histórico para ler."},
+    "not_repo": {
+        "en": "The repository is not a git checkout, so its history could not be read.",
+        "pt-BR": "O repositório não é um checkout do git, então seu histórico não pôde ser lido."},
+    "not_cached": {
+        "en": "The repository has not been fetched to this machine yet, so there is no history "
+              "to read.",
+        "pt-BR": "O repositório ainda não foi buscado para esta máquina, então não há histórico "
+                 "para ler."},
+    "git_missing": {
+        "en": "`git` is not on this machine's PATH, so the repository's history could not be read.",
+        "pt-BR": "O `git` não está no PATH desta máquina, então o histórico do repositório não "
+                 "pôde ser lido."},
+    "no_code": {
+        "en": "The project has no code repository yet, so there is no history to read.",
+        "pt-BR": "O projeto ainda não tem repositório de código, então não há histórico para ler."},
+    "no_project": {
+        "en": "No project named {project} is registered here, so there is no repository history "
+              "to read.",
+        "pt-BR": "Nenhum projeto chamado {project} está registrado aqui, então não há histórico de "
+                 "repositório para ler."},
+    "no_project_any": {
+        "en": "No project is registered here, so there is no repository history to read.",
+        "pt-BR": "Nenhum projeto está registrado aqui, então não há histórico de repositório para "
+                 "ler."},
+    # ── what the panel's tiles and tables are headed ───────────────────────────────────────────
+    "label.title": {"en": "What more lanes would give — from the repository's history",
+                    "pt-BR": "O que mais filas dariam — do histórico do repositório"},
+    "label.second": {"en": "a second lane would have waited",
+                     "pt-BR": "uma segunda fila teria esperado"},
+    "label.third": {"en": "a third lane would have waited",
+                    "pt-BR": "uma terceira fila teria esperado"},
+    "label.hot": {"en": "hot paths", "pt-BR": "caminhos quentes"},
+    "label.changes": {"en": "changes read", "pt-BR": "mudanças lidas"},
+    "label.file": {"en": "neighbouring changes sharing a file",
+                   "pt-BR": "mudanças vizinhas que compartilham um arquivo"},
 }

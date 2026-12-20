@@ -7,8 +7,8 @@ day: cards were planned, written, validated and reviewed against code no longer 
 
 THREE CLAIMS:
 
-  1. **The start.** A new job is cut from the base read from the forge, into the worktree's own
-     `FETCH_HEAD`; nothing else in the person's repository moves; a forge that cannot be asked
+  1. **The start.** A new job is cut from the base read from the forge, told to this call
+     alone; nothing else in the person's repository moves; a forge that cannot be asked
      stops the job by name, leaving no half-made branch or worktree behind.
   2. **The diff.** What the job is judged on — the reviewer's input, the suppression scan and its
      two re-reads, the protected-path gate, the "changed nothing" hold, `_pr_diff`/`_pr_diff_paths`
@@ -29,7 +29,8 @@ MACHINE = "beeverforge/orchestrator/machine.py"
 
 MUTATIONS = [
     ("THE DEFECT ITSELF: a new job is cut from the local base and the forge is never asked", BOX,
-     "        if not keep and remote_url and not _is_this_repo(remote_url, repo_path):\n",
+     # RE-PINNED 2026-12-19 (#454): `keep` is `_added`'s answer
+     "        if not kept and remote_url and not _is_this_repo(remote_url, repo_path):\n",
      "        if False:\n"),
 
     # RE-PINNED 2026-09-27 (review of #355): the fetch's success is now named `read`, so that a
@@ -39,30 +40,35 @@ MUTATIONS = [
      "        if False:\n"),
 
     ("a forge that could not be asked silently leaves the job on the stale base", BOX,
-     "        if rc != 0:\n            _run([\"git\", \"-C\", str(repo_path), \"worktree\", "
-     "\"remove\", \"--force\", wp])\n",
-     "        if False:\n            _run([\"git\", \"-C\", str(repo_path), \"worktree\", "
-     "\"remove\", \"--force\", wp])\n"),
+     # RE-PINNED 2026-12-19 (#400): the cleanup is `_forget_the_half_made`, called from here and
+     # from the `except` a raising fetch goes through
+     "        if rc != 0:\n"
+     "            self._forget_the_half_made(repo_path, wp, branch, drop_branch)\n",
+     "        if False:\n"
+     "            self._forget_the_half_made(repo_path, wp, branch, drop_branch)\n"),
 
     # RE-PINNED 2026-09-27 (#354, and its review): a failed reset and a forge that has no such
     # base are now each refused by name, between the cleanup and the raise; the cut is the same
     # one — the half-made branch left behind
     ("a refused job leaves its half-made branch behind", BOX,
-     "            _run([\"git\", \"-C\", str(repo_path), \"branch\", \"-D\", branch])\n"
-     "            # THE STEP THAT FAILED IS THE ONE NAMED",
-     "            # THE STEP THAT FAILED IS THE ONE NAMED"),
+     # RE-PINNED 2026-12-19 (#400): in `_forget_the_half_made`
+     "        if drop_branch:\n"
+     "            _run([\"git\", \"-C\", str(repo_path), \"branch\", \"-D\", branch])\n",
+     "        if False:\n"
+     "            _run([\"git\", \"-C\", str(repo_path), \"branch\", \"-D\", branch])\n"),
 
     ("a reopened pull request is measured from the forge's current base, not where it left it",
      BOX,
-     "        rc, out = _run([\"git\", \"-C\", wp, \"merge-base\", \"FETCH_HEAD\", \"HEAD\"])\n",
-     "        rc, out = _run([\"git\", \"-C\", wp, \"rev-parse\", \"FETCH_HEAD\"])\n"),
+     # RE-PINNED 2026-12-19 (#400): the fetch answers the commit, and writes no `FETCH_HEAD`
+     "        rc, out = _run([\"git\", \"-C\", wp, \"merge-base\", base, \"HEAD\"])\n",
+     "        rc, out = _run([\"git\", \"-C\", wp, \"rev-parse\", base])\n"),
 
     ("a caller that names no forge is sent to `origin`", BOX,
-     "        if not keep and remote_url and not _is_this_repo(remote_url, repo_path):\n"
+     "        if not kept and remote_url and not _is_this_repo(remote_url, repo_path):\n"
      "            base_commit = self._read_the_forges_base(\n"
      "                repo_path=repo_path, wt=wt, base_branch=base_branch, branch=branch,\n"
      "                remote_url=remote_url,",
-     "        if not keep and not _is_this_repo(remote_url, repo_path):\n"
+     "        if not kept and not _is_this_repo(remote_url, repo_path):\n"
      "            base_commit = self._read_the_forges_base(\n"
      "                repo_path=repo_path, wt=wt, base_branch=base_branch, branch=branch,\n"
      "                remote_url=remote_url or \"origin\","),

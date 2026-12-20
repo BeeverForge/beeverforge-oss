@@ -197,7 +197,7 @@ def test_a_worktree_added_just_before_the_rename_keeps_its_git_and_its_push(
     served = cache.sync("p", origin.url, "main")
     assert served is not None
     before = _head(served)
-    origin.advance()
+    tip = origin.advance()
     master = cache.root / repo_cache._MASTERS_DIRNAME / "p"
     real_copy = shutil.copytree
     jobs: list = []
@@ -210,7 +210,7 @@ def test_a_worktree_added_just_before_the_rename_keeps_its_git_and_its_push(
 
     monkeypatch.setattr(repo_cache.shutil, "copytree", copy_then_add)
     with caplog.at_level(logging.INFO, logger="beeverforge.repo_cache"):
-        assert cache.sync("p", origin.url, "main") == served
+        other = cache.sync("p", origin.url, "main")
     monkeypatch.undo()
 
     assert jobs, "the sync never staged a snapshot"
@@ -218,7 +218,8 @@ def test_a_worktree_added_just_before_the_rename_keeps_its_git_and_its_push(
     rc, said = _git_dir(ws.path)
     assert rc == 0, f"the job's worktree lost its git directory to the swap: {said.strip()}"
     assert _head(served) == before, "the served tree was swapped while a job stood on it"
-    assert cache.held is True
+    assert other != served and _head(other) == tip, "the new base is served beside it (#93)"
+    assert cache.held is False
     assert list((cache.root / repo_cache._STAGING_DIRNAME).iterdir()) == []
     held = [r.getMessage() for r in caplog.records if "BEEVERFORGE_CACHE_HELD" in r.getMessage()]
     assert len(held) == 1, f"a held sync must say so exactly once: {held}"

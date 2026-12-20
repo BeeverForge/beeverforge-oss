@@ -99,8 +99,8 @@ MUTATIONS = [
 
     # ── the core's doors: `head_check_of`, `head_sha_of`, `force_merge_at` ───────────────────────
     ("a forge that cannot read a commit's checks counts as a pass", BASE,
-     '    if not callable(ask):\n        return "unreadable"\n',
-     '    if not callable(ask):\n        return "success"\n', CONTRACT),
+     '    if ask is None:\n        return "unreadable"\n',
+     '    if ask is None:\n        return "success"\n', CONTRACT),
     ("a forge whose read raised counts as a pass", BASE,
      '        log.info("%s could not read %r on the head of %s (%s)", type(forge).__name__, check, pr,\n'
      '                 str(exc)[:160])\n        return "unreadable"\n',
@@ -110,8 +110,8 @@ MUTATIONS = [
      "        said = ask(pr=pr, check=check, head=head) if head else ask(pr=pr, check=check)\n",
      "        said = ask(pr=pr, check=check)\n", HEADS),
     ("a forge that cannot read its head is given a head", BASE,
-     '    if not callable(ask):\n        return ""\n',
-     '    if not callable(ask):\n        return "0" * 40\n', HEADS),
+     '    ask = asked(forge, "pr_head_sha")\n    if ask is None:\n        return ""\n',
+     '    ask = asked(forge, "pr_head_sha")\n    if ask is None:\n        return "0" * 40\n', HEADS),
     ("a forge whose head read raised is given a head", BASE,
      '        log.info("%s could not read the head of %s (%s)", type(forge).__name__, pr,\n'
      '                 str(exc)[:160])\n        return ""\n',
@@ -124,8 +124,8 @@ MUTATIONS = [
      "    if not head:\n        raise RuntimeError(",
      "    if False:\n        raise RuntimeError(", HEADS),
     ("a forge that cannot pin a merge is merged unpinned", BASE,
-     "    if not callable(pinned):\n        raise RuntimeError(",
-     "    if not callable(pinned):\n        return forge.force_merge(pr=pr)\n"
+     "    if pinned is None:\n        raise RuntimeError(",
+     "    if pinned is None:\n        return forge.force_merge(pr=pr)\n"
      "        raise RuntimeError(", HEADS),
 
     # ── the policy ───────────────────────────────────────────────────────────────────────────────

@@ -164,6 +164,9 @@ SAY: dict[str, dict[str, str]] = {
     "waived": {"en": "waived by {detail}", "pt-BR": "dispensado por {detail}"},
     "replaced": {"en": "replaced by {detail}", "pt-BR": "substituído por {detail}"},
     "refused": {"en": "refused — {detail}", "pt-BR": "recusado — {detail}"},
+    "unreadable": {
+        "en": "left out — {detail}",
+        "pt-BR": "deixado de fora — {detail}"},
     "missing": {
         "en": "missing — no such file in the checkout",
         "pt-BR": "ausente — esse arquivo não existe no checkout"},
@@ -216,6 +219,10 @@ SAY: dict[str, dict[str, str]] = {
                                               "pt-BR": "o próprio repositório, não um arquivo"},
     "why.could not be resolved": {"en": "could not be resolved",
                                   "pt-BR": "não pôde ser resolvido"},
+    "why.not UTF-8": {"en": "not UTF-8 — save it as UTF-8",
+                      "pt-BR": "não é UTF-8 — salve-o em UTF-8"},
+    "why.could not be read": {"en": "could not be read — save it as UTF-8, readable by the worker",
+                              "pt-BR": "não pôde ser lido — salve-o em UTF-8, legível pelo worker"},
 }
 
 
@@ -379,6 +386,14 @@ def _fate(t, language: str) -> str:
         if t.layer == ctx.PROFILE and t.detail:
             return _say(SAY, "missing.name", language, detail=t.detail)
         return _say(SAY, "missing", language)
+    if t.fate == ctx.UNREADABLE:
+        why = t.detail
+        if "not UTF-8" in why:
+            why = "not UTF-8"
+        elif why.startswith("could not be read"):
+            why = "could not be read"
+        return _say(SAY, "unreadable", language,
+                    detail=_say(SAY, f"why.{why}", language).removeprefix("why."))
     return _say(SAY, t.fate, language, detail=t.detail)
 
 
@@ -387,12 +402,12 @@ def _registered_at(checkout: Path):
     worker's cache serves for it — or None."""
     from beeverforge.factory import looks_like_a_clone_url
     from beeverforge.registry import ProjectRegistry
-    from beeverforge.runtime.repo_cache import default_root
+    from beeverforge.runtime.repo_cache import default_root, served_places
 
     here = checkout.resolve()
     for project in ProjectRegistry().list():
         raw = str(getattr(project, "repo_path", "") or "").strip()
-        held = [default_root() / project.name]
+        held = [*served_places(default_root(), project.name)]
         if raw and not looks_like_a_clone_url(raw):
             held.append(Path(raw).expanduser())
         if any(path.resolve() == here for path in held):

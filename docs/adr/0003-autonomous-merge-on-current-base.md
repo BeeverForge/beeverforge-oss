@@ -1,6 +1,6 @@
 # ADR 0003 — Autonomous merge on the current base
 
-- **Status:** Accepted
+- **Status:** Accepted; amended 2026-12-19 (#1303)
 - **Date:** 2026-07-16
 - **Relates to:** ADR-0001 [D-5] (generic worker), [D-12] (merge posture / bounded repair),
   ADR-0002 (execution budget)
@@ -30,7 +30,9 @@ Because the framework is **serial** (one ticket at a time — ADR-0001 [D-5]), i
 lightweight merge queue without ordering machinery. Right before merging, `_auto_merge`:
 
 - **rebases the branch onto the latest base** (`sandbox.rebase_onto_base`, host creds, like
-  `publish_branch`):
+  `publish_branch`; since 2026-12 the fetch and the replay run in a repository the host makes for
+  that one call, which reads nothing a job wrote in its own git directory, and the box then moves
+  the job's workspace to the replayed commit with no credential, `host_fetch.py`):
   - `up_to_date` (base didn't move) → merge straight through;
   - `rebased` (base advanced) → **re-run every gate** on the rebased result, re-push, then
     merge — so nothing lands that wasn't validated against what it actually merges into;
@@ -81,3 +83,30 @@ A repo the platform drives sets, on its default branch (documented in `operation
 - **Follow-up:** agent-assisted resolution of a *textual* conflict (rebase → hand the
   conflicted hunks to the executor → re-validate + re-review before merge), opt-in per
   project; and, if the base re-moves between rebase and the forge merge, a bounded re-try.
+
+## Amended 2026-12-19 (#1303) — a conflict gets one builder pass, and what it writes is read again
+
+§1 sent every textual conflict to a person, and left the agent's help with one to a later, opt-in
+change. On a line that runs one card at a time that stopped every card behind a conflict a model
+resolves in under a minute. Under `merge_policy: auto` the help is now part of the merge step, with
+no setting to turn it on: a project that wants a person at every merge has `merge_policy: human`.
+
+- **A conflict gets one builder pass.** The base is merged into the branch in the job's box with the
+  conflicts marked, and the builder resolves them. The platform, not the builder, reads what is left
+  (no file unmerged, no marker line), commits the merge and re-runs every gate. The pass has a role
+  of its own (`org_defaults/roles/integrator.md`) and is handed the conflicts with both sides and,
+  for each commit of the base in those files, its title and the objective of the card it came from.
+- **A rebase whose gates fail gets one repair pass**, inside the build's own `repair_max_attempts`.
+  It gets none when a gate could not run, or when the base fails the same tests.
+- **Code written after the verdict is not admitted by it.** What either pass wrote is measured from
+  the base the branch now stands on and goes through what every other pass's change does: the scans
+  for suppressions and loosened checks, the protected paths, the risk, the knowledge gate, and a new
+  review. The old verdict is dropped before the new one is asked for. The job merges only if the
+  same policy that admits a first attempt admits this one; a review that could not run holds it.
+- **A workflow file is never resolved by a pass.** What the base changed under `.github/workflows/`
+  goes into the merge as git merged it, what a pass did there is put back, and a conflict in one of
+  those files goes to a person.
+
+What a pass leaves unresolved still holds for a person, with the branch as it was and the files
+named, and a clean rebase is unchanged. The pass spends what the job has left: at its effort budget
+or cost ceiling no pass is made, and the hold says so.

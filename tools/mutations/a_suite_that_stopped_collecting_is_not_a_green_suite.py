@@ -104,12 +104,14 @@ MUTATIONS = [
      "against a tree with no dependencies, collects nothing, and every later census looks like "
      "growth — a green light over exactly the hole this closes",
      "beeverforge/orchestrator/machine.py",
-     "        for cmd in self.manifest.setup:\n"
-     "            rc, out = self.sandbox.run(workspace=ws, command=cmd, timeout=_SETUP_TIMEOUT)",
-     "        self._census_before = self._take_census(ws)\n"
-     "        for cmd in self.manifest.setup:\n"
-     "            rc, out = self.sandbox.run(workspace=ws, command=cmd, timeout=_SETUP_TIMEOUT)\n"
-     "            self._census_before = getattr(self, '_census_before', None)"),
+     "                for cmd in self.manifest.setup:\n"
+     "                    rc, out = self.sandbox.run(workspace=ws, command=cmd, "
+     "timeout=_SETUP_TIMEOUT)",
+     "                self._census_before = self._take_census(ws)\n"
+     "                for cmd in self.manifest.setup:\n"
+     "                    rc, out = self.sandbox.run(workspace=ws, command=cmd, "
+     "timeout=_SETUP_TIMEOUT)\n"
+     "                    self._census_before = getattr(self, '_census_before', None)"),
 
     # ── found by review: present, and unable to fire ─────────────────────────────────────────────
     ("the baseline is taken wherever `_run_setup` happens to sit rather than on a tree that IS the "

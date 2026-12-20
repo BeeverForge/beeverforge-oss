@@ -478,6 +478,10 @@ OWNED = {
     # `product_init` and backfilled: `onboard` is a mapping onto this row, and a front end that
     # called it would be a second place deciding what an onboarding proposes.
     "onboard_the_product": "onboard",
+    # How an onboarding stands (#215). The marker is the one read of the record a run keeps, which
+    # asks whether the run is alive: a front end reading the file itself would call a run whose
+    # process died `running` for ever.
+    "read_record": "onboard_status",
 }
 
 

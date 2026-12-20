@@ -355,7 +355,8 @@ class ProjectRegistry:
             finally:
                 fcntl.flock(fh, fcntl.LOCK_UN)
 
-    def _load_raw(self) -> dict[str, dict]:
+    def _document(self) -> dict:
+        """The file as written; `{}` when there is none, or nothing in it."""
         if not self.path.exists():
             return {}
         try:
@@ -364,7 +365,10 @@ class ProjectRegistry:
             raise ValueError(f"{self.path} is not valid YAML: {exc}") from exc
         if not isinstance(data, dict):
             raise ValueError(f"{self.path} must be a YAML mapping, not {type(data).__name__}")
-        return data.get("projects", {}) or {}
+        return data
+
+    def _load_raw(self) -> dict[str, dict]:
+        return self._document().get("projects", {}) or {}
 
     def _normalised(self, name: str, raw: dict) -> dict:
         """Rewrite one entry under the current field names, keeping anything unrecognised.
@@ -582,6 +586,17 @@ class ProjectRegistry:
                             "credential names", key)
         return _without_foreign_tokens(project, others)
 
+    def holds(self, name: str) -> bool | None:
+        """Whether an entry is written under `name`, built or not; `None` when the file does not
+        say. RAISES `ValueError` for a file that is not a registry, like `list`.
+
+        FOR A CALLER THAT DELETES ON A NO (#695). `get` answers one `KeyError` for a name that is
+        absent and for a file that is missing, blank or only comments, and a volume that was not
+        mounted is the second. A registry this code wrote always has its `projects` mapping, empty
+        when the last project was removed, so only a file that has one says no."""
+        listed = self._document().get("projects")
+        return name in listed if isinstance(listed, dict) else None
+
     # ── writes ──────────────────────────────────────────────────────────────────────────────────
 
     def add(self, project: Project) -> None:
@@ -662,12 +677,15 @@ class ProjectRegistry:
                             ("product.docs_repo", docs)):
             owner = (repo or "").split("/", 1)[0].strip()
             if owner and owner.casefold() not in same:
+                from beeverforge.runtime.failure_evidence import as_typed
+
+                shown = str(as_typed(repo))
                 log.warning(
                     "registry: project %r points %s at %r, in a different GitHub organisation "
                     "(%s) from its own (%s). One process holds ONE App installation, so that "
                     "pointer reads only if the App is installed on BOTH orgs — otherwise it "
                     "degrades quietly and reaches nobody.",
-                    project.name, label, repo, owner, ", ".join(sorted(mine)))
+                    project.name, label, shown, shown.split("/", 1)[0], ", ".join(sorted(mine)))
 
     def remove(self, name: str) -> None:
         """Take a project out of the registry — or raise `KeyError`, like every other write here.

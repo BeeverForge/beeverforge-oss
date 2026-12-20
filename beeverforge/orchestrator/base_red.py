@@ -252,11 +252,22 @@ def full_commit(ref: str, cwd: Path | str | None = None) -> str:
         return got
     if not _SHORT_SHA.fullmatch(got) or cwd is None or not Path(cwd).is_dir():
         return ""
+    return _named_in(cwd, got)
+
+
+def _named_in(cwd: Path | str, name: str) -> str:
+    """The full id `name` stands for in the host checkout `cwd`, "" when it stands for none.
+
+    NAMED, AND NEVER OPENED (#382). A job has written this checkout's git configuration by now.
+    Asked for `<name>^{commit}`, git opens the commit, and one that is missing is fetched from a
+    remote the configuration names, by a program the configuration names
+    (`remote.<any>.uploadpack`): it ran here with the worker's token in its environment (git
+    2.50.1). The bare name is looked up and nothing is opened, so nothing is fetched."""
     try:
-        done = subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"{got}^{{commit}}"],
+        done = subprocess.run(["git", "rev-parse", "--verify", "--quiet", name],
                               cwd=cwd, capture_output=True, text=True, timeout=30)
     except (OSError, subprocess.SubprocessError) as exc:
-        log.warning("could not resolve %s to a commit (%s)", got, str(exc)[:160])
+        log.warning("could not resolve %s to a commit (%s)", name, str(exc)[:160])
         return ""
     return normalised_commit(done.stdout) if done.returncode == 0 else ""
 
@@ -268,13 +279,7 @@ def resolve_in_checkout(ref: str, cwd: Path | str | None) -> str:
     name = (ref or "").strip()
     if not name or name.startswith("-") or cwd is None or not Path(cwd).is_dir():
         return ""
-    try:
-        done = subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"{name}^{{commit}}"],
-                              cwd=cwd, capture_output=True, text=True, timeout=30)
-    except (OSError, subprocess.SubprocessError) as exc:
-        log.warning("could not resolve %s to a commit (%s)", name, str(exc)[:160])
-        return ""
-    return normalised_commit(done.stdout) if done.returncode == 0 else ""
+    return _named_in(cwd, name)
 
 
 def stored_red_set(project: str, ref: str, *, root: Path | None = None,

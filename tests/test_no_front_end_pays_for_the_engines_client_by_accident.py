@@ -541,8 +541,11 @@ conversation._record_chat_spend(registry.get("acme"), {"cost_usd": 0.1, "num_tur
 from beeverforge.observability.registry import deployment_metrics_sink
 
 rows = deployment_metrics_sink().scan()
+# last, because everything above is about a project that is registered
+removed = CliRunner().invoke(cli.app, ["project", "remove", "acme"])
+said["project remove"] = {"exit": removed.exit_code, "said": " ".join(removed.output.split())}
 print("\n@@RESULT@@" + json.dumps({
-    "said": said, "landed": landed,
+    "said": said, "landed": landed, "registered": [p.name for p in registry.list()],
     "kinds": sorted({(r.get("kind") or "") + ":" + (r.get("role") or "") for r in rows}),
     "engine_loaded": sorted(m for m in sys.modules if m.split(".")[0] == "temporalio")[:3]}))
 '''
@@ -604,6 +607,16 @@ def test_one_patch_on_the_door_reaches_the_workers_name_for_it_too(monkeypatch):
     monkeypatch.setattr(SINK_DOOR, lambda: fake)
 
     assert activities._metrics_sink() is fake
+
+
+def test_a_project_is_removed_on_an_install_without_the_engines_client():
+    """Its rounds go with it (#695), and the import that deletes them stood above the registry
+    write: the removal died on it and the project stayed."""
+    got = _without_the_library()
+    removed = got["said"]["project remove"]
+
+    assert got["registered"] == [] and removed["exit"] == 0, got
+    assert "were not deleted" in removed["said"] and _names_the_install(removed["said"]), removed
 
 
 def test_poller_status_names_the_install_instead_of_asking_about_the_engine():

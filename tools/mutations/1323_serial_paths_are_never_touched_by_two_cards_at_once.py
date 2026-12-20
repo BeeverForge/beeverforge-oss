@@ -98,17 +98,18 @@ MUTATIONS = [
      "                step = \"files\"\n",
      "                pass\n"),
     ("the board's record forgets the cause", LANES,
-     "                         cause=str(h.get(\"cause\", \"\") or \"\"))\n",
-     "                         cause=\"\")\n"),
+     "                         cause=str(h.get(\"cause\", \"\") or \"\"),\n",
+     "                         cause=\"\",\n"),
 
     # 5. the scan
     ("the serial paths are not asked", ACTIVITIES,
      "    if globs and not refused:\n",
      "    if False:\n"),
     ("a running card's pull request is not asked", ACTIVITIES,
-     "            pr = await asyncio.wait_for(\n"
-     "                asyncio.to_thread(forge.pr_for_head, job_branch(ref.lstrip(\"#\"))), "
-     "timeout=30)\n",
+     # RE-PINNED (#742): the pull request is looked for under the prefix its card's job had
+     "            pr, _ = await asyncio.wait_for(\n"
+     "                asyncio.to_thread(job_branch.pull_request_of, project, ref.lstrip(\"#\"), "
+     "forge),\n                timeout=30)\n",
      "            pr = None\n"),
     ("REVIEW F4: the hold reads the manifest again for the serial paths", ACTIVITIES,
      "                                                    tracker=tracker, queue_map=queue_map,\n",

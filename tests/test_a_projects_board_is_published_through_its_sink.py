@@ -19,6 +19,8 @@ time):
 
 from __future__ import annotations
 
+import threading
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -577,14 +579,28 @@ def test_a_split_publishes_the_board_once_for_the_whole_action(
                         lambda project: SimpleNamespace(split_to_todo=False))
     published: list[str] = []
     monkeypatch.setattr(Ports, "publish_board", lambda self: published.append("board"))
-    _split(tracker, body=PARENT_BODY)
-    # the publication runs on the process's worker AFTER the action returns: read it once it ran,
-    # or a loaded machine reads the list before the worker reached it
-    from beeverforge.observability import board_publication
+    # HOLD THE WORKER BUSY FIRST (#1159): the assertion below would otherwise read the list
+    # before the publication the action scheduled ever ran, which is the race CI hit as [].
+    # The 0.3 s sleep was once outlasted by the split's tracker writes, so the worker is held
+    # until a timer releases it just after the drain that must wait for it: without that drain
+    # the assertion reads [] at once.
+    release_busy = threading.Event()
 
-    board_publication.drain()
-    assert len(CHILDREN) > 1
-    assert published == ["board"]
+    def busy_worker() -> None:
+        time.sleep(0.3)
+        release_busy.wait(30)
+
+    board_publication.schedule("a-busy-worker", busy_worker)
+    try:
+        _split(tracker, body=PARENT_BODY)
+        # the publication runs on the process's worker AFTER the action returns: read it once it
+        # ran, or a loaded machine reads the list before the worker reached it
+        threading.Timer(1.0, release_busy.set).start()
+        board_publication.drain()
+        assert len(CHILDREN) > 1
+        assert published == ["board"]
+    finally:
+        release_busy.set()
 
 
 def test_a_board_read_with_no_columns_is_published_as_read_and_empty(tmp_path: Path) -> None:

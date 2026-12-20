@@ -101,9 +101,9 @@ MUTATIONS = [
 
     # M10 — every cache class
     ("M10 the sparse cache publishes without asking _needs_publish", CACHE,
-     '                                env).stdout.strip() == "true"\n'
+     '                                clean).stdout.strip() == "true"\n'
      "        if self._needs_publish(served, master):\n",
-     '                                env).stdout.strip() == "true"\n'
+     '                                clean).stdout.strip() == "true"\n'
      '        if not (served / ".git").exists() or _head(served) != _head(master):\n'),
 
     # M11 — a refused write is said

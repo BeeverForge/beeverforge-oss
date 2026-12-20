@@ -161,7 +161,7 @@ def test_run_boxed_clones_registers_and_runs(tmp_path: Path, monkeypatch):
         def model_dump_json(self):
             return '{"state":"pr_open"}'
 
-    def fake_build_runner(project, issue, *, sandbox, image, review, events=None):
+    def fake_build_runner(project, issue, *, sandbox, image, review, events=None, stop=None):
         captured.update(project=project.name, repo_path=project.repo_path, sandbox=sandbox)
 
         class _R:

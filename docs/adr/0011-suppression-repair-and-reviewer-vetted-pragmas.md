@@ -44,6 +44,10 @@ lint/type/security. Every gate is re-run; a fix that breaks a gate (e.g. removin
 coverage below 100%) holds with a clear reason. This is the same shape as the gate-repair and
 review-repair loops (ADR-0006).
 
+> **Amended 2026-12-19 (#1222, #1250).** A fix that breaks a gate gets one repair pass from what
+> the gate printed, counted in `repair_max_attempts`, before it holds. The hold names the gate and
+> the failing tests.
+
 **2. Coverage pragmas are reviewer-vetted; hard suppressions stay human-gated.**
 Whatever survives the loop is classified:
 - **`# pragma: no cover` / `nocov`** (coverage) — the house convention for untestable wiring.
@@ -69,7 +73,7 @@ The deterministic detection stays (it's cheap and reliable); what changed is tha
   "agent-minimized + reviewer-approved" rather than "always human". Accepted: the reviewer is a
   credible, independent check with a track record, and the status quo (human-merge every feature
   PR) was worse for this codebase.
-- **A suppression-repair that breaks a gate holds** — so the loop can never *lower* quality to
+- **A suppression-repair that leaves a gate broken holds** — so the loop can never *lower* quality to
   pass; the worst case is the same human review as before, with a clear reason.
 - **Alternative not taken:** lowering the project's coverage bar below 100% (so wiring wouldn't
   need pragmas at all) is a valid *project-side* lever, but it's the project team's call, not

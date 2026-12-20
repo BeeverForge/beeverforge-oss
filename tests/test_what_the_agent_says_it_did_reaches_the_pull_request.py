@@ -177,6 +177,7 @@ class _Forge:
 def _holder(body: str, *, owed: float = 0.0):
     return SimpleNamespace(
         forge=_Forge(body), _cost_on_the_pr=0.0, _reported_cost=lambda: owed or None,
+        _unless_stopped=lambda step: None,
         _say=lambda key: {"pr.review.out-of-date": "> out of date",
                           "pr.review.was": "**was:** "}[key],
         _dated=lambda section: JobRunner._dated(_holder_say, section))

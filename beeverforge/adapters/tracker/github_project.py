@@ -552,9 +552,10 @@ class GitHubProjectBoard:
         not exist yet."""
         import re as _re
 
-        m = _re.search(r"github\.com/([^/]+)/([^/]+)/issues/(\d+)", issue_url or "")
+        m = _re.match(r"([^/]+)/([^/]+)/issues/(\d+)", github_host.path_here(issue_url))
         if not m:
-            raise RuntimeError(f"{issue_url!r} is not a GitHub issue URL")
+            raise RuntimeError(f"{issue_url!r} is not an issue URL on {github_host.host()}, the "
+                               f"GitHub this deployment talks to")
         owner, repo, number = m.groups()
         data = _gh_json(["api", "graphql", "-f", "query=" + """
             query($owner:String!, $repo:String!, $number:Int!) {
@@ -819,7 +820,7 @@ class GitHubProjectBoard:
 
 
     def url(self) -> str:
-        """`https://github.com/{orgs|users}/{owner}/projects/{n}` — see `BoardAdapter.url`.
+        """`https://<host>/{orgs|users}/{owner}/projects/{n}` — see `BoardAdapter.url`.
 
         `/orgs/` OR `/users/`, ASKED. A user-owned board lives at `/users/<login>/projects/<n>`
         and the `/orgs/` URL 404s: an operator clicked the panel's Board button and landed on a

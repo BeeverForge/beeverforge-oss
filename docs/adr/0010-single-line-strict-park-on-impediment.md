@@ -40,7 +40,9 @@ from the panel (where "Scan TO-DO" lives) with two actions delivered as a durabl
   continue-from-where-it-stopped*: `run_job` is one coarse activity with no durable mid-point, and
   the impediment is usually fundamental (missing spec, red gate) — a fresh pass is the correct,
   robust behavior.
-- **⏭ Skip** — complete the job, free the floor, leave the ticket for its owner (Backlog).
+- **⏭ Skip** — complete the job, free the floor, leave the ticket for its owner (Backlog), or,
+  when the job's pull request is still open, in the review column with that pull request left
+  for a person (#938).
 
 A forgotten block cannot jam the queue forever: after `impediment_deadline_days` (default 3) the
 park auto-**skips**, freeing the floor.
@@ -53,7 +55,7 @@ The park is reached uniformly for **all** ways a job can stop making progress:
 |---|---|---|
 | Spec gate (no objective / **no acceptance criteria** / scope overlap) | `needs_refinement` | park → Resume/Skip |
 | Plan too big / SPLIT verdict | `needs_refinement` | park → Resume/Skip |
-| Agent stopped, cost ceiling, validations red after repairs, review-repair broke a gate | `on_hold` | park → Resume/Skip |
+| Agent stopped, cost ceiling, validations red after repairs, a gate a later repair broke and one more pass did not mend | `on_hold` | park → Resume/Skip |
 | e2e couldn't dispatch / didn't finish / RED | `on_hold` | park → Resume/Skip |
 | Merge conflict / unmergeable / **PR closed unmerged** / unfixable CI / merge deadline | `on_hold` | park → Resume/Skip |
 | CI-repair agent stopped / added a gate suppression | `on_hold` | park → Resume/Skip |

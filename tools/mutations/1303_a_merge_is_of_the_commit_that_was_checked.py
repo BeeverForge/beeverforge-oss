@@ -48,9 +48,10 @@ MUTATIONS = [
      "        merge_in_hand = False\n"),
 
     ("the attended driver keeps the durable watch it does not have", "beeverforge/cli.py",
-     "    runner = build_runner(view, issue, sandbox=sandbox, image=image, review=review,\n"
-     "                          merge_watch=False)",
-     "    runner = build_runner(view, issue, sandbox=sandbox, image=image, review=review)"),
+     "    runner = build_runner(view, issue, sandbox=sandbox, image=image, branch_prefix=prefix,\n"
+     "                          review=review, stop=stop, merge_watch=False)",
+     "    runner = build_runner(view, issue, sandbox=sandbox, image=image, branch_prefix=prefix,\n"
+     "                          review=review, stop=stop)"),
 
     ("the commit is not sent with the answer", VIEW,
      "    checked = [head] if head else []\n", "    checked = []\n"),
