@@ -40,3 +40,12 @@ A `merged` transition is keyed by the pull request (`handed_back.merged_event`),
 once per pull request. It is recorded even when the forge closed the issue before the workflow saw
 the merge, as a pull request merged by hand does: that row has `facts.late: true`, and writes
 nothing to the card, which the forge already did.
+
+## `requirement_accepted` rows
+
+A requirement's record (`product/requirement_acceptance.py`): the requirement's status, the revision
+of its file that was accepted (the SHA-256 of its text), who and when. Rows are append-only and
+newest wins per requirement; a row with `extra.marker: "migrated"` closes the one-time migration of
+existing files. The corpus reads a requirement's status from these rows when the deployment has a
+metrics store, and reports a file whose status line disagrees with the record.
+
