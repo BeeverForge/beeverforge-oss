@@ -1398,6 +1398,20 @@ class ContainerSandbox(SandboxAdapter):
                 redact=_redact, ambient_env=ambient_env)
         return kept
 
+    def bring_the_base(self, *, workspace: Workspace, base: str,
+                       remote_url: str | None = None) -> tuple[str, str]:
+        """The tip of `base` on the remote, and the commit of it the branch stands on, with their
+        objects in the clone (`host_base`, #1303): through the push's door, with the box frozen
+        while the host reads the clone, as the push does."""
+        from beeverforge.adapters.sandbox.host_base import bring_the_base_in
+
+        assert self._host_clone and self._repo_path, "prepare() must be called first"
+        target, ambient_env = self._push_door(remote_url)
+        with self._frozen(workspace.branch) as git_dir:
+            return bring_the_base_in(
+                git_dir=git_dir, branch=workspace.branch, base=base, target=target, run=_host,
+                redact=_redact, ambient_env=ambient_env)
+
     def _push_door(self, remote_url: str | None) -> tuple[str, dict[str, str] | None]:
         """Where this box pushes and the door's environment: the forge's authenticated URL with
         none of its own, else the repository's origin in the worker's own environment (no mount

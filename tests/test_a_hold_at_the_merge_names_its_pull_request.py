@@ -9,7 +9,7 @@ that answer what the deployment's did.
 
 from __future__ import annotations
 
-from types import SimpleNamespace
+from types import MethodType, SimpleNamespace
 
 import pytest
 
@@ -23,12 +23,25 @@ def _runner(rebase: str):
     def hold(ticket, owner, reason, state, **extra):
         return RunResult(ticket_id=ticket.id, state=state, note=reason, **extra)
 
-    return SimpleNamespace(
-        sandbox=SimpleNamespace(rebase_onto_base=lambda **_k: rebase),
+    # THE REAL METHODS THE TWO HOLDS NOW LEAVE THROUGH, bound to a holder that carries what they
+    # read: a box that cannot say its branch's commit (the conflict hold has nothing to undo), and
+    # a manifest that allows no repair pass (the red-gate hold is reached with no pass made).
+    runner = SimpleNamespace(
+        sandbox=SimpleNamespace(rebase_onto_base=lambda **_k: rebase,
+                                run=lambda **_k: (128, "")),
         forge=SimpleNamespace(push_remote=lambda: "origin"),
+        manifest=SimpleNamespace(repair_max_attempts=0, effort_budget_turns=400,
+                                 max_cost_usd=None),
         _hold=hold, _emit=lambda *a, **k: None, _set_state=lambda *a, **k: None,
         _validate=lambda ws, ticket: (
-            [], [SimpleNamespace(passed=False, advisory=False, name="test")]))
+            [], [SimpleNamespace(passed=False, advisory=False, unrunnable="", name="test",
+                                 command="t", exit_code=1, output_tail="boom")]),
+        _in_the_gates_reach=lambda: (), _reported_cost=lambda: None, _turns=0)
+    for name in ("_a_conflict_gets_a_builder_pass", "_repair_a_rebase_that_validated_red",
+                 "_why_no_more_passes", "_head", "_over_effort", "_over_cost_ceiling",
+                 "_unless_stopped"):
+        setattr(runner, name, MethodType(getattr(JobRunner, name), runner))
+    return runner
 
 
 @pytest.mark.parametrize("rebase", ["conflict", "rebased"])

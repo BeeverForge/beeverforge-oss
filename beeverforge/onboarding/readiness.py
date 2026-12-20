@@ -117,6 +117,7 @@ LOCAL = "local"
 #: (planner, sizer, coordinator, techlead, recovery, executor), `adapters/agent/techlead.py`
 #: (sizer, coordinator, techlead) and `product/role.py` (product). A test walks the tree and
 #: asserts this tuple still covers every literal any of them passes, so it cannot drift quietly.
+#: `integrator` is no literal there: it is `AgentContext.pass_role`, set by the merge step.
 #:
 #: SHIPPED PROMPTS ONLY, on purpose. A role installed as an add-on (`role.<name>` entry point)
 #: carries its prompt in its own `RoleSpec`, which refuses an empty one at construction — so an
@@ -124,8 +125,8 @@ LOCAL = "local"
 #: rather than surfacing here as "1 of 8 role prompts is empty" against a remedy about OUR files.
 #: `known_roles()` is the list of roles; this is the list of files.
 ROLE_PROMPTS: tuple[str, ...] = (
-    "coordinator", "executor", "planner", "product", "product_dialogue", "recovery", "sizer",
-    "techlead",
+    "coordinator", "executor", "integrator", "planner", "product", "product_dialogue", "recovery",
+    "sizer", "techlead",
 )
 
 #: Registry keys whose value is EXPECTED to differ between a laptop and the deployment, so a
