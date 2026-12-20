@@ -248,7 +248,7 @@ def test_group_or_other_write_bits_on_the_overlay_are_refused_by_name(monkeypatc
     root = tmp_path / "overlay"
     _write_overlay(root, "protected_paths: ['infra/**']\n")
     target = root if where == "dir" else root / gate_overlay.FILE
-    target.chmod(0o750 if where == "dir" else 0o620)
+    target.chmod(0o770 if where == "dir" else 0o620)
     try:
         monkeypatch.setenv(ENV, str(root))
         monkeypatch.setenv(KIND, gate_overlay.DIR)
