@@ -109,7 +109,7 @@ MUTATIONS = [
      "        if False:\n            continue\n"),
     ("the activity reads nothing",
      "beeverforge/runtime/temporal/activities.py",
-     "    return await asyncio.to_thread(budgets)\n",
+     "    rows = await asyncio.to_thread(budgets)\n",
      "    return []\n"),
     ("the worker forgets the activity",
      "beeverforge/runtime/temporal/worker.py",

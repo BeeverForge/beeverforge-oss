@@ -306,6 +306,13 @@ class TicketSummary(BaseModel):
     #: watermark and hands back as `updated_since`. Round-tripping the provider's OWN spelling is
     #: what keeps the incremental read honest across three vendors that agree on nothing else.
     updated_at: str = ""
+    #: THE CARD'S PLACE IN ITS EPIC AND WHAT IT WAITS FOR (#510), as refs alone when the bulk read
+    #: already knows them: its parent, its children (the links `children_of` answers), and the
+    #: refs its `depends_on` front matter names. Empty when the row does not know them or the card
+    #: has none — a vendor whose list endpoint carries none adds no request per card to find out.
+    parent: str = ""
+    children: list[str] = Field(default_factory=list)
+    depends_on: list[str] = Field(default_factory=list)
 
 
 #: Why a closed work item was closed, in the port's own words (#934): delivered (`done`), or

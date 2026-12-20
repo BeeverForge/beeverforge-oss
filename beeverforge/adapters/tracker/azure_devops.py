@@ -120,7 +120,7 @@ COMMENTS_API_VERSION = "7.1-preview.4"
 #: The fields one board row is built from. Named explicitly so the batch read does not drag every
 #: process field (and every custom one a client added) across the wire for three hundred cards.
 _LIST_FIELDS = ("System.Id,System.Title,System.Description,System.State,System.WorkItemType,"
-                "System.Tags,System.AssignedTo,System.ChangedDate")
+                "System.Tags,System.AssignedTo,System.ChangedDate,System.Parent")
 
 #: The fields one work item's HISTORY is built from (#934) — what a `WorkItem` carries, no text.
 _HISTORY_FIELDS = ("System.Id,System.WorkItemType,System.State,System.Tags,System.Parent,"
@@ -738,16 +738,21 @@ class AzureBoardsTracker:
         return out
 
     def _summary(self, row: dict) -> TicketSummary:
+        from beeverforge.adapters.tracker.parse import depends_on_fields
+
         fields = row.get("fields") or {}
         formats = row.get("multilineFieldsFormat") or {}
         type_name = str(fields.get("System.WorkItemType") or self.work_item_type)
         state_name = str(fields.get("System.State") or "")
         closed = self._is_closed(type_name, state_name)
+        body = description_text(fields.get("System.Description"),
+                                str(formats.get("System.Description") or "html"))
+        ref = str(row.get("id") or fields.get("System.Id") or "")
+        parent = fields.get("System.Parent")
         return TicketSummary(
-            ref=str(row.get("id") or fields.get("System.Id") or ""),
+            ref=ref,
             title=str(fields.get("System.Title") or ""),
-            body=description_text(fields.get("System.Description"),
-                                  str(formats.get("System.Description") or "html")),
+            body=body,
             state="closed" if closed else "open",
             # THE SAME CATEGORY THE WRITE SIDE USES. `close_ticket(delivered=False)` looks for a
             # `Removed` state; this reads one back. Deriving delivery from `System.Reason` instead
@@ -757,6 +762,8 @@ class AzureBoardsTracker:
             labels=[t.lower() for t in split_tags(fields.get("System.Tags"))],
             assignees=[who] if (who := _identity(fields.get("System.AssignedTo"))) else [],
             updated_at=str(fields.get("System.ChangedDate") or ""),
+            parent=str(parent) if parent else "",
+            depends_on=depends_on_fields(body, ref)["depends_on"],
         )
 
     def _closed_reason(self, type_name: str, state_name: str) -> str:

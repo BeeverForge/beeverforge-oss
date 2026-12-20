@@ -691,6 +691,31 @@ def _depends_on(fm: dict, card_id: str) -> list[str]:
     return []
 
 
+def depends_on_fields(body: str, card_id: str = "") -> dict:
+    """The card refs a body's `depends_on` names, for a read that lists cards (#510).
+
+    THE SAME FRONT MATTER `parse_ticket_body` READS, at the cost of the fence alone: a board read
+    already holds every card's body, and a card's dependencies travel as refs, never as prose.
+    An entry that names no card (`depends_on_unread`, a sentence) is not a dependency and is left
+    out; a cross-repository ref (`acme/api#4`) is kept whole, and a bare `#7` loses its decoration
+    through `canonical_ref` so it matches the card's own `ref` on the board."""
+    from beeverforge.contracts.refs import canonical_ref, is_card_ref, project_keys
+
+    text = body or ""
+    if not text.strip():
+        return {"depends_on": []}
+    fm, _md = _split_front_matter(text)
+    keys = project_keys([card_id]) if card_id else frozenset()
+    refs: list[str] = []
+    for entry in _depends_on(fm, card_id or "card"):
+        named = card_named(entry, keys)
+        ref = canonical_ref(named) if named else (
+            canonical_ref(entry) if is_card_ref(entry, keys) else "")
+        if ref and ref not in refs:
+            refs.append(ref)
+    return {"depends_on": refs}
+
+
 def _waits_for(fm: dict, card_id: str) -> list[str]:
     """`_depends_on`, each entry that names a card and explains it (`#52 — the list`) as that card:
     the explanation is the writer's, and every reader of the list matches it against references. An

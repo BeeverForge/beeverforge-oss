@@ -277,6 +277,12 @@ class BoardCard(ReadModel):
     areas: list[str] | None = None
     areas_source: str | None = None
     areas_said: str | None = None
+    #: The card's place in its epic and what it waits for (#510), as refs alone: `parent` is the
+    #: parent card's ref or `None`, `children` its linked children, `depends_on` the cards its
+    #: `depends_on` front matter names. Empty when the card has none or its bulk read cannot know.
+    parent: str | None = None
+    children: list[str] | None = None
+    depends_on: list[str] | None = None
 
 
 class CardComment(ReadModel):

@@ -1074,7 +1074,7 @@ class JiraTracker:
     #: `resolution` is here for `_closed_reason` and for nothing else: a field that is not asked
     #: for is not answered, and a withdrawn card would read as delivered for want of one word.
     _LIST_FIELDS = ["summary", "description", "status", "resolution", "labels", "assignee",
-                    "updated"]
+                    "updated", "parent"]
 
     def list_tickets(self, *, state: str = "all", updated_since: str = "",
                      limit: int = 0) -> list[TicketSummary] | None:
@@ -1264,19 +1264,26 @@ class JiraTracker:
         return True
 
     def _summary(self, issue: dict) -> TicketSummary:
+        from beeverforge.adapters.tracker.parse import depends_on_fields
+
         fields = issue.get("fields") or {}
         category = (((fields.get("status") or {}).get("statusCategory")) or {}).get("key")
         closed = str(category or "").lower() == "done"
         assignee = (fields.get("assignee") or {}).get("accountId")
+        body = self._text(fields.get("description"))
+        ref = str(issue.get("key") or "")
+        parent = ((fields.get("parent") or {}).get("key")) or ""
         return TicketSummary(
-            ref=str(issue.get("key") or ""),
+            ref=ref,
             title=str(fields.get("summary") or ""),
-            body=self._text(fields.get("description")),
+            body=body,
             state="closed" if closed else "open",
             state_reason=self._closed_reason(fields) if closed else "",
             labels=[str(x) for x in (fields.get("labels") or [])],
             assignees=[str(assignee)] if assignee else [],
             updated_at=str(fields.get("updated") or ""),
+            parent=str(parent),
+            depends_on=depends_on_fields(body, ref)["depends_on"],
         )
 
     def _closed_reason(self, fields: dict) -> str:

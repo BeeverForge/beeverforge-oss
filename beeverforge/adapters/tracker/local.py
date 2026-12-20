@@ -31,7 +31,7 @@ from beeverforge.adapters.tracker.base import (
     column_keys,
     list_state,
 )
-from beeverforge.adapters.tracker.parse import parse_ticket_body
+from beeverforge.adapters.tracker.parse import depends_on_fields, parse_ticket_body
 from beeverforge.contracts import JobState, Ticket
 from beeverforge.contracts.refs import canonical_ref
 from beeverforge.listeners import PANEL
@@ -198,6 +198,13 @@ class LocalTracker:
                         "SELECT ref, label FROM labels WHERE project = ? ORDER BY label",
                         (self.project,)):
                     held.setdefault(lab["ref"], []).append(lab["label"])
+                parents: dict[int, int] = {}
+                children: dict[int, list[int]] = {}
+                for link in conn.execute(
+                        "SELECT parent_ref, child_ref FROM links WHERE project = ? "
+                        "ORDER BY child_ref", (self.project,)):
+                    parents.setdefault(link["child_ref"], link["parent_ref"])
+                    children.setdefault(link["parent_ref"], []).append(link["child_ref"])
         except Exception:  # noqa: BLE001 — see `comments`
             log.warning("could not read %s's board", self.project, exc_info=True)
             return None
@@ -212,7 +219,11 @@ class LocalTracker:
         return [TicketSummary(ref=str(r["ref"]), title=r["title"], body=r["body"] or "",
                               state=r["state"], state_reason=r["closed_reason"] or "",
                               labels=[lbl.lower() for lbl in held.get(r["ref"], [])],
-                              updated_at=r["updated_at"] or "")
+                              updated_at=r["updated_at"] or "",
+                              parent=str(parents[r["ref"]]) if r["ref"] in parents else "",
+                              children=[str(c) for c in children.get(r["ref"], [])],
+                              depends_on=depends_on_fields(
+                                  r["body"] or "", str(r["ref"]))["depends_on"])
                 for r in kept]
 
     def work_items(self, *, updated_since: str = "", cursor: str = "",
