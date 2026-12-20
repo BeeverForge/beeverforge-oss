@@ -39,6 +39,7 @@ from beeverforge.adapters.reviewer.base import (
 )
 from beeverforge.adapters.sandbox.base import SandboxAdapter, Workspace
 from beeverforge.contracts import ReviewResult
+from beeverforge.contracts.review import UNREADABLE_MAX_CHARS
 
 _SCHEMA = """\
 Return ONLY a JSON object (no prose, no code fences) with this shape:
@@ -136,6 +137,7 @@ def parse_review(text: str, *, detail: str = "") -> ReviewResult:
         return ReviewResult(
             decision="rejected", score=0,
             summary=f"reviewer output could not be parsed{f' ({detail})' if detail else ''}",
+            unreadable=(text or "")[-UNREADABLE_MAX_CHARS:],
         )
 
 

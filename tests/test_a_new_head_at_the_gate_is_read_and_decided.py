@@ -81,6 +81,7 @@ _AUTO = [False]
 async def mock_run_job(inp: RunJobInput) -> RunResult:
     return RunResult(ticket_id=inp.issue, state=JobState.PR_OPEN, pr_url="https://x/pr/1",
                      branch="beeverforge/12", auto_merge=_AUTO[0], validations=_gates(("test", True)),
+                     validated_head="a" * 40,
                      review=ReviewResult(decision="approved_with_findings", score=86,
                                          summary="one criterion only read"))
 
@@ -90,7 +91,8 @@ async def mock_adjust(inp: AdjustInput) -> RunResult:
     _ADJUSTS.append(inp)
     return RunResult(ticket_id=inp.issue, state=JobState.PR_OPEN, pr_url=inp.pr_url,
                      code_changed=_PUSHED[0],
-                     validations=_gates(("test", True), ("docs", True)) if _PUSHED[0] else [])
+                     validations=_gates(("test", True), ("docs", True)) if _PUSHED[0] else [],
+                     validated_head="b" * 40 if _PUSHED[0] else "")
 
 
 @activity.defn(name="repair_ci")
@@ -193,6 +195,7 @@ async def test_a_pass_that_pushed_at_the_gate_is_read_and_the_verdict_is_said(en
         assert read.decided_from is not None
         assert [g["name"] for g in read.decided_from["validations"]] == ["test", "docs"], (
             "the new head was decided on the old head's gates")
+        assert read.decided_from["validated_head"] == "b" * 40, "the reader is not handed them"
         [said] = _SAID
         assert said.review is not None and said.merges is False
         verdict = await h.query(JobWorkflow.verdict) or {}

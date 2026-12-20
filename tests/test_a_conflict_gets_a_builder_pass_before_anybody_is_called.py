@@ -479,11 +479,14 @@ def test_a_clean_rebase_makes_the_calls_it_always_made(tmp_path, world):
 
     assert result.state is JobState.DONE and forge.merged and builder.briefs == []
     assert result.agent_passes == [] and result.repair_attempts == 0
-    # THE SEQUENCE RECORDED ON THE TREE BEFORE THIS CHANGE: the rebase, the project's gate, the
-    # secret scan the gates end with, and the re-publish. No merge, no reset, no read of the
-    # fetched base, no extra commit.
+    # THE REBASE MOVED THE HEAD THE GATES RAN ON: its result records the new commit, not the old
+    assert result.validated_head == _branch_tip(origin) != box.tip_before_the_merge
+    # THE SEQUENCE RECORDED ON THE TREE: the rebase, the project's gate, the secret scan the
+    # gates end with, the re-publish, and the read of the commit those gates ran on. No merge, no
+    # reset, no read of the fetched base, no extra commit.
     after = box.calls[box.calls.index("rebase_onto_base"):]
-    assert [c[:14] for c in after] == ["rebase_onto_ba", "true", "raw=$(git grep", "publish_branch"]
+    assert [c[:14] for c in after] == [
+        "rebase_onto_ba", "true", "raw=$(git grep", "publish_branch", "git rev-parse "]
     assert forge.merge_calls == 1
 
 

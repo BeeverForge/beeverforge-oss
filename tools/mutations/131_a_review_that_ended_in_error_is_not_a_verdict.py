@@ -130,5 +130,6 @@ MUTATIONS = [
      "    if review is None or not_a_verdict(review):\n",
      "    if review is None:\n", HELD),
     ("THE REVIEWER'S FINDING 3: a stream killed before its result event is not did-not-complete",
-     REVIEWER, "did_not_complete=rc != 0)", "did_not_complete=False)"),
+     # re-pinned for #818: the end of an unreadable answer follows it
+     REVIEWER, "did_not_complete=rc != 0, unreadable", "did_not_complete=False, unreadable"),
 ]

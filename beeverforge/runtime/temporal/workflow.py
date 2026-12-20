@@ -60,6 +60,7 @@ with workflow.unsafe.imports_passed_through():
         nothing_ran_note,
     )
     from beeverforge.contracts.project import ADJUST_PASSES
+    from beeverforge.contracts.review import not_a_verdict
     from beeverforge.contracts.review_threads import ThreadAnswer
     from beeverforge.contracts.run import (
         FAILURE_MAX,
@@ -2282,8 +2283,14 @@ class JobWorkflow:
         # this pass has just rewritten, which is the whole reason this method exists. A person's
         # adjust pass runs the gates since #448, and brings its own: those are the live check.
         if self._verdict is not None and not getattr(result, "validations", None):
-            self._verdict = {**self._verdict,
-                             "gates_note": "the forge's own CI is the live check"}
+            # NO SCORE WHERE NONE WAS GIVEN: a reading that judged nothing — paused, did not
+            # complete, or could not be read — is not a score the gates would have changed (#818),
+            # as `_scored_without_gates` says on the pull request and in the journal.
+            said = "the forge's own CI is the live check"
+            if not not_a_verdict(result.review):
+                said += (", and this score was given without them: do not compare it "
+                         "with one given with them")
+            self._verdict = {**self._verdict, "gates_note": said}
         return True
 
     def _the_reviewed_code_is_gone(self, why: str) -> None:
@@ -4359,6 +4366,7 @@ class JobWorkflow:
             answered = await self._a_new_head_is_read(params, result, pr_url,
                                                       why=f"{who} {asked}",
                                                       gates=passed.validations,
+                                                      gates_at=passed.validated_head,
                                                       named=passed.named_tests or ())
             if answered is not None:
                 return answered
@@ -4458,7 +4466,8 @@ class JobWorkflow:
             "answer": "merge", "instruction": "", "by": _BY_THE_POLICY, "seal": ""})
 
     async def _a_new_head_is_read(self, params: JobParams, result: RunResult, pr_url: str, *,
-                                  why: str, gates=(), named=()) -> RunResult | None:
+                                  why: str, gates=(), gates_at: str = "",
+                                  named=()) -> RunResult | None:
         """A PASS PUSHED A NEW HEAD WHILE A PERSON HOLDS THE MERGE, so the platform reads it (the
         stop of 2026-12-12). The one path every head change at a person's gate takes — the
         requester's or an operator's adjust, the pass on the review's comments, a repair of a red
@@ -4481,6 +4490,7 @@ class JobWorkflow:
             # THE PASS RAN THE PROJECT'S GATES ON THE NEW HEAD (#448): those are the head's, and
             # the old head's say nothing about it
             result.validations = list(gates)
+            result.validated_head = gates_at
         if named and result.named_tests is not None:
             # A TEST THE PASS MOVED IS NAMED WHERE IT IS NOW: the reading looks for that one, and
             # for the first decision's where the pass named none

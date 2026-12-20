@@ -113,6 +113,14 @@ class ValidationResult(BaseModel):
     exit_code: int
     passed: bool
     output_tail: str = ""  # last N lines, for the PR/report
+    #: What a red gate said about each failed test (`failed_tests_said`, #1124), for the pass that
+    #: repairs it. NOT SERIALIZED: it is read in the process that ran the gate, and the result
+    #: crosses the engine, which keeps every copy of what crosses it. The journal keeps its own.
+    failures: str = Field(default="", exclude=True, repr=False)
+    #: The tests and test files it ran, when it was not the whole gate: the check of a repair on
+    #: what the repair can have changed (`scoped_gate`, #1124). `command` stays the gate's own.
+    #: PASSED WITH THIS SET IS NO VERDICT: the whole gate is run before anything is opened.
+    ran_only: list[str] = Field(default_factory=list)
     #: Reported, never blocking (C-37). The field is on the RESULT and not only on the manifest
     #: because everything downstream — the merge decision, the repair loop, the PR body, the panel
     #: — reads results, and a consumer that had to re-derive the policy from the manifest is a
@@ -431,6 +439,10 @@ class RunResult(BaseModel):
     #: argument, so the two numbers answer different questions. Same split as `undeclared_count`.
     test_census_gone_count: int = 0
     validations: list[ValidationResult] = Field(default_factory=list)
+    #: THE COMMIT `validations` RAN ON (#818), set where a run or a person's pass pushes it: a
+    #: re-review of that same commit reads those results, and one of any other reads none. "" on
+    #: a result from before it, and where git could not say.
+    validated_head: str = ""
     repair_attempts: int = 0
     total_cost_usd: float | None = None
     # per-invocation cost telemetry (observability.metrics): one entry per agent pass this attempt
@@ -726,6 +738,7 @@ class RunResult(BaseModel):
             "test_census_after": True, "knowledge_stance": True,
             "knowledge_unreadable": True, "preview_required": True,
             "named_tests": True,
+            "validated_head": True,
             "validations": {"__all__": {"name", "command", "exit_code", "passed", "advisory",
                                         "unrunnable"}}})
 

@@ -275,6 +275,7 @@ def test_the_attempt_asks_the_diff_which_paths_are_the_verifiers_own():
         # `_validate` also takes the test census now, and a manifest with no `test_inventory`
         # returns None from it — but the METHOD still has to exist on the double.
         "_take_census": JobRunner._take_census,
+        "_a_whole_run": JobRunner._a_whole_run,
     })()
 
     JobRunner._validate(holder, None, None)

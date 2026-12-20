@@ -108,6 +108,7 @@ from beeverforge.orchestrator import (
 from beeverforge.orchestrator.context import build_context
 from beeverforge.orchestrator.dropped_reads import reads_a_dropped_path
 from beeverforge.orchestrator.errors import SetupFailed, SpecValidationError
+from beeverforge.orchestrator.failed_tests_said import failures_said, summary_said
 from beeverforge.orchestrator.merge_policy import (
     auto_but_for_the_look,
     format_review,
@@ -119,6 +120,9 @@ from beeverforge.orchestrator.outcomes import hands_back
 from beeverforge.orchestrator.read_only_pass import Unreadable, fingerprint, written
 from beeverforge.orchestrator.risk import assess as risk_assess
 from beeverforge.orchestrator.risk import of_attempt as risk_of_attempt
+from beeverforge.orchestrator.scoped_gate import Scoped
+from beeverforge.orchestrator.scoped_gate import scoped as scoped_command
+from beeverforge.orchestrator.scoped_tests import select as tests_covering
 from beeverforge.orchestrator.setup_failure import CREDENTIAL, REPOSITORY, whose
 from beeverforge.orchestrator.size_rule import plan_over_rule, read_size_rule
 from beeverforge.orchestrator.validation import (
@@ -347,10 +351,14 @@ def _failure_log(validations: list[ValidationResult]) -> str:
     beside an ADVISORY gate whose tool is missing, where the brief would otherwise carry both.
     """
     return "\n\n".join(
-        f"$ {v.command}  (exit {v.exit_code})\n{v.output_tail}"
+        f"$ {v.command}  (exit {v.exit_code}{_ran_only_said(v)})\n{v.failures or v.output_tail}"
         for v in validations
         if not v.passed and not v.unrunnable
     )
+
+
+def _ran_only_said(v: ValidationResult) -> str:
+    return f", on {len(v.ran_only)} of its tests and test files" if v.ran_only else ""
 
 
 def _never_ran(validations: list[ValidationResult]) -> list[ValidationResult]:
@@ -422,11 +430,18 @@ def _withheld(text: str, secrets: tuple[str, ...] = ()) -> str:
 
 def _gate_tail(v: ValidationResult, secrets: tuple[str, ...] = ()) -> list[str]:
     """The last lines a gate printed, credentials withheld on the RAW text before any cut — a
-    token split by the cut would no longer match its prefix."""
+    token split by the cut would no longer match its prefix.
+
+    WHEN THEY ARE LONGER THAN THE ROOM, THE LONGEST LINES LOSE THEIR ENDS, NEVER WHOLE LINES
+    FROM THE FRONT: pytest on CI writes every failure's explanation into the short summary, so
+    the line that names the failed test is followed by long `where` lines that filled the room
+    and the name was dropped from the card."""
     lines = [ln[:_GATE_LINE_CHARS] for ln in _withheld(v.output_tail, secrets).splitlines()
              if ln.strip()][-_GATE_TAIL_LINES:]
-    while len(lines) > 1 and sum(len(ln) + 1 for ln in lines) > _GATE_TAIL_CHARS:
-        lines.pop(0)
+    room = _GATE_TAIL_CHARS - len(lines)
+    while len(lines) > 1 and sum(len(ln) for ln in lines) > room:
+        widest = max(range(len(lines)), key=lambda i: len(lines[i]))
+        lines[widest] = lines[widest][:-1]
     return lines
 
 
@@ -456,7 +471,7 @@ def _failing_gates_said(validations: list[ValidationResult],
         command = [f"$ {ln}"[:_GATE_LINE_CHARS] for ln in
                    (_withheld(v.command, secrets).splitlines() or [""])]
         printed = _gate_tail(v, secrets) or ["(it printed nothing)"]
-        tests, count = _tests_named_failing(_withheld(v.output_tail, secrets))
+        tests, count = _tests_named_failing(_withheld(v.failures or v.output_tail, secrets))
         shown = [test[:_GATE_LINE_CHARS] for test in tests[:_TESTS_NAMED]]
         if count > len(shown) and shown:
             shown.append(f"…and {count - len(shown)} more")
@@ -1068,6 +1083,28 @@ def _unfinished_review_note(r: ReviewResult, so: str = "no pull request was open
     return f"the review did not complete, so {so} — {why}."
 
 
+#: Said of a later review that was handed no gate result (#818): its score stands where one given
+#: with them stood.
+_READ_WITHOUT_GATES = ("This reading was given no gate results, so its score is not one to "
+                       "compare with a score given with them.")
+
+
+def _scored_without_gates(review) -> bool:
+    """Whether `review` is a verdict, and one its reviewer gave with no gate result in hand."""
+    return bool(getattr(review, "read_without_gates", False)) and not not_a_verdict(review)
+
+
+def _an_unreadable_answer(review) -> bool:
+    """Whether `review` is an answer nobody could read: the reviewer kept its end (`unreadable`),
+    or an older one whose answer is the sentence alone and ended well (#818)."""
+    if getattr(review, "unreadable", None) is not None:
+        return True
+    return (not getattr(review, "pause_reason", None)
+            and not getattr(review, "did_not_complete", False)
+            and "could not be parsed" in (getattr(review, "summary", "") or "").lower()
+            and not_a_verdict(review))
+
+
 def _review_lines(review: ReviewResult) -> list[str]:
         """The pull request's review section — the ONE place it is composed (#187).
 
@@ -1135,6 +1172,8 @@ def _review_lines(review: ReviewResult) -> list[str]:
                 said = _as_text(_without_reviewer_mentions(f.severity_assumed))[:40]
                 out.append(f"  - severity `{said}` was not one the platform knows: "
                            f"counted as medium")
+        if _scored_without_gates(review):
+            out.insert(1, f"> {_READ_WITHOUT_GATES}")
         return out
 
 
@@ -2635,6 +2674,24 @@ def _counted_failures(output: str) -> int:
     return sum(int(n) for n in _COUNTED.findall(counted[-1])) if counted else 0
 
 
+def _tests_failed(gate: ValidationResult) -> set[tuple[str, str]]:
+    """The tests a red gate names as failing, all of them or none (`_failing_tests`), read from its
+    whole summary where it kept one: forty lines hold forty names."""
+    return _failing_tests(summary_said(gate.failures) or gate.output_tail)
+
+
+@dataclass
+class _WholeRun:
+    """The last run of the whole gates, when it was red and a repair of it can be checked on fewer
+    tests (#1124): the commit it ran on, the red gates and their commands, and the tests each
+    pytest gate failed. Every repair since is checked on what changed since that commit, so a test
+    an earlier repair broke stays among them."""
+
+    head: str
+    red: dict[str, str]
+    failed: dict[str, set[tuple[str, str]]]
+
+
 def _failing_tests(output: str) -> set[tuple[str, str]]:
     """The tests a gate's output names as failing, each as (file, the test's name inside it, or ""
     for a module that failed to load) — or an EMPTY set when it cannot say that it
@@ -2883,12 +2940,45 @@ class JobRunner:
                  d.proof.spelled if d.proof.kind == GATE else d.proof.kind) for d in decided]
                 if planned else kinds_of(review_input.ticket, docs_folders(manifest))})
         _say_the_documents(review_input)
-        review = self.reviewer.review(sandbox=sandbox, workspace=workspace,
-                                      review_input=review_input)
+        review = self._one_reading(sandbox, workspace, review_input)
+        if _an_unreadable_answer(review):
+            review = self._asked_once_more(review, sandbox, workspace, review_input)
         # WHAT THIS READING WAS HANDED, for `_settled`: a new reading holds nothing yet
         self._read_for_review, self._held_for_documents = review_input.documents, set()
         return self._settled(review_input.ticket, review,
                              review_input.validations if ran is None else ran)
+
+    def _one_reading(self, sandbox, workspace, review_input: ReviewInput) -> ReviewResult:
+        """One question to the reviewer: the only place one is asked."""
+        review = self.reviewer.review(sandbox=sandbox, workspace=workspace,
+                                      review_input=review_input)
+        # whatever the reviewer's own JSON says of it: this is the platform's to know (#818)
+        return review.model_copy(update={"read_without_gates": not review_input.validations})
+
+    def _asked_once_more(self, first: ReviewResult, sandbox, workspace,
+                         review_input: ReviewInput) -> ReviewResult:
+        """The review asked again ONCE, because the answer was malformed and not the change (#818):
+        it was a score of 0 and a vote against the pull request, over gates that had all passed.
+        The journal keeps the end of each answer nobody could read, and the second answer carries
+        what both cost."""
+        ticket = review_input.ticket
+        self._say_the_unreadable(ticket, first, "asking the reviewer once more")
+        again = self._one_reading(sandbox, workspace, review_input)
+        if _an_unreadable_answer(again):
+            self._say_the_unreadable(ticket, again, "this is how the review stands")
+            if again.unreadable is not None:
+                again = again.model_copy(
+                    update={"unreadable": _without_credentials(again.unreadable)})
+        both = {}
+        for spent in ("cost_usd", "num_turns", "input_tokens", "output_tokens"):
+            known = [v for v in (getattr(first, spent), getattr(again, spent)) if v is not None]
+            both[spent] = sum(known) if known else None
+        return again.model_copy(update=both)
+
+    def _say_the_unreadable(self, ticket: Ticket, review: ReviewResult, then: str) -> None:
+        answer = _without_credentials(review.unreadable or "")
+        self._emit(ticket, "warning", f"the reviewer's answer could not be read — {then}",
+                   answer=answer or "(it answered nothing)", role="reviewer")
 
     def _settled(self, ticket: Ticket, review: ReviewResult,
                  ran: list[ValidationResult]) -> ReviewResult:
@@ -3736,9 +3826,8 @@ class JobRunner:
                 self._commit(ws, ticket)
                 passes.append(PassAccount(kind=f"gate repair {attempts}", words=_pass_words(rep),
                                           head=self._head(ws)))
-                touched, validations = self._validate(ws, ticket)
-                needs_workflow = self._failures_read_only_dropped_paths(ws, validations)
-                compared = self._compare_with_base(ticket, ws, base, validations, needs_workflow)
+                touched, validations, needs_workflow, compared = self._gates_on_a_repair(
+                    ticket, ws, base, compared)
 
             if needs_workflow:
                 return self._hand_over_the_workflow_change(
@@ -4052,6 +4141,7 @@ class JobRunner:
             if (refused := self._publish(ticket, ws, branch)) is not None:
                 return self._hold(ticket, owner, refused, JobState.ON_HOLD,
                                   branch=branch, resume_handle=_FROM_THE_FORGE)
+            result.validated_head = self._head(ws)  # every pass was followed by the gates
             card = card_reference_for(self, ticket)
             # CHARGED BEFORE THE BODY IS WRITTEN (#310). Every pass of this walk has run by now —
             # the review and any re-review included — and `_charged` used to run only at the
@@ -5017,6 +5107,8 @@ class JobRunner:
                     findings=len(review.findings), detail=_review_event_detail(review),
                     cost_usd=review.cost_usd,
                 )
+                if _scored_without_gates(review):
+                    self._emit(ticket, "note", _READ_WITHOUT_GATES)
             else:
                 review = None
             # AND THE PULL REQUEST'S OWN BODY CATCHES UP (#187). The panel's card learned to say
@@ -5051,6 +5143,7 @@ class JobRunner:
             return as_left(self._charged(RunResult(
                 ticket_id=ticket.id, state=JobState.PR_OPEN, branch=branch,
                 auto_merge=not red_on_base, review=review, validations=validations,
+                validated_head=self._head(ws) if validations else "",
                 base_red=list(red_on_base),
                 named_tests=[NamedTest(criterion=n, test=t) for n, names in self._handed.items()
                              for t in names] or None,
@@ -5137,8 +5230,8 @@ class JobRunner:
             self._commit(ws, ticket)
             fixes.append(PassAccount(kind=f"adjust gate repair {attempts}",
                                      words=_pass_words(fix), head=self._head(ws)))
-            _, validations = self._validate(ws, ticket)
-            compared = self._compare_with_base(ticket, ws, base, validations, False)
+            _, validations, _, compared = self._gates_on_a_repair(
+                ticket, ws, base, compared, dropped=False)
         if _all_passed(validations):
             return validations, None, fixes, ()
         if compared and compared.settled:
@@ -5257,11 +5350,17 @@ class JobRunner:
             # WHAT THE HEAD IS, READ FIRST (proof at the source): whether it adds or changes a
             # test settles the plan's `test` proofs with the gates the first decision read
             head = self._what_the_head_is(ticket, ws, base, diff)
+            # THE GATES THIS VERY COMMIT PASSED ARE ITS READER'S EVIDENCE (#818), and cost nothing
+            # to hand over: read with none, every criterion was unknown and the score fell, in the
+            # place of one given with them. Any other commit is read with none, as it was.
+            ran = _gates_decided(decided_from)
+            at = str((decided_from or {}).get("validated_head") or "")
+            gates = list(ran) if ran and at and self._head(ws) == at else []
             review = self._review(
                 sandbox=self.sandbox, workspace=ws,
-                review_input=ReviewInput(ticket=ticket, diff=diff, validations=[],
-                                         **self._review_constraints(ticket, diff, [])),
-                ran=_gates_decided(decided_from),
+                review_input=ReviewInput(ticket=ticket, diff=diff, validations=gates,
+                                         **self._review_constraints(ticket, diff, gates)),
+                ran=ran,
             )
             self._count_review(review)
             self._emit(
@@ -5269,6 +5368,8 @@ class JobRunner:
                 findings=len(review.findings), detail=_review_event_detail(review),
                 cost_usd=review.cost_usd,
             )
+            if _scored_without_gates(review):
+                self._emit(ticket, "note", _READ_WITHOUT_GATES)
             # AND THE PULL REQUEST SAYS WHAT THE CARD SAYS (#187). A re-review CLEARS the
             # out-of-date marker rather than adding a second one: the section is replaced by this
             # reading, which is about the diff as it stands — and its `Cost:` line goes up by
@@ -5284,6 +5385,7 @@ class JobRunner:
             return self._charged(RunResult(
                 ticket_id=ticket.id, state=JobState.PR_OPEN, branch=branch, review=review,
                 code_changed=False, auto_merge=merges, **head,
+                validations=gates,
             ))
         except AgentStillRunning as exc:
             return self._beside_a_running_agent(ticket, self._owner_of(ticket_ref), ws, branch,
@@ -7184,6 +7286,7 @@ class JobRunner:
             if refused is not None:
                 return self._hold(ticket, owner, refused, JobState.ON_HOLD,
                                   branch=branch, pr_url=pr)
+            result.validated_head = self._head(ws) if result.validations else ""
             self._published_onto_the_base = True
             written = result.agent_passes[read:]
             if (written or self._derived_rebuilt) and (held := self._decided_again(
@@ -8381,9 +8484,95 @@ class JobRunner:
             "worktree uncommitted; to commit one, name it in the card.",
         )
 
-    def _validate(self, ws: Workspace, ticket: Ticket, *,
-                  only_read: bool = False) -> tuple[list[str], list[ValidationResult]]:
-        """What the change touches, read into this runner, and the gates that answer for it.
+    def _gates_on_a_repair(
+            self, ticket: Ticket, ws: Workspace, base: str,
+            compared: base_red.BaseComparison | None, *, dropped: bool = True,
+    ) -> tuple[list[str], list[ValidationResult], bool, base_red.BaseComparison | None]:
+        """Check what a gate repair committed: first the tests it can have changed the answer of,
+        then, when those pass, every gate whole (#1124). A repair took two minutes and its check
+        half an hour, so a repair that missed is now known to have missed in minutes.
+
+        ONLY A RED IS TAKEN FROM THE SCOPED CHECK, and only one the whole gates have said too: a
+        gate that runs no pytest, or a test that failed in their last run and still does. Anything
+        else is settled by the whole gates: green, an exit nobody expected, red on what the base
+        fails too, and a red they never saw. That last one may be a test that fails only when it
+        is run apart from the others, which no repair of this card can mend.
+
+        Returns what the loop asks after every gate run: the touched components, the validations,
+        whether the failures read only what `_commit` dropped (never asked when not `dropped`),
+        and the comparison with the base."""
+        def asked(got: list[ValidationResult]):
+            needs = dropped and self._failures_read_only_dropped_paths(ws, got)
+            return needs, self._compare_with_base(ticket, ws, base, got, needs)
+
+        scoped, got = self._what_a_repair_can_change(ws, compared), []
+        if scoped:
+            try:
+                touched, got = self._validate(ws, ticket, scoped=scoped)
+            except Exception as exc:  # it only ever saves time: the whole gates answer instead
+                log.warning("the check of a repair on few tests did not run (%s): the whole gates "
+                            "are run", str(exc)[:160])
+            red = _failing_gates(got)
+            named = {v.name: _tests_failed(v) for v in red if v.ran_only}
+            known = [v for v in red
+                     if not v.ran_only or named[v.name] & self._whole_run.failed[v.name]]
+            if known and not _never_ran(got) and all(named.values()):
+                needs, again = asked(got)
+                if not needs and not (again and again.settled):
+                    return touched, got, needs, again
+        touched, got = self._validate(ws, ticket)
+        return touched, got, *asked(got)
+
+    def _what_a_repair_can_change(
+            self, ws: Workspace, compared: base_red.BaseComparison | None,
+    ) -> dict[str, Scoped | None] | None:
+        """For each gate the last whole run left red, the command that runs only the tests that
+        failed in it and those of the files changed since; None for that gate when it runs no
+        pytest, which is run whole. None for all of it when the whole gates have to be run:
+        nothing to scope, a changed file the map cannot place, a command it cannot rewrite.
+
+        Platform actions relied on, each failing to None: list the files changed since a commit
+        (`git diff --name-only` in the box), read the tree on this machine (`ws.host_path`, which
+        a box on another machine has not)."""
+        last, root = getattr(self, "_whole_run", None), getattr(ws, "host_path", None)
+        if last is None or root is None:
+            return None
+        try:
+            rc, out = self.sandbox.run(
+                workspace=ws, timeout=60,
+                command="git -c core.quotePath=false diff --name-only --no-ext-diff --no-renames "
+                        f"{last.head} HEAD --")
+            changed = out.splitlines()
+            covering = tests_covering(root, changed) if changed else []
+            if rc != 0 or covering is None:
+                return None
+            scoped = {
+                name: scoped_command(
+                    command, root=root, failed=last.failed[name], covering=covering,
+                    not_owed=compared.base_red_pairs if compared else ())
+                if name in last.failed else None
+                for name, command in last.red.items()}
+        except Exception as exc:  # unknown is "run everything", as before this existed
+            log.warning("could not choose the tests for a repair (%s): the whole gates are run",
+                        str(exc)[:160])
+            return None
+        return scoped if all(scoped[name] for name in last.failed) else None
+
+    def _a_whole_run(self, ws: Workspace, got: list[ValidationResult]) -> _WholeRun | None:
+        """What a red run of the whole gates leaves for the check of the repair that follows, or
+        None when no gate can be scoped: none runs pytest, or one of those names no failed test."""
+        red = {v.name: v.command for v in _failing_gates(got)}
+        failed = {v.name: _tests_failed(v) for v in _failing_gates(got)
+                  if base_red.runner_of(v.command)}
+        if not failed or not all(failed.values()) or not (head := self._head(ws)):
+            return None
+        return _WholeRun(head=head, red=red, failed=failed)
+
+    def _validate(self, ws: Workspace, ticket: Ticket, *, only_read: bool = False,
+                  scoped: dict[str, Scoped | None] | None = None,
+                  ) -> tuple[list[str], list[ValidationResult]]:
+        """What the change touches, read into this runner, and the gates that answer for it: all of
+        them whole, or only those in `scoped`, each as it says (`_what_a_repair_can_change`).
         `only_read` runs no gate: they ran already, and the base they are measured from moved."""
         if not only_read:
             self._set_state(ticket, JobState.VALIDATING)
@@ -8432,8 +8621,11 @@ class JobRunner:
         # would raise there, caught silently by that stage's own broad `except Exception`.
         profile = getattr(self, "_profile", None)
         promoted = profile.promoted_gates(self._risk.level) if profile is not None else frozenset()
-        return touched, self._run_validations(ws, touched, ticket, promoted_gates=promoted,
-                                              reach=self._in_the_gates_reach)
+        got = self._run_validations(ws, touched, ticket, promoted_gates=promoted, scoped=scoped,
+                                    reach=self._in_the_gates_reach)
+        if scoped is None:
+            self._whole_run = self._a_whole_run(ws, got)
+        return touched, got
 
     def _take_census(self, ws: Workspace) -> tuple[str, ...] | None:
         """Enumerate the project's tests, or None if it cannot be enumerated.
@@ -8585,6 +8777,7 @@ class JobRunner:
         self, ws: Workspace, touched: list[str], ticket: Ticket,
         *, promoted_gates: frozenset[str] = frozenset(),
         reach: Callable[[], tuple[str, ...]] = tuple,
+        scoped: dict[str, Scoped | None] | None = None,
     ) -> list[ValidationResult]:
         # `promoted_gates` ARRIVES AS A PARAMETER, NEVER A `self.` READ — see the comment at the
         # one production call site (`_validate`) for why: this method also runs as a plain
@@ -8594,8 +8787,11 @@ class JobRunner:
         # what a red gate printed (`_in_the_gates_reach`), asked only when one is red.
         results: list[ValidationResult] = []
         for name, raw in applicable_validations(touched, self.manifest).items():
+            if scoped is not None and name not in scoped:
+                continue
             gate = as_gate(raw)
-            cmd = gate.command
+            only = (scoped or {}).get(name)
+            cmd = only.command if only else gate.command
             # A scan measured in minutes must not borrow the test suite's wall, and a scanner that
             # hangs must not hold the floor for the test timeout.
             timeout = gate_timeout(gate, _VALIDATION_TIMEOUT)
@@ -8608,13 +8804,16 @@ class JobRunner:
             # `profile_gate_reason`'s refusal, before this method is ever called).
             advisory = gate.advisory and name not in promoted_gates
             vr = ValidationResult(
-                name=name, command=cmd, exit_code=rc, passed=(rc == 0),
+                name=name, command=gate.command, exit_code=rc, passed=(rc == 0),
+                ran_only=list(only.tests) if only else [],
                 output_tail="\n".join(out.splitlines()[-40:]),
+                failures=failures_said(out) if rc else "",
                 advisory=advisory, unrunnable=unrunnable,
             )
             results.append(vr)
             # WHAT A RED GATE SAID, KEPT (#1250): the command and `exit_code: 1` named nothing a
             # person could act on, and the branch may never be pushed, so nobody could run it again
+            # THE FAILED SECTION, KEPT TOO: whole, withheld before any cut splits a credential
             kept = {}
             if rc != 0:
                 said = _withheld(out, reach())   # whole, before any cut splits a credential
@@ -8622,11 +8821,14 @@ class JobRunner:
                 kept = {"output_tail": "\n".join(said.splitlines()[-40:])[-GATE_EVENT_TAIL_CHARS:],
                         **({"failing_tests": tests[:GATE_EVENT_TESTS], "failing_count": count}
                            if tests else {})}
+                if whole := failures_said(said):
+                    kept["failures"] = whole
             self._emit(
                 ticket, "validation",
                 f"{name}: {'PASS' if vr.passed else ('COULD NOT RUN' if unrunnable else 'FAIL')}"
                 + (" · advisory" if advisory else "")
-                + (" · promoted by profile" if gate.advisory and not advisory else ""),
+                + (" · promoted by profile" if gate.advisory and not advisory else "")
+                + (" · only the tests the repair can have changed" if only else ""),
                 command=cmd, exit_code=rc, **kept,
             )
         return results

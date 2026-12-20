@@ -95,8 +95,8 @@ MUTATIONS = [
      "                said = out\n"),
 
     ("a value only the box knows to be a credential reaches the journal", MACHINE,
-     "                                              reach=self._in_the_gates_reach)\n",
-     "                                              )\n"),
+     "                                    reach=self._in_the_gates_reach)\n",
+     "                                    )\n"),
 
     ("an adjust pass's hold declares no cause, so what the project printed steers it", MACHINE,
      "            JobState.ON_HOLD, hold_cause=PROJECT if absent else REQUIREMENT "

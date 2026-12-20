@@ -37,7 +37,8 @@ source:
     (re-invoke the executor on the *existing* branch with those logs as the failure input) →
     push → CI re-runs → loop.
   - **pending** → durable sleep, re-check.
-- **Bounded**: mirror `repair_max_attempts` (2). Still red after that → `ON_HOLD` carrying
+- **Bounded**: 2 attempts (`_CI_REPAIR_MAX`), what `repair_max_attempts` was too until #1124
+  raised it for the sandbox gates alone. Still red after that → `ON_HOLD` carrying
   the CI logs, so the human starts from the actual failure, not a mystery.
 - **Post-merge** regressions (main goes red later) → open a fix ticket (follow-up).
 
