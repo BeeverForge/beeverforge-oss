@@ -16,9 +16,17 @@ from pathlib import Path
 
 import pytest
 
-from beeverforge.contracts import AcceptanceCriterion, AgentRunResult, JobState, Manifest, Ticket
+from beeverforge.contracts import (
+    AcceptanceCriterion,
+    AgentRunResult,
+    JobState,
+    Manifest,
+    Ticket,
+    ValidationResult,
+)
 from beeverforge.observability import InMemoryEventSink
 from beeverforge.orchestrator.failed_tests_said import MOST_CHARS, failures_said
+from beeverforge.orchestrator.machine import _failing_gates_said
 from tests.test_walking_skeleton import (
     FakeTracker,
     _runner,
@@ -90,6 +98,28 @@ def test_the_card_still_gets_the_short_tail(repo, tmp_path):  # noqa: F811
     assert len(result.note.splitlines()) < 30
     assert "`test` exited 1, 3 failing tests:\n\n" in result.note, result.note
     assert ", on " not in result.note, result.note
+
+
+def test_the_card_names_every_failed_test_when_pytest_expands_its_summary_like_ci():
+    """On CI pytest writes each failure's explanation under its FAILED line in the short summary,
+    so the last forty lines hold no FAILED line; the names and count come from the whole failure
+    section the card already keeps, not from the clipped tail."""
+    output_tail = "\n".join(f"    'gamma line {n}'," for n in range(40))
+    failures = "\n".join([
+        f"{' short test summary info ':=^80}",
+        "FAILED test_a.py::test_alpha - AssertionError: assert [...]",
+        *[f" +  where {n} = 'alpha line {n}'" for n in range(40)],
+        "FAILED test_a.py::test_beta - AssertionError: assert [...]",
+        "FAILED test_a.py::test_gamma - AssertionError: assert [...]",
+        f"{' 3 failed in 0.03s ':=^80}",
+    ])
+
+    said = _failing_gates_said([ValidationResult(
+        name="test", command="pytest -q", exit_code=1, passed=False,
+        output_tail=output_tail, failures=failures)])
+
+    assert "`test` exited 1, 3 failing tests:\n\n" in said, said
+    assert "test_a.py::test_alpha" in said and "test_a.py::test_gamma" in said, said
 
 
 def test_the_failures_do_not_cross_the_engine(repo, tmp_path):  # noqa: F811

@@ -56,7 +56,8 @@ def test_the_ceiling_is_the_sum_of_the_walls_the_run_really_gives_its_steps():
 def test_the_run_the_issue_measured_fits_and_a_crashed_job_still_holds_a_day():
     measured = [1 * HOUR + 49 * 60, 49 * 60, 47 * 60, 49 * 60]  # the pass, and its three gate runs
     assert sum(measured) + 2 * timeouts.AGENT_TIMEOUT < timeouts.ACTIVITY_CEILING
-    assert JOB_MARKER_MAX_AGE == 24 * HOUR
+    assert JOB_MARKER_MAX_AGE == max(24 * HOUR,
+                                    timeouts.ACTIVITY_CEILING + timeouts.JOB_MARKER_MARGIN)
 
 
 def test_the_configuration_page_scopes_the_kept_run_to_a_local_box():

@@ -110,6 +110,10 @@ MUTATIONS = [
      " if len(whole) <= _LONGEST else None", ""),
 
     # ── 5: the budget ─────────────────────────────────────────────────────────────────────────
+    ("the pipeline ceiling still counts two repairs while the manifest allows five",
+     "beeverforge/adapters/sandbox/timeouts.py", "_REPAIRS = 5\n", "_REPAIRS = 2\n",
+     "tests/test_one_attempt_of_a_job_works_at_a_time.py::"
+     "test_the_ceiling_is_the_sum_of_the_walls_the_run_really_gives_its_steps"),
     ("the default budget is two", MANIFEST,
      "repair_max_attempts: int = Field(5, ge=0, le=10)",
      "repair_max_attempts: int = Field(2, ge=0, le=10)"),

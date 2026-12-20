@@ -72,5 +72,8 @@ MUTATIONS = [
     ("a test name longer than its share pushes the output past the cap", SAID,
      "        if all(len(one) <= most for one in fitted):\n",
      "        if True:\n"),
+    ("the card's failing tests are read from the clipped forty-line tail", MACHINE,
+     "_tests_named_failing(_withheld(v.failures or v.output_tail, secrets))",
+     "_tests_named_failing(_withheld(v.output_tail, secrets))"),
     # RETIRED 2026-12-20: main's park note now counts the failing tests (the #1222/#1250 plan covers it).
 ]

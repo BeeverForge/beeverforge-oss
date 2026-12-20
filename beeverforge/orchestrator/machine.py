@@ -468,7 +468,7 @@ def _failing_gates_said(validations: list[ValidationResult],
         command = [f"$ {ln}"[:_GATE_LINE_CHARS] for ln in
                    (_withheld(v.command, secrets).splitlines() or [""])]
         printed = _gate_tail(v, secrets) or ["(it printed nothing)"]
-        tests, count = _tests_named_failing(_withheld(v.output_tail, secrets))
+        tests, count = _tests_named_failing(_withheld(v.failures or v.output_tail, secrets))
         shown = [test[:_GATE_LINE_CHARS] for test in tests[:_TESTS_NAMED]]
         if count > len(shown) and shown:
             shown.append(f"…and {count - len(shown)} more")

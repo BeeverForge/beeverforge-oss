@@ -1193,8 +1193,8 @@ that hits it parks as an impediment with a diagnosis for the tech-lead — not a
 because a stuck run does not get better by waiting. Tunable with `BEEVERFORGE_AGENT_TIMEOUT` (seconds);
 the launcher and Temporal ceilings derive from it automatically, so don't set those by hand.
 
-**A whole run has a limit of its own**, 19 hours by default: `setup:`, the agent's call, two repairs,
-and three validations of four gates at their 30-minute default. It moves with
+**A whole run has a limit of its own**, 36.5 hours by default: `setup:`, the agent's call, five
+repairs, and six validations of four gates at their 30-minute default. It moves with
 `BEEVERFORGE_AGENT_TIMEOUT` and not with the project's own gate times or `repair_max_attempts`.
 A run on a local box that goes past it is ended, what its agent wrote is kept on the job's branch,
 and the card parks with a Resume that continues from there; an attempt on a remote box is not kept

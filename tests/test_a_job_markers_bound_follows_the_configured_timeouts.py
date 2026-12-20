@@ -45,8 +45,10 @@ def raised_timeout(monkeypatch):
         importlib.reload(gitworktrees)
 
 
-def test_with_the_default_timeouts_the_job_markers_bound_is_one_day():
-    assert gitworktrees.JOB_MARKER_MAX_AGE == DAY
+def test_with_the_default_timeouts_the_job_markers_bound_outlasts_the_ceiling():
+    expected = timeouts.job_marker_max_age()
+    assert expected == max(DAY, timeouts.ACTIVITY_CEILING + timeouts.JOB_MARKER_MARGIN)
+    assert gitworktrees.JOB_MARKER_MAX_AGE == expected
 
 
 def test_the_bound_is_a_day_until_the_ceiling_plus_the_margin_passes_it():
