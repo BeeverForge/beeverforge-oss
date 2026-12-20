@@ -145,6 +145,10 @@ def runner(tmp_path: Path) -> Runner:
     return Runner(tmp_path)
 
 
+#: What the target job is told when `ci` ended green: the review it starts is the one that follows.
+CI_GREEN = {"WAITS_FOR_CI": "true", "CI_CONCLUSION": "success"}
+
+
 def _pull(number: int, *, state: str = "open", draft: bool = False, repo: str = REPO,
           author: str = "ana", head: str = HEAD, base: str = "main") -> dict:
     return {"number": number, "state": state, "draft": draft, "user": {"login": author},
@@ -162,7 +166,7 @@ def test_the_review_starts_from_ci_which_runs_on_every_pull_request():
     repository, so the review's own `ready_for_review` trigger never ran; `ci` runs on it instead,
     and the review follows that run as it follows every other."""
     triggers = _triggers(_workflow())
-    assert triggers["workflow_run"] == {"workflows": ["ci"], "types": ["requested"]}
+    assert triggers["workflow_run"] == {"workflows": ["ci"], "types": ["completed"]}
     assert set(triggers) == {"workflow_run", "workflow_dispatch"}
 
     ci = yaml.safe_load(CI.read_text(encoding="utf-8"))
@@ -173,10 +177,12 @@ def test_the_review_starts_from_ci_which_runs_on_every_pull_request():
         f"{on_pull_request}")
 
 
-def test_a_ci_rerun_or_a_push_to_main_is_not_a_review():
+def test_a_push_to_main_is_not_a_review_and_a_ci_rerun_that_ends_green_is_one():
+    """The review follows the END of `ci` (#1423), so a rerun's end reaches it as well: the
+    attempt is no longer asked for. What stops a second review of one head is its verdict."""
     condition = " ".join(_workflow()["jobs"]["target"]["if"].split())
     assert "github.event.workflow_run.event == 'pull_request'" in condition
-    assert "github.event.workflow_run.run_attempt == 1" in condition
+    assert "run_attempt" not in condition
     assert "github.event.workflow_run.head_repository.full_name == github.repository" in condition
 
 
@@ -185,7 +191,7 @@ def test_a_pull_request_into_a_release_branch_is_found_by_its_head(runner):
     runner.answers = {f"repos/{REPO}/commits/{HEAD}/pulls": [_pull(712, base="release/0.2")],
                       f"repos/{REPO}/pulls/712": _pull(712, base="release/0.2")}
 
-    ran = runner.run(_step("target", "Resolve"), ASKED="", RUN_HEAD_SHA=HEAD, BY_HAND="false")
+    ran = runner.run(_step("target", "Resolve"), ASKED="", RUN_HEAD_SHA=HEAD, BY_HAND="false", **CI_GREEN)
 
     assert ran.returncode == 0, ran.stderr
     assert runner.outputs == {"pr": "712", "head_sha": HEAD, "eligible": "true"}
@@ -199,7 +205,7 @@ def test_every_pull_request_of_one_head_gets_a_review(runner):
                           [_pull(10), _pull(11, base="release/0.2"), _pull(12, state="closed")],
                       f"repos/{REPO}/pulls/10": _pull(10)}
 
-    ran = runner.run(_step("target", "Resolve"), ASKED="10", RUN_HEAD_SHA=HEAD, BY_HAND="false")
+    ran = runner.run(_step("target", "Resolve"), ASKED="10", RUN_HEAD_SHA=HEAD, BY_HAND="false", **CI_GREEN)
 
     assert ran.returncode == 0, ran.stderr
     assert runner.outputs["pr"] == "10" and runner.outputs["eligible"] == "true"
@@ -219,7 +225,7 @@ def test_another_pull_request_that_would_only_be_refused_is_not_started(runner):
                            _pull(13, author="dependabot[bot]")],
                       f"repos/{REPO}/pulls/10": _pull(10)}
 
-    ran = runner.run(_step("target", "Resolve"), ASKED="10", RUN_HEAD_SHA=HEAD, BY_HAND="false")
+    ran = runner.run(_step("target", "Resolve"), ASKED="10", RUN_HEAD_SHA=HEAD, BY_HAND="false", **CI_GREEN)
 
     assert ran.returncode == 0 and runner.outputs["eligible"] == "true"
     assert [call for call in runner.calls if call[:2] == ["workflow", "run"]] == []
@@ -229,7 +235,7 @@ def test_a_review_that_cannot_be_started_for_another_costs_this_one_nothing(runn
     runner.answers = {f"repos/{REPO}/commits/{HEAD}/pulls": [_pull(10), _pull(11)],
                       f"repos/{REPO}/pulls/10": _pull(10)}
 
-    ran = runner.run(_step("target", "Resolve"), ASKED="10", RUN_HEAD_SHA=HEAD, BY_HAND="false",
+    ran = runner.run(_step("target", "Resolve"), ASKED="10", RUN_HEAD_SHA=HEAD, BY_HAND="false", **CI_GREEN,
                      NO_RUN_CAN_BE_STARTED="1")
 
     assert ran.returncode == 0, ran.stderr
@@ -262,7 +268,7 @@ def test_a_ci_run_for_a_head_the_pull_request_has_left_reviews_nothing(runner):
     runner.answers = {f"repos/{REPO}/commits/{OLDER}/pulls": [],
                       f"repos/{REPO}/pulls/5": _pull(5, head=HEAD)}
 
-    ran = runner.run(_step("target", "Resolve"), ASKED="5", RUN_HEAD_SHA=OLDER, BY_HAND="false")
+    ran = runner.run(_step("target", "Resolve"), ASKED="5", RUN_HEAD_SHA=OLDER, BY_HAND="false", **CI_GREEN)
 
     assert ran.returncode == 0 and runner.outputs == {"eligible": "false"}
     assert "#5 has moved past bbbbbbbbbbbb" in ran.stdout
@@ -315,8 +321,9 @@ def test_no_job_holds_more_than_it_needs():
     assert jobs["ensure"]["permissions"] == {"actions": "write", "pull-requests": "read",
                                              "statuses": "read"}
     assert jobs["publish"]["permissions"] == {"pull-requests": "write", "statuses": "write"}
+    # `statuses: write` is the one new right: the status that says the review waits for `ci`
     assert jobs["target"]["permissions"] == {"actions": "write", "contents": "read",
-                                             "pull-requests": "read"}
+                                             "pull-requests": "read", "statuses": "write"}
     holders = [name for name, job in jobs.items() if "CLAUDE_CODE_OAUTH_TOKEN" in json.dumps(job)]
     assert holders == ["review"], "only the job that can write nothing holds the Claude credential"
 
@@ -1968,3 +1975,364 @@ def test_a_review_is_known_by_the_marker_and_the_status_it_had():
     assert '-f context="opus/semantic-review"' in _step("publish", "Update the PR")
     example = (ROOT / "docs" / "project.yaml.example").read_text(encoding="utf-8")
     assert f'marker: "{marker}"' in example
+
+
+# ── the review starts when `ci` has ended, and chooses its files with a cheaper model (#1423) ───
+#
+# The usage limit of the review's subscription allowed about 45 runs in one 5-hour window (2026-12-19),
+# and two things spent it on work that buys nothing: a review of a commit whose tests were red (and
+# again after its fix), and Opus naming paths. The review now follows the END of `ci`, and the call
+# that names the paths runs on `SELECTION_MODEL`.
+
+STATUSES = f"repos/{REPO}/commits/{HEAD}/statuses"
+CI_RUNS = f"repos/{REPO}/actions/workflows/ci.yml/runs?head_sha={HEAD}&event=pull_request&per_page=1"
+CONTEXT = "opus/semantic-review"
+MARKER = "<!-- beeverforge-opus-semantic-review -->"
+VERDICTS = ["Passed", "Changes requested", "Inconclusive"]
+
+
+def _verdict(description: str = "Passed") -> dict:
+    state = "success" if description == "Passed" else "failure"
+    return {"context": CONTEXT, "state": state, "description": description}
+
+
+def _waiting() -> dict:
+    return {"context": CONTEXT, "state": "pending", "description": "Waiting for ci"}
+
+
+def _review_comment(description: str = "Passed", head: str = HEAD, author: str = "github-actions[bot]"):
+    return {"user": {"login": author},
+            "body": f"{MARKER}\n## Opus semantic review — {description}\n\n"
+                    f"Commit: `{head}` · [Actions run](https://github.example/acme/forge/actions/runs/1)"
+                    f"\n\nThe report."}
+
+
+def _comments(number: int) -> str:
+    return f"repos/{REPO}/issues/{number}/comments"
+
+
+def _statuses_posted(runner: Runner) -> list[dict[str, str]]:
+    """The statuses the step wrote, as their fields."""
+    posted = []
+    for call in runner.calls:
+        if call[:3] == ["api", "--method", "POST"] and call[3].endswith("/statuses/" + HEAD):
+            fields = [word for word in call[4:] if "=" in word and not word.startswith("-")]
+            posted.append(dict(field.split("=", 1) for field in fields))
+    return posted
+
+
+def _resolve(runner: Runner, *, ci: str = "success", prs=(10,), **env: str):
+    runner.answers.setdefault(f"repos/{REPO}/commits/{HEAD}/pulls", [_pull(n) for n in prs])
+    runner.answers.setdefault(f"repos/{REPO}/pulls/{prs[0]}", _pull(prs[0]))
+    runner.answers.setdefault(STATUSES, [])
+    for number in prs:
+        runner.answers.setdefault(_comments(number), [])
+    settings = {"ASKED": str(prs[0]), "RUN_HEAD_SHA": HEAD, "BY_HAND": "false",
+                "WAITS_FOR_CI": "true", "CI_CONCLUSION": ci, **env}
+    return runner.run(_step("target", "Resolve"), **settings)
+
+
+@pytest.mark.parametrize("conclusion", ["failure", "cancelled", "timed_out", "skipped",
+                                        "action_required", "neutral", ""])
+def test_a_commit_whose_ci_did_not_pass_is_not_reviewed_and_says_what_it_waits_for(
+        runner, conclusion):
+    """Not a call to a model: the job that holds the credential never starts. The required status
+    is `pending`, so the merge waits, and its words say for what. `cancelled` is no pass either:
+    the re-run that follows ends in a `completed` event of its own, which reviews."""
+    ran = _resolve(runner, ci=conclusion, prs=(10, 11))
+
+    assert ran.returncode == 0, ran.stderr
+    assert runner.outputs == {"eligible": "false"}
+    assert "::notice::Not reviewed: ci has not passed" in ran.stdout
+    [status] = _statuses_posted(runner)
+    assert status["state"] == "pending" and status["context"] == CONTEXT
+    assert status["description"].startswith("Waiting for ci") and len(status["description"]) <= 140
+    assert _started(runner) == [], "the other pull request of this head is not started either"
+
+
+def test_a_ci_that_failed_never_takes_back_a_verdict_the_head_has(runner):
+    """A flaky job re-run to red after a green `ci` was reviewed: the published verdict stays, as
+    it was published."""
+    runner.answers[STATUSES] = [_verdict("Changes requested")]
+
+    ran = _resolve(runner, ci="failure")
+
+    assert ran.returncode == 0 and runner.outputs == {"eligible": "false"}
+    assert _statuses_posted(runner) == []
+
+
+def test_a_ci_that_failed_for_a_head_the_pull_request_left_says_nothing(runner):
+    runner.answers[f"repos/{REPO}/pulls/10"] = _pull(10, head=OLDER)
+
+    ran = _resolve(runner, ci="failure")
+
+    assert runner.outputs == {"eligible": "false"} and "has moved past" in ran.stdout
+    assert _statuses_posted(runner) == []
+
+
+def test_a_draft_whose_ci_failed_gets_no_status(runner):
+    runner.answers[f"repos/{REPO}/pulls/10"] = _pull(10, draft=True)
+
+    _resolve(runner, ci="failure")
+
+    assert runner.outputs == {"eligible": "false"} and _statuses_posted(runner) == []
+
+
+@pytest.mark.parametrize("held", [[], [_waiting()], [_verdict("Review unavailable")]],
+                         ids=["nothing", "waiting for ci", "the review was unavailable"])
+def test_a_ci_that_ends_green_reviews_the_head_whatever_it_waited_with(runner, held):
+    """After a re-run of `ci` (attempt 2 or more), as after a first run. A head whose status says
+    it waits, or whose review could not be made (`Review unavailable` names no verdict), has none
+    yet. The commit is reviewed once."""
+    runner.answers[STATUSES] = held
+
+    ran = _resolve(runner)
+
+    assert ran.returncode == 0, ran.stderr
+    assert runner.outputs == {"pr": "10", "head_sha": HEAD, "eligible": "true"}
+    assert _statuses_posted(runner) == []
+
+
+@pytest.mark.parametrize("verdict", VERDICTS)
+def test_a_re_run_of_a_commit_that_has_its_verdict_starts_no_second_review(runner, verdict):
+    runner.answers[STATUSES] = [_waiting(), _verdict(verdict)][::-1]
+    runner.answers[_comments(10)] = [_review_comment(verdict)]
+
+    ran = _resolve(runner)
+
+    assert ran.returncode == 0 and runner.outputs == {"eligible": "false"}
+    assert "::notice::Not reviewed: " in ran.stdout and "already has its verdict" in ran.stdout
+    assert _started(runner) == [] and _statuses_posted(runner) == []
+
+
+def test_a_verdict_is_the_pull_requests_own_and_of_this_head(runner):
+    """Two pull requests with one head share a status but not a comment, and a verdict given to
+    another commit is no verdict for this one."""
+    runner.answers[STATUSES] = [_verdict("Passed")]
+    runner.answers[_comments(10)] = [_review_comment("Passed")]
+    runner.answers[_comments(11)] = [_review_comment("Passed", head=OLDER)]
+    runner.answers[_comments(12)] = [_review_comment("Passed", author="a-stranger")]
+    runner.answers[_comments(13)] = [_review_comment("Review unavailable")]
+
+    ran = _resolve(runner, prs=(10, 11, 12, 13))
+
+    assert ran.returncode == 0 and runner.outputs["eligible"] == "false"
+    assert [call[-1] for call in _started(runner)] == ["started_by_workflow=true"] * 3
+    assert [call[5] for call in _started(runner)] == ["pr=11", "pr=12", "pr=13"], \
+        "the three that have no verdict of this head's are each reviewed; #10 is not"
+
+
+def test_a_verdict_status_without_its_comment_is_reviewed_again(runner):
+    """The comment is written before the status: one without the other is a publish that was
+    cut off, and the head has no verdict until both are there."""
+    runner.answers[STATUSES] = [_verdict("Passed")]
+
+    ran = _resolve(runner)
+
+    assert runner.outputs["eligible"] == "true", ran.stdout
+
+
+def test_a_comment_without_the_status_is_reviewed_again(runner):
+    runner.answers[_comments(10)] = [_review_comment("Passed")]
+
+    ran = _resolve(runner)
+
+    assert runner.outputs["eligible"] == "true", ran.stdout
+
+
+def test_the_job_that_holds_the_credential_starts_only_where_the_review_may_run():
+    jobs = _workflow()["jobs"]
+    assert jobs["review"]["if"] == "needs.target.outputs.eligible == 'true'"
+    assert jobs["review"]["needs"] == "target"
+
+
+@pytest.mark.parametrize("answer, eligible, posted", [
+    ([{"conclusion": "success"}], "true", 0),
+    ([{"conclusion": "failure"}], "false", 1),
+    ([{"conclusion": "cancelled"}], "false", 1),
+    ([{"conclusion": None}], "false", 0),
+    ([], "false", 0),
+], ids=["green", "red", "cancelled", "still running", "no run"])
+def test_a_run_filling_a_gap_asks_ci_how_it_ended(runner, answer, eligible, posted):
+    """`ensure` starts a run by number with no `ci` event behind it. It reads the newest `ci` run
+    of the head: green reviews; red says it waits; unfinished says nothing, because the end of
+    that run starts the review."""
+    runner.answers[CI_RUNS] = {"workflow_runs": answer}
+
+    ran = _resolve(runner, ci="", RUN_HEAD_SHA="", BY_HAND="false")
+
+    assert ran.returncode == 0, ran.stderr
+    assert runner.outputs["eligible"] == eligible
+    assert len(_statuses_posted(runner)) == posted
+
+
+def test_a_review_asked_for_by_hand_or_for_another_pull_request_of_the_head_asks_ci_nothing(runner):
+    """What a person asks for, and what the workflow starts for a second pull request of one head,
+    review at once as they did: the first is the way to a second look."""
+    runner.answers = {f"repos/{REPO}/pulls/5": _pull(5)}
+
+    ran = runner.run(_step("target", "Resolve"), ASKED="5", RUN_HEAD_SHA="", BY_HAND="true",
+                     WAITS_FOR_CI="false", CI_CONCLUSION="")
+
+    assert ran.returncode == 0 and runner.outputs["eligible"] == "true"
+    assert [call[1] for call in runner.calls] == [f"repos/{REPO}/pulls/5"]
+
+
+def test_the_target_job_is_told_how_ci_ended_and_when_to_ask():
+    """`workflow_run` carries the conclusion of the run it follows; a run started by `ensure`
+    (`only_if_missing`) carries none, so it asks. By hand, and for another pull request, it does
+    not wait."""
+    step = next(step for step in _workflow()["jobs"]["target"]["steps"]
+                if step.get("id") == "pr")
+    assert step["env"]["CI_CONCLUSION"] == "${{ github.event.workflow_run.conclusion }}"
+    assert step["env"]["WAITS_FOR_CI"] == (
+        "${{ github.event_name == 'workflow_run' || "
+        "(github.event_name == 'workflow_dispatch' && inputs.only_if_missing) }}")
+
+
+# …the review that was waiting in the group
+
+@pytest.mark.parametrize("held, comments, needed", [
+    ([_verdict("Passed")], [_review_comment("Passed")], "false"),
+    ([_waiting()], [], "true"),
+    ([_waiting(), _verdict("Review unavailable")], [], "true"),
+    ([], [], "true"),
+], ids=["it has its verdict", "it waits for ci", "unavailable", "nothing"])
+def test_a_review_started_by_the_end_of_ci_looks_again_after_its_wait_in_the_group(
+        runner, held, comments, needed):
+    runner.answers = {f"repos/{REPO}/pulls/9": _pull(9, head=HEAD), STATUSES: held,
+                      _comments(9): comments}
+
+    ran = runner.run(_step("review", "Is this review still needed"), PR_NUMBER="9",
+                     HEAD_SHA=HEAD, ONLY_IF_MISSING="true", BY_CI="true")
+
+    assert ran.returncode == 0, ran.stderr
+    assert runner.outputs == {"needed": needed}
+
+
+def test_a_run_filling_a_gap_counts_a_waiting_status_as_no_review(runner):
+    runner.answers = {f"repos/{REPO}/pulls/9": _pull(9, head=HEAD), STATUSES: [_waiting()]}
+
+    ran = runner.run(_step("review", "Is this review still needed"), PR_NUMBER="9",
+                     HEAD_SHA=HEAD, ONLY_IF_MISSING="true", BY_CI="false")
+
+    assert runner.outputs == {"needed": "true"}, ran.stdout
+
+
+# …the last job
+
+@pytest.mark.parametrize("ci, started", [("success", 1), ("failure", 0), (None, 0)],
+                         ids=["ci passed", "ci failed", "ci running"])
+def test_a_head_that_only_waits_gets_a_review_once_ci_has_passed(runner, ci, started):
+    """The waiting status is an answer while `ci` is not green, not after: the run that follows
+    the end of `ci` may have been replaced, and then nobody else answers for the head."""
+    runner.answers = {f"repos/{REPO}/pulls/9": _pull(9, head=HEAD), STATUSES: [_waiting()],
+                      CI_RUNS: {"workflow_runs": [{"conclusion": ci}]}}
+
+    ran = runner.run(_step("ensure", "Start a review"), PR_NUMBER="9", ATTEMPT="1",
+                     REVIEW_RESULT="success")
+
+    assert ran.returncode == 0, ran.stderr
+    assert len(_started(runner)) == started
+
+
+def test_a_head_that_waits_with_no_ci_run_to_read_is_left_alone(runner):
+    runner.answers = {f"repos/{REPO}/pulls/9": _pull(9, head=HEAD), STATUSES: [_waiting()],
+                      CI_RUNS: {"workflow_runs": []}}
+
+    ran = runner.run(_step("ensure", "Start a review"), PR_NUMBER="9", ATTEMPT="1",
+                     REVIEW_RESULT="success")
+
+    assert ran.returncode == 0 and _started(runner) == []
+
+
+# …the model that selects
+
+def _function_of_the_step(name: str) -> str:
+    text = _step("review", "Review with Opus")
+    found = re.search(rf"^{name}\(\) \{{\n.*?^\}}\n", text, re.MULTILINE | re.DOTALL)
+    assert found, f"the step defines no {name}"
+    return found.group(0)
+
+
+FAKE_MODEL_CALLER = '''#!{python}
+import json, os, sys
+here = os.path.dirname(os.path.abspath(__file__))
+with open(os.path.join(here, "claude-calls.jsonl"), "a", encoding="utf-8") as log:
+    log.write(json.dumps(sys.argv[1:]) + "\\n")
+sys.stdin.read()
+sys.stdout.write(os.environ["FAKE_ANSWER"])
+sys.exit(int(os.environ.get("FAKE_EXIT", "0")))
+'''
+
+
+def _asks(runner: Runner, model: str, answered_by: list[str], *, is_error: bool = False):
+    """`run_model <model>` as the step defines it, against a `claude` that answers with the models
+    it is told to have used."""
+    temp = runner.tmp / "runner-temp"
+    temp.mkdir(exist_ok=True)
+    claude = temp / "claude"
+    claude.write_text(FAKE_MODEL_CALLER.format(python=sys.executable), encoding="utf-8")
+    claude.chmod(0o755)
+    (temp / "claude-calls.jsonl").write_text("", encoding="utf-8")
+    (runner.work / "in.txt").write_text("the prompt", encoding="utf-8")
+    answer = json.dumps({"is_error": is_error, "modelUsage": dict.fromkeys(answered_by, {}),
+                         "structured_output": {"paths": [], "names": []}})
+    script = ('said() { echo "what it said"; }\n' + _function_of_the_step("run_model")
+              + f'\nrun_model {model} \'{{"type":"object"}}\' in.txt out.json\n')
+    ran = runner.run(script, FAKE_ANSWER=answer)
+    calls = [json.loads(line) for line in (temp / "claude-calls.jsonl").read_text().splitlines()]
+    return ran, calls
+
+
+def test_the_selection_runs_on_the_cheaper_model_and_the_review_on_opus():
+    text = _step("review", "Review with Opus")
+    asked = re.findall(r'^run_model (\S+) \S+ "\$RUNNER_TEMP/(opus-[a-z]+)\.txt"', text, re.MULTILINE)
+    assert asked == [('"$SELECTION_MODEL"', "opus-selection"), ("opus", "opus-review")]
+    assert _workflow()["env"]["SELECTION_MODEL"] in ("haiku", "sonnet")
+    assert "--model opus" not in text, "no call names a model but through run_model"
+
+
+@pytest.mark.parametrize("model", ["sonnet", "haiku", "opus"])
+def test_a_call_keeps_every_protection_whatever_model_it_asks_for(runner, model):
+    """Restricted, no tool, no MCP server, the schema, five turns, no session on disk."""
+    ran, calls = _asks(runner, model, [f"claude-{model}-5-5"])
+
+    assert ran.returncode == 0, ran.stdout + ran.stderr
+    assert calls == [["-p", "--restricted", "--model", model, "--tools", "",
+                      "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
+                      "--disallowedTools", "mcp__*", "--no-session-persistence",
+                      "--max-turns", "5", "--output-format", "json",
+                      "--json-schema", '{"type":"object"}']]
+
+
+@pytest.mark.parametrize("asked, answered_by", [
+    ("sonnet", ["claude-opus-5-5"]),
+    ("sonnet", ["claude-sonnet-5-5", "claude-opus-5-5"]),
+    ("sonnet", ["claude-haiku-5-5"]),
+    ("haiku", ["claude-sonnet-5-5"]),
+    ("opus", ["claude-sonnet-5-5"]),
+    ("opus", ["claude-opus-5-5", "claude-haiku-5-5"]),
+    ("opus", []),
+])
+def test_an_answer_is_refused_unless_every_model_that_gave_it_is_the_one_asked(
+        runner, asked, answered_by):
+    """Each call its own: the review is never given by the model that only selected, and a
+    selection is not accepted from Opus when it was asked of another."""
+    ran, _ = _asks(runner, asked, answered_by)
+
+    assert ran.returncode == 1
+    assert f"not with a finished answer by {asked}" in ran.stdout
+
+
+def test_a_model_that_is_not_a_family_is_not_accepted_as_one(runner):
+    """`claude-sonnet-` is looked for as a prefix of the name, not anywhere in it."""
+    ran, _ = _asks(runner, "sonnet", ["x-claude-sonnet-5-5"])
+
+    assert ran.returncode == 1
+
+
+def test_an_answer_that_is_an_error_is_refused_whichever_model_gave_it(runner):
+    ran, _ = _asks(runner, "sonnet", ["claude-sonnet-5-5"], is_error=True)
+
+    assert ran.returncode == 1
