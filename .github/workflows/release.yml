@@ -391,6 +391,20 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: make install
+
+      # A RELEASE SHIPS THE INTEGRATION CONTRACT ONLY WHEN IT IS WHAT THE CODE GENERATES. The
+      # file is committed and the suite checks it, but a tag can be cut from a branch that did not
+      # run that test; this step reads it again before anything is assembled or attached, so a
+      # file that cannot be generated or differs fails the job and no GitHub Release is published.
+      # Re-running the release replaces the asset by name through `action-gh-release`'s
+      # `files: dist/*`; `scripts/collect-release-assets.sh` copies it on every run.
+      - name: the integration contract is the one the code generates
+        run: python -m beeverforge.api.contract --check
 
       # THE TRACKED FILES ARE THE RELEASE ASSETS, VERBATIM. Not generated, not rewritten with the
       # version substituted in — `docker-compose.yml` reads `${BEEVERFORGE_VERSION:-main}` and the
