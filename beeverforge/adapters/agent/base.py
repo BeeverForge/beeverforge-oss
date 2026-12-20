@@ -130,6 +130,9 @@ class HowToTest(BaseModel):
     workers: str = ""
     #: The command for the tests that cover a file, one for each pytest gate.
     scoped: list[str] = Field(default_factory=list)
+    #: The general command for a pytest gate whose own command is not understood: the project's
+    #: runner with `--tests-for` alone.
+    general: list[str] = Field(default_factory=list)
     #: The minutes after which the box ends a run.
     minutes: int = 0
 
@@ -1496,14 +1499,21 @@ def how_to_test_section(how: HowToTest | None) -> list[str]:
     lines = ["", "## Running this project's tests in this session",
              "This project's own test command, from its `validate:`, by the gate it belongs to:",
              *(f"- `{_one_line(command, 4000)}`" for command in how.commands)]
-    if how.scoped:
+    if how.scoped or how.general:
         lines += ["- The platform runs that itself, whole, when you have finished, and a failure "
                   "comes back to you. Do not run it here: a pytest that names no test file, node "
-                  "ID or `-k` is refused at once.",
-                  "- For the files you changed, run the tests that cover them (those that import "
-                  "a file or are named for it), repeating the option for each file:",
-                  *(f"  `{_one_line(command, 4000)}`" for command in how.scoped),
-                  "- Or name the test files your change touches, or a node ID."]
+                  "ID or `-k` is refused at once."]
+        if how.scoped:
+            lines += ["- For the files you changed, run the tests that cover them (those that "
+                      "import a file or are named for it), repeating the option for each file:",
+                      *(f"  `{_one_line(command, 4000)}`" for command in how.scoped),
+                      ]
+        if how.general:
+            lines += ["- For the files you changed, run the tests that cover them with the "
+                      "project's own runner and `--tests-for`; the project's other options are "
+                      "not in it:",
+                      *(f"  `{_one_line(command, 4000)}`" for command in how.general)]
+        lines += ["- Or name the test files your change touches, or a node ID."]
     else:
         lines += ["- To run the whole selection, run that command exactly as it is written: its "
                   "markers and its number of workers are what this box is known to hold.",
