@@ -136,8 +136,8 @@ def _proposed(root) -> Manifest:
       "api/tests/test_a.py": "def test_a(): pass\n"}, "pytest"),
     ({"web/package.json": '{"scripts": {"test": "node --test", "lint": "eslint ."}}\n',
       "web/package-lock.json": "{}\n",
-      "azure-pipelines.yml": "pr: [main]\nsteps:\n- script: ruff check .\n"
-                             "- script: python -m pytest -q\n"}, "pytest"),
+      "azure-pipelines.yml": "pr: [main]\nsteps:\n- script: ruff check backend\n"
+                             "- script: python -m pytest backend\n"}, "pytest"),
 ])
 def test_another_stack_s_command_is_not_the_dotnet_area_s(repo, files, others):
     """Review of 916923dd: the repository's `pytest` took the role, so a change of the .NET area
@@ -152,12 +152,13 @@ def test_another_stack_s_command_is_not_the_dotnet_area_s(repo, files, others):
     assert gates["lint"] == "dotnet format backend/Shop.sln --verify-no-changes"
 
 
-@pytest.mark.parametrize("command, stands", [
-    ("dotnet test build/Api.slnf", False), ("dotnet test build/dirs.proj", False),
-    ("dotnet test", True), ("dotnet test --filter Category=Unit", True)])
-def test_a_command_on_a_solution_in_no_area_is_not_every_area_s(repo, command, stands):
-    """A filter of the API's tests took the role from `billing/` too: a change there ran the API's
-    tests, and passed."""
+@pytest.mark.parametrize("command", [
+    "dotnet test build/Api.slnf", "dotnet test build/dirs.proj",
+    "dotnet test", "dotnet test --filter Category=Unit"])
+def test_a_command_on_a_solution_in_no_area_is_not_every_area_s(repo, command):
+    """A command that names another solution, a solution filter or nothing at all (`dotnet test`
+    at the root) does not take `billing/`'s gate: a change there ran the API's tests, or nothing,
+    and passed."""
     manifest = _proposed(repo({
         **WEB, "api/Api.csproj": "<Project/>\n", "billing/Billing.csproj": "<Project/>\n",
         "build/Api.slnf": "{}\n", "build/dirs.proj": "<Project/>\n",
@@ -166,7 +167,27 @@ def test_a_command_on_a_solution_in_no_area_is_not_every_area_s(repo, command, s
 
     ran = applicable_validations(["billing"], manifest)["test"]
 
-    assert ran == command if stands else "dotnet test billing/Billing.csproj --filter" in ran, ran
+    assert "dotnet test billing/Billing.csproj --filter" in ran, ran
+
+
+@pytest.mark.parametrize("pipeline", [
+    ("azure-pipelines.yml",
+     "pr: [main]\nsteps:\n- script: dotnet test\n  workingDirectory: backend\n"),
+    (".github/workflows/ci.yml",
+     "name: ci\non: [pull_request]\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n"
+     "      - run: cd backend && dotnet test\n"),
+])
+def test_a_team_command_run_in_one_area_does_not_take_another_area_s_test(repo, pipeline):
+    """`workingDirectory:` and `cd` are dropped when a command is read, so the bare `dotnet test`
+    they ran in `backend/` looks like a command of the whole repository. Run at the root it reaches
+    no area whose solution is elsewhere, so `billing/` keeps its own test."""
+    path, body = pipeline
+    manifest = _proposed(repo({
+        **WEB, "backend/Shop.sln": "\n", "backend/src/Shop.csproj": "<Project/>\n",
+        "billing/Billing.csproj": "<Project/>\n", path: body}))
+
+    assert "dotnet test billing/Billing.csproj --filter" in (
+        manifest.components["billing"].validation["test"])
 
 
 def test_a_command_onboarding_guessed_does_not_stand_for_the_preset_s(repo):

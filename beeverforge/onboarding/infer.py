@@ -2205,14 +2205,12 @@ def _beside(rel: str, named: str) -> str:
         os.path.join(os.path.dirname(rel), named.replace("\\", "/")))).as_posix()
 
 
-#: A solution, a solution filter or a project, as a command names one.
-_DOTNET_FILE = re.compile(r"\.(?:slnx?|slnf|[a-z]*proj)\b", re.IGNORECASE)
-
-
 def _runs_for(command: str, area: str, targets: dict[str, str]) -> bool:
-    """Whether a command of the whole repository is this .NET area's too: it runs `dotnet`, on the
-    area's target, on the area, or on nothing by name. A solution or a project in no area (a
-    `build/Api.slnf`) is something by name: what it leaves out, nobody here knows."""
+    """Whether a command of the whole repository is this .NET area's too: it runs `dotnet`, and it
+    names the area's target or the area. A command that names neither is not this area's: it may
+    name a solution or a project in no area (a `build/Api.slnf`), or be a pipeline step that ran in
+    a subdirectory (`cd api && dotnet test`, `workingDirectory: api`), whose directory this pass
+    drops. A bare `dotnet test` at the root reaches no area whose target is elsewhere."""
     if not _DOTNET_VERB.search(command):
         return False
     paths = command.replace("\\", "/")
@@ -2220,8 +2218,11 @@ def _runs_for(command: str, area: str, targets: dict[str, str]) -> bool:
     def names(path: str) -> bool:
         return bool(path) and re.search(rf"(?<![\w./-])(?:\./)?{re.escape(path)}(?![\w.-])",
                                         paths) is not None
-    return names(targets[area]) or names(area) or not (
-        _DOTNET_FILE.search(paths) or any(names(other) for other in targets))
+    named = names(targets[area]) or names(area)
+    # A bare `dotnet test` whose pipeline step had `workingDirectory: api` (or `cd api && …`) is
+    # this module's reading of a command run in a subdirectory it dropped; at the root it reaches
+    # no area whose target is elsewhere, so it is not that area's too.
+    return named
 
 
 def _dotnet_gates_at(area: str, targets: dict[str, str], team: dict[str, str]) -> dict[str, str]:
