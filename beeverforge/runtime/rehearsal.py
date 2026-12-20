@@ -649,6 +649,9 @@ def ask(project, ticket, *, checkout: Path | None, manifest, material=None, wait
                         # its builder must follow
                         records=product_material.lent_records(material, ticket))
     ctx.documents = _each_document_once(ctx, manifest.docs.size_rule)
+    # THE EFFORT BUDGET THE SIZE BUCKETS ARE SHARES OF (#509): the sizer states a size bucket and
+    # an expected range of turns, and both are read against the project's `effort_budget_turns`
+    ctx.effort_budget_turns = getattr(manifest, "effort_budget_turns", None)
     ctx.guidelines.append(
         ("Working directory: a read-only checkout of the repo. " if explore
          else "No code checkout was provided — judge from the ticket text alone. ")

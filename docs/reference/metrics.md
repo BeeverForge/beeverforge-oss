@@ -36,6 +36,15 @@ A card's record (ADR-0055). Two sorts share the kind:
 
 Count transitions by key — the rows with no `#effect#` in it — never by counting rows of the kind.
 
+A `sized` transition records what the pre-flight sizer judged, as numbers and codes only:
+`facts.verdict` (`fit`, `split` or `unclear`), `facts.touches_count` (how many paths it expected
+to touch), `facts.components` (the names of the manifest's `components` those paths fall in),
+`facts.criteria_count`, and `facts.from_parent` (the parent's ref for a split child, else null).
+When the sizer stated them validly, `facts.size` (`xs`, `s`, `m` or `l`) and
+`facts.expected_turns` (`low` and `high`, in agent turns) ride beside them. These keys are
+additive: a reader ignores a key it does not know, and a card never sized has no `sized` row and
+none of these keys.
+
 A `merged` transition is keyed by the pull request (`handed_back.merged_event`), so it is recorded
 once per pull request. It is recorded even when the forge closed the issue before the workflow saw
 the merge, as a pull request merged by hand does: that row has `facts.late: true`, and writes
