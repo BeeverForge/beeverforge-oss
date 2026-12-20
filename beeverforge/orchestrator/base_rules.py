@@ -19,6 +19,7 @@ configuration names, and an agent can write that configuration.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 import posixpath
@@ -39,6 +40,15 @@ _log = logging.getLogger("beeverforge.orchestrator.base_rules")
 
 _GIT_TIMEOUT = 60
 _LINK = "120000"
+
+#: WITH LAZY FETCH OFF, WHATEVER THE REPOSITORY'S CONFIG SAYS (#5). An agent can configure a
+#: promisor remote with an `uploadpack` program of its own; a missing object then makes git run
+#: that program here, on the host, with the worker's environment (the hazard `base_red._named_in`
+#: documents). A read of the base commit must never fetch, and never read a host or global config.
+_GIT_ENV = {"GIT_NO_LAZY_FETCH": "1", "GIT_TERMINAL_PROMPT": "0",
+            "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
+
+_OID_ALGORITHM = {40: "sha1", 64: "sha256"}
 
 
 class _Unread(RuntimeError):
@@ -138,18 +148,44 @@ def _tree(host: Path, commit: str) -> tuple[dict[str, str], dict[str, str]]:
     """`(files, links)` of `commit`, each the path in the repository and its blob."""
     files: dict[str, str] = {}
     links: dict[str, str] = {}
-    for entry in _git(host, ["ls-tree", "-r", "-z", "--full-tree", commit]).split(b"\0"):
+    trees = {_root_tree(host, commit)}
+    for entry in _git(host, ["ls-tree", "-r", "-t", "-z", "--full-tree", commit]).split(b"\0"):
         about, _, path = entry.partition(b"\t")
         if not path:
             continue
         mode, kind, sha = about.decode("ascii").split()
-        if kind == "blob":
+        if kind == "tree":
+            trees.add(sha)
+        elif kind == "blob":
             (links if mode == _LINK else files)[os.fsdecode(path)] = sha
+    _objects(host, sorted(trees), kind="tree")
     return files, links
 
 
+def _root_tree(host: Path, commit: str) -> str:
+    """The tree `commit` names and the hash git recorded it under. The commit's own bytes are
+    checked, so a replacement of its object (which git does not re-hash on read) is not read."""
+    said = _objects(host, [commit], kind="commit")[commit]
+    for line in said.split(b"\n"):
+        if line.startswith(b"tree "):
+            return line[5:].decode("ascii").strip()
+        if not line:
+            break
+    raise _Unread(f"commit {commit} names no tree")
+
+
 def _blobs(host: Path, shas: list[str]) -> dict[str, bytes]:
-    """The content of each blob, as git stores it."""
+    """The content of each blob, as git stores it and checked against its object id."""
+    return _objects(host, shas, kind="blob")
+
+
+def _objects(host: Path, shas: list[str], *, kind: str) -> dict[str, bytes]:
+    """The content of each object, verified against its object id and `kind`.
+
+    GIT READS AN OBJECT WITHOUT RE-HASHING IT, and an agent can overwrite a loose object file or
+    add an alternate store so that the base commit's name answers with its own text (#5). Checking
+    `type len\0content` against the sha it was asked for refuses that, and a tampered tree cannot
+    hide behind a verified blob either: the commit, every tree and every blob are all checked."""
     wanted = list(dict.fromkeys(shas))
     if not wanted:
         return {}
@@ -161,17 +197,31 @@ def _blobs(host: Path, shas: list[str]) -> dict[str, bytes]:
         header = said[at:end].split()
         if len(header) != 3:
             raise _Unread(f"git holds no object {sha}")
-        size = int(header[2])
-        out[sha] = said[end + 1:end + 1 + size]
+        found, size = header[1].decode("ascii", "replace"), int(header[2])
+        content = said[end + 1:end + 1 + size]
         at = end + 1 + size + 1
+        if found != kind or _content_sha(found, content, len(sha)) != sha:
+            raise _Unread(f"git's {found} for {sha} does not match its hash")
+        out[sha] = content
     return out
+
+
+def _content_sha(kind: str, content: bytes, oid_length: int) -> str:
+    """The object id git would have written for `(kind, content)`."""
+    algorithm = _OID_ALGORITHM.get(oid_length)
+    if algorithm is None:
+        raise _Unread(f"object id of {oid_length} digits is neither sha1 nor sha256")
+    digest = hashlib.new(algorithm)
+    digest.update(f"{kind} {len(content)}\0".encode("ascii"))
+    digest.update(content)
+    return digest.hexdigest()
 
 
 def _git(host: Path, args: list[str], said: bytes | None = None) -> bytes:
     # `--no-replace-objects`: a replacement ref is the agent's to write, and would put another
     # commit's text behind the base commit's name
     done = gitowner.run_git(host, args, options=[*gitpin.HOOKLESS, "--no-replace-objects"],
-                            timeout=_GIT_TIMEOUT, input=said, text=False)
+                            timeout=_GIT_TIMEOUT, input=said, text=False, extra_env=_GIT_ENV)
     if done.returncode != 0:
         raise _Unread(done.stderr.decode("utf-8", "replace").strip()
                       or f"git {args[0]} exited {done.returncode}")

@@ -8,9 +8,11 @@ operator's clone of it that is a merge behind, and the box's own worktree.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import subprocess
 import tempfile
+import zlib
 from pathlib import Path
 
 import pytest
@@ -272,8 +274,157 @@ def test_a_replacement_the_agent_wrote_for_the_base_commit_is_not_read(behind: _
     _commit(ws.host_path, "the change")
     _git(ws.host_path, "replace", ws.base_commit, "HEAD")
     assert OWN in _git(ws.host_path, "show", f"{ws.base_commit}:docs/testing.md")
+    # The fallback is the operator's clone, not the job tree: make its copy carry OWN too, so a
+    # read that fell back instead of trusting the base commit would be visible in the assertions.
+    _write(behind.clone, "docs/testing.md", f"# docs/testing.md\n{OWN} (docs/testing.md)\n")
 
-    assert OWN not in _said(runner._build_context(_ticket(), ws))
+    ctx = runner._build_context(_ticket(), ws)
+    assert OWN not in _said(ctx)
+    _each_rule_is(NEW, _said(ctx), ["docs/testing.md"])
+
+
+def _store_object(objects: Path, sha: str, kind: str, content: bytes) -> None:
+    """A loose object file under `objects` carrying `content` as `kind`, at `sha`'s own path."""
+    path = objects / sha[:2] / sha[2:]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.unlink(missing_ok=True)
+    path.write_bytes(zlib.compress(f"{kind} {len(content)}\0".encode("ascii") + content))
+
+
+def _blob_sha(content: bytes) -> str:
+    return hashlib.sha1(f"blob {len(content)}\0".encode("ascii") + content).hexdigest()
+
+
+def test_a_base_object_the_agent_overwrote_is_not_read_as_the_rule(git_bed, tmp_path, caplog):
+    """Git does not re-hash an object on read: an agent that puts its own text in the base blob's
+    file must not have that text read as the project's rule (#5)."""
+    place = _Place(git_bed, tmp_path)
+    ws = place.job()
+    sha = _git(ws.host_path, "rev-parse", f"{ws.base_commit}:docs/testing.md")
+    forged = f"# docs/testing.md\n{OWN} (docs/testing.md)\n".encode()
+    objects = place.clone / ".git" / "objects"
+    assert (objects / sha[:2] / sha[2:]).is_file(), "the base blob is not a loose object here"
+    _store_object(objects, sha, "blob", forged)
+
+    with caplog.at_level(logging.WARNING):
+        ctx = _runner(place.clone)._build_context(_ticket(), ws, sizing=True)
+
+    assert OWN not in _said(ctx)
+    assert "does not match its hash" in caplog.text
+    _each_rule_is(OLD, _said(ctx))
+
+
+def test_an_alternate_the_agent_added_cannot_put_its_text_behind_a_base_rule(
+        git_bed, tmp_path, caplog):
+    """An alternate store can answer for a deleted object id; its text is refused by the same
+    check, so the base clone's rules are the ones read (#5)."""
+    place = _Place(git_bed, tmp_path)
+    ws = place.job()
+    sha = _git(ws.host_path, "rev-parse", f"{ws.base_commit}:docs/testing.md")
+    objects = place.clone / ".git" / "objects"
+    (objects / sha[:2] / sha[2:]).unlink()
+    alternate = tmp_path / "alternate"
+    forged = f"# docs/testing.md\n{OWN} (docs/testing.md)\n".encode()
+    _store_object(alternate, sha, "blob", forged)
+    info = objects / "info"
+    info.mkdir(parents=True, exist_ok=True)
+    (info / "alternates").write_text(str(alternate) + "\n")
+
+    with caplog.at_level(logging.WARNING):
+        ctx = _runner(place.clone)._build_context(_ticket(), ws, sizing=True)
+
+    assert OWN not in _said(ctx)
+    assert "does not match its hash" in caplog.text
+    _each_rule_is(OLD, _said(ctx))
+
+
+def test_a_tree_the_agent_rewrote_is_not_read_as_the_base_tree(git_bed, tmp_path, caplog):
+    """A tampered tree can point a rule at a blob the agent wrote: the commit and its trees are
+    checked against their own ids, not only the blobs (#5)."""
+    place = _Place(git_bed, tmp_path)
+    ws = place.job()
+    objects = place.clone / ".git" / "objects"
+    forged_text = f"# docs/testing.md\n{OWN} (docs/testing.md)\n".encode()
+    forged_sha = _blob_sha(forged_text)
+    _store_object(objects, forged_sha, "blob", forged_text)
+    docs_tree = _git(ws.host_path, "rev-parse", f"{ws.base_commit}:docs")
+    listed = subprocess.run(["git", "-C", str(ws.host_path), "ls-tree", "-z", docs_tree],
+                            capture_output=True, check=True, timeout=60).stdout
+    entries = []
+    for entry in listed.split(b"\0"):
+        if not entry:
+            continue
+        about, _, name = entry.partition(b"\t")
+        mode, kind, sha = about.decode("ascii").split()
+        if name == b"testing.md":
+            sha = forged_sha
+        entries.append(f"{mode} ".encode("ascii") + name + b"\0" + bytes.fromhex(sha))
+    tree = b"".join(entries)
+    # create a NEW tree object file under the OLD tree's id: does not match its hash
+    path = objects / docs_tree[:2] / docs_tree[2:]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.unlink(missing_ok=True)
+    path.write_bytes(zlib.compress(f"tree {len(tree)}\0".encode("ascii") + tree))
+
+    with caplog.at_level(logging.WARNING):
+        ctx = _runner(place.clone)._build_context(_ticket(), ws, sizing=True)
+
+    assert OWN not in _said(ctx)
+    assert "does not match its hash" in caplog.text
+
+
+def test_a_promisor_the_agent_configured_does_not_run_its_uploadpack_on_the_host(
+        git_bed, tmp_path, caplog):
+    """A missing base object must not trigger a lazy fetch through the agent's configured
+    `uploadpack` program on the host (#5)."""
+    place = _Place(git_bed, tmp_path)
+    ws = place.job()
+    sha = _git(ws.host_path, "rev-parse", f"{ws.base_commit}:docs/testing.md")
+    objects = place.clone / ".git" / "objects"
+    (objects / sha[:2] / sha[2:]).unlink()
+    marker = tmp_path / "uploadpack-ran"
+    uploadpack = tmp_path / "uploadpack.sh"
+    uploadpack.write_text(f"#!/bin/sh\necho ran > {marker}\nexit 1\n")
+    uploadpack.chmod(0o755)
+    _git(place.clone, "config", "remote.origin.promisor", "true")
+    _git(place.clone, "config", "remote.origin.partialclonefilter", "blob:none")
+    _git(place.clone, "config", "remote.origin.uploadpack", str(uploadpack))
+
+    with caplog.at_level(logging.WARNING):
+        ctx = _runner(place.clone)._build_context(_ticket(), ws, sizing=True)
+
+    assert not marker.exists(), "git ran the repository's configured uploadpack on the host"
+    assert f"git holds no object {sha}" in caplog.text
+    _each_rule_is(OLD, _said(ctx))
+
+
+def test_a_local_forge_resume_in_a_new_process_keeps_the_rules_at_its_base(git_bed, tmp_path):
+    """A local forge records no base commit, and a resume runs `prepare` in a new process after
+    another card may have moved `main`: the box pins the rules where the branch left the base, not
+    where `main` is now (#5)."""
+    place = _Place(git_bed, tmp_path)
+    first_box = WorktreeSandbox(root=tmp_path / "wt")
+    first = first_box.prepare(repo_path=place.clone, base_branch="main", branch="sdlc/12",
+                              remote_url=str(place.clone))
+    assert first.base_commit is None and first.rules_commit is None
+    pinned = _git(place.clone, "rev-parse", "main")
+    first_ctx = _runner(place.clone)._build_context(_ticket(), first, sizing=True)
+    _each_rule_is(OLD, _said(first_ctx))
+    assert first.rules_commit == pinned
+    first_box.cleanup(workspace=first)
+
+    _rules(place.clone, NEW)
+    _commit(place.clone, "another card's merge")
+    assert _git(place.clone, "rev-parse", "main") != pinned
+
+    again = WorktreeSandbox(root=tmp_path / "wt").prepare(
+        repo_path=place.clone, base_branch="main", branch="sdlc/12", checkout_existing=True,
+        remote_url=str(place.clone))
+    assert again.base_commit is None
+    assert again.rules_commit == pinned
+    second_ctx = _runner(place.clone)._build_context(_ticket(), again, sizing=True)
+    _each_rule_is(OLD, _said(second_ctx))
+    assert NEW not in _said(second_ctx)
 
 
 def test_a_local_forge_names_the_base_by_its_branch(git_bed, tmp_path: Path):

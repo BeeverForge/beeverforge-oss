@@ -41,6 +41,12 @@ def test_a_declared_rule_is_read_with_its_number(tmp_path):
     assert got.rule == SizeRule(RULE, 500) and got.problem == ""
 
 
+def test_a_rule_with_a_byte_order_mark_is_read_without_it(tmp_path):
+    (tmp_path / "rule.md").write_bytes(("\ufeff" + RULE + "\n").encode("utf-8"))
+    got = read_size_rule(_manifest(size_rule="rule.md", size_rule_max_lines=500), tmp_path)
+    assert got.rule == SizeRule(RULE, 500) and got.problem == ""
+
+
 def test_a_rule_that_cannot_be_read_says_so(tmp_path):
     (tmp_path / "empty.md").write_text("  \n")
     for named in ("missing.md", "../outside.md", "empty.md"):

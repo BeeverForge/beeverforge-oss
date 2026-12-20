@@ -13,6 +13,8 @@ TEST = BASE_TEST
 MACHINE = "beeverforge/orchestrator/machine.py"
 CONTEXT = "beeverforge/orchestrator/context.py"
 RULES = "beeverforge/orchestrator/base_rules.py"
+WORKTREE = "beeverforge/adapters/sandbox/worktree.py"
+SIZE_RULE = "beeverforge/orchestrator/size_rule.py"
 
 MUTATIONS = [
     # ── #5: where a job's rules are read ─────────────────────────────────────────────────────────
@@ -82,6 +84,22 @@ MUTATIONS = [
     ("a replacement ref the agent wrote is read as the base commit", RULES,
      "options=[*gitpin.HOOKLESS, \"--no-replace-objects\"],",
      "options=[*gitpin.HOOKLESS],"),
+    ("an object git gives back is read without checking its hash", RULES,
+     "        if found != kind or _content_sha(found, content, len(sha)) != sha:\n",
+     "        if False:\n"),
+    ("a rewritten tree object is not checked against its id", RULES,
+     "    _objects(host, sorted(trees), kind=\"tree\")\n",
+     "    pass\n"),
+    ("a missing object may trigger the configured promisor remote on the host", RULES,
+     "                            timeout=_GIT_TIMEOUT, input=said, text=False, extra_env=_GIT_ENV)\n",
+     "                            timeout=_GIT_TIMEOUT, input=said, text=False)\n"),
+    ("a local-forge resume resolves main again instead of the branch's fork point", WORKTREE,
+     "    return (out.strip() or None) if rc == 0 else None\n",
+     "    return None\n"),
+    ("the size rule keeps its byte order mark", SIZE_RULE,
+     "        text = doc.read_text(encoding=\"utf-8-sig\").strip()\n",
+     "        text = doc.read_text(encoding=\"utf-8\").strip()\n",
+     "tests/test_size_rule.py"),
     ("the repository's links are not written", RULES,
      "    for path, sha in links.items():\n        _place(folder, path).symlink_to(",
      "    for path, sha in []:\n        _place(folder, path).symlink_to("),
