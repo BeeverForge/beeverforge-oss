@@ -76,34 +76,38 @@ _worker: ThreadPoolExecutor | None = None
 _waiting: BoundedDict[str, Future] = BoundedDict(1024)
 
 
-def schedule(project: str, publish: Callable[[], object]) -> Future | None:
+def schedule(project: str, publish: Callable[[], object], *, key: str | None = None,
+             event: str = "BOARD_PUBLICATION") -> Future | None:
     """Run `publish` on the process's one publication worker, after the caller has returned.
 
     A publication for `project` that has not started yet is not queued twice: it will read the board
-    as it is when it starts, which is the later content. Returns the future, `None` when one is
-    already waiting. NEVER RAISES; what `publish` raises is logged."""
+    as it is when it starts, which is the later content. `key` names another model's queue slot
+    around the same one worker (requirements); `event` is the log prefix a failure carries.
+    Returns the future, `None` when one is already waiting. NEVER RAISES; what `publish` raises is
+    logged."""
     global _worker
+    slot = key or project
     with _worker_lock:
-        if project in _waiting:
+        if slot in _waiting:
             return None
         if _worker is None:
             _worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="board-publication")
 
         def run() -> None:
             with _worker_lock:
-                _waiting.pop(project, None)
+                _waiting.pop(slot, None)
             try:
                 publish()
             except Exception as exc:  # telemetry never fails the work it describes
-                log.warning("BEEVERFORGE_BOARD_PUBLICATION project=%s — %s: %s", project,
+                log.warning("BEEVERFORGE_%s project=%s — %s: %s", event, project,
                             type(exc).__name__, str(exc)[:160])
 
         try:
             future = _worker.submit(run)
         except RuntimeError as exc:  # a process that is ending has no worker to ask
-            log.warning("BEEVERFORGE_BOARD_PUBLICATION project=%s — %s", project, str(exc)[:160])
+            log.warning("BEEVERFORGE_%s project=%s — %s", event, project, str(exc)[:160])
             return None
-        _waiting[project] = future
+        _waiting[slot] = future
         return future
 
 
