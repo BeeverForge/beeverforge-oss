@@ -59,7 +59,8 @@ MUTATIONS = [
      "tests/test_an_agents_session_runs_no_whole_suite.py"
      "::test_the_scoped_command_is_the_gates_own"),
     ("a few tests are held to the coverage of all", HOST,
-     '    no_floor = " --no-cov" if any(w.startswith("--cov") for w in (runs[0] if runs else [])) else ""\n',
+     '    no_floor = " --no-cov" if any(w.startswith("--cov") for w in '
+     '(runs[0] if runs else [])) else ""\n',
      '    no_floor = ""\n'),
 
     # ── 3: the cap ────────────────────────────────────────────────────────────────────────────

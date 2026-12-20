@@ -46,7 +46,7 @@ MUTATIONS = [
      '                          and not os.path.exists(os.path.join(folder, d, "pyvenv.cfg")))',
      "                          )"),
     ("the docstring sends an unplaceable file to the whole suite", M,
-     "file names) has no answer, None; the plugin then refuses the run with `no test file is known to\n"
-     "cover ...` and runs nothing.",
+     "file names) has no answer, None; the plugin then refuses the run with `no test file is "
+     "known to\ncover ...` and runs nothing.",
      "file names) has no answer, None, and the caller runs everything."),
 ]
