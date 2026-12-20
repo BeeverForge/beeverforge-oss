@@ -454,3 +454,42 @@ def test_a_sink_that_does_not_take_the_model_is_given_nothing_and_the_corpus_is_
     sink = Sink(takes=False)
     done = rp.publish_project(world["project"], sink=sink, clock=world["clock"])
     assert done.published == 0 and sink.given == []
+
+
+def test_the_publication_after_a_write_runs_once_and_only_when_the_action_wrote(monkeypatch):
+    from beeverforge.actions import catalog
+
+    calls: list[str] = []
+    monkeypatch.setattr(catalog, "_schedule_requirements", calls.append)
+
+    async def ok(*, project: str, by=None):
+        from beeverforge.actions.base import done
+
+        return done("wrote")
+
+    async def refused(*, project: str, by=None):
+        from beeverforge.actions.base import refused
+        from beeverforge.actions.catalog import INVALID
+
+        return refused(INVALID, "nothing was written")
+
+    asyncio.run(catalog._publishes_requirements(ok)(project=NAME, by=None))
+    asyncio.run(catalog._publishes_requirements(refused)(project=NAME, by=None))
+
+    assert calls == [NAME], calls
+
+
+def test_every_row_that_writes_the_corpus_or_files_cards_carries_the_publication():
+    import ast
+
+    from beeverforge.actions import catalog
+
+    tree = ast.parse(Path(catalog.__file__).read_text(encoding="utf-8"))
+    wrapped = {
+        node.name for node in tree.body
+        if isinstance(node, ast.AsyncFunctionDef)
+        and any(isinstance(d, ast.Name) and d.id == "_publishes_requirements"
+                for d in node.decorator_list)
+    }
+    assert {"_product_accept", "_product_drop", "_product_break_down", "_product_baseline",
+            "_product_import", "_product_file_ticket", "_product_file_defect"} <= wrapped
