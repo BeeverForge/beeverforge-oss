@@ -167,6 +167,70 @@ def test_the_knowledge_refresh_records_the_hot_paths_after_its_checkout(
     assert got["status"] == hot_paths.KEPT and got["paths"] == ["hot.txt"], got
 
 
+def test_a_one_lane_project_keeping_no_map_does_no_extra_sync_and_records_nothing(
+        git_bed, tmp_path, monkeypatch):
+    import subprocess
+
+    from beeverforge.adapters.forge import registry as forge_registry
+    from beeverforge.contracts import Manifest
+    from beeverforge.runtime import ready
+    from beeverforge.runtime.repo_cache import RepoCache
+    from beeverforge.runtime.temporal import activities as acts
+    from beeverforge.runtime.temporal.io import KnowledgeRefreshInput
+    from tests.test_knowledge_pipeline import _Project
+
+    repo = the_git_bed.a_repository_with_a_lane_history(git_bed, tmp_path / "shop")
+    subprocess.run(["git", "-C", str(repo), "branch", "release"], check=True, capture_output=True)
+    monkeypatch.setenv("BEEVERFORGE_STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.setenv("BEEVERFORGE_REPO_CACHE", str(tmp_path / "cache"))
+    monkeypatch.setattr(forge_registry, "clone_url_for",
+                        lambda project, repo_id="", *, token=None: str(repo))
+    monkeypatch.setattr("beeverforge.loader.load_manifest",
+                        lambda project: Manifest(version=1, knowledge_map=False,
+                                                 base_branch="release"))
+    project = _Project("p", "owner/repo", repo_path=str(repo),
+                       docs_repo="owner/repo-context")
+    project.lane, project.hold_overlap = 1, None
+    monkeypatch.setattr(acts.ProjectRegistry, "get", lambda self, name: project)
+    monkeypatch.setattr(ready, "tell_the_operators", lambda *a, **k: True)
+    synced: list[str] = []
+    real_sync = RepoCache.sync
+
+    def spy(self, *args, **kwargs):
+        synced.append(args[2] if len(args) > 2 else kwargs.get("base_branch", ""))
+        return real_sync(self, *args, **kwargs)
+
+    monkeypatch.setattr(RepoCache, "sync", spy)
+
+    assert acts._do_refresh_knowledge(KnowledgeRefreshInput(project="p")) == "off"
+    assert synced == [""], "a one-lane project keeping no map paid for another git sync"
+    assert hot_paths.read("p")["status"] == hot_paths.NONE
+
+
+def test_the_no_context_route_of_the_refresh_records_the_hot_paths(
+        git_bed, tmp_path, monkeypatch):
+    import asyncio
+
+    from beeverforge.runtime.temporal import activities as acts
+    from beeverforge.runtime.temporal.io import KnowledgeRefreshInput
+    from tests.test_knowledge_pipeline import _Project
+
+    repo = the_git_bed.a_repository_with_a_lane_history(git_bed, tmp_path / "shop")
+    monkeypatch.setenv("BEEVERFORGE_STATE_DIR", str(tmp_path / "state"))
+    project = _Project("p", "owner/repo", repo_path=str(repo), docs_repo=None)
+    project.lane, project.hold_overlap = 2, None
+    monkeypatch.setattr(acts.ProjectRegistry, "get", lambda self, name: project)
+
+    async def held(_name: str) -> bool:
+        return False
+
+    monkeypatch.setattr(acts, "_of_a_project_not_held", held)
+    assert asyncio.run(acts.refresh_knowledge(
+        KnowledgeRefreshInput(project="p"))) == "no-context"
+    got = hot_paths.read("p")
+    assert got["status"] == hot_paths.KEPT and got["paths"] == ["hot.txt"], got
+
+
 def test_a_one_lane_project_reads_and_computes_nothing_for_its_hot_paths(
         tmp_path, monkeypatch):
     monkeypatch.setenv("BEEVERFORGE_STATE_DIR", str(tmp_path / "state"))
@@ -237,6 +301,24 @@ def test_the_board_shows_the_hot_paths_and_the_cards_that_waited_behind_each(
     assert shown["hot_paths"] == [
         {"path": "api/schema.py", "waited": 1},
         {"path": "web/other.py", "waited": 0}]
+
+
+@pytest.mark.parametrize(("lane", "hold_overlap"), [
+    ("1", None), ("2", False)])
+def test_the_board_reads_no_hot_paths_when_the_hold_is_off(
+        monkeypatch, tmp_path, lane, hold_overlap):
+    from beeverforge.product import board_view
+
+    shop = _a_project(monkeypatch, tmp_path, lane=lane, hold_overlap=hold_overlap,
+                      in_todo={"First": _body("Change api/orders.py")})
+    _record(shop, "api/schema.py")
+
+    def must_not_read(project):
+        raise AssertionError("the board read the hot-path record with the hold off")
+
+    monkeypatch.setattr(hot_paths, "read", must_not_read)
+    shown = board_view.lane_of(shop.project, [], language="en")
+    assert "hot_paths" not in shown
 
 
 # ── a declared derived file does not hold a card at the start, hot or not ───────────────────────

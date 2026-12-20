@@ -9914,6 +9914,21 @@ def _do_refresh_knowledge(inp: KnowledgeRefreshInput) -> str:
         return _not_checked_out(repo)
 
     manifest = load_manifest(project.model_copy(update={"repo_path": str(repo_path)}))
+    if not manifest.knowledge_map:
+        # NOTHING PAID FOR A PROJECT THAT KEEPS NO MAP AND HAS NO HOLD (#1304 review F1): a
+        # one-lane project, or one with `hold_overlap: false`, leaves "off" before a second sync
+        # and before any history is read.
+        from beeverforge.runtime import lanes, overlap
+
+        try:
+            keep_hot_paths = overlap.is_on(project, lanes.lane_of(project))
+        except Exception as exc:  # noqa: BLE001 — a lane not known is the default, one
+            activity.logger.info("BEEVERFORGE_HOT_PATHS_NONE %s: the lane could not be read (%s)",
+                                 getattr(project, "name", "?"), str(exc)[:120])
+            keep_hot_paths = False
+        if not keep_hot_paths:
+            freshness.note_not_kept(project, "off")
+            return "off"
     declared = manifest.declared_base_branch     # the FILE's word, never the schema default
     if declared and declared != current_branch(repo_path):
         repo_path = RepoCache().sync(key, url, declared)

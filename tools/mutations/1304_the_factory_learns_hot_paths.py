@@ -14,11 +14,12 @@ computing nothing. The claims, each a row:
      settings and minimum;
   2. too little history has none and says so, and an unreadable history gives none and says so,
      the hold of (a) standing alone;
-  3. the knowledge refresh records the hot paths after its checkout, and a one-lane project reads
-     and computes nothing;
+  3. the knowledge refresh records the hot paths after its checkout and on its no-context route,
+     and a one-lane project keeping no map does no extra sync and reads and computes nothing;
   4. the scan reads the record and a card is taken to touch the hot paths of the directories it
      predicts (a file's own directory, a predicted directory's subtree, never a nested one for a
-     root file), and the board shows them with the count behind each;
+     root file), and the board shows them with the count behind each, reading none with
+     `hold_overlap: false`;
   5. a path declared as a derived file holds no card at the start, hot or not;
   6. a one-lane scan reads no hot-path record.
 """
@@ -55,10 +56,20 @@ MUTATIONS = [
      "        return _empty(UNREAD, why, limits)\n",
      "        return _empty(KEPT, why, limits)\n"),
 
-    # 3. the knowledge refresh records it, and one lane does nothing
+    # 3. the knowledge refresh records it, the no-context route records it, and one lane
+    # does nothing
     ("the knowledge refresh does not record the hot paths", ACTIVITIES,
      "    _record_the_hot_paths(project, Path(repo_path), declared or current_branch(repo_path))\n",
      "    pass\n"),
+    ("the refresh's no-context route does not record the hot paths", ACTIVITIES,
+     "            if outcome == \"no-context\":\n"
+     "                _record_the_hot_paths(inp.project)\n",
+     "            if outcome == \"no-context\":\n"
+     "                pass\n"),
+    ("a project with one lane keeping no map pays for another sync and records hot paths",
+     ACTIVITIES,
+     "        if not keep_hot_paths:\n",
+     "        if False:\n"),
     ("a project with one lane reads and computes hot paths", HOT,
      "        if not overlap.is_on(project, lanes.lane_of(project)):\n",
      "        if False:\n"),
@@ -74,12 +85,16 @@ MUTATIONS = [
      "                    (not is_dir and parent == directory):\n",
      "                    (not is_dir and parent.startswith(directory)):\n"),
     ("a predicted directory does not touch the hot paths under it", HOT,
-     '            if (is_dir and (clean == directory or clean.startswith(directory + "/"))) or \\\n',
+     '            if (is_dir and (clean == directory or '
+     'clean.startswith(directory + "/"))) or \\\n',
      "            if (is_dir and False) or \\\n"),
     ("the board shows no hot paths", LANES,
      '        shown["hot_paths"] = [{"path": str(p), "waited": behind.get(str(p), 0)}\n'
      '                              for p in learned.get("paths") or ()]\n',
      '        shown["hot_paths"] = []\n'),
+    ("the board reads the hot-path record with hold_overlap off", LANES,
+     "    if int(lane) > 1 and _hold_overlap_of(project) is not False:\n",
+     "    if int(lane) > 1:\n"),
     ("the board counts no card waiting behind a hot path", LANES,
      "            counts[str(path)] = counts.get(str(path), 0) + 1\n",
      "            counts[str(path)] = 0\n"),

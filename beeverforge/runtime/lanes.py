@@ -403,6 +403,19 @@ def last_holds(project: str) -> dict | None:
             for c, h in held.items() if isinstance(h, dict)}
 
 
+def _hold_overlap_of(project: str) -> bool | None:
+    """`hold_overlap` as the registry has it for `project`, or None when nobody said or the
+    registry could not be read — unset is on, as `overlap.is_on` reads it (#1304 review F2)."""
+    try:
+        from beeverforge.registry import ProjectRegistry
+
+        return getattr(ProjectRegistry().get(project), "hold_overlap", None)
+    except Exception as exc:  # noqa: BLE001 — an unread setting is the default, on
+        log.info("BEEVERFORGE_LANE_HOLD_UNREAD %s (%s) — hold_overlap reads as unset, which is on",
+                 project, str(exc)[:120])
+        return None
+
+
 def reading(project: str, lane: int, jobs: list[dict], waits: dict[str, list[str]], *,
             overlaps: dict | None = None, language=None) -> dict:
     """What the board shows of one project's lane: `lane`, `running` (the count and the cards),
@@ -434,7 +447,7 @@ def reading(project: str, lane: int, jobs: list[dict], waits: dict[str, list[str
     shown = {"lane": lane, "running": len(live), "cards": cards, "waiting": waiting,
              "parked": [{"card": c, "said": said_holds(project, c, language=language)}
                         for c in parked]}
-    if int(lane) > 1:
+    if int(lane) > 1 and _hold_overlap_of(project) is not False:
         from beeverforge.runtime import hot_paths
 
         learned = hot_paths.read(project)
