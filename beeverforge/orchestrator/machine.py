@@ -431,7 +431,7 @@ def _tests_named_failing(output: str) -> tuple[list[str], int]:
     something on the failing tests reads `_failing_tests`, which refuses a list that may be cut."""
     named = list(dict.fromkeys(base_red.test_id(m.group(1), m.group(2) or "")
                                for m in _FAILED_TEST.finditer(output)))
-    return named, max(len(named), sum(int(n) for n in _COUNTED.findall(output))) if named else 0
+    return named, max(len(named), _counted_failures(output)) if named else 0
 
 
 def _failing_gates_said(validations: list[ValidationResult],
@@ -2547,6 +2547,14 @@ _FAILED_TEST = re.compile(r"^(?:FAILED|ERROR) (\w[\w./-]*\.py)(?:::(\S*))?", re.
 _COUNTED = re.compile(r"\b(\d+) (?:failed|errors?)\b")
 
 
+def _counted_failures(output: str) -> int:
+    """How many failures the LAST line that counts them says (#1250): pytest's collection error
+    repeats its total in the header (`collected 0 items / 1 error`) and in the final summary, so
+    summing every line said one error was two."""
+    counted = [ln for ln in output.splitlines() if _COUNTED.search(ln)]
+    return sum(int(n) for n in _COUNTED.findall(counted[-1])) if counted else 0
+
+
 def _failing_tests(output: str) -> set[tuple[str, str]]:
     """The tests a gate's output names as failing, each as (file, the test's name inside it, or ""
     for a module that failed to load) — or an EMPTY set when it cannot say that it
@@ -2554,7 +2562,7 @@ def _failing_tests(output: str) -> set[tuple[str, str]]:
     gate keeps only the last lines of what it printed). A reading that might be partial must never
     be taken for the whole of it (#1122)."""
     named = [m for m in _FAILED_TEST.finditer(output)]
-    counted = sum(int(n) for n in _COUNTED.findall(output))
+    counted = _counted_failures(output)
     if not named or counted == 0 or len(named) < counted:
         return set()
     tests = {(m.group(1), m.group(2) or "") for m in named}

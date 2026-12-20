@@ -123,6 +123,15 @@ MUTATIONS = [
      "{\"failing_tests\": tests[:GATE_EVENT_TESTS], \"failing_count\": count}",
      "{\"failing_tests\": tests, \"failing_count\": count}"),
 
+    ("a pytest collection ERROR line is not read as a failing test", MACHINE,
+     '_FAILED_TEST = re.compile(r"^(?:FAILED|ERROR) (\\w[\\w./-]*\\.py)(?:::(\\S*))?", re.M)',
+     '_FAILED_TEST = re.compile(r"^FAILED (\\w[\\w./-]*\\.py)(?:::(\\S*))?", re.M)'),
+
+    ("a collection error is counted twice from its header and its summary", MACHINE,
+     "    counted = [ln for ln in output.splitlines() if _COUNTED.search(ln)]\n"
+     "    return sum(int(n) for n in _COUNTED.findall(counted[-1])) if counted else 0\n",
+     "    return sum(int(n) for n in _COUNTED.findall(output))\n"),
+
     ("the event's count is of the names it kept", MACHINE,
      "{\"failing_tests\": tests[:GATE_EVENT_TESTS], \"failing_count\": count}",
      "{\"failing_tests\": tests[:GATE_EVENT_TESTS],\n"
