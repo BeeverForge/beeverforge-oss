@@ -44,12 +44,12 @@ named `product_*`; every other path under `/api/` is the floor, with one read th
 makes too: `GET /api/board/{project}` for a project with a product role, never with `?pr=` (#562).
 
 **Confinement to projects.** A deployment may confine a credential to named projects (ADR-0057 D3):
-`GET /api/whoami` answers `projects` as their sorted list, or `null` when unconfined. Its acts stay
-on its projects; a project outside is answered as unregistered; a row naming no project or changing
-the installation is refused. The eight lists (`/api/v1/projects`, `/api/v1/product/projects`,
-`/api/v1/jobs`, `/api/v1/temporal/jobs`, `/api/v1/attention`, `/api/v1/inbox`, `/api/v1/decisions`,
+`GET /api/whoami` answers `projects` sorted, or `null` when unconfined. Its acts stay on its
+projects; a project outside answers as unregistered; a project-less or installation row is refused.
+The eight lists (`/api/v1/projects`, `/api/v1/product/projects`, `/api/v1/jobs`,
+`/api/v1/temporal/jobs`, `/api/v1/attention`, `/api/v1/inbox`, `/api/v1/decisions`,
 `/api/v1/coordinator/messages`) answer only its projects, dropping every item naming another or
-none; the floor, budget, health, streams and sockets answer 403 `confined`.
+none; floor, budget, health, streams and sockets answer 403 `confined`.
 
 **A dashboard on another origin** is admitted by `BEEVERFORGE_PANEL_ORIGINS`, which names the
 origins explicitly; a CORS preflight is answered without a credential, and the request after it is
