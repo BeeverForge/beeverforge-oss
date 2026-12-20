@@ -99,6 +99,7 @@ from beeverforge.orchestrator import (
     base_rules,
     integration,
     merge_conflict,
+    session_tests,
     setup_failure,
 )
 from beeverforge.orchestrator.context import build_context
@@ -3310,7 +3311,7 @@ class JobRunner:
                     return self._hold(ticket, owner, self._unaskable(before, "before the planner "
                                       "ran"), JobState.ON_HOLD, branch=branch,
                                       hold_cause=ENVIRONMENT)
-                plan_result = self.agent.plan(sandbox=self.sandbox, workspace=ws, context=ctx)
+                plan_result = self.agent.plan(sandbox=self._agents_box(), workspace=ws, context=ctx)
                 for action in plan_result.actions:
                     self._emit(ticket, "agent_action", _without_credentials(action), role="planner")
                 self._emit_credential(ticket, plan_result)
@@ -3415,7 +3416,8 @@ class JobRunner:
             ctx.size_rule = ""
             self._set_state(ticket, JobState.IMPLEMENTING)
             building = True
-            agent_result = self.agent.execute(sandbox=self.sandbox, workspace=ws, context=ctx)
+            agent_result = self.agent.execute(sandbox=self._agents_box(), workspace=ws,
+                                              context=ctx)
             for action in agent_result.actions:
                 self._emit(ticket, "agent_action", _without_credentials(action), role="executor")
             self._take_the_names(agent_result)
@@ -4209,10 +4211,10 @@ class JobRunner:
         handed until now. It keeps working; what it loses is the boundary, and if it still closes
         with a sentence of its own about failed validations, that sentence is its row's to fix."""
         if takes_instruction(self.agent):
-            res = self.agent.repair(sandbox=self.sandbox, workspace=ws, context=context,
+            res = self.agent.repair(sandbox=self._agents_box(), workspace=ws, context=context,
                                     failure_log=brief.words, instruction=brief.instruction)
         else:
-            res = self.agent.repair(sandbox=self.sandbox, workspace=ws, context=context,
+            res = self.agent.repair(sandbox=self._agents_box(), workspace=ws, context=context,
                                     failure_log=f"{brief.instruction}\n\n{brief.words}")
         return self._take_the_names(res)
 
@@ -4228,10 +4230,15 @@ class JobRunner:
         ask = getattr(self.agent, door)
         if takes_instruction(self.agent, door):
             return self._take_the_names(ask(
-                sandbox=self.sandbox, workspace=ws, context=context,
+                sandbox=self._agents_box(), workspace=ws, context=context,
                 brief=brief.words, instruction=brief.instruction, **also))
-        return self._take_the_names(ask(sandbox=self.sandbox, workspace=ws, context=context,
+        return self._take_the_names(ask(sandbox=self._agents_box(), workspace=ws, context=context,
                                         brief=brief.one_text, **also))
+
+    def _agents_box(self):
+        """The box as an agent pass is handed it: the test runs the agent starts in it are bounded
+        (#639). The gates, the reviewer and the platform's own commands use `self.sandbox`."""
+        return session_tests.for_the_agent(self.sandbox, self.manifest, self.repo_path)
 
     def _take_the_names(self, res: AgentRunResult) -> AgentRunResult:
         """Keep the tests this pass's hand-over names (`contracts/handover.py`), whatever pass it

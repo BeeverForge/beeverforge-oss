@@ -190,6 +190,10 @@ OUTSIDE_THE_LOG = {
     "beeverforge/observability/health.py": {
         "probe": "the probe a healthcheck runs, a process of its own (`python -m "
                  "beeverforge.observability.health`) whose stderr `docker inspect` shows"},
+    "beeverforge/orchestrator/session_guard.py": {
+        "_the_cap": "a pytest plugin, copied into an agent's box and loaded only by the pytest the "
+                    "agent starts there: it speaks to that terminal, and no process of the "
+                    "deployment imports it"},
     "beeverforge/runtime/boxed_job.py": dict.fromkeys(
         ("_options", "_no_identity", "_a_count", "_said", "run_boxed", "run_ci_repair",
          "_told_the_declared_checks", "run_review_pass", "_emit"),
