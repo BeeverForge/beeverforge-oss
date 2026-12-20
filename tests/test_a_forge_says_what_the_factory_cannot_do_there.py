@@ -111,11 +111,32 @@ def test_no_core_module_asks_an_object_whether_it_has_one_of_these_methods():
         ("checks.py", "check_findings_why")]
 
 
+def _asked_for_a_forge() -> list[tuple[str, str, bool]]:
+    """Each `asked(<forge>, "<method>")` with a constant method, its file, and whether the
+    object is a forge."""
+    found = []
+    for path in sorted((ROOT / "beeverforge").rglob("*.py")):
+        for node in ast.walk(parsed(path)):
+            if (isinstance(node, ast.Call) and getattr(node.func, "id", "") == "asked"
+                    and len(node.args) > 1 and isinstance(node.args[1], ast.Constant)
+                    and isinstance(node.args[1].value, str)):
+                of = ast.unparse(node.args[0])
+                found.append((path.name, node.args[1].value,
+                              of in ("forge", "self.forge", "type(forge)")))
+    return found
+
+
 @pytest.mark.whole_tree
 def test_a_new_optional_act_is_declared_before_the_core_may_ask_for_it():
     """`rerun_check` came to `main` as a probe while this table was being written."""
     known = set(vars(base.ForgeAdapter)) | set(_OF_METHOD) | DESCRIBES
-    assert {(file, name) for file, name, forge in _probed() if forge and name not in known} == set()
+    assert {"merge_gates", "rerun_failed"} <= {
+        name for _, name, forge in _asked_for_a_forge() if forge}
+    unknown_probe = {(file, name) for file, name, forge in _probed()
+                     if forge and name not in known}
+    unknown_asked = {(file, name) for file, name, forge in _asked_for_a_forge()
+                     if forge and name not in _OF_METHOD}
+    assert unknown_probe | unknown_asked == set()
 
 
 # ═══ the stop names what is missing ═════════════════════════════════════════════════════════════

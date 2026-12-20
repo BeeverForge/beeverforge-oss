@@ -35,4 +35,7 @@ MUTATIONS = [
     ("a status that is not a review is called a review check", TABLE,
      '        "read what a failing check reported",\n',
      '        "read the findings of a review check",\n'),
+    ("the core asks for a method the table does not know",
+     "beeverforge/product/model.py",
+     'asked(forge, "pr_refusal")', 'asked(forge, "pr_refuse")'),
 ]
