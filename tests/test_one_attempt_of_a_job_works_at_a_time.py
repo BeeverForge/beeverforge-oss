@@ -67,6 +67,10 @@ def test_the_configuration_page_scopes_the_kept_run_to_a_local_box():
     flat = " ".join(paragraph.split())
     assert "A run on a local box that goes past it" in flat
     assert "an attempt on a remote box is not kept this way" in flat
+    stopping = next(p for p in page.split("\n\n") if p.startswith("**Stopping a job"))
+    stopped = " ".join(stopping.split())
+    assert "A CI repair on a local box that ran past its time limit" in stopped
+    assert "An attempt on a remote box that runs past its time limit is not kept this way" in stopped
 
 
 @pytest.mark.owns_its_engine

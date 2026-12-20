@@ -8,6 +8,8 @@ cases it must not end, and the keep of a repair that ran past its time limit.
 
 ACTIVITIES = "beeverforge/runtime/temporal/activities.py"
 MACHINE = "beeverforge/orchestrator/machine.py"
+VOICE = "beeverforge/techlead/voice.py"
+DOCS = "docs/configuration.md"
 
 TEST = "tests/test_every_activity_hears_a_stop.py"
 _LOCAL = TEST + "::test_a_stop_during_a_pass_ends_it_and_publishes_nothing"
@@ -22,6 +24,9 @@ RED_BASE = TEST + "::test_a_stop_during_the_withdrawal_for_a_red_base_asks_nobod
 VERDICT = TEST + "::test_a_verdict_read_before_the_stop_is_not_written_after_it"
 KEPT = TEST + "::test_a_timed_out_ci_repair_keeps_its_work_with_the_merge_withdrawn_first"
 NOT_PUSHED = TEST + "::test_unfinished_work_that_may_not_reach_the_pull_request_is_said"
+LOST = TEST + "::test_unfinished_work_a_box_discards_is_said_lost"
+PAGE = ("tests/test_one_attempt_of_a_job_works_at_a_time.py::"
+        "test_the_configuration_page_scopes_the_kept_run_to_a_local_box")
 NOTHING = TEST + "::test_a_timed_out_repair_that_wrote_nothing_leaves_the_pull_request_as_it_was"
 _CUT = "tests/test_a_conflict_gets_a_builder_pass_before_anybody_is_called.py::test_an_attempt"
 CONFLICT = _CUT + "_that_runs_out_of_time_in_the_pass_pushes_no_half_merge"
@@ -102,6 +107,21 @@ MUTATIONS = [
     ("a person's unfinished pass is pushed", MACHINE,
      "        if not at.human:\n", "        if True:\n",
      NOT_PUSHED + "[adjust-False-gates did not run]"),
+    ("a kept local branch is not said to need pushing before a resume", VOICE,
+     '              "`{kept}` on this worker; push it to the forge by hand before resuming, '
+     'because a "\n',
+     '              "`{kept}` on this worker; keep it there, because a "\n', NOT_PUSHED),
+    ("unfinished work the box discards is not said lost", MACHINE,
+     '        if kept is None:\n'
+     '            where = self._say("job.repair-timed-out.lost")\n'
+     "        else:\n"
+     '            where = self._say("job.repair-timed-out.local", branch=ws.branch, kept=kept)\n',
+     '        where = "" if kept is None else self._say("job.repair-timed-out.local", '
+     "branch=ws.branch,\n"
+     "                                                  kept=kept)\n", LOST),
+    ("the page promises a kept timed-out repair on a remote box too", DOCS,
+     "A CI repair on a local box that ran past its time limit is not a stop",
+     "A CI repair that ran past its time limit is not a stop", PAGE),
     ("the old verdict stands undated over the kept work", MACHINE,
      "                        self._republish_review(at.pr_url, review=None)  # about another head "
      "(#187)\n", "                        pass\n", KEPT),

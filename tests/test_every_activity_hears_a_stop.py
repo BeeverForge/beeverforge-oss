@@ -251,9 +251,27 @@ async def test_unfinished_work_that_may_not_reach_the_pull_request_is_said(a_pas
     assert made.writes == [] and "fix.py" not in made.on_the_branch()
     said = made.tracker.comments[-1]
     assert why in said and f"local branch `{BRANCH}`" in said, said
+    assert "push it to the forge by hand before resuming" in said, said
     assert "fix.py" in subprocess.run(
         ["git", "-C", str(made.runner.repo_path), "ls-tree", "--name-only", BRANCH], check=True,
         capture_output=True, text=True).stdout, "the card names a branch without the work"
+
+
+@pytest.mark.parametrize("which,refuses,why", [
+    ("ci-repair", True, "could not be withdrawn"),
+    ("adjust", False, "gates did not run"),
+])
+async def test_unfinished_work_a_box_discards_is_said_lost(a_pass, monkeypatch, which, refuses,
+                                                           why):
+    made = a_pass(blocks=True, refuses_the_disarm=refuses)
+    monkeypatch.setattr(made.box, "kept_after_cleanup", lambda *, workspace: None)
+
+    await _cut_by(TIMED_OUT, made, which)
+
+    assert made.writes == [] and "fix.py" not in made.on_the_branch()
+    said = made.tracker.comments[-1]
+    assert why in said and "discarded with the workspace" in said, said
+    assert f"local branch `{BRANCH}`" not in said, "the card names a branch the box discarded"
 
 
 async def test_a_timed_out_repair_that_wrote_nothing_leaves_the_pull_request_as_it_was(a_pass):

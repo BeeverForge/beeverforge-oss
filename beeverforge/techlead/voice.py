@@ -771,9 +771,16 @@ NARRATION: dict[str, dict[str, str]] = {
                  "estava."},
     "job.repair-timed-out.local": {
         "en": " Its work is committed on the local branch `{branch}` in the repository at "
-              "`{kept}` on this worker.",
+              "`{kept}` on this worker; push it to the forge by hand before resuming, because a "
+              "Resume starts from the forge's branch and deletes that local branch.",
         "pt-BR": " O trabalho dela está no branch local `{branch}`, no repositório em `{kept}` "
-                 "deste worker."},
+                 "deste worker; envie-o ao forge à mão antes de retomar, porque o Resume começa "
+                 "pelo branch do forge e apaga esse branch local."},
+    "job.repair-timed-out.lost": {
+        "en": " Its work was discarded with the workspace when the job ended, so nothing of it is "
+              "kept.",
+        "pt-BR": " O trabalho dela foi descartado com o workspace quando o job terminou, então "
+                 "nada dele foi guardado."},
     # ── the pull request's OWN review section, when a pass has rewritten the code under it ──────
     #
     # THE SAME FACT THE GATE SHOWS, ON THE OTHER SURFACE (#187). `review.verdict.headline` says

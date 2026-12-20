@@ -6248,8 +6248,10 @@ class JobRunner:
                            f"{at.pr_url} ({_withheld(str(exc), self._in_the_gates_reach())[:200]})")
                 why = "armed"
         kept = self._kept_after_cleanup(ws)
-        where = "" if kept is None else self._say("job.repair-timed-out.local", branch=ws.branch,
-                                                  kept=kept)
+        if kept is None:
+            where = self._say("job.repair-timed-out.lost")
+        else:
+            where = self._say("job.repair-timed-out.local", branch=ws.branch, kept=kept)
         self._say_on_ticket(ticket.id, self._say(f"job.repair-timed-out.{why}") + where)
         return False
 
