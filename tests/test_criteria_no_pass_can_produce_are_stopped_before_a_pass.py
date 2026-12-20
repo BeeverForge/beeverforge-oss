@@ -18,6 +18,9 @@ _BODY = f"## Objective\n\nExport the list.\n\n## Acceptance criteria\n\n- {_CRIT
 
 @pytest.mark.parametrize("text, why", [
     ("One manual run confirms the export.", "a manual run"),
+    ("The export is checked manually.", "a manual run"),
+    ("A developer manually verifies the export.", "a manual run"),
+    ("Manual verification of the export is done.", "a manual run"),
     ("The export matches one run on a live factory lane.", "a live run"),
     ("The export was tried on a real deployment.", "a live run"),
     ("A card over the rule, run through the local factory, is split.", "a live run"),
@@ -54,7 +57,11 @@ def test_the_shapes_no_pass_can_produce(text, why):
     "No manual run is needed.",
     "The change does not need a run on a live lane.",
     "The failure is not recorded in the PR.",
+    # a manual state or a manual control is not a manual run
+    "Orders above the limit go to manual review.",
+    "The manual check-in button records the time.",
     # what the factory does is not what a person must do to prove the change
+    "A person checks the box and the total updates.",
     "A refused clone is reported on the card.",
     "A run that fails is reported on the card.",
     "The review verdict is reported in the PR description.",

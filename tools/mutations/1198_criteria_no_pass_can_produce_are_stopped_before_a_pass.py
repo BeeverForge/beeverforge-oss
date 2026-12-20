@@ -33,6 +33,12 @@ MUTATIONS = [
     ("a manual run is mistaken for something a pass can prove", UNMEETABLE,
      "        return \"a manual run\"\n", "        return None\n"),
 
+    ("a manual review state is taken for a manual run", UNMEETABLE,
+     "    r\"\\bmanual\\s+(?:runs?|verification)\\b\"\n",
+     "    r\"\\bmanual(?:ly)?\\s+(?:run|runs|test|tests|testing|tested|check|checks|checking|"
+     "checked|verify|verifies|verified|verification|confirm|confirms|confirmed|confirmation|"
+     "inspect|inspects|inspected|review|reviews|reviewed|validate|validates|validated)\\b\"\n"),
+
     ("the manifest switch does not turn the check off", ACTIVITIES,
      "    if getattr(manifest.preflight, \"unmeetable_criteria\", \"on\") != \"off\":\n",
      "    if True:\n"),
@@ -90,8 +96,14 @@ MUTATIONS = [
      "_RESULT = r\"\\w+\"\n"),
 
     ("what the product does when a person confirms is a person's check", UNMEETABLE,
-     "        if not _CONDITION.search(before) and not _NEGATION.search(before):\n",
+     "        if (not _CONDITION.search(before) and not _NEGATION.search(before)\n"
+     "                and not _CONSEQUENCE.search(after)):\n",
      "        if not _NEGATION.search(before):\n"),
+
+    ("what the product does after a person acts is a person's check", UNMEETABLE,
+     "        if (not _CONDITION.search(before) and not _NEGATION.search(before)\n"
+     "                and not _CONSEQUENCE.search(after)):\n",
+     "        if (not _CONDITION.search(before) and not _NEGATION.search(before)):\n"),
 
     ("a child's entries are numbered across its lists", ACTIVITIES,
      "            for number, text in enumerate((t for t in said_texts(child.get(key))"

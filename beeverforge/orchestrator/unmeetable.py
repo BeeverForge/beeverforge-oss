@@ -7,8 +7,11 @@ stopped before the card is sized or a split made, with a sentence saying what to
 
 THE SHAPES ARE NARROW, ON PURPOSE: the check holds even in shadow, so a criterion CI can prove
 must not look like one of them. A lane, a deployment or an instance is named by every other card of
-this repository; only a run ON a live, real or local-factory one is asked for. A criterion that
-says something is NOT needed ("n/a because ...", "no manual run") asks for nothing.
+this repository; only a run ON a live, real or local-factory one is asked for. "manual" is read as
+an action ("a manual run", "checked manually"), not as a state or a control ("manual review",
+"manual check-in button"), and a person's action that the product answers ("checks the box and the
+total updates") describes behaviour a test can prove. A criterion that says something is NOT needed
+("n/a because ...", "no manual run") asks for nothing.
 
 Pure: text in, a short phrase or `None` out. One place for the shapes, so the pre-flight and the
 split refuse exactly the same words.
@@ -44,11 +47,15 @@ _LOCAL_RUN = _run_on(_LOCAL_FACTORY)
 _A_TEST = re.compile(r"\btests?\b|\btest_|\bCI\b")
 
 _MANUAL_RUN = re.compile(
-    r"\bmanual(?:ly)?\s+(?:run|runs|test|tests|testing|tested|check|checks|checking|checked|"
-    r"verify|verifies|verified|verification|confirm|confirms|confirmed|confirmation|inspect|"
-    r"inspects|inspected|review|reviews|reviewed|validate|validates|validated)\b"
-    r"|\brun\s+manually\b|\bmanual\s+run\b|\bmanual\s+verification\b"
-    r"|\b(?:checked|verified|confirmed|tested|reviewed|validated)\s+manually\b",
+    r"\bmanual\s+(?:runs?|verification)\b"
+    r"|\bmanually\s+(?:run|runs|running|ran|test|tests|testing|tested|check|checks|checking|"
+    r"checked|validate|validates|validating|validated|verify|verifies|verifying|verified|"
+    r"confirm|confirms|confirming|confirmed|inspect|inspects|inspecting|inspected|review|"
+    r"reviews|reviewing|reviewed)\b"
+    r"|\b(?:run|runs|running|ran|test|tests|testing|tested|check|checks|checking|checked|"
+    r"validate|validates|validating|validated|verify|verifies|verifying|verified|confirm|"
+    r"confirms|confirming|confirmed|inspect|inspects|inspecting|inspected|review|reviews|"
+    r"reviewing|reviewed)\s+manually\b",
     re.IGNORECASE,
 )
 _RESULT = r"(?:result|results|measurement|measurements|timings|evidence|numbers)"
@@ -69,6 +76,12 @@ _PERSON = re.compile(
 )
 #: "when a person confirms it, …" says what the product does next, not who must check the change
 _CONDITION = re.compile(r"\b(?:when|whenever|if|once|after)\b[^,.;]*$", re.IGNORECASE)
+#: "… checks the box and the total updates" says what the product does after a person acts — a
+#: behaviour a test can prove — not a check asked of a person
+_CONSEQUENCE = re.compile(
+    r"(?:\b(?:and|then|so)\s+|,\s*(?:(?:and|then|so)\s+)?)"
+    r"(?:the|a|an|it|its|they|their|this|that)\s+\w+\s+\w+",
+    re.IGNORECASE)
 #: a negation at most two words back: "no manual run", "never runs", "does not need a run"
 _NEGATION = re.compile(
     r"\b(?:no|not|never|nobody|nothing|without)\b"
@@ -103,7 +116,9 @@ def unmeetable(criterion: object) -> str | None:
         return "a result recorded in the PR or card"
     for found in _PERSON.finditer(text):
         before = text[:found.start()]
-        if not _CONDITION.search(before) and not _NEGATION.search(before):
+        after = text[found.end():]
+        if (not _CONDITION.search(before) and not _NEGATION.search(before)
+                and not _CONSEQUENCE.search(after)):
             return "a person's check"
     return None
 
