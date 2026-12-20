@@ -52,6 +52,7 @@ import time
 import weakref
 from dataclasses import dataclass, field
 
+from beeverforge.api import event_feed
 from beeverforge.product.addressing import HANDLES
 
 log = logging.getLogger("beeverforge.api.product_chat")
@@ -864,8 +865,20 @@ async def serve(ws, *, actor, watch, close_code) -> None:
 
     reader = asyncio.create_task(_read())
     watcher = asyncio.create_task(_until_the_credential_ends())
+    def _published(frame: dict) -> None:
+        sub = state.get("sub")
+        kind = str(frame.get("kind") or "")
+        product = (sub.product if sub is not None
+                   and kind in event_feed.events.PRODUCT_KINDS else "")
+        only = sub.person if (sub is not None and sub.conversation != sub.project) else ""
+        event_feed.feed().publish("/api/product/stream", frame,
+                                  project=sub.project if sub is not None else None,
+                                  product=product or None, only_person=only)
+
     try:
-        await ws.send_json({"kind": "hello"})
+        hello = {"kind": "hello"}
+        await ws.send_json(hello)
+        _published(hello)
         while True:
             getting = asyncio.create_task(frames.get())
             done, _ = await asyncio.wait({getting, reader}, return_when=asyncio.FIRST_COMPLETED)
@@ -876,11 +889,13 @@ async def serve(ws, *, actor, watch, close_code) -> None:
             generation, frame = getting.result()
             if frame.get("kind") == "bye":
                 await ws.send_json(frame)
+                _published(frame)
                 why = frame["ended"]["why"]
                 await ws.close(code=close_code(why), reason=why)
                 return
             if generation is None or generation == state["generation"]:
                 await ws.send_json(frame)
+                _published(frame)
     except Exception as exc:  # noqa: BLE001 — a page that left ends the loop; anything else is said
         if type(exc).__name__ != "WebSocketDisconnect":
             log.warning("the product chat socket ended (%s)", str(exc)[:200])
