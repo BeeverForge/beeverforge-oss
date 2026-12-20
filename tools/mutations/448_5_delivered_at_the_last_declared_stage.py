@@ -177,9 +177,10 @@ MUTATIONS = [
      '        shown.update(linked=entry["linked"], title=entry.get("title", "") or '
      'shown.get("title", ""))\n',
      '        shown.update(linked=entry["linked"])\n'),
+    # RE-PINNED 2026-12-20: the keyed filing carries `filing_key` beside `linked` to the body.
     ("the pen never says what delivery the defect followed", MODULE,
-     "                                 linked=linked,\n",
-     '                                 linked="",\n'),
+     "                                 linked=linked, filing_key=filing_key,\n",
+     '                                 linked="", filing_key=filing_key,\n'),
     ("the delivered card is never told which defect followed it", MODULE,
      "            self._said_on_the_delivered_cards(tracker, linked, ref, lang)\n",
      "            pass\n"),

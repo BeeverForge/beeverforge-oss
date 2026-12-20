@@ -50,10 +50,14 @@ MUTATIONS = [
      '    "ticket": _confirm_ticket,',
      '    "ticket_": _confirm_ticket,'),
 
+    # RE-PINNED 2026-12-20: a keyed filing skips the title lookup so two subjects with one key
+    # get two cards; a keyless filing keeps it.
     ("the same title twice opens two cards",
      "beeverforge/product/module.py",
-     "            existing = tracker.find_ticket(title=name)\n            if existing:",
-     "            existing = tracker.find_ticket(title=name)\n            if False:"),
+     "            existing = None if filing_key else tracker.find_ticket(title=name)\n"
+     "            if existing:",
+     "            existing = None\n"
+     "            if existing:"),
 
     ("the card is opened and the reply carries no URL — a card the person cannot find",
      "beeverforge/product/module.py",
