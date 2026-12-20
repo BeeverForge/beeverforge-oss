@@ -38,8 +38,10 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from beeverforge import __version__
 from beeverforge.adapters.credential_store import registry as credential_store
 from beeverforge.product.documents.ingest import (
+    TOLD_PER_PASS,
     Report,
     _entry,
     _needs_reading,
@@ -48,11 +50,10 @@ from beeverforge.product.documents.ingest import (
     _reread,
     _Rows,
     _told_where,
-    TOLD_PER_PASS,
     max_bytes,
 )
-from beeverforge.product.documents.store import MCP_PREFIX, Store
 from beeverforge.product.documents.reading import Reader
+from beeverforge.product.documents.store import MCP_PREFIX, Store
 from beeverforge.util.filelock import Waited
 
 log = logging.getLogger("beeverforge.documents.mcp")
@@ -105,7 +106,8 @@ def checked_endpoint(endpoint: str) -> str:
     or fragment — a bearer token goes to one configured address and no other."""
     said = str(endpoint or "").strip()
     if not said:
-        raise McpSourceError("the MCP document source names no endpoint (product.documents.endpoint)")
+        raise McpSourceError("the MCP document source names no endpoint "
+                             "(product.documents.endpoint)")
     parts = urlsplit(said)
     host = parts.hostname or ""
     if parts.scheme not in ("https", "http") or not host:
@@ -302,7 +304,8 @@ class _Client:
             message["params"] = params
         headers = self._headers()
         try:
-            with self._http.stream("POST", self.endpoint, json=message, headers=headers) as response:
+            with self._http.stream("POST", self.endpoint, json=message,
+                                   headers=headers) as response:
                 status = response.status_code
                 content_type = response.headers.get("content-type", "")
                 session = response.headers.get("mcp-session-id")
@@ -337,8 +340,7 @@ class _Client:
         result, _ = self._request("initialize", {
             "protocolVersion": PROTOCOL_VERSION,
             "capabilities": {},
-            "clientInfo": {"name": "beeverforge", "version": __import__(
-                "beeverforge").__version__},
+            "clientInfo": {"name": "beeverforge", "version": __version__},
         })
         if isinstance(result, dict):
             protocol = result.get("protocolVersion")
@@ -356,7 +358,8 @@ class _Client:
             params = {"cursor": cursor} if cursor else {}
             result, _ = self._request("resources/list", params)
             if not isinstance(result, dict) or not isinstance(result.get("resources"), list):
-                raise McpSourceError("the MCP server's resources/list answer is not a resource list")
+                raise McpSourceError("the MCP server's resources/list answer is not a resource "
+                                     "list")
             for item in result["resources"]:
                 if not isinstance(item, dict):
                     raise McpSourceError("the MCP server listed a resource that is not an object")

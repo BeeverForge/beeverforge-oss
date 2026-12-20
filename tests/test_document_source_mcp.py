@@ -10,7 +10,6 @@ whose text contains instructions is indexed as quoted material, never obeyed as 
 
 from __future__ import annotations
 
-import base64
 import json
 import logging
 import threading
