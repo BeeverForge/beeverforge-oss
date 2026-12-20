@@ -414,8 +414,9 @@ class _Client:
             if isinstance(blob, str):
                 try:
                     data = base64.b64decode(blob, validate=True)
-                except Exception:  # noqa: BLE001 — a blob that is not base64 is a refusal
-                    return None, "the MCP server sent a blob that is not base64", mime, False
+                except Exception as exc:  # noqa: BLE001 — a blob that is not base64 is a refusal
+                    return None, (f"the MCP server sent a blob that is not base64 "
+                                  f"({type(exc).__name__})"), mime, False
                 if len(data) > limit:
                     return None, f"larger than the {limit} bytes this deployment reads from a " \
                                  f"resource ({len(data)} bytes) — it was not read", mime, False
