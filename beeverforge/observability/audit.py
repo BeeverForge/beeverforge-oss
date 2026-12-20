@@ -71,7 +71,8 @@ _CORRELATION: contextvars.ContextVar[str] = contextvars.ContextVar(
 
 
 class FilterError(ValueError):
-    """A read's filter could not be trusted: unknown outcome, malformed time, limit past its bound."""
+    """A read's filter could not be trusted: unknown outcome, malformed time, limit past its
+    bound."""
 
 
 def new_correlation_id() -> str:

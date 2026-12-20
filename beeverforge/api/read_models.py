@@ -859,10 +859,10 @@ class ActionsRead(RootModel[list[ActionRow]]):
 
 
 class AuditRecordRow(ReadModel):
-    """One durable audit record of a call to an action (`observability/audit.py`): who asked, through
-    which identity provider and transport, the action and its redacted parameters, the outcome
-    (`ok`, `code`, `reason`), the correlation id, the deployment, the project and its product when
-    there is one, and the time."""
+    """One durable audit record of a call to an action (`observability/audit.py`): who asked,
+    through which identity provider and transport, the action and its redacted parameters, the
+    outcome (`ok`, `code`, `reason`), the correlation id, the deployment, the project and its
+    product when there is one, and the time."""
 
     ts: str | None = None
     actor_id: str | None = None

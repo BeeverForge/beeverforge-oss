@@ -4096,7 +4096,8 @@ async def _split_ticket(inp: SplitInput) -> str:
 
 @activity.defn
 async def split_ticket(inp: SplitInput) -> str:
-    """The autonomous splitter, with the correlation id of the action or job that caused it (#43)."""
+    """The autonomous splitter, with the correlation id of the action or job that caused it
+    (#43)."""
     from beeverforge.observability import audit
 
     with audit.correlation_scope(getattr(inp, "correlation_id", "")):

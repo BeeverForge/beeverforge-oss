@@ -4307,6 +4307,7 @@ def _drive_one(view, issue: str, *, sandbox: str, image: str, review: bool = Tru
     from datetime import UTC, datetime
 
     from beeverforge.lifecycle.handed_back import apply as the_outcomes_go_through_the_door
+    from beeverforge.observability import audit
     from beeverforge.observability.job_record import (
         BY_THE_ATTENDED_DRIVER,
         record_conflicts,
@@ -4314,8 +4315,6 @@ def _drive_one(view, issue: str, *, sandbox: str, image: str, review: bool = Tru
         record_job,
         record_job_ending,
     )
-
-    from beeverforge.observability import audit
 
     correlation_id = (audit.sanitize_correlation_id(correlation_id)
                       or audit.current_correlation_id() or audit.new_correlation_id())
