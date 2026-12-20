@@ -3778,7 +3778,7 @@ class ProjectChanged(BaseModel):
     project: str
 
 
-@app.post("/hooks/project-changed")
+@app.post("/hooks/project-changed", include_in_schema=False)
 async def project_changed_receiver(body: ProjectChanged, request: Request) -> dict:
     """The `http` trigger row's authenticated receiver: `{"project": "P"}` with the deployment's
     trigger credential as `Authorization: Bearer <secret>` starts the same `scan` action the

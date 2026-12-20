@@ -2324,47 +2324,6 @@
         }
       }
     },
-    "/hooks/project-changed": {
-      "post": {
-        "summary": "Project Changed Receiver",
-        "description": "The `http` trigger row's authenticated receiver: `{\"project\": \"P\"}` with the deployment's\ntrigger credential as `Authorization: Bearer <secret>` starts the same `scan` action the\npoller starts work through. A caller without the credential is refused, and the polling\nschedule stays in place as the fallback.",
-        "operationId": "project_changed_receiver_hooks_project_changed_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ProjectChanged"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "type": "object",
-                  "title": "Response Project Changed Receiver Hooks Project Changed Post"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/temporal/approve/{project}/{issue}": {
       "post": {
         "summary": "Temporal Approve",
@@ -8894,20 +8853,6 @@
         "type": "object",
         "title": "ProductSearchRead",
         "description": "`/api/product/{project}/search` — one product's published knowledge (its requirements, the\ndecisions recorded in its documents, the documents and its board's cards), searched with `q`\nand a `limit`, in the product owner's own ranking. `degraded` says why the semantic stage did\nnot run or ran on part of the index — or that the deployment turned the search off and nothing\nwas searched — and is `\"\"` when it ran whole; never silence. A blank `q` finds nothing. A line\nof a conversation and a conversation's distillate are never returned."
-      },
-      "ProjectChanged": {
-        "properties": {
-          "project": {
-            "type": "string",
-            "title": "Project"
-          }
-        },
-        "type": "object",
-        "required": [
-          "project"
-        ],
-        "title": "ProjectChanged",
-        "description": "The HTTP receiver's body: the platform's own \"project P changed\", never a vendor's event\nshape."
       },
       "ProjectRow": {
         "properties": {

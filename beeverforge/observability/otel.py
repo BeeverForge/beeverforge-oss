@@ -1,17 +1,7 @@
-"""The OpenTelemetry exporter — OTLP/HTTP JSON for the event and metrics axes (#271).
-
-TWO ROWS, ONE WIRE PROTOCOL. `event.otel` posts each `JobEvent` as an OTLP log record to
-`<endpoint>/v1/logs`; `metrics.otel` posts each `MetricRecord` as a gauge data point to
-`<endpoint>/v1/metrics`. The endpoint is `BEEVERFORGE_OTEL_ENDPOINT` and the headers are
-`BEEVERFORGE_OTEL_HEADERS`: comma-separated `Header=reference` pairs whose values are resolved
-through the credential store at build time (a bare reference is a deployment credential; `file:x`
-reads a mounted secret). No SDK is imported and no new dependency is needed: OTLP/HTTP JSON is a
-plain POST, and the collector the deployment already runs does the rest.
-
-NOTHING HERE MAY FAIL A JOB. A telemetry `emit` never raises and a `record` returns False when the
-collector did not take the row — both say so in a warning that names the collector and no secret.
-The header values never appear in a log line, an error sentence, a payload, or `repr`.
-"""
+"""OTLP/HTTP JSON rows for the event and metrics axes (#271): `event.otel` posts to
+`<endpoint>/v1/logs` and `metrics.otel` to `<endpoint>/v1/metrics`. Endpoint
+`BEEVERFORGE_OTEL_ENDPOINT`, headers `BEEVERFORGE_OTEL_HEADERS` (values through the credential
+store, never logged). Failures never fail a job."""
 
 from __future__ import annotations
 
@@ -31,32 +21,21 @@ log = logging.getLogger("beeverforge.otel")
 
 ENDPOINT_ENV = "BEEVERFORGE_OTEL_ENDPOINT"
 HEADERS_ENV = "BEEVERFORGE_OTEL_HEADERS"
-
 DEFAULT_TIMEOUT_SECONDS = 5.0
 
 _HEADER_NAME = re.compile(r"^[A-Za-z0-9-]+$")
 _LOOPBACK_NAMES = frozenset({"localhost"})
-
-#: Numeric fields of a `MetricRecord` exported as gauges of their own, with their OTLP unit.
 _NUMERIC_GAUGES = {
-    "cost_usd": "USD",
-    "num_turns": "{turn}",
-    "input_tokens": "{token}",
-    "output_tokens": "{token}",
-    "cache_read_tokens": "{token}",
-    "cache_creation_tokens": "{token}",
-    "prompt_chars": "{char}",
-    "tool_calls": "{call}",
-    "repeated_calls": "{call}",
-    "refused_calls": "{call}",
-    "turns_to_first_edit": "{turn}",
-    "wall_s": "s",
-    "total_cost_usd": "USD",
+    "cost_usd": "USD", "num_turns": "{turn}", "input_tokens": "{token}",
+    "output_tokens": "{token}", "cache_read_tokens": "{token}",
+    "cache_creation_tokens": "{token}", "prompt_chars": "{char}", "tool_calls": "{call}",
+    "repeated_calls": "{call}", "refused_calls": "{call}", "turns_to_first_edit": "{turn}",
+    "wall_s": "s", "total_cost_usd": "USD",
 }
 
 
 class OtelExportError(RuntimeError):
-    """The collector did not accept one export. Its sentence names the status, never a header."""
+    """The collector did not accept one export; its sentence names the status, never a header."""
 
 
 def _loopback(host: str) -> bool:
@@ -69,28 +48,21 @@ def _loopback(host: str) -> bool:
 
 
 def _endpoint() -> str:
-    """The configured base address, validated: http(s), no userinfo/query/fragment, and plain
-    http only to this machine's loopback — a header secret sent in clear across a network is a
-    secret handed to whoever is on it."""
     said = (os.environ.get(ENDPOINT_ENV) or "").strip()
     if not said:
-        raise ValueError(f"{ENDPOINT_ENV} is not set: it names the OTLP/HTTP endpoint the "
-                         f"OpenTelemetry export sends to")
+        raise ValueError(f"{ENDPOINT_ENV} is not set: it names the OTLP/HTTP collector endpoint")
     parts = urlsplit(said)
     host = parts.hostname or ""
     if parts.scheme not in ("https", "http") or not host:
         raise ValueError(f"{ENDPOINT_ENV} is not an http(s) address")
     if parts.username is not None or parts.password is not None or parts.query or parts.fragment:
-        raise ValueError(f"{ENDPOINT_ENV} carries more than a place (userinfo, a query or a "
-                         f"fragment)")
+        raise ValueError(f"{ENDPOINT_ENV} carries userinfo, a query or a fragment")
     if parts.scheme == "http" and not _loopback(host):
-        raise ValueError(f"{ENDPOINT_ENV} is plain http to another machine, and a header secret "
-                         f"would cross the network in clear: give its https address")
+        raise ValueError(f"{ENDPOINT_ENV} is plain http to another machine — give its https")
     return said.rstrip("/")
 
 
 def _signal_url(endpoint: str, signal: str) -> str:
-    """`endpoint` with `/v1/<signal>` appended, accepting a base, `/v1` or a signal address."""
     parts = urlsplit(endpoint)
     path = parts.path.rstrip("/")
     for known in ("logs", "metrics"):
@@ -103,7 +75,6 @@ def _signal_url(endpoint: str, signal: str) -> str:
 
 
 def _headers() -> dict[str, str]:
-    """`BEEVERFORGE_OTEL_HEADERS` as headers, each value resolved through the credential store."""
     from beeverforge.adapters.credential_store import registry as credential_store
 
     raw = (os.environ.get(HEADERS_ENV) or "").strip()
@@ -127,11 +98,7 @@ def _headers() -> dict[str, str]:
     return out
 
 
-def _post(url: str, payload: dict, headers: dict[str, str],
-          timeout: float) -> None:
-    """One OTLP/HTTP JSON POST. No redirect is followed, so a header secret reaches the one
-    address the deployment configured and no other; a non-2xx is an `OtelExportError` naming only
-    the status."""
+def _post(url: str, payload: dict, headers: dict[str, str], timeout: float) -> None:
     parts = urlsplit(url)
     connection_cls = (http.client.HTTPSConnection if parts.scheme == "https"
                       else http.client.HTTPConnection)
@@ -146,7 +113,7 @@ def _post(url: str, payload: dict, headers: dict[str, str],
         response = connection.getresponse()
         response.read(4096)
         if not 200 <= response.status < 300:
-            raise OtelExportError(f"the collector answered HTTP {response.status}")
+            raise OtelExportError(f"HTTP {response.status}")
     finally:
         connection.close()
 
@@ -173,8 +140,6 @@ def _scope(name: str) -> dict:
 
 
 def event_payload(event) -> dict:
-    """One `JobEvent` as OTLP logs: message as body, job/ticket/kind/data as attributes, and the
-    kind mapped to an OTLP severity (`error` → ERROR, `warning` → WARN, anything else INFO)."""
     severity = {"error": (17, "ERROR"), "warning": (13, "WARN")}.get(event.kind, (9, "INFO"))
     attributes = [
         {"key": "beeverforge.ts", "value": {"stringValue": str(event.ts)}},
@@ -186,17 +151,12 @@ def event_payload(event) -> dict:
     ]
     return {"resourceLogs": [{
         "resource": _resource(),
-        "scopeLogs": [{
-            "scope": _scope("beeverforge.journal"),
-            "logRecords": [{
-                "timeUnixNano": _unix_nano(event.ts),
-                "observedTimeUnixNano": _unix_nano(event.ts),
-                "severityNumber": severity[0],
-                "severityText": severity[1],
-                "body": {"stringValue": str(event.message)},
-                "attributes": attributes,
-            }],
-        }],
+        "scopeLogs": [{"scope": _scope("beeverforge.journal"), "logRecords": [{
+            "timeUnixNano": _unix_nano(event.ts),
+            "observedTimeUnixNano": _unix_nano(event.ts),
+            "severityNumber": severity[0], "severityText": severity[1],
+            "body": {"stringValue": str(event.message)}, "attributes": attributes,
+        }]}],
     }]}
 
 
@@ -214,41 +174,36 @@ def _metric_attributes(rec) -> list[dict]:
 
 
 def metrics_payload(rec) -> dict:
-    """One `MetricRecord` as OTLP gauges: `beeverforge.records` (value 1) carries every dimension
-    as an attribute, and each numeric field present is one gauge named `beeverforge.<field>` with
-    the same attributes."""
     when = _unix_nano(rec.ts)
     attributes = _metric_attributes(rec)
     point = {"timeUnixNano": when, "attributes": attributes}
-    metrics = [{
-        "name": "beeverforge.records",
-        "unit": "1",
-        "gauge": {"dataPoints": [{**point, "asInt": "1"}]},
-    }]
+    metrics = [{"name": "beeverforge.records", "unit": "1",
+                "gauge": {"dataPoints": [{**point, "asInt": "1"}]}}]
     for field, unit in _NUMERIC_GAUGES.items():
         value = getattr(rec, field, None)
         if value is None or isinstance(value, bool):
             continue
-        metrics.append({
-            "name": f"beeverforge.{field}",
-            "unit": unit,
-            "gauge": {"dataPoints": [{**point, "asDouble": float(value)}]},
-        })
+        metrics.append({"name": f"beeverforge.{field}", "unit": unit,
+                        "gauge": {"dataPoints": [{**point, "asDouble": float(value)}]}})
     return {"resourceMetrics": [{
         "resource": _resource(),
         "scopeMetrics": [{"scope": _scope("beeverforge.metrics"), "metrics": metrics}],
     }]}
 
 
+def _where(url: str) -> str:
+    parts = urlsplit(url)
+    return f"{parts.scheme}://{parts.netloc}"
+
+
 class OtelEventSink:
-    """The `event.otel` row: each `JobEvent` is one OTLP log record."""
 
     def __init__(self, *, endpoint: str, headers: dict[str, str] | None = None,
                  timeout: float = DEFAULT_TIMEOUT_SECONDS) -> None:
         self._url = _signal_url(endpoint, "logs")
         self._headers = dict(headers or {})
         self._timeout = timeout
-        self._where = f"{urlsplit(self._url).scheme}://{urlsplit(self._url).netloc}"
+        self._where = _where(self._url)
 
     @classmethod
     def from_environment(cls) -> OtelEventSink:
@@ -263,15 +218,13 @@ class OtelEventSink:
 
 
 class OtelMetricsSink:
-    """The `metrics.otel` row: each `MetricRecord` is one set of OTLP gauges."""
 
     def __init__(self, *, endpoint: str, headers: dict[str, str] | None = None,
                  timeout: float = DEFAULT_TIMEOUT_SECONDS) -> None:
         self._url = _signal_url(endpoint, "metrics")
         self._headers = dict(headers or {})
         self._timeout = timeout
-        parts = urlsplit(self._url)
-        self._where = f"{parts.scheme}://{parts.netloc}"
+        self._where = _where(self._url)
 
     @classmethod
     def from_environment(cls) -> OtelMetricsSink:

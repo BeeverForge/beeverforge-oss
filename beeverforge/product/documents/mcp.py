@@ -1,27 +1,4 @@
-"""Read a product's documents from an MCP resource server into the same index (#274, ADR-0053).
-
-MCP IS THE PROTOCOL; NO VENDOR IS THE CORE'S. The row speaks JSON-RPC over HTTP's Streamable HTTP
-transport (`initialize`, `notifications/initialized`, `resources/list` with its cursor, and
-`resources/read`), takes the resource's `text` or base64 `blob`, and turns each in-scope resource
-into a `DocumentRecord` through the same `_Rows`, extraction rows, reader, store and locks the file
-source uses. Its `path` is a store key under `mcp/`; its citation is the resource URI and the
-version the server gave it (the content digest when the server gives none).
-
-NOTHING OUTSIDE THE NAMED SCOPES IS READ — EVEN WHEN THE SERVER LISTS IT. A scope is a resource
-URI prefix with a boundary (`wiki://finance` covers `wiki://finance/page` and never
-`wiki://finance-evil/page`). The client checks the list entry before asking for content, checks
-again on the content's own URI, ignores any extra content a server adds for another resource, and
-never dereferences a URI itself: content only comes from `resources/read`.
-
-THE SERVER'S CREDENTIAL IS READ THROUGH THE CREDENTIAL STORE AT EACH PASS, sent as a Bearer token
-to the one configured https (or loopback http) address, redirects are not followed, and it appears
-in no log line, sentence, record or index. A server that cannot be reached, refuses the credential,
-answers something that is not JSON-RPC, or sends back too much is one sentence in the pass's
-`failed_sources`: what could not be read is said, never silent, and the file source still runs.
-
-CONTENT IS MATERIAL, NEVER INSTRUCTIONS. A page is extracted as text and indexed as a document;
-nothing in it executes, no link in it is followed, and the role's search quotes it as evidence.
-"""
+"""MCP resource server as a document source (#274)."""
 
 from __future__ import annotations
 
@@ -32,7 +9,6 @@ import json
 import logging
 import re
 import time
-from collections.abc import Callable, Iterable
 from datetime import UTC, datetime
 from urllib.parse import urlsplit
 
@@ -52,34 +28,23 @@ from beeverforge.product.documents.ingest import (
     _told_where,
     max_bytes,
 )
-from beeverforge.product.documents.reading import Reader
 from beeverforge.product.documents.store import MCP_PREFIX, Store
 from beeverforge.util.filelock import Waited
 
 log = logging.getLogger("beeverforge.documents.mcp")
-
-#: How long one MCP HTTP request may take.
 DEFAULT_TIMEOUT_SECONDS = 10.0
-#: The most one JSON-RPC response may weigh.
 MAX_RESPONSE_BYTES = 8_000_000
-#: The most pages a `resources/list` cursor may walk, and the most resources one pass lists.
-MAX_PAGES = 100
-MAX_RESOURCES = 10_000
-#: The protocol revision this client speaks in `initialize` and sends on later calls.
+MAX_PAGES, MAX_RESOURCES = 100, 10_000
 PROTOCOL_VERSION = "2025-06-18"
 _LOOPBACK_NAMES = frozenset({"localhost"})
 _SCOPE_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://[^\s\x00-\x1f]+$")
-
-#: Media type → document type for the extraction rows. A suffix on the resource's name or URI is
-#: consulted when the media type says nothing.
 _MIME_TYPES = {
-    "text/markdown": "markdown", "text/x-markdown": "markdown",
-    "text/plain": "text", "text/csv": "text", "text/tab-separated-values": "text",
-    "application/json": "text", "application/yaml": "text", "text/yaml": "text",
-    "text/html": "html", "application/xhtml+xml": "html",
-    "text/xml": "text", "application/xml": "text",
-    "message/rfc822": "email", "application/pdf": "pdf",
-    "image/png": "image", "image/jpeg": "image", "image/gif": "image", "image/webp": "image",
+    "text/markdown": "markdown", "text/x-markdown": "markdown", "text/plain": "text",
+    "text/csv": "text", "text/tab-separated-values": "text", "application/json": "text",
+    "application/yaml": "text", "text/yaml": "text", "text/html": "html",
+    "application/xhtml+xml": "html", "text/xml": "text", "application/xml": "text",
+    "message/rfc822": "email", "application/pdf": "pdf", "image/png": "image",
+    "image/jpeg": "image", "image/gif": "image", "image/webp": "image",
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "xlsx",
     "application/vnd.openxmlformats-officedocument.presentationml.presentation": "pptx",
@@ -89,10 +54,10 @@ _MIME_TYPES = {
 
 
 class McpSourceError(RuntimeError):
-    """The MCP source could not be read; the sentence names no secret."""
+    pass
 
 
-def _loopback(host: str) -> bool:
+def _loopback(host):
     if host.lower() in _LOOPBACK_NAMES:
         return True
     try:
@@ -101,50 +66,37 @@ def _loopback(host: str) -> bool:
         return False
 
 
-def checked_endpoint(endpoint: str) -> str:
-    """The configured server address, validated: https (or http to loopback), no userinfo, query
-    or fragment — a bearer token goes to one configured address and no other."""
+def checked_endpoint(endpoint):
     said = str(endpoint or "").strip()
     if not said:
-        raise McpSourceError("the MCP document source names no endpoint "
-                             "(product.documents.endpoint)")
+        raise McpSourceError("the MCP source names no endpoint (product.documents.endpoint)")
     parts = urlsplit(said)
     host = parts.hostname or ""
     if parts.scheme not in ("https", "http") or not host:
-        raise McpSourceError("the MCP document source's endpoint is not an http(s) address")
+        raise McpSourceError("the MCP source's endpoint is not an http(s) address")
     if parts.username is not None or parts.password is not None or parts.query or parts.fragment:
-        raise McpSourceError("the MCP document source's endpoint carries more than a place "
-                             "(userinfo, a query or a fragment)")
+        raise McpSourceError("the MCP endpoint carries userinfo, a query or a fragment")
     if parts.scheme == "http" and not _loopback(host):
-        raise McpSourceError("the MCP document source's endpoint is plain http to another machine, "
-                             "and its credential would cross the network in clear: give its "
-                             "https address")
+        raise McpSourceError("the MCP endpoint is plain http off loopback — give its https")
     return said
 
 
-def checked_scopes(scopes: Iterable[str]) -> tuple[str, ...]:
-    """The configured scopes, each a non-empty resource URI prefix with a boundary. A source must
-    name at least one — no scopes reads nothing and is a configuration mistake, not a filter."""
-    out: list[str] = []
+def checked_scopes(scopes):
+    out = []
     for raw in scopes or ():
         scope = str(raw or "").strip()
         if not scope:
             continue
         if not _SCOPE_RE.match(scope):
-            raise McpSourceError(f"the MCP document source's scope {scope!r} is not a resource URI "
-                                 f"prefix")
+            raise McpSourceError(f"scope {scope!r} is not a resource URI prefix")
         if scope not in out:
             out.append(scope)
     if not out:
-        raise McpSourceError("the MCP document source names no scopes — name at least one "
-                             "resource URI prefix to read")
+        raise McpSourceError("the MCP source names no scopes to read")
     return tuple(out)
 
 
-def in_scope(uri: str, scopes: Iterable[str]) -> bool:
-    """Whether `uri` is inside one of `scopes`. A scope matches itself or a path BELOW it; it
-    never matches a sibling whose name merely starts with its text (`wiki://finance` does not
-    cover `wiki://finance-evil`)."""
+def in_scope(uri, scopes):
     target = str(uri or "")
     if not target or any(ch.isspace() or ord(ch) < 32 for ch in target):
         return False
@@ -155,19 +107,16 @@ def in_scope(uri: str, scopes: Iterable[str]) -> bool:
     return False
 
 
-def path_for(uri: str) -> str:
-    """A stable store path under `mcp/` for one resource URI: readable where the URI is, and
-    safe as a path, with a short digest so two URIs that read alike never collide."""
+def path_for(uri):
     parts = urlsplit(uri)
     raw = "/".join(filter(None, (parts.scheme, parts.netloc, parts.path, parts.query)))
-    segments = re.split(r"[^A-Za-z0-9._-]+", raw)
-    kept = [s for s in segments if s and s not in (".", "..") and not s.startswith(".")]
+    kept = [s for s in re.split(r"[^A-Za-z0-9._-]+", raw)
+            if s and s not in (".", "..") and not s.startswith(".")]
     slug = "/".join(kept)[:180].strip("/") or "resource"
-    digest = hashlib.sha256(uri.encode("utf-8")).hexdigest()[:10]
-    return f"{MCP_PREFIX}{slug}-{digest}"
+    return f"{MCP_PREFIX}{slug}-{hashlib.sha256(uri.encode('utf-8')).hexdigest()[:10]}"
 
 
-def _version(item: dict) -> str:
+def _version(item):
     raw = item.get("version")
     if raw is None and isinstance(item.get("_meta"), dict):
         raw = item["_meta"].get("version")
@@ -175,12 +124,12 @@ def _version(item: dict) -> str:
         return ""
     if isinstance(raw, (str, int)):
         said = str(raw).strip()
-        return said if len(said) <= 120 and not any(ch.isspace() or ord(ch) < 32 for ch in said) \
+        return said if len(said) <= 120 and all(ord(c) >= 32 and not c.isspace() for c in said) \
             else ""
     return ""
 
 
-def _doc_type(mime: str, name: str, uri: str, *, text_content: bool) -> str:
+def _doc_type(mime, name, uri, *, text_content):
     base = str(mime or "").split(";", 1)[0].strip().lower()
     if base in _MIME_TYPES:
         return _MIME_TYPES[base]
@@ -193,8 +142,7 @@ def _doc_type(mime: str, name: str, uri: str, *, text_content: bool) -> str:
     return "text" if text_content else ""
 
 
-def _sse_messages(text: str) -> list[str]:
-    """The `data` payloads of a server-sent event stream, one per event."""
+def _sse_messages(text):
     out, data = [], []
     for raw in text.splitlines():
         line = raw.rstrip("\r")
@@ -213,9 +161,7 @@ def _sse_messages(text: str) -> list[str]:
     return out
 
 
-def _read_response(raw: bytes, content_type: str, request_id) -> dict:
-    """The JSON-RPC answer to `request_id` from a JSON or SSE body, with a server's error message
-    not repeated in ours (it could echo anything, a credential included)."""
+def _read_response(raw, content_type, request_id):
     if "text/event-stream" in content_type.lower():
         messages = []
         for payload in _sse_messages(raw.decode("utf-8", errors="replace")):
@@ -228,7 +174,7 @@ def _read_response(raw: bytes, content_type: str, request_id) -> dict:
         answer = next((m for m in messages if m.get("id") == request_id
                        and ("result" in m or "error" in m)), None)
         if answer is None:
-            raise McpSourceError("the MCP server sent no answer to the request in its event stream")
+            raise McpSourceError("the MCP server sent no answer in its event stream")
     else:
         try:
             answer = json.loads(raw.decode("utf-8")) if raw else None
@@ -236,54 +182,45 @@ def _read_response(raw: bytes, content_type: str, request_id) -> dict:
             raise McpSourceError("the MCP server answered something that is not JSON-RPC") from None
         if not isinstance(answer, dict):
             raise McpSourceError("the MCP server answered something that is not JSON-RPC")
-    if "error" in answer and answer["error"] is not None:
+    if answer.get("error") is not None:
         error = answer["error"]
         code = error.get("code") if isinstance(error, dict) else None
         raise McpSourceError(f"the MCP server refused the request (JSON-RPC error {code})")
     if "result" not in answer:
         raise McpSourceError("the MCP server answered without a result")
-    return answer
+    return answer["result"]
 
 
 class _Client:
-    """One MCP session over Streamable HTTP: initialize, list resources, read a resource."""
+    def __init__(self, *, endpoint, scopes, token_env="", timeout=DEFAULT_TIMEOUT_SECONDS):
+        self.endpoint, self.scopes, self.token_env, self.timeout = (
+            endpoint, scopes, token_env, timeout)
+        self._session, self._protocol, self._id = "", PROTOCOL_VERSION, 0
+        self._http = None
 
-    def __init__(self, *, endpoint: str, scopes: tuple[str, ...], token_env: str = "",
-                 timeout: float = DEFAULT_TIMEOUT_SECONDS) -> None:
-        self.endpoint = endpoint
-        self.scopes = scopes
-        self.token_env = token_env
-        self.timeout = timeout
-        self._session = ""
-        self._protocol = PROTOCOL_VERSION
-        self._id = 0
-        self._http: httpx.Client | None = None
-
-    def __enter__(self) -> _Client:
+    def __enter__(self):
         self._http = httpx.Client(timeout=self.timeout, follow_redirects=False)
         return self
 
-    def __exit__(self, *_exc) -> None:
+    def __exit__(self, *_exc):
         if self._http is not None:
             self._http.close()
             self._http = None
 
-    def _token(self) -> str:
+    def _token(self):
         if not self.token_env:
             return ""
         found = credential_store.look(self.token_env)
         if found.refused:
-            raise McpSourceError(f"the MCP document source's credential {self.token_env!r} was "
-                                 f"refused by the credential store")
+            raise McpSourceError(f"the MCP credential {self.token_env!r} was refused")
         if not found.value or not found.value.strip():
-            raise McpSourceError(f"the MCP document source's credential {self.token_env!r} holds "
-                                 f"no secret")
+            raise McpSourceError(f"the MCP credential {self.token_env!r} holds no secret")
         value = found.value.strip()
         if "\r" in value or "\n" in value:
-            raise McpSourceError("the MCP document source's credential carries a line break")
+            raise McpSourceError("the MCP credential carries a line break")
         return value
 
-    def _headers(self) -> dict[str, str]:
+    def _headers(self):
         headers = {"Content-Type": "application/json",
                    "Accept": "application/json, text/event-stream",
                    "MCP-Protocol-Version": self._protocol}
@@ -294,9 +231,8 @@ class _Client:
             headers["Authorization"] = f"Bearer {token}"
         return headers
 
-    def _request(self, method: str, params: dict | None = None, *, notify: bool = False):
-        assert self._http is not None
-        message: dict = {"jsonrpc": "2.0", "method": method}
+    def _request(self, method, params=None, *, notify=False):
+        message = {"jsonrpc": "2.0", "method": method}
         if not notify:
             self._id += 1
             message["id"] = self._id
@@ -313,13 +249,11 @@ class _Client:
                 for chunk in response.iter_bytes():
                     raw += chunk
                     if len(raw) > MAX_RESPONSE_BYTES:
-                        raise McpSourceError(f"the MCP server sent back more than "
-                                             f"{MAX_RESPONSE_BYTES} bytes")
+                        raise McpSourceError(f"the MCP server sent over {MAX_RESPONSE_BYTES} bytes")
         except McpSourceError:
             raise
         except httpx.TimeoutException:
-            raise McpSourceError(f"the MCP server did not answer within {self.timeout:g} seconds") \
-                from None
+            raise McpSourceError(f"the MCP server did not answer in {self.timeout:g}s") from None
         except httpx.HTTPError as exc:
             raise McpSourceError(f"the MCP server could not be reached ({type(exc).__name__})") \
                 from None
@@ -333,33 +267,24 @@ class _Client:
             self._session = session.strip()
         if notify:
             return None
-        answer = _read_response(bytes(raw), content_type, message["id"])
-        return answer["result"], answer
+        return _read_response(bytes(raw), content_type, message["id"])
 
-    def initialise(self) -> None:
-        result, _ = self._request("initialize", {
-            "protocolVersion": PROTOCOL_VERSION,
-            "capabilities": {},
-            "clientInfo": {"name": "beeverforge", "version": __version__},
-        })
-        if isinstance(result, dict):
-            protocol = result.get("protocolVersion")
-            if isinstance(protocol, str) and len(protocol) <= 32 and protocol.strip():
-                self._protocol = protocol.strip()
+    def initialise(self):
+        result = self._request("initialize", {
+            "protocolVersion": PROTOCOL_VERSION, "capabilities": {},
+            "clientInfo": {"name": "beeverforge", "version": __version__}})
+        if isinstance(result, dict) and isinstance(result.get("protocolVersion"), str):
+            protocol = result["protocolVersion"].strip()
+            if protocol and len(protocol) <= 32:
+                self._protocol = protocol
         self._request("notifications/initialized", notify=True)
 
-    def resources(self) -> list[dict]:
-        """Every resource the server lists, across its cursor pages, bounded."""
-        out: list[dict] = []
-        cursor: str | None = None
-        seen_cursors: set[str] = set()
-        pages = 0
+    def resources(self):
+        out, cursor, seen, pages = [], None, set(), 0
         while True:
-            params = {"cursor": cursor} if cursor else {}
-            result, _ = self._request("resources/list", params)
+            result = self._request("resources/list", {"cursor": cursor} if cursor else {})
             if not isinstance(result, dict) or not isinstance(result.get("resources"), list):
-                raise McpSourceError("the MCP server's resources/list answer is not a resource "
-                                     "list")
+                raise McpSourceError("the MCP resources/list answer is not a resource list")
             for item in result["resources"]:
                 if not isinstance(item, dict):
                     raise McpSourceError("the MCP server listed a resource that is not an object")
@@ -368,26 +293,21 @@ class _Client:
                     raise McpSourceError("the MCP server listed a resource with no usable URI")
                 out.append(item)
                 if len(out) > MAX_RESOURCES:
-                    raise McpSourceError(f"the MCP server listed more than {MAX_RESOURCES} "
-                                         f"resources")
+                    raise McpSourceError(f"the MCP server listed over {MAX_RESOURCES} resources")
             next_cursor = result.get("nextCursor")
             if not isinstance(next_cursor, str) or not next_cursor:
                 return out
-            if next_cursor in seen_cursors:
-                raise McpSourceError("the MCP server's resources/list cursor repeated")
-            seen_cursors.add(next_cursor)
-            cursor = next_cursor
-            pages += 1
+            if next_cursor in seen:
+                raise McpSourceError("the MCP resources/list cursor repeated")
+            seen.add(next_cursor)
+            cursor, pages = next_cursor, pages + 1
             if pages > MAX_PAGES:
-                raise McpSourceError(f"the MCP server's resources/list walked more than "
-                                     f"{MAX_PAGES} pages")
+                raise McpSourceError(f"the MCP resources/list walked over {MAX_PAGES} pages")
 
-    def read_resource(self, item: dict) -> tuple[bytes | None, str, str, bool]:
-        """`(data, why, mimeType, from_text)` for one listed resource. Content the server adds for
-        another URI is ignored; no URI is opened here — content arrives only in this answer."""
+    def read_resource(self, item):
         uri = str(item.get("uri") or "")
         try:
-            result, _ = self._request("resources/read", {"uri": uri})
+            result = self._request("resources/read", {"uri": uri})
         except McpSourceError as exc:
             return None, str(exc), str(item.get("mimeType") or ""), False
         if not isinstance(result, dict) or not isinstance(result.get("contents"), list):
@@ -407,34 +327,25 @@ class _Client:
             if isinstance(content.get("text"), str):
                 data = content["text"].encode("utf-8")
                 if len(data) > limit:
-                    return None, f"larger than the {limit} bytes this deployment reads from a " \
-                                 f"resource ({len(data)} bytes) — it was not read", mime, True
+                    return None, f"resource over {limit} bytes ({len(data)}) — not read", mime, True
                 return data, "", mime, True
             blob = content.get("blob")
             if isinstance(blob, str):
                 try:
                     data = base64.b64decode(blob, validate=True)
-                except Exception as exc:  # noqa: BLE001 — a blob that is not base64 is a refusal
-                    return None, (f"the MCP server sent a blob that is not base64 "
-                                  f"({type(exc).__name__})"), mime, False
+                except Exception as exc:  # noqa: BLE001
+                    return None, f"a blob that is not base64 ({type(exc).__name__})", mime, False
                 if len(data) > limit:
-                    return None, f"larger than the {limit} bytes this deployment reads from a " \
-                                 f"resource ({len(data)} bytes) — it was not read", mime, False
+                    return None, f"resource over {limit} bytes ({len(data)}) — not read", \
+                        mime, False
                 return data, "", mime, False
         return None, "the MCP server returned no content for this resource", \
             str(item.get("mimeType") or ""), False
 
 
-# ── the pass ────────────────────────────────────────────────────────────────────────────────────
-
-def ingest_mcp(project, *, endpoint: str, scopes: Iterable[str], token_env: str = "",
-               reader: Reader | None = None, terms: Iterable[str] = (),
-               announce: Callable[..., bool] | None = None, conversation: str = "",
-               budget_seconds: float | None = None, clock: Callable[[], float] = time.monotonic,
-               store: Store | None = None, commit: str = "", **ignored) -> Report:
-    """Read every resource inside `scopes` from the MCP server at `endpoint` into the product's
-    document store, under the same rules as the file source. Never raises for the server or a
-    document: what could not be read is in `failed_sources` or `unreadable`."""
+def ingest_mcp(project, *, endpoint, scopes, token_env="", reader=None, terms=(),
+               announce=None, conversation="", budget_seconds=None, clock=time.monotonic,
+               store=None, commit="", **ignored):
     from beeverforge.product.documents import ingest as ingest_mod
     from beeverforge.product.documents.ingest import announce as default_announce
     from beeverforge.product.key import product_key
@@ -442,8 +353,7 @@ def ingest_mcp(project, *, endpoint: str, scopes: Iterable[str], token_env: str 
     key = product_key(project)
     report = Report(product=key)
     try:
-        address = checked_endpoint(endpoint)
-        named_scopes = checked_scopes(scopes)
+        address, named_scopes = checked_endpoint(endpoint), checked_scopes(scopes)
     except McpSourceError as exc:
         report.failed_sources.append(f"mcp: {exc}")
         log.warning("BEEVERFORGE_MCP_SOURCE_FAILED project=%s %s", key, exc)
@@ -453,20 +363,17 @@ def ingest_mcp(project, *, endpoint: str, scopes: Iterable[str], token_env: str 
     try:
         known = store.index()["paths"]
     except (OSError, ValueError) as exc:
-        log.warning("[%s] the document index could not be read (%s) — every MCP resource is "
-                    "hashed again; nothing is extracted twice, the records decide that", key, exc)
+        log.warning("[%s] the index could not be read (%s) — every MCP resource is hashed again",
+                    key, exc)
         known = {}
     first = not any(not p.startswith(MCP_PREFIX) for p in known)
     reader = reader or ingest_mod.ModelReader(project=project)
-    rows = _Rows(project)
-    terms = [str(t) for t in terms]
+    rows, terms = _Rows(project), [str(t) for t in terms]
     now = datetime.now(UTC).isoformat(timespec="seconds")
-    changed: dict[str, dict] = {}
-    removed: list[str] = []
-    seen: set[str] = set()
+    changed, removed, seen, changed_count = {}, [], set(), 0
     deadline = None if budget_seconds is None else clock() + budget_seconds
 
-    def flush() -> None:
+    def flush():
         store.update_index(dict(changed), removed=list(removed), checked_at=now, commit=commit)
         changed.clear()
         removed.clear()
@@ -474,8 +381,7 @@ def ingest_mcp(project, *, endpoint: str, scopes: Iterable[str], token_env: str 
     try:
         with _Client(endpoint=address, scopes=named_scopes, token_env=token_env) as client:
             client.initialise()
-            listed = client.resources()
-            inside = [item for item in listed
+            inside = [item for item in client.resources()
                       if in_scope(str(item.get("uri") or ""), named_scopes)]
             for number, item in enumerate(inside):
                 if deadline is not None and clock() > deadline:
@@ -486,8 +392,10 @@ def ingest_mcp(project, *, endpoint: str, scopes: Iterable[str], token_env: str 
                 seen.add(path)
                 data, why, mime, from_text = client.read_resource(item)
                 if data is None:
-                    digest = hashlib.sha256(f"unreadable:{uri}:{why}".encode()).hexdigest()
-                    found = ingest_mod._Read(digest=digest, size=0, mtime_ns=0, data=None, why=why)
+                    found = ingest_mod._Read(digest=hashlib.sha256(
+                        f"unreadable:{uri}:{why}".encode()).hexdigest(), size=0, mtime_ns=0,
+                        data=None, why=why)
+                    digest = found.digest
                 else:
                     digest = hashlib.sha256(data).hexdigest()
                     found = ingest_mod._Read(digest=digest, size=len(data), mtime_ns=0, data=data)
@@ -535,10 +443,12 @@ def ingest_mcp(project, *, endpoint: str, scopes: Iterable[str], token_env: str 
                     try:
                         if report_announce(project, made, conversation=where):
                             report.told += 1
-                    except Exception:  # noqa: BLE001 — the record is written; only telling failed
+                    except Exception:  # noqa: BLE001
                         log.warning("[%s] could not announce %s", key, path, exc_info=True)
-                if len(changed) >= 50:
+                changed_count += 1
+                if changed_count >= 50:
                     flush()
+                    changed_count = 0
             if not report.left:
                 for path in known:
                     if path.startswith(MCP_PREFIX) and path not in seen:
@@ -547,7 +457,7 @@ def ingest_mcp(project, *, endpoint: str, scopes: Iterable[str], token_env: str 
     except McpSourceError as exc:
         report.failed_sources.append(f"mcp: {exc}")
         log.warning("BEEVERFORGE_MCP_SOURCE_FAILED project=%s %s", key, exc)
-    except Exception as exc:  # noqa: BLE001 — a broken source is said, never the file pass lost
+    except Exception as exc:  # noqa: BLE001
         log.warning("BEEVERFORGE_MCP_SOURCE_FAILED project=%s %s", key, type(exc).__name__,
                     exc_info=True)
         report.failed_sources.append(f"mcp: the source failed ({type(exc).__name__})")

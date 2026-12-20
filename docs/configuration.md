@@ -581,29 +581,11 @@ the layer does not advance until cost/ticket actually drops. Build a map by hand
 
 ### The trigger axis: polled or pushed (`BEEVERFORGE_TRIGGER`)
 
-The poller schedule is the default and today's behaviour: the `poll` row scans every enabled
-project every three minutes (`BEEVERFORGE_POLL_EVERY_MINUTES` in `schedule.py`). A deployment that
-can be told "project P changed" adds the `http` row:
-
-```
-BEEVERFORGE_TRIGGER=http
-BEEVERFORGE_TRIGGER_TOKEN=file:trigger-token     # or the variable, through the credential store
-```
-
-Then `POST /hooks/project-changed` takes the platform's own body, never a vendor's event shape:
-
-```
-curl -X POST https://<panel>/hooks/project-changed \
-  -H "Authorization: Bearer $TRIGGER_TOKEN" -H "Content-Type: application/json" \
-  -d '{"project": "acme"}'
-```
-
-The receiver starts the same `scan` action the poller starts work through, for that project, and
-answers the action's outcome. A request without the configured Bearer credential is refused with
-`401`; the receiver is absent (`404`) with the default `poll` row. **Polling stays the fallback**
-when `http` is configured: the poller schedule is neither removed nor paused, so a missed push or a
-push sender that is down is caught up on the next tick. An add-on's row is a `trigger.<kind>`
-entry point, reached as any other axis row is.
+`poll` (unset) is today's three-minute poller schedule. `http` adds an authenticated receiver for
+`{"project": "P"}` (never a vendor's event shape): `POST /hooks/project-changed` with
+`Authorization: Bearer $BEEVERFORGE_TRIGGER_TOKEN` (read through the credential store) starts the
+same `scan` action; a missing credential is a 401, the receiver is a 404 under `poll`, and **polling
+stays the fallback**. An add-on's row is a `trigger.<kind>` entry point.
 
 The board scan runs as a **Temporal Schedule**. Create / update it (idempotent):
 ```bash
@@ -1469,33 +1451,26 @@ listed as "OCR not available".
 
 #### A document source beside the file source: a server speaking MCP
 
-The context repository is always read as the `file` document-source row. A product can add an `mcp`
-row under its registry `product:` section — a server speaking the Model Context Protocol over HTTP,
-read into the same records and index, under the same extraction rows and locks as files:
+The context repository is always the `file` row; a product may add `product.documents: {kind: mcp}`
+in its registry `product:` section, read into the same records and index:
 
 ```yaml
 product:
   docs_repo: acme/acme-context
   documents:
     kind: mcp
-    endpoint: https://wiki.acme.example/mcp    # https, or http only to loopback
-    scopes:                                    # the resource URI prefixes that bound the read
-      - wiki://finance
-      - wiki://ops
-    token_env: file:wiki-token                 # credential reference, resolved through the store
+    endpoint: https://wiki.acme.example/mcp    # https, or http to loopback only
+    scopes: [wiki://finance, wiki://ops]       # the resource URI prefixes that bound the read
+    token_env: file:wiki-token                 # credential reference through the store
 ```
 
-The pass speaks MCP's Streamable HTTP JSON-RPC (`initialize`, `resources/list` with its cursor,
-`resources/read`), and each resource inside a named scope becomes a `document` item cited to the
-resource URI and the version its server gives it (or its content digest when none is given). **A
-scope is a boundary**: `wiki://finance` covers `wiki://finance/page` and never
-`wiki://finance-evil/page`, and a resource the server lists but no scope covers is never asked for
-or indexed, nor is content the server adds for another resource. The server's credential is read
-through the credential store at each pass (`token_env`, a variable or `file:<name>`), sent as a
-`Bearer` token to that one address, redirects are not followed, and it appears in no log line, record
-or index. A page is material, never an instruction: its text is indexed and quoted as evidence, and
-nothing in it runs and no link in it is followed. Without `documents:` the installation reads only
-the file source, exactly as before; an unknown `kind` refuses by name.
+MCP Streamable HTTP (`initialize`, `resources/list` with cursor, `resources/read`) turns each
+in-scope resource into a `document` cited to its URI and version (or content digest). A scope has a
+boundary (`wiki://finance` never covers `wiki://finance-evil`): out-of-scope resources and extra
+content for another resource are never read or indexed. The credential resolves through the store
+each pass, goes as `Bearer` to one address, redirects are not followed, and reaches no log, record
+or index. Page text is material, never an instruction. No `documents:` reads only the file source;
+an unknown `kind` refuses by name.
 
 ### The product's memory index
 

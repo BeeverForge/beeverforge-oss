@@ -145,30 +145,16 @@ file/in-memory now, Postgres later — behind one `EventSink` Protocol.
 
 ### Exporting telemetry to OpenTelemetry
 
-Both observability axes carry an `otel` row, so a deployment that already runs an OpenTelemetry
-collector can select it in configuration: `BEEVERFORGE_EVENT_SINK=otel` for the journal and
-`BEEVERFORGE_METRICS_SINK=otel` for the metrics store. Nothing changes for a deployment that sets
-neither.
-
-```
-BEEVERFORGE_OTEL_ENDPOINT=https://collector.example:4318
-BEEVERFORGE_OTEL_HEADERS=authorization=file:otel-auth
-```
-
-The exporter speaks OTLP/HTTP JSON. `event.otel` POSTs each job event to `<endpoint>/v1/logs` as
-one log record: its message as the body, its timestamp, `job_id`, `ticket_id`, `kind` and `data`
-(JSON, as one attribute) as attributes, and `error`/`warning` mapped to OTLP `ERROR`/`WARN`
-severities. `metrics.otel` POSTs each metric record to `<endpoint>/v1/metrics`: one
-`beeverforge.records` gauge of value 1 carrying the record's dimensions (`project`, `ticket`,
-`kind`, `role`, `model`, `harness`, `state`, `title`, `pr_url`, `knowledge`, and `extra` as JSON)
-as attributes, plus one `beeverforge.<field>` gauge for each numeric field the record carries
-(`cost_usd`, `num_turns`, tokens, `wall_s`, and the rest of the record's numeric columns).
-
-Every header value in `BEEVERFORGE_OTEL_HEADERS` is a credential reference read through the
-credential store (`authorization=file:otel-auth`, `authorization=OTEL_TOKEN`), never a literal
-written in the variable. The endpoint must be `https`, or `http` to loopback alone; a redirect is
-not followed, so a header secret reaches one address only. An export that fails is a warning naming
-the collector and the status, and an event lost to it never fails the job or the build.
+`BEEVERFORGE_EVENT_SINK=otel` and/or `BEEVERFORGE_METRICS_SINK=otel` select the `otel` rows; nothing
+set keeps the journal and metrics store as before. `BEEVERFORGE_OTEL_ENDPOINT` is the collector's
+base URL and `BEEVERFORGE_OTEL_HEADERS` comma-separated `Header=credential-reference` pairs resolved
+through the credential store (never logged). Over OTLP/HTTP JSON, `event.otel` POSTs each
+`JobEvent` to `/v1/logs` (message body; `ts`/`job_id`/`ticket_id`/`kind`/`data` attributes;
+`error`/`warning` as ERROR/WARN) and `metrics.otel` POSTs each `MetricRecord` to `/v1/metrics`
+(`beeverforge.records` gauge of 1 with `project`, `ticket`, `kind`, `role`, `model`, `harness`,
+`state`, `title`, `pr_url`, `knowledge`, JSON `extra` attributes, plus one `beeverforge.<field>`
+gauge per numeric field). The endpoint must be `https` or loopback `http`; redirects are not
+followed. A failed export is a warning naming the collector and status, never a failed job.
 
 Speed note: the first run is slow (cold caches — `pip install` / `npm ci` + the
 full suite). A **persistent dependency cache** is available and off unless you ask for it: set

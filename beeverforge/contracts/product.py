@@ -46,14 +46,9 @@ class ProductKnowledge(BaseModel):
 
 
 class ProductDocuments(BaseModel):
-    """`product.documents:` — the document source beside the file source (#274).
-
-    The context repository is always read as the `file` row. A product that reads another document
-    source configures it here: `kind: mcp` names a server speaking MCP over HTTP, `endpoint` its
-    address, `scopes` the resource URI prefixes that bound what may be read (nothing outside them
-    is read, even when the server lists it), and `token_env` the credential reference for the
-    server's bearer token, resolved through the credential store at each pass and never written to
-    a log, a record or an index."""
+    """`product.documents:` — a document source beside the file row (#274): `kind` (`mcp`),
+    `endpoint`, `scopes` (URI prefixes that bound the read) and `token_env` (credential
+    reference through the store)."""
 
     model_config = ConfigDict(frozen=True)
 
