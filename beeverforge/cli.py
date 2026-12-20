@@ -3761,10 +3761,10 @@ def people_invite(
     person: str = typer.Argument(..., help="their id — an email or a handle, spelled the way a "
                                            "project's `admins` will spell it"),
     display: str = typer.Option("", help="how the team will see them (they may change it)"),
-    product: bool = typer.Option(False, "--product", help="scope them to the product surface — a "
-                                                          "requirement-writer, refused the floor"),
-    board: bool = typer.Option(False, "--board", help="scope them to the board — whoever runs it, "
-                                                      "refused the product owner's area"),
+    product: bool = typer.Option(False, "--product", help="DEPRECATED for one release: scope them "
+                                                          "to the product surface"),
+    board: bool = typer.Option(False, "--board", help="DEPRECATED for one release: scope them to "
+                                                      "the board"),
     by: str = typer.Option(None, "--by", hidden=True, help="gone: the login that runs it vouches"),
 ) -> None:
     """Issue a one-time registration link. Printed ONCE; the store keeps only its hash.
@@ -3787,6 +3787,9 @@ def people_invite(
                    "stand behind the invitation, and nothing was issued. Run it as a user this "
                    "machine knows by name, or invite from the panel, signed in.", err=True)
         raise typer.Exit(code=1)
+    if product or board:
+        typer.echo("people invite: --product and --board are deprecated for one release.",
+                   err=True)
     outcome = _perform("people_invite", person=person, display=display,
                        product="yes" if product else "", board="yes" if board else "")
     if not outcome.ok:
@@ -4687,7 +4690,7 @@ def actions_list() -> None:
         takes = " ".join(f"<{p}>" for p in entry.required)
         takes += "".join(f" [{p}]" for p in entry.optional)
         mark = "" if not entry.pending else "  (not moved yet)"
-        typer.echo(f"{entry.name:<14}{takes:<44}{entry.summary}{mark}")
+        typer.echo(f"{entry.name:<30}{entry.role:<14}{takes:<44}{entry.summary}{mark}")
 
 
 @app.command("act")
@@ -4725,8 +4728,7 @@ def act_cmd(
         # audit line, not the authority. Named rather than a catch-all, so this stays a defined
         # branch instead of a swallow (`tests/test_no_silent_failures.py`).
         who = "unknown"
-    outcome = asyncio.run(act_layer.perform(
-        name, by=act_layer.Actor(id=who, display=who, via="cli", admin=True), **params))
+    outcome = asyncio.run(act_layer.perform(name, by=_cli_actor(who), **params))
     if as_json:
         typer.echo(_json.dumps({"ok": outcome.ok, "code": outcome.code,
                                 "message": outcome.message, "data": dict(outcome.data)}, indent=2))
@@ -4786,6 +4788,16 @@ def _shell_user() -> str:
         return _NO_LOGIN
 
 
+def _cli_actor(who: str):
+    """The break-glass actor a shell on the host carries: `via="cli"` and every role, since a
+    shell where the factory runs outranks every gate (ADR-0057 D3, #40)."""
+    from beeverforge import actions as act_layer
+    from beeverforge.policy.vocabulary import ROLES
+
+    return act_layer.Actor(id=who, display=who, via="cli", admin=True,
+                           roles=frozenset(ROLES))
+
+
 def _perform(name: str, **params: object):
     """Run one catalogued action as the shell's own user. The CLI's whole job in this sub-app,
     and in every verb that changes the installation (#741).
@@ -4798,8 +4810,7 @@ def _perform(name: str, **params: object):
     from beeverforge import actions as act_layer
 
     who = _shell_user()
-    return asyncio.run(act_layer.perform(
-        name, by=act_layer.Actor(id=who, display=who, via="cli", admin=True), **params))
+    return asyncio.run(act_layer.perform(name, by=_cli_actor(who), **params))
 
 
 def _show(value: object) -> list[str]:

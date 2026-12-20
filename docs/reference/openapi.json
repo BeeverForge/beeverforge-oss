@@ -4883,6 +4883,17 @@
             ],
             "title": "Needs Admin"
           },
+          "role": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Role"
+          },
           "installation": {
             "anyOf": [
               {
@@ -11687,6 +11698,20 @@
               }
             ],
             "title": "Scopes"
+          },
+          "roles": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Roles"
           },
           "logout": {
             "anyOf": [

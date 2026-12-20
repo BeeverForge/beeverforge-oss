@@ -1432,7 +1432,7 @@ def live_world(project, tracker, *, reply: Callable | None = None, language: str
 
         person = person_of(project, tracker, pending.author)
         if pending.operator or (person and authz.is_admin(
-                Subject(id=person, via="card"), project, scope=authz.FACTORY)):
+                Subject(id=person, via="card"), project, scope=authz.FLOOR)):
             return ""
         return _operators_named(project, _language(project, pending.body))
 
