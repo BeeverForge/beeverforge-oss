@@ -147,9 +147,8 @@ PATHS = [
     PATHS, ids=[row[0] for row in PATHS])
 async def test_perform_emits_exactly_one_record_on_every_return_path(
         label, name, params, runner, changes, code, reason, ok, store, registry, monkeypatch):
-    from beeverforge.runtime.temporal.vocabulary import EngineUnreachable
-
     from beeverforge import actions as layer
+    from beeverforge.runtime.temporal.vocabulary import EngineUnreachable
 
     async def unreachable(**_kw):
         raise EngineUnreachable("the engine did not answer")
@@ -268,6 +267,15 @@ async def test_an_installation_with_no_metrics_store_keeps_the_old_behaviour(mon
     did, and the call still answers its Outcome with no error from the audit sink."""
     monkeypatch.delenv("BEEVERFORGE_METRICS_SINK", raising=False)
     monkeypatch.delenv("BEEVERFORGE_METRICS_TABLE", raising=False)
+    _row(monkeypatch, "skip")
+
+    out = await actions.perform("skip", by=actions.SYSTEM, project="demo", issue="1")
+
+    assert out.ok is True and out.message == "done"
+
+
+async def test_a_metrics_store_that_cannot_be_built_never_fails_the_action(monkeypatch):
+    monkeypatch.setenv("BEEVERFORGE_METRICS_SINK", "not-a-sink")
     _row(monkeypatch, "skip")
 
     out = await actions.perform("skip", by=actions.SYSTEM, project="demo", issue="1")
@@ -471,19 +479,25 @@ def test_the_cli_lists_records_by_actor_action_project_outcome_and_period(
     assert len(all_records) == 4
     since = min(r.ts for r in all_records)
     until = max(r.ts for r in all_records)
+    old = audit.make_record(action="skip", by=actions.Actor(id="older", display="Older",
+                                                             via="cli", admin=True),
+                            params={"project": "demo"}, ok=True, code="",
+                            ts="2020-01-01T00:00:00+00:00")
+    assert audit.emit(old)
 
     def read(*argv):
         result = CliRunner().invoke(cli.app, ["audit", *argv, "--json"])
         assert result.exit_code == 0, result.output
         return json.loads(result.output)
 
-    assert len(read()) == 4
+    assert len(read()) == 5
     assert [r["actor_id"] for r in read("--actor", "bia")] == ["bia", "bia"]
-    assert [r["action"] for r in read("--action", "skip")] == ["skip"] * 4
+    assert [r["action"] for r in read("--action", "skip")] == ["skip"] * 5
     assert [r["project"] for r in read("--project", "other")] == ["other"]
-    assert [r["ok"] for r in read("--outcome", "ok")] == [True, True, True]
+    assert [r["ok"] for r in read("--outcome", "ok")] == [True] * 4
     assert [r["reason"] for r in read("--outcome", "bad_ref")] == ["bad_ref"]
     assert len(read("--since", since, "--until", until)) == 4
+    assert [r["actor_id"] for r in read("--until", "2021-01-01T00:00:00Z")] == ["older"]
     assert len(read("--limit", "1")) == 1
 
     refused_filter = CliRunner().invoke(cli.app, ["audit", "--limit", "0"])

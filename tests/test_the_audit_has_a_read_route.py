@@ -61,7 +61,13 @@ def _seed(audit):
         assert not refused.ok
 
     asyncio.run(go())
-    return audit.records()
+    recent = audit.records()
+    old = audit.make_record(action="skip", by=actions.Actor(id="older", display="Older",
+                                                             via="cli", admin=True),
+                            params={"project": "demo"}, ok=True, code="",
+                            ts="2020-01-01T00:00:00+00:00")
+    assert audit.emit(old)
+    return recent
 
 
 def _gated(monkeypatch, *tokens):
@@ -114,9 +120,11 @@ def test_the_read_route_lists_audit_records_with_the_same_filters_and_bound(
     for params in cases:
         flags = [x for name, value in params.items() for x in (f"--{name}", str(value))]
         assert route(**params) == cli_(*flags), params
-    assert len(route()) == 4
+    assert len(route()) == 5
     assert len(route(limit=1)) == 1
     assert route(project="other")[0]["project"] == "other"
+    assert len(route(since=since)) == 4
+    assert [r["actor_id"] for r in route(until="2021-01-01T00:00:00Z")] == ["older"]
 
 
 def test_the_route_declares_its_bound_and_refuses_an_invalid_filter_by_sentence(
