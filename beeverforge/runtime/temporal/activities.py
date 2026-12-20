@@ -19,11 +19,13 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import contextvars
+import dataclasses
 import json
 import logging
 import re as _re_module
 import shutil
 import subprocess
+import threading
 import time
 from collections.abc import Callable, Sequence
 from functools import partial
@@ -44,7 +46,7 @@ from beeverforge.adapters.forge.base import (
     rerun_check_of,
 )
 from beeverforge.adapters.sandbox.registry import installed_box_traits, remote_box
-from beeverforge.adapters.sandbox.stopping import Stop
+from beeverforge.adapters.sandbox.stopping import JobStopped, Stop
 from beeverforge.contracts import JobState, RunResult
 from beeverforge.contracts.checks import (
     NOTHING_RAN,
@@ -331,6 +333,96 @@ _A_STOPPED_JOB_ENDS_WITHIN = 60.0
 #: two pushes. Bounded for the same reason; a thread still keeping past it finishes on its own.
 _A_TIMED_OUT_ATTEMPT_KEEPS_WITHIN = 300.0
 
+#: How long a stop waits for a remote box's runner to answer that the job's task was ended (#452).
+_A_REMOTE_BOX_ENDS_WITHIN = 60.0
+
+#: THE STOP OF THE ACTIVITY THIS THREAD WORKS FOR (#452), set by `_heartbeat_while`, which hears
+#: it; `asyncio.to_thread` carries it into the work. Read where an activity builds a runner, where
+#: it launches on a remote box and before a step it takes on the forge itself, so a pass added to
+#: one of them hears the stop without being handed it. None outside such an activity.
+_THE_STOP: contextvars.ContextVar[Stop | None] = contextvars.ContextVar("the_stop", default=None)
+
+
+@dataclasses.dataclass(eq=False)
+class _Attempt:
+    """One activity's work on a job, for as long as its THREAD runs (#872): the engine giving an
+    attempt up ends its coroutine, and its thread goes on until it hears its stop."""
+
+    stop: Stop
+    over: threading.Event = dataclasses.field(default_factory=threading.Event)
+
+
+#: The attempt at work on each job on this worker, by (project, card). One entry, because every
+#: activity of a job — its run, a repair, an adjust, a re-review — uses the job's one box.
+_AT_WORK: dict[tuple[str, str], _Attempt] = {}
+_AT_WORK_LOCK = threading.Lock()
+
+#: How many looks, of how many seconds, a new attempt gives the earlier one to end: what a
+#: timed-out one may take to keep its work, and a stopped one's minute. The activity beats between
+#: two looks, well inside its heartbeat window.
+_LOOKS_FOR_THE_EARLIER, _A_LOOK = 36, 10.0
+
+
+def _the_job_of(box) -> tuple[str, str]:
+    return box.project, str(box.issue).lstrip("#")
+
+
+def _at_work(box, stop: Stop, fn):
+    """`fn`, seen at work on its job from its thread's first step to its last."""
+    def work():
+        mine, job = _Attempt(stop), _the_job_of(box)
+        with _AT_WORK_LOCK:
+            _AT_WORK[job] = mine
+        try:
+            return fn()
+        finally:
+            with _AT_WORK_LOCK:
+                if _AT_WORK.get(job) is mine:  # a remote retry may be at work beside it by now
+                    del _AT_WORK[job]
+            mine.over.set()
+
+    return work
+
+
+async def _the_earlier_attempt_ends(box, detail: str) -> None:
+    """End the earlier attempt of this job on this worker, its thread and its box, before this one
+    starts (#872). Both use one box name and one branch: a resumed job removed the box from under
+    the thread still working in it, whose `make setup` then exited 137.
+
+    ASKED TO KEEP ITS WORK, unless a person stopped its job: the engine gave the attempt up and the
+    job goes on, and its branch is where this one starts. One already told is only waited for: a
+    second request would close the window it keeps its work in.
+
+    ON A REMOTE BOX ONLY A STOPPED JOB'S IS WAITED FOR, whose task its stop is ending. Any other is
+    a retry, and the launcher hands it the task that is running.
+
+    ONE THAT WILL NOT END REFUSES THIS ONE, in a sentence the job parks with: two attempts at work
+    in one box is the defect. A dead worker's attempt is not seen here, and died with it."""
+    with _AT_WORK_LOCK:
+        earlier = _AT_WORK.get(_the_job_of(box))
+    if earlier is None:
+        return
+    from beeverforge.runtime.temporal.io import default_sandbox
+
+    stopped = await asyncio.to_thread(earlier.stop.confirm) and not earlier.stop.keep
+    if not stopped and installed_box_traits(box.sandbox or default_sandbox()).remote:
+        return
+    activity.logger.warning("BEEVERFORGE_EARLIER_ATTEMPT %s — an earlier attempt of this job is "
+                            "still at work on this worker: it is ended first", detail)
+    if not earlier.stop.requested:
+        await asyncio.to_thread(earlier.stop.request, "a new attempt of its job started",
+                                keep=True)
+    for _ in range(_LOOKS_FOR_THE_EARLIER):
+        activity.heartbeat(f"{detail} — waiting for the earlier attempt to end")
+        if await asyncio.to_thread(earlier.over.wait, _A_LOOK):
+            return
+    raise ApplicationError(
+        "an earlier attempt of this job is still at work on this worker and did not end within "
+        f"{_LOOKS_FOR_THE_EARLIER * _A_LOOK / 60:g} minutes of being told to, so this one was not "
+        "started: both would work in the same box. Resume tries again; if it says this again, "
+        "restart the worker.", type="EarlierAttemptAtWork", non_retryable=True)
+
+
 _WHY_THE_WORK_ENDS = {
     "not_found": "its workflow was ended in the engine (a stop)",
     "cancel_requested": "its workflow cancelled it",
@@ -394,12 +486,86 @@ async def _keep_the_work(work: asyncio.Task, stop, detail: str) -> None:
         work.exception()
 
 
-async def _end_the_work(work: asyncio.Task, stop, detail: str, details) -> None:
-    """Tell the runner thread, kill what it started, and wait (bounded) for it to clean up."""
+def _hearing_the_stop(runner):
+    """`runner`, told of this activity's stop, and its box with it (#452, `JobRunner.hears`)."""
+    stop = _THE_STOP.get()
+    if stop is not None:
+        runner.hears(stop)
+    return runner
+
+
+def _the_attempt_was_cancelled() -> bool:
+    """Whether the engine has cancelled this activity, even before the heartbeat loop's
+    `CancelledError` handler has requested the stop: temporalio sets the activity's cancelled
+    event when the cancellation arrives. A thread that finishes in that window must not take a
+    step the next attempt owns. False outside an activity, where the tests set `_THE_STOP`."""
+    try:
+        return activity.is_cancelled()
+    except RuntimeError:
+        return False
+
+
+def _unless_stopped(step: str) -> None:
+    """`JobRunner._unless_stopped`, for a step an activity takes on the forge or on a remote box
+    itself, outside any runner (#452)."""
+    stop = _THE_STOP.get()
+    if stop is None:
+        return
+    if stop.confirm():
+        _log.warning("BEEVERFORGE_JOB_STOPPED before %s — %s; nothing more is published", step,
+                     stop.why or "a person stopped the job")
+        raise JobStopped(step, stop.why)
+    if _the_attempt_was_cancelled():
+        _log.warning("BEEVERFORGE_JOB_STOPPED before %s — this attempt was cancelled; nothing "
+                     "more is published", step)
+        raise JobStopped(step, "this attempt was cancelled")
+
+
+def _stop_the_box(inp) -> int:
+    """Stop what the job `inp` names left running on its REMOTE box; 0 for a local one."""
+    from beeverforge.runtime.temporal.io import default_sandbox
+
+    sandbox = inp.sandbox or default_sandbox()
+    if not installed_box_traits(sandbox).remote:
+        return 0
+    return remote_box(sandbox).stop(_box_for(
+        RunJobInput(project=inp.project, issue=inp.issue, sandbox=sandbox)))
+
+
+async def _end_the_remote_box(box, detail: str, details) -> None:
+    """End a stopped job's task on its remote box (#452). The workflow's `_cleanup` does it for a
+    job that failed, and never runs for one a person's stop terminated: the task went on, pushed
+    and merged.
+
+    NOT WHEN ONLY THE WORKER GOES (`worker_shutdown`), nor for an attempt that timed out, which
+    does not come here: the job goes on, and on a box whose launcher re-attaches the engine's next
+    attempt takes up the very task this would end. NEVER RAISES: the activity's answer is its
+    cancellation, and a task that could not be ended is said, because it goes on and it costs."""
+    if box is None or not (getattr(details, "not_found", False)
+                           or getattr(details, "cancel_requested", False)):
+        return
+    try:
+        ended = await asyncio.wait_for(asyncio.to_thread(_stop_the_box, box),
+                                       timeout=_A_REMOTE_BOX_ENDS_WITHIN)
+    except Exception as exc:  # noqa: BLE001 — see the docstring; a timeout is one of them
+        activity.logger.warning("BEEVERFORGE_REMOTE_STOP_FAILED %s — the job was stopped and its "
+                                "task on the %s box could not be ended (%s): it may still run, "
+                                "publish and cost, so end it there by hand", detail, box.sandbox,
+                                str(exc)[:200] or type(exc).__name__)
+        return
+    if ended:
+        activity.logger.info("%s — %s task(s) of the stopped job ended on its remote box", detail,
+                             ended)
+
+
+async def _end_the_work(work: asyncio.Task, stop, detail: str, details, box=None) -> None:
+    """Tell the runner thread, kill what it started, here or on the remote `box`, and wait
+    (bounded) for it to clean up."""
     why = next((_WHY_THE_WORK_ENDS[k] for k in _THE_WORK_ENDS if getattr(details, k, False)), "")
     activity.logger.warning("BEEVERFORGE_JOB_STOPPED %s — %s: the agent's processes are killed, "
                             "its worktree is removed and nothing more is published", detail, why)
     stop.request(why)
+    await _end_the_remote_box(box, detail, details)
     await asyncio.wait({work}, timeout=_A_STOPPED_JOB_ENDS_WITHIN)
     if not work.done():
         activity.logger.warning("BEEVERFORGE_JOB_STOPPED_LATE %s — the runner thread had not ended "
@@ -471,7 +637,7 @@ def _unasked(workflow_id: str, exc: BaseException) -> None:
                  str(exc)[:160] or type(exc).__name__)
 
 
-async def _heartbeat_while(fn, detail: str, *, tick=None, stop=None) -> RunResult:
+async def _heartbeat_while(fn, detail: str, *, tick=None, stop=None, box=None) -> RunResult:
     """Run blocking work in a thread while heartbeating every ~30s, so Temporal sees the
     activity is alive (a dead worker trips heartbeat_timeout instead of the full ceiling).
     On cancellation/timeout the pending thread-task is cancelled, never leaked (H7).
@@ -485,11 +651,19 @@ async def _heartbeat_while(fn, detail: str, *, tick=None, stop=None) -> RunResul
 
     IT MUST NEVER BE ABLE TO END THE WORK. A watcher raising here would cancel a pass that was
     perfectly healthy, so it is called defensively — the heartbeat is what keeps the activity
-    alive, and it is issued whether or not the tick succeeded."""
+    alive, and it is issued whether or not the tick succeeded.
+
+    `stop` is what `fn` hears when the job is stopped (`_THE_STOP`), and `box` the activity's
+    input, which names the job whose task on a remote box then has to end (#452) and whose earlier
+    attempt has to end first (#872)."""
+    if stop is not None and box is not None:
+        await _the_earlier_attempt_ends(box, detail)
+        fn = _at_work(box, stop, fn)
     if stop is not None:
         # THE RUNNER ASKS THE ENGINE BEFORE IT PUBLISHES (review of #453): a heartbeat reaches the
         # server at most once a throttled minute, and a terminate is heard only then
         stop.ask = _the_engine_asked(asyncio.get_running_loop())
+        _THE_STOP.set(stop)
     work = asyncio.create_task(asyncio.to_thread(fn))
     try:
         while not work.done():
@@ -509,7 +683,7 @@ async def _heartbeat_while(fn, detail: str, *, tick=None, stop=None) -> RunResul
         if await _the_attempt_timed_out(details):
             await _keep_the_work(work, stop, detail)
         elif _the_work_must_end(details):
-            await _end_the_work(work, stop, detail, details)
+            await _end_the_work(work, stop, detail, details, box)
         raise
     finally:
         # the underlying Fargate task is stopped by the workflow's cleanup compensation
@@ -742,7 +916,7 @@ async def run_job(inp: RunJobInput) -> RunResult:
             inp.project, inp.issue, applied, _do_run_job(inp, run_id, watch=watch, stop=stop))),
         f"{inp.project}#{inp.issue} via {inp.sandbox}",
         tick=watch.tick if watch else None,
-        stop=stop,
+        stop=stop, box=inp,
     )
     try:
         # BOUNDED, BECAUSE NOTHING BEATS FOR IT: the loop above stopped beating when the job
@@ -1192,7 +1366,10 @@ def _remote_launch(project, kind: str, build_box: Callable[[dict[str, str]], Box
     env, references = box_launch_credentials(project, kind, runner)
     if references:
         launch["references"] = references
-    return runner.launch(build_box(references), extra_env={**extra_env, **env} or None, **launch)
+    _unless_stopped("launch on the remote box")
+    result = runner.launch(build_box(references), extra_env={**extra_env, **env} or None, **launch)
+    _unless_stopped("apply what the remote box handed back")  # its task was ended, or is void
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -1281,39 +1458,72 @@ async def _the_queue_map_in_its_budget(project) -> _QueueMap | None:
         return None
 
 
-async def _what_each_card_touches_on_a_serial_path(
-        project, globs: list[str], area_map, admitted: list[str], running: list[str],
-        cards: dict[str, object]) -> tuple[dict[str, list[str] | None], dict[str, tuple[str, str]]]:
-    """`(serials, causes)` (#1323): for each waiting card and each running one, the serial paths it
-    touches — or None, and in `causes` which read failed (`overlap.UNREAD_CAUSES`) and what it
-    answered, when that could not be read.
+async def _the_recorded_verdicts(project, refs: list[str]):
+    """The recorded readiness verdicts of each of `refs` (`ready.verdicts_of`), newest first, one
+    bounded read off the event loop — `{}` when none was asked for, None when the record could not
+    be read (#1304): not read is unknown, never "no record". A later verdict of the same card and
+    digest without `touches` does not hide an earlier one's (review F4)."""
+    from beeverforge.runtime import ready
 
-    THE PLATFORM READS: the cards (the board, already read by this scan or by `get_ticket`) and,
-    for each RUNNING card, its pull request's own files (`pr_for_head`, `changed_files`, each
-    bounded and off the event loop) — what the job changes, beside what its card predicted. A card
-    with no pull request yet is read by its text; a pull request whose files cannot be read is
-    None, never "touches nothing"; a forge that has no list of files is not asked."""
-    from beeverforge import areas as _areas
+    if not refs:
+        return {}
+    try:
+        found = await asyncio.wait_for(
+            asyncio.to_thread(ready.verdicts_of, project, refs), timeout=60)
+    except Exception as exc:  # noqa: BLE001 — not read is unknown, never "no record"
+        activity.logger.warning("BEEVERFORGE_OVERLAP_UNREAD the record of the cards' predicted "
+                                "paths could not be read (%s) — the cards wait rather than start "
+                                "on a guess", str(exc)[:120])
+        return None
+    if found is None:
+        activity.logger.warning("BEEVERFORGE_OVERLAP_UNREAD the record of the cards' predicted "
+                                "paths could not be read — the cards wait rather than start on a "
+                                "guess")
+    return found
+
+
+def _the_sizer_paths(verdicts, ref: str, card) -> list[str]:
+    """The sizer's recorded paths of `card`, for the card's DIGEST (#1304): kept with the verdict
+    and outliving a move of the commits — the hold does not compare the commits, only the digest
+    the verdict was recorded for."""
+    from beeverforge.runtime import endings
+
+    found = verdicts.get(canonical_ref(ref)) if verdicts else None
+    if not found:
+        return []
+    try:
+        digest = endings.digest(card)
+    except Exception as exc:  # noqa: BLE001 — a digest unread is no sizer paths
+        activity.logger.info("the digest of #%s could not be read for its recorded paths (%s)",
+                             str(ref).lstrip("#"), str(exc)[:120])
+        return []
+    for verdict in found:
+        if verdict.touches and verdict.digest == digest:
+            return list(verdict.touches)
+    return []
+
+
+async def _the_paths_running_cards_changed(project, running: list[str], cards: dict[str, object]
+        ) -> tuple[dict[str, list[str] | None], dict[str, tuple[str, str]]]:
+    """`(changed, causes)` (#1304): for each running card with a card, the files its branch has
+    changed, read through the forge's pull request of its job branch (`pr_for_head`,
+    `changed_files`, each bounded and off the event loop). `changed[ref]` is None with a cause
+    `(step, what it answered)` in `causes` when that could not be read; a card with no pull
+    request yet has changed nothing known: `[]`, and so has a forge with no list of files — it is
+    not asked, as the serial paths never asked it (review F2)."""
     from beeverforge.adapters.forge.base import changed_files_of
 
-    serials: dict[str, list[str] | None] = {}
+    changed: dict[str, list[str] | None] = {}
     causes: dict[str, tuple[str, str]] = {}
-    for ref in admitted:
-        if cards.get(ref) is None:
-            serials[ref], causes[ref] = None, ("card", "")
-        else:
-            serials[ref] = _areas.serial_touched(cards[ref], area_map, globs)
+    wanted = [ref for ref in running if cards.get(ref) is not None]
+    if not wanted:
+        return changed, causes
     forge, unreached = None, ""
-    if running:
-        try:
-            forge = _forge_for(project)
-        except Exception as exc:  # noqa: BLE001 — an unreached forge holds, never guesses
-            unreached = str(exc)[:120] or type(exc).__name__
-    for ref in running:
-        card = cards.get(ref)
-        if card is None:
-            serials[ref], causes[ref] = None, ("card", "")
-            continue
+    try:
+        forge = _forge_for(project)
+    except Exception as exc:  # noqa: BLE001 — an unreached forge holds, never guesses
+        unreached = str(exc)[:120] or type(exc).__name__
+    for ref in wanted:
         step = "forge"
         try:
             if forge is None:
@@ -1322,20 +1532,62 @@ async def _what_each_card_touches_on_a_serial_path(
             pr, _ = await asyncio.wait_for(
                 asyncio.to_thread(job_branch.pull_request_of, project, ref.lstrip("#"), forge),
                 timeout=30)
+            if pr is None:
+                raise RuntimeError("the forge could not say whether its pull request exists")
             if pr and can(forge, "changed_files"):
                 step = "files"
-                changed = await asyncio.wait_for(
+                changed_files = await asyncio.wait_for(
                     asyncio.to_thread(changed_files_of, forge, pr=str(pr)), timeout=60)
-                if changed is None:
+                if changed_files is None:
                     raise RuntimeError(f"no list of the files of {pr}")
-                files = [c.path for c in changed]
-            serials[ref] = _areas.serial_touched(card, area_map, globs, files=files)
-        except Exception as exc:  # noqa: BLE001 — an unread card is held on, never guessed at
+                files = [c.path for c in changed_files]
+            changed[ref] = files
+        except Exception as exc:  # noqa: BLE001 — an unread change is unknown, never empty
             answered = str(exc)[:120] or type(exc).__name__
+            activity.logger.warning("BEEVERFORGE_OVERLAP_UNREAD #%s: the files its branch changed "
+                                    "could not be read (%s: %s) — the cards wait rather than start "
+                                    "on a guess", ref.lstrip("#"), step, answered)
+            changed[ref], causes[ref] = None, (step, answered)
+    return changed, causes
+
+
+async def _what_each_card_touches_on_a_serial_path(
+        globs: list[str], area_map, admitted: list[str], running: list[str],
+        cards: dict[str, object], changed: dict[str, list[str] | None],
+        changed_causes: dict[str, tuple[str, str]]
+        ) -> tuple[dict[str, list[str] | None], dict[str, tuple[str, str]]]:
+    """`(serials, causes)` (#1323): for each waiting card and each running one, the serial paths it
+    touches — or None, and in `causes` which read failed (`overlap.UNREAD_CAUSES`) and what it
+    answered, when that could not be read.
+
+    THE PLATFORM READS: the cards (the board, already read by this scan or by `get_ticket`) and,
+    for each RUNNING card, its pull request's own files — read once for both the serial paths and
+    the predicted paths (`_the_paths_running_cards_changed`, #1304). A card with no pull request
+    yet is read by its text; a pull request whose files cannot be read is None, never "touches
+    nothing"."""
+    from beeverforge import areas as _areas
+
+    serials: dict[str, list[str] | None] = {}
+    causes: dict[str, tuple[str, str]] = {}
+    for ref in admitted:
+        if cards.get(ref) is None:
+            serials[ref], causes[ref] = None, ("card", "")
+        else:
+            serials[ref] = _areas.serial_touched(cards[ref], area_map, globs)
+    for ref in running:
+        card = cards.get(ref)
+        if card is None:
+            serials[ref], causes[ref] = None, ("card", "")
+        elif changed.get(ref) is None:
+            serials[ref] = None
+            causes[ref] = changed_causes.get(ref, ("forge", ""))
+            step, answered = causes[ref]
             activity.logger.warning("BEEVERFORGE_SERIAL_UNREAD #%s: what it touches could not be "
                                     "read (%s: %s) — a card that touches a serial path waits",
                                     ref.lstrip("#"), step, answered)
-            serials[ref], causes[ref] = None, (step, answered)
+        else:
+            serials[ref] = _areas.serial_touched(card, area_map, globs,
+                                                 files=changed[ref] or [])
     return serials, causes
 
 
@@ -1451,6 +1703,8 @@ def _parse_verdict(text: str) -> PreflightVerdict | None:
     import json as _json
     import re as _re
 
+    from beeverforge.areas import keeping_a_directory
+
     try:
         blocks = _re.findall(r"```(?:json)?\s*(\{.*?\})\s*```", text, _re.DOTALL)
         raw = blocks[-1] if blocks else None
@@ -1469,7 +1723,7 @@ def _parse_verdict(text: str) -> PreflightVerdict | None:
             reasons=str(d.get("reasons", ""))[:800],
             children=[c for c in (d.get("children") or []) if isinstance(c, dict)][:4],
             questions=[str(q)[:300] for q in (d.get("questions") or [])][:6],
-            touches=[str(p).strip().replace("\\", "/").lstrip("./")[:200]
+            touches=[keeping_a_directory(p)[:200]
                      for p in (d.get("touches") or []) if str(p).strip()][:30],
             waits=_waits_answered(d.get("waits")),
             # THE PLAN, IN THE SAME ANSWER (ready-before-the-lane): kept as the model gave it,
@@ -4934,7 +5188,7 @@ async def adjust_pr(inp: AdjustInput) -> RunResult:
     applied = _this_activitys_event("handed-back")
     return await _heartbeat_while(
         lambda: _the_worker_applies(inp.project, inp.issue, applied, _run_adjust(inp, run_id)),
-        f"{inp.project}#{inp.issue} adjust"
+        f"{inp.project}#{inp.issue} adjust", stop=Stop(), box=inp
     )
 
 
@@ -5014,6 +5268,7 @@ def _the_review_comments(inp: AdjustInput) -> tuple[threads.Carried | None, RunR
 def _say_on_the_pull_request(forge, pr_url: str, body: str) -> None:
     """A comment on the pull request, best-effort: the pass is the act, and the note about it
     must not be what stops it."""
+    _unless_stopped("comment on the pull request")  # outside the `try`: no lost comment, a stop
     try:
         forge.review_pr(pr=pr_url, event="comment", body=body)
     except Exception as exc:  # noqa: BLE001 — the note is lost, the pass is not
@@ -5041,7 +5296,7 @@ async def review_pr(inp: ReviewPassInput) -> RunResult:
     return await _heartbeat_while(
         lambda: _the_worker_applies(inp.project, inp.issue, applied,
                                     _run_review_pass(inp, run_id)),
-        f"{inp.project}#{inp.issue} re-review"
+        f"{inp.project}#{inp.issue} re-review", stop=Stop(), box=inp
     )
 
 
@@ -5053,12 +5308,12 @@ def _run_review_pass(inp: ReviewPassInput, run_id: str | None = None) -> RunResu
         # `review=True`, ALWAYS. The repair path builds its runner with `review=False` because
         # its job is to write; here the reviewer IS the job, and a runner assembled without one
         # would answer "this deployment has no reviewer" about a deployment that has one.
-        return build_runner(
+        return _hearing_the_stop(build_runner(
             view, inp.issue, sandbox=inp.sandbox,
             image=_resolved_image(project, sandbox=inp.sandbox), review=True,
             repo_key=repo_key, change=inp.change,
             branch_prefix=inp.branch_prefix,
-        ).review_pr(inp.issue, pr_url=inp.pr_url, decided_from=inp.decided_from)
+        )).review_pr(inp.issue, pr_url=inp.pr_url, decided_from=inp.decided_from)
 
     from beeverforge.observability.registry import journal_for
     from beeverforge.paths import events_file
@@ -5425,7 +5680,7 @@ async def repair_ci(inp: CiRepairInput) -> RunResult:
     applied = _this_activitys_event("handed-back")
     return await _heartbeat_while(
         lambda: _the_worker_applies(inp.project, inp.issue, applied, _run_ci_repair(inp, run_id)),
-        f"{inp.project}#{inp.issue} ci-repair"
+        f"{inp.project}#{inp.issue} ci-repair", stop=Stop(), box=inp
     )
 
 
@@ -5509,6 +5764,7 @@ def _rerun_what_the_change_does_not_touch(project, inp: CiRepairInput, repo: str
     paths = changed_paths(diff if isinstance(diff, str) else None)
     if paths is None or log_names_the_change(evidence, paths):
         return None
+    _unless_stopped("re-run the failed jobs")
     reran = rerun_failed_of(forge, inp.pr_url)
     if isinstance(reran, RerunRefused):
         activity.logger.warning("not every failed job of %s could be re-run, so an agent repairs "
@@ -5581,6 +5837,7 @@ def _rerun_after_a_pass_that_changed_nothing(forge_of, inp: CiRepairInput, resul
         activity.logger.warning("could not reach the forge of %s to re-run its failed jobs after a "
                                 "pass that changed nothing (%s)", inp.pr_url, str(exc)[:160])
         return result
+    _unless_stopped("re-run the failed jobs after the pass")
     reran = rerun_failed_of(forge, inp.pr_url)
     if reran is None:
         return result
@@ -5652,13 +5909,13 @@ def _run_ci_repair(inp: CiRepairInput, run_id: str | None = None, ci_log: str | 
         # the project — so a client who configured their own box got it everywhere EXCEPT the CI
         # repair, which is the shape of bug that surfaces on the second failure of the day and
         # looks like the repair agent being incompetent rather than the toolchain being absent.
-        passed = build_runner(
+        passed = _hearing_the_stop(build_runner(
             view, inp.issue, sandbox=inp.sandbox,
             image=_resolved_image(project, sandbox=inp.sandbox), review=False,
             repo_key=repo_key, change=inp.change,
             branch_prefix=inp.branch_prefix,
-        ).repair_ci(inp.issue, ci_log, pr_url=inp.pr_url, human=human,
-                    **({"given": given} if given else {}))
+        )).repair_ci(inp.issue, ci_log, pr_url=inp.pr_url, human=human,
+                     **({"given": given} if given else {}))
         # A PASS THAT CHANGED NOTHING RE-RUNS ONCE (#756), on this door and the box's alike.
         return _rerun_after_a_pass_that_changed_nothing(lambda: _forge_for(project), inp, passed,
                                                         human=human)
@@ -6664,7 +6921,7 @@ async def promote_staging(inp: PromoteInput) -> RunResult:
     return await _heartbeat_while(
         lambda: _the_worker_applies(inp.project, inp.issue, applied, _run_promotion(
             inp.project, inp.issue, "staging", {}, run_id, sandbox=inp.sandbox)),
-        f"{inp.project}#{inp.issue} staging",
+        f"{inp.project}#{inp.issue} staging", stop=Stop(), box=inp,
     )
 
 
@@ -6696,7 +6953,7 @@ async def release_prod(inp: ReleaseInput) -> RunResult:
             run_id,
             sandbox=inp.sandbox,
         )),
-        f"{inp.project}#{inp.issue} release",
+        f"{inp.project}#{inp.issue} release", stop=Stop(), box=inp,
     )
 
 
@@ -7779,11 +8036,11 @@ async def not_beside_an_overlapping_card(project, lane: int, running: list, admi
                                          read: dict[str, object], *, tracker,
                                          queue_map=_READ_THE_MAP,
                                          last: dict | None = None) -> tuple[list[str], dict]:
-    """`(admitted, holds)`: `admitted` without the cards whose areas overlap a running card's, or
-    an earlier card's of this scan, and for each held card the `Hold` that says behind which card
-    and in which area (#1163). The running cards are those whose jobs hold a place in the lane,
-    parked ones too: a job holds its place until its pull request is merged or closed (ADR-0007),
-    so a held card starts by itself on a later scan.
+    """`(admitted, holds)`: `admitted` without the cards whose predicted paths or areas overlap a
+    running card's, or an earlier card's of this scan, and for each held card the `Hold` that says
+    behind which card and in which area or path (#1163, #1304). The running cards are those whose
+    jobs hold a place in the lane, parked ones too: a job holds its place until its pull request is
+    merged or closed (ADR-0007), so a held card starts by itself on a later scan.
 
     THE ONE HOLD AT EVERY DOOR THAT STARTS CARDS FROM THE QUEUE (ADR-0007: no path starts a card
     beyond its lane): the poller (`scan_todo`, inside `_within_the_projects_lane`'s read of what
@@ -7796,18 +8053,27 @@ async def not_beside_an_overlapping_card(project, lane: int, running: list, admi
 
     THE PLATFORM READS: the cards of the column (already read by this scan) and each running card
     (one `get_ticket`, bounded, off the event loop). A card that cannot be read — the tracker
-    failed or timed out — has no areas: it is `None`, and what that touches is a guess nobody
-    makes, so the waiting card is HELD with a sentence that says so and nothing is parked or
-    moved. With one lane, or the project's `hold_overlap` off, `admitted` is returned as it came.
+    failed or timed out — is `None`: what that touches is a guess nobody makes, so the waiting
+    card is HELD with a sentence that says so and nothing is parked or moved.
+
+    PREDICTED PATHS (#1304): with no `areas:` map, a card is compared by the paths it is predicted
+    to touch — the sizer's paths recorded for its digest (outliving a move of the commits), else
+    those its text and contract name — and a running card also by the paths its branch changed
+    (the forge's list of its pull request files). A declared map widens each path to its area; a
+    card with `areas:` in its front matter is compared by those; a directory prediction is
+    compared only with directories named, never with files beneath it; no predicted path is
+    unknown, overlapping everything. A forge or a record that cannot be read is unknown, with the
+    reason said, and starts nothing on a guess. With one lane, or the project's `hold_overlap`
+    off, `admitted` is returned as it came and none of this is read.
 
     SERIAL PATHS (#1323): when the manifest names `serial_paths:`, two cards that touch one never
     start together, whatever their areas. A running card's touched paths are read from its pull
-    request's files through the forge (`_what_each_card_touches_on_a_serial_path`); a card, a pull
-    request or a manifest list that cannot be read HOLDS the card that touches a serial path (or
-    every card with one ahead, for a refused list), with one sentence naming the cause, and
+    request's files through the forge (one read, shared with the predicted paths above); a card,
+    a pull request or a manifest list that cannot be read HOLDS the card that touches a serial path
+    (or every card with one ahead, for a refused list), with one sentence naming the cause, and
     nothing is started on a guess or parked. The wait and its end are written on the card's
-    record. A manifest with no serial paths reads nothing more and records nothing; the serial
-    paths come with the area map, in the same read of the manifest (review F4)."""
+    record. A manifest with no serial paths records nothing; the serial paths come with the area
+    map, in the same read of the manifest (review F4)."""
     from beeverforge import areas as _areas
     from beeverforge.runtime import overlap
     from beeverforge.runtime.waits import waits_of as card_waits
@@ -7820,12 +8086,9 @@ async def not_beside_an_overlapping_card(project, lane: int, running: list, admi
     # EVERY RUNNING CARD, those still in the column too: one that sits behind a card overlapping
     # it must hold that card, not be held behind it (review of #1163, F1)
     theirs = [str(r) for r in running if r not in (None, "")]
-    found: dict[str, list[str] | None] = {}
     cards: dict[str, object] = {}
     for ref in admitted:
-        card = read.get(ref)
-        cards[ref] = card
-        found[ref] = None if card is None else _areas.of_card(card, area_map)
+        cards[ref] = read.get(ref)
     for ref in theirs:
         card = read.get(ref)
         try:
@@ -7833,21 +8096,63 @@ async def not_beside_an_overlapping_card(project, lane: int, running: list, admi
                 card = await asyncio.wait_for(
                     asyncio.to_thread(tracker.get_ticket, ref.lstrip("#")), timeout=30)
             cards[ref] = card
-            found[ref] = _areas.of_card(card, area_map)
         except Exception as exc:  # noqa: BLE001 — an unread card is held on, never guessed at
             activity.logger.warning("BEEVERFORGE_OVERLAP_UNREAD #%s: its areas could not be read "
                                     "(%s) — the cards that would start beside it wait",
                                     ref.lstrip("#"), str(exc)[:120])
-            found[ref] = None
+            cards[ref] = None
     depends = {ref: card_waits(read.get(ref)) for ref in admitted}
     globs = [] if queue_map is None else queue_map.serial
     refused = [] if queue_map is None else queue_map.refused
+    serial_on = bool(globs and not refused)
+    # WHAT EACH RUNNING CARD CHANGED ON ITS BRANCH (#1304), read once for the predicted paths and
+    # the serial paths alike. A running card with a person's `areas:` is compared by those, so its
+    # branch is read only when the serial paths need it.
+    known_running = [ref for ref in theirs if cards.get(ref) is not None]
+    changed_needed = [ref for ref in known_running
+                      if area_map is not None
+                      and (serial_on or not _areas.has_its_own_areas(cards[ref]))]
+    changed, changed_causes = await _the_paths_running_cards_changed(project, changed_needed, cards)
+    # THE PREDICTED PATHS (#1304): a person's areas, else the sizer's recorded paths for the
+    # card's digest (a record that cannot be read is unknown, never a guess), else those its text
+    # and contract name; a running card also carries what its branch changed.
+    all_refs = list(dict.fromkeys([*admitted, *theirs]))
+    record_refs = [ref for ref in all_refs
+                   if area_map is not None
+                   and cards.get(ref) is not None
+                   and not _areas.has_its_own_areas(cards[ref])]
+    verdicts = await _the_recorded_verdicts(project, record_refs)
+    predictions: dict[str, object] = {}
+    for ref in all_refs:
+        card = cards.get(ref)
+        if card is None:
+            predictions[ref] = None
+            continue
+        if _areas.has_its_own_areas(card):
+            predictions[ref] = _areas.prediction_of(card, area_map)
+            continue
+        if verdicts is None:
+            predictions[ref] = _areas.Prediction(
+                "unknown", cause="record",
+                detail="the record of its predicted paths could not be read")
+            continue
+        sizer = _the_sizer_paths(verdicts, ref, card)
+        if ref in theirs:
+            running_changed = changed.get(ref)
+            changed_unread = None
+            if ref in changed_needed and running_changed is None:
+                changed_unread = changed_causes.get(ref, ("forge", ""))
+            predictions[ref] = _areas.prediction_of(
+                card, area_map, sizer_paths=sizer, changed=running_changed,
+                changed_unread=changed_unread)
+        else:
+            predictions[ref] = _areas.prediction_of(card, area_map, sizer_paths=sizer)
     serials: dict[str, list[str] | None] | None = None
     causes: dict[str, tuple[str, str]] = {}
     if globs and not refused:
         serials, causes = await _what_each_card_touches_on_a_serial_path(
-            project, globs, area_map or {}, admitted, theirs, cards)
-    kept, held = overlap.decide(admitted, theirs, found, depends_on=depends, serials=serials,
+            globs, area_map or {}, admitted, theirs, cards, changed, changed_causes)
+    kept, held = overlap.decide(admitted, theirs, predictions, depends_on=depends, serials=serials,
                                 serial_cause=causes, serial_refused=refused or None)
     if globs or refused:
         await asyncio.to_thread(_record_the_serial_waits, project, tracker, admitted, held, last)

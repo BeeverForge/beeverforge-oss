@@ -68,8 +68,8 @@ MUTATIONS = [
      "    ).repair_ci(cfg.issue, ci_log, pr_url=pr,"),
 
     ("the worker does not say the words are a person's", ACTIVITIES,
-     "        ).repair_ci(inp.issue, ci_log, pr_url=inp.pr_url, human=human,\n",
-     "        ).repair_ci(inp.issue, ci_log, pr_url=inp.pr_url,\n"),
+     "        )).repair_ci(inp.issue, ci_log, pr_url=inp.pr_url, human=human,\n",
+     "        )).repair_ci(inp.issue, ci_log, pr_url=inp.pr_url,\n"),
 
     ("the gate decides on a log and hands back none", REPAIRABLE,
      "        return None, decision.evidence\n",

@@ -92,11 +92,11 @@ MUTATIONS = [
     ("the credentials are asked after `launch`, so a refused job has already launched", ACTIVITIES,
      "    env, references = box_launch_credentials(project, kind, runner)\n"
      "    if references:\n        launch[\"references\"] = references\n"
-     "    return runner.launch(build_box(references), extra_env={**extra_env, **env} or None, "
-     "**launch)",
+     '    _unless_stopped("launch on the remote box")\n'
+     "    result = runner.launch(build_box(references), extra_env={**extra_env, **env} or None, "
+     "**launch)\n",
      "    result = runner.launch(build_box({}), extra_env=extra_env or None, **launch)\n"
-     "    box_launch_credentials(project, kind, runner)\n"
-     "    return result", NOTHING),
+     "    box_launch_credentials(project, kind, runner)\n", NOTHING),
 
     # Measured 2026-10-22 (review of 17b05b8f): each of these three survived all 671 tests that
     # name the sites, until the sites module drove them; each is now `1 failed, 2 passed`.
