@@ -59,8 +59,8 @@ MUTATIONS = [
 
     ("the source pull request stages the map again (D-2)",
      "beeverforge/onboarding/onboard.py",
-     '            branch="beeverforge/onboard", extra_paths=extras,\n',
-     '            branch="beeverforge/onboard", extra_paths=[*extras, "knowledge"],\n',
+     '            branch=PROPOSED_ON, extra_paths=extras,\n',
+     '            branch=PROPOSED_ON, extra_paths=[*extras, "knowledge"],\n',
      SOURCE_PR),
 
     ("the body still sends the reviewer to `knowledge/`",

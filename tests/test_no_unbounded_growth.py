@@ -407,6 +407,9 @@ _CACHES = {
     ("beeverforge/adapters/extract/registry.py", "_SAID"):
         "one per malformed entry of BEEVERFORGE_EXTRACT_ROWS — the deployment's one variable, "
         "never traffic",
+    # #1304 — the reading from history the dashboard and the command share, kept a minute; an
+    # evicted entry costs one read of the repository's history again
+    ("beeverforge/observability/lane_history.py", "_READINGS"): "BoundedDict(128)",
     # #269 slice 2 — the embedder built once per process: keyed by the deployment's embedding
     # configuration (the row, the model's folder, the declared digest), never by a turn
     ("beeverforge/adapters/embed/registry.py", "_BUILT"):

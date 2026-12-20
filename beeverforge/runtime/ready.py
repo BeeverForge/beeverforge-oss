@@ -481,6 +481,9 @@ def before_the_lane(project, ref: str, *, by: str = "the workflow") -> Ready:
             note = acts._do_split(SplitInput(project=name, issue=str(ref).lstrip("#"),
                                              children=v.children, reasons=v.reasons))
         except Exception as exc:  # noqa: BLE001 — nothing is started; see `_split_failed`
+            refusal = _the_split_refused(exc, acts.ApplicationError)
+            if refusal:
+                return _split_refused_at_the_door(project, ref, card, refusal, acts)
             return _split_failed(project, ref, list(v.children), str(exc),
                                  by_hand=acts._split_by_hand)
         _TRIED.pop((name, card), None)
@@ -550,6 +553,40 @@ def said_in(project, ref: str, answer, language) -> str:
         return on_the_card
     said = contract.sentence(theirs, language)
     return said if len(theirs) == len(items) else f"{said} {on_the_card}"
+
+
+def _the_split_refused(exc: BaseException, error: type[BaseException]) -> str:
+    """The sentence a proposed split was refused with (#1148/#1198), when `exc` is the split
+    activity's `SplitRefused` (`error`: its `ApplicationError`); "" when the failure is anything
+    else. `error` is handed in by the door, which already imported the engine's code, so this
+    module asks the engine for nothing of its own."""
+    cur: BaseException | None = exc
+    seen: set[int] = set()
+    while cur is not None and id(cur) not in seen:
+        seen.add(id(cur))
+        if isinstance(cur, error) and getattr(cur, "type", "") == "SplitRefused":
+            return str(getattr(cur, "message", ""))[:900]
+        cur = cur.__cause__
+    return ""
+
+
+def _split_refused_at_the_door(project, ref: str, card: str, refusal: str, acts) -> Ready:
+    """A PROPOSED SPLIT THE DOOR MAY NOT CARRY OUT (#1198): no child was filed, and the parent is
+    the card's content — put back in the backlog awaiting refinement with the refusal's sentence,
+    and put to its product owner as every start-check refusal is. Before, it was taken for a split
+    that failed: retried at every door and the operators told "split failed". `acts` is the
+    engine's code, handed in by the door that already imported it. NEVER RAISES."""
+    name = str(getattr(project, "name", "") or "")
+    log.warning("BEEVERFORGE_SPLIT_REFUSED_AT_THE_DOOR %s %s — %s", name, card, refusal[:300])
+    try:
+        tracker = acts._tracker_for(project)
+        ticket = tracker.get_ticket(str(ref).lstrip("#"))
+        acts._return_unready(project, tracker, ticket, refusal,
+                             str(getattr(project, "language", "") or ""))
+    except Exception as exc:  # noqa: BLE001 — the door never raises; the refusal still holds it
+        log.warning("BEEVERFORGE_SPLIT_REFUSED_AT_THE_DOOR %s %s — it could not be routed for "
+                    "refinement (%s)", name, card, str(exc)[:160])
+    return Ready(ok=False, card=card, said=refusal[:1200], kind="not_ready")
 
 
 def _split_failed(project, ref: str, children: list, why: str, *, by_hand) -> Ready:

@@ -56,7 +56,7 @@ import threading
 from collections.abc import Callable, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -70,7 +70,7 @@ from beeverforge.util import yaml_io
 
 if TYPE_CHECKING:
     from beeverforge.onboarding.preview_propose import Outcome as PreviewOutcome
-    from beeverforge.onboarding.spend import Pass, Spend
+    from beeverforge.onboarding.spend import Expected, Pass, Spend
 
 log = logging.getLogger("beeverforge.onboarding.onboard")
 
@@ -81,6 +81,10 @@ StageFn = Callable[[str, str], None]
 
 #: Who is told of each of the backfill's agent passes, as it starts and as it ends (`spend.Pass`).
 PassFn = Callable[["Pass"], None]
+
+
+#: The branch a repository's onboarding is proposed on.
+PROPOSED_ON = "beeverforge/onboard"
 
 
 @dataclass
@@ -324,7 +328,7 @@ def onboard_source_repo(project, repo: str, *, sandbox: str = "container",
         result = propose(
             checkout=checkout, manifest_path=first, repo=repo, clone_url=url, base=base,
             forge=forge, project_name=getattr(project, "name", repo),
-            branch="beeverforge/onboard", extra_paths=extras,
+            branch=PROPOSED_ON, extra_paths=extras,
             title=f"BeeverForge onboarding: {repo}",
             body=source_body(repo, out, project=getattr(project, "name", repo),
                              manifest_proposed=not out.manifest_already_there,
@@ -1303,7 +1307,8 @@ STEPS = (READ, MANIFEST, PROOF, MAP, PULL_REQUEST)
 
 #: How an asked onboarding stands: `ONBOARDED` ran where it was asked and the answer is its
 #: document; `RUNNING` is the worker's, and the answer is its handle.
-ONBOARDED, RUNNING = "onboarded", "running"
+#: `ESTIMATED` started nothing: the answer is what it would do, and what that may cost.
+ONBOARDED, RUNNING, ESTIMATED = "onboarded", "running", "estimated"
 
 #: One onboarding on the worker: a proof per repository (each bounded by its own gates' limits)
 #: and the context's backfill, which may make agent passes. The flight is the workflow's, strictly
@@ -1639,11 +1644,69 @@ def _passes_end_with(abandoned: threading.Event | None):
         finished.set()
 
 
+def open_proposal(project, repo: str) -> str:
+    """The pull request an earlier onboarding left open on `repo`, or "". One that could not be
+    asked about is "" too: that repository is onboarded, and its own last step asks again before
+    anything is pushed."""
+    from beeverforge.adapters.forge.registry import build_forge
+    from beeverforge.credentials import deployment_forge_token, forge_token_for
+    from beeverforge.onboarding.propose_manifest import already_proposed
+    from beeverforge.runtime.card_repo import _runner_view
+
+    view, _ = _runner_view(project, f"{repo}#0")
+    forge = build_forge(view, token=forge_token_for(view) or deployment_forge_token(view))
+    return (already_proposed(forge, repo, PROPOSED_ON) or "").strip()
+
+
+def open_context_proposal(project) -> str:
+    """The same of the context repository. Its backfill is the run's agent passes, and they were
+    made again only to find this open."""
+    from beeverforge.onboarding.propose_manifest import already_proposed
+    from beeverforge.product.onboard import context_forge, proposal_branch
+
+    docs_repo = (getattr(getattr(project, "product", None), "docs_repo", "") or "").strip()
+    if not docs_repo:
+        return ""
+    return (already_proposed(context_forge(project), docs_repo, proposal_branch(project.name))
+            or "").strip()
+
+
+def agent_cost(project, repos: list[str], *, skip_context: bool = False,
+               resume: bool = False) -> Expected:
+    """What onboarding `repos` may spend on agent passes. All of them are the context's backfill."""
+    from beeverforge.onboarding.spend import Expected, expected
+
+    if skip_context:
+        return Expected(0, basis="because the context repository is left for later")
+    try:
+        found = open_context_proposal(project) if resume else ""
+    except Exception as exc:  # noqa: BLE001 — the context's own step asks again, and says it
+        log.warning("whether the context is already proposed could not be asked (%s)",
+                    str(exc)[:160])
+        found = ""
+    if found:
+        return Expected(0, basis=f"because the context's pull request is open: {found}")
+    return expected(project, repos)
+
+
+def _left_alone(repo: str, found: str) -> tuple[RepoOutcome, list[dict]]:
+    """A repository a resumed run skips, and its steps: nothing of it was run, and its pull request
+    is the one that is open."""
+    from beeverforge.actions.base import STEP_ALREADY, STEP_SKIPPED, step
+
+    why = f"skipped — its pull request is open: {found}"
+    return (RepoOutcome(repo=repo, ok=True, proof="skipped", pr=found, existed=True, detail=why),
+            [*(step(s, STEP_SKIPPED, "its pull request is open")
+               for s in (READ, MANIFEST, PROOF, MAP)),
+             step(PULL_REQUEST, STEP_ALREADY, f"already open — {found}")])
+
+
 def onboard_the_product(project, *, repos: list[str], with_preview: bool = False,
                         sandbox: str = "container", skip_context: bool = False,
                         create_context: Callable[[str], object],
                         open_preview: PreviewOpener | None = None,
-                        abandoned: threading.Event | None = None) -> dict:
+                        abandoned: threading.Event | None = None,
+                        approved_by: str = "", resume: bool = False) -> dict:
     """Onboard `project`: each of `repos` — clone, read, prove, map, pull request, and its
     preview's proposal with `with_preview` — then, unless `skip_context`, the context repository,
     made through `create_context` when nobody declared one. Each preview is opened through
@@ -1654,6 +1717,13 @@ def onboard_the_product(project, *, repos: list[str], with_preview: bool = False
     re-proposed, a pull request already open is found and not pushed over, a context already
     proposed is found. This says so — each such step is `already`, and `changed` is false when no
     step of this run changed anything.
+
+    WHAT THE AGENT PASSES MAY COST IS SAID AND RECORDED FIRST, with `approved_by`, who asked: the
+    ask is the consent, and whoever wants the number before it asks `agent_cost` (#215).
+
+    `resume` SKIPS WHAT AN EARLIER RUN LEFT OPEN (#215): a repository whose pull request is open is
+    not cloned or proven again, and the backfill is not paid for again when the context's is. The
+    document names what was skipped.
 
     `abandoned` IS THE WORKER'S, set when the engine gave the activity up (its ceiling passed, or
     it was cancelled). A thread cannot be killed, so the run stops itself: no repository, preview,
@@ -1668,6 +1738,7 @@ def onboard_the_product(project, *, repos: list[str], with_preview: bool = False
         document = _walked(project, journal, record, repos=repos, with_preview=with_preview,
                            sandbox=sandbox, skip_context=skip_context,
                            create_context=create_context, open_preview=open_preview,
+                           approved_by=approved_by, resume=resume,
                            abandoned=abandoned)
         if not record.said["ended"]:
             record.end(job.DONE if document["ok"] else job.FAILED, document["detail"])
@@ -1678,30 +1749,34 @@ def _walked(project, journal: _Journal, record: job.Job, *, repos: list[str],
             abandoned: threading.Event | None, **asked) -> dict:
     """The walk's document, or, for a run the worker gave up, the document of what had ended."""
     documents: list[dict] = []
+    skipped: list[str] = []  # by a resumed run, what an earlier one left open
     try:
-        return _each_step(project, journal, record, documents, repos=repos, abandoned=abandoned,
-                          **asked)
+        return _each_step(project, journal, record, documents, skipped, repos=repos,
+                          abandoned=abandoned, **asked)
     except Abandoned as gone:
         detail = (f"the onboarding of {project.name} was abandoned before {gone.step}: the worker "
                   f"gave it up, because its limit of {ONBOARD_CEILING.total_seconds() / 3600:g} "
                   f"hours passed or it was cancelled. {len(documents)} of {len(repos)} "
                   f"repositories had ended, and nothing was started after that. Ask for the "
-                  f"onboarding again to go on: what is already there is found, not repeated.")
+                  f"onboarding again to go on, with `resume` to skip what has its pull request "
+                  f"open.")
         journal.emit("error", detail, ok=False)
         record.end(job.STOPPED, detail)
         return {"project": project.name, "run": journal.mark, "ok": False,
                 "changed": any(d["changed"] for d in documents),
                 "proposed": any(d["ok"] and d["pr"] for d in documents),
-                "repos": documents, "context": None, "detail": detail}
+                "repos": documents, "context": None, "skipped": skipped, "detail": detail,
+                "spend": dict(record.said["spend"])}
 
 
-def _each_step(project, journal: _Journal, record: job.Job, documents: list[dict], *,
-               repos: list[str], with_preview: bool, sandbox: str, skip_context: bool,
-               create_context: Callable[[str], object], open_preview: PreviewOpener | None,
+def _each_step(project, journal: _Journal, record: job.Job, documents: list[dict],
+               skipped: list[str], *, repos: list[str], with_preview: bool, sandbox: str,
+               skip_context: bool, create_context: Callable[[str], object],
+               open_preview: PreviewOpener | None, approved_by: str, resume: bool,
                abandoned: threading.Event | None) -> dict:
     """`onboard_the_product`'s walk. Each repository's document is added to `documents` as it ends,
-    so a run that is abandoned still answers the ones that did. `record` is told each stage as it
-    starts and each repository as it ends."""
+    so a run that is abandoned still answers the ones that did, and `skipped` the ones a resumed run
+    left alone. `record` is told each stage as it starts and each repository as it ends."""
     from beeverforge.actions.base import STEP_DONE, STEP_FAILED, step
 
     # A CONTEXT REPOSITORY IS DECLARED, OR IS ABOUT TO BE CREATED BELOW: the manifests proposed here
@@ -1728,15 +1803,28 @@ def _each_step(project, journal: _Journal, record: job.Job, documents: list[dict
             record.spent(one.cost_usd)
         record.doing(said)
 
+    costs = agent_cost(project, repos, skip_context=skip_context, resume=resume)
+    said = f"the agent passes: {costs.sentence()}"
+    _tell("said", said)
+    journal.emit("note", said, expected=asdict(costs), approved_by=approved_by)
+    record.expects({**asdict(costs), "said": costs.sentence(), "approved_by": approved_by})
+
     for repo in repos:
         _go_on(abandoned, f"onboarding {repo}")
         _tell("said", f"\n── {repo}")
+        left = None
         try:
-            outcome = onboard_source_repo(project, repo, sandbox=sandbox, stream=heard,
-                                          context_expected=context_expected, abandoned=abandoned,
-                                          declared=repos)
-            records_in_context = records_in_context or bool(
-                getattr(outcome, "records_in_context", False))
+            if found := (open_proposal(project, repo) if resume else ""):
+                outcome, left = _left_alone(repo, found)
+                skipped.append(repo)
+                # the manifest it proposed says where the design records go, as each of this run's
+                records_in_context = records_in_context or context_expected
+            else:
+                outcome = onboard_source_repo(project, repo, sandbox=sandbox, stream=heard,
+                                              context_expected=context_expected,
+                                              abandoned=abandoned, declared=repos)
+                records_in_context = records_in_context or bool(
+                    getattr(outcome, "records_in_context", False))
         except Exception as exc:
             # A PROVIDER THAT ANSWERED NO IS THIS REPOSITORY'S FAILED STEP, and the others still
             # run; anything else stops the run, with its last word in the journal
@@ -1744,7 +1832,7 @@ def _each_step(project, journal: _Journal, record: job.Job, documents: list[dict
                 exc, journal, repo, doing=f"onboard {repo}"))
             steps = _refused_by_the_provider(outcome.detail)
         else:
-            steps = steps_of(outcome)
+            steps = left or steps_of(outcome)
         mark = "✓" if outcome.ok else "✗"
         _tell("said", f"{mark} {outcome.detail or outcome.pr or outcome.proof}")
         # EACH STEP IS JOURNALED AS IT ENDS: the repository's before its preview is asked for, so a
@@ -1778,12 +1866,20 @@ def _each_step(project, journal: _Journal, record: job.Job, documents: list[dict
         _tell("said", "\n── the context repository")
         created = False
         try:
-            project, created, not_made = _a_context_repository_for(project, create_context, heard)
-            with _passes_end_with(abandoned):
-                made = (ContextOutcome(detail=not_made) if not_made
-                        else onboard_product_context(project, sources=repos, stream=heard,
-                                                     records_folder=records_in_context,
-                                                     abandoned=abandoned, passes=heard_pass))
+            if found := (open_context_proposal(project) if resume else ""):
+                why = f"skipped — its pull request is open: {found}"
+                made = ContextOutcome(docs_repo=project.product.docs_repo.strip(), ok=True,
+                                      pr=found, backfill=why, detail=why)
+                skipped.append(made.docs_repo)
+            else:
+                project, created, not_made = _a_context_repository_for(project, create_context,
+                                                                       heard)
+                with _passes_end_with(abandoned):
+                    made = (ContextOutcome(detail=not_made) if not_made
+                            else onboard_product_context(
+                                project, sources=repos, stream=heard,
+                                records_folder=records_in_context, abandoned=abandoned,
+                                passes=heard_pass))
         except Exception as exc:
             # THE CONTEXT ASKS THE FORGE TOO — for its token, its clone, the review it opens: a
             # provider that answered no is the context's failed step, as it is a repository's
@@ -1816,9 +1912,11 @@ def _each_step(project, journal: _Journal, record: job.Job, documents: list[dict
         "changed": any(d["changed"] for d in documents) or bool(context and context["changed"]),
         "proposed": any(d["ok"] and d["pr"] for d in documents)
         or bool(context and context["ok"] and context["pr"]),
-        "repos": documents, "context": context}
+        "repos": documents, "context": context, "skipped": skipped,
+        "spend": dict(record.said["spend"])}
     document["detail"] = sentence(document)
-    journal.emit("state", document["detail"], ok=document["ok"], changed=document["changed"])
+    journal.emit("state", document["detail"], ok=document["ok"], changed=document["changed"],
+                 spend=document["spend"])
     return document
 
 
@@ -1856,8 +1954,16 @@ def sentence(document: dict) -> str:
         s["step"] == PREVIEW and s["state"] == STEP_FAILED for s in r.get("steps") or [])]
     if context is not None and not context["ok"]:
         failed.append(context["docs_repo"] or "the context repository")
-    said = (f"onboarded {len(repos)} repositor{'y' if len(repos) == 1 else 'ies'} of "
+    skipped = document.get("skipped") or []
+    made = sum(r["repo"] not in skipped for r in repos)
+    said = (f"onboarded {made} repositor{'y' if made == 1 else 'ies'} of "
             f"{document.get('project', '')}")
+    if skipped:
+        said += f", and skipped what has its pull request open: {', '.join(skipped)}"
+    if (spend := document.get("spend")) and spend["passes"]:
+        from beeverforge.onboarding.spend import summed
+
+        said += f" ({summed(spend)} in total)"
     if failed:
         said += f" — {', '.join(failed)} did not finish, and each step says why"
     # NOTHING CHANGED IS TWO DIFFERENT RUNS: one that found everything there, and one whose

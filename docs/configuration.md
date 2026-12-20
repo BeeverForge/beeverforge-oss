@@ -317,10 +317,10 @@ environments: {}          # map of name → target; e.g. {staging: {...}, prod: 
 # while believing it had one. The loader now says so out loud when a manifest declares them.
 # Use `max_cost_usd` for a real ceiling.
 
-# Bounded review-repair (ADR-0006). On a REJECTED review with actionable findings, the
-# executor gets this many autonomous fix attempts (+ an independent re-review) before the PR
-# is handed to a human. Default 1 (the review is subjective — more rounds risk ping-pong);
-# 0 disables (straight to human). Tune per project.
+# Bounded review-repair (ADR-0006). A criterion the review reads as not met earns this many
+# autonomous builder passes (+ an independent re-review) in either review mode; on a REJECTED
+# review with actionable findings, blocking mode earns them too. Default 1 (the review is
+# subjective — more rounds risk ping-pong); 0 disables (straight to human). Tune per project.
 review_repair_max_attempts: 1
 
 # On-demand e2e (ADR-0008). A ticket with the `e2e_label` isn't implemented — the platform
@@ -343,11 +343,13 @@ post_merge_deploy:
 > a human, so the common case (a fixable rejection) self-heals and the floor-at-merge queue
 > keeps flowing. The cap is the anti-ping-pong mechanism; raise it only if usage shows it helps.
 >
-> **It requires `review_mode: blocking`, and the default is `advisory`.** Under `advisory` the
-> review is reported and never gates, so a rejection has nothing to react to and this loop never
-> runs — on default settings, no ticket has ever self-healed from a rejected review. Documenting
-> the attempt count without the mode that reaches it described a behaviour no default deployment
-> has.
+> **An unmet criterion gets that pass in either review mode (#1300).** A criterion the review
+> reads as not met earns one builder pass with the reviewer's finding even under `advisory`,
+> because the acceptance gate holds the merge for it anyway; what is still not met after it goes
+> to the Tech Lead's pass, not straight to the person who asked for the card. `advisory` keeps
+> its meaning for findings that are not criteria: those stay a comment and trigger no repair.
+> Under `review_mode: blocking`, a rejected review with actionable findings gets the loop as
+> before.
 
 > **`e2e_workflow` — deliberate e2e, not every-PR (ADR-0008).** e2e is heavy, so it comes off
 > the PR CI and runs when you drop an `e2e`-labelled ticket: the platform dispatches the
@@ -366,7 +368,13 @@ post_merge_deploy:
 > product owner. `enabled: false` admits cards without that call (recorded as not rehearsed);
 > `code_check: false` keeps the call from exploring the checkout, and the platform still verifies
 > every citation against it. A pre-flight that cannot run starts nothing where the door is a
-> `gate`, and starts the card unjudged where it stands in shadow (its default). The in-run plan gate
+> `gate`, and starts the card unjudged where it stands in shadow (its default). A criterion that
+> asks for a run on a live or real lane, factory, deployment or instance, a manual run, a result
+> recorded in the pull request description (or a run's result recorded on the card), or a person's
+> check is held before sizing or splitting even in shadow, naming the criterion, quoting it and
+> asking for a test CI runs; a criterion that only mentions a lane or says it is not needed ("n/a
+> because ...") is not held. The check is part of the pre-flight: `preflight.enabled: false` skips
+> it with the rest, and `preflight.unmeetable_criteria: off` skips only this check (default `on`). The in-run plan gate
 > remains as a second net during the transition. Effort is governed by the TICKET-wide `effort_budget_turns` (default
 > **400**, cumulative across executor + repairs + recoveries + resumes); a stop mid-work
 > triggers the autonomous recovery ladder (`recovery_max_attempts`, default **2**:
@@ -514,7 +522,8 @@ profile's additions. The framework's baseline is always inlined. What is kept is
 over in the cascade's order, so the project keeps the last word. Every document that does not
 fit, and every one cut at 8,000 characters, is named in the prompt by the path the agent can
 open it at; `beeverforge explain` shows each document's fate, and `beeverforge doctor` says how
-many a blank card's brief keeps.
+many a blank card's brief keeps. The sizer reads the project's guidelines under the same budget,
+whichever harness judges (`techlead`).
 
 If your corpus does not fit, the budget is not the only answer: a long record that the agent
 needs only when a change touches its area reads better as an **architecture** document, indexed
@@ -523,13 +532,21 @@ and opened on demand, than as a constraint that crowds out the newer ones.
 **A guideline is a path inside the repository** (#329). The manifest lives in the repository
 the agent edits, and each guideline is inlined into the prompt, so an entry is resolved and must
 stay inside the checkout: an absolute path, one that climbs out with `..`, or a link that points
-out of the repository is **refused**. The job's log names each refused entry, and
+out of the repository is **refused**. The prompt and the job's log name each entry that is
+refused, missing, not readable as UTF-8 or not openable by the worker, and why; the pass runs
+without it, and
 `beeverforge doctor` fails the project on its `guidelines` line before the first job: it resolves
 each entry in the project's checkout by the job's own rule, links followed, so a guideline
 committed as a link out of the repository fails there too. Where no checkout can be resolved,
 the line reads the manifest's text and says so, and a link is then left to the job (#350). An
 organisation's central standards belong in `BEEVERFORGE_GUIDELINES_DIR`, the operator's setting
 (see `docs/reference/configuration.md`), not in a path the manifest points out to.
+
+**A job reads the rules from the commit it started from** (#5): the decision records, the
+guidelines, the files a profile names and the size rule, for every pass and for the review. A
+merge on the base branch reaches the next job even while the operator's clone lags behind it, and
+a change cannot rewrite the rule it is checked against. A rule file that is not committed is not
+read. `beeverforge explain` and `beeverforge doctor` read the checkout as it is on disk.
 
 #### `knowledge_map` — the generated module map (opt-in, OFF by default)
 
@@ -625,6 +642,24 @@ project's own, in the registry and never the manifest (the agent edits the manif
 - **Where it is said:** the floor read (`/api/floor`, `per_project.<project>.lane`) carries the
   lane, how many run, the card each waiting card waits behind and the parked cards that hold the
   lane.
+- **What more lanes would give, read from the history.** Before raising a project's `lane`, its
+  panel and `beeverforge autonomy <project> [--json]` (the `lane_history` block, from one function
+  `observability/lane_history.py::reading`) say what a second and a third lane would have given,
+  from the repository's history alone: the last 150 first-parent changes of the base branch, with
+  dependency and translation bot changes, empty changes and changes of more than 40 files left
+  out, and a hot path a file changed in at least 10% of them. The reading is deterministic, calls
+  no model, works for any language and runs no command from the repository. It reads the base
+  branch (a named one, else `origin/HEAD`, else `main` or `master`; `HEAD` only when the repository
+  names no default branch) from a checkout already on disk and never fetches a repository. It says
+  in plain words
+  how many neighbouring pairs share a file, how often a second lane would have waited on the change
+  before it and how often a third lane would have waited on one of the two before it, with hot
+  paths left out too. A history shorter than the configured minimum (40 changes by default), or one
+  that cannot be read, says so in the project's language and is never an error. Each number is a deployment setting with the
+  script's default: `BEEVERFORGE_LANE_HISTORY_CHANGES` (`150`),
+  `BEEVERFORGE_LANE_HISTORY_LOOK_BACK` (`400`), `BEEVERFORGE_LANE_HISTORY_MAX_FILES` (`40`),
+  `BEEVERFORGE_LANE_HISTORY_MIN_CHANGES` (`40`) and `BEEVERFORGE_LANE_HOT_SHARE` (`0.10`). A
+  project with one lane runs exactly as it did: no factory path reads the history.
 
 ### Cards that touch the same files wait: `hold_overlap`
 

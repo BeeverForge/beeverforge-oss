@@ -481,6 +481,12 @@ RUN set -eu; \
 # "works in preflight, breaks in execute" bugs.
 RUN npm install -g @anthropic-ai/claude-code@2.1.328
 
+# NO BUNDLED `tar` WITH A KNOWN HIGH FLAW THAT HAS A FIX npm CAN USE (#905): npm carries a copy of
+# its own, and a harness in the toolbox copied above may. The script replaces the old ones and fails
+# the build if one is left, so it runs after the last npm install.
+COPY docker/replace-bundled-tar.sh /tmp/replace-bundled-tar.sh
+RUN sh /tmp/replace-bundled-tar.sh / && rm /tmp/replace-bundled-tar.sh
+
 # THE PRODUCT'S SEARCH BY MEANING, OUT OF THE BOX (#337). The local embedding row loads a model from
 # a folder and never downloads one (`adapters/embed/local.py`), so the published image carries it:
 # fetched HERE, at build time, at a pinned revision, and refused unless each of its three files'

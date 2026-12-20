@@ -451,6 +451,7 @@ def cost_dashboard(project: str | None = None, table_name: str | None = None, *,
     empty, as it always has; the autonomy block does not inherit that: "no card measured yet"
     over a store nobody could read is a claim about the factory nobody checked, so the block
     says the store would not answer instead (`autonomy.unread`)."""
+    from beeverforge.observability import lane_history
     from beeverforge.observability.autonomy import autonomy, unread
 
     failed: Exception | None = None
@@ -463,8 +464,11 @@ def cost_dashboard(project: str | None = None, table_name: str | None = None, *,
     chosen = payload["project"]
     language = language_of(chosen) if (language_of is not None and chosen) else None
     payload["product"]["said"] = {"labels": product_labels(language)}
-    payload["autonomy"] = (unread(chosen, failed, language=language) if failed is not None
-                           else autonomy(records, chosen, language=language))
+    history_reading = lane_history.reading(chosen or "", language=language)
+    payload["autonomy"] = (unread(chosen, failed, language=language, lane_history=history_reading)
+                           if failed is not None
+                           else autonomy(records, chosen, language=language,
+                                         lane_history=history_reading))
     payload["readiness"] = readiness_block(records, chosen, failed=failed)
     return payload
 

@@ -207,8 +207,9 @@ MUTATIONS = [
 
     ("the worktree box leases a resume on nothing, so its push is refused over its own start",
      WORKTREE,
-     '                lease = _tip(repo_path, f"refs/remotes/origin/{branch}")\n',
-     "",
+     # RE-PINNED 2026-12-19 (#400): the fetch runs in the host's own repository and answers the tip
+     "                start, lease = self._tracked(repo_path, branch, tip), tip\n",
+     "                start = self._tracked(repo_path, branch, tip)\n",
      PUSH),
 
     # RE-PINNED 2026-11-09 (#450): the push and the keep run in `host_push` since #386
