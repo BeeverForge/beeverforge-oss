@@ -294,8 +294,8 @@ def test_a_link_anywhere_is_refused(tmp_path, shape):
     result = handoff.check(source)
 
     assert result.verdict == "refuse", result.as_dict()
-    assert any(f.file == "docs/link.md" and "link" in f.sentence for f in result.findings), \
-        result.as_dict()
+    assert any(f.file == "docs/link.md" and "is a link" in f.sentence
+               for f in result.findings), result.as_dict()
     _one_sentence(result)
 
 
@@ -394,13 +394,14 @@ def test_the_limits_are_constants_of_the_contract_never_settings(tmp_path, monke
 
 @pytest.mark.parametrize("constant, limit", [
     ("MAX_FILES", 1),
-    ("MAX_FILE_BYTES", 20),
+    ("MAX_FILE_BYTES", 2000),
     ("MAX_TOTAL_BYTES", 10),
     ("MAX_PATH_CHARS", 5),
 ])
 def test_a_limit_one_past_is_refused_naming_the_limit(tmp_path, monkeypatch, constant, limit):
     monkeypatch.setattr(handoff, constant, limit)
-    source = _folder(tmp_path / "h")
+    extra = ({"big.md": "x" * (limit + 1)} if constant == "MAX_FILE_BYTES" else {})
+    source = _folder(tmp_path / "h", extra)
 
     result = handoff.check(source)
 
