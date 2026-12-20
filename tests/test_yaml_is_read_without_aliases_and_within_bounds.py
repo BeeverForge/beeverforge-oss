@@ -73,7 +73,7 @@ from beeverforge.onboarding import move_records, preview_infer, preview_propose,
 from beeverforge.onboarding.infer import _load_yaml as _load_pipeline
 from beeverforge.orchestrator import context, explain
 from beeverforge.orchestrator.machine import JobRunner
-from beeverforge.policy import profiles
+from beeverforge.policy import gate_overlay, profiles
 from beeverforge.preflight import _probe_sandbox_image
 from beeverforge.preview.product import _declares_preview, read_docs
 from beeverforge.preview.read import prescan
@@ -456,6 +456,9 @@ READERS: dict[str, Reader] = {
         Reader(lambda tmp, t, mp: JobRunner._preview_shape(
             SimpleNamespace(_protected=(namespace.MANIFEST,), _SHAPE_NAMES=JobRunner._SHAPE_NAMES),
             SimpleNamespace(path=_put(tmp / namespace.MANIFEST, t).parent.parent)), absent=[]),
+    "beeverforge/policy/gate_overlay.py::_parse_document":
+        Reader(lambda tmp, t, mp: _raised(lambda: gate_overlay._parse_document(t),
+                                      yaml.YAMLError)),
     "beeverforge/policy/profiles.py::_read":
         Reader(lambda tmp, t, mp: _raised(lambda: profiles._read(_put(tmp / "bank.yaml", t)),
                                       profiles.ProfileError)),
@@ -521,7 +524,7 @@ NOT_A_FILE: dict[str, str] = {
     "beeverforge/policy/presets.py::load_preset":
         "reads `beeverforge/presets/<stack>.yaml`, a file the package ships, by a name the "
         "manifest's stack picks among the shipped ones",
-    "beeverforge/policy/presets.py::floor_document":
+    "beeverforge/policy/presets.py::shipped_floor_document":
         "reads `beeverforge/org_defaults/floor.yaml`, the floor every deployment inherits, which "
         "ships inside the package",
     "beeverforge/onboarding/preview_propose.py::_scalar":

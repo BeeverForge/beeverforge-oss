@@ -548,6 +548,16 @@ the line reads the manifest's text and says so, and a link is then left to the j
 organisation's central standards belong in `BEEVERFORGE_GUIDELINES_DIR`, the operator's setting
 (see `docs/reference/configuration.md`), not in a path the manifest points out to.
 
+**The quality floor has an operator-owned layer too** (ADR-0058). `BEEVERFORGE_GATE_OVERLAY`
+names a read-only directory containing `gates.yaml` (kind `dir`), or a digest-pinned `.tar.gz`
+(kind `bundle`, `BEEVERFORGE_GATE_OVERLAY_KIND`). Its `validate:` gates are filed under
+`deployment.<role>` and its `protected_paths:` are added to the shipped floor; a shipped advisory
+gate such as `security` may be promoted to blocking with `advisory: false`, and nothing may
+replace, weaken or drop a shipped gate or path. The setting is read from the deployment's
+environment only. Unset, every installation behaves exactly as before; refused, the refusal is
+logged with a `BEEVERFORGE_GATE_OVERLAY_*` code, `beeverforge doctor` reports it on the
+`gate_overlay` line, and workers, the panel and the CLI do not start.
+
 **A job reads the rules from the commit it started from** (#5): the decision records, the
 guidelines, the files a profile names and the size rule, for every pass and for the review. A
 merge on the base branch reaches the next job even while the operator's clone lags behind it, and
