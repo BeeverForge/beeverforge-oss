@@ -46,6 +46,12 @@ Add a **bounded review-repair loop**, modelled on the CI-repair loop:
 3. Still `rejected` after that one attempt → **hand to a human**, exactly as today (no worse
    than the current behaviour — the loop only ever *adds* one autonomous fix chance).
 
+> **Amended 2026-12-19 (#1222, #1250).** A review repair that breaks a gate no longer parks at
+> once: the executor gets one pass from what the gate printed, counted in `repair_max_attempts`
+> with the passes of the build, and the gates run again before the re-review. If a gate is still
+> red, or that budget, the cost ceiling or the effort budget is used up, the job parks and the note
+> names the gate, the failing tests and why no further pass was made.
+
 > **Amended 2026-12-20 (#1300).** A criterion the review reads as not met earns one builder pass
 > with its finding whatever the review mode, not only under `blocking`: the acceptance gate holds
 > the merge for it anyway. What is still not met after it opens for the Tech Lead's pass. Advisory

@@ -432,6 +432,8 @@ def test_validation_hands_on_the_workspace_the_census_will_be_taken_in():
         "sandbox": _Recorder("t::a\n"),
         "_set_state": lambda self, ticket, state: None,
         "_run_validations": lambda self, ws, touched, ticket, **_: [],
+        # what the gates' output is scrubbed of before the journal holds it (#1250)
+        "_in_the_gates_reach": lambda self: (),
     })()
 
     JobRunner._validate(holder, ws, None)

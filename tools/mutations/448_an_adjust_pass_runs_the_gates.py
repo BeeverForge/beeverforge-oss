@@ -35,8 +35,8 @@ MUTATIONS = [
      "                    return as_left(held)\n"),
 
     ("a resume of the hold goes through an agent pass, not back to the merge watch", M,
-     "JobState.ON_HOLD, branch=branch, validations=validations, merge_refused=True)",
-     "JobState.ON_HOLD, branch=branch, validations=validations)"),
+     "branch=branch, validations=validations, merge_refused=True)",
+     "branch=branch, validations=validations)"),
 
     ("a red pass is held without a repair", M,
      "            and attempts < self.manifest.repair_max_attempts\n"
