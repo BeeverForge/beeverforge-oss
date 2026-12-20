@@ -321,6 +321,9 @@ def test_azure_repos_says_which_files_a_change_touched_and_where_each_is_read(mo
 
     class _Client:
         def call(self, method, path, *, params=None, **_kw):
+            if path == "git/pullrequests/9":
+                return {"repository": {"name": "Shop"}, "lastMergeTargetCommit": {"commitId": "b"},
+                        "lastMergeSourceCommit": {"commitId": "h"}}
             assert path.endswith("diffs/commits") and params["$top"], params
             return {"changes": [
                 {"changeType": "add", "item": {"path": "/docs/adr", "isFolder": True}},
@@ -331,9 +334,6 @@ def test_azure_repos_says_which_files_a_change_touched_and_where_each_is_read(mo
                 {"changeType": "delete, sourceRename", "item": {"path": "/docs/o.md"}}]}
 
     monkeypatch.setattr(forge, "_client_for", lambda repo: _Client(), raising=False)
-    monkeypatch.setattr(forge, "_pr", lambda pr, repo="": {
-        "repository": {"name": "Shop"}, "lastMergeTargetCommit": {"commitId": "b"},
-        "lastMergeSourceCommit": {"commitId": "h"}}, raising=False)
 
     found = forges.changed_files_of(forge, pr="https://dev.azure.com/acme/_git/Shop/pullrequest/9")
 
@@ -357,13 +357,15 @@ def test_an_azure_answer_that_left_changes_out_is_no_answer(monkeypatch, caplog)
 
     forge = AzureReposForge.__new__(AzureReposForge)
     forge.repo, forge.organization, forge.project = "Shop", "acme", "Acme One"
-    client = SimpleNamespace(call=lambda *_a, **_k: {
-        "allChangesIncluded": False,
-        "changes": [{"changeType": "add", "item": {"path": "/" + RECORD}}]})
+    def call(method, path, *, params=None, **_kw):
+        if path == "git/pullrequests/9":
+            return {"repository": {"name": "Shop"}, "lastMergeTargetCommit": {"commitId": "b"},
+                    "lastMergeSourceCommit": {"commitId": "h"}}
+        return {"allChangesIncluded": False,
+                "changes": [{"changeType": "add", "item": {"path": "/" + RECORD}}]}
+
+    client = SimpleNamespace(call=call)
     monkeypatch.setattr(forge, "_client_for", lambda repo: client, raising=False)
-    monkeypatch.setattr(forge, "_pr", lambda pr, repo="": {
-        "repository": {"name": "Shop"}, "lastMergeTargetCommit": {"commitId": "b"},
-        "lastMergeSourceCommit": {"commitId": "h"}}, raising=False)
 
     assert forges.changed_files_of(
         forge, pr="https://dev.azure.com/acme/_git/Shop/pullrequest/9") is None

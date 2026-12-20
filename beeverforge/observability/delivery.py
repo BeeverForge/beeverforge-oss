@@ -33,6 +33,7 @@ from datetime import datetime
 from pathlib import Path
 
 from beeverforge.adapters.forge.base import ChangeRequestPage, ReleasePage
+from beeverforge.contracts.forge_capabilities import asked
 from beeverforge.observability import publication
 from beeverforge.observability.publication import PagedRead, PublishedRow, RoundResult
 
@@ -68,8 +69,8 @@ def publish_round(project: str, *, forge: object | None, sink: object, state_dir
     NEVER RAISES for a forge or a sink (`publication.publish_round`)."""
     done = []
     for model, (method, page_type, file) in _PARTS.items():
-        fetch = getattr(forge, method, None)
-        read = None if forge is None or not callable(fetch) else PagedRead(
+        fetch = None if forge is None else asked(forge, method)
+        read = None if fetch is None else PagedRead(
             fetch=fetch, page_type=page_type, row=_row, stamp=lambda i: i.updated_at,
             budgeted=forge, page_cost=getattr(forge, "delivery_page_cost", 1))
         done.append(publication.publish_round(

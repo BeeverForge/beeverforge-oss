@@ -103,7 +103,7 @@ MUTATIONS = [
      "            if pr is None:\n",
      "            if False:\n"),
     ("a forge without a file list is asked for its files and counted unknown", ACTIVITIES,
-     "            if pr and callable(getattr(forge, \"changed_files\", None)):\n",
+     "            if pr and can(forge, \"changed_files\"):\n",
      "            if pr:\n"),
     ("a forge's failure is taken as an empty change", ACTIVITIES,
      "            changed[ref], causes[ref] = None, (step, answered)\n",
