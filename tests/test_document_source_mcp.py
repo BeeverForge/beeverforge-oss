@@ -289,6 +289,16 @@ def test_the_mcp_source_reads_the_named_scopes_as_cited_documents_beside_the_fil
     assert {r.source_uri for r in again.values() if r and r.source_kind == "mcp"} == {
         FINANCE, OPS}, "a second file pass pruned the remote source's records"
 
+    # The file row ALONE, as the event pass calls it, must not prune paths it never read: they
+    # belong to the remote source and stay in the shared index.
+    from beeverforge.adapters.document_source.registry import build_document_source
+    from tests import documents_bed as bed
+
+    build_document_source("file").ingest(project, root=tree, reader=bed.StubReader(), terms=())
+    alone = _records(key)
+    assert {r.source_uri for r in alone.values() if r and r.source_kind == "mcp"} == {
+        FINANCE, OPS}, "the file source pruned the remote source's records from the index"
+
 
 def test_the_mcp_listing_paginates_and_reads_every_named_scope(tmp_path, monkeypatch):
     pages = [
