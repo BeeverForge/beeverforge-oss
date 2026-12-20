@@ -208,7 +208,8 @@ amendment, not a reversal: the agent still repairs every red build the step does
   required reads in the gap was not measured.
 - **GitHub Enterprise Server never reaches the re-run.** `_ACTIONS_RUN` matches `github.com` run
   links only, so `failed_ci_logs` reads `""` there and the #184 gate holds for a person before the
-  rule is asked, as it did before this amendment.
+  rule is asked, as it did before this amendment. *(No longer true since #163: a run link is read
+  against the host the deployment talks to. Proven with a stand-in for `gh`, not on a Server.)*
 
 Proven by fakes over the activity, the seam and the GitHub row (the GitHub row's `gh` argv
 included), and by the measurement above against the real `gh`. It has not been run end to end on a
