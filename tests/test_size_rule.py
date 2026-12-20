@@ -105,7 +105,7 @@ def test_the_sizer_prompt_is_unchanged_without_a_rule_and_drops_the_conflict_wit
 #: with no word about rules (#1146). Re-pinned when the sizer's own instructions change, last
 #: for what the rehearsal may call missing (#1241): material, a dependency, a criterion nothing
 #: can prove — and a detail the builder settles, which is a decision.
-_SIZER_BEFORE = "fde16546bbf79ed3e5ca96570804bccadfe77b977b73ffeb1c0b05b2862ae50f"
+_SIZER_BEFORE = "b12ad474d5d382ae4b2a924019762932ddfe96547f2b0280c96ffcbc9ca3ff78"
 
 
 def test_the_sizer_prompt_is_byte_identical_with_no_rule():

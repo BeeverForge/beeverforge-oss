@@ -217,7 +217,7 @@ def test_every_state_and_event_is_either_driven_through_the_door_or_refused(even
         # (amended 2026-12-13, 2026-12-15): the record is the whole of each
         assert ports.calls or event in (CardEvent.PICKED_UP, CardEvent.INSTRUCTED,
                                         CardEvent.AMENDED, CardEvent.HELD_BEHIND,
-                                        CardEvent.HOLD_LIFTED), (
+                                        CardEvent.HOLD_LIFTED, CardEvent.SIZED), (
             "an allowed transition wrote nothing")
     else:
         assert not moved.ok and moved.refused, "a refused transition said nothing"
@@ -709,8 +709,8 @@ def test_a_promise_moves_nothing_and_opens_the_promise_it_carries():
     # says who and why. AND A WAIT BEHIND ANOTHER CARD ON A SERIAL PATH, AND ITS END (#1323): the
     # facts name the card and the path, and the card stays in the queue
     follows = {CardEvent.PROMISED: (Loops("open"),), CardEvent.PICKED_UP: (),
-               CardEvent.INSTRUCTED: (), CardEvent.AMENDED: (), CardEvent.HELD_BEHIND: (),
-               CardEvent.HOLD_LIFTED: ()}
+               CardEvent.SIZED: (), CardEvent.INSTRUCTED: (), CardEvent.AMENDED: (),
+               CardEvent.HELD_BEHIND: (), CardEvent.HOLD_LIFTED: ()}
     assert MOVES_NOTHING == frozenset(follows)
     for event in MOVES_NOTHING:
         row = consequences(event, {"owed": {"subject": "7"}})
