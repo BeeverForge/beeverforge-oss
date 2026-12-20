@@ -46,6 +46,10 @@ MetricKind = Literal["agent_run", "job", "product_sweep", "techlead_watch", "age
                      # acceptance, newest wins — read by the merge gate, the panel and the
                      # tech-lead, never an unsealed field of the job (`product/accept.py`).
                      "card_accepted",
+                     # A requirement's acceptance record (`product/requirement_acceptance.py`):
+                     # the requirement, the revision of its file accepted, who and when — one
+                     # row per status change, newest wins, keyed by the product.
+                     "requirement_accepted",
                      # People registered by invitation, their invitations and sessions — the
                      # local identity row's durable half (`identity/people.py`, #33). Under one
                      # deployment-wide key, not a project's.

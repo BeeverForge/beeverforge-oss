@@ -17,7 +17,7 @@ import pytest
 
 from beeverforge.contracts.product import ProductConfig
 from beeverforge.contracts.project import Project
-from beeverforge.product import load_corpus, requirement_acceptance
+from beeverforge.product import authoring, load_corpus, requirement_acceptance
 from beeverforge.product.authoring import accept_requirement, drop_requirement, render_requirement
 from beeverforge.product.config import ProductLink
 from beeverforge.product.corpus import (
@@ -66,8 +66,8 @@ def _draft(**kw) -> RequirementDraft:
 
 
 def _rendered(number: int = 7, *, status: str = "proposed", asked_by: str = "Alice",
-              date: str = "2026-09-01") -> str:
-    draft = _draft()
+              date: str = "2026-09-01", title: str = "Pacote de fecho") -> str:
+    draft = _draft(title=title)
     text = render_requirement(draft, number=number, asked_by=asked_by, date=date)
     return text.replace("- **Status:** proposed", f"- **Status:** {status}")
 
@@ -269,9 +269,11 @@ def test_a_record_that_could_not_be_written_says_the_file_was_written_and_is_not
     assert "file" in res.detail and "record" in res.detail, res.detail
     assert "**Status:** accepted" in _file_on_main(origin)
     assert 7 not in requirement_acceptance.read(PRODUCT)
-    after = load_corpus(origin / "requirements", product=PRODUCT)
-    assert after.by_number(7).status == PROPOSED
-    assert "status-disagrees-with-record" in _codes(after)
+    after, findings = parse_requirement(
+        Path("0007-pacote-de-fecho.md"), _file_on_main(origin),
+        acceptances=requirement_acceptance.read(PRODUCT))
+    assert after.status == PROPOSED
+    assert "status-disagrees-with-record" in {f.code for f in findings}
 
 
 def test_a_module_acceptance_is_recorded_and_a_fresh_read_of_the_corpus_sees_it(
@@ -313,6 +315,42 @@ def test_dropping_an_accepted_requirement_records_the_drop_and_the_corpus_reads_
     assert record.status == DROPPED
     loaded = load_corpus(origin / "requirements", product=PRODUCT).by_number(7)
     assert loaded.status == DROPPED and loaded.is_promise is False
+
+
+def test_superseding_an_accepted_requirement_records_the_replacement(tmp_path, store):
+    old_path = "requirements/0008-pacote-antigo.md"
+    origin = _repo(tmp_path, {
+        PATH: _rendered(7),
+        old_path: _rendered(8, title="Pacote antigo"),
+    })
+    _migrated(origin / "requirements")
+    assert accept_requirement(language="en", docs_repo=DOCS, clone_url=str(origin),
+                              path=old_path, number=8, accepted_by=ADMIN,
+                              today="2026-10-10").ok is True
+
+    class _DocsForge:
+        def list_branches(self, repo="", *, prefix=""):
+            return ["main"]
+
+        def pr_for_head(self, head, *, repo=""):
+            return ""
+
+    res = authoring.propose_requirement(
+        language="en", docs_repo=DOCS, clone_url=str(origin),
+        draft=_draft(title="Pacote novo", supersedes=[8]), number=9, forge=_DocsForge(),
+        asked_by="ana", date="2026-10-12")
+
+    assert res.ok is True, res.detail
+    record = requirement_acceptance.read(PRODUCT)[8]
+    assert record.status == SUPERSEDED and record.superseded_by == 9
+    assert record.was_accepted is True
+    assert 9 not in requirement_acceptance.read(PRODUCT)
+    retired, findings = parse_requirement(
+        Path("0008-pacote-antigo.md"),
+        _git("show", "main:" + old_path, cwd=origin).stdout,
+        acceptances=requirement_acceptance.read(PRODUCT))
+    assert retired.status == SUPERSEDED and retired.was_accepted is True
+    assert not [f for f in findings if f.code == "status-disagrees-with-record"]
 
 
 # ── 3. the upgrade: existing requirements keep their status, and hand edits are not trusted ─────
@@ -360,6 +398,28 @@ def test_a_hand_edit_of_the_status_line_after_the_upgrade_is_reported_never_trus
     added = load_corpus(folder, product=PRODUCT)
     assert added.by_number(2).status == PROPOSED
     assert "status-disagrees-with-record" in _codes(added)
+
+
+def test_the_product_context_loader_reads_the_corpus_against_its_product(tmp_path, store,
+                                                                           monkeypatch):
+    from beeverforge.product import load_product_context
+    from beeverforge.runtime.repo_cache import RepoCache
+
+    docs = _repo(tmp_path, {
+        ".beeverforge/product.yaml": "product: books\nsources: [acme/books]\n",
+        "requirements/0001-x.md": _rendered(1, status="accepted"),
+    }, name="docs")
+    monkeypatch.setattr("beeverforge.adapters.forge.registry.clone_url_for",
+                        lambda project, repo="", *, token=None: str(docs))
+    project = Project(name="books", repo_path=str(tmp_path / "code"),
+                      tracker={"kind": "github", "repo": "acme/books"},
+                      product=ProductConfig(docs_repo=DOCS))
+    ctx = load_product_context(project, cache=RepoCache(root=tmp_path / "cache"),
+                               source_claim=DOCS)
+
+    assert ctx.available is True
+    assert ctx.corpus.by_number(1).status == ACCEPTED
+    assert requirement_acceptance.read(PRODUCT)[1].status == ACCEPTED
 
 
 def test_an_installation_with_no_metrics_store_behaves_as_before(tmp_path, monkeypatch):
