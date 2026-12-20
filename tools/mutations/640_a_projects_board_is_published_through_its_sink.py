@@ -84,8 +84,8 @@ MUTATIONS = [
      "publish_project(self.project)"),
 
     ("a publication that finds the lock busy is dropped", BOARD,
-     "                dirty.touch()\n",
-     "                pass\n"),
+     "            dirty.touch()\n",
+     "            pass\n"),
 
     ("the holder does not read again for a mark left while it read", BOARD,
      "            if not _take_dirty(dirty):\n                break\n",

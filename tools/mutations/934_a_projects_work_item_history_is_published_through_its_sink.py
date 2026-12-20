@@ -139,8 +139,8 @@ MUTATIONS = [
 
     # re-pinned (#935): the lock and the all-or-nothing round live in the shared round
     ("a round that times out leaves its read running beside the next", PUB,
-     "            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)\n",
-     "            pass\n"),
+     "        held.acquire(timeout=0)\n",
+     "        pass\n"),
 
     ("Jira never says duplicate", "beeverforge/adapters/tracker/jira.py",
      "        if resolution and resolution.casefold() == self.duplicate_resolution.casefold():\n",

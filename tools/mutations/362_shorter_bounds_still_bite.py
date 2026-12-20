@@ -109,7 +109,7 @@ MUTATIONS = [
 
     # ── the product's semaphore: a holder that lets go when told, a 0.25 s rendezvous ───────
     *[("every write of the product proceeds without the semaphore", PRODUCT_SEMAPHORE,
-       '    lock = FileLock(_dir(key) / "semaphore.lock")',
+       '    lock = lock_for(_dir(key) / "semaphore.lock", key=f"product:{key}")',
        '    lock = __import__("types").SimpleNamespace(acquire=lambda **_: None, '
        'release=lambda: None)',
        SEMAPHORE + "::" + case)
@@ -122,8 +122,10 @@ MUTATIONS = [
 
     # ── one checkout at a time: a 0.6 s window for the second process, a 0.2 s lock wait ────
     *[("the key's lock is held per process", CACHE,
-       '    return FileLock(Path(root) / _LOCKS_DIRNAME / f"{key}.lock")',
-       '    return FileLock(Path(root) / _LOCKS_DIRNAME / f"{key}.{os.getpid()}.lock")',
+       '    path = Path(root) / _LOCKS_DIRNAME / f"{key}.lock"\n'
+       '    return lock_for(path, key=f"repo-cache:{path}")',
+       '    path = Path(root) / _LOCKS_DIRNAME / f"{key}.{os.getpid()}.lock"\n'
+       '    return lock_for(path, key=f"repo-cache:{path}")',
        CHECKOUT + f"::test_TODAYS_RUN_a_second_process_waits_for_the_key_the_first_is_changing"
                   f"[{cache}]")
       for cache in ("RepoCache", "SparseRepoCache")],
