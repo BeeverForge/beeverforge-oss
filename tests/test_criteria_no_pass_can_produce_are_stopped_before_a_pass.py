@@ -57,6 +57,7 @@ def test_the_shapes_no_pass_can_produce(text, why):
     # what the factory does is not what a person must do to prove the change
     "A refused clone is reported on the card.",
     "A run that fails is reported on the card.",
+    "The review verdict is reported in the PR description.",
     "When a person confirms the staged card, it is filed.",
 ])
 def test_what_a_pass_can_prove_is_not_refused(text):
@@ -123,6 +124,16 @@ def test_a_childs_entry_is_numbered_within_its_own_list():
     assert "'part 1' — `failure_paths` entry 2 asks for a manual run" in run.trace[0][3]
 
 
+def test_a_childs_release_note_is_checked_for_a_criterion_no_pass_can_produce():
+    run = run_flow(seed_title="Export the list", sizer=_split_into({
+        "criteria": ["the export works"],
+        "release_note": "The report is recorded in the PR description."}))
+
+    assert [v for _, _, v, _ in run.trace] == ["refused"], run.trace
+    assert "`release_note` entry 1 asks for a result recorded in the PR or card" in run.trace[0][3]
+    assert run.tracker.children_of("#101") == []
+
+
 def test_a_child_that_says_what_does_not_apply_is_created():
     run = run_flow(seed_title="Export the list", sizer=_split_into({
         "criteria": ["the export works"],
@@ -136,6 +147,16 @@ def test_the_switch_turns_the_splits_check_off_too():
     run = run_flow(seed_title="Export the list",
                    sizer=_split_sizer(["The report is recorded in the PR description."]),
                    manifest_extra="  unmeetable_criteria: off\n")
+
+    assert len(run.tracker.children_of("#101")) == 2, run.trace
+    assert "refused" not in [v for _, _, v, _ in run.trace], run.trace
+
+
+def test_the_split_reads_the_switch_on_the_workers_own_checkout():
+    run = run_flow(seed_title="Export the list",
+                   sizer=_split_sizer(["The report is recorded in the PR description."]),
+                   manifest_extra="  unmeetable_criteria: off\n",
+                   registered_repo_path="/work/testbed")
 
     assert len(run.tracker.children_of("#101")) == 2, run.trace
     assert "refused" not in [v for _, _, v, _ in run.trace], run.trace

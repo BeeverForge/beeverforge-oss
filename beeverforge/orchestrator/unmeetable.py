@@ -54,9 +54,9 @@ _MANUAL_RUN = re.compile(
 _RESULT = r"(?:result|results|measurement|measurements|timings|evidence|numbers)"
 _IN_THE_PR = r"(?P<at>\b(?:recorded|reported))\s+(?:in|on)\s+(?:the\s+)?(?:pr|pull\s+request)\b"
 #: A RESULT written where a person writes it. "A refused clone is reported on the card" is what the
-#: factory does, and a test proves it: on a card or issue only a result's own words count
+#: factory does, and a test proves it: on a card, a PR or an issue only a result's own words count,
+#: so what the factory itself reports in a PR body is not refused
 _RECORDED = (
-    re.compile(_IN_THE_PR + r"\s+(?:description|body|text)\b", re.IGNORECASE),
     re.compile(r"\b(?:run|runs|result|results|measurement|measurements|timings|evidence|numbers|"
                r"report)\b[^.;\n]{0,80}?" + _IN_THE_PR, re.IGNORECASE),
     re.compile(r"\b" + _RESULT + r"\b[^.;\n]{0,80}?(?P<at>\b(?:recorded|reported))\s+(?:in|on)\s+"

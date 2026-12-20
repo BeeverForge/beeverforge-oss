@@ -1662,7 +1662,8 @@ def _unmeetable_child(children: list) -> str:
         if not isinstance(child, dict):
             continue
         title = str(child.get("title") or f"child {i + 1}").strip()[:80]
-        for key in ("criteria", "upgrade", "failure_paths", "real_conditions", "leftovers"):
+        for key in ("criteria", "upgrade", "failure_paths", "real_conditions", "release_note",
+                    "leftovers"):
             # numbered within its own list, so the number names an entry a person can find
             what = "criterion" if key == "criteria" else f"`{key}` entry"
             for number, text in enumerate((t for t in said_texts(child.get(key)) if t), 1):
@@ -3169,6 +3170,19 @@ def _refuse_a_split(events, project_name: str, issue: str, parent_ref: str, refu
     raise _split_refused(refused)
 
 
+def _the_split_policy_manifest(project, issue):
+    """The project's manifest for a split: read from the registry's path when that is a checkout,
+    else from the worker's own synced clone (on the worker the registry path names no directory)."""
+    from beeverforge.loader import load_manifest  # local: the tests' patch seam
+
+    try:
+        return load_manifest(project)
+    except FileNotFoundError:
+        # a placeholder path names no checkout on this worker: read the synced clone instead
+        repo, _ = _ref_repo(project, issue)
+        return _worker_checkout(project, repo)[1]
+
+
 def _do_split(inp: SplitInput) -> str:
     """Create the children, LINK them to the parent natively, and close it. IDEMPOTENT on two
     levels: (1) DECISION — if the tracker already records native children for this parent, the
@@ -3197,8 +3211,7 @@ def _do_split(inp: SplitInput) -> str:
     tracker = _tracker_for(project)
     events = journal_for(None, live=True)  # live split feed → panel (same card as the sizing)
     try:
-        from beeverforge.loader import load_manifest  # local: the tests' patch seam
-        manifest = load_manifest(project)
+        manifest = _the_split_policy_manifest(project, inp.issue)
         to_todo = manifest.split_to_todo
         check_unmeetable = getattr(getattr(manifest, "preflight", None),
                                    "unmeetable_criteria", "on") != "off"

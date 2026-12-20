@@ -42,6 +42,32 @@ MUTATIONS = [
      "                                   \"unmeetable_criteria\", \"on\") != \"off\"\n",
      "        check_unmeetable = True\n"),
 
+    ("the split reads its policy from a registry path that names no directory on the worker",
+     ACTIVITIES,
+     "    except FileNotFoundError:\n"
+     "        # a placeholder path names no checkout on this worker: read the synced clone instead\n"
+     "        repo, _ = _ref_repo(project, issue)\n"
+     "        return _worker_checkout(project, repo)[1]\n",
+     "    except FileNotFoundError:\n"
+     "        raise\n"),
+
+    ("a child's release note is not checked for a criterion no pass can produce", ACTIVITIES,
+     "        for key in (\"criteria\", \"upgrade\", \"failure_paths\", \"real_conditions\", "
+     "\"release_note\",\n"
+     "                    \"leftovers\"):\n",
+     "        for key in (\"criteria\", \"upgrade\", \"failure_paths\", \"real_conditions\", "
+     "\"leftovers\"):\n"),
+
+    ("what the factory reports in a PR description is a result a person records again",
+     UNMEETABLE,
+     "_RECORDED = (\n"
+     "    re.compile(r\"\\b(?:run|runs|result|results|measurement|measurements|timings|evidence|"
+     "numbers|\"\n",
+     "_RECORDED = (\n"
+     "    re.compile(_IN_THE_PR + r\"\\s+(?:description|body|text)\\b\", re.IGNORECASE),\n"
+     "    re.compile(r\"\\b(?:run|runs|result|results|measurement|measurements|timings|evidence|"
+     "numbers|\"\n"),
+
     ("any mention of a live deployment is a live run again", UNMEETABLE,
      "    _run_on(_LIVE),\n", "    re.compile(_LIVE, re.IGNORECASE),\n"),
 

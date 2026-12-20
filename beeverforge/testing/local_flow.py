@@ -333,7 +333,8 @@ def run_flow(*, seed_title: str, sizer, seed_body: str = "A big bundle of work."
              max_ticks: int = _CASCADE_LIMIT, manifest_extra: str = "",
              files: dict[str, str] | None = None, repeat_splits: bool = False,
              extra_seeds: list[tuple[str, str]] | None = None,
-             code: Callable[[str], object] | None = None) -> FlowRun:
+             code: Callable[[str], object] | None = None,
+             registered_repo_path: str | None = None) -> FlowRun:
     """Drive the REAL pre-flight + split loop offline. Seeds one ticket in TO-DO, then, tick by
     tick (single-line: one ticket at a time in board order), runs `_do_preflight`; on `split`
     runs `_do_split`; on `fit`/degraded closes it as delivered (stub: coded); on `unclear` parks
@@ -366,8 +367,9 @@ def run_flow(*, seed_title: str, sizer, seed_body: str = "A big bundle of work."
 
     # REGISTERED BY THE PATH OF ITS CHECKOUT, as a local project is: the pre-flight reads its own
     # cached clone, and the split reads the project's policy (`split_to_todo`, the switch of the
-    # unmeetable-criteria check) from the manifest at this path, as it does on a deployment
-    project = Project(name="testbed", repo_path=str(origin),
+    # unmeetable-criteria check) from the manifest at this path, as it does on a deployment.
+    # `registered_repo_path` is a worker's placeholder, which names no checkout.
+    project = Project(name="testbed", repo_path=registered_repo_path or str(origin),
                       tracker=ProviderRef(kind="github", repo="testbed/app"))
     with ExitStack() as st:
         st.enter_context(mock.patch.object(acts, "_tracker_for", lambda p: tracker))
