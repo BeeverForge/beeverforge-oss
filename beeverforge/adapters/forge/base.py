@@ -12,6 +12,7 @@ import logging
 import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Literal, Protocol, runtime_checkable
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -1174,6 +1175,22 @@ def branch_protection_of(forge: object, branch: str, *, repo: str = "") -> Branc
                  str(exc)[:160])
         return None
     return said if isinstance(said, BranchProtection) else None
+
+
+def unread_checks_of(forge: object, checkout: Path | None) -> str:
+    """What `forge`'s credential may not read of the checks of the repository in `checkout`, as
+    one sentence with its cost and its remedy, or "" (#963): nothing is missing, it could not be
+    told, or the row has nothing to say. The words are the row's."""
+    ask = getattr(forge, "unread_checks", None)
+    if not callable(ask) or checkout is None:
+        return ""
+    try:
+        said = ask(checkout)
+    except Exception as exc:  # noqa: BLE001 — a diagnostic, never the caller's failure
+        log.info("%s could not tell which checks it may not read (%s)", type(forge).__name__,
+                 str(exc)[:160])
+        return ""
+    return said if isinstance(said, str) else ""
 
 
 def credential_permissions_of(forge: object) -> frozenset[str] | None:

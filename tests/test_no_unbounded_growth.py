@@ -232,6 +232,8 @@ _CACHES = {
     ("beeverforge/plugins.py", "_REPORTED_FORMER"):
         "one per installed distribution declaring rows under `openfactory.adapters` — bounded by "
         "what is installed, never by traffic",
+    # #963 — the pull requests the worker already said it about: an App may not read Actions.
+    ("beeverforge/adapters/forge/github.py", "_SAID_NO_ACTIONS_READ"): "BoundedDict(1000)",
     # #373 — one refresh machinery per machine identity the registry declares.
     ("beeverforge/adapters/azure_devops.py", "_WORKLOAD"):
         "one per identity client id a registry axis declares (the machine's own under '') — "
