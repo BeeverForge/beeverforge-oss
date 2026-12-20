@@ -176,10 +176,8 @@ MUTATIONS = [
 
     ("…or for somebody who may not act, who then hears no from the worker minutes later",
      CATALOG,
-     "    if not await asyncio.to_thread(lambda: may_act(proj, by.id, via=via)):\n"
-     "        return refused(DENIED, unauthorized_message(proj), project=proj.name, number=num)",
-     "    if False:\n"
-     "        return refused(DENIED, unauthorized_message(proj), project=proj.name, number=num)"),
+     '    denied = _needs_product_owner(by, proj, doing="breaking a requirement down")\n    if denied is not None:\n        return denied\n',
+     '    denied = None\n    if denied is not None:\n        return denied\n'),
 
     ("…or for a requirement nobody confirmed, which is not a promise to build from",
      CATALOG, "    if not requirement.is_promise:\n        return refused(INVALID, _not_a_promise(",

@@ -93,10 +93,8 @@ MUTATIONS = [
 
     # ── who may send a card back, and the gate's word ────────────────────────────────────────
     ("an operator on the product view is refused the pass the floor lets them send", CATALOG,
-     "    # the floor — a product-scoped credential never is\n"
-     "    vouched = bool(by.admin) and by.may_enter(FLOOR)\n",
-     "    # the floor — a product-scoped credential never is\n"
-     "    vouched = False\n"),
+     '    # the floor — a product-scoped credential never is\n    vouched = by.has_role("operator") and by.may_enter(FLOOR)\n',
+     '    # the floor — a product-scoped credential never is\n    vouched = False\n'),
     ("the card's own requester is not admitted", MODULE,
      "                or self.asked_for(number, actor))\n",
      "                or False)\n"),

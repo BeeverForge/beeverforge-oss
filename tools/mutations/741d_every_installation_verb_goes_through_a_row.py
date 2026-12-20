@@ -368,10 +368,8 @@ MUTATIONS = [
 
     # ── 6. the door is perform ──────────────────────────────────────────────────────────────────
     ("the shell runs its rows without `perform` — no question of who acts, no audit line", CLI,
-     "    return asyncio.run(act_layer.perform(\n"
-     '        name, by=act_layer.Actor(id=who, display=who, via="cli", admin=True), **params))\n',
-     "    return asyncio.run(act_layer.CATALOG[name].run(\n"
-     '        by=act_layer.Actor(id=who, display=who, via="cli", admin=True), **params))\n',
+     '    return asyncio.run(act_layer.perform(name, by=_cli_actor(who), **params))\n',
+     '    return asyncio.run(act_layer.CATALOG[name].run(by=_cli_actor(who), **params))\n',
      TWIN),
 
     # ── 7. the catalogue says whose a row is ────────────────────────────────────────────────────
