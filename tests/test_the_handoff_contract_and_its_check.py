@@ -358,7 +358,7 @@ def test_a_duplicate_member_in_a_zip_is_refused(tmp_path):
     result = handoff.check(source)
 
     assert result.verdict == "refuse", result.as_dict()
-    assert any("twice" in f.sentence for f in result.findings), result.as_dict()
+    assert any("more than once" in f.sentence for f in result.findings), result.as_dict()
 
 
 def test_a_missing_manifest_is_refused_by_file(tmp_path):
