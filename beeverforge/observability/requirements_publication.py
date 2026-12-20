@@ -301,8 +301,6 @@ def publish_project(project, *, after_action: bool = False, sink: object | None 
         from beeverforge.paths import project_memory_dir
 
         sink = deployment_metrics_sink() if sink is None else sink
-        if not publication.takes(sink, MODEL):
-            return RoundResult(name, said=f"the sink does not take {MODEL}")
         cfg = getattr(project, "product", None)
         if cfg is None or not getattr(cfg, "enabled", True):
             return RoundResult(name, said="this project has no product role; nothing is "
