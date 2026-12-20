@@ -246,7 +246,7 @@ def _the_row(monkeypatch, record, *, admin=True):
     monkeypatch.setattr(catalog, "_forge_and_manifest", lambda name: (None, None, forge))
     monkeypatch.setattr(catalog, "_preview_rebuild", rebuild)
     monkeypatch.setattr(module, "may_act", lambda project, user, via="api": admin and user == "ana")
-    ana = Actor(id="ana", display="ana", via="test", admin=True)
+    ana = Actor(id="ana", display="ana", via="test", admin=admin)
     out = asyncio.run(catalog._preview_own_shape(project="acme", unit="12", by=ana))
     return out, allowed, told, rebuilt
 

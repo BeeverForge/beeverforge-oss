@@ -2390,12 +2390,12 @@ def test_every_reason_is_in_the_vocabulary():
 
 def test_a_rows_reasons_are_what_perform_adds_its_own_and_what_it_relays():
     merge = actions.reasons("merge")
-    assert base.NOT_ADMIN in merge and base.BAD_REF in merge
+    assert base.NOT_ROLE in merge and base.BAD_REF in merge
     assert set(catalog.CATALOG["merge"].refuses) <= set(merge)
 
     # a read-only row with no ticket cannot be refused for either
     status = actions.reasons("product_status")
-    assert base.NOT_ADMIN not in status and base.BAD_REF not in status
+    assert base.NOT_ROLE in status and base.BAD_REF not in status
 
     ask = actions.reasons("ask")
     assert set(merge) <= set(ask), "ask hands back merge's refusal, so it can say merge's reasons"
@@ -2424,7 +2424,7 @@ def test_the_catalogue_lists_each_rows_refusal_reasons(client):
     ({"name": "skip", "project": "demo", "issue": "1", "choise": "B"}, "bad_parameters"),
     ({"name": "skip", "project": "demo"}, "bad_parameters"),
     ({"name": "skip", "project": "demo", "issue": "../x"}, "bad_ref"),
-    ({"name": "skip", "project": "demo", "issue": "1", "by": "U9"}, "not_admin"),
+    ({"name": "skip", "project": "demo", "issue": "1", "by": "U9"}, "not_role"),
     ({"name": "product_status", "project": "demo", "by": "scoped"}, "out_of_scope"),
 ])
 async def test_perform_says_why_it_refused_in_a_word_a_program_reads(call, reason, spy):

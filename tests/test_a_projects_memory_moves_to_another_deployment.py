@@ -928,7 +928,7 @@ def test_only_an_operator_moves_a_projects_memory(remembered, row):
     nobody = actions.Actor(id="bob", via="test", admin=False)
     writer = actions.Actor(id="carla", via="test", admin=True, scopes=frozenset({"product"}))
 
-    assert _act(row, who=nobody, **params).data["reason"] == "not_admin"
+    assert _act(row, who=nobody, **params).data["reason"] == "not_role"
     assert _act(row, who=writer, **params).data["reason"] == "out_of_scope"
 
 
