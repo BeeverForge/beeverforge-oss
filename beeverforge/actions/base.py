@@ -29,6 +29,12 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 
 from beeverforge.identity.base import Subject
+from beeverforge.policy.vocabulary import (  # noqa: F401 — re-exported
+    FLOOR,
+    PRODUCT,
+    ROLES,
+    SCOPES,
+)
 
 # ── the codes a front end maps ───────────────────────────────────────────────────────────────────
 #
@@ -78,7 +84,10 @@ OUT_OF_SCOPE = "out_of_scope"
 #: `out_of_scope`, and told apart from it because the remedy differs: a credential of another area
 #: will not do, only the deployment's administrator will
 NOT_THE_INSTALLATIONS = "not_the_installations"
-#: the row needs an admin and the actor is not one
+#: the credential does not hold the role the row declares (ADR-0057 D3); the refusal sentence and
+#: `data["role"]` name the role
+NOT_ROLE = "not_role"
+#: the old word for a missing admin, kept in the vocabulary for callers that still read it
 NOT_ADMIN = "not_admin"
 #: the row needs the project's code and the project started before it (#992): its product has a
 #: context repository and no code repository yet
@@ -102,13 +111,13 @@ ARCHIVE_NEWER = "archive_newer"
 #: checks them. `actions.reasons` narrows it per row: `bad_ref` only for a row that takes an
 #: `issue`, `not_the_installations` only for one that changes the `installation`, `not_admin` only
 #: for one that `needs_admin`, `no_code_yet` only for one that `needs_code` and takes a `project`.
-AROUND_EVERY_ROW = (BAD_PARAMETERS, BAD_REF, OUT_OF_SCOPE, NOT_THE_INSTALLATIONS, NOT_ADMIN,
+AROUND_EVERY_ROW = (BAD_PARAMETERS, BAD_REF, OUT_OF_SCOPE, NOT_THE_INSTALLATIONS, NOT_ROLE,
                     NO_CODE_YET, ENGINE_UNREACHABLE, RAISED, REPORTED_NOTHING)
 
 #: Every reason a refusal may carry. Closed, like `CODES`, so a typo is an error at the refusal
 #: rather than a word no program was told to expect.
-REASONS = frozenset(CODES - {OK}) | {UNKNOWN_ACTION, *AROUND_EVERY_ROW, MEMORY_PRESENT,
-                                     ARCHIVE_MISMATCH, ARCHIVE_NEWER}
+REASONS = (frozenset(CODES - {OK}) | {UNKNOWN_ACTION, *AROUND_EVERY_ROW, MEMORY_PRESENT,
+                                       ARCHIVE_MISMATCH, ARCHIVE_NEWER, NOT_ADMIN})
 
 
 # ── where an action lives, and where a credential may go ─────────────────────────────────────────
@@ -117,16 +126,6 @@ REASONS = frozenset(CODES - {OK}) | {UNKNOWN_ACTION, *AROUND_EVERY_ROW, MEMORY_P
 # the tickets and drop them in TO-DO, fine — but the product role is available ON THE PLATFORM"*.
 # A business analyst writing requirements is not an operator of the floor, and the panel's posture
 # until now was that holding its credential made you both.
-
-#: Jobs, the board, merges, the engine — the operator's console. The default for every row.
-FLOOR = "floor"
-#: The product role: requirements, their drafting, sign-off and withdrawal.
-PRODUCT = "product"
-
-#: Every area a row may declare. A registry rather than a free string, for the reason every other
-#: registry in this codebase exists: a typo'd scope would otherwise be an area nobody can reach and
-#: nothing would say so.
-SCOPES = frozenset({FLOOR, PRODUCT})
 
 
 # ── who asked ────────────────────────────────────────────────────────────────────────────────────
@@ -194,10 +193,27 @@ class Actor:
     #: step-up reads the id_token's own `auth_time` from it. NEVER PRINTED: not in `repr`, not in
     #: `str`, not in an audit line.
     credential: str = field(default="", compare=False, repr=False)
+    #: The roles the policy granted this actor (ADR-0057 D3), resolved by `perform` from the
+    #: credential's own row and the project's grants. Empty on a legacy actor: `has_role` falls
+    #: back to its `admin` and `scopes` fields for those callers only.
+    roles: frozenset[str] = field(default_factory=frozenset, compare=False)
 
     def may_enter(self, scope: str) -> bool:
         """Whether this actor may act in `scope`. Unscoped actors may enter anywhere."""
         return self.scopes is None or scope in self.scopes
+
+    def has_role(self, role: str) -> bool:
+        """Whether this actor holds `role`, directly or by implication (ADR-0057 D3)."""
+        from beeverforge.policy.vocabulary import satisfies
+        if self.roles:
+            return any(satisfies(held, role) for held in self.roles)
+        if self.admin:
+            return True
+        if role in ("viewer", "requester") and (self.id or self.scopes is not None):
+            if role == "requester" and self.scopes is not None and PRODUCT not in self.scopes:
+                return False
+            return True
+        return False
 
     def __str__(self) -> str:
         who = self.display or self.id or "anonymous"
@@ -207,7 +223,8 @@ class Actor:
 #: For the paths that genuinely have no subject yet — a scheduled poll, an internal call. Kept as a
 #: named constant rather than `Actor("")` at each site so a grep for it finds every place the
 #: platform acts on nobody's behalf, which is exactly the list C-26 will want.
-SYSTEM = Actor(id="system", display="the factory", via="internal", admin=True)
+SYSTEM = Actor(id="system", display="the factory", via="internal", admin=True,
+               roles=frozenset(ROLES))
 
 
 # ── what comes back ──────────────────────────────────────────────────────────────────────────────
@@ -448,6 +465,10 @@ class ActionSpec:
     #: the area a scoped credential CANNOT reach. Same direction as `needs_admin`'s default: the
     #: forgetful case is the closed one.
     scope: str = FLOOR
+    #: THE LEAST ROLE THAT MAY RUN THIS ROW (ADR-0057 D3). Declared on every row; empty means
+    #: nobody wrote one, and the guard in `test_the_roles_are_the_six_of_the_decision_record.py`
+    #: fails the suite until it is declared.
+    role: str = ""
     #: WHETHER THIS ROW NEEDS THE PROJECT'S CODE (#992). A product may start before its code — a
     #: context repository and no code repository (`contracts.project.before_its_code`) — and on
     #: such a project `perform` refuses a row that needs one, by name and before it runs, rather

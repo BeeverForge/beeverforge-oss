@@ -164,10 +164,8 @@ MUTATIONS = [
      '        if callable(getattr(module, "accept_view", None)):\n',
      "        if False:\n"),
     ("an operator on the product view is refused the yes", CATALOG,
-     "    vouched = bool(by.admin) and by.may_enter(FLOOR)\n"
-     '    # WHERE "IT WENT IN" IS TOLD',
-     "    vouched = False\n"
-     '    # WHERE "IT WENT IN" IS TOLD'),
+     '    vouched = by.has_role("operator") and by.may_enter(FLOOR)\n    # WHERE "IT WENT IN" IS TOLD',
+     '    vouched = False\n    # WHERE "IT WENT IN" IS TOLD'),
     # RE-PINNED 2026-10-11 (#562): the queue's block is drawn beside it
     ("the product card draws no yes", PANEL,
      '${where === "product" ? pvQueueBlock(c) + pvAcceptBlock(c) + pvAdjustBlock(c) : ""}',
