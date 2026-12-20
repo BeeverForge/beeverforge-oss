@@ -14,6 +14,7 @@ the card's change wrote. Only the forge, the tracker and the two models are fake
 
 from __future__ import annotations
 
+import ast
 import sys
 
 import pytest
@@ -33,6 +34,7 @@ from beeverforge.contracts import (
 from beeverforge.observability import InMemoryEventSink
 from beeverforge.product.model import WITHHELD_CREDENTIAL
 from beeverforge.techlead.classify import CODE, PROJECT, REQUIREMENT, classify
+from tests.the_tree_read_once import parsed
 
 # each compares a red gate with the base, in a checkout two workers would share (tests/conftest.py)
 pytestmark = pytest.mark.usefixtures("a_temp_directory_of_its_own")
@@ -573,6 +575,56 @@ def test_the_park_after_a_rebase_names_a_failing_gate_beside_one_that_could_not_
     assert "`test` exited 1" in held.note, held.note
     assert "tests/test_feature.py::test_the_value" in held.note, held.note
     assert held.hold_cause == PROJECT and _read_by_the_job(held) == PROJECT
+
+
+# ── every place that runs the gates ──────────────────────────────────────────────────────────────
+
+#: Every `self._validate(` call in machine.py, by the method that holds it, and whether it is the
+#: read-only call (`only_read=True`, which runs no gate). A new place fails here until it is named
+#: and held to the park that names its gate, its tests and its cause.
+GATE_CALL_SITES = {
+    "run": [False, False],
+    "_the_gates_after": [False],
+    "_the_adjusted_change_passes_its_gates": [False, False],
+    "_auto_merge": [False],
+    "_a_conflict_gets_a_builder_pass": [False],
+    "_repair_a_rebase_that_validated_red": [False],
+    "_decided_again": [True],
+}
+
+
+def _validate_call_sites() -> dict[str, list[bool]]:
+    class Sites(ast.NodeVisitor):
+        def __init__(self) -> None:
+            self.methods: list[str] = []
+            self.sites: dict[str, list[bool]] = {}
+
+        def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> None:
+            self.visit_FunctionDef(node)
+
+        def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
+            self.methods.append(node.name)
+            self.generic_visit(node)
+            self.methods.pop()
+
+        def visit_Call(self, node: ast.Call) -> None:
+            func = node.func
+            if isinstance(func, ast.Attribute) and func.attr == "_validate":
+                only_read = any(
+                    k.arg == "only_read" and isinstance(k.value, ast.Constant)
+                    and k.value.value is True for k in node.keywords)
+                self.sites.setdefault(".".join(self.methods), []).append(only_read)
+            self.generic_visit(node)
+
+    sites = Sites()
+    sites.visit(parsed("beeverforge/orchestrator/machine.py"))
+    return sites.sites
+
+
+def test_every_gate_machine_py_runs_goes_through_a_named_call_site():
+    assert _validate_call_sites() == GATE_CALL_SITES, (
+        "a new `self._validate(` site in machine.py: name its method here and hold its park to "
+        "the gate, the failing tests and the cause")
 
 
 # ── the upgrade ──────────────────────────────────────────────────────────────────────────────────

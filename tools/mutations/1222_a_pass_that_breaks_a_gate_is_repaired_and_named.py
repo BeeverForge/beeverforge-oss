@@ -225,4 +225,11 @@ MUTATIONS = [
      "                return spent, None\n",
      "            if _all_passed(result.validations):\n"
      "                return spent, None\n"),
+
+    # Q1: every place machine.py runs the gates is named, and a new one is caught
+    ("a seventh gate-running method in machine.py goes unnamed", MACHINE,
+     "    def _decided_again(\n",
+     "    def _another_park(self) -> None:\n"
+     "        self._validate(None, None)\n\n"
+     "    def _decided_again(\n"),
 ]
