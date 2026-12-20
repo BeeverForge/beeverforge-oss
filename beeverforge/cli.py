@@ -3750,6 +3750,8 @@ def people_invite(
                                                           "to the product surface"),
     board: bool = typer.Option(False, "--board", help="DEPRECATED for one release: scope them to "
                                                       "the board"),
+    projects: str = typer.Option("", "--projects", help="the projects to confine them to — one "
+                                                        "name, or names separated by commas"),
     by: str = typer.Option(None, "--by", hidden=True, help="gone: the login that runs it vouches"),
 ) -> None:
     """Issue a one-time registration link. Printed ONCE; the store keeps only its hash.
@@ -3776,7 +3778,8 @@ def people_invite(
         typer.echo("people invite: --product and --board are deprecated for one release.",
                    err=True)
     outcome = _perform("people_invite", person=person, display=display,
-                       product="yes" if product else "", board="yes" if board else "")
+                       product="yes" if product else "", board="yes" if board else "",
+                       projects=projects)
     if not outcome.ok:
         typer.echo(f"people invite: {outcome.message}", err=True)
         raise typer.Exit(code=1)

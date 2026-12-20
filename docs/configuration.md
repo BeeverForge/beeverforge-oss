@@ -149,6 +149,16 @@ ARM/Graviton). Defined in `infra/terraform/panel_apprunner.tf`, OFF by default.
     role, and an uncovered subject to `admin`. A panel credential keeps its product-area reads and
     gains no product-owner write; the CLI is the break-glass path. Role names also work in
     `BEEVERFORGE_OIDC_GROUPS` (`eng-leads=operator,release-board=approver`).
+    **Confinement to projects (ADR-0057 D3).** A credential can be confined to named projects: a
+    `project:<name>` group confines its holder to that project, several are their union, and none is
+    unconfined. Only the deployment confines: `BEEVERFORGE_OIDC_GROUPS` may repeat a provider group
+    to map it to several platform groups (`eng=operator,eng=project:alpha`), a provider group named
+    `project:…` is dropped and logged, `beeverforge people invite <id> --projects alpha,beta` (or
+    `people_invite`'s `projects`) issues a confined invitation, and local token rows are unchanged.
+    Confinement only narrows: an act stays on its projects, a project outside is answered as
+    unregistered, a row naming no project or changing the installation is refused, each list
+    answers its projects only (`{items, confined_to}` when confined), and the floor, budget,
+    health, streams and sockets answer 403 `confined`. An upgrade confines nobody.
   - **`BEEVERFORGE_PRODUCT_TOKENS` / `BEEVERFORGE_PRODUCT_TOKEN` — a credential that is NOT an operator's** (the `requester` role).
     Same two shapes as above, for somebody who writes requirements and does not run the floor —
     a business analyst, typically. A caller presenting one may use the five product actions
@@ -205,7 +215,7 @@ ARM/Graviton). Defined in `infra/terraform/panel_apprunner.tf`, OFF by default.
     typed `ended` event once it is revoked, expired or no longer allowed their path.
     `--product` scopes them to the product surface, exactly as a
     `BEEVERFORGE_PRODUCT_TOKENS` row would, and `--board` (both deprecated for one minor release)
-    to the board, as an `BEEVERFORGE_BOARD_TOKENS` row would (an invitation with neither is the administrator's); `beeverforge people list` shows who is registered and
+    to the board, as an `BEEVERFORGE_BOARD_TOKENS` row would (an invitation with neither is the administrator's); `--projects alpha,beta` confines them to those projects besides; `beeverforge people list` shows who is registered and
     which links are still open (a link lasts 7 days, a session 30). `beeverforge people revoke
     <id>` (the `people_revoke` action) takes a person off again — their registration, every
     session they hold and any link still open for them — and refuses the last person registered
@@ -232,7 +242,7 @@ ARM/Graviton). Defined in `infra/terraform/panel_apprunner.tf`, OFF by default.
     BEEVERFORGE_OIDC_CLIENT_ID=<the client id the provider issued>
     BEEVERFORGE_OIDC_CLIENT_SECRET=<its secret — optional; a public client uses PKCE alone>
     BEEVERFORGE_OIDC_REDIRECT_URL=https://<panel>/auth/callback   # set it behind a TLS-terminating proxy
-    BEEVERFORGE_OIDC_GROUPS="BF-Product=product"                   # <provider group>=<platform group>, comma-separated
+    BEEVERFORGE_OIDC_GROUPS="BF-Product=product,eng=operator,eng=project:alpha"   # <provider group>=<platform group>, repeated left maps one-to-many
     ```
 
     The panel sends a browser with no credential to `/auth/login`; the provider's `id_token`
@@ -248,6 +258,10 @@ ARM/Graviton). Defined in `infra/terraform/panel_apprunner.tf`, OFF by default.
     directly — **which means a group name the provider emits can match an allowlist entry on its
     own**: the map is not the only thing that decides, so read `admins` and `product.admins` as
     lists of *ids or group names* and pick names your directory does not already use by accident.
+    A provider group may be mapped more than once, to several platform groups, and a right-hand
+    `project:<name>` confines its holders to that project (several are their union); a provider
+    group whose own name starts with `project:` is dropped and logged, because only the
+    deployment's map confines anyone.
     A person's id is their `email` claim (`BEEVERFORGE_OIDC_ID_CLAIM` names another;
     `BEEVERFORGE_OIDC_GROUPS_CLAIM` names the groups claim, default `groups`;
     `BEEVERFORGE_OIDC_SCOPES` the scopes asked for, default `openid profile email`). Spell it the

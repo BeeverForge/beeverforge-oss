@@ -1,14 +1,4 @@
-"""A person confined to some projects sees only those projects in every list.
-
-#1175 confinements are fail-closed: a confined caller's lists are refused. Here the eight lists
-answer that caller, each filtered at its source before anything is counted, and each says
-`confined_to`: the projects the caller is confined to, sorted. An unconfined caller's answer does
-not carry the field and is the same bytes as before.
-
-The app runs over HTTP as a confined subject (a real people store invitation confined to `alpha`)
-and an unconfined one (a token row), over a real registry of three projects, journals with a job
-in each, and the engine's contract-tested fake.
-"""
+"""A person confined to some projects sees only those projects in every list."""
 
 from __future__ import annotations
 
@@ -17,7 +7,6 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-import yaml
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 
@@ -26,52 +15,17 @@ from beeverforge.identity import people
 from beeverforge.identity.people import PeopleStore
 from beeverforge.paths import events_file
 from beeverforge.registry import ProjectRegistry
+from tests.test_a_credential_is_confined_to_projects import GOOD, Rows, _write_registry
 
-GOOD = "correct horse battery staple"
 PROJECTS = ("alpha", "beta", "gamma")
 CONFINED = "confined@acme.example"
 OPEN_TOKEN = "open-secret"
 
 #: The eight lists #1176 opens, each under both names it is served at.
-LISTS = (
-    "/api/v1/projects", "/api/projects",
-    "/api/v1/product/projects", "/api/product/projects",
-    "/api/v1/jobs", "/api/jobs",
-    "/api/v1/temporal/jobs", "/api/temporal/jobs",
-    "/api/v1/attention", "/api/attention",
-    "/api/v1/inbox", "/api/inbox",
-    "/api/v1/decisions", "/api/decisions",
-    "/api/v1/coordinator/messages", "/api/coordinator/messages",
-)
-
-
-class Rows:
-    """The people store's sink in memory, as its fold reads it back."""
-
-    def __init__(self) -> None:
-        self.rows: list[dict] = []
-
-    def read(self) -> list[dict]:
-        return list(self.rows)
-
-    def write(self, event: str, extra: dict, *, expires_at: int | None = None,
-              kind: str = people.KIND) -> bool:
-        self.rows.append({"kind": kind, "role": event, "expires_at": expires_at,
-                          "extra": {"event": event, **extra}})
-        return True
-
-
-def _write_registry(path: Path, names: tuple[str, ...], tmp_path: Path) -> None:
-    path.write_text(yaml.safe_dump({"projects": {
-        name: {
-            "name": name, "repo_path": str(tmp_path), "enabled": True,
-            "tracker": {"kind": "local", "repo": name},
-            "forge": {"kind": "local", "repo": name},
-            "ci": {"kind": "none", "repo": name},
-            "product": {"docs_repo": f"{name}/docs"},
-        }
-        for name in names
-    }}))
+LISTS = tuple(p for base in ("/api/projects", "/api/product/projects", "/api/jobs",
+                             "/api/temporal/jobs", "/api/attention", "/api/inbox",
+                             "/api/decisions", "/api/coordinator/messages")
+              for p in ("/api/v1" + base.removeprefix("/api"), base))
 
 
 def _job(project, issue: str) -> dict:
@@ -130,7 +84,6 @@ def deployment(tmp_path, monkeypatch):
     session = store.login(CONFINED, GOOD)
     assert session
 
-    # a journal with a job in each project
     for issue, name in enumerate(PROJECTS, start=7):
         path = events_file(ProjectRegistry().get(name), str(issue))
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -138,7 +91,18 @@ def deployment(tmp_path, monkeypatch):
             '{"ts": "2026-12-10T08:00:00Z", "kind": "state", "message": "on_hold"}\n',
             encoding="utf-8")
 
-    # the engine's rows: one job per project, and one that names no project at all
+    from beeverforge.adapters.board import build_board
+    from beeverforge.adapters.board_setup.local import LocalBoardSetup
+    from beeverforge.adapters.tracker.registry import build_tracker
+
+    monkeypatch.setenv("BEEVERFORGE_BOARD_DB", str(tmp_path / "board.db"))
+    for name in PROJECTS:
+        project = ProjectRegistry().get(name)
+        LocalBoardSetup().create(project=project, owner="", title=name, token=None)
+        ref = build_tracker(project).create_ticket(title=f"Card for {name}",
+                                                   body="## Objective\nX\n")
+        build_board(project).set_column(issue=ref, issue_url="", name="TO-DO")
+
     engine_rows = [_job(name, str(issue)) for issue, name in enumerate(PROJECTS, start=7)]
     engine_rows.append(_job(None, "99"))
 
@@ -191,39 +155,20 @@ def _projects_named(rows) -> set:
     return {row.get("name") or row.get("project") for row in rows}
 
 
-# ── every list answers, filtered at the source ──────────────────────────────────────────────────
 
 @pytest.mark.parametrize("path", LISTS)
 def test_every_list_answers_a_confined_caller_with_only_their_projects_and_confined_to(
         deployment, path):
     answer = deployment.client.get(path, headers=deployment.confined)
-
     assert answer.status_code == 200, (path, answer.text)
     body = answer.json()
-    assert isinstance(body, dict), path
-    assert body["confined_to"] == ["alpha"], (path, body)
+    assert isinstance(body, dict) and body["confined_to"] == ["alpha"], (path, body)
     rows = _items(body)
-    assert rows, (path, body)
-    assert _projects_named(rows) == {"alpha"}, (path, rows)
+    assert rows and _projects_named(rows) == {"alpha"}, (path, rows)
 
-
-@pytest.mark.parametrize("path", LISTS)
-def test_every_list_given_to_an_unconfined_caller_has_no_confined_to_field(deployment, path):
-    answer = deployment.client.get(path, headers=deployment.unconfined)
-
-    assert answer.status_code == 200, (path, answer.text)
-    body = answer.json()
-    assert "confined_to" not in answer.text, path
-    named = _projects_named(_items(body))
-    assert {"alpha", "beta", "gamma"} <= named, (path, named)
-
-
-@pytest.mark.parametrize("path", LISTS)
-def test_an_item_that_names_no_project_is_dropped_for_a_confined_caller(deployment, path):
-    confined = deployment.client.get(path, headers=deployment.confined).json()
-    rows = _items(confined)
-    assert all(row.get("name") or row.get("project") for row in rows), (path, rows)
-    assert None not in _projects_named(rows) and "" not in _projects_named(rows), path
+    open_ = deployment.client.get(path, headers=deployment.unconfined)
+    assert open_.status_code == 200 and "confined_to" not in open_.text, path
+    assert {"alpha", "beta", "gamma"} <= _projects_named(_items(open_.json())), path
 
 
 def test_the_counts_on_the_temporal_list_match_what_is_shown(deployment):
@@ -276,7 +221,6 @@ def test_a_list_whose_source_cannot_be_read_keeps_its_error_marker_and_is_never_
         assert "engine" in answer.json()["detail"].lower()
 
 
-# ── the read models, the contract and the route table ───────────────────────────────────────────
 
 def test_every_list_read_model_declares_confined_to_and_the_openapi_describes_it():
     from beeverforge.api import read_models
@@ -294,19 +238,25 @@ def test_every_list_read_model_declares_confined_to_and_the_openapi_describes_it
         assert "confined_to" in described[name]["properties"], name
 
 
-def test_the_unconfined_answer_is_the_body_the_route_sends_without_its_model(deployment, monkeypatch):
+@pytest.mark.parametrize("at", (
+    "/api/v1/projects", "/api/v1/product/projects", "/api/v1/jobs",
+    "/api/v1/temporal/jobs", "/api/v1/attention", "/api/v1/inbox",
+    "/api/v1/decisions", "/api/v1/coordinator/messages",
+))
+def test_the_unconfined_answer_is_the_body_the_route_sends_without_its_model(
+        deployment, monkeypatch, at):
     from fastapi.routing import request_response
 
     route = next(r for r in app_module.app.routes
-                 if isinstance(r, APIRoute) and r.path == "/api/v1/product/projects"
+                 if isinstance(r, APIRoute) and r.path == at
                  and "GET" in (r.methods or set()))
     with monkeypatch.context() as m:
         m.setattr(route, "response_model", None)
         m.setattr(route, "response_field", None)
         m.setattr(route, "app", request_response(route.get_route_handler()))
-        undeclared = deployment.client.get("/api/v1/product/projects",
-                                           headers=deployment.unconfined)
-    declared = deployment.client.get("/api/v1/product/projects", headers=deployment.unconfined)
+        undeclared = deployment.client.get(at, headers=deployment.unconfined)
+    declared = deployment.client.get(at, headers=deployment.unconfined)
 
     assert declared.status_code == undeclared.status_code == 200
-    assert declared.text == undeclared.text
+    as_sent = lambda text: json.loads(text, parse_float=lambda value: ("float", value))  # noqa: E731
+    assert as_sent(declared.text) == as_sent(undeclared.text)

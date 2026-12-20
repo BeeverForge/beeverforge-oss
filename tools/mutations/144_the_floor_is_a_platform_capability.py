@@ -126,10 +126,9 @@ MUTATIONS = [
     # RE-PINNED 2026-09-19 (#178): the route reads the list from `vocabulary`, which costs no
     # `temporalio`, instead of from `view`, which does. The cut is the same one.
     ("the web layer keeps its own set of attention states again", APP,
-     "    from beeverforge.runtime.temporal.vocabulary import ATTENTION_STATES\n\n"
-     '    journal = list_jobs()\n'
+     '    journal = _journal_jobs(actor)\n'
      '    held = [j for j in journal if j.get("state") in ATTENTION_STATES]',
-     '    journal = list_jobs()\n'
+     '    journal = _journal_jobs(actor)\n'
      '    _ATTENTION = {"on_hold", "needs_refinement", "paused", "blocked", "failed"}\n'
      '    held = [j for j in journal if j.get("state") in _ATTENTION]'),
 

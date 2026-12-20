@@ -63,10 +63,11 @@ MUTATIONS = [
      '    if not found or any(key == "pr" and value for key, value in parse_qsl(query)):',
      "    if not found:"),
     ("the middleware does not hand the gate the query", APP,
-     "_ask_the_gate(request.url.path, _credential_of(request), request.url.query)",
+     "_ask_the_gate(request.url.path, _credential_of(request), request.url.query,\n"
+     "                                  request.method)",
      "_ask_the_gate(request.url.path, _credential_of(request))"),
     ("the gate's thread is not handed the query", APP,
-     "    return await asyncio.to_thread(_gate_verdict, path, credential, query)",
+     "    return await asyncio.to_thread(_gate_verdict, path, credential, query, method)",
      "    return await asyncio.to_thread(_gate_verdict, path, credential)"),
     ("the product owner reads every route under the board's prefix", APP,
      '_PRODUCT_BOARD_READ = re.compile(r"^/api/board/([^/]+)$")',
@@ -80,15 +81,15 @@ MUTATIONS = [
      "    if found.installation and by.scopes is not None:",
      "    if False:"),
     ("an invitation to the board is an administrator's", CATALOG,
-     "                                                   (BOARD_GROUP,) if boarded else ()),",
-     "                                                   ()),"),
+     "    groups = ((PRODUCT_GROUP,) if scoped else (BOARD_GROUP,) if boarded else ())",
+     "    groups = ((PRODUCT_GROUP,) if scoped else () if boarded else ())"),
     ("an invitation to both areas is issued", CATALOG,
      "    if scoped and boarded:\n        return refused(",
      "    if False:\n        return refused("),
     ("the shell drops `--board`", CLI,
      # RE-PINNED (#204): the command goes through `_perform`, as every other verb does
-     'product="yes" if product else "", board="yes" if board else "")',
-     'product="yes" if product else "", board="")'),
+     'board="yes" if board else "",\n                       projects=projects)',
+     'board="",\n                       projects=projects)'),
 
     # 4. the readiness report
     ("a deployment with only board credentials is reported open", READINESS,

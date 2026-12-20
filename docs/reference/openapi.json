@@ -6127,18 +6127,60 @@
         "description": "One narrated update from a tech-lead coordinator (pickup, merge, deploy)."
       },
       "CoordinatorMessagesRead": {
-        "items": {
-          "$ref": "#/components/schemas/CoordinatorMessage"
+        "properties": {
+          "confined_to": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confined To"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CoordinatorMessage"
+            },
+            "type": "array",
+            "title": "Items"
+          }
         },
-        "type": "array",
+        "additionalProperties": true,
+        "type": "object",
         "title": "CoordinatorMessagesRead",
         "description": "`/api/coordinator/messages` — the coordinators' recent narrated updates."
       },
       "DecisionsRead": {
-        "items": {
-          "$ref": "#/components/schemas/ParkedDecision"
+        "properties": {
+          "confined_to": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confined To"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ParkedDecision"
+            },
+            "type": "array",
+            "title": "Items"
+          }
         },
-        "type": "array",
+        "additionalProperties": true,
+        "type": "object",
         "title": "DecisionsRead",
         "description": "`/api/decisions` — every job parked on a person's decision, with its question and options."
       },
@@ -6569,6 +6611,20 @@
               }
             ],
             "title": "Intake"
+          },
+          "confined_to": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confined To"
           }
         },
         "additionalProperties": true,
@@ -7313,10 +7369,31 @@
         "description": "One thing a person must answer, and exactly how to POST the answer.\n\nOf `kind` `unread`, a running job that did not answer, usually because its worker is gone:\nwhether it waits for a person is not known, and there is no `answer`."
       },
       "InboxRead": {
-        "items": {
-          "$ref": "#/components/schemas/InboxItem"
+        "properties": {
+          "confined_to": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confined To"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/InboxItem"
+            },
+            "type": "array",
+            "title": "Items"
+          }
         },
-        "type": "array",
+        "additionalProperties": true,
+        "type": "object",
         "title": "InboxRead",
         "description": "`/api/inbox` — what needs a person right now, in one shape for every channel."
       },
@@ -7450,10 +7527,31 @@
         "description": "One local job, read from its journal (`/api/jobs`, `/api/attention`)."
       },
       "JournalJobs": {
-        "items": {
-          "$ref": "#/components/schemas/JournalJob"
+        "properties": {
+          "confined_to": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confined To"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/JournalJob"
+            },
+            "type": "array",
+            "title": "Items"
+          }
         },
-        "type": "array",
+        "additionalProperties": true,
+        "type": "object",
         "title": "JournalJobs",
         "description": "The local jobs, the most recently updated first."
       },
@@ -8685,10 +8783,31 @@
         "title": "ProductProject"
       },
       "ProductProjectsRead": {
-        "items": {
-          "$ref": "#/components/schemas/ProductProject"
+        "properties": {
+          "confined_to": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confined To"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ProductProject"
+            },
+            "type": "array",
+            "title": "Items"
+          }
         },
-        "type": "array",
+        "additionalProperties": true,
+        "type": "object",
         "title": "ProductProjectsRead",
         "description": "`/api/product/projects` — the projects that have a product role, by name and nothing else."
       },
@@ -9005,12 +9124,33 @@
         "description": "One project this deployment runs: the kind of each axis, its board, whether pickup is on,\nthe labels it picks up first (`pickup_priority`, empty for board order) and its box's verdict\n(`box_prove.health`). `board` is the tracker's board option as the registry holds it, a number\nor a name."
       },
       "ProjectsRead": {
-        "items": {
-          "$ref": "#/components/schemas/ProjectRow"
+        "properties": {
+          "confined_to": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confined To"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ProjectRow"
+            },
+            "type": "array",
+            "title": "Items"
+          }
         },
-        "type": "array",
+        "additionalProperties": true,
+        "type": "object",
         "title": "ProjectsRead",
-        "description": "`/api/projects` — the projects this deployment runs."
+        "description": "`/api/projects` — the projects this deployment runs; `confined_to` when confined."
       },
       "PromoteBody": {
         "properties": {
@@ -11713,6 +11853,20 @@
             ],
             "title": "Roles"
           },
+          "projects": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Projects"
+          },
           "logout": {
             "anyOf": [
               {
@@ -11728,7 +11882,7 @@
         "additionalProperties": true,
         "type": "object",
         "title": "WhoamiRead",
-        "description": "`/api/whoami`. `scopes: None` is unscoped — not `[]`, which is no area at all."
+        "description": "`/api/whoami`. `scopes: None` is unscoped — not `[]`, which is no area at all.\n`projects: None` is unconfined — not `[]`, which reaches no project."
       }
     }
   }

@@ -48,10 +48,10 @@ MUTATIONS = [
 
     ("the attention route reads the engine's list through the engine's module again", APP,
      "    from beeverforge.runtime.temporal.vocabulary import ATTENTION_STATES\n\n"
-     '    journal = list_jobs()\n'
+     '    actor = _request_actor(request)\n    journal = _journal_jobs(actor)\n'
      '    held = [j for j in journal if j.get("state") in ATTENTION_STATES]',
      "    from beeverforge.runtime.temporal.view import ATTENTION_STATES\n\n"
-     '    journal = list_jobs()\n'
+     '    actor = _request_actor(request)\n    journal = _journal_jobs(actor)\n'
      '    held = [j for j in journal if j.get("state") in ATTENTION_STATES]'),
 
     ("the vocabulary module reaches for the engine's client itself", VOCABULARY,

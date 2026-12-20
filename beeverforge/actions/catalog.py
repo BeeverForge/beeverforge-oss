@@ -12192,8 +12192,33 @@ async def _env_apply_impl(*, project: str, by: Actor, yes: object = False,
 
 # ── people: an invitation from the panel (#33) ──────────────────────────────────────────────────
 
+def _invitation_projects(value: object) -> list[str]:
+    """The project names an invitation confines its person to, in order and without repeats."""
+    if value is None or value == "":
+        return []
+    if isinstance(value, str):
+        items: list[object] = value.split(",")
+    elif isinstance(value, list | tuple):
+        items = list(value)
+    else:
+        raise ValueError(f"{value!r} is not a list of project names — pass a list, or project "
+                         f"names separated by commas")
+    out: list[str] = []
+    for item in items:
+        if not isinstance(item, str):
+            raise ValueError(f"{item!r} is not a project name — every project name is text")
+        name = item.strip()
+        if name and name not in out:
+            out.append(name)
+    if not out:
+        raise ValueError("projects names no project — name one project, or leave it out for an "
+                         "unconfined invitation")
+    return out
+
+
 async def _people_invite(*, person: str, by: Actor, display: str = "",
-                         product: object = "", board: object = "") -> Outcome:
+                         product: object = "", board: object = "",
+                         projects: object = None) -> Outcome:
     """Issue a one-time registration link for `person`, vouched for by whoever asked.
 
     THE VOUCHER IS THE ACTOR, and an anonymous actor cannot vouch: a shared-token caller has no
@@ -12212,6 +12237,7 @@ async def _people_invite(*, person: str, by: Actor, display: str = "",
     #741): `perform` asks it for every row that changes the installation, so the rows that came
     after this one cannot forget it."""
     from beeverforge.identity import people as _people
+    from beeverforge.identity.base import PROJECT_GROUP_PREFIX
     from beeverforge.identity.local import BOARD_GROUP, PRODUCT_GROUP
 
     scoped = _said_yes(product) or str(product or "").strip().lower() == "product"
@@ -12220,6 +12246,12 @@ async def _people_invite(*, person: str, by: Actor, display: str = "",
         return refused(INVALID, "an invitation is to the product owner's area or to the board; "
                                 "to both is the administrator's, which is an invitation with "
                                 "neither")
+    try:
+        confined_to = _invitation_projects(projects)
+    except ValueError as exc:
+        return refused(INVALID, f"no invitation was issued — {exc}")
+    groups = ((PRODUCT_GROUP,) if scoped else (BOARD_GROUP,) if boarded else ())
+    groups += tuple(f"{PROJECT_GROUP_PREFIX}{name}" for name in confined_to)
     why = _people.sink_is_durable()
     if why:
         return refused(UNAVAILABLE, why)
@@ -12227,8 +12259,7 @@ async def _people_invite(*, person: str, by: Actor, display: str = "",
 
     try:
         got = _people.PeopleStore().invite(str(person or ""), display=str(display or ""),
-                                           groups=((PRODUCT_GROUP,) if scoped else
-                                                   (BOARD_GROUP,) if boarded else ()),
+                                           groups=groups,
                                            by=(by.id or "").strip())
     except StoreUnreadable as exc:
         # AN INVITATION IS CHECKED AGAINST WHO IS ALREADY REGISTERED, and a store that cannot be
@@ -12244,7 +12275,8 @@ async def _people_invite(*, person: str, by: Actor, display: str = "",
     return done(f"invitation for {invitation.id} issued, vouched for by {invitation.by}; send them "
                 f"the link appended to the panel's address — it registers them once and expires "
                 f"in {days} days", link=link, person=invitation.id, by=invitation.by,
-                expires_at=invitation.expires_at, product=scoped, board=boarded)
+                expires_at=invitation.expires_at, product=scoped, board=boarded,
+                projects=confined_to)
 
 
 async def _people_name(*, person: str, display: str, by: Actor) -> Outcome:
@@ -16498,7 +16530,7 @@ CATALOG: dict[str, ActionSpec] = {
             run=_people_invite,
             refuses=(INVALID, UNAVAILABLE),
             required=("person",),
-            optional=("display", "product", "board"),
+            optional=("display", "product", "board", "projects"),
             installation=True,
             params={
                 "person": "the person's id — an email or a handle, spelled the way a project's "
@@ -16508,6 +16540,8 @@ CATALOG: dict[str, ActionSpec] = {
                            "refused the floor by name",
                 "board": "`yes` to scope them to the board — whoever runs it, refused the "
                          "product owner's area by name",
+                "projects": "the projects to confine them to — one name, a comma-separated list "
+                            "or a list; leave it out for an unconfined person",
             },
         ),
         ActionSpec(
