@@ -678,20 +678,16 @@ def test_a_remote_box_works_under_the_jobs_prefix_and_not_its_own_machines(monke
     assert built == [{"change": 0, "branch_prefix": "feature"}] * 3 + [{}] * 3
 
 
-def test_a_repair_pushes_to_the_branch_the_open_pull_request_follows(tmp_path, monkeypatch):
+def test_a_repair_pushes_to_the_branch_the_open_pull_request_follows(
+        tmp_path, monkeypatch, git_bed):  # noqa: F811
     """On a real repository: the run opens `feature/1`, the setting then changes, and the repair
     of that pull request is a commit on `feature/1`, with no other branch made."""
     from beeverforge.contracts import AgentRunResult
+    from tests import the_git_bed
     from tests.test_walking_skeleton import FakeForge, FakeTracker, _runner
 
-    origin, repo = tmp_path / "origin.git", tmp_path / "repo"
-    subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(origin)], check=True)
-    subprocess.run(["git", "init", "-q", "-b", "main", str(repo)], check=True)
-    (repo / "README.md").write_text("# app\n")
-    for args in (["config", "user.email", "t@t.dev"], ["config", "user.name", "t"],
-                 ["remote", "add", "origin", str(origin)], ["add", "-A"],
-                 ["commit", "-qm", "init"], ["push", "-qu", "origin", "main"]):
-        _git_in(repo, *args)
+    origin = tmp_path / "origin.git"
+    repo = the_git_bed.a_repository_with_an_origin(git_bed, tmp_path)
 
     class _Agent:
         def execute(self, *, sandbox, workspace, context):

@@ -5463,6 +5463,8 @@ class JobWorkflow:
                     # IT SAYS WHAT IT TRIED, where the first try said it was trying
                     await self._say_who_acts(
                         "service.over", detail=silent.detail if silent else "throttled")
+                park_branch = job_branch(params.issue, change=params.change,
+                                         prefix=params.branch_prefix)
                 # TECH-LEAD DIAGNOSIS (ADR-0015): investigate the impediment against the real repo +
                 # ticket and post a humanized HandOff to the ticket AND Slack — so the human gets a
                 # diagnosis, not a raw stderr. Best-effort, generous timeout (clone + a read-only
@@ -5475,8 +5477,7 @@ class JobWorkflow:
                             HoldSyncInput(project=params.project, issue=params.issue,
                                           state=parked.state.value, note=parked.note or "",
                                           pr_url=parked.pr_url or "",
-                                          branch=job_branch(params.issue, change=params.change,
-                                                            prefix=params.branch_prefix),
+                                          branch=park_branch,
                                           # THE WHOLE CAUSE, which `note` is the short sentence
                                           # of: only the input changes, so no new command
                                           failure=parked.failure or "",

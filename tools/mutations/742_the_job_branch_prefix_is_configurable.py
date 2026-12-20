@@ -161,11 +161,9 @@ MUTATIONS = [
      T + "test_the_job_hands_its_prefix_to_the_run_the_repair_the_adjust_and_the_re_review"),
     ("the park names the product's branch",
      "beeverforge/runtime/temporal/workflow.py",
-     "                                          branch=job_branch(params.issue, "
-     "change=params.change,\n"
-     "                                                            prefix=params.branch_prefix),\n",
-     "                                          branch=job_branch(params.issue, "
-     "change=params.change),\n",
+     "                park_branch = job_branch(params.issue, change=params.change,\n"
+     "                                         prefix=params.branch_prefix)\n",
+     "                park_branch = job_branch(params.issue, change=params.change)\n",
      T + "test_a_job_that_parks_hands_its_diagnosis_the_branch_it_works_on"),
     ("a job past its limit names the product's branch",
      "beeverforge/runtime/temporal/workflow.py",
