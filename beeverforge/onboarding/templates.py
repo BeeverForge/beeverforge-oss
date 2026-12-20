@@ -15,6 +15,7 @@ import shutil
 from collections.abc import Iterable
 from pathlib import Path
 
+from beeverforge.adapters.forge.registry import home_of
 from beeverforge.onboarding.infer import TemplateRepository
 
 #: What a pipeline calls a repository (`resources: repositories: type:`) that each forge serves.
@@ -58,7 +59,7 @@ class ProductTemplates:
         """The declared repository `name` is, or "". A BARE NAME IS IN THIS DEPLOYMENT'S AZURE
         PROJECT, whichever side writes it, as Azure reads it: the project has to agree, and where
         nobody can tell it, a bare name is only the same bare name."""
-        _, home = self._azure()
+        _, home = home_of(self.project)
 
         def whole(repo: str) -> str:
             known = self._without_organisation(repo)
@@ -67,21 +68,12 @@ class ProductTemplates:
         wanted = whole(name)
         return next((r for r in self.declared if wanted and whole(r) == wanted), "")
 
-    def _azure(self) -> tuple[str, str]:
-        """The organisation and the project of this deployment's forge, where it is Azure's."""
-        from beeverforge.adapters.azure_devops import coordinates
-
-        if getattr(self.forge, "kind", "") != "azure_devops":
-            return "", ""
-        organization, home = coordinates(self.project, ref=self.forge)
-        return organization.lower(), home.lower()
-
     def _without_organisation(self, repo: str) -> str:
         """`repo` in its one spelling, less this deployment's own organisation: the forge puts
         that in every address itself, and cloned `acme/acme/shop/…` for `acme/shop/templates`."""
         from beeverforge.product.config import normalize_repo
 
-        known, (organization, _) = normalize_repo(repo), self._azure()
+        known, (organization, _) = normalize_repo(repo), home_of(self.project)
         return known.removeprefix(f"{organization}/") if known.count("/") == 2 else known
 
     def _read_the_sources(self) -> None:
@@ -112,7 +104,7 @@ class ProductTemplates:
             return None, f"its `ref: {ref}` is neither a branch nor a tag, which is what this reads"
         if (repo, base) not in self._clones:
             token = forge_token_for(self.project) or deployment_forge_token(self.project)
-            at = self._without_organisation(repo) if self._azure()[0] else repo
+            at = self._without_organisation(repo) if home_of(self.project)[0] else repo
             checkout, why = clone_for_proposal(
                 clone_url=clone_url_for(self.project, at, token=token), base=base)
             self._clones[repo, base] = (checkout, "" if checkout else

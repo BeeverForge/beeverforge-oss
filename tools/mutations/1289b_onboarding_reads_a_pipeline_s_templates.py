@@ -13,6 +13,7 @@ TEST = "tests/test_onboarding_reads_a_pipeline_s_templates.py"
 
 INFER = "beeverforge/onboarding/infer.py"
 READER = "beeverforge/onboarding/templates.py"
+FORGES = "beeverforge/adapters/forge/registry.py"
 ONBOARD = "beeverforge/onboarding/onboard.py"
 
 PROPOSED = TEST + "::test_the_commands_of_a_template_in_another_repository_are_proposed_and_cited"
@@ -103,12 +104,12 @@ MUTATIONS = [
     ("another project's repository of the same name is taken for it", READER,
      "if wanted and whole(r) == wanted), \"\")",
      "if wanted and whole(r).rpartition(\"/\")[2] == wanted.rpartition(\"/\")[2]), \"\")", NAMES),
-    ("the Azure project is read from the forge's options alone", READER,
-     "        organization, home = coordinates(self.project, ref=self.forge)\n",
-     "        organization, home = (str(self.forge.options.get(k) or \"\")\n"
-     "                              for k in (\"organization\", \"project\"))\n", NAMES),
+    ("the Azure project is read from the forge's options alone", FORGES,
+     "    organization, home = coordinates(project, ref=forge)\n",
+     "    organization, home = (str(forge.options.get(k) or \"\")\n"
+     "                          for k in (\"organization\", \"project\"))\n", NAMES),
     ("the organisation is put in the address twice", READER,
-     "            at = self._without_organisation(repo) if self._azure()[0] else repo\n",
+     "            at = self._without_organisation(repo) if home_of(self.project)[0] else repo\n",
      "            at = repo\n",
      TEST + "::test_an_azure_repository_is_cloned_from_where_it_is_however_it_is_declared"),
     ("a repository of another host is asked of this forge", READER,
