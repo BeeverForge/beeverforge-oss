@@ -102,6 +102,7 @@ def _history_query(*, boards: bool) -> str:
             " pageInfo { hasNextPage endCursor }"
             " nodes { number state stateReason createdAt closedAt updatedAt"
             " issueType { name }"
+            " milestone { title }"
             " labels(first: 50) { nodes { name } }"
             " parent { number repository { nameWithOwner } }"
             + items + " } } } }")
@@ -623,6 +624,7 @@ class GitHubIssuesTracker(TrackerAdapter):
             closed_at=(node.get("closedAt") or None) if closed else None,
             closing_reason=(_CLOSING_REASONS.get(str(node.get("stateReason") or "").upper())
                             if closed else None),
+            release=((node.get("milestone") or {}).get("title") or None),
             updated_at=str(node.get("updatedAt") or ""),
         )
 

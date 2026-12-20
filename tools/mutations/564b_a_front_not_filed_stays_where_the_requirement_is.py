@@ -18,6 +18,7 @@ The claims, each a row:
 
 TEST = "tests/test_a_front_not_filed_stays_where_the_requirement_is.py"
 UNFILED = "beeverforge/product/unfiled.py"
+FILED = "beeverforge/product/filed.py"
 ACTIVITIES = "beeverforge/runtime/temporal/activities.py"
 CATALOG = "beeverforge/actions/catalog.py"
 PAGE = "beeverforge/api/panel.html"
@@ -50,12 +51,13 @@ MUTATIONS = [
     # 3. carried by the read
     # RE-PINNED 2026-12-02 (#488): the read hands the grouping each front left out
     # (`unfiled.left_out`), and the count is their number
-    ("the requirements read drops what was left out", CATALOG,
+    # RE-PINNED (#1180): the filed read moved from the action layer into product/filed.py
+    ("the requirements read drops what was left out", FILED,
      "    return (filed_for(tickets, stages, left_out, outcomes),",
      "    return (filed_for(tickets, stages, {}, outcomes),"),
-    ("a ledger that cannot be read costs the whole list", CATALOG,
-     "    except Exception:  # the list stands without the not-filed counts, and the log says why",
-     "    except ArithmeticError:  # the mutant: a ledger error now escapes"),
+    ("a ledger that cannot be read costs the whole list", FILED,
+     "    except Exception:  # noqa: BLE001 — the list stands without the not-filed counts, said",
+     "    except ArithmeticError:  # noqa: BLE001 — the list stands without the not-filed counts, said"),
 
     # 4. shown on the row
     ("the row shows nothing left out", PAGE,
