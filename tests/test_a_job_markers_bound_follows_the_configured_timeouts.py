@@ -1,6 +1,6 @@
 """A job's worktree marker outlasts the longest job the CONFIGURED timeouts allow (#94).
 
-`JOB_MARKER_MAX_AGE` was a fixed day, longer than the default `ACTIVITY_CEILING` (4 h 30 min). An
+`JOB_MARKER_MAX_AGE` was a fixed day, longer than the default `ACTIVITY_CEILING` (4 h 30 then). An
 operator who raises `BEEVERFORGE_AGENT_TIMEOUT` past about 23.5 h made the marker expire while the
 job still ran, and the next sync swapped its `.git`. The bound is now derived from the ceiling: the
 larger of a day and the ceiling plus a margin.

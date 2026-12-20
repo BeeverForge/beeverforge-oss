@@ -192,7 +192,7 @@ def test_the_job_activity_hands_its_result_to_the_start(monkeypatch):
     """`run_job` itself — not a helper nobody calls — asks for the start with the job's result."""
     asked: list = []
 
-    async def returned(fn, label, tick=None, stop=None):
+    async def returned(fn, label, tick=None, stop=None, box=None):
         return OPEN
 
     async def start(project, issue, result):

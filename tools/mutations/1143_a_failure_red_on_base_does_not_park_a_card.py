@@ -97,7 +97,9 @@ MUTATIONS = [
     ("an adjust pass red on the base leaves a merge armed before it standing",
      MACHINE,
      "                if pr_url:\n"
-     "                    self.forge.disable_auto_merge(pr=pr_url)\n"
+     "                    self.forge.disable_auto_merge(pr=pr_url)  # before the stop is asked, as "
+     "above\n"
+     '                    self._unless_stopped("request_reviewers on a red base")\n'
      "                    self.forge.request_reviewers(pr=pr_url, "
      "reviewers=self.manifest.reviewers)\n"
      "                self._emit(ticket, \"note\",\n"

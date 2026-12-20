@@ -330,4 +330,5 @@ class _Forge:
 
 
 def _holder(body: str):
-    return SimpleNamespace(forge=_Forge(body), _cost_on_the_pr=0.0, _reported_cost=lambda: None)
+    return SimpleNamespace(forge=_Forge(body), _cost_on_the_pr=0.0, _reported_cost=lambda: None,
+                           _unless_stopped=lambda step: None)

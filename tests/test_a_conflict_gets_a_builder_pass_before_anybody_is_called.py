@@ -570,6 +570,49 @@ class Limited(Builder):
         return AgentRunResult(ok=False, pause_reason="rate_limit", resume_handle="a-session")
 
 
+class WritesANewFileAndPauses(Builder):
+    """A repair that writes a file of its own and meets the usage limit."""
+
+    def repair(self, *, sandbox, workspace, context, failure_log):
+        (workspace.path / "extra.py").write_text("NEW = 1\n")
+        return AgentRunResult(ok=False, pause_reason="rate_limit", resume_handle="a-session")
+
+
+def test_a_timed_out_keep_after_a_paused_conflict_pass_does_not_drop_what_the_pause_kept(
+        tmp_path, world, monkeypatch):
+    """The pause puts the tree back before pushing its new file; a keep arriving during it must
+    not put the tree back again, because the new file was tracked by then and the reset would
+    drop it."""
+    stop = Stop()
+    runner, box, forge, _, origin = the_job(
+        tmp_path, world, base_files={"shared.py": THE_BASES},
+        builder=WritesANewFileAndPauses())
+    runner.hears(stop)
+    put_back, commit = merge_conflict.put_back, runner._commit
+    armed = []
+
+    def time_out(sandbox, ws, tip):
+        ok = put_back(sandbox, ws, tip)
+        if ok:
+            armed.append(True)
+        return ok
+
+    def commit_then_time_out(ws, ticket, **kw):
+        commit(ws, ticket, **kw)
+        if armed:
+            armed.clear()
+            stop.request("this attempt ran past its time limit", keep=True)
+
+    monkeypatch.setattr(merge_conflict, "put_back", time_out)
+    monkeypatch.setattr(runner, "_commit", commit_then_time_out)
+
+    with pytest.raises(JobStopped):
+        runner.run("#41")
+
+    assert not forge.merged
+    assert "extra.py" in _git("ls-tree", "--name-only", _branch_tip(origin), cwd=origin)
+
+
 @pytest.mark.parametrize(("base", "gate"), [({"shared.py": THE_BASES}, {"test": "true"}),
                                             (POISONED, NO_POISON)], ids=["a conflict", "a red rebase"])
 @pytest.mark.parametrize("git_answers", [True, False], ids=["", "the tree could not be put back"])
@@ -587,3 +630,63 @@ def test_a_pass_stopped_by_its_limit_leaves_the_pull_request_at_the_commit_that_
     assert result.resume_handle == "a-session" and not forge.merged
     assert set(box.pushed_tips) == {box.tip_before_the_merge}
     assert _branch_tip(origin) == box.tip_before_the_merge
+
+# ── an attempt that runs past its time limit during the pass ───────────────────────────────────
+
+def _out_of_time(stop: Stop):
+    stop.request("this attempt ran past its time limit", keep=True)
+    raise JobStopped("this attempt ran past its time limit")
+
+
+def _a_job_cut_in_its_pass(tmp_path, world, how):
+    stop = Stop()
+
+    def cut(ws, box):
+        how(ws, box)
+        _out_of_time(stop)
+
+    made = the_job(tmp_path, world, base_files={"shared.py": THE_BASES}, builder=Builder([cut]))
+    made[0].hears(stop)
+    return made
+
+
+@pytest.mark.parametrize("how", [leaves_markers, stages_the_markers, resolves],
+                         ids=["markers left", "markers staged", "resolved, not checked"])
+def test_an_attempt_that_runs_out_of_time_in_the_pass_pushes_no_half_merge(tmp_path, world, how):
+    """Its keep commits what the workspace holds and pushes it (#259): here that was the merge, its
+    marker lines in the files, over the pull request's approved branch."""
+    runner, box, forge, tracker, origin = _a_job_cut_in_its_pass(tmp_path, world, how)
+
+    with pytest.raises(JobStopped):
+        runner.run("#41")
+
+    assert not forge.merged
+    assert _branch_tip(origin) == box.tip_before_the_merge
+    assert box.at_the_end == {"status": "", "head": box.tip_before_the_merge, "merging": ""}
+
+
+def test_an_attempt_that_runs_out_of_time_in_the_pass_pushes_no_half_merge_that_cannot_be_undone(
+        tmp_path, world, monkeypatch):
+    runner, box, forge, tracker, origin = _a_job_cut_in_its_pass(tmp_path, world, leaves_markers)
+    monkeypatch.setattr(merge_conflict, "put_back", lambda *_a: False)
+
+    with pytest.raises(JobStopped):
+        runner.run("#41")
+
+    assert len(box.pushed_tips) == 1 and _branch_tip(origin) == box.tip_before_the_merge
+
+
+def test_an_attempt_that_runs_out_of_time_after_the_merge_was_checked_keeps_it(
+        tmp_path, world, monkeypatch):
+    stop = Stop()
+    runner, box, forge, tracker, origin = the_job(
+        tmp_path, world, base_files={"shared.py": THE_BASES}, builder=Builder([resolves]))
+    runner.hears(stop)
+    monkeypatch.setattr(runner, "_decided_again", lambda *_a, **_k: _out_of_time(stop))
+
+    with pytest.raises(JobStopped):
+        runner.run("#41")
+
+    assert not forge.merged
+    assert _git("show", f"{_branch_tip(origin)}:shared.py", cwd=origin) == BOTH.strip()
+    assert box.at_the_end["head"] == _branch_tip(origin) != box.tip_before_the_merge

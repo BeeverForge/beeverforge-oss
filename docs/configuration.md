@@ -1162,6 +1162,15 @@ that hits it parks as an impediment with a diagnosis for the tech-lead — not a
 because a stuck run does not get better by waiting. Tunable with `BEEVERFORGE_AGENT_TIMEOUT` (seconds);
 the launcher and Temporal ceilings derive from it automatically, so don't set those by hand.
 
+**A whole run has a limit of its own**, 19 hours by default: `setup:`, the agent's call, two repairs,
+and three validations of four gates at their 30-minute default. It moves with
+`BEEVERFORGE_AGENT_TIMEOUT` and not with the project's own gate times or `repair_max_attempts`.
+A run on a local box that goes past it is ended, what its agent wrote is kept on the job's branch,
+and the card parks with a Resume that continues from there; an attempt on a remote box is not kept
+this way and its timeout parks as any other failure. The next attempt starts once the earlier one
+has ended on the worker. If that does not happen within six minutes, the card says so and nothing
+is started beside it.
+
 **Nothing a pass started outlives it.** When a job's agent call ends, at the wall or on its own, the
 box ends every process it left running, a background one included, before the next step reads,
 validates or pushes the checkout. What `setup:` started stays: the gates run against it. A job whose
@@ -1169,6 +1178,16 @@ box cannot confirm it parks and says why; it then ends everything it runs, and k
 branch. The `container` box looks for those processes with the image's own `tr` and `grep`: in an
 image with neither, every job parks so. On a worker that is not Linux, the `worktree` box cannot find
 a process that moved to a session of its own.
+
+**Stopping a job stops whatever it is doing**: its run, a CI repair, a change asked for on its pull
+request, a fresh review, a promotion to staging or a release. The agent is ended, nothing more is
+pushed, commented or merged, and on a remote box the job's task is ended too; if the box does not
+answer, the worker logs `BEEVERFORGE_REMOTE_STOP_FAILED`, and the task has to be ended there by hand.
+A CI repair on a local box that ran past its time limit is not a stop: what it wrote is pushed to
+the pull request's branch, with the automatic merge withdrawn first; nothing is pushed if it cannot
+be withdrawn. A change a person asked for is
+not pushed unfinished; the card says whether its work is kept on the local branch or discarded with
+the box. An attempt on a remote box that runs past its time limit is not kept this way.
 
 ---
 
