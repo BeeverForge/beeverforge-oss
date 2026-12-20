@@ -11,16 +11,17 @@ advisory mode too (#1300).
 """
 
 TEST = "tests/test_a_criterion_read_as_not_met_gets_a_pass.py"
+DOCUMENTS = "tests/test_a_document_card_is_delivered_into_the_context_repository.py"
 
 MACHINE = "beeverforge/orchestrator/machine.py"
 SETTLES = "beeverforge/review/settles.py"
 
 MUTATIONS = [
     ("an advisory criterion read as not met is not repaired", MACHINE,
-     "    if _failed_criteria(review):\n        return True\n",
-     "    if not advisory and _failed_criteria(review):\n        return True\n"),
+     "    if advisory:\n        return bool(_failed_criteria(review))\n",
+     "    if advisory:\n        return False\n"),
     ("advisory repairs any rejection, not only a failed criterion", MACHINE,
-     "    if advisory:\n        return False\n",
+     "    if advisory:\n        return bool(_failed_criteria(review))\n",
      '    if advisory:\n        return review.decision == "rejected"\n'),
     ("the builder brief leaves out the criterion not met", MACHINE,
      "    for c in _failed_criteria(review):\n",
@@ -31,4 +32,14 @@ MUTATIONS = [
     ("what is still unmet after the pass is not offered to the Tech Lead", SETTLES,
      '    if any(c.settled_by != "pass" for c in failed):\n        return None\n',
      "    if any(True for _ in failed):\n        return None\n"),
+    ("a document whose criterion is read as not met gets no advisory builder pass", MACHINE,
+     "        while (_a_review_earns_a_repair(result.review, advisory=advisory)\n"
+     "               and attempts < self.manifest.review_repair_max_attempts\n"
+     "               and not self._over_cost_ceiling(total_cost)):\n",
+     '        while (self.manifest.review_mode == "blocking"\n'
+     '               and result.review.decision == "rejected"\n'
+     "               and _actionable_review(result.review)\n"
+     "               and attempts < self.manifest.review_repair_max_attempts\n"
+     "               and not self._over_cost_ceiling(total_cost)):\n",
+     DOCUMENTS),
 ]

@@ -1734,10 +1734,8 @@ def _a_review_earns_a_repair(review: ReviewResult, *, advisory: bool) -> bool:
     only of those is a comment a person reads, not a builder pass."""
     if not_a_verdict(review):
         return False
-    if _failed_criteria(review):
-        return True
     if advisory:
-        return False
+        return bool(_failed_criteria(review))
     return review.decision == "rejected" and _actionable_review(review)
 
 
@@ -4555,9 +4553,9 @@ class JobRunner:
             # hand, three lines up. Asking for this from outside would mean a fresh clone.
             #
             # REPAIR-REPAIR IS NOT THIS LOOP'S JOB. A rejection is reported, not acted on: the
-            # bounded review-repair loop belongs to `run()` in blocking mode, and a human gate is
-            # already where this path ends. The point is that the person deciding sees a verdict
-            # about the code they are deciding on.
+            # bounded review-repair loop belongs to `run()` (`_a_review_earns_a_repair`), and a
+            # human gate is already where this path ends. The point is that the person deciding
+            # sees a verdict about the code they are deciding on.
             if self.reviewer is not None and self.manifest.review_mode != "off":
                 self._set_state(ticket, JobState.REVIEWING)
                 review = self._review(
@@ -5941,10 +5939,10 @@ class JobRunner:
         self._emit(ticket, "review", _review_said(result.review),
                    findings=len(result.review.findings),
                    detail=_review_event_detail(result.review), cost_usd=result.review.cost_usd)
+        advisory = self.manifest.review_mode != "blocking"
         attempts = 0
-        while (self.manifest.review_mode == "blocking" and result.review.decision == "rejected"
+        while (_a_review_earns_a_repair(result.review, advisory=advisory)
                and attempts < self.manifest.review_repair_max_attempts
-               and _actionable_review(result.review) and not not_a_verdict(result.review)
                and not self._over_cost_ceiling(total_cost)):
             attempts += 1
             self._set_state(ticket, JobState.REPAIRING)
