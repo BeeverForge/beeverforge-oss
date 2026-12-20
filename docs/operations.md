@@ -36,9 +36,11 @@ less than `BEEVERFORGE_SOURCES_FRESH_SECONDS` ago (60 unset) costs no question a
 two displaced snapshots; the purge runs whether or not a sync succeeded; a filesystem that cannot
 hardlink is said out loud. A job on the worktree box whose project is registered by clone URL
 adds its worktree to that key's served checkout, so the cache keeps the checkout as it is while
-the job's worktree is on disk — until the box removes it, for at most a day — and says so with an
-`BEEVERFORGE_CACHE_HELD` line naming the worktree (#747). Jobs that start meanwhile are given a
-second checkout of the key, under `.beside/` in the same directory, at the base as it is now (#93). In compose the cache has a volume of its own (`beeverforge_repos`) for
+the job's worktree is on disk — until the box removes it, for at most the run's ceiling plus an
+hour, about 38 h at the defaults — and says so with an `BEEVERFORGE_CACHE_HELD` line naming the
+worktree (#747). Jobs that start meanwhile are given a second checkout of the key, under
+`.beside/` in the same directory, at the base as it is now (#93). In compose the cache has a volume
+of its own (`beeverforge_repos`) for
 the toolbox's reason — a cache that fills must not take the registry and the board with it — and
 the one-machine door names it under `~/.beeverforge/repos` rather than the system's temporary
 directory. `tools/measure_a_turns_footprint.py` measures all of it, turn after turn.
@@ -53,6 +55,10 @@ the platform's.
 
 Maps 1:1 to the `JobState` machine. `beeverforge run <project> <issue>` drives:
 
+A whole run may last up to 36.5 hours at the defaults (18.5 hours with the old two repairs):
+`setup:`, the agent's call, five repairs, and six validations of four gates at their 30-minute
+default; it moves with `BEEVERFORGE_AGENT_TIMEOUT` (`docs/configuration.md`).
+
 1. **get_ticket** — host: `gh issue view` → parsed into a `Ticket`.
 2. **SPEC_VALIDATION** — host, deterministic: acceptance criteria present? no
    scope contradiction? Fail → `gh` labels the issue `beeverforge:needs_refinement` + a
@@ -60,8 +66,9 @@ Maps 1:1 to the `JobState` machine. `beeverforge run <project> <issue>` drives:
 3. **PREPARING** — the sandbox is created: an ephemeral clone/worktree on a fresh
    `beeverforge/<issue>` branch off the manifest's `base_branch`. On the worktree box the worktree
    is marked as a running job's, and the repository cache does not swap the checkout it stands on
-   until the worktree is removed (at most a day; `BEEVERFORGE_CACHE_HELD` in the log says so); a
-   job that starts meanwhile gets a second checkout (#93).
+   until the worktree is removed (at most the run's ceiling plus an hour, about 38 h at the
+   defaults; `BEEVERFORGE_CACHE_HELD` in the log says so); a job that starts meanwhile gets a
+   second checkout (#93).
 4. **IMPLEMENTING** — the **executor** role runs *inside* the sandbox, on whichever harness
    this project declares, and edits code.
 5. commit — the orchestrator commits the agent's work on the branch. New, untracked binaries
