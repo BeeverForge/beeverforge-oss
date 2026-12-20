@@ -177,9 +177,16 @@ MUTATIONS = [
      "            + \"\"\n"),
 
     ("the park after a rebase that failed a gate names no tests", MACHINE,
-     "        shown = \"\" if absent else _failing_gates_said(validations, "
-     "self._in_the_gates_reach())\n",
+     "        shown = \"\" if not red else _failing_gates_said(\n"
+     "            validations, self._in_the_gates_reach())\n",
      "        shown = \"\"\n"),
+
+    ("a failing gate beside one that could not run is left unnamed in the rebase park",
+     MACHINE,
+     "        shown = \"\" if not red else _failing_gates_said(\n"
+     "            validations, self._in_the_gates_reach())\n",
+     "        shown = \"\" if absent else _failing_gates_said(\n"
+     "            validations, self._in_the_gates_reach())\n"),
 
     ("the park after a rebase that failed a gate declares no cause", MACHINE,
      "            JobState.ON_HOLD, branch=branch, pr_url=pr,\n"
@@ -190,4 +197,32 @@ MUTATIONS = [
      MACHINE,
      "            hold_cause=PROJECT if absent else _cause_at_the_merge(said))\n",
      "            hold_cause=CODE if absent else _cause_at_the_merge(said))\n"),
+
+    # Q3: a gate that failed with tests beside one that could not run is still named
+    ("a failing gate beside one that could not run is left unnamed on the first gates", MACHINE,
+     "                red = _failing_gates(validations)\n"
+     "                if red:\n",
+     "                red = _failing_gates(validations)\n"
+     "                if red and not _never_ran(validations):\n"),
+
+    ("a failing gate beside one that could not run is left unnamed in the later park", MACHINE,
+     "            reason = f\"{tried} It was run after {broke}.\"\n"
+     "            if red:\n",
+     "            reason = f\"{tried} It was run after {broke}.\"\n"
+     "            if red and not _never_ran(result.validations):\n"),
+
+    ("a failing gate beside one that could not run is left unnamed after a conflict", MACHINE,
+     "            return hold(\"the conflict was resolved and merged, and the gates then "
+     "failed:\\n\\n\"\n"
+     "                        + _never_ran_reason(result.validations), shown,\n",
+     "            return hold(\"the conflict was resolved and merged, and the gates then "
+     "failed:\\n\\n\"\n"
+     "                        + _never_ran_reason(result.validations),\n"
+     "                        \"\" if absent else shown,\n", CONFLICT),
+
+    ("a proof repair's gate failure red on the base too parks the card", MACHINE,
+     "            if _all_passed(result.validations) or (compared and compared.settled):\n"
+     "                return spent, None\n",
+     "            if _all_passed(result.validations):\n"
+     "                return spent, None\n"),
 ]

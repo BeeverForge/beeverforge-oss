@@ -3596,7 +3596,10 @@ class JobRunner:
                 # is wrong.
                 reason = (_never_ran_reason(validations)
                           or f"validations failed after {attempts} repair attempt(s)")
-                if not _never_ran(validations):
+                # A FAILING GATE BESIDE ONE THAT COULD NOT RUN IS STILL NAMED (#1250): its tests
+                # are what a person acts on, even when the hold declares the project's cause.
+                red = _failing_gates(validations)
+                if red:
                     # THE FIRST LINE STAYS THE SENTENCE, ALONE (#11): `classify` reads it as the
                     # change and `memory.signature` signs only it, so a tail that differs on every
                     # run still lands on one recognised failure. The gates follow it, and the park
@@ -3606,13 +3609,14 @@ class JobRunner:
                         {"name": v.name, "command": _withheld(v.command, secrets),
                          "exit_code": v.exit_code,
                          "output_tail": _withheld(v.output_tail, secrets)}
-                        for v in _failing_gates(validations)])
+                        for v in red])
                     reason += "\n\n" + _failing_gates_said(validations, secrets)
-                    result.hold_cause = CODE
-                else:
+                if _never_ran(validations):
                     # A GATE THAT COULD NOT RUN IS THE PROJECT'S OWN COMMAND'S, declared: the
                     # shell's words are not read back as the cause (#11, #1250)
                     result.hold_cause = PROJECT
+                else:
+                    result.hold_cause = CODE
                 # ADR-0013 D1, ON THIS PARK TOO (#11): the agent's commits are pushed, or they
                 # live only in a worktree `cleanup` removes. The latest pass's handle continues it.
                 result.resume_handle = self._preserve_for_hold(
@@ -4069,12 +4073,16 @@ class JobRunner:
         classifier and the memory of a failure read; the park declares `cause`, the cause the
         sentence in `tried` was written from, for the same reason the gate park of the first pass
         does (#11)."""
+        red = _failing_gates(result.validations)
+        gates = ", ".join(f"`{v.name}`" for v in red[:_GATES_NAMED])
+        more = f" and {len(red) - _GATES_NAMED} more" if len(red) > _GATES_NAMED else ""
         if _never_ran(result.validations):
             reason = f"{tried} It was run after {broke}."
+            if red:
+                reason += (f"\n\n{broke} broke a gate: {gates}{more}\n\n"
+                           + _failing_gates_said(result.validations,
+                                                 self._in_the_gates_reach()))
         else:
-            red = _failing_gates(result.validations)
-            gates = ", ".join(f"`{v.name}`" for v in red[:_GATES_NAMED])
-            more = f" and {len(red) - _GATES_NAMED} more" if len(red) > _GATES_NAMED else ""
             reason = (f"{broke} broke a gate: {gates}{more}\n\n{tried}\n\n"
                       + _failing_gates_said(result.validations, self._in_the_gates_reach()))
         result.hold_cause = cause
@@ -6855,9 +6863,9 @@ class JobRunner:
         _, result.validations = self._validate(ws, ticket)
         if not _all_passed(result.validations):
             absent = _never_ran(result.validations)
+            shown = _failing_gates_said(result.validations, self._in_the_gates_reach())
             return hold("the conflict was resolved and merged, and the gates then failed:\n\n"
-                        + _never_ran_reason(result.validations), "" if absent else
-                        _failing_gates_said(result.validations, self._in_the_gates_reach()),
+                        + _never_ran_reason(result.validations), shown,
                         declared=PROJECT if absent else None)
         self._emit(ticket, "pr", f"{base} advanced — " + (
             "its conflict resolved by a builder pass and " if passed else "merged in, and ")
@@ -6928,7 +6936,8 @@ class JobRunner:
         red = _failing_gates(validations)
         gates = ", ".join(f"`{v.name}`" for v in red[:_GATES_NAMED])
         more = f" and {len(red) - _GATES_NAMED} more" if len(red) > _GATES_NAMED else ""
-        shown = "" if absent else _failing_gates_said(validations, self._in_the_gates_reach())
+        shown = "" if not red else _failing_gates_said(
+            validations, self._in_the_gates_reach())
         return self._hold(
             ticket, owner,
             f"PR {pr} rebased onto {base} but validations then failed — needs a human"
