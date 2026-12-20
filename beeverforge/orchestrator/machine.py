@@ -45,6 +45,7 @@ from beeverforge.adapters.sandbox.base import (
 from beeverforge.adapters.sandbox.stopping import JobStopped, Stop
 from beeverforge.adapters.tracker.base import TrackerAdapter
 from beeverforge.contracts import (
+    AcceptanceCheck,
     AgentRunMetric,
     AgentRunResult,
     DecisionRequest,
@@ -1723,8 +1724,25 @@ def _actionable_review(review: ReviewResult) -> bool:
     return bool(review.findings) or bool(_failed_criteria(review))
 
 
+def _failed_checks(review: ReviewResult) -> list[AcceptanceCheck]:
+    return [c for c in review.acceptance if c.status == "failed"]
+
+
 def _failed_criteria(review: ReviewResult) -> list[str]:
-    return [c.criterion for c in review.acceptance if c.status == "failed"]
+    return [c.criterion for c in _failed_checks(review)]
+
+
+def _a_review_earns_a_repair(review: ReviewResult, *, advisory: bool) -> bool:
+    """Whether the review-repair loop runs (ADR-0006): in blocking mode a rejection with
+    something actionable, and in either mode a criterion the review read as not met (#1300).
+
+    Advisory review still keeps its meaning for findings that are not criteria: a rejection made
+    only of those is a comment a person reads, not a builder pass."""
+    if not_a_verdict(review):
+        return False
+    if advisory:
+        return bool(_failed_criteria(review))
+    return review.decision == "rejected" and _actionable_review(review)
 
 
 # The bot marks a ticket it is actively working with this label (a GitHub App can't be an issue
@@ -2103,8 +2121,9 @@ def _review_repair_brief(review: ReviewResult) -> _Brief:
     role the failing-gate log plays for the validation-repair loop. The findings are a model's
     reading of an agent's diff: somebody else's words, so they are the fenced half."""
     found = [f"Reviewer summary: {review.summary}" if review.summary else ""]
-    for c in _failed_criteria(review):
-        found.append(f"- [criterion not met] {c}")
+    for c in _failed_checks(review):
+        evidence = f": {c.evidence}" if c.evidence else ""
+        found.append(f"- [criterion not met] {c.criterion}{evidence}")
     # fixed here only what is in this pull request's scope (#1195); a rejection whose findings
     # are ALL out of scope has nothing else to hand over, so it keeps handing them all — unless a
     # failed criterion is there to hand over, which then stands alone
@@ -3739,17 +3758,18 @@ class JobRunner:
                 if not_a_verdict(result.review):
                     return self._unfinished_review_hold(ticket, owner, ws, branch, result)
                 # ADR-0014: in ADVISORY mode the findings are posted to the PR (below) as a comment
-                # for a human — they never trigger the repair loop or block the merge. The
-                # deterministic gates + the executor's own TDD are the quality floor.
-                # Review-repair loop (ADR-0006, BLOCKING only): a REJECTED review with actionable
-                # findings earns a bounded autonomous fix — feed the findings to the executor,
-                # re-run every gate, and take an INDEPENDENT re-review — before handing to a human.
+                # for a human — they never block the merge, and findings that are not criteria
+                # never trigger the repair loop. The deterministic gates + the executor's own TDD
+                # are the quality floor.
+                # Review-repair loop (ADR-0006, and #1300): a REJECTED review with actionable
+                # findings earns a bounded autonomous fix in blocking mode; a criterion the
+                # review read as not met earns one in either mode — feed the findings to the
+                # executor, re-run every gate, and take an INDEPENDENT re-review — before handing
+                # to a human (or to the Tech Lead's pass at the merge gate).
                 rev_attempts = 0
                 while (
-                    not advisory
-                    and result.review.decision == "rejected"
+                    _a_review_earns_a_repair(result.review, advisory=advisory)
                     and rev_attempts < self.manifest.review_repair_max_attempts
-                    and _actionable_review(result.review)
                     and not self._over_cost_ceiling(total_cost)
                 ):
                     rev_attempts += 1
@@ -4543,9 +4563,9 @@ class JobRunner:
             # hand, three lines up. Asking for this from outside would mean a fresh clone.
             #
             # REPAIR-REPAIR IS NOT THIS LOOP'S JOB. A rejection is reported, not acted on: the
-            # bounded review-repair loop belongs to `run()` in blocking mode, and a human gate is
-            # already where this path ends. The point is that the person deciding sees a verdict
-            # about the code they are deciding on.
+            # bounded review-repair loop belongs to `run()` (`_a_review_earns_a_repair`), and a
+            # human gate is already where this path ends. The point is that the person deciding
+            # sees a verdict about the code they are deciding on.
             if self.reviewer is not None and self.manifest.review_mode != "off":
                 self._set_state(ticket, JobState.REVIEWING)
                 review = self._review(
@@ -5930,10 +5950,10 @@ class JobRunner:
         self._emit(ticket, "review", _review_said(result.review),
                    findings=len(result.review.findings),
                    detail=_review_event_detail(result.review), cost_usd=result.review.cost_usd)
+        advisory = self.manifest.review_mode != "blocking"
         attempts = 0
-        while (self.manifest.review_mode == "blocking" and result.review.decision == "rejected"
+        while (_a_review_earns_a_repair(result.review, advisory=advisory)
                and attempts < self.manifest.review_repair_max_attempts
-               and _actionable_review(result.review) and not not_a_verdict(result.review)
                and not self._over_cost_ceiling(total_cost)):
             attempts += 1
             self._set_state(ticket, JobState.REPAIRING)
