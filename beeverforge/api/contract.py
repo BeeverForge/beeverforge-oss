@@ -189,7 +189,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--param", metavar="NAME",
                         help="with --has-action, answer whether the action takes this parameter")
     parser.add_argument("--file", metavar="PATH",
-                        help="with --has-action, the release's contract (default: the committed one)")
+                        help="with --has-action, the release's contract "
+                             "(default: the committed one)")
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
 
     if args.has_action is not None:

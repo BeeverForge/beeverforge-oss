@@ -20,10 +20,11 @@ import pathlib
 import re
 import shutil
 import subprocess
-from pathlib import Path
 
 import pytest
 import yaml
+
+from tests.the_tree_read_once import parsed
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 CONTRACT = ROOT / "docs" / "reference" / "integration-contract.json"
@@ -57,7 +58,8 @@ def _action_parameters() -> tuple[str, str]:
 
 
 def test_the_committed_contract_is_the_one_the_code_generates():
-    from beeverforge.api.contract import COMMAND as SAID, render
+    from beeverforge.api.contract import COMMAND as SAID
+    from beeverforge.api.contract import render
 
     assert CONTRACT.is_file(), f"{CONTRACT} is not in the tree"
     committed = CONTRACT.read_text(encoding="utf-8")
@@ -155,7 +157,7 @@ def _published_models_from_the_modules() -> set[str]:
     for path in sorted(OBSERVABILITY.glob("*.py")):
         if path.name == "__init__.py":
             continue
-        tree = ast.parse(path.read_text(encoding="utf-8"))
+        tree = parsed(path)
         declares = any(
             isinstance(node, ast.Assign)
             and any(isinstance(t, ast.Name) and t.id in {"MODEL", "MODELS"} for t in node.targets)
