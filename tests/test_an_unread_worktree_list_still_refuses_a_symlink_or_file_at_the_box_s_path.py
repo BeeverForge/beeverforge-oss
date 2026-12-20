@@ -192,7 +192,8 @@ def _in_the_window(monkeypatch, door: Door, wt: Path, put) -> dict:
                             lambda repo, branch: after(real_exists(repo, branch)))
     else:
         real_run = worktree_box._run
-        step = "branch" if door.name == "fresh" else "fetch"
+        # a hosted resume's last step is the tracking ref it writes for what it fetched (#400)
+        step = "branch" if door.name == "fresh" else "update-ref"
 
         def run(cmd, **kwargs):
             result = real_run(cmd, **kwargs)

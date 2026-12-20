@@ -167,11 +167,14 @@ MUTATIONS = [
     # RE-PINNED (#91): the add now runs under the cache key's lock, one indent deeper
     ("the mark is unlinked in a `finally`, also when the add timed out", BOX,
      "            mark = _write_mark(repo_path, wt)\n"
-     '            rc, out = _run(["git", "-C", str(repo_path), *add], env=_in_gits_own_words())\n'
+     # RE-PINNED 2026-12-19 (#400): the add runs in the workload's environment, `box.env` included
+     '            rc, out = _run(["git", "-C", str(repo_path), *add],\n'
+     "                           env=_in_gits_own_words(self.extra_env))\n"
      "            _unlink_mark(mark)\n",
      "            mark = _write_mark(repo_path, wt)\n"
      "            try:\n"
-     '                rc, out = _run(["git", "-C", str(repo_path), *add], env=_in_gits_own_words())\n'
+     '                rc, out = _run(["git", "-C", str(repo_path), *add],\n'
+     "                               env=_in_gits_own_words(self.extra_env))\n"
      "            finally:\n"
      "                _unlink_mark(mark)\n",
      INTERRUPTED),
@@ -182,7 +185,7 @@ MUTATIONS = [
      INTERRUPTED),
 
     ("the add inherits the deployment's locale", BOX,
-     '*add], env=_in_gits_own_words())\n',
+     "*add],\n                           env=_in_gits_own_words(self.extra_env))\n",
      "*add])\n",
      INTERRUPTED),
 

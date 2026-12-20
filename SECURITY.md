@@ -145,7 +145,7 @@ interesting surface is well-defined:
   repository that user can; what it could push is what it could already read. With the local
   forge the push's target is a
   repository on this machine, whose receiving side runs under that repository's own config and
-  hooks; that is tracked with the other host-side git calls in #400. When the worker is root and
+  hooks, with none of the worker's credentials in its environment (#400). When the worker is root and
   the repository belongs to another user, that side (and the side that serves the keep's fetch)
   runs as that owner, in a short environment without the worker's credentials, and the push is
   refused where the owner cannot be used (two owners, a directory the owner cannot enter, a git
@@ -159,6 +159,24 @@ interesting surface is well-defined:
   `core.fsmonitor` off. That step still runs a filter the job's configuration names, because a
   file kept in Git LFS is written by one: it runs where the job's own commands run, with the
   environment they have.
+
+  **Before a job, on the worktree box** (#400): the box works in the repository cache's checkout, or
+  in a person's clone, whose git configuration every earlier job on it could write. The branch a
+  job continues and the base it starts from are fetched in a repository of the host's own, through
+  the same two doors, and only their objects go into that repository. Every other git call the box
+  makes there (the worktree's add, reset and removal, the diff) runs in the workload's scrubbed
+  environment with hooks off. A filter or a `core.fsmonitor` program named there can still run
+  then, as Git LFS does, with nothing the job's own commands do not already hold. The same
+  environment is given to the git the platform runs in three other repositories those jobs can
+  write: the cache's served checkout and the hidden copy's clone, reset and checkout, which share
+  neither git's configuration nor the working tree's attributes and LFS configuration with each
+  other, and whose clone, fetch and remote probe with a forge URL read no user-level or system git
+  configuration; the local
+  forge's, whose merges, rebases and diffs run in the person's own repository, hooks included; and
+  the checkout an onboarding proves before it proposes a manifest, which is then pushed from a
+  repository of the host's own. A worktree workload runs as the worker's user all the same, so this
+  keeps a credential out of what the platform itself runs; it is not a wall around that user's
+  files.
 
   The **worker image run as one container** (`beeverforge worker --with-panel`) starts the panel
   from the worker's own environment, so the panel's HTTP process holds the worker's credentials —
