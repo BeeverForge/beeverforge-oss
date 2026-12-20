@@ -41,10 +41,12 @@ from beeverforge.actions.base import (
     DENIED,
     FAILED,
     FLOOR,
+    FOUR_EYES,
     INVALID,
     MEMORY_PRESENT,
     NOT_FOUND,
     PRODUCT,
+    REQUESTER_UNKNOWN,
     STEP_ALREADY,
     STEP_DONE,
     STEP_FAILED,
@@ -2053,6 +2055,88 @@ def _approval_denied(approver: str = "") -> Outcome:
 #: corrected (`_step_up_window`).
 STEP_UP_WINDOW_ENV = "BEEVERFORGE_APPROVAL_STEP_UP_SECONDS"
 
+#: Whether a deployment requires FOUR EYES on production: the person whose request a card carries
+#: may not approve that card's production release. Off by default so an upgrade behaves as before.
+FOUR_EYES_ENV = "BEEVERFORGE_PROD_FOUR_EYES"
+
+
+def _four_eyes_required() -> bool | str:
+    """Whether this deployment requires four eyes on production — False when unset or set off,
+    True when set on — or the sentence refusing a value that is neither.
+
+    A value that cannot be read refuses the approval by name rather than guessing `off`: a typo in
+    a guard that exists to stop one person releasing their own request must not quietly turn it off.
+    """
+    import os
+
+    raw = (os.environ.get(FOUR_EYES_ENV) or "").strip().lower()
+    if not raw or raw in ("0", "false", "no", "off"):
+        return False
+    if raw in ("1", "true", "yes", "on"):
+        return True
+    why = (f"{FOUR_EYES_ENV} is {raw!r}, which is neither `on` nor `off`, so it is not known "
+           f"whether a production release needs four eyes — set it to `on` or `off` (or `1` or "
+           f"`0`), where this deployment sets its environment (tell the operator)")
+    log.error("%s_UNREADABLE production approval refused — %s", FOUR_EYES_ENV, why)
+    return why
+
+
+def _four_eyes_refused(project, issue: str, by: Actor) -> Outcome | None:
+    """The refusal when this deployment requires four eyes and the person approving is the card's
+    requester — or when the card has no recorded requester the platform can compare. None when the
+    approval may go on.
+
+    THE COMPARISON IS BETWEEN IDENTITIES: the signed-in person (`by.subject.id`) and the requester
+    the core recorded when it opened the card, by exact equality. Never the card's text, never a
+    display name or an e-mail spelling. A card with no record, or a record naming nobody, is refused
+    with `requester_unknown` saying so instead of guessing; a record that cannot be read refuses as
+    unavailable rather than looking like an empty one.
+    """
+    required = _four_eyes_required()
+    if isinstance(required, str):
+        return refused(UNAVAILABLE, required)
+    if not required:
+        return None
+    subject = getattr(by, "subject", None)
+    if subject is None or not getattr(subject, "known", False):
+        return refused(
+            DENIED,
+            "four eyes are required on production: an approval by nobody signed in cannot be "
+            "compared with the card's requester — sign in with your own credential and approve as "
+            "yourself. Nothing was released.",
+            reason=FOUR_EYES)
+    from beeverforge import requester_record
+    from beeverforge.contracts.refs import canonical_ref
+
+    ref = canonical_ref(issue)
+    try:
+        record = requester_record.read(project, ref)
+    except requester_record.Unreadable as exc:
+        log.warning("BEEVERFORGE_REQUESTER_RECORD_UNREADABLE project=%s card=%s (%s)",
+                    getattr(project, "name", "?"), ref, str(exc)[:160])
+        return refused(
+            UNAVAILABLE,
+            f"four eyes are required on production, and the requester record of #{ref} could not "
+            f"be read just now, so this approval cannot be checked — nothing was released.",
+            reason=REQUESTER_UNKNOWN)
+    if record is None or not record.requester:
+        return refused(
+            DENIED,
+            f"four eyes are required on production, and #{ref} has no recorded requester the "
+            f"platform can compare (it was opened by hand, or before the record existed) — nothing "
+            f"was released; another person must approve it, or the core must open the card for "
+            f"whoever asked.",
+            reason=REQUESTER_UNKNOWN)
+    if record.requester == subject.id:
+        log.warning("BEEVERFORGE_FOUR_EYES_REFUSED project=%s card=%s requester=%s approver=%s",
+                    getattr(project, "name", "?"), ref, record.requester, subject.id)
+        return refused(
+            DENIED,
+            f"four eyes are required on production: {subject.id} asked for #{ref}, so they may not "
+            f"approve its release — another approver must approve it. Nothing was released.",
+            reason=FOUR_EYES)
+    return None
+
 #: Five minutes: the window a deployment gets when it says nothing (ADR-0057 D4).
 DEFAULT_STEP_UP_WINDOW = 300
 
@@ -2440,6 +2524,9 @@ async def _approve_prod(*, project: str, issue: str, version: str, by: Actor,
                         proof=proof)
     if isinstance(who, Outcome):
         return who
+    refused_four_eyes = _four_eyes_refused(found, issue, by)
+    if refused_four_eyes is not None:
+        return refused_four_eyes
     approver, notice = who.recorded, who.notice
     client, bad = await _connected()
     if bad:
@@ -2507,6 +2594,9 @@ async def _promote(*, project: str, issue: str, version: str, by: Actor, approve
                         proof=proof)
     if isinstance(who, Outcome):
         return who
+    refused_four_eyes = _four_eyes_refused(p, issue, by)
+    if refused_four_eyes is not None:
+        return refused_four_eyes
     approver, notice = who.recorded, who.notice
     # EACH AXIS ASKS ITS OWN (#162). `token_from_env()` was `BEEVERFORGE_BOT_TOKEN`, else a minted
     # GitHub App installation token — one vendor's credential, handed to a tracker and to an
@@ -15559,7 +15649,8 @@ CATALOG: dict[str, ActionSpec] = {
             name="approve_prod",
             summary="answer a job's production-release gate — the parked workflow is waiting on it",
             run=_approve_prod,
-            refuses=(DENIED, NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),
+            refuses=(DENIED, FOUR_EYES, REQUESTER_UNKNOWN, NOT_FOUND, CONFLICT, UNAVAILABLE,
+                     FAILED),
             required=("project", "issue", "version"),
             optional=("comment", "approver", "password", "proof"),
         ),
@@ -15567,7 +15658,7 @@ CATALOG: dict[str, ActionSpec] = {
             name="promote",
             summary="run the staging→production promotion for a ticket in this process",
             run=_promote,
-            refuses=(DENIED, NOT_FOUND, UNAVAILABLE),
+            refuses=(DENIED, FOUR_EYES, REQUESTER_UNKNOWN, NOT_FOUND, UNAVAILABLE),
             required=("project", "issue", "version"),
             optional=("comment", "approver", "password", "proof"),
         ),

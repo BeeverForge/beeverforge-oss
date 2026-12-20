@@ -69,7 +69,10 @@ installation), `not_admin`, `no_code_yet` (a row that needs the project's code, 
 started before its code), `engine_unreachable`, `raised`, `reported_nothing`, `memory_present`,
 `archive_mismatch` and `archive_newer` (a project's memory moved between deployments, below), and
 `unknown_action` for a name no action has.
-`GET /api/v1/actions` lists, as `refusals`, every reason each action can answer.
+`GET /api/v1/actions` lists, as `refusals`, every reason each action can answer. When the
+deployment sets `BEEVERFORGE_PROD_FOUR_EYES` on, `approve_prod` and `promote` refuse the card's own
+requester with `data.reason: four_eyes` and a card with no recorded requester the platform can
+compare with `data.reason: requester_unknown`.
 
 **A product row's refusal is a refusal, not a 500.** When the product role declines a write on
 purpose, a `product_*` row (and `card_close`, `card_remove`) answers with the role's own sentence as
