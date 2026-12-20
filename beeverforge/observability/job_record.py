@@ -60,22 +60,121 @@ def record_one_pass(*, project: str, ticket: str, role: str, result: object) -> 
         log.info("the %s pass for %s was not recorded (%s)", role, project, str(exc)[:160])
 
 
+#: The roles a `job` row counts as a REPAIR PASS: the platform's repair roles
+#: (`autonomy.REPAIR_ROLES` beside `proof_repair`, `setup_repair` and `conflict_repair` that
+#: `machine.py::_count` tags), and never `recovery`, which has its own number. A job that never had
+#: one records 0, not absent.
+def _is_repair_pass(role: str) -> bool:
+    return role == "repair" or role.endswith("_repair")
+
+
+def job_numbers(agent_runs: Iterable[dict], *, spent_turns: int | None = None) -> dict[str, int]:
+    """The four numbers a job's row carries about its effort: repair passes, review rounds,
+    recoveries, and turns used against the job's budget.
+
+    Counts come from the passes the attempt recorded (`agent_runs`: `executor`, `repair`,
+    `review_repair`, `review`, `recovery`, …); a role never run is 0. `spent_turns` is the
+    ticket-wide effort counter the job already carries across resumes (`RunResult.spent_turns`),
+    so its row says how many turns it used against `effort_budget_turns`; without it, the turns
+    of the runs handed in are summed. Pure, so both drivers' rows are one shape."""
+    runs = [entry if isinstance(entry, dict) else entry.model_dump() for entry in agent_runs]
+    roles = [str(run.get("role") or "") for run in runs]
+    turns = sum(_whole(run.get("num_turns")) for run in runs)
+    return {
+        "repair_passes": sum(1 for role in roles if _is_repair_pass(role)),
+        "review_rounds": sum(1 for role in roles if role == "review"),
+        "recoveries": sum(1 for role in roles if role == "recovery"),
+        "turns_total": _whole(spent_turns) if spent_turns is not None else turns,
+    }
+
+
+def _whole(value: object) -> int:
+    try:
+        return int(value or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _deployment_context(project: str) -> tuple[int | None, int]:
+    """`(effort_budget_turns, lanes)` for `project`'s row, best effort from the registry and the
+    project's manifest. The value a driver already holds (`RunResult.effort_budget_turns`) wins at
+    the caller; this is for a caller that has only the project's name. Never raises and never makes
+    a telemetry write wait on a remote read: a project whose manifest is not readable gets the
+    platform's default budget and lane, which are numbers the row still carries."""
+    view = None
+    try:
+        from beeverforge.registry import ProjectRegistry
+
+        view = ProjectRegistry().get(project)
+    except Exception as exc:  # noqa: BLE001 — telemetry is additive
+        log.info("the project %s could not be read for its job row (%s)", project,
+                 str(exc)[:160])
+        view = None
+    try:
+        from beeverforge.runtime import lanes as lane_rules
+
+        lane = lane_rules.lane_of(view)
+    except Exception as exc:  # noqa: BLE001
+        log.info("the lane of %s could not be read for its job row (%s)", project,
+                 str(exc)[:160])
+        lane = 1
+    budget: int | None = None
+    if view is not None:
+        try:
+            from pathlib import Path
+
+            from beeverforge.contracts.manifest import Manifest
+            from beeverforge.loader import load_manifest
+
+            raw = str(getattr(view, "repo_path", "") or "")
+            if raw and "://" not in raw and not raw.startswith("git@"):
+                budget = int(load_manifest(view, repo_root=Path(raw)).effort_budget_turns)
+            else:
+                budget = int(Manifest().effort_budget_turns)
+        except Exception as exc:  # noqa: BLE001 — an unread manifest leaves the default
+            log.info("the effort budget of %s could not be read for its job row (%s)", project,
+                     str(exc)[:160])
+            budget = None
+    return budget, lane
+
+
 def record_job(*, project: str, issue: str, ts: str, state: str = "", title: str = "",
                wall_s: float | None = None, total_cost_usd: float | None = None,
                pr_url: str = "", knowledge: str = "",
-               agent_runs: Iterable[object] = ()) -> None:
+               agent_runs: Iterable[object] = (),
+               spent_turns: int | None = None,
+               effort_budget_turns: int | None = None,
+               lanes: int | None = None,
+               queue_position: int | None = None) -> None:
     """Persist one attempt: a row per agent invocation, then the job summary.
 
     `agent_runs` takes either `AgentRunMetric`s (what a `RunResult` carries) or the dicts an
     activity boundary hands over — the durable path serialises them to cross it and the attended
-    path never leaves the process, and neither should have to know what the other does."""
+    path never leaves the process, and neither should have to know what the other does.
+
+    THE JOB ROW CARRIES ITS NUMBERS (#507): `repair_passes`, `review_rounds`, `recoveries` and
+    `turns_total` are counted from `agent_runs` and `spent_turns`, and `effort_budget_turns`,
+    `lanes` and `queue_position` say what context the job ran in. The counts are always numbers
+    (a job that never had a repair pass records 0); `queue_position` is None when no pickup placed
+    the job — absent on a forwarded row, never a made-up 0."""
     from beeverforge.observability.metrics import MetricRecord
     from beeverforge.observability.registry import deployment_metrics_sink
 
     try:
         sink = deployment_metrics_sink()
-        for entry in agent_runs:
-            run = entry if isinstance(entry, dict) else entry.model_dump()
+        runs = [entry if isinstance(entry, dict) else entry.model_dump()
+                for entry in agent_runs]
+        numbers = job_numbers(runs, spent_turns=spent_turns)
+        if effort_budget_turns is None or lanes is None:
+            default_budget, default_lanes = _deployment_context(project)
+            effort_budget_turns = (default_budget if effort_budget_turns is None
+                                   else effort_budget_turns)
+            lanes = default_lanes if lanes is None else lanes
+        if effort_budget_turns is None:
+            from beeverforge.contracts.manifest import Manifest
+
+            effort_budget_turns = int(Manifest().effort_budget_turns)
+        for run in runs:
             sink.record(MetricRecord(
                 project=project, ticket=issue, ts=ts, kind="agent_run",
                 role=run.get("role", ""), model=run.get("model", ""),
@@ -91,7 +190,9 @@ def record_job(*, project: str, issue: str, ts: str, state: str = "", title: str
         sink.record(MetricRecord(
             project=project, ticket=issue, ts=ts, kind="job", role="_job_",
             state=state, title=title, wall_s=wall_s, total_cost_usd=total_cost_usd,
-            pr_url=pr_url, knowledge=knowledge, extra={"platform": platform_stamp()}))
+            pr_url=pr_url, knowledge=knowledge, extra={"platform": platform_stamp()},
+            **numbers, effort_budget_turns=int(effort_budget_turns), lanes=int(lanes),
+            queue_position=None if queue_position is None else int(queue_position)))
     except Exception as exc:  # noqa: BLE001 — telemetry is additive; never fail the job
         log.info("job telemetry for %s#%s was not recorded (%s)", project, issue, str(exc)[:160])
 

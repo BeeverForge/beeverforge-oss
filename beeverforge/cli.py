@@ -4341,7 +4341,9 @@ def _drive_one(view, issue: str, *, sandbox: str, image: str, review: bool = Tru
                ts=datetime.now(UTC).isoformat(), state=state,
                wall_s=round(time.monotonic() - started, 1),
                total_cost_usd=result.total_cost_usd, pr_url=result.pr_url or "",
-               knowledge=result.knowledge, agent_runs=result.agent_runs)
+               knowledge=result.knowledge, agent_runs=result.agent_runs,
+               spent_turns=getattr(result, "spent_turns", None),
+               effort_budget_turns=getattr(result, "effort_budget_turns", None))
     # AND ITS ENDING ROW IN THE METRICS (#609), the one the workflow's `record_outcome` writes too
     record_job_ending(project=view.name, issue=str(issue), state=state, pr_url=result.pr_url or "")
     # AND HOW IT ENDED, IN ITS JOURNAL (#551): the line `query.outcomes` reads a job's ending

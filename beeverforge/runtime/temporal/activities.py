@@ -8028,13 +8028,14 @@ async def start_jobs(inp: StartJobsInput) -> list[str]:
 
     claims_first = shared_board(project)
     started: list[str] = []
-    for issue in inp.issues:
+    for position, issue in enumerate(inp.issues, start=1):
         try:
             await client.start_workflow(
                 "JobWorkflow",
                 JobParams(project=inp.project, issue=issue, sandbox=inp.sandbox, image=image,
                           language=str(getattr(project, "language", "") or ""), box=traits,
-                          adjust_passes=project.adjust_passes, shared_board=claims_first),
+                          adjust_passes=project.adjust_passes, shared_board=claims_first,
+                          queue_position=position),
                 id=f"beeverforge-{inp.project}-{issue}",
                 task_queue=TASK_QUEUE,
                 # THE ONLY WORKFLOW WITHOUT A CEILING, and the only one that holds a floor. The
@@ -9120,7 +9121,9 @@ async def record_job_metrics(inp: JobMetricsInput) -> None:
     def _do() -> None:
         record_job(project=inp.project, issue=inp.issue, ts=inp.ts, state=inp.state,
                    title=inp.title, wall_s=inp.wall_s, total_cost_usd=inp.total_cost_usd,
-                   pr_url=inp.pr_url, knowledge=inp.knowledge, agent_runs=inp.agent_runs)
+                   pr_url=inp.pr_url, knowledge=inp.knowledge, agent_runs=inp.agent_runs,
+                   spent_turns=inp.spent_turns, effort_budget_turns=inp.effort_budget_turns,
+                   lanes=inp.lanes, queue_position=inp.queue_position)
 
     try:
         await asyncio.to_thread(_do)

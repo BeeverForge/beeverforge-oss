@@ -150,6 +150,11 @@ class JobParams(BaseModel):
     another_pass: str = ""
     passes_spent: int = 0
     change: int = 0
+    #: WHERE THE PICKUP PLACED THE CARD when a poller scan started it (#507): the row's
+    #: `queue_position`. None for a start by name, or a card no queue numbered — absent from the
+    #: forwarded row, never a made-up 0. Stamped by the activity that starts the job, as data, for
+    #: the replay reason `language` states: the workflow may not read the queue.
+    queue_position: int | None = None
     #: WHETHER THIS JOB CLAIMS ITS CARD before it moves or writes anything (#749): the project's
     #: `shared_board`, stamped by whoever starts the job, for `language`'s reason — the workflow may
     #: not read the registry. ONLY THE FLAG: the deployment the claim names is decided by the
@@ -1338,6 +1343,12 @@ class JobMetricsInput(BaseModel):
     knowledge: str = ""
     # each: {role, model, harness, cost_usd, num_turns, input_tokens, output_tokens}
     agent_runs: list[dict] = []
+    #: THE JOB'S OWN NUMBERS (#507): its cumulative turns and the budget they are read against,
+    #: and the lane/queue context it ran in. Defaults keep a payload written before them valid.
+    spent_turns: int = 0
+    effort_budget_turns: int | None = None
+    lanes: int | None = None
+    queue_position: int | None = None
 
 
 class KnowledgeRefreshInput(BaseModel):

@@ -83,8 +83,11 @@ MUTATIONS = [
 
     ("the poller's start does not say the board is shared",
      ACTS,
-     "adjust_passes=project.adjust_passes, shared_board=claims_first),",
-     "adjust_passes=project.adjust_passes, shared_board=False),"),
+     # re-pinned 2026-12-20: the pickup position rides after the shared board (#507)
+     "adjust_passes=project.adjust_passes, shared_board=claims_first,\n"
+     "                          queue_position=position),",
+     "adjust_passes=project.adjust_passes, shared_board=False,\n"
+     "                          queue_position=position),"),
 
     ("a card started by name does not say the board is shared",
      CATALOG,
