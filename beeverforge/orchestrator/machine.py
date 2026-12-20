@@ -7341,7 +7341,7 @@ class JobRunner:
                 self.manifest.derived_files, started.files)):
             # ONLY DERIVED FILES: their commands settle it, with no model, before any pass is made
             why = derived_files.settle(self, ticket, ws, tip, started, commands,
-                                       timeout=_VALIDATION_TIMEOUT)
+                                       timeout=_VALIDATION_TIMEOUT, result=result)
             ran = ", ".join(f"`{c}`" for c in commands)
             if not why:
                 self._emit(ticket, "pr", f"{base} advanced and conflicts with this change only in "
