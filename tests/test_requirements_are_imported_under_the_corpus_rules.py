@@ -950,13 +950,15 @@ def test_only_a_person_whose_yes_writes_may_import_and_the_folder_is_not_read_fi
                                 json={"params": {"project": NAME, "source": "no-such-thing",
                                                  "yes": True}})
 
-    assert said.status_code == 403 and said.json()["data"]["reason"] == actions.DENIED
+    assert said.status_code == 403
+    assert said.json()["data"]["reason"] == actions.base.NOT_ROLE
+    assert said.json()["data"]["role"] == "product-owner"
     assert "no-such-thing" not in said.text
-    # and without the yes, the missing yes — with no plan shown
     shown = TestClient(app).post("/api/act/product_import",
                                  headers={"authorization": "Bearer bia-token"},
                                  json={"params": {"project": NAME, "source": "no-such-thing"}})
-    assert shown.status_code == 400 and "plan" not in shown.json()["data"], shown.text
+    assert shown.status_code == 403 and "plan" not in shown.json()["data"], shown.text
+    assert "no-such-thing" not in shown.text
 
 
 def test_the_push_happens_under_the_products_semaphore(deployment, monkeypatch):

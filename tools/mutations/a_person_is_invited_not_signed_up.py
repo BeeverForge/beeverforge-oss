@@ -93,8 +93,8 @@ MUTATIONS = [
     # RE-PINNED 2026-10-11 (#562): the row takes `board` too
     # RE-PINNED (#741): the row declares `installation` between the two lines this cut.
     ("anybody may invite from the panel", CATALOG,
-     '            optional=("display", "product", "board"),\n            installation=True,\n',
-     '            optional=("display", "product", "board"),\n            installation=True,\n'
+     '            optional=("display", "product", "board", "projects"),\n            installation=True,\n',
+     '            optional=("display", "product", "board", "projects"),\n            installation=True,\n'
      '            needs_admin=False,\n'),
 
     ("the actor is not the voucher", CATALOG,
@@ -104,10 +104,10 @@ MUTATIONS = [
     # RE-PINNED (#741): `people_revoke` asks the same question, so the anchor carries the line
     # before it, which is the invitation's own.
     ("a sink that keeps nothing is not refused before a link is minted", CATALOG,
-     '                                "neither")\n'
-     "    why = _people.sink_is_durable()\n    if why:\n        return refused(UNAVAILABLE, why)\n",
-     '                                "neither")\n'
-     '    why = ""\n    if why:\n        return refused(UNAVAILABLE, why)\n'),
+     '    groups += tuple(f"{PROJECT_GROUP_PREFIX}{name}" for name in confined_to)\n'
+     "    why = _people.sink_is_durable()\n",
+     '    groups += tuple(f"{PROJECT_GROUP_PREFIX}{name}" for name in confined_to)\n'
+     '    why = ""\n'),
 
     # ── the window the fold reads (found in review, 2026-09-03) ──
     ("a revocation is permanent again — the accounts scroll out from under it", PEOPLE,

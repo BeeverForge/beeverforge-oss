@@ -34,16 +34,16 @@ CLI = "beeverforge/cli.py"
 MUTATIONS = [
     # ── claim 1: the frame says it could not read ─────────────────────────────────────────────
     ("THE DEFECT ITSELF: the route's degraded frame answers `[]` for a list it could not read", APP,
-     '        return {"connected": False, "address": addr, "error": str(exc)[:200], "jobs": jobs,',
-     '        return {"connected": False, "address": addr, "error": str(exc)[:200], "jobs": [],'),
+     '"jobs": _kept_none(jobs, actor),',
+     '"jobs": [],'),
 
     ("…and so does the branch with no engine to ask", APP,
-     '        return {"connected": False, "error": str(exc), "jobs": None, "build": build}',
-     '        return {"connected": False, "error": str(exc), "jobs": [], "build": build}'),
+     '"error": str(exc), "jobs": None, "build": build,\n                **_confined_field(actor)}',
+     '"error": str(exc), "jobs": [], "build": build,\n                **_confined_field(actor)}'),
 
     ("a job list the route read is thrown away because the schedule read after it failed", APP,
-     '        return {"connected": False, "address": addr, "error": str(exc)[:200], "jobs": jobs,',
-     '        return {"connected": False, "address": addr, "error": str(exc)[:200], "jobs": None,'),
+     '"jobs": _kept_none(jobs, actor),',
+     '"jobs": None,'),
 
     ("the stream repeats the filler on every tick of a blip", APP,
      '                         "jobs": None, "build": _build_report()}',

@@ -276,8 +276,8 @@ MUTATIONS = [
 
     # review fixes: the force is the product's admin check, never the channel's say-so
     ("the command line is not the only way past the product's admin list", CATALOG,
-     '    if getattr(by, "via", "") == "cli":\n        return True\n    return may_act(',
-     '    if getattr(by, "via", "") in ("cli", "panel"):\n        return True\n    return may_act('),
+     '    if getattr(by, "via", "") == "cli":\n        return True\n    if by.has_role("product-owner"):\n',
+     '    if getattr(by, "via", "") in ("cli", "panel"):\n        return True\n    if by.has_role("product-owner"):\n'),
 
     ("anybody may force an unchanged card", CATALOG,
      "    if not _a_product_admin(found, by):\n        return refused(DENIED, f\"only a product admin of {found.name} (`product.admins`) may start \"",

@@ -52,8 +52,8 @@ MUTATIONS = [
      TEST + "::test_the_engine_is_read_once_per_request"),
 
     ("a full page drops the waiting jobs it did read", APP,
-     "    waiting = [r for r in rows or [] if waits_on_a_person(r)]",
-     "    waiting = [r for r in rows or [] if waits_on_a_person(r)] if complete else []",
+     '    waiting = [r for r in rows or []\n               if waits_on_a_person(r) and _visible(actor, r.get("project"))]',
+     '    waiting = [r for r in rows or []\n               if waits_on_a_person(r) and _visible(actor, r.get("project"))] if complete else []',
      PARTIAL),
 
     ("a full page says nothing about being partial", APP,

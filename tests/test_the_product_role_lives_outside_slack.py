@@ -506,16 +506,21 @@ async def test_releasing_RE_CHECKS_authorisation_because_nothing_else_will(monke
     A release that skipped it would put a client's software in front of their users on the say-so
     of whoever held a token.
     """
-    from beeverforge.actions import catalog
+    from beeverforge import actions
+    from beeverforge.identity.base import Subject
 
     fired = []
-    monkeypatch.setattr("beeverforge.product.module.may_act", lambda *_a, **_k: False)
     monkeypatch.setattr("beeverforge.product.release.release",
                         lambda *a, **k: (fired.append(a) or (True, "")))
+    requester = actions.Actor(
+        id="t", display="t", via="panel",
+        subject=Subject(id="t", display="t", via="local", groups=("product",),
+                        roles=("requester",)))
+    outcome = await actions.perform("product_release", project="acme", issue="41",
+                                    by=requester, yes=True)
 
-    outcome = await catalog._product_release(project="acme", issue="41", by=_actor(), yes=True)
-
-    assert not outcome.ok and outcome.code == catalog.DENIED, outcome
+    assert not outcome.ok and outcome.code == actions.DENIED, outcome
+    assert "product-owner" in outcome.message, outcome.message
     assert not fired, "an unauthorised caller reached the release itself"
 
 
@@ -1570,11 +1575,9 @@ async def test_product_baseline_asks_may_act_and_not_only_admin(monkeypatch):
     documentation with nobody on `product.admins` involved."""
     from beeverforge import actions
     from beeverforge.actions import catalog
-    from beeverforge.product import module as product_module
 
     project = type("_P", (), {"name": "acme", "language": "pt-BR", "product": None})()
     monkeypatch.setattr(catalog, "_product_module", lambda _n, **_k: (object(), project, None))
-    monkeypatch.setattr(product_module, "may_act", lambda *_a, **_k: False)
 
     dispatched = []
 
@@ -1587,9 +1590,16 @@ async def test_product_baseline_asks_may_act_and_not_only_admin(monkeypatch):
         return _Client(), None
 
     monkeypatch.setattr(catalog, "_connected", _connected)
-    outcome = await actions.perform("product_baseline", by=_actor(), project="acme", yes=True)
+    from beeverforge.identity.base import Subject
+
+    requester = actions.Actor(
+        id="t", display="t", via="panel",
+        subject=Subject(id="t", display="t", via="local", groups=("product",),
+                        roles=("requester",)))
+    outcome = await actions.perform("product_baseline", by=requester, project="acme", yes=True)
 
     assert not outcome.ok and outcome.code == actions.DENIED, outcome
+    assert "product-owner" in outcome.message, outcome.message
     assert not dispatched, "it dispatched the pass before finding out nobody authorised it"
 
 

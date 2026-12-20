@@ -166,9 +166,8 @@ MUTATIONS = [
 
     ("the folder is read, and its plan shown, before the person's right to import is asked",
      CATALOG,
-     "    if not await asyncio.to_thread(lambda: may_act(proj, by.id, via=by.via or \"api\")):\n"
-     "        if not _said_yes(yes):",
-     "    if False:\n        if not _said_yes(yes):"),
+     '    denied = _needs_product_owner(by, proj, doing="importing into the product")\n    if denied is not None:\n',
+     '    denied = None\n    if denied is not None:\n'),
 
     # ── 6. the plan said yes to, and one push ──────────────────────────────────────────────────
     ("a yes lands whatever the plan has become since it was shown", IMPORTING,

@@ -127,10 +127,8 @@ MUTATIONS = [
 
     # ── filing a conversation's file, and the documents as files ──────────────────────────────
     ("anybody files into the product, not only a product admin", CATALOG,
-     '    if not may_act(proj, by.id, via=getattr(by, "via", "") or "api"):\n'
-     '        return refused(DENIED, "filing a document writes',
-     "    if False:\n"
-     '        return refused(DENIED, "filing a document writes'),
+     '    denied = _needs_product_owner(by, proj, doing="filing a document")\n    if denied is not None:\n        return denied\n',
+     '    denied = None\n    if denied is not None:\n        return denied\n'),
 
     ("a filed file overwrites one of the same name", AUTHORING,
      "        while (tmp / path).exists():",
@@ -163,10 +161,8 @@ MUTATIONS = [
      "        if False:\n            replace_atomically(meta, json.dumps({**known, \"names\": names}, ensure_ascii=False,\n"),
 
     ("anybody discards a file in the room", CATALOG,
-     '    if is_room(conversation) and not may_act(proj, by.id, via=getattr(by, "via", "") or "api"):\n'
-     '        return refused(DENIED, "a file in the project\'s room',
-     '    if False:\n'
-     '        return refused(DENIED, "a file in the project\'s room'),
+     '    if is_room(conversation) and not _a_product_admin(proj, by):\n',
+     '    if False:\n'),
 
     ("a line names a discarded file as if it were still there", CHAT,
      '    return {**file, "gone": True} if str(file.get("id") or "") not in held else dict(file)',

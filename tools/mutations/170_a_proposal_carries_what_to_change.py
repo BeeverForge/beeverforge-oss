@@ -31,8 +31,8 @@ MUTATIONS = [
      "        if False:\n            continue"),
 
     ("the admin check stops filtering", ACTIONS,
-     "        if found.needs_admin and not by.admin:\n            continue",
-     "        if False:\n            continue"),
+     '        if not by.has_role(found.role):\n            continue',
+     '        if False:\n            continue'),
 
     ("the typed-grammar filter stops filtering — every catalogue row becomes proposable", ACTIONS,
      "        if name not in typeable:\n            continue",

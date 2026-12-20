@@ -47,6 +47,7 @@ import inspect
 import logging
 import re
 from collections.abc import Callable
+from dataclasses import replace
 
 from beeverforge.actions.base import (
     AROUND_EVERY_ROW,
@@ -60,8 +61,9 @@ from beeverforge.actions.base import (
     FLOOR,
     INVALID,
     NO_CODE_YET,
-    NOT_ADMIN,
+    NO_SUCH_PROJECT,
     NOT_FOUND,
+    NOT_ROLE,
     NOT_THE_INSTALLATIONS,
     OK,
     OUT_OF_SCOPE,
@@ -84,6 +86,7 @@ from beeverforge.actions.base import (
     Outcome,
     done,
     failure_reference,
+    no_project_sentence,
     not_moved_yet,
     refused,
     step,
@@ -215,7 +218,6 @@ def reasons(name: str) -> tuple[str, ...]:
         around = [r for r in AROUND_EVERY_ROW
                   if (r != BAD_REF or "issue" in found.parameters)
                   and (r != NOT_THE_INSTALLATIONS or found.installation)
-                  and (r != NOT_ADMIN or found.needs_admin)
                   and (r != NO_CODE_YET or waits_for_code(found))]
         out += [r for r in (*around, *found.refuses) if r not in out]
         todo += list(found.relays)
@@ -274,7 +276,7 @@ def proposable(by: Actor) -> tuple[str, ...]:
             continue
         if not by.may_enter(found.scope):
             continue
-        if found.needs_admin and not by.admin:
+        if not by.has_role(found.role):
             continue
         if set(found.required) - _ADDRESSABLE or "issue" not in found.required:
             continue
@@ -310,6 +312,46 @@ def announce(name: str, outcome: Outcome) -> None:
             listener(name)
         except Exception as exc:  # telling who is listening never fails the action
             log.warning("a listener of action %s raised (%s)", name, str(exc)[:160])
+
+
+def _policy_subject(by: Actor):
+    from beeverforge.identity.base import Subject
+    from beeverforge.policy.vocabulary import ROLES
+
+    if by.subject is not None:
+        return by.subject
+    if by.roles:
+        return Subject(id=str(by.id or ""), display=str(by.display or ""), via=str(by.via or ""),
+                       roles=tuple(by.roles))
+    if by.admin:
+        return Subject(id=str(by.id or ""), display=str(by.display or ""), via=str(by.via or ""),
+                       roles=ROLES)
+    roles: tuple[str, ...] = ()
+    if by.id or by.via == "product" or by.scopes is not None:
+        roles = ("viewer", "requester")
+        if by.scopes is not None and PRODUCT not in by.scopes:
+            roles = ("viewer",)
+    return Subject(id=str(by.id or ""), display=str(by.display or ""), via=str(by.via or ""),
+                   roles=roles)
+
+
+def _policy_project(name: object):
+    key = str(name or "").strip()
+    if not key:
+        return None
+    try:
+        from beeverforge.registry import ProjectRegistry
+
+        return ProjectRegistry().get(key)
+    except (KeyError, ValueError, OSError):
+        pass
+    try:
+        from beeverforge.actions import catalog as _catalog
+
+        _module, project, bad = _catalog._product_module(key, by=None)
+        return None if bad is not None else project
+    except (ImportError, KeyError, ValueError, OSError):
+        return None
 
 
 async def perform(name: str, /, *, by: Actor, **params: object) -> Outcome:
@@ -393,6 +435,33 @@ async def perform(name: str, /, *, by: Actor, **params: object) -> Outcome:
                 reason=OUT_OF_SCOPE,
             )
 
+        # A CONFINED CREDENTIAL IS REFUSED BEFORE ANY ROLE DECIDES: a row outside its projects is
+        # answered as an unregistered project is; a row that names no project commits the whole
+        # deployment, and every installation row is closed to it. Its code is NOT_FOUND, its reason
+        # `no_such_project`, and its sentence carries no roster and no project name in the log.
+        if by.projects is not None:
+            project = (str(params.get("project") or "").strip()
+                       if "project" in found.parameters else "")
+            if project and not by.may_touch(project):
+                refusal = no_project_sentence(project)
+            elif found.installation:
+                refusal = (f"{key} changes this installation, which a confined credential may "
+                           f"not do — nothing was done. Ask somebody with an unconfined "
+                           f"credential.")
+            elif "project" not in found.parameters or not project:
+                refusal = (f"{key} names no project, and this credential is confined to "
+                           f"{', '.join(sorted(by.projects)) or 'no projects'} — nothing was done. "
+                           f"Ask somebody with an unconfined credential.")
+            else:
+                refusal = ""
+            if refusal:
+                label = str(getattr(by, "label", "") or "")
+                shown = {k: v for k, v in params.items() if k != "project"}
+                log.info("action=%s by=%s%s ok=False code=%s params=%s", key, by,
+                         f" label={label!r}" if label else "", NOT_FOUND,
+                         _loggable(key, shown))
+                return refused(NOT_FOUND, refusal, reason=NO_SUCH_PROJECT)
+
         # THE INSTALLATION IS THE ADMINISTRATOR'S (#741), asked after the area and before `admin`. A
         # credential scoped to ANY area — a board token, a product token, an invitation to one of
         # them — is somebody's operator or requirement-writer, and it is `admin` on its own surface;
@@ -410,13 +479,15 @@ async def perform(name: str, /, *, by: Actor, **params: object) -> Outcome:
                 reason=NOT_THE_INSTALLATIONS,
             )
 
-        if found.needs_admin and not by.admin:
+        from beeverforge.policy import authz
+
+        subject = _policy_subject(by)
+        project_grants = _policy_project(params.get("project"))
+        decision = authz.may(subject, action=found, project=project_grants)
+        if not decision.allowed:
             log.warning("DENIED %s by %s (%s)", key, by, _loggable(key, params))
-            return refused(
-                DENIED,
-                f"{by} is not allowed to {key} — ask somebody listed as an admin for this project.",
-                reason=NOT_ADMIN,
-            )
+            return refused(DENIED, decision.why, reason=NOT_ROLE, role=found.role)
+        by = replace(by, roles=frozenset(authz.roles_of(subject, project_grants)))
 
         # WHO FIRST, THEN WHAT THE PROJECT IS (#992): a row that needs the code is refused, by name
         # and before it runs, on a project whose product started before its code — a refusal
@@ -498,8 +569,9 @@ _SAFE = frozenset({
     "board_number", "board_owner", "card", "choice", "ci", "column", "cpus",
     "docs_repo", "durable", "enabled", "force", "head", "hours", "image", "in_favour_of", "issue",
     "labels", "language", "limit", "memory", "message_id", "model", "network", "number", "numbers",
-    "organization", "path", "people", "pickup", "pr", "product", "project", "promote",
-    "provider", "ref", "replace", "repo", "repo_path", "repository", "required", "role", "room",
+    "organization", "path", "people", "pickup", "pr", "product", "project", "projects",
+    "promote", "provider", "ref", "replace", "repo", "repo_path", "repository", "required",
+    "role", "room",
     "sandbox", "session", "severity", "source", "target", "thread", "token_env", "unit", "version",
     "wait", "work_item_type", "write", "yes",
 })

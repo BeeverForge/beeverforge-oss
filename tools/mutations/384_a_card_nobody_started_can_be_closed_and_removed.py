@@ -63,13 +63,13 @@ MUTATIONS = [
      "                or False):"),
 
     ("an operator on the product view is refused the drop the floor lets them make", CATALOG,
-     "    operator = bool(by.admin) and by.may_enter(FLOOR)\n",
-     "    operator = False\n"),
+     '    operator = by.has_role("operator") and by.may_enter(FLOOR)\n',
+     '    operator = False\n'),
 
     ("any admin of the product area is taken for an operator, so a business analyst drops "
      "anybody's card", CATALOG,
-     "    operator = bool(by.admin) and by.may_enter(FLOOR)\n",
-     "    operator = bool(by.admin)\n"),
+     '    operator = by.has_role("operator") and by.may_enter(FLOOR)\n',
+     '    operator = by.has_role("operator")\n'),
 
     # ── 4. the conversation is told ────────────────────────────────────────────────────────────
     # RE-PINNED 2026-10-01 (#412): the telling moved from `withdraw_card` into the card's table

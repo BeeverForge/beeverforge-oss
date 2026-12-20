@@ -83,9 +83,8 @@ MUTATIONS = [
      "    if False:\n        return refused(INVALID, f\"{said} Say yes to delete it"),
 
     ("anybody deletes a document", CATALOG,
-     "    if not may_act(proj, by.id, via=getattr(by, \"via\", \"\") or \"api\"):\n"
-     "        return refused(DENIED, \"deleting a document",
-     "    if False:\n        return refused(DENIED, \"deleting a document"),
+     '    denied = _needs_product_owner(by, proj, doing="deleting a document")\n    if denied is not None:\n        return denied\n',
+     '    denied = None\n    if denied is not None:\n        return denied\n'),
 
     ("the audience chosen on upload is not applied", CATALOG,
      "    if chosen and (chosen != \"internal\" or documents_view.canonical(path) != path):\n",

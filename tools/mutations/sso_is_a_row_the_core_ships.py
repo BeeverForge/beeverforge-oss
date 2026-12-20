@@ -75,8 +75,8 @@ MUTATIONS = [
      "        if False:\n"),
 
     ("the provider's groups are not mapped to the platform's", OIDC,
-     "            mapped = self.settings.group_map.get(name, name)\n",
-     "            mapped = name\n"),
+     "            for mapped in self.settings.group_map.get(name, (name,)):\n",
+     "            for mapped in (name,):\n"),
 
     ("an SSO deployment is open to everyone", OIDC,
      "        return False\n\n    def identify",

@@ -199,12 +199,14 @@ def _reader(module):
     from beeverforge.actions.base import Actor
     from beeverforge.identity.base import Subject
     from beeverforge.policy import authz
+    from beeverforge.policy.vocabulary import OPERATOR
 
     who = str(getattr(module, "_facts_for", "") or "")
     via = str(getattr(module, "_facts_via", "") or "") or "api"
     runs_it = bool(who) and authz.is_admin(Subject(id=who, via=via), module.project,
-                                           scope=authz.FACTORY)
-    return Actor(id=who, display=who, via=via, admin=runs_it)
+                                           scope=authz.FLOOR)
+    return Actor(id=who, display=who, via=via, admin=runs_it,
+                 roles=frozenset({OPERATOR}) if runs_it else frozenset())
 
 
 def _not_mounted(module) -> dict[str, str]:

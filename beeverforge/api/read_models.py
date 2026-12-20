@@ -27,7 +27,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, RootModel
+from pydantic import BaseModel, ConfigDict, Field, RootModel, model_serializer, model_validator
 
 #: A count or an amount, sent as the route computed it — see the module's last paragraph.
 Number = int | float
@@ -37,6 +37,33 @@ class ReadModel(BaseModel):
     """A body one read route answers: its named fields, and whatever else it carries."""
 
     model_config = ConfigDict(extra="allow")
+
+
+class ListRead(ReadModel):
+    """A bare list when unconfined; `{items, confined_to}` when confined."""
+
+    confined_to: list[str] | None = None
+
+    @property
+    def root(self) -> list[Any]:
+        """The rows, under the name the old `RootModel` list answered them."""
+        return self.items  # type: ignore[attr-defined]
+
+    @model_validator(mode="before")
+    @classmethod
+    def _list_or_confined(cls, data):
+        if isinstance(data, list):
+            return {"items": data}
+        return data
+
+    @model_serializer(mode="wrap")
+    def _answer(self, handler, info):
+        data = handler(self)
+        if info.mode == "json":
+            if data.get("confined_to") is None:
+                return data.get("items", [])
+            return {"items": data.get("items", []), "confined_to": data["confined_to"]}
+        return data
 
 
 class Refusal(ReadModel):
@@ -137,8 +164,10 @@ class ProjectRow(ReadModel):
     pickup_requires_any: list[str] | None = None
 
 
-class ProjectsRead(RootModel[list[ProjectRow]]):
-    """`/api/projects` — the projects this deployment runs."""
+class ProjectsRead(ListRead):
+    """`/api/projects` — the projects this deployment runs; `confined_to` when confined."""
+
+    items: list[ProjectRow] = Field(default_factory=list)
 
 
 class AddressRead(ReadModel):
@@ -159,8 +188,10 @@ class CoordinatorMessage(ReadModel):
     kind: str | None = None
 
 
-class CoordinatorMessagesRead(RootModel[list[CoordinatorMessage]]):
+class CoordinatorMessagesRead(ListRead):
     """`/api/coordinator/messages` — the coordinators' recent narrated updates."""
+
+    items: list[CoordinatorMessage] = Field(default_factory=list)
 
 
 class PromoteRead(ReadModel):
@@ -189,8 +220,10 @@ class JournalJob(ReadModel):
     note: str | None = None
 
 
-class JournalJobs(RootModel[list[JournalJob]]):
+class JournalJobs(ListRead):
     """The local jobs, the most recently updated first."""
+
+    items: list[JournalJob] = Field(default_factory=list)
 
 
 class Option(ReadModel):
@@ -240,6 +273,8 @@ class EngineJobsRead(ReadModel):
     ui_hint: str | None = None
     error: str | None = None
     intake: dict[str, Any] | None = None
+    #: the projects a confined caller's jobs are cut to, sorted; absent for an unconfined caller
+    confined_to: list[str] | None = None
 
 
 class JobDetailRead(ReadModel):
@@ -382,8 +417,10 @@ class InboxItem(ReadModel):
     accepted: dict[str, Any] | None = None
 
 
-class InboxRead(RootModel[list[InboxItem]]):
+class InboxRead(ListRead):
     """`/api/inbox` — what needs a person right now, in one shape for every channel."""
+
+    items: list[InboxItem] = Field(default_factory=list)
 
 
 class ParkedDecision(ReadModel):
@@ -394,8 +431,10 @@ class ParkedDecision(ReadModel):
     decision: dict[str, Any] | None = None
 
 
-class DecisionsRead(RootModel[list[ParkedDecision]]):
+class DecisionsRead(ListRead):
     """`/api/decisions` — every job parked on a person's decision, with its question and options."""
+
+    items: list[ParkedDecision] = Field(default_factory=list)
 
 
 # ── the budget ──────────────────────────────────────────────────────────────────────────────────
@@ -492,8 +531,10 @@ class ProductProject(ReadModel):
     name: str | None = None
 
 
-class ProductProjectsRead(RootModel[list[ProductProject]]):
+class ProductProjectsRead(ListRead):
     """`/api/product/projects` — the projects that have a product role, by name and nothing else."""
+
+    items: list[ProductProject] = Field(default_factory=list)
 
 
 class SentFile(ReadModel):
@@ -826,12 +867,15 @@ class SystemRead(ReadModel):
 # ── who is asking, and what may be asked ────────────────────────────────────────────────────────
 
 class WhoamiRead(ReadModel):
-    """`/api/whoami`. `scopes: None` is unscoped — not `[]`, which is no area at all."""
+    """`/api/whoami`. `scopes: None` is unscoped — not `[]`, which is no area at all.
+    `projects: None` is unconfined — not `[]`, which reaches no project."""
 
     id: str | None = None
     display: str | None = None
     known: bool | None = None
     scopes: list[str] | None = None
+    roles: list[str] | None = None
+    projects: list[str] | None = None
     logout: str | None = None
 
 
@@ -846,6 +890,7 @@ class ActionRow(ReadModel):
     required: list[str] | None = None
     optional: list[str] | None = None
     needs_admin: bool | None = None
+    role: str | None = None
     installation: bool | None = None
     params: dict[str, str] | None = None
     choose_when: str | None = None

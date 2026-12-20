@@ -43,6 +43,6 @@ MUTATIONS = [
      "    window._journalUnread=true;", "    ;"),
 
     ("the durable listing starts asking the engine", "beeverforge/api/app.py",
-     "def list_jobs() -> list[dict]:\n    jobs: list[dict] = []",
-     "def list_jobs() -> list[dict]:\n    # temporal\n    jobs: list[dict] = []"),
+     "def list_jobs(request: Request = None) -> object:\n    actor = _request_actor(request)",
+     "def list_jobs(request: Request = None) -> object:\n    # temporal\n    actor = _request_actor(request)"),
 ]

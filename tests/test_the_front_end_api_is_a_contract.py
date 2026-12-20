@@ -19,6 +19,7 @@ or the streams.
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
@@ -219,3 +220,17 @@ def test_the_api_describes_its_own_http_routes(monkeypatch):
         if method != "WS":
             # the description writes a path parameter without its converter
             assert path.replace(":path}", "}") in described, path
+
+
+def test_every_list_read_model_and_the_description_declare_confined_to():
+    from beeverforge.api import read_models
+
+    names = ("ProjectsRead", "ProductProjectsRead", "JournalJobs", "InboxRead",
+             "DecisionsRead", "CoordinatorMessagesRead", "EngineJobsRead")
+    for name in names:
+        assert "confined_to" in getattr(read_models, name).model_fields, name
+    described = json.loads(
+        (ROOT / "docs" / "reference" / "openapi.json").read_text(encoding="utf-8")
+    )["components"]["schemas"]
+    for name in names:
+        assert "confined_to" in described[name]["properties"], name
