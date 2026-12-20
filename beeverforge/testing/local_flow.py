@@ -66,7 +66,12 @@ class InMemoryTracker:
         # writes its children's decided waits there (#1025), and a card read without them is asked
         # about its siblings again — a re-sized child (#1147) would be held on a question the split
         # already answered.
-        from beeverforge.adapters.tracker.parse import _depends_on, _waits_decided, front_matter_of
+        from beeverforge.adapters.tracker.parse import (
+            _depends_on,
+            _waits_decided,
+            front_matter_of,
+            parse_ticket_body,
+        )
 
         #
         # …AND HOW A CLOSED CARD WAS CLOSED, as a real row says it (`state`, `state_reason`): a
@@ -74,9 +79,12 @@ class InMemoryTracker:
         t = self._tickets[self._bare(ref)]
         fm = front_matter_of(t["body"] or "")
         closed_as = ("" if t["open"] else "completed" if t.get("delivered") else "not_planned")
+        parsed = parse_ticket_body(id=f"#{self._bare(ref)}", title=t["title"],
+                                   body=t["body"] or "", repo="testbed/app")
         return Ticket(id=f"#{self._bare(ref)}", title=t["title"], repo="testbed/app",
                       objective=t["body"] or "x",
-                      acceptance_criteria=[AcceptanceCriterion(text="c")],
+                      acceptance_criteria=parsed.acceptance_criteria
+                      or [AcceptanceCriterion(text="c")],
                       labels=list(t.get("labels") or []), raw=t["body"],
                       depends_on=_depends_on(fm, f"#{self._bare(ref)}"),
                       waits_decided=_waits_decided(fm),
@@ -325,7 +333,8 @@ def run_flow(*, seed_title: str, sizer, seed_body: str = "A big bundle of work."
              max_ticks: int = _CASCADE_LIMIT, manifest_extra: str = "",
              files: dict[str, str] | None = None, repeat_splits: bool = False,
              extra_seeds: list[tuple[str, str]] | None = None,
-             code: Callable[[str], object] | None = None) -> FlowRun:
+             code: Callable[[str], object] | None = None,
+             registered_repo_path: str | None = None) -> FlowRun:
     """Drive the REAL pre-flight + split loop offline. Seeds one ticket in TO-DO, then, tick by
     tick (single-line: one ticket at a time in board order), runs `_do_preflight`; on `split`
     runs `_do_split`; on `fit`/degraded closes it as delivered (stub: coded); on `unclear` parks
@@ -356,7 +365,11 @@ def run_flow(*, seed_title: str, sizer, seed_body: str = "A big bundle of work."
     import beeverforge.factory as factory_mod
     from beeverforge.adapters.forge import registry as forge_registry
 
-    project = Project(name="testbed", repo_path="/work/testbed",
+    # REGISTERED BY THE PATH OF ITS CHECKOUT, as a local project is: the pre-flight reads its own
+    # cached clone, and the split reads the project's policy (`split_to_todo`, the switch of the
+    # unmeetable-criteria check) from the manifest at this path, as it does on a deployment.
+    # `registered_repo_path` is a worker's placeholder, which names no checkout.
+    project = Project(name="testbed", repo_path=registered_repo_path or str(origin),
                       tracker=ProviderRef(kind="github", repo="testbed/app"))
     with ExitStack() as st:
         st.enter_context(mock.patch.object(acts, "_tracker_for", lambda p: tracker))

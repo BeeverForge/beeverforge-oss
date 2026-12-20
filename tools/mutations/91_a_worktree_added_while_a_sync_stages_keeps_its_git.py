@@ -23,8 +23,9 @@ CACHE = "beeverforge/runtime/repo_cache.py"
 
 MUTATIONS = [
     ("M1 prepare adds and marks without the cache key's lock", BOX,
-     "        with _cache_key_held(repo_path):\n            mark = _write_mark(repo_path, wt)\n",
-     "        if True:\n            mark = _write_mark(repo_path, wt)\n",
+     # RE-PINNED 2026-12-19 (#454): the lock is around everything `prepare` writes
+     "        with _cache_key_held(repo_path):\n            self._origin = _origin_of(repo_path)\n",
+     "        if True:\n            self._origin = _origin_of(repo_path)\n",
      f"{TEST}::test_a_worktree_added_while_the_snapshot_is_staged_keeps_its_git_and_its_push"),
     ("M2 _publish no longer asks for the job marks again before the rename", CACHE,
      "            if RepoCache._held_by_a_job(served, \"a newer snapshot was staged to replace it\",\n"

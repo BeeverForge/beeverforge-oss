@@ -51,7 +51,8 @@ MUTATIONS = [
 
     ("the status stops asking the poller's freshness function", BOX,
      '    why = _freshness_reason(proof, digest=live_digest, variant=variant, commands=current,\n'
-     '                            run_it=f"run `{command}`")',
+     '                            run_it=f"run `{command}`",\n'
+     '                            harness=harness_version(stamp) if proof.image else "")',
      "    why = None"),
 
     ("a failed proof is reported as an expired one", BOX,

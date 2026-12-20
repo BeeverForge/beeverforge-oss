@@ -161,10 +161,9 @@ MUTATIONS = [
      T + "::test_azure_policies_that_could_not_be_read_are_no_answer"),
 
     ("a PAT's scopes are claimed as granted nothing", ADO,
-     '                 "the credential of %s is granted is not read", self.repo)\n'
-     "        return None",
-     '                 "the credential of %s is granted is not read", self.repo)\n'
-     "        return frozenset()",
+     '"create_repository", "branch_protection",\n    })\n',
+     '"create_repository", "branch_protection",\n        "credential_permissions",\n    })\n\n'
+     "    def credential_permissions(self):\n        return frozenset()\n",
      T + "::test_azure_never_reads_a_credential_s_scopes_and_says_so_without_asking"),
 
     # ── the controls ────────────────────────────────────────────────────────────────────────────

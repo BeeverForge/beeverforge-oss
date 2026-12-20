@@ -39,7 +39,6 @@ import ast
 import asyncio
 import concurrent.futures
 import contextlib
-import errno
 import gc
 import inspect
 import io
@@ -52,6 +51,7 @@ import subprocess
 import sys
 import threading
 import time
+import traceback
 import types
 import typing
 import weakref
@@ -541,6 +541,8 @@ LINE_LEVELS = {
      "BEEVERFORGE_TOKEN: token '"): NEVER_SILENT,
     ("beeverforge/adapters/agent/claude_code.py", "ClaudeCodeAdapter._invoke",
      "BEEVERFORGE_FOUNDRY_TOKEN: the "): NEVER_SILENT,
+    ("beeverforge/adapters/agent/claude_code.py", "ClaudeCodeAdapter._invoke",
+     "BEEVERFORGE_NO_RESULT_EVENT: the "): NEVER_SILENT,
     ("beeverforge/adapters/agent/claude_code.py", "ClaudeCodeAdapter._resume_session_for",
      "BEEVERFORGE_RESUME: restored state lacks session "): NEVER_SILENT,
     ("beeverforge/adapters/agent/claude_code.py", "ClaudeCodeAdapter._resume_session_for",
@@ -1498,92 +1500,63 @@ def refusing() -> str:
         return f"127.0.0.1:{nobody.getsockname()[1]}"
 
 
-def _close_each(sock, stop: threading.Event, pause: float = 0.01) -> None:
-    """Take each connection `sock` is handed and close it at once, until `stop` is set.
+class _ClosingAddress(str):
+    """The `closing` server's address, carrying the facts the #425 watchdog dumps."""
 
-    AN ACCEPT THAT FAILS IS NOT THE END (#416): the loop left on any `OSError`, as if the socket
-    had been closed. Linux hands a connection's pending error back from `accept` (accept(2)), and
-    a process out of descriptors gets `EMFILE`, so one such accept left the socket listening with
-    nobody taking from it: the kernel still completed every later handshake, and the library's
-    request waited out its whole bound. So only `stop` ends the loop; an error that repeats waits
-    `pause` before the next accept rather than spinning."""
-    while not stop.is_set():
-        try:
-            taken, _peer = sock.accept()
-        except OSError:
-            stop.wait(pause)
-            continue
-        taken.close()
+    def __new__(cls, value: str, server, accepted: list[int]):
+        made = super().__new__(cls, value)
+        made.server, made.accepted = server, accepted
+        return made
 
-
-@contextlib.contextmanager
-def _a_socket_that_closes_what_it_takes():
-    """A loopback address whose socket takes each connection and closes it at once, from a thread
-    of its own (`_close_each`). Stopped and closed when the block ends."""
-    sock = socket.socket()
-    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    sock.bind(("127.0.0.1", 0))
-    sock.listen(64)
-    port = sock.getsockname()[1]
-    stop = threading.Event()
-    closer = threading.Thread(target=_close_each, args=(sock, stop), daemon=True)
-    closer.start()
-    try:
-        yield f"127.0.0.1:{port}"
-    finally:
-        stop.set()
-        # A THREAD BLOCKED IN `accept` IS NOT WOKEN BY `close` on Linux, so it is woken by one
-        # last connection, which it closes like any other before it reads `stop`.
-        with contextlib.suppress(OSError):
-            socket.create_connection(("127.0.0.1", port), timeout=5).close()
-        closer.join(5)
-        sock.close()
+    def snapshot(self) -> str:
+        sockets = getattr(self.server, "sockets", None) or []
+        return (f"closing server: serving={self.server.is_serving()} "
+                f"sockets={len(sockets)} accepted={len(self.accepted)}")
 
 
 @pytest.fixture
-def closing():
+async def closing():
     """An address whose socket takes each connection and closes it at once, so the library's
     connect is refused after the socket took it — as a port a container publishes is taken while
-    the engine behind it is not up, or an engine refuses the key it is given."""
-    with _a_socket_that_closes_what_it_takes() as at:
-        yield at
+    the engine behind it is not up, or an engine refuses the key it is given.
+
+    Served by the test's own event loop, not a Python thread (#425): every user awaits
+    `connection.connect` on the same loop, so the loop is free to run the server while the library
+    awaits its connect. (The old accept-thread helper is retired: an asyncio server keeps
+    accepting after an accept error by construction.)"""
+    import asyncio
+
+    accepted: list[int] = []
+
+    async def close_each(reader, writer):
+        accepted.append(1)
+        writer.close()
+        with contextlib.suppress(OSError):
+            await writer.wait_closed()
+
+    server = await asyncio.start_server(close_each, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    try:
+        yield _ClosingAddress(f"127.0.0.1:{port}", server, accepted)
+    finally:
+        server.close()
+        await server.wait_closed()
 
 
-class _AcceptsAsScripted:
-    """A listening socket whose `accept` follows a script, on the calling thread: no socket, no
-    thread and no timeout, so a regression fails at once instead of waiting one out (#422's
-    review). Call 1 fails, as Linux hands a connection's pending error back from `accept`
-    (accept(2)); call 2 takes a connection; call 3 ends the case by setting `stop`."""
+async def test_the_closing_fixture_closes_what_it_took_at_once(closing):
+    """#425: the refusal is produced by the test's own loop, which closes each connection it
+    takes as soon as it is accepted — never waiting on a background thread to be scheduled."""
+    import asyncio
 
-    def __init__(self, stop: threading.Event):
-        self._stop = stop
-        self.calls = 0
-        self.taken = types.SimpleNamespace(closed=False)
-        self.taken.close = lambda: setattr(self.taken, "closed", True)
+    host, port = closing.rsplit(":", 1)
+    reader, writer = await asyncio.open_connection(host, int(port))
+    try:
+        assert await asyncio.wait_for(reader.read(1), timeout=2) == b""
+    finally:
+        writer.close()
+        with contextlib.suppress(OSError):
+            await writer.wait_closed()
 
-    def accept(self):
-        self.calls += 1
-        if self.calls == 1:
-            raise ConnectionAbortedError(errno.ECONNABORTED, "a connection gone before it was taken")
-        if self.calls == 2:
-            return self.taken, ("127.0.0.1", 0)
-        self._stop.set()
-        raise OSError(errno.EBADF, "the case is over")
-
-
-def test_the_closing_socket_keeps_closing_what_it_takes_after_an_accept_error():
-    """#416: `closing`'s thread left on ANY `OSError`, not only once the case was over, and a
-    socket nobody takes from still completes every handshake. Made to meet one, the library sent
-    its request into a connection nobody closed and waited out the attempt's whole bound: the
-    `TimeoutError ... within 30s` the case failed with on CI. So an accept that fails leaves the
-    loop taking and closing what comes after it, and only `stop` ends it."""
-    stop = threading.Event()
-    sock = _AcceptsAsScripted(stop)
-
-    _close_each(sock, stop, pause=0)
-
-    assert sock.calls == 3, f"the loop took {sock.calls} accept(s), not 3: it left on the error"
-    assert sock.taken.closed, "the connection after a failed accept was never closed"
 
 
 def _a_line_of_the_core(level: int, message: str):
@@ -2077,13 +2050,130 @@ def _threads_of_this_process() -> int | None:
 REFUSED_CONNECTS = 10
 
 #: The bound each of `test_a_connect_refused_once_the_socket_took_it_keeps_no_runtime_alive`'s
-#: connects runs under, in place of the engine's 3 s read deadline (#392). The library is refused
-#: when `closing`'s thread closes what it took, so on a loaded runner the refusal waits for that
-#: thread to be scheduled: measured under `taskset -c 0-3`, beside eight `-n 4` loops of the other
-#: `owns_its_engine` cases (load average 36-45), the worst of 319 refused connects took 5.21 s and
-#: the median 0.17 s; at a load of 24 the worst was 0.48 s. 30 s is 5.8 times that worst. It
-#: bounds the attempt, and the case asserts nothing about how long it took.
+#: connects runs under, in place of the engine's 3 s read deadline (#392). `closing` closes each
+#: connection on the test's own loop. A connect still waiting after `REFUSED_CONNECT_WATCHDOG_S`
+#: is only RECORDED (`_watched`), never failed for: what it waited on is dumped, and the bound is
+#: the one the case always had.
 REFUSED_CONNECT_WITHIN_S = 30.0
+REFUSED_CONNECT_WATCHDOG_S = 10.0
+
+
+def _socket_table(port: int) -> str:
+    """`ss -tnoip` rows for `port` (or why the tool could not answer), for the #425 watchdog."""
+    try:
+        done = subprocess.run(["ss", "-tnoip"], capture_output=True, text=True, timeout=2)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return f"ss -tnoip unavailable ({type(exc).__name__}: {exc})"
+    rows = [line for line in done.stdout.splitlines() if f":{port}" in line]
+    return f"ss -tnoip for :{port} (rc={done.returncode}):\n" + "\n".join(rows or ["(no rows)"])
+
+
+def _thread_dump() -> str:
+    """Every thread's current stack, for the #425 watchdog."""
+    names = {t.ident: t.name for t in threading.enumerate()}
+    out = []
+    for ident, frame in sys._current_frames().items():
+        out.append(f"thread {names.get(ident, '?')} ({ident}):\n"
+                   + "".join(traceback.format_stack(frame)))
+    return "\n".join(out)
+
+
+def _diagnose_slow_refusal(address, seconds: float) -> str:
+    """What the #425 watchdog records when a refused connect passes `seconds`."""
+    port = int(str(address).rsplit(":", 1)[1])
+    state = (address.snapshot() if hasattr(address, "snapshot") else f"address={address}")
+    return (f"a refused connect passed {seconds:g}s without a refusal\n{state}\n"
+            f"{_socket_table(port)}\nthreads:\n{_thread_dump()}")
+
+
+@contextlib.contextmanager
+def _watched(address, seconds: float):
+    """THE #425 WATCHDOG: a connect that is still waiting after `seconds` writes what it waits on
+    to stderr — the closing server's state, `ss -tnoip` for the port and every thread's stack —
+    and yields the event that says it did.
+
+    WRITTEN WHEN IT IS TAKEN, not kept for the end: the hang this was added for ends in the
+    connect's own `TimeoutError`, which leaves the case before anything kept could be reported,
+    and pytest shows what a failed case wrote to stderr. And it only RECORDS: a refusal that
+    arrives after `seconds` and within the bound passes, as it always did."""
+    stop, fired = threading.Event(), threading.Event()
+
+    def _watch() -> None:
+        if not stop.wait(seconds):
+            print(_diagnose_slow_refusal(address, seconds), file=sys.stderr, flush=True)
+            fired.set()
+
+    watcher = threading.Thread(target=_watch, name="closing-watchdog", daemon=True)
+    watcher.start()
+    try:
+        yield fired
+    finally:
+        stop.set()
+        # the dump may be on its way (`ss` is given 2 s): wait for it, so a case that ends now
+        # does not end before what it was waiting on is said
+        watcher.join(10)
+
+
+async def test_a_watchdog_says_what_a_connect_waits_on_when_it_waits_out_its_bound(
+        closing, capsys):
+    """#425, review F1: the dump is on stderr when the connect raises, not kept for after it."""
+    with pytest.raises(TimeoutError):
+        with _watched(closing, 0.05) as fired:
+            assert await asyncio.to_thread(fired.wait, 30), "the watchdog never said anything"
+            raise TimeoutError("the durable engine did not take a connection within 30s")
+
+    said = capsys.readouterr().err
+    assert "a refused connect passed 0.05s without a refusal" in said, said
+    assert "closing server: serving=True" in said and "accepted=0" in said, said
+    assert "ss -tnoip" in said and "threads:" in said and "closing-watchdog" in said, said
+
+
+async def test_a_watchdog_that_did_not_fire_says_nothing_and_a_late_refusal_still_passes(
+        closing, capsys):
+    """#425, review F2: it records, it does not fail. A connect refused in time writes nothing; one
+    refused after the watchdog fired and inside the bound is a pass, as before."""
+    with _watched(closing, 30) as fired:
+        await asyncio.sleep(0.05)
+    assert not fired.is_set() and capsys.readouterr().err == ""
+
+    with _watched(closing, 0.05) as fired:
+        assert await asyncio.to_thread(fired.wait, 30), "the watchdog never said anything"
+    # the connect was refused only now, after the dump: the case passes
+
+
+def test_only_async_tests_ask_for_the_closing_server():
+    """#425, review Q1: `closing` is served by the loop its test runs on, and closes a connection
+    only while that loop runs. A synchronous test that took it would hold connections nobody
+    closes."""
+    tree = parsed(Path(__file__))
+
+    def usefixtures_closing(nodes) -> bool:
+        return any(
+            isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "usefixtures"
+            and any(isinstance(arg, ast.Constant) and arg.value == "closing" for arg in node.args)
+            for parent in nodes for node in ast.walk(parent))
+
+    def asks(node) -> bool:
+        names = [arg.arg for arg in (*node.args.posonlyargs, *node.args.args,
+                                     *node.args.kwonlyargs)]
+        return "closing" in names or usefixtures_closing(node.decorator_list)
+
+    asking = [node for node in ast.walk(tree)
+              if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and asks(node)]
+    marked_at_module = any(
+        isinstance(node, ast.Assign)
+        and any(isinstance(target, ast.Name) and target.id == "pytestmark"
+                for target in node.targets)
+        and usefixtures_closing([node.value]) for node in tree.body)
+    sync_tests = ([node.name for node in ast.walk(tree)
+                   if isinstance(node, ast.FunctionDef) and node.name.startswith("test")]
+                  if marked_at_module else [])
+
+    assert len(asking) >= 3, "the scan finds the tests that ask for `closing`"
+    assert [node.name for node in asking if isinstance(node, ast.FunctionDef)] == []
+    assert sync_tests == [], (
+        f"a module-level usefixtures asks for `closing` of synchronous tests: {sync_tests}")
 
 #: The doors a process connects to its engine through, each asked as its callers ask it: the one
 #: client's own (`connection.connect` — the worker's tools, a release, a preview's stop), a worker's
@@ -2333,7 +2423,7 @@ async def test_a_connect_refused_once_the_socket_took_it_keeps_no_runtime_alive(
     costs = _Costs(monkeypatch)
 
     async def _refused() -> None:
-        with pytest.raises(RuntimeError):
+        with _watched(closing, REFUSED_CONNECT_WATCHDOG_S), pytest.raises(RuntimeError):
             await connection.connect(within=REFUSED_CONNECT_WITHIN_S)
         _end_the_rest()
 

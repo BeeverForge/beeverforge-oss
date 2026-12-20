@@ -26,9 +26,10 @@ MUTATIONS = [
      # RE-PINNED (#91): the tip's add now runs under the cache key's lock, one indent deeper
      '            rc, said = _run(["git", "-C", str(repo_path), "worktree", "add", "--detach", '
      'str(tip),\n'
-     "                             start], env=_in_gits_own_words())\n",
+     # RE-PINNED 2026-12-19 (#400): the add runs in the workload's environment, `box.env` included
+     "                             start], env=_in_gits_own_words(self.extra_env))\n",
      '            rc, said = _run(["git", "-C", str(repo_path), "worktree", "add", str(tip),\n'
-     "                             branch], env=_in_gits_own_words())\n"),
+     "                             branch], env=_in_gits_own_words(self.extra_env))\n"),
 
     ("the tip asks who holds the branch and refuses, as the doors that commit do", BOX,
      "        trees = self._clear_our_own(repo_path, tip)\n",
@@ -49,16 +50,8 @@ MUTATIONS = [
      "                remote_url=remote_url, from_base=False, drop_branch=True)\n"),
 
     ("on a hosted forge the review reads the base instead of the pull request's tip", BOX,
-     # Re-pinned for the transport wrapper added after PR #283 met the new review door, and again
-     # for #91: the fetch now runs under the cache key's lock, one indent deeper. And for #744: the
-     # fetch carries the cleared credential helper as its env.
-     '                                             f"+{branch}:refs/remotes/origin/{branch}"]),\n'
-     '                                timeout=180, env=gitcredential.forge_env(remote_url))\n'
-     "                if rc == 0:\n"
-     '                    start = f"origin/{branch}"\n',
-     '                                             f"+{branch}:refs/remotes/origin/{branch}"]),\n'
-     '                                timeout=180, env=gitcredential.forge_env(remote_url))\n'
-     "                if rc == 0:\n"
+     # RE-PINNED 2026-12-19 (#400): the fetch runs in the host's own repository (`_brought_in`)
+     "                    start = self._tracked(repo_path, branch, pushed)\n",
      "                    start = base_branch\n"),
 
     ("on the local forge the review reads the base instead of the branch", BOX,

@@ -59,6 +59,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
+from beeverforge.contracts.forge_capabilities import asked
 from beeverforge.contracts.refs import canonical_ref
 from beeverforge.product.conversation import PRIVATE_PREFIXES
 from beeverforge.util.bounded import BoundedDict
@@ -1251,9 +1252,9 @@ def pull_request(forge, ref: str) -> dict:
     return {"ref": ref, "state": state or "", "readable": bool(state),
             "body": _ask(lambda: forge.pr_body(pr=ref)),
             "diff": _ask(lambda: forge.pr_diff(pr=ref)),
-            "events": _ask(lambda: getattr(forge, "pr_events", lambda **_: [])(pr=ref),
+            "events": _ask(lambda: (asked(forge, "pr_events") or (lambda **_: []))(pr=ref),
                            default=[]),
-            "refused": _ask(lambda: getattr(forge, "pr_refusal", lambda **_: "")(pr=ref),
+            "refused": _ask(lambda: (asked(forge, "pr_refusal") or (lambda **_: ""))(pr=ref),
                             default="")}
 
 

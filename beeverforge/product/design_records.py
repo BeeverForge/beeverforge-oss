@@ -34,6 +34,7 @@ no record is a gap too, said in words and in a classed log line (`BEEVERFORGE_DE
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import logging
 import re
@@ -239,7 +240,7 @@ def _source(project) -> Source | None:
 
 def _delivered_by(root: Path, path: str) -> str:
     """The card whose job added `path`, read from the commit that added it — `""` when none says."""
-    from beeverforge.namespace import BRANCH_PREFIX
+    from beeverforge import namespace
 
     try:
         said = subprocess.run(["git", "-C", str(root), "log", "--diff-filter=A", "--format=%s%n%b",
@@ -247,7 +248,10 @@ def _delivered_by(root: Path, path: str) -> str:
     except (OSError, subprocess.SubprocessError) as exc:
         log.info("who added %s could not be read (%s)", path, str(exc)[:120])
         return ""
-    found = (re.search(rf"{re.escape(BRANCH_PREFIX)}/(\d+)", said)
+    prefixes = {namespace.BRANCH_PREFIX}
+    with contextlib.suppress(namespace.BadJobBranchPrefix):
+        prefixes.add(namespace.job_branch_prefix())  # #742: the deployment's own, beside ours
+    found = (re.search(rf"(?<![\w-])(?:{'|'.join(map(re.escape, sorted(prefixes)))})/(\d+)", said)
              or re.search(r"(?<![\w/])#(\d+)\b", said))
     return found.group(1) if found else ""
 

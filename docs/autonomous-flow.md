@@ -127,6 +127,13 @@ credential never loses work:
   Temporal timer, not a running process. The worker can restart, be redeployed, or crash
   mid-wait — the job **resumes from the exact same point**. Nothing needs to stay open on
   your laptop.
+- **A restarted worker.** An install ends the run the worker had in hand. The job goes on by
+  itself: the run starts again with the session and the decision it had, and a job that was
+  watching its open pull request goes back to it without running the builder, with the repairs it
+  had left and the same deadline. Twice in a row, the card parks and names the cause
+  (`BEEVERFORGE_JOB_GOES_ON` in the worker's log is the first of the two). A run that finished, a
+  watch that ended by itself or one that had lasted an hour ends the row; a repair that finished
+  inside a watch does not.
 - **Zero cost while waiting.** A paused/waiting job has **no box running** — it's
   just a timer. You pay nothing for a job that's blocked on a rate limit or an approval.
 - **Idempotent side-effects.** Re-running an issue reuses the same workflow id, the same

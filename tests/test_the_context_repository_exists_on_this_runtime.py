@@ -37,7 +37,9 @@ def test_the_context_repository_is_made_AND_SEEDED(registered, tmp_path):
     from beeverforge.adapters.forge.registry import build_forge
     from beeverforge.registry import ProjectRegistry
 
-    forge = build_forge(ProjectRegistry().get("myapp"))
+    project = ProjectRegistry().get("myapp")
+    assert project.forge.kind == "local"
+    forge = build_forge(project)
     where = forge.clone_url("myapp-context")
 
     assert "context repository created" in out

@@ -159,17 +159,22 @@ def test_the_repo_cache_never_clones_an_ext_remote(hostile):
     assert not marker.exists()
 
 
-def test_the_review_workspaces_fetch_never_runs_an_ext_remote(hostile):
+@pytest.mark.parametrize("ours", [True, False], ids=["the-forges-url", "the-persons-origin"])
+def test_the_review_workspaces_fetch_never_runs_an_ext_remote(hostile, ours):
+    """The person's own `origin` is the door that still reads this machine's configuration (#400)."""
     from beeverforge.adapters.sandbox.worktree import WorktreeSandbox
 
     repo = hostile / "repo"
     subprocess.run(["git", "init", "-q", "-b", "main", str(repo)], check=True)
     marker = hostile / "ran"
+    if not ours:
+        subprocess.run(["git", "-C", str(repo), "remote", "add", "origin", _ext(marker)],
+                       check=True)
     box = WorktreeSandbox(root=hostile / "boxes")
 
     with pytest.raises(RuntimeError, match="transport 'ext' not allowed"):
         box.prepare_tip(repo_path=repo, base_branch="main", branch="review",
-                        remote_url=_ext(marker))
+                        remote_url=_ext(marker) if ours else None)
 
     assert not marker.exists()
 

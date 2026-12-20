@@ -61,8 +61,9 @@ MUTATIONS = [
 
     # ── the siblings: the platform's own pull request, open, in its own repository ──
     ("a sibling's pull request is looked for on a branch the platform never opened", SIBLINGS,
-     "        branch = namespace.job_branch(number)",
-     "        branch = f\"feature/{number}\""),
+     # RE-PINNED (#742): one function finds a card's pull request, whatever prefix it was opened with
+     "            url, branch = pull_request_of(project, f\"{repo}#{number}\", forge, repo=repo)",
+     "            url, branch = forge.pr_for_head(f\"feature/{number}\", repo=repo), \"\""),
     ("a sibling whose pull request merged or closed is built as if it were open", SIBLINGS,
      "        elif state != \"open\":",
      "        elif False:"),

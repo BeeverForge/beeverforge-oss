@@ -129,7 +129,8 @@ The manifest is the annotated `docs/project.yaml.example`; the worked example's 
 `docs/examples/profiled-project/.beeverforge/project.yaml`, and its profile is
 `docs/examples/profiled-project/.beeverforge/profiles/house-style.yaml`.
 
-A path the manifest names is read from the checkout and from nowhere else: an entry that resolves
+A job reads these files from the commit it started from, so one that is not committed is not
+read; `explain` and `doctor` read the checkout as it is on disk. An entry that resolves
 outside the repository is **refused** — the job's log says so, `beeverforge doctor` fails the
 project, and `explain` prints the row as `refused`. A path that is not there prints as
 `missing`. Either way the agent runs without it, which is exactly what the row is for.

@@ -80,6 +80,6 @@ MUTATIONS = [
      "        return merge_gates_of(forge, base)\n"),
 
     ("the port asks for the gates under a name no row declares", BASE,
-     '    ask = getattr(forge, "merge_gates", None)\n',
+     '    ask = asked(forge, "merge_gates")\n',
      '    ask = getattr(forge, "list_merge_gates", None)\n'),
 ]

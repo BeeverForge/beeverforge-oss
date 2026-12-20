@@ -45,7 +45,9 @@ MUTATIONS = [
      "titles),\n"),
 
     ("the card whose job added a record is not read", RECORDS,
-     "    found = (re.search(rf\"{re.escape(BRANCH_PREFIX)}/(\\d+)\", said)\n",
+     # RE-PINNED (#742): under the product's prefix or the deployment's own
+     "    found = (re.search(rf\"(?<![\\w-])(?:{'|'.join(map(re.escape, sorted(prefixes)))})/(\\d+)\", "
+     "said)\n",
      "    found = (None\n"),
 
     ("a moved project's records are read from its code too", RECORDS,
