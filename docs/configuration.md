@@ -522,7 +522,8 @@ profile's additions. The framework's baseline is always inlined. What is kept is
 over in the cascade's order, so the project keeps the last word. Every document that does not
 fit, and every one cut at 8,000 characters, is named in the prompt by the path the agent can
 open it at; `beeverforge explain` shows each document's fate, and `beeverforge doctor` says how
-many a blank card's brief keeps.
+many a blank card's brief keeps. The sizer reads the project's guidelines under the same budget,
+whichever harness judges (`techlead`).
 
 If your corpus does not fit, the budget is not the only answer: a long record that the agent
 needs only when a change touches its area reads better as an **architecture** document, indexed
@@ -531,7 +532,9 @@ and opened on demand, than as a constraint that crowds out the newer ones.
 **A guideline is a path inside the repository** (#329). The manifest lives in the repository
 the agent edits, and each guideline is inlined into the prompt, so an entry is resolved and must
 stay inside the checkout: an absolute path, one that climbs out with `..`, or a link that points
-out of the repository is **refused**. The job's log names each refused entry, and
+out of the repository is **refused**. The prompt and the job's log name each entry that is
+refused, missing, not readable as UTF-8 or not openable by the worker, and why; the pass runs
+without it, and
 `beeverforge doctor` fails the project on its `guidelines` line before the first job: it resolves
 each entry in the project's checkout by the job's own rule, links followed, so a guideline
 committed as a link out of the repository fails there too. Where no checkout can be resolved,
