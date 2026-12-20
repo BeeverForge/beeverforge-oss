@@ -61,7 +61,8 @@ MUTATIONS = [
     ("a guideline refused for leaving the repository is traced as missing, so an escape reads "
      "like a typo",
      CONTEXT,
-     "            _dropped(trace, named_by, g, REFUSED, _why_refused(repo_path, g))",
+     # re-pinned for #1008: the reason is read once, for the trace and for the prompt
+     "            _dropped(trace, named_by, g, REFUSED, why)",
      "            _dropped(trace, named_by, g, MISSING)"),
 
     ("a guideline the checkout lacks is not traced, so explain shows the project naming nothing",

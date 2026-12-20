@@ -104,8 +104,11 @@ MUTATIONS = [
 
     # ── 5. moved, read once ──────────────────────────────────────────────────────────────────────
     ("a record moved to the context repository is read twice", CONTEXT,
-     "        if p.name in moved:\n",
-     "        if False:\n"),
+     # re-pinned for #1008: `inlined_document_bytes` carries the same `if` line for its own read
+     "        if p.name in moved:\n"
+     "            _dropped(trace, \"docs.constraints\", relative, REPLACED,\n",
+     "        if False:\n"
+     "            _dropped(trace, \"docs.constraints\", relative, REPLACED,\n"),
 
     # ── 6. never silently ────────────────────────────────────────────────────────────────────────
     ("records in the context repository are warned about as no records at all",

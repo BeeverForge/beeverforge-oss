@@ -108,6 +108,8 @@ MISSING = "missing"
 EMPTY = "empty"
 #: The operator's `reference/` documents, when the box cannot open them and they are not indexed.
 UNREACHABLE = "unreachable"
+#: A document that could not be decoded as UTF-8 — left out, never a traceback (#427).
+UNREADABLE = "unreadable"
 
 #: The layers that are not a manifest key. A project's own entries are traced under the key that
 #: names them (`docs.guidelines`, `components.<name>.guidelines`, `docs.constraints`), the same key
@@ -142,6 +144,23 @@ def _read(path: Path, *, source: str, name: str, open_at: str | None) -> Inlined
     full = path.read_text()
     return InlinedDocument(source=source, path=name, open_at=open_at,
                            text=full[:_MAX_DOC_CHARS], chars_on_disk=len(full))
+
+
+def _not_utf8(name: str, exc: UnicodeDecodeError) -> str:
+    return f"{name} is not UTF-8 ({exc.reason}) — save it as UTF-8"
+
+
+def _read_or_dropped(path: Path, *, source: str, name: str, open_at: str | None,
+                     trace: list[Traced] | None, layer: str) -> InlinedDocument | None:
+    """`_read`, or a document left out and named (#427): a constraint or guideline that is not
+    UTF-8 costs itself, never the job — the agent runs without it and both the trace and the log
+    say which file, why and the remedy."""
+    try:
+        return _read(path, source=source, name=name, open_at=open_at)
+    except UnicodeDecodeError as exc:
+        _log.warning("%s — the agent runs WITHOUT it.", _not_utf8(name, exc))
+        _dropped(trace, layer, name, UNREADABLE, f"not UTF-8 ({exc.reason}) — save it as UTF-8")
+        return None
 
 
 def _kept(trace: list[Traced] | None, layer: str, name: str, doc: InlinedDocument, *,
@@ -783,16 +802,35 @@ def build_context(
     guidelines += _resolve_tier(operator.guideline_docs, profile, repo_path,
                                 source="operator's own", layer=OPERATOR, trace=trace,
                                 open_at=_operator_open_at(operator_root))
+    unread: list[str] = []
     for named_by, g in guideline_paths:
         # CONTAINED (#329): the manifest is the repository's, so what it names is read from it
         doc = _inside(repo_path, g, named_by=named_by)
         if doc is None:
-            _dropped(trace, named_by, g, REFUSED, _why_refused(repo_path, g))
+            why = _why_refused(repo_path, g)
+            unread.append(f"{g} ({why})")
+            _dropped(trace, named_by, g, REFUSED, why)
             continue
         if doc.is_file():
-            guidelines.append(_kept(trace, named_by, g,
-                                    _read(doc, source=named_by, name=g, open_at=g)))
+            # A FILE THAT CANNOT BE READ COSTS ITSELF, NEVER THE PASS (#1008): one saved in Latin-1
+            # raised out of here and left every card of the project unsized and every job without a
+            # context. Not UTF-8 is `_read_or_dropped`'s (#427, traced and logged there); a file the
+            # worker cannot open is this one's. Each is named in the prompt as unread.
+            try:
+                read = _read_or_dropped(doc, source=named_by, name=g, open_at=g,
+                                        trace=trace, layer=named_by)
+            except OSError as exc:
+                unread.append(f"{g} (could not be read: {type(exc).__name__})")
+                _dropped(trace, named_by, g, UNREADABLE, f"could not be read ({exc.strerror})")
+                _log.warning("%s names %r, which could not be read (%s) — the agent runs WITHOUT "
+                             "that guideline; make it readable by the worker.", named_by, g, exc)
+                continue
+            if read is None:
+                unread.append(f"{g} (could not be read: not UTF-8)")
+                continue
+            guidelines.append(_kept(trace, named_by, g, read))
         else:
+            unread.append(f"{g} (missing)")
             _dropped(trace, named_by, g, MISSING)
             # Same rule as the two globs above, which had the warning while this list dropped
             # entries in silence (v2 verification pass, 2026-08-10): a guideline the manifest
@@ -880,6 +918,7 @@ def build_context(
         ticket=ticket,
         size_rule=rule_block(read.rule) if read.rule else "",
         documents=constraints + guidelines,
+        guidelines_unread=unread,
         prompt_budget=budget,
         doc_index="\n".join(index_lines),
         knowledge_map=knowledge_map,
@@ -932,10 +971,14 @@ def inlined_document_bytes(manifest: Manifest, repo_path: Path, *,
     here (`_constraint_documents`)."""
     repo = Path(repo_path)
     moved = records.names if records is not None else set()
-    constraints = [
-        p.read_text()[:_MAX_DOC_CHARS] for p in _md_files(repo, manifest.docs.constraints)
-        if p.name not in moved
-    ]
+    constraints: list[str] = []
+    for p in _md_files(repo, manifest.docs.constraints):
+        if p.name in moved:
+            continue
+        try:
+            constraints.append(p.read_text()[:_MAX_DOC_CHARS])
+        except UnicodeDecodeError:
+            continue
     operator = operator_guidelines.gather()
     framework = [d.text for d in
                  _org_defaults(profile, repo, {p.name for p in operator.guideline_docs})]
@@ -953,7 +996,10 @@ def inlined_document_bytes(manifest: Manifest, repo_path: Path, *,
         texts = by_source.setdefault(named_by, [])
         doc = _inside(repo, g, named_by=named_by)
         if doc is not None and doc.is_file():
-            texts.append(doc.read_text()[:_MAX_DOC_CHARS])
+            try:
+                texts.append(doc.read_text()[:_MAX_DOC_CHARS])
+            except UnicodeDecodeError:
+                continue
     return {
         "docs.constraints": _inlined_bytes(constraints),
         "framework baseline": _inlined_bytes(framework),

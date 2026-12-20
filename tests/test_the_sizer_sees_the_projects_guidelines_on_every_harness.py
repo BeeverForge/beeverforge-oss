@@ -241,9 +241,39 @@ def test_a_guideline_that_cannot_be_read_is_named_and_the_card_is_still_sized(
 
     assert MONEY in prompt and "a secret of the worker" not in prompt
     unread = prompt[prompt.index(UNREAD_HEADING):]
-    assert "- rules/latin.md (could not be read: UnicodeDecodeError)" in unread
+    assert "- rules/latin.md (could not be read: not UTF-8)" in unread
     assert "- rules/gone.md (missing)" in unread
     assert "- ../outside.md (outside the repository)" in unread
+
+
+@pytest.mark.parametrize("harness", EVERY_HARNESS)
+def test_a_guideline_the_worker_cannot_open_is_named_and_the_card_is_still_sized(
+        harness, tmp_path, monkeypatch, caplog):
+    """A file that is there and that the worker may not open (a mode, a mount) is not a missing one:
+    it is named as what it is, traced, and the card is sized on the rest."""
+    root = _write(tmp_path, {"rules/money.md": MONEY, "rules/locked.md": "a rule nobody may read"})
+    opened = Path.read_text
+
+    def refuse(self, *args, **kwargs):
+        if self.name == "locked.md":
+            raise PermissionError(13, "Permission denied", str(self))
+        return opened(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", refuse)
+    trace: list[ctx.Traced] = []
+    with caplog.at_level(logging.WARNING):
+        context = ctx.build_context(_manifest("rules/locked.md", "rules/money.md"), root, _card(),
+                                    knowledge_map="", trace=trace)
+        prompt = _sized(harness, root, _manifest("rules/locked.md", "rules/money.md"), monkeypatch)
+
+    assert MONEY in prompt and "a rule nobody may read" not in prompt
+    assert "- rules/locked.md (could not be read: PermissionError)" in prompt[
+        prompt.index(UNREAD_HEADING):]
+    assert context.guidelines_unread == ["rules/locked.md (could not be read: PermissionError)"]
+    assert [(t.name, t.fate) for t in trace if t.name.startswith("rules/")] == [
+        ("rules/locked.md", ctx.UNREADABLE), ("rules/money.md", ctx.KEPT)]
+    assert any("rules/locked.md" in r.getMessage() and "readable by the worker" in r.getMessage()
+               for r in caplog.records)
 
 
 def test_the_builders_brief_names_it_too_and_the_log_says_the_remedy(tmp_path, caplog):
@@ -257,8 +287,8 @@ def test_the_builders_brief_names_it_too_and_the_log_says_the_remedy(tmp_path, c
                                     _card(), knowledge_map="", trace=trace)
 
     brief = ticket_brief(context)
-    assert MONEY in brief and "- rules/latin.md (could not be read: UnicodeDecodeError)" in brief
+    assert MONEY in brief and "- rules/latin.md (could not be read: not UTF-8)" in brief
     assert [(t.name, t.fate) for t in trace if t.name.startswith("rules/")] == [
-        ("rules/latin.md", ctx.REFUSED), ("rules/money.md", ctx.KEPT)]
+        ("rules/latin.md", ctx.UNREADABLE), ("rules/money.md", ctx.KEPT)]
     assert any("rules/latin.md" in r.getMessage() and "save it as UTF-8" in r.getMessage()
                for r in caplog.records)

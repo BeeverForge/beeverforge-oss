@@ -15,7 +15,7 @@ from __future__ import annotations
 import json
 import logging
 import shlex
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
 
@@ -179,6 +179,10 @@ class AgentContext(BaseModel):
     #: The declared documents, in the cascade's order: `docs.constraints`, then the framework
     #: baseline, a profile's additions, the operator tier and the project's own guidelines last.
     documents: list[InlinedDocument] = Field(default_factory=list)
+    #: The guidelines the manifest names that this pass could NOT be handed, each `path (why)`
+    #: (#1008): named in the prompt beside the ones it was, so a rule nobody applied is never
+    #: taken for one that was. Empty for a project whose every guideline was read.
+    guidelines_unread: list[str] = Field(default_factory=list)
     #: The bytes the brief and the plan may take together, or None for no bound — the default for
     #: any context somebody builds by hand, so nothing built outside `build_context` changes.
     prompt_budget: int | None = None
@@ -967,11 +971,17 @@ def _size(text: str) -> int:
     return len(text.encode("utf-8"))
 
 
+def is_project_guideline(source: str) -> bool:
+    """Whether a document of this source is one of the project's own guidelines: `docs.guidelines`
+    or a component's (`context.declared_guidelines`)."""
+    return source == "docs.guidelines" or source.startswith("components.")
+
+
 def _fill_rank(source: str) -> int:
     """How early the budget tries a document of this source: the project's own guidelines, then
     its decision records, then the operator tier, then a profile's additions (ADR-0056). The
     framework baseline is never tried: it is pinned."""
-    if source == "docs.guidelines" or source.startswith("components."):
+    if is_project_guideline(source):
         return 0
     return {CONSTRAINTS: 1, "operator": 2, "profile": 3}.get(source, 4)
 
@@ -986,7 +996,9 @@ def _fill_order(documents: list[InlinedDocument]) -> list[int]:
 
 
 def fit_documents(context: AgentContext, *, failures: str = "", this_pass: str = "repair",
-                  nonce: str | None = None) -> DocumentFit:
+                  nonce: str | None = None,
+                  render: Callable[[list[InlinedDocument], list[InlinedDocument]], str]
+                  | None = None) -> DocumentFit:
     """Which of `context.documents` the brief inlines under `context.prompt_budget`.
 
     THE WHOLE DECLARED SECTION SHARES ONE BUDGET, not one cap per role (#359 measured the
@@ -1002,7 +1014,10 @@ def fit_documents(context: AgentContext, *, failures: str = "", this_pass: str =
     is kept.
 
     `nonce` is the brief's fence marker, drawn once by `ticket_brief` and measured with here, so
-    a fit costs no draw of its own and measures the marker the agent is handed."""
+    a fit costs no draw of its own and measures the marker the agent is handed.
+
+    `render(kept, left_out)` is the text of a pass that is not handed the brief — the sizer's
+    ticket text (`techlead._ticket_text`, #1008): the fit is measured on it instead, whole."""
     nonce = nonce or _brief_nonce(context, failures)
     documents = context.documents
     budget = context.prompt_budget
@@ -1014,6 +1029,8 @@ def fit_documents(context: AgentContext, *, failures: str = "", this_pass: str =
     def measure() -> int:
         inlined = [d for i, d in enumerate(documents) if i in kept]
         named = [d for i, d in enumerate(documents) if i not in kept]
+        if render is not None:
+            return _size(render(inlined, named))
         brief = _render(context, inlined, named, failures=failures, this_pass=this_pass,
                         nonce=nonce)
         return _size(brief) + _size(context.plan)
@@ -1084,6 +1101,36 @@ def _notice(kept: list[InlinedDocument], left_out: list[InlinedDocument],
     return lines
 
 
+#: The heading the guidelines nobody could read are named under (#1008), beside the notice.
+UNREAD_HEADING = "### Declared and could not be read — this pass runs without them"
+
+
+def _unread(guidelines: list[str]) -> list[str]:
+    """The guidelines the manifest names that this pass was not handed, each with why — or nothing.
+    The pass still runs: one file nobody can read costs itself, never the card."""
+    if not guidelines:
+        return []
+    return ["", UNREAD_HEADING,
+            "The project declares each as a rule, and nobody read it for this pass: say in your "
+            "answer that it was not applied where it would matter, and never guess what it says."
+            ] + [f"- {_one_line(g, 400)}" for g in guidelines]
+
+
+def say_what_was_left_out(fit: DocumentFit) -> None:
+    """ONE LINE PER BRIEF in the job's log, never one per document: #359 logged 44 lines per build,
+    twice per job, and the count is what an operator acts on. The documents are named in the
+    prompt."""
+    if not fit.left_out:
+        return
+    fixed = " — the card, the plan and the other fixed parts alone pass it" if (
+        fit.budget is not None and fit.used > fit.budget) else ""
+    _log.warning(
+        "the prompt budget of %s bytes (%s) leaves %d of %d declared documents out of this "
+        "pass%s; each is named in the prompt by the path it can be opened at.",
+        f"{fit.budget:,}", PROMPT_BUDGET_VARIABLE, len(fit.left_out),
+        len(fit.kept) + len(fit.left_out), fixed)
+
+
 def ticket_brief(context: AgentContext, *, failures: str = "",
                  this_pass: str = "repair") -> str:
     """The ticket and its knowledge cascade, as EVERY harness hands it to its CLI — one builder.
@@ -1103,8 +1150,8 @@ def ticket_brief(context: AgentContext, *, failures: str = "",
     contract carries that an implementer should read, in the order a person would read it.
 
     Role-neutral on purpose — "who you are" is the role prompt (`roles.role_prompt`), prepended
-    by the adapter. The sizer's spec-only view is a different question and keeps its own text
-    (`techlead._ticket_text`).
+    by the adapter. The sizer's view of a harness with no sizer of its own is a different question
+    and keeps its own text (`techlead._ticket_text`): the ticket and the project's guidelines.
 
     `failures` IS THE REPAIR PASS'S OTHER UNTRUSTED INPUT, and it used to arrive with neither a
     label nor a rule above it. Three adapters built `REPAIR_INSTRUCTION + "## Failures" + log +
@@ -1118,16 +1165,7 @@ def ticket_brief(context: AgentContext, *, failures: str = "",
     only place the job reads its Scope — fenced like the rest of the card."""
     nonce = _brief_nonce(context, failures)
     fit = fit_documents(context, failures=failures, this_pass=this_pass, nonce=nonce)
-    if fit.left_out:
-        # ONE LINE PER BRIEF, never one per document: #359 logged 44 lines per build, twice per
-        # job, and the count is what an operator acts on. The documents are named in the prompt.
-        fixed = " — the card, the plan and the other fixed parts alone pass it" if (
-            fit.budget is not None and fit.used > fit.budget) else ""
-        _log.warning(
-            "the prompt budget of %s bytes (%s) leaves %d of %d declared documents out of this "
-            "pass%s; each is named in the prompt by the path it can be opened at.",
-            f"{fit.budget:,}", PROMPT_BUDGET_VARIABLE, len(fit.left_out),
-            len(fit.kept) + len(fit.left_out), fixed)
+    say_what_was_left_out(fit)
     return _render(context, fit.kept, fit.left_out, failures=failures, this_pass=this_pass,
                    nonce=nonce)
 
@@ -1574,6 +1612,7 @@ def _render(context: AgentContext, kept: list[InlinedDocument],
                      "you change before you change it."] + [
             f"- {_one_line(line, 600)}" for line in context.records_index]
     declared += _notice(kept, left_out, context.prompt_budget)
+    declared += _unread(context.guidelines_unread)
     if context.doc_index:
         declared += ["", "### Reference docs (read the relevant one before touching that area)",
                      context.doc_index]

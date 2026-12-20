@@ -53,7 +53,11 @@ MUTATIONS = [
      "            said[:] = [line for line in said if line != ctx.RECORDS_NOT_LENT]\n", "",
      f"{TEST}::test_explain_of_a_checkout_nobody_registered_says_where_the_records_are"),
     ("a record left behind in the code repository is measured as inlined", CONTEXT,
-     "        if p.name not in moved\n", "",
+     # re-pinned for #1008: the skip is a loop, so an unreadable file can be left out by name
+     "    for p in _md_files(repo, manifest.docs.constraints):\n"
+     "        if p.name in moved:\n",
+     "    for p in _md_files(repo, manifest.docs.constraints):\n"
+     "        if False:\n",
      f"{TEST}::test_the_documents_are_measured_with_the_records_where_they_live"),
     ("the doctor measures without the records", DOCTOR,
      "        records = records_at_rest(project)\n", "        records = None\n",

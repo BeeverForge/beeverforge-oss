@@ -46,3 +46,24 @@ def test_a_document_that_is_not_utf8_is_named_not_raised(tmp_path: Path, caplog,
     assert len(named) == 1
     assert "is not UTF-8" in named[0]
     assert "save it as UTF-8" in named[0]
+
+
+@pytest.mark.parametrize("where", ["guideline", "constraint"])
+def test_the_doctor_sizing_survives_a_non_utf8_document(tmp_path: Path, where: str):
+    """A Latin-1 guideline or decision record is left out of the doctor's sizing, not raised."""
+    from beeverforge.orchestrator.context import inlined_document_bytes
+
+    if where == "guideline":
+        (tmp_path / "rules").mkdir()
+        (tmp_path / "rules" / "latin.md").write_bytes(b"caf\xe9")
+        manifest = Manifest(docs={"guidelines": ["rules/latin.md"]})
+        role = "docs.guidelines"
+    else:
+        (tmp_path / "docs" / "adr").mkdir(parents=True)
+        (tmp_path / "docs" / "adr" / "latin.md").write_bytes(b"caf\xe9")
+        manifest = Manifest(docs={"constraints": "docs/adr/**"})
+        role = "docs.constraints"
+
+    measured = inlined_document_bytes(manifest, tmp_path)
+
+    assert measured[role] == 0
