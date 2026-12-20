@@ -103,9 +103,11 @@ MUTATIONS = [
     ("an import's record under the former name goes to the documents' pass", MODULE,
      "    return [p for p in landed if not namespace.is_ours(p)]",
      "    return [p for p in landed if not p.startswith(\".beeverforge/\")]"),
+    # RE-PINNED (#262): the import now routes both a folder's and an archive's files through
+    # `_brought`'s one guard over `namespace.DIRS`, which is what makes a former folder land.
     ("an imported folder lands the former folder", IMPORTING,
-     "            if folder.startswith(\".\"):\n                budget.leave(",
-     "            if folder in (\".git\", \".beeverforge\"):\n                budget.leave("),
+     "        elif path.startswith(tuple(f\"{d}/\" for d in namespace.DIRS)):\n",
+     "        elif path.startswith(f\"{namespace.DIR}/\"):\n"),
     ("an imported archive lands the former folder", IMPORTING,
      "def _hidden(path: str) -> bool:\n    return any(part.startswith(\".\") for part in "
      "PurePosixPath(path).parts)",
