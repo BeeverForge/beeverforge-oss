@@ -6255,6 +6255,8 @@ async def settle_ticket(inp: HoldSyncInput) -> str:
                                 state.value, inp.issue)
         return "unknown-state"
     facts: dict = {"note": inp.note or "", "job_state": state.value}
+    if state is JobState.SKIPPED and inp.pr_left_open:
+        facts.update(pr_left_open=True, pr_url=inp.pr_url)
     why_it_failed = ""
     if inp.deploy:
         # THE WATCHED DEPLOY'S FACTS ON THE CARD'S RECORD (T3): which run failed, where, at which
@@ -6283,7 +6285,7 @@ async def settle_ticket(inp: HoldSyncInput) -> str:
         by, facts["merged_by"] = inp.merged_by, inp.merged_by
     moved = await asyncio.to_thread(lambda: transition(
         project, inp.issue, event, by=by, facts=facts, tracker=tracker,
-        why=why_it_failed, event_id=_this_activitys_event(event.value)))
+        why=why_it_failed, event_id=inp.event_id or _this_activitys_event(event.value)))
     if event in (CardEvent.MERGED, CardEvent.DELIVERED):
         # A CARD THE DOOR REFUSED, STARTED BY AN ADMIN'S FORCE UNCHANGED, AND BUILT: the refusal
         # was a FALSE HOLD (ready-before-the-lane §4), counted once per card and text
