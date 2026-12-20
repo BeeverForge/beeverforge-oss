@@ -3554,6 +3554,10 @@ class JobRunner:
                         for v in _failing_gates(validations)])
                     reason += "\n\n" + _failing_gates_said(validations, secrets)
                     result.hold_cause = CODE
+                else:
+                    # A GATE THAT COULD NOT RUN IS THE PROJECT'S OWN COMMAND'S, declared: the
+                    # shell's words are not read back as the cause (#11, #1250)
+                    result.hold_cause = PROJECT
                 # ADR-0013 D1, ON THIS PARK TOO (#11): the agent's commits are pushed, or they
                 # live only in a worktree `cleanup` removes. The latest pass's handle continues it.
                 result.resume_handle = self._preserve_for_hold(
@@ -3649,7 +3653,7 @@ class JobRunner:
                 # the gates must stay green, and a pass that broke one is given its output once
                 spent, red = self._the_gates_after(
                     f"suppression-repair {supp_attempts}", ticket, owner, ws, base, branch, result,
-                    total_cost)
+                    total_cost, handle=rep.resume_handle, account=account)
                 total_cost += spent
                 if red is not None:
                     return red
@@ -3739,7 +3743,7 @@ class JobRunner:
                         head=self._head(ws)))
                     spent, red = self._the_gates_after(
                         f"review-repair {rev_attempts}", ticket, owner, ws, base, branch, result,
-                        total_cost)
+                        total_cost, handle=rep.resume_handle, account=account)
                     total_cost += spent
                     if red is not None:
                         return red
@@ -3779,7 +3783,7 @@ class JobRunner:
             # `test` criterion and a change that adds or changes no test — told exactly that, once;
             # after it, the plan holds and the operators are told
             held = self._a_proof_that_did_not_happen(ticket, owner, ws, base, branch, result,
-                                                     total_cost)
+                                                     total_cost, account=account)
             if held is not None:
                 return held
             # …AND A READING THE REVIEW DID NOT ANSWER IS READ ONCE MORE, never passed
@@ -3918,38 +3922,54 @@ class JobRunner:
 
     def _the_gates_after(self, broke: str, ticket: Ticket, owner: str | None, ws: Workspace,
                          base: str, branch: str, result: RunResult,
-                         cost: float) -> tuple[float, RunResult | None]:
+                         cost: float, *, handle: object = None,
+                         account: str = "") -> tuple[float, RunResult | None]:
         """Run the gates on what a repair pass (`broke` names it) committed. One it left red gets
         ONE PASS from what the gate printed, and the gates again, before anybody is called (#1222):
         what a gate that fails after the first pass gets.
 
         THE BOUND IS THE BUILD'S (`repair_max_attempts`), counted on `result.repair_attempts` where
         its own passes are: a second counter would let one job spend the bound twice. And no pass is
-        made where the build's loop makes none (`_why_no_gate_repair`).
+        made where the build's loop makes none (`_why_no_gate_repair`); a failure that reads only a
+        workflow file the bot may not push is handed over as the first gate run does (#1122).
 
-        `cost` is the job's spend so far, for the ceiling. Returns `(what the pass cost, None)` when
-        the gates are green or red only on what the base fails too (#1143) and the run goes on, else
-        `(…, the park or the pause)`. `result` holds the gates' last run either way."""
+        `cost` is the job's spend so far, for the ceiling; `handle` and `account` are the breaking
+        pass's, for that handover. Returns `(what the pass cost, None)` when the gates are green or
+        red only on what the base fails too (#1143) and the run goes on, else `(…, the park, the
+        handover or the pause)`. `result` holds the gates' last run either way."""
         spent, made = 0.0, False
         while True:
             result.touched_components, result.validations = self._validate(ws, ticket)
             self._record_risk(result)
             # A FAILURE THE BASE HAS TOO is not what this repair broke (#1143): the same question as
             # after the first gate run, or a card parked here for it.
-            compared = self._compare_with_base(ticket, ws, base, result.validations, False)
+            needs_workflow = self._failures_read_only_dropped_paths(ws, result.validations)
+            compared = self._compare_with_base(ticket, ws, base, result.validations,
+                                               needs_workflow)
             result.base_red = list(compared.base_red) if compared else []
+            if needs_workflow:
+                return spent, self._hand_over_the_workflow_change(
+                    ticket, owner, ws, branch, result.validations, result.repair_attempts,
+                    resume_handle=handle,
+                    touched=result.touched_components, passes=result.agent_passes,
+                    account=account)
             if _all_passed(result.validations) or (compared and compared.settled):
                 return spent, None
-            tried = ("One repair pass was made from what the gate printed, and it still fails."
-                     if made else self._why_no_gate_repair(ws, result, cost))
+            if made:
+                tried, cause = (
+                    "One repair pass was made from what the gate printed, and it still fails.",
+                    CODE)
+            else:
+                tried, cause = self._why_no_gate_repair(result, cost)
             if tried:
-                return spent, self._park_on_a_red_gate(broke, ticket, owner, result, tried)
+                return spent, self._park_on_a_red_gate(broke, ticket, owner, result, tried, cause)
             made = True
             result.repair_attempts += 1
             attempt = result.repair_attempts
             self._set_state(ticket, JobState.REPAIRING)
             mend = self._repair(ws, self._build_context(ticket, ws),
                                _gates_brief(result.validations, compared))
+            handle = mend.resume_handle
             for action in mend.actions:
                 self._emit(ticket, "agent_action", _without_credentials(action), role="executor")
             self._emit(ticket, "note", f"repair {attempt} (after {broke}): "
@@ -3965,32 +3985,33 @@ class JobRunner:
             result.agent_passes.append(PassAccount(
                 kind=f"gate repair {attempt}", words=_pass_words(mend), head=self._head(ws)))
 
-    def _why_no_gate_repair(self, ws: Workspace, result: RunResult, cost: float) -> str:
-        """Why a gate a later pass left red gets no repair pass, as the sentence its park says — or
-        "" when it gets one. The stops of the build's own repair loop, in its order."""
+    def _why_no_gate_repair(self, result: RunResult, cost: float) -> tuple[str, str]:
+        """Why a gate a later pass left red gets no repair pass, as `(the sentence its park says,
+        its cause)` — or `("", "")` when it gets one. The stops of the build's own repair loop, in
+        its order; the case of a dropped workflow file is handed over before this is asked."""
         if _never_ran(result.validations):
-            return _never_ran_reason(result.validations)
-        if self._failures_read_only_dropped_paths(ws, result.validations):
-            why = "the failing tests read a workflow file the bot may not push"
-        elif result.repair_attempts >= self.manifest.repair_max_attempts:
-            why = f"the job's {self.manifest.repair_max_attempts} repair attempt(s) are used"
+            return _never_ran_reason(result.validations), PROJECT
+        if result.repair_attempts >= self.manifest.repair_max_attempts:
+            why, cause = (
+                f"the job's {self.manifest.repair_max_attempts} repair attempt(s) are used", CODE)
         elif self._over_cost_ceiling(cost):
-            why = self._cost_reason(cost)
+            why, cause = self._cost_reason(cost), REQUIREMENT
         elif self._over_effort():
-            why = self._effort_reason()
+            why, cause = self._effort_reason(), REQUIREMENT
         else:
-            return ""
-        return f"No repair pass was made: {why}."
+            return "", ""
+        return f"No repair pass was made: {why}.", cause
 
     def _park_on_a_red_gate(self, broke: str, ticket: Ticket, owner: str | None,
-                            result: RunResult, tried: str) -> RunResult:
+                            result: RunResult, tried: str, cause: str) -> RunResult:
         """Park a job whose later pass (`broke`) left a gate red, saying WHICH gate and WHICH TESTS
         (#1250). It said "broke a gate (coverage?)": a guess written into the string, read as the
         cause, on a job whose failing test nobody could learn without paying for the gate again.
 
         The first line names the pass and its gates and nothing the project printed, which the
-        classifier and the memory of a failure read; the park declares its own cause, for the same
-        reason the gate park of the first pass does (#11)."""
+        classifier and the memory of a failure read; the park declares `cause`, the cause the
+        sentence in `tried` was written from, for the same reason the gate park of the first pass
+        does (#11)."""
         if _never_ran(result.validations):
             reason = f"{tried} It was run after {broke}."
         else:
@@ -3999,7 +4020,7 @@ class JobRunner:
             more = f" and {len(red) - _GATES_NAMED} more" if len(red) > _GATES_NAMED else ""
             reason = (f"{broke} broke a gate: {gates}{more}\n\n{tried}\n\n"
                       + _failing_gates_said(result.validations, self._in_the_gates_reach()))
-            result.hold_cause = CODE
+        result.hold_cause = cause
         result.state, result.note = JobState.ON_HOLD, reason
         mention = f"@{owner} " if owner else ""
         self._say_on_ticket(ticket.id, f"{mention}On hold — {reason}")
@@ -4008,7 +4029,7 @@ class JobRunner:
 
     def _a_proof_that_did_not_happen(self, ticket: Ticket, owner: str | None, ws: Workspace,
                                      base: str, branch: str, result: RunResult,
-                                     total_cost: float) -> RunResult | None:
+                                     total_cost: float, *, account: str = "") -> RunResult | None:
         """ONE REPAIR PASS FOR A `test` PROOF THAT DID NOT HAPPEN (proof at the source): every gate
         passed, and a criterion proven by the project's tests has no test named for it, or one that
         is not there or that no gate runs (`_proof_repair_brief`) — on a job begun before names,
@@ -4048,7 +4069,8 @@ class JobRunner:
                 result.review = self._settled(ticket, result.review, result.validations)
             return None
         _, red = self._the_gates_after("proof repair", ticket, owner, ws, base, branch, result,
-                                       total_cost + (rep.cost_usd or 0.0))
+                                       total_cost + (rep.cost_usd or 0.0),
+                                       handle=rep.resume_handle, account=account)
         if red is not None:
             return red
         diff, unread = self._the_change_or_a_hold(ticket, owner, ws, base, branch, result)
@@ -6511,10 +6533,18 @@ class JobRunner:
             self._set_state(ticket, JobState.VALIDATING)
             _, result.validations = self._validate(ws, ticket)
             if not _all_passed(result.validations):
+                absent = _never_ran_reason(result.validations)
+                red = _failing_gates(result.validations)
+                gates = ", ".join(f"`{v.name}`" for v in red[:_GATES_NAMED])
+                more = f" and {len(red) - _GATES_NAMED} more" if len(red) > _GATES_NAMED else ""
+                said = "" if absent else _failing_gates_said(
+                    result.validations, self._in_the_gates_reach())
+                reason = (f"PR {pr} rebased onto {base} but validations then failed"
+                          + (f": {gates}{more}" if gates else "") + " — needs a human"
+                          + "".join(f"\n\n{x}" for x in (absent, said) if x))
                 return self._hold(
-                    ticket, owner,
-                    f"PR {pr} rebased onto {base} but validations then failed — needs a human",
-                    JobState.ON_HOLD, branch=branch, pr_url=pr,
+                    ticket, owner, reason, JobState.ON_HOLD, branch=branch, pr_url=pr,
+                    hold_cause=PROJECT if absent else CODE,
                 )
             self._unless_stopped("publish_branch after a rebase")
             # the lease is the tip this run pushed for the pull request: only somebody else's
@@ -7252,7 +7282,7 @@ class JobRunner:
         secrets = self._in_the_gates_reach()
         reason = ("this card needs a workflow change only a person can apply: the bot may not "
                   "push " + ", ".join(f"`{p}`" for p in dropped) + ", and the gate fails only on "
-                  "tests that read it, so no repair was spent and no second gate was run")
+                  "tests that read it, so no gate repair was spent and no second gate was run")
         reason += "\n\n" + _failing_gates_said(validations, secrets)
         result = RunResult(
             ticket_id=ticket.id, state=JobState.NEEDS_WORKFLOW_CHANGE, branch=branch,

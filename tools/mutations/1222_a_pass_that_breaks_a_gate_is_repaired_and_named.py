@@ -1,11 +1,12 @@
 """#1222 and #1250, proven by breaking them — a repair pass that breaks a gate gets one pass from
 what the gate printed, and the park names the gate and the tests.
 
-ROWS 1-7 ARE THE PASS: that there is one, only one, from the gate's own output, counted where the
-build's are, and none where the build's loop would make none. ROWS 8-12 ARE THE PARK, and 13-17 the
-journal: the names, the bound, and the two ways a credential could reach it. ROWS 18-23 ARE WHAT
-THE REVIEW ASKED ABOUT: the cause of the two other parks that show what a gate printed, the gate the
-cost ceiling's park names, and the number of tests the journal keeps.
+THE PASS COMES FIRST: there is one, only one, from the gate's own output, counted where the
+build's are, and none where the build's loop would make none, including a workflow-only failure
+that is handed over. THEN THE PARK: its names, its cause, the bound, and the two ways a credential
+could reach the journal. THEN THE OTHER PARKS THE REVIEW ASKED ABOUT: the causes after the first
+gates and the rebase, the gate the cost ceiling's park names, and the number of tests the journal
+keeps.
 """
 
 TEST = "tests/test_a_pass_that_breaks_a_gate_is_repaired_and_its_park_names_the_tests.py"
@@ -14,8 +15,8 @@ MACHINE = "beeverforge/orchestrator/machine.py"
 
 MUTATIONS = [
     ("THE DEFECT ITSELF: the job parks with no pass made", MACHINE,
-     "                     if made else self._why_no_gate_repair(ws, result, cost))\n",
-     "                     if made or True else \"\")\n"),
+     "                tried, cause = self._why_no_gate_repair(result, cost)\n",
+     "                tried, cause = \"No repair pass was made: the gate failed.\", CODE\n"),
 
     ("the pass is made again and again until the budget is gone", MACHINE,
      "            made = True\n            result.repair_attempts += 1\n",
@@ -27,17 +28,24 @@ MUTATIONS = [
      "            made = True\n            attempt = result.repair_attempts + 1\n"),
 
     ("a job whose repair attempts are spent gets a pass all the same", MACHINE,
-     "        elif result.repair_attempts >= self.manifest.repair_max_attempts:\n"
-     "            why = f\"the job's",
-     "        elif False:\n            why = f\"the job's"),
+     "        if result.repair_attempts >= self.manifest.repair_max_attempts:\n"
+     "            why, cause = (\n"
+     "                f\"the job's",
+     "        if False:\n"
+     "            why, cause = (\n"
+     "                f\"the job's"),
 
     ("a job past its cost ceiling gets a pass all the same", MACHINE,
-     "        elif self._over_cost_ceiling(cost):\n            why = self._cost_reason(cost)\n",
-     "        elif False:\n            why = self._cost_reason(cost)\n"),
+     "        elif self._over_cost_ceiling(cost):\n"
+     "            why, cause = self._cost_reason(cost), REQUIREMENT\n",
+     "        elif False:\n"
+     "            why, cause = self._cost_reason(cost), REQUIREMENT\n"),
 
     ("the ceiling is asked without what the breaking pass cost", MACHINE,
-     "            why = self._cost_reason(cost)\n        elif self._over_effort():",
-     "            why = \"it is spent\"\n        elif self._over_effort():"),
+     "            why, cause = self._cost_reason(cost), REQUIREMENT\n"
+     "        elif self._over_effort():",
+     "            why, cause = \"it is spent\", REQUIREMENT\n"
+     "        elif self._over_effort():"),
 
     ("the mended change goes on unseen on the pull request's account", MACHINE,
      "                kind=f\"gate repair {attempt}\", words=_pass_words(mend), "
@@ -55,7 +63,7 @@ MUTATIONS = [
 
     ("the park declares no cause, so what the project printed steers the verdict", MACHINE,
      "                      + _failing_gates_said(result.validations, "
-     "self._in_the_gates_reach()))\n            result.hold_cause = CODE\n",
+     "self._in_the_gates_reach()))\n        result.hold_cause = cause\n",
      "                      + _failing_gates_said(result.validations, "
      "self._in_the_gates_reach()))\n"),
 
@@ -117,4 +125,54 @@ MUTATIONS = [
      "{\"failing_tests\": tests[:GATE_EVENT_TESTS], \"failing_count\": count}",
      "{\"failing_tests\": tests[:GATE_EVENT_TESTS],\n"
      "                            \"failing_count\": len(tests[:GATE_EVENT_TESTS])}"),
+
+    ("a workflow-only failure after a later repair is parked and not handed over", MACHINE,
+     "            if needs_workflow:\n"
+     "                return spent, self._hand_over_the_workflow_change(\n",
+     "            if False:\n"
+     "                return spent, self._hand_over_the_workflow_change(\n"),
+
+    ("a stop at the cost ceiling after a later repair is called the change's fault", MACHINE,
+     "            why, cause = self._cost_reason(cost), REQUIREMENT\n",
+     "            why, cause = self._cost_reason(cost), CODE\n"),
+
+    ("a stop at the effort budget after a later repair is called the change's fault", MACHINE,
+     "            why, cause = self._effort_reason(), REQUIREMENT\n",
+     "            why, cause = self._effort_reason(), CODE\n"),
+
+    ("a gate that could not run after a later repair is called the change's fault", MACHINE,
+     "        if _never_ran(result.validations):\n"
+     "            return _never_ran_reason(result.validations), PROJECT\n",
+     "        if _never_ran(result.validations):\n"
+     "            return _never_ran_reason(result.validations), CODE\n"),
+
+    ("a stop because the repair attempts are used is called the budget's, not the change's",
+     MACHINE,
+     "                f\"the job's {self.manifest.repair_max_attempts} repair attempt(s) are "
+     "used\", CODE)\n",
+     "                f\"the job's {self.manifest.repair_max_attempts} repair attempt(s) are "
+     "used\",\n"
+     "                REQUIREMENT)\n"),
+
+    ("a gate that could not run on the first gates is called the change's fault", MACHINE,
+     "                    result.hold_cause = PROJECT\n",
+     "                    result.hold_cause = CODE\n"),
+
+    ("the park after a rebase that failed a gate names no gate in its first line", MACHINE,
+     "                          + (f\": {gates}{more}\" if gates else \"\") + \" — needs a human\"\n",
+     "                          + \" — needs a human\"\n"),
+
+    ("the park after a rebase that failed a gate names no tests", MACHINE,
+     "                said = \"\" if absent else _failing_gates_said(\n"
+     "                    result.validations, self._in_the_gates_reach())\n",
+     "                said = \"\"\n"),
+
+    ("the park after a rebase that failed a gate declares no cause", MACHINE,
+     "                    hold_cause=PROJECT if absent else CODE,\n",
+     ""),
+
+    ("the park after a rebase of a gate that could not run is called the change's fault",
+     MACHINE,
+     "                    hold_cause=PROJECT if absent else CODE,\n",
+     "                    hold_cause=CODE,\n"),
 ]
