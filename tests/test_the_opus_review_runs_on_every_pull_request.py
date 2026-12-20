@@ -168,7 +168,8 @@ def test_the_review_starts_from_ci_which_runs_on_every_pull_request():
     repository, so the review's own `ready_for_review` trigger never ran; `ci` runs on it instead,
     and the review follows that run as it follows every other."""
     triggers = _triggers(_workflow())
-    assert triggers["workflow_run"] == {"workflows": ["ci"], "types": ["completed"]}
+    assert triggers["workflow_run"] == {"workflows": ["ci"], "types": ["requested", "completed"]}, (
+        "its end reviews; its start only says that the commit waits")
     assert set(triggers) == {"workflow_run", "workflow_dispatch"}
 
     ci = yaml.safe_load(CI.read_text(encoding="utf-8"))
@@ -2059,7 +2060,8 @@ def test_a_commit_whose_ci_did_not_pass_is_not_reviewed_and_says_what_it_waits_f
         runner, conclusion):
     """Not a call to a model: the job that holds the credential never starts. The required status
     is `pending`, so the merge waits, and its words say for what. `cancelled` is no pass either:
-    the re-run that follows ends in a `completed` event of its own, which reviews."""
+    the re-run that follows ends in a `completed` event of its own, which reviews. "" is a `ci`
+    that has just started (`requested`): it has no conclusion yet."""
     ran = _resolve(runner, ci=conclusion, prs=(10, 11))
 
     assert ran.returncode == 0, ran.stderr
@@ -2185,12 +2187,12 @@ def test_the_job_that_holds_the_credential_starts_only_where_the_review_may_run(
     ([{"conclusion": "success"}], "true", 0),
     ([{"conclusion": "failure"}], "false", 1),
     ([{"conclusion": "cancelled"}], "false", 1),
-    ([{"conclusion": None}], "false", 0),
-    ([], "false", 0),
+    ([{"conclusion": None}], "false", 1),
+    ([], "false", 1),
 ], ids=["green", "red", "cancelled", "still running", "no run"])
 def test_a_run_filling_a_gap_asks_ci_how_it_ended(runner, answer, eligible, posted):
     """`ensure` starts a run by number with no `ci` event behind it. It reads the newest `ci` run
-    of the head: green reviews; red says it waits; unfinished says nothing, because the end of
+    of the head: green reviews; red and unfinished say that the commit waits, and the end of
     that run starts the review."""
     runner.answers[CI_RUNS] = {"workflow_runs": answer}
 

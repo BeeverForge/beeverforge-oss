@@ -41,7 +41,7 @@ LISTING = ('            if ! git -C source --attr-source="$empty_tree" diff --ig
 MUTATIONS = [
     # 1. every pull request, and the ones that are not reviewed
     ("#716'S DEFECT: the review no longer starts from ci", REVIEW,
-     "  workflow_run:\n    workflows: [ci]\n    types: [completed]\n", ""),
+     "  workflow_run:\n    workflows: [ci]\n    types: [requested, completed]\n", ""),
     ("ci runs only on pull requests into main", CI,
      "  pull_request:\n", "  pull_request:\n    branches: [main]\n"),
     # RETIRED 2026-12-20: "a ci re-run is reviewed again". The review follows the END of ci, so a

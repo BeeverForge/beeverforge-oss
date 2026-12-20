@@ -320,9 +320,9 @@ What a run does, each step being the one [Making a release](#making-a-release) d
    - a check that fails is started again once, because one test of the suite is known to fail now
      and then, and a second failure stops the release. Once that rerun has turned every check
      green, the review is asked again, by hand as a person would (`workflow_dispatch` with the
-     pull request's number), and the release waits for that answer: the review starts on CI's
-     first attempt alone, so the answer it gave then was given while a check was red (#1142). It
-     is asked again once;
+     pull request's number), and the release waits for that answer (#1142). The rerun's green end
+     starts a review by itself too, unless the commit has its verdict (#1423). It is asked again
+     once;
    - the review refusing it stops the release, except that one answer given before the rerun's
      checks were green. A refusal is read once every check has finished;
    - `main` moving while it is checked stops the merge. The branch is built again from `main`,
@@ -767,7 +767,8 @@ release manager decides so.
   through a pull request, merged by squash. As on `main`, the pull request needs no approval, and
   its required check, `opus/semantic-review`, is the review.
   - **When it starts, and what it calls (#1423).** The review follows the END of `ci` (the workflow
-    run's `completed` event, at any attempt), not its start. A `ci` that passed starts the review,
+    run's `completed` event, at any attempt), not its start; the start only makes
+    `opus/semantic-review` `pending`, so it says that it waits. A `ci` that passed starts the review,
     once for each head: a commit that has its verdict (Passed, Changes requested or Inconclusive,
     in its status and in the pull request's comment) is not reviewed again after a re-run. A `ci`
     that failed, was cancelled or was skipped calls no model: `opus/semantic-review` is

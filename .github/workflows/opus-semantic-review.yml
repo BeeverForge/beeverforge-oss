@@ -14,9 +14,12 @@ on:
   # unless the commit already has its verdict. `ci` not green (failed, cancelled, skipped...): no
   # call to a model, and the required status says the commit waits for `ci`. The re-run that
   # follows ends in an event of its own.
+  #
+  # `requested` ONLY SAYS THAT THE COMMIT WAITS: `ci` has no conclusion then, so the `target` job
+  # posts the waiting status and nothing after it runs.
   workflow_run:
     workflows: [ci]
-    types: [completed]
+    types: [requested, completed]
   # A DRAFT MADE READY IS A `ci` RUN TOO (#1207): `ci` runs on `ready_for_review`, into any
   # branch. GitHub blocks `pull_request_target` in a public repository, so this file's own
   # trigger for it never ran, and no workflow here may name it
@@ -187,10 +190,9 @@ jobs:
             head="$(jq -r .head.sha "$RUNNER_TEMP/pr.json")"
             if [[ -z "$RUN_HEAD_SHA" ]]; then
               # No event says how `ci` ended: the newest `ci` run of the head does. Not ended (no
-              # conclusion yet, or no run) leaves it alone: the end of that run starts the review.
+              # conclusion yet, or no run) waits too: the end of that run starts the review.
               ci="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$head&event=pull_request&per_page=1" \
                 --jq '.workflow_runs[0].conclusion // ""' 2> /dev/null || true)"
-              [[ -n "$ci" ]] || skip "ci has not ended for ${head:0:12}: its end starts the review"
             fi
             if [[ "$ci" != success ]]; then
               # WHAT THE REQUIRED STATUS SAYS, NOT A VERDICT: `pending` keeps the merge waiting and
@@ -203,7 +205,7 @@ jobs:
                   -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"; then
                 echo "::warning::The status that says ${head:0:12} waits for ci could not be written."
               fi
-              skip "ci has not passed for ${head:0:12} (${ci:-no conclusion}): the review waits for it"
+              skip "ci has not passed for ${head:0:12} (${ci:-not ended}): the review waits for it"
             fi
             if [[ -n "$RUN_HEAD_SHA" ]] && has_verdict "$pr" "$head"; then
               skip "#$pr already has its verdict for ${head:0:12}"

@@ -25,8 +25,11 @@ REVIEW = ".github/workflows/opus-semantic-review.yml"
 MUTATIONS = [
     # 1. when the review starts
     ("the review starts with ci again, and a failed ci is reviewed as well", REVIEW,
-     "    workflows: [ci]\n    types: [completed]\n",
+     "    workflows: [ci]\n    types: [requested, completed]\n",
      "    workflows: [ci]\n    types: [requested]\n"),
+    ("a commit whose ci is running has no status that says it waits", REVIEW,
+     "    workflows: [ci]\n    types: [requested, completed]\n",
+     "    workflows: [ci]\n    types: [completed]\n"),
     ("a ci re-run is told from a first attempt again", REVIEW,
      "        github.event.workflow_run.event == 'pull_request' &&\n",
      "        github.event.workflow_run.event == 'pull_request' &&\n"
@@ -48,10 +51,10 @@ MUTATIONS = [
      "      # only to say that a commit waits for `ci`: a `pending` status, never a verdict\n"
      "      statuses: write\n", ""),
     # 3. a ci that has not ended
-    ("a ci that has not ended is said to wait, in a status", REVIEW,
-     '              [[ -n "$ci" ]] || skip "ci has not ended for ${head:0:12}: '
-     'its end starts the review"\n',
-     ""),
+    ("a run filled in while ci has not ended says nothing", REVIEW,
+     '            if [[ "$ci" != success ]]; then\n              # WHAT THE REQUIRED',
+     '            [[ -n "$ci" ]] || skip "ci has not ended"\n'
+     '            if [[ "$ci" != success ]]; then\n              # WHAT THE REQUIRED'),
     ("a run filled in for a gap does not ask how ci ended", REVIEW,
      "          WAITS_FOR_CI: ${{ github.event_name == 'workflow_run' || "
      "(github.event_name == 'workflow_dispatch' && inputs.only_if_missing) }}\n",
