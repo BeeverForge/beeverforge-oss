@@ -104,4 +104,9 @@ MUTATIONS = [
     ("a job in flight is changed under its history", W,
      "                        and workflow.patched(_A_JOB_GOES_ON):\n",
      "                        and True:\n"),
+    ("the post-merge tail is inside the lost-worker handler", W,
+     "            break  # resolved (merged / pr_open) → deploy-watch + promotion below\n",
+     "            pass  # resolved (merged / pr_open) → deploy-watch + promotion below\n",
+     "tests/test_a_job_goes_on_when_its_worker_goes.py"
+     "::test_no_post_merge_step_runs_inside_the_lost_worker_handler"),
 ]

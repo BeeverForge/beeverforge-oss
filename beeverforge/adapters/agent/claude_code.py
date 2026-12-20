@@ -1436,9 +1436,11 @@ def _stopped(sandbox: SandboxAdapter) -> bool:
 
 def _after_the_cut(cut: AgentRunResult, res: AgentRunResult) -> AgentRunResult:
     """`res`, the run that continued the session `cut` left, as the one pass the two were: what
-    both did and, as far as the stream of the first said, what both spent."""
+    both did and, as far as the two streams said, what both spent. A token count or a price is
+    unknown when either run did not report it, never the known run's alone (#1125)."""
     res.actions = [*cut.actions, *res.actions]
-    for spent in ("input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens"):
+    for spent in ("cost_usd", "input_tokens", "output_tokens", "cache_read_tokens",
+                  "cache_creation_tokens"):
         before, after = getattr(cut, spent), getattr(res, spent)
         if before is not None or after is not None:
             setattr(res, spent, None if before is None or after is None else before + after)

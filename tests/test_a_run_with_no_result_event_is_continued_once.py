@@ -114,15 +114,35 @@ def test_the_second_miss_parks_with_the_stream_note(job):
     assert result.resume_handle, "a person's Resume has no session to go on from"
 
 
-def test_both_runs_are_counted_in_the_pass(job):
-    """The run that was cut spent tokens and did work: neither is dropped with it."""
+def test_both_runs_are_counted_and_the_dollars_are_unknown(job):
+    """The run that was cut spent tokens and did work: neither is dropped with it. Its stream
+    priced nothing, so the pass's dollars are unknown, never the continued run's alone."""
     result, _, sink = job((KILLED, _stream(_init("s1"), _working("s1", "a.py"))),
                           (0, _stream(_init("s1"), _working("s1", "b.py"), _result("s1"))))
 
     executor = [m for m in result.agent_runs if m.role == "executor"]
-    assert [(m.input_tokens, m.output_tokens, m.cost_usd) for m in executor] == [(107, 13, 0.5)]
+    assert [(m.input_tokens, m.output_tokens, m.cost_usd) for m in executor] == [(107, 13, None)]
+    assert result.total_cost_usd is None
     did = " ".join(e.message for e in sink.events if e.kind == "agent_action")
     assert "a.py" in did and "b.py" in did
+
+
+@pytest.mark.parametrize("planner", [
+    pytest.param((1, _stream(_init("p1"), _result("p1", ok=False, says="1. feature.py"))),
+                 id="reported-error"),
+    pytest.param((1, "error: unknown option"), id="never-began"),
+])
+def test_a_planner_that_reported_a_failure_still_builds_and_runs_the_executor(job, planner):
+    """Only a planner cut twice without a result event parks: a planner that reported its own
+    error (a turn cap, or another harness's non-zero exit) or whose CLI never began still builds
+    from its summary and runs the executor, as before."""
+    result, sessions, _ = job(planner,
+                              (0, _stream(_init("s1"), _result("s1"))),
+                              manifest=Manifest(validate={"test": "true"},
+                                                planner_stage=True))
+
+    assert result.state is JobState.PR_OPEN, result.note
+    assert len(sessions) == 2, "the executor did not run after the planner's own failure"
 
 
 def test_tokens_are_unknown_when_the_continued_run_reported_none(job):
@@ -262,3 +282,24 @@ def test_a_run_a_person_stopped_is_not_continued(tmp_path, monkeypatch, caplog):
     assert box.sessions == [""], "a stopped run was continued in its session"
     assert result.missed_results == 1
     assert "BEEVERFORGE_NO_RESULT_EVENT" not in caplog.text
+
+
+def test_both_real_boxes_carry_the_stop_the_adapter_reads(tmp_path):
+    """`_stopped` reads `sandbox.stop`: both real boxes carry it, and `JobRunner.hears` hands it
+    the job's stop so the adapter sees a person's request."""
+    from types import SimpleNamespace
+
+    from beeverforge.adapters.agent.claude_code import _stopped
+    from beeverforge.adapters.sandbox.container import ContainerSandbox
+    from beeverforge.adapters.sandbox.stopping import Stop
+    from beeverforge.orchestrator.machine import JobRunner
+
+    for box in (WorktreeSandbox(root=tmp_path / "wt"),
+                ContainerSandbox(image="irrelevant", project="p")):
+        assert getattr(box, "stop", "absent") is None, f"{type(box).__name__} has no stop"
+        stop = Stop()
+        JobRunner.hears(SimpleNamespace(sandbox=box, stop=None), stop)
+        assert box.stop is stop, f"{type(box).__name__} was not handed the job's stop"
+        assert _stopped(box) is False
+        stop.request("a person stopped the job")
+        assert _stopped(box) is True

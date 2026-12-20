@@ -618,6 +618,43 @@ async def test_the_cause_alone_says_whether_the_job_lost_its_worker():
     assert not wf._the_job_lost_its_worker(_gone()), "not an activity's end at all"
 
 
+def test_no_post_merge_step_runs_inside_the_lost_worker_handler():
+    """The merge watch's loop breaks before the post-merge tail: promotion, the deploy watch, the
+    refresh and the merge's own steps run outside the handler that sends a job back to its watch,
+    so a merged job is never sent back to watching (#1125)."""
+    import ast
+
+    from tests.the_tree_read_once import parsed
+
+    tree = parsed(wf.__file__)
+    cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "JobWorkflow")
+    lifecycle = next(n for n in cls.body if isinstance(n, ast.AsyncFunctionDef)
+                     and n.name == "_lifecycle")
+    handlers = [n for n in ast.walk(lifecycle) if isinstance(n, ast.Try)
+                and any("_the_job_lost_its_worker" in ast.unparse(h) for h in n.handlers)]
+    assert len(handlers) == 1, "the lost-worker handler is not one try"
+
+    def referenced(node: ast.AST) -> set[str]:
+        names: set[str] = set()
+        for n in ast.walk(node):
+            if isinstance(n, ast.Name):
+                names.add(n.id)
+            elif isinstance(n, ast.Attribute):
+                names.add(n.attr)
+        return names
+
+    caught, called = referenced(handlers[0]), referenced(lifecycle)
+    watch_loop = next(n for n in ast.walk(lifecycle) if isinstance(n, ast.While)
+                      and "_watch_to_merge" in ast.unparse(n))
+    assert any(isinstance(n, ast.Break) for n in watch_loop.body), (
+        "the watch loop has no direct break before the post-merge tail")
+    for name in ("promote_staging", "release_prod", "_spawn_deploy_watch",
+                 "_finish_at_the_merge", "_refresh_the_map_on_its_own",
+                 "_tell_the_requester_it_merged", "_flag_review_findings"):
+        assert name in called, f"{name} is not called in _lifecycle"
+        assert name not in caught, f"{name} runs inside the lost-worker handler"
+
+
 # ── a job in flight when this is installed ──────────────────────────────────────────────────────
 
 async def test_a_job_that_parked_on_it_before_this_replays(env, monkeypatch):

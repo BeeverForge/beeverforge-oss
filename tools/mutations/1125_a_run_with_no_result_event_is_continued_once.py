@@ -8,12 +8,15 @@ its work, its session was intact, and the one missing line was read as the end o
   3. The two runs are one pass: what both did and spent is counted.
   4. A run that said it failed, a usage limit and a CLI that never began go where they always did.
   5. A person's Stop is not continued in its session.
+  6. Only a planner cut twice parks; its dollars, like its tokens, are unknown when either run
+     reported none; both real boxes carry the stop the adapter reads.
 """
 
 TEST = "tests/test_a_run_with_no_result_event_is_continued_once.py"
 
 ADAPTER = "beeverforge/adapters/agent/claude_code.py"
 MACHINE = "beeverforge/orchestrator/machine.py"
+CONTAINER = "beeverforge/adapters/sandbox/container.py"
 
 MUTATIONS = [
     ("a stream with no result event is not marked as one", ADAPTER,
@@ -49,6 +52,15 @@ MUTATIONS = [
     ("what the cut run spent is dropped", ADAPTER,
      "            setattr(res, spent, None if before is None or after is None else before + after)\n",
      "            pass\n"),
+    ("the dollars of a cut pass are the continued run's alone", ADAPTER,
+     '    for spent in ("cost_usd", "input_tokens", "output_tokens", "cache_read_tokens",\n'
+     '                  "cache_creation_tokens"):\n',
+     '    for spent in ("input_tokens", "output_tokens", "cache_read_tokens",\n'
+     '                  "cache_creation_tokens"):\n'),
+    ("a real box does not carry the stop the adapter reads", CONTAINER,
+     "        #: A job's stop (#44), set by `JobRunner.hears` on a job's box only; see `run`.\n"
+     "        self.stop: Stop | None = None\n",
+     ""),
     ("the token total is the known run alone when the other did not report", ADAPTER,
      "        if before is not None or after is not None:\n"
      "            setattr(res, spent, None if before is None or after is None else before + after)\n",
@@ -60,13 +72,22 @@ MUTATIONS = [
      '        res.summary += " (its session had been continued once, after ending the same way)"\n',
      ""),
     ("a planner's second miss is built from as its plan", MACHINE,
-     "                if not plan_result.ok and not plan_result.walled:\n",
+     "                if (not plan_result.ok and not plan_result.walled\n"
+     "                        and plan_result.missed_results >= 2):\n",
      "                if False:\n"),
     ("a walled planner on a harness read-only by policy is parked", MACHINE,
-     "                if not plan_result.ok and not plan_result.walled:\n",
+     "                if (not plan_result.ok and not plan_result.walled\n"
+     "                        and plan_result.missed_results >= 2):\n",
      "                if not plan_result.ok:\n",
      "tests/test_a_kimi_planner_that_writes_holds_the_job_before_its_edit_reaches_a_commit.py"
      "::test_a_walled_planner_whose_cli_holds_it_read_only_runs_on_as_today"),
+    ("every failed planner parks, on every harness", MACHINE,
+     "                if (not plan_result.ok and not plan_result.walled\n"
+     "                        and plan_result.missed_results >= 2):\n",
+     "                if not plan_result.ok and not plan_result.walled:\n"),
+    ("a planner cut once without a session to continue parks", MACHINE,
+     "                        and plan_result.missed_results >= 2):\n",
+     "                        and plan_result.missed_results >= 1):\n"),
     ("the second miss goes up the recovery ladder", MACHINE,
      "                   and agent_result.missed_results < 2\n", ""),
     ("the first miss parks, as it did", MACHINE,
