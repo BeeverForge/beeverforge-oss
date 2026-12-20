@@ -82,7 +82,8 @@ from beeverforge.identity.base import (
     Subject,
     refused,
 )
-from beeverforge.identity.local import PRODUCT_GROUP
+from beeverforge.identity.local import PRODUCT_GROUP as PRODUCT_GROUP
+from beeverforge.policy.vocabulary import ADMIN, PRODUCT, ROLE_AREAS, roles_from_group
 
 log = logging.getLogger("beeverforge.identity")
 
@@ -241,7 +242,9 @@ def _is_loopback(url: str) -> bool:
 def product_group_is_mapped(env: dict[str, str]) -> bool:
     """Whether this deployment's map hands anybody the product surface — the SSO answer to "is a
     product credential issued", which `onboarding/readiness.py` asks of the local token rows."""
-    return PRODUCT_GROUP in Settings.from_env(env).group_map.values()
+    return any(PRODUCT in ROLE_AREAS.get(role, ())
+               for value in Settings.from_env(env).group_map.values()
+               for role in roles_from_group(value))
 
 
 # ── the issuer, cached ──────────────────────────────────────────────────────────────────────────
@@ -620,7 +623,14 @@ class OidcIdentity:
         if not ident:
             return None
         display = str(claims.get("name") or claims.get("preferred_username") or ident).strip()
-        return Subject(id=ident, display=display or ident, via=KIND, groups=self._groups(claims))
+        groups = self._groups(claims)
+        roles: tuple[str, ...] = ()
+        for group in groups:
+            roles += roles_from_group(group)
+        if not roles:
+            roles = (ADMIN,)
+        return Subject(id=ident, display=display or ident, via=KIND, groups=groups,
+                       roles=tuple(dict.fromkeys(roles)))
 
     def _groups(self, claims: dict) -> tuple[str, ...]:
         raw = claims.get(self.settings.groups_claim)

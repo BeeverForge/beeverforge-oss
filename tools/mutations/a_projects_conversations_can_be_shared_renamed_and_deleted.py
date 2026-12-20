@@ -41,14 +41,12 @@ MUTATIONS = [
 
     # ── 2. who manages a shared conversation ──────────────────────────────────────────────────────
     ("anybody may rename or delete a shared conversation", CATALOG,
-     "    return bool(by.id) and (item.created_by == by.id\n"
-     "                            or may_act(proj, by.id, via=getattr(by, \"via\", \"\") or \"api\"))",
-     "    return True"),
+     '    return bool(by.id) and (item.created_by == by.id or by.has_role("product-owner"))',
+     '    return True'),
 
     ("a product admin may not manage a shared conversation", CATALOG,
-     "    return bool(by.id) and (item.created_by == by.id\n"
-     "                            or may_act(proj, by.id, via=getattr(by, \"via\", \"\") or \"api\"))",
-     "    return bool(by.id) and item.created_by == by.id"),
+     '    return bool(by.id) and (item.created_by == by.id or by.has_role("product-owner"))',
+     '    return bool(by.id) and item.created_by == by.id'),
 
     ("the room may be renamed and deleted like a shared conversation", CATALOG,
      "    if str(thread or \"\").strip() == proj.name:\n"

@@ -1247,7 +1247,8 @@ def _subject(request: Request):
 
     return type(subject)(id="", display=subject.display or UNKNOWN.display,
                          via=subject.via or UNKNOWN.via,
-                         groups=tuple(getattr(subject, "groups", ()) or ()))
+                         groups=tuple(getattr(subject, "groups", ()) or ()),
+                         roles=tuple(getattr(subject, "roles", ()) or ()))
 
 
 #: How long a label may be: it is written into the audit line, and a header is not a document.
@@ -1328,14 +1329,25 @@ def _actor_of(connection, subject, *, label: str = "", credential: str = "") -> 
     A NAMED SUBJECT RIDES ALONG WITH ITS CREDENTIAL, because a production approval is by
     the person who is signed in and a provider's step-up reads that credential; an anonymous one
     carries neither."""
-    scopes = _scopes_of(subject)
+    from beeverforge.policy import authz
+    from beeverforge.policy.vocabulary import ADMIN, ROLES
+
     known = getattr(subject, "known", False)
+    roles = authz.roles_of(subject)
+    if not roles and not known:
+        subject = type(subject)(id="", display=subject.display or subject.id or "panel",
+                                via=subject.via,
+                                groups=tuple(getattr(subject, "groups", ()) or ()),
+                                roles=tuple(ROLES))
+        roles = authz.roles_of(subject)
+    scopes = _scopes_of(subject)
+    admin = any(authz.satisfies(role, ADMIN) for role in roles)
     return actions.Actor(id=(subject.id or "") if known else "",
                          display=subject.display or subject.id or "panel",
-                         via="panel", admin=True, scopes=scopes,
+                         via="panel", admin=admin, scopes=scopes, roles=frozenset(roles),
                          conversation=_conversation_of(connection, subject),
                          label="" if known else label,
-                         subject=subject if known else None,
+                         subject=subject,
                          credential=str(credential or "") if known else "")
 
 
@@ -1374,6 +1386,13 @@ def _scopes_of(subject) -> frozenset[str] | None:
     that mean nothing here, and treating an unrecognised one as a scope would either deny somebody
     for holding an unrelated group or, worse, invent an area. So this INTERSECTS with the registry:
     a subject carrying only foreign groups is unscoped, exactly as it was before scopes existed."""
+    from beeverforge.policy import authz
+    from beeverforge.policy.vocabulary import areas_of
+
+    roles = authz.roles_of(subject)
+    if roles:
+        areas = areas_of(roles)
+        return None if set(actions.SCOPES) <= set(areas) else (frozenset(areas) or None)
     known = frozenset(getattr(subject, "groups", ()) or ()) & actions.SCOPES
     return known or None
 
@@ -4377,11 +4396,14 @@ def whoami(request: Request) -> dict:
 
     `scopes: null` means unscoped — every actor that predates #98, and the answer for an ordinary
     panel token. It is not the same as `[]`, and a front end must not read it as "no areas"."""
+    from beeverforge.policy import authz
+
     subject = _subject(request)
     scopes = _scopes_of(subject)
     return {"id": subject.id, "display": subject.display or subject.id or "",
             "known": subject.known,
             "scopes": sorted(scopes) if scopes is not None else None,
+            "roles": sorted(authz.roles_of(subject)),
             # WHERE TO END THIS SESSION, when the deployment has a login to end (#33). Null on a
             # token deployment: there is nothing to sign out of, and a page must not draw a door.
             "logout": _sso.LOGOUT_PATH
@@ -4409,7 +4431,7 @@ def list_actions() -> list[dict]:
     an empty screen and no explanation."""
     return [
         {"name": s.name, "summary": s.summary, "required": list(s.required),
-         "optional": list(s.optional), "needs_admin": s.needs_admin,
+         "optional": list(s.optional), "needs_admin": s.needs_admin, "role": s.role,
          # WHOSE IT IS, beside whether it needs an admin (#741): a row that changes the deployment
          # itself is refused to every credential scoped to an area, so a screen of one's own can
          # leave it out for a board or a product credential instead of offering a button that

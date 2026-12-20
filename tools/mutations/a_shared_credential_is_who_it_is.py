@@ -18,9 +18,7 @@ _LABEL_TEST = "tests/test_who_is_asking.py"
 _CARD_TEST = TEST + "::test_a_shared_credential_is_no_operator_on_a_card_of_the_product_view"
 
 _SUBJECT_RETURN = (
-    '    return type(subject)(id="", display=subject.display or UNKNOWN.display,\n'
-    '                         via=subject.via or UNKNOWN.via,\n'
-    '                         groups=tuple(getattr(subject, "groups", ()) or ()))\n')
+    '    return type(subject)(id="", display=subject.display or UNKNOWN.display,\n                         via=subject.via or UNKNOWN.via,\n                         groups=tuple(getattr(subject, "groups", ()) or ()),\n                         roles=tuple(getattr(subject, "roles", ()) or ()))\n')
 
 _OLD_SUBJECT_RETURN = (
     '    label = (request.headers.get("x-beeverforge-actor") or "").strip()[:80]\n'
@@ -46,12 +44,12 @@ MUTATIONS = [
      "    subject = _subject_of(token)\n"),
 
     ("the card's control vouches for any admin, scoped or not",
-     _CATALOG, "    operator = bool(by.admin) and by.may_enter(FLOOR)\n",
-     "    operator = bool(by.admin)\n", _CARD_TEST),
+     _CATALOG, '    operator = by.has_role("operator") and by.may_enter(FLOOR)\n',
+     '    operator = by.has_role("operator")\n', _CARD_TEST),
 
     ("an anonymous subject drops the groups its credential asserts, and nothing else changes",
-     _APP, '                         groups=tuple(getattr(subject, "groups", ()) or ()))\n',
-     '                         groups=())\n'),
+     _APP, '                         groups=tuple(getattr(subject, "groups", ()) or ()),\n                         roles=tuple(getattr(subject, "roles", ()) or ()))\n',
+     '                         groups=(),\n                         roles=tuple(getattr(subject, "roles", ()) or ()))\n'),
 
     ("the answer route records the label as who answered",
      _APP, "    by = user or who.display\n",

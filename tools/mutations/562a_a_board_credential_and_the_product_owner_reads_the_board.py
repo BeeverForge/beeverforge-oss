@@ -30,12 +30,11 @@ MUTATIONS = [
      '            for person in _people(self._env.get(BOARD_PEOPLE_ENV, "")):',
      "            for person in []:"),
     ("a board row is an administrator", LOCAL,
-     '                                   via="local", groups=(BOARD_GROUP,))',
+     '                                   via="local", groups=(BOARD_GROUP,), roles=(OPERATOR,))',
      '                                   via="local")'),
     ("the shared board token is an administrator", LOCAL,
-     '                return Subject(id="", display="somebody with the board token",\n'
-     "                               via=UNKNOWN.via, groups=(BOARD_GROUP,))",
-     "                return UNKNOWN"),
+     '                return Subject(id="", display="somebody with the board token",\n                               via=UNKNOWN.via, groups=(BOARD_GROUP,), roles=(OPERATOR,))',
+     '                return UNKNOWN'),
     ("the board variables leave the door open", LOGIN_NAMES,
      "CLOSING_ENVS = (PEOPLE_ENV, SHARED_ENV, PRODUCT_PEOPLE_ENV, PRODUCT_SHARED_ENV, "
      "BOARD_PEOPLE_ENV,\n                BOARD_SHARED_ENV)",
