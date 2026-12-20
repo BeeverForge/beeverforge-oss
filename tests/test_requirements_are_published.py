@@ -134,6 +134,7 @@ def world(tmp_path, monkeypatch):
         _file(1, "Monthly close"): _requirement(1, "Monthly close", status="accepted"),
         _file(2, "Export to CSV"): _requirement(2, "Export to CSV", status="proposed"),
         _file(3, "Observed totals"): _requirement(3, "Observed totals", status="observed"),
+        _file(4, "Old report"): _requirement(4, "Old report", status="superseded-by 0001"),
     })
     monkeypatch.setattr("beeverforge.adapters.forge.registry.clone_url_for",
                         lambda project, repo="", *, token=None:
@@ -176,18 +177,20 @@ def _by_key(sink: Sink) -> dict[str, dict]:
 def test_the_first_round_publishes_every_requirement_and_an_unchanged_round_publishes_nothing(world):
     done = _publish(world)
 
-    assert done.published == 3, done.said
+    assert done.published == 4, done.said
     pub = world["sink"].given[0]
     assert (pub.project, pub.model, pub.unreadable) == (NAME, "requirements", False)
     assert pub.meta == {"accepted": 1, "observed": 1}
     rows = _by_key(world["sink"])
-    assert sorted(rows, key=int) == ["1", "2", "3"]
+    assert sorted(rows, key=int) == ["1", "2", "3", "4"]
     assert rows["1"] == {
         "number": 1, "title": "Monthly close", "status": "accepted", "live": True,
         "superseded_by": None,
         "filed": {"cards": [{"ref": "#1", "stage": "todo", "closed": False}], "not_filed": 0},
     }
     assert rows["2"]["status"] == "proposed" and rows["3"]["status"] == "observed"
+    assert rows["4"]["status"] == "superseded" and rows["4"]["live"] is False
+    assert rows["4"]["superseded_by"] == 1
     for row in world["sink"].rows():
         assert row.hash == publication.content_hash(row.body)
         assert not ({"evidence", "asked_by", "dropped_reason", "body", "decisions"}
@@ -447,13 +450,17 @@ def test_a_round_finding_the_lock_held_leaves_the_read_to_the_holder(tmp_path: P
 
 def test_a_sink_that_does_not_take_the_model_is_given_nothing_and_the_corpus_is_not_read(
         world, monkeypatch):
+    read: list[int] = []
+
     def forbidden(*a, **k):
+        read.append(1)
         raise AssertionError("the corpus was read for a sink that does not take requirements")
 
     monkeypatch.setattr(rp, "_read_snapshot", forbidden)
     sink = Sink(takes=False)
     done = rp.publish_project(world["project"], sink=sink, clock=world["clock"])
-    assert done.published == 0 and sink.given == []
+    assert done.published == 0 and sink.given == [] and read == []
+    assert "does not take" in done.said, done.said
 
 
 def test_the_publication_after_a_write_runs_once_and_only_when_the_action_wrote(monkeypatch):
