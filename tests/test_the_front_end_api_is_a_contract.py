@@ -19,6 +19,7 @@ or the streams.
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
@@ -208,6 +209,18 @@ def test_the_streams_frames_and_endings_are_the_ones_the_code_sends():
     for why in (*api._ENDED_WHY.values(), api._ENDED_UNAVAILABLE, api.STREAM_ENDED_EVENT):
         assert f"`{why}`" in said, why
     assert "1008" in said and "1011" in said
+
+
+def test_a_board_card_declares_the_requirement_it_carries_out():
+    """#1179: a card on the board says which requirement it carries out, or null."""
+    schema = json.loads((ROOT / "docs" / "reference" / "openapi.json").read_text())
+    card = schema["components"]["schemas"]["BoardCard"]
+    assert "requirement" in card["properties"], sorted(card["properties"])
+    said = " ".join(card.get("description", "").split())
+    assert "requirement" in said and "anybody who can write the card" in said, said
+    contract = _contract_text()
+    assert "**The requirement each card carries out.**" in contract
+    assert "`requirement`" in contract
 
 
 def test_the_api_describes_its_own_http_routes(monkeypatch):
