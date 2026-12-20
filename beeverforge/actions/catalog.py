@@ -10957,8 +10957,9 @@ def _semantic_pass(project, checkout: Path, ctx):
         # measured inside the running panel container, `claude` is at `/usr/local/bin/claude`,
         # because `docker-compose.yml` builds the panel from `docker/worker.Dockerfile` and that
         # ends in `npm install -g @anthropic-ai/claude-code`. The binary is present on the process
-        # this was meant to stop; what is absent there is `CLAUDE_CODE_OAUTH_TOKEN` and the docker
-        # socket. The product conversation dispatches to the worker (#98; `product_say` since
+        # this was meant to stop; what is absent there is the docker socket and, on a cloud
+        # deployment, `CLAUDE_CODE_OAUTH_TOKEN` (compose hands the panel the row of `.env.compose`,
+        # #409). The product conversation dispatches to the worker (#98; `product_say` since
         # #266 slice 2) so the question cannot arise.
         #
         # IT IS STILL RIGHT HERE, for the narrower thing it actually says: `env context --ask` is a

@@ -118,7 +118,11 @@ interesting surface is well-defined:
   separate nothing. That is why the command will not start an open panel off the loopback (it
   requires a panel sign-in token), and why
   [docs/operations.md](docs/operations.md) lists what to leave out of that container. The compose
-  stack runs them as separate containers, the Docker socket in the worker's alone.
+  stack runs them as separate containers, the Docker socket in the worker's alone. Both read the
+  whole of `.env.compose`, and the panel's process uses the App key or the forge and tracker tokens
+  (its pages read the forge and the board with them) and the model credential (it reads a document
+  filed from the panel; [docs/operations.md](docs/operations.md) says which of the model rows it
+  reads). Whoever controls that process holds them, and every other row of the file.
 
   Anything that lets workload code reach a credential outside that set is a vulnerability — a
   spelling a deny list misses, a credential in a log line or a diff, a name crossing the

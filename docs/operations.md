@@ -684,7 +684,12 @@ the worker uses, and leave out what it does not:
 
 To keep the panel's process away from the worker's processes, its files and the Docker socket,
 run the compose stack, where the worker and the panel are separate containers and only the worker
-mounts the socket. Both of its containers still read every row of `.env.compose`.
+mounts the socket. Both of its containers still read every row of `.env.compose`, the GitHub App
+key and the model credential included: the panel's process mints the token its pages read the forge
+with, and reads a document filed from the panel with the model. For Claude Code that is the first of
+these that is set: a `BEEVERFORGE_AGENT_TOKENS` pool, `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY`.
+Blanking the row it uses, for the panel, breaks that. Any other row you add to the file, an add-on's
+credential for the worker included, reaches the panel's container too.
 
 `--panel-port` moves the panel off 8787. The two processes stop together: `docker stop` (a
 SIGTERM, which `tini` hands on) stops both and the container exits 0; when either one ends on its
