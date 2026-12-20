@@ -166,7 +166,7 @@ def test_with_two_lanes_and_no_area_map_two_cards_that_share_a_path_do_not_run_s
 
     assert _scan() == [shop.refs["First"]]
     assert lanes.recorded_overlaps("shop") == {
-        shop.refs["Second"]: overlap.Hold(behind=shop.refs["First"], area="api/orders.py")}
+        shop.refs["Second"]: overlap.Hold(behind=shop.refs["First"], area="api/orders.py", path=True)}
 
 
 def test_two_files_in_one_top_level_directory_run_side_by_side_without_an_area_map(
@@ -201,7 +201,7 @@ def test_a_running_cards_changed_path_on_its_branch_holds_the_card_that_predicts
 
     assert _scan() == [shop.refs["Elsewhere"]]
     assert lanes.recorded_overlaps("shop")[shop.refs["Waiting"]] == overlap.Hold(
-        behind=shop.refs["Running"], area="api/orders.py")
+        behind=shop.refs["Running"], area="api/orders.py", path=True)
 
 
 def test_a_running_cards_predicted_path_holds_a_waiting_card_with_no_pull_request_yet(
@@ -212,7 +212,7 @@ def test_a_running_cards_predicted_path_holds_a_waiting_card_with_no_pull_reques
 
     assert _scan() == []
     assert lanes.recorded_overlaps("shop")[shop.refs["Waiting"]] == overlap.Hold(
-        behind=shop.refs["Running"], area="api/orders.py")
+        behind=shop.refs["Running"], area="api/orders.py", path=True)
 
 
 # ── a declared map, and a person's areas ────────────────────────────────────────────────────────
@@ -291,7 +291,7 @@ def test_a_directory_prediction_is_compared_with_the_same_directory_another_name
 
     assert _scan() == []
     assert lanes.recorded_overlaps("shop")[shop.refs["Also"]] == overlap.Hold(
-        behind=shop.refs["Running"], area="tests/")
+        behind=shop.refs["Running"], area="tests/", path=True)
 
 
 # ── the sizer's paths, kept for the digest and outliving a move of the commits ──────────────────
@@ -305,7 +305,7 @@ def test_the_sizers_recorded_paths_are_used_for_the_cards_digest_though_the_comm
 
     assert _scan() == []
     assert lanes.recorded_overlaps("shop")[shop.refs["Waiting"]] == overlap.Hold(
-        behind=shop.refs["Running"], area="api/orders.py")
+        behind=shop.refs["Running"], area="api/orders.py", path=True)
 
 
 def test_a_later_verdict_without_touches_does_not_hide_the_sizers_paths(monkeypatch, tmp_path):
@@ -322,7 +322,7 @@ def test_a_later_verdict_without_touches_does_not_hide_the_sizers_paths(monkeypa
 
     assert _scan() == []
     assert lanes.recorded_overlaps("shop")[shop.refs["Waiting"]] == overlap.Hold(
-        behind=shop.refs["Running"], area="api/orders.py")
+        behind=shop.refs["Running"], area="api/orders.py", path=True)
 
 
 def test_the_sizers_recorded_paths_for_another_digest_are_not_used(monkeypatch, tmp_path):
@@ -348,9 +348,9 @@ def test_a_card_admitted_by_its_contract_has_the_paths_its_contract_and_text_nam
     assert _scan() == []
     holds = lanes.recorded_overlaps("shop")
     assert holds[shop.refs["ByContract"]] == overlap.Hold(behind=shop.refs["Running"],
-                                                          area="api/orders.py")
+                                                          area="api/orders.py", path=True)
     assert holds[shop.refs["ByText"]] == overlap.Hold(behind=shop.refs["Running"],
-                                                      area="web/page.tsx")
+                                                      area="web/page.tsx", path=True)
 
 
 # ── the declared map when the manifest cannot be read (review F3) ───────────────────────────────
@@ -410,7 +410,7 @@ def test_a_forge_without_a_file_list_is_compared_by_predicted_paths_not_held_as_
 
     assert _scan() == [shop.refs["Elsewhere"]]
     assert lanes.recorded_overlaps("shop")[shop.refs["Waiting"]] == overlap.Hold(
-        behind=shop.refs["Running"], area="api/orders.py")
+        behind=shop.refs["Running"], area="api/orders.py", path=True)
 
 
 def test_a_forge_without_a_file_list_does_not_hold_a_card_on_a_serial_path_it_did_not_change(
@@ -493,6 +493,24 @@ def test_a_hold_whose_unknown_reason_is_the_waiting_cards_record_names_that_card
                        overlaps=lanes.recorded_overlaps("shop"), language="pt-BR")["waiting"][0]
     assert f"the record of what #{shop.refs['Waiting']} is predicted to touch" in en["said"]
     assert f"o registro do que #{shop.refs['Waiting']} deve alterar" in pt["said"]
+
+
+def test_a_path_hold_sentence_says_the_same_path_not_the_same_area(monkeypatch, tmp_path):
+    shop = _a_project(monkeypatch, tmp_path, forge=_Forge(),
+                      running={"Running": _body("Change api/orders.py")},
+                      in_todo={"Waiting": _body("Change api/orders.py")})
+
+    assert _scan() == []
+    hold = lanes.recorded_overlaps("shop")[shop.refs["Waiting"]]
+    assert hold.path is True and hold.area == "api/orders.py"
+    jobs = [{"project": "shop", "status": "running", "issue": shop.refs["Running"]}]
+    en = lanes.reading("shop", 2, jobs, lanes.recorded("shop"),
+                       overlaps=lanes.recorded_overlaps("shop"), language="en")["waiting"][0]
+    pt = lanes.reading("shop", 2, jobs, lanes.recorded("shop"),
+                       overlaps=lanes.recorded_overlaps("shop"), language="pt-BR")["waiting"][0]
+    assert "does not start two cards that change the same path" in en["said"]
+    assert "não inicia dois cartões que mudam o mesmo caminho" in pt["said"]
+    assert "same area" not in en["said"] and "mesma área" not in pt["said"]
 
 
 # ── one lane: exactly as today, nothing new read or computed ────────────────────────────────────

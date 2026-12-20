@@ -94,6 +94,12 @@ _SAID_OVERLAP: dict[str, dict[str, str]] = {
         "pt-BR": "{card} está esperando atrás de {behind}: os dois mexeriam em {area}, e "
                  "{project} não inicia dois cartões na mesma área.",
     },
+    "overlaps_path": {
+        "en": "{card} is waiting behind {behind}: both would change {area}, and {project} does "
+              "not start two cards that change the same path.",
+        "pt-BR": "{card} está esperando atrás de {behind}: os dois mudariam {area}, e {project} "
+                 "não inicia dois cartões que mudam o mesmo caminho.",
+    },
     "overlaps_unknown": {
         "en": "{card} is waiting behind {behind}: the areas of one of them are not known, so they "
               "may change the same files.",
@@ -187,10 +193,11 @@ def said_waits(project: str, lane: int, card, behind: list, *, language=None) ->
 
 
 def said_overlaps(project: str, card, behind, area: str, *, unread="", detail="", cause="",
-                  language=None) -> str:
+                  path: bool = False, language=None) -> str:
     """One sentence for a card held beside a card that touches the same area (#1163): which card
     and which area — or that the areas are not known, or that those of `unread` (the card ahead,
-    or the waiting card itself) could not be read. A serial path's hold (#1323) names the path
+    or the waiting card itself) could not be read. A shared predicted path (#1304) is `path=True`
+    and says "the same path", never "the same area". A serial path's hold (#1323) names the path
     (`detail`), or which read failed (`cause`), or why the manifest's list was refused (`cause`,
     and the entry, `detail`) — each in the sentence's own language. A path hold whose read failed
     (#1304) is `unknown` with the `cause` (`forge`, `files` or `record`), said in one sentence."""
@@ -199,7 +206,8 @@ def said_overlaps(project: str, card, behind, area: str, *, unread="", detail=""
 
     lang = _lang(language)
     key = {UNKNOWN: "overlaps_unknown", UNREAD: "overlaps_unread", SERIAL: "serial",
-           SERIAL_UNREAD: "serial_unread", SERIAL_REFUSED: "serial_refused"}.get(area, "overlaps")
+           SERIAL_UNREAD: "serial_unread",
+           SERIAL_REFUSED: "serial_refused"}.get(area, "overlaps_path" if path else "overlaps")
     who = shown(unread or behind)
     reason = ""
     if area == SERIAL_UNREAD:
@@ -306,6 +314,9 @@ def record(project: str, waits: dict[str, list[str]], overlaps: dict | None = No
             "at": time.time(), "waits": waits,
             "overlaps": {str(c): {"behind": str(h.behind), "area": str(h.area),
                                   "unread": str(getattr(h, "unread", "") or ""),
+                                  # only a path hold has it; the record of every other keeps its
+                                  # shape (#1323, #1304)
+                                  **({"path": True} if getattr(h, "path", False) else {}),
                                   # only a serial path's hold has them: the record of every
                                   # other keeps its shape (#1323)
                                   **{k: str(getattr(h, k)) for k in ("detail", "cause")
@@ -355,7 +366,8 @@ def last_holds(project: str) -> dict | None:
     return {str(c): Hold(behind=str(h.get("behind", "")), area=str(h.get("area", "")),
                          unread=str(h.get("unread", "") or ""),
                          detail=str(h.get("detail", "") or ""),
-                         cause=str(h.get("cause", "") or ""))
+                         cause=str(h.get("cause", "") or ""),
+                         path=bool(h.get("path")))
             for c, h in held.items() if isinstance(h, dict)}
 
 
@@ -376,12 +388,13 @@ def reading(project: str, lane: int, jobs: list[dict], waits: dict[str, list[str
     overlaps = overlaps or {}
 
     def said(card, behind) -> str:
-        if card in overlaps:  # an overlap of areas is waiting, and says which card and area
+        if card in overlaps:  # an overlap is waiting, and says which card and area or path
             hold = overlaps[card]
             return said_overlaps(project, card, hold.behind, hold.area,
                                  unread=getattr(hold, "unread", ""),
                                  detail=getattr(hold, "detail", ""),
-                                 cause=getattr(hold, "cause", ""), language=language)
+                                 cause=getattr(hold, "cause", ""),
+                                 path=getattr(hold, "path", False), language=language)
         return said_waits(project, lane, card, behind, language=language)
 
     waiting = [{"card": card, "behind": behind, "said": said(card, behind)}

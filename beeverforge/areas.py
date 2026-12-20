@@ -12,7 +12,7 @@ A CARD'S AREAS COME FROM THREE SOURCES, IN ORDER, AND THE FIRST THAT HAS ANY WIN
 A card none of them gives an area is `unknown` — and is never parked for it.
 
 Pure functions: nothing here reads a board, a repository or a manifest file. Holding a card for an
-overlap is not here (part b).
+overlap is `runtime/overlap.py`, and its sentence is `runtime/lanes.py::said_overlaps` (#1304).
 """
 
 from __future__ import annotations
@@ -28,9 +28,9 @@ from beeverforge.techlead.voice import say
 log = logging.getLogger("beeverforge.areas")
 
 __all__ = ["ROOT", "UNKNOWN", "Found", "Prediction", "area_fields", "area_of", "contract_paths",
-           "has_its_own_areas", "named_paths", "of_card", "paths_in", "prediction_of", "read_map",
-           "read_serial_paths", "record_in", "record_of", "resolve", "said_serial_refusal",
-           "sentence", "serial_problem", "serial_touched", "with_record"]
+           "has_its_own_areas", "keeping_a_directory", "named_paths", "of_card", "paths_in",
+           "prediction_of", "read_map", "read_serial_paths", "record_in", "record_of", "resolve",
+           "said_serial_refusal", "sentence", "serial_problem", "serial_touched", "with_record"]
 
 ROOT = "root"
 UNKNOWN = "unknown"
@@ -198,9 +198,10 @@ def paths_in(text: str) -> list[str]:
     return list(dict.fromkeys(p for p in map(_clean, _named_paths_in(text)) if p and p != "."))
 
 
-def _keeping_a_directory(path: object) -> str:
+def keeping_a_directory(path: object) -> str:
     """A path as a prediction holds it: relative, forward slashes, and a trailing `/` kept for a
-    directory so the hold compares it with directories and not with files beneath it."""
+    directory so the hold compares it with directories and not with files beneath it. Only a
+    leading `./` is dropped, never a dot as `.lstrip("./")` did: `.github/x` keeps its dot."""
     text = str(path or "").strip().replace("\\", "/")
     while text.startswith("./"):
         text = text[2:]
@@ -212,7 +213,7 @@ def _keeping_a_directory(path: object) -> str:
 
 
 def _cleaned_paths(paths: Sequence[str] | None) -> list[str]:
-    return list(dict.fromkeys(p for p in (_keeping_a_directory(x) for x in paths or ())
+    return list(dict.fromkeys(p for p in (keeping_a_directory(x) for x in paths or ())
                               if p and p != "."))
 
 

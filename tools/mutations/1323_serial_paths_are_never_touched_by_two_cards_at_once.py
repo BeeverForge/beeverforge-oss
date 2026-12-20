@@ -98,8 +98,8 @@ MUTATIONS = [
      "                step = \"files\"\n",
      "                pass\n"),
     ("the board's record forgets the cause", LANES,
-     "                         cause=str(h.get(\"cause\", \"\") or \"\"))\n",
-     "                         cause=\"\")\n"),
+     "                         cause=str(h.get(\"cause\", \"\") or \"\"),\n",
+     "                         cause=\"\",\n"),
 
     # 5. the scan
     ("the serial paths are not asked", ACTIVITIES,

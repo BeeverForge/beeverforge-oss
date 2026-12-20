@@ -25,7 +25,10 @@ new. The claims, each a row:
   6. a forge or a record that cannot be read counts as unknown and says the reason;
   7. one lane reads nothing new and computes nothing new;
   8. a directory named in a card's text keeps its own recorded area, and an unknown hold's sentence
-     names the card whose read failed.
+     names the card whose read failed;
+  9. a dot-directory keeps its leading dot in the sizer's touches, a path hold's sentence says
+     the same path, and the verdict's digest is taken after the sizer's paths are written on the
+     card.
 """
 
 TEST = "tests/test_a_card_is_held_for_the_paths_it_will_change.py"
@@ -127,4 +130,18 @@ MUTATIONS = [
      OVERLAP,
      "                    who = other if theirs.cause else str(ref)\n",
      "                    who = other\n"),
+
+    # 9. review F1, a path hold's sentence, and the digest after the areas write
+    ("a dot-directory loses its leading dot in the sizer's paths", ACTIVITIES,
+     "            touches=[keeping_a_directory(p)[:200]\n",
+     "            touches=[str(p).strip().replace(\"\\\\\", \"/\").lstrip(\"./\")[:200]\n",
+     "tests/test_the_sizer_names_the_area_it_expects_to_touch.py"),
+    ("a path hold reuses the sentence that says the same area", LANES,
+     "           SERIAL_REFUSED: \"serial_refused\"}.get(area, \"overlaps_path\" if path else "
+     "\"overlaps\")\n",
+     "           SERIAL_REFUSED: \"serial_refused\"}.get(area, \"overlaps\")\n"),
+    ("the verdict's digest is taken before the sizer's paths are written on the card", ACTIVITIES,
+     "    return again, endings.digest(again), _said_since(project, issue, tracker)\n",
+     "    return again, digest, _said_since(project, issue, tracker)\n",
+     "tests/test_a_card_is_rehearsed_before_the_lane.py"),
 ]

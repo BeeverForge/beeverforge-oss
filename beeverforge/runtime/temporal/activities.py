@@ -1514,6 +1514,8 @@ def _parse_verdict(text: str) -> PreflightVerdict | None:
     import json as _json
     import re as _re
 
+    from beeverforge.areas import keeping_a_directory
+
     try:
         blocks = _re.findall(r"```(?:json)?\s*(\{.*?\})\s*```", text, _re.DOTALL)
         raw = blocks[-1] if blocks else None
@@ -1532,7 +1534,7 @@ def _parse_verdict(text: str) -> PreflightVerdict | None:
             reasons=str(d.get("reasons", ""))[:800],
             children=[c for c in (d.get("children") or []) if isinstance(c, dict)][:4],
             questions=[str(q)[:300] for q in (d.get("questions") or [])][:6],
-            touches=[str(p).strip().replace("\\", "/").lstrip("./")[:200]
+            touches=[keeping_a_directory(p)[:200]
                      for p in (d.get("touches") or []) if str(p).strip()][:30],
             waits=_waits_answered(d.get("waits")),
             # THE PLAN, IN THE SAME ANSWER (ready-before-the-lane): kept as the model gave it,

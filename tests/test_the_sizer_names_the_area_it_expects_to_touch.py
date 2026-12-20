@@ -27,6 +27,13 @@ def test_touches_ride_the_verdict_normalised():
                          "apps/web/x.ts"], v.touches
 
 
+def test_a_touches_path_in_a_dot_directory_keeps_its_leading_dot():
+    v = _parse_verdict('```json\n{"verdict": "fit", "touches": '
+                       '[".github/workflows/ci.yml", "./.beeverforge/project.yaml"]}\n```')
+    assert v is not None
+    assert v.touches == [".github/workflows/ci.yml", ".beeverforge/project.yaml"], v.touches
+
+
 def test_a_verdict_without_touches_is_still_a_verdict():
     v = _parse_verdict('```json\n{"verdict": "fit", "reasons": "r"}\n```')
     assert v is not None and v.touches == []
