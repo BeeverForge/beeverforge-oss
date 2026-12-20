@@ -173,7 +173,7 @@ def test_and_the_page_no_longer_CARRIES_them():
 def test_the_placeholder_is_RESOLVED_when_the_page_is_served():
     """A page shipped with `__VOCABULARY__` unsubstituted is a blank screen — the substitution is
     the only thing between the two."""
-    from beeverforge.api.app import _read_panel
+    from beeverforge.frontend import _read_panel
 
     assert "__VOCABULARY__" not in _read_panel()
 

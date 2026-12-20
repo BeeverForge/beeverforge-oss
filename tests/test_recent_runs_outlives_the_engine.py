@@ -163,9 +163,8 @@ def test_the_log_route_it_points_at_is_one_the_server_answers():
     """`/logs/<project>/<issue>` is served, not only reachable by clicking — a client-side route
     the server 404s is a link that works until somebody refreshes the page."""
     assert "/logs/" in _fn("openJobLog")
-    routes = [d for d in inspect.getsource(api).splitlines() if "@app.get(\"/logs" in d]
-    assert any("{project}/{issue}" in r for r in routes), (
-        f"the panel sends a forgotten run to a route this app does not serve: {routes}")
+    front = (Path(inspect.getfile(api)).parent.parent / "frontend.py").read_text()
+    assert '"/logs/{project}/{issue}"' in front
 
 
 # ── 3. the empty state stops making a claim ─────────────────────────────────────────────────────

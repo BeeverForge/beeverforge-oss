@@ -81,9 +81,7 @@ def test_off_the_api_the_sign_in_and_the_api_s_description_answer_as_they_do_on(
 
 
 def test_a_value_that_is_neither_keeps_the_page_and_says_so(client, monkeypatch, caplog):
-    from beeverforge.api import app as api
-
-    monkeypatch.setattr(api, "_SAID_NEITHER", set())
+    monkeypatch.setattr("beeverforge.frontend._SAID_NEITHER", set())
     monkeypatch.setenv(SETTING, "of")
 
     answer = client.get("/")
@@ -94,9 +92,7 @@ def test_a_value_that_is_neither_keeps_the_page_and_says_so(client, monkeypatch,
 
 def test_the_same_unreadable_value_is_said_once_not_on_every_page(client, monkeypatch, caplog):
     """Review of #611: asked on every page request, the warning buried the log it was in."""
-    from beeverforge.api import app as api
-
-    monkeypatch.setattr(api, "_SAID_NEITHER", set())
+    monkeypatch.setattr("beeverforge.frontend._SAID_NEITHER", set())
     monkeypatch.setenv(SETTING, "of")
     for _ in range(3):
         assert client.get("/").status_code == 200

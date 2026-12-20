@@ -189,7 +189,7 @@ _CACHES = {
         "bounded by the code, never by traffic",
     # review of #611 — the unreadable values of BEEVERFORGE_DEFAULT_FRONT_END this process has said,
     # so a typo is one warning, not one per page request
-    ("beeverforge/api/app.py", "_SAID_NEITHER"):
+    ("beeverforge/frontend.py", "_SAID_NEITHER"):
         "one per value the environment has held for one setting — bounded by the environment, "
         "never by traffic",
     # #86 — each project's box health as the stream last read it, so a tick costs no git
