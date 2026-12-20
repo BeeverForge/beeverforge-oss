@@ -190,17 +190,53 @@ def test_the_steps_a_template_runs_when_nobody_hands_it_any_are_read(tmp_path):
     assert to_manifest_dict(proposal)["validate"]["test"] == "pytest -m default"
 
 
-@pytest.mark.parametrize("call,declares", [
-    ("  parameters:\n    tests:\n    - script: pytest -q\n", ""),
-    ("", "parameters:\n- name: tests\n  type: stepList\n  default: [{script: pytest -q}]\n")])
-def test_steps_a_template_puts_under_a_condition_are_said(tmp_path, call, declares):
+@pytest.mark.parametrize("call,declares,body", [
+    ("  parameters:\n    tests:\n    - script: pytest -q\n", "",
+     "steps:\n- ${{ if eq(variables.x, 1) }}:\n  - ${{ parameters.tests }}\n"),
+    ("", "parameters:\n- name: tests\n  type: stepList\n  default: [{script: pytest -q}]\n",
+     "steps:\n- ${{ if eq(variables.x, 1) }}:\n  - ${{ parameters.tests }}\n"),
+    ("  parameters:\n    tests:\n    - script: pytest -q\n", "",
+     "steps:\n- ${{ each step in parameters.tests }}:\n  - ${{ step }}\n"),
+    ("", "parameters:\n- name: tests\n  type: stepList\n  default: [{script: pytest -q}]\n",
+     "steps:\n- ${{ each step in parameters.tests }}:\n"
+     "  - ${{ if eq(variables.x, 1) }}:\n    - ${{ step }}\n")])
+def test_steps_a_template_puts_under_a_condition_are_said(tmp_path, call, declares, body):
     """Read where they are written, and the pull request says they may not run."""
     proposal = infer(_files(tmp_path / "shop", {
         "azure-pipelines.yml": "pr: [main]\nsteps:\n- template: ci/base.yml\n" + call,
-        "ci/base.yml": declares + "steps:\n- ${{ if eq(variables.x, 1) }}:\n  - ${{ parameters.tests }}\n"}))
+        "ci/base.yml": declares + body}))
 
     assert "`ci/base.yml` has steps under a template condition" in _notes(proposal)
     assert "steps the pipeline hands to it may not run" in _notes(proposal)
+
+
+def test_the_steps_a_pipeline_hands_to_a_template_run_in_the_job_the_template_puts_them_in(
+        tmp_path):
+    """The caller's file has no job and its lines are not where the template inserts them: the
+    test is in the template's job, and a handed install sorts where the template puts it."""
+    proposal = infer(_files(tmp_path / "shop", {
+        "azure-pipelines.yml": "pr: [main]\n"
+                               "extends:\n"
+                               "  template: ci/base.yml\n"
+                               "  parameters:\n"
+                               "    tests:\n"
+                               "    - script: dotnet restore handed.sln\n"
+                               "    - script: dotnet test src/Shop.sln\n",
+        "ci/base.yml": "parameters:\n"
+                       "- name: tests\n"
+                       "  type: stepList\n"
+                       "jobs:\n"
+                       "- job: build\n"
+                       "  steps:\n"
+                       "  - ${{ parameters.tests }}\n"
+                       "  - script: dotnet restore base.sln\n",
+        "src/Shop.sln": "Microsoft Visual Studio Solution File\n",
+        "handed.sln": "Microsoft Visual Studio Solution File\n",
+        "base.sln": "Microsoft Visual Studio Solution File\n"}))
+
+    setup = proposal.fields["setup"]
+    assert setup.value == ["dotnet restore handed.sln", "dotnet restore base.sln"]
+    assert "same Azure Pipelines job (`build`) as the test command" in setup.note
 
 
 # ── saying which it did not ─────────────────────────────────────────────────────────────────────

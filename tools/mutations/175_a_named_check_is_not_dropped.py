@@ -30,8 +30,8 @@ MUTATIONS = [
      'roles "', '                    f"" + f"'),
 
     ("Azure's spelling of the step name is dropped", INFER,
-     '                found.append((name, obj[key], str(obj.get("displayName") or "")))',
-     '                found.append((name, obj[key], ""))'),
+     '                found.append((name, obj[key], str(obj.get("displayName") or ""), origin))',
+     '                found.append((name, obj[key], "", origin))'),
 
     ("…and CircleCI's", INFER,
      '                named=str(run.get("name") or "") if isinstance(run, dict) else "",',

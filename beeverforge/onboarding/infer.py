@@ -673,34 +673,42 @@ def _ado_steps(node: Any) -> list[tuple[str, Any, str]]:
     AND STEPS HANDED TO A TEMPLATE, in the `parameters:` of its call (#1289): a pipeline that
     `extends` one writes its own steps there, and they are read where they are written.
     """
-    found: list[tuple[str, Any, str]] = []
+    return [(job, script, name) for job, script, name, _origin in _ado_steps_with_origin(node)]
 
-    def walk(obj: Any, job: str) -> None:
+
+def _ado_steps_with_origin(
+    node: Any,
+) -> list[tuple[str, Any, str, tuple[str, int] | None]]:
+    """`_ado_steps`, plus for each step the parameter it was handed in and that value's identity —
+    so a template's placement of the parameter can give those steps their job and their order."""
+    found: list[tuple[str, Any, str, tuple[str, int] | None]] = []
+
+    def walk(obj: Any, job: str, origin: tuple[str, int] | None) -> None:
         if isinstance(obj, list):
             for item in obj:
-                walk(item, job)
+                walk(item, job, origin)
             return
         if not isinstance(obj, dict):
             return
         name = str(obj.get("job") or obj.get("deployment") or obj.get("stage") or job)
         for key in ("extends", "stages", "jobs", "steps"):
             if key in obj:
-                walk(obj[key], name)
+                walk(obj[key], name, origin)
         if isinstance(obj.get("parameters"), dict):
-            for value in obj["parameters"].values():
-                walk(value, name)
+            for key, value in obj["parameters"].items():
+                walk(value, name, origin or (str(key), id(value)))
         # `strategy: {runOnce|rolling|canary: {preDeploy|deploy|routeTraffic|postRouteTraffic: …}}`
         strategy = obj.get("strategy")
         if isinstance(strategy, dict):
             for phase in strategy.values():
                 if isinstance(phase, dict):
                     for hook in phase.values():
-                        walk(hook, name)
+                        walk(hook, name, origin)
         for key in _ADO_SCRIPT_KEYS:
             if key in obj:
-                found.append((name, obj[key], str(obj.get("displayName") or "")))
+                found.append((name, obj[key], str(obj.get("displayName") or ""), origin))
 
-    walk(node, "")
+    walk(node, "", None)
     return found
 
 
@@ -751,6 +759,9 @@ class _Checkout:
 
 #: `${{ parameters.name }}` and `${{ parameters['name'] }}`
 _PARAMETER = re.compile(r"\$\{\{\s*parameters(?:\.([\w-]+)|\[\s*'([^']+)'\s*\])\s*\}\}")
+#: `parameters.name` or `parameters['name']` anywhere inside a template expression: an `each` key
+#: names the steps it loops over there, not as a whole `${{ … }}` string.
+_PARAMETER_NAME = re.compile(r"\bparameters(?:\.([\w-]+)|\[\s*'([^']+)'\s*\])")
 
 
 def _defaults(doc: dict) -> dict:
@@ -826,9 +837,52 @@ def _under_a_condition(node: Any, handed: set[str]) -> bool:
                  (value if isinstance(value, list) else [value]) if isinstance(one, str)]
         return any(m and (m[1] or m[2]) in handed for m in found)
 
-    return any((_is_expression(key) and (_ado_steps(value) or _template_refs(value)
-                                         or puts_in(value)))
+    def names_a_handed(key: Any) -> bool:
+        return _is_expression(key) and any(
+            (m[1] or m[2]) in handed for m in _PARAMETER_NAME.finditer(str(key)))
+
+    return any((_is_expression(key) and (names_a_handed(key) or _ado_steps(value)
+                                         or _template_refs(value) or puts_in(value)))
                or _under_a_condition(value, handed) for key, value in node.items())
+
+
+def _placements(doc: dict, handed: set[str]) -> dict[str, tuple[str, int]]:
+    """The job and the line where `doc` inserts the steps of each parameter in `handed`.
+
+    A template's `${{ parameters.steps }}` or `${{ each step in parameters.steps }}` is where the
+    steps the caller wrote run: the caller has no job of its own, and the line in its file is not
+    where they sit in the pipeline (#1289). A `parameters:` declaration is skipped: a default
+    written there is not a job placement."""
+    found: dict[str, tuple[str, int]] = {}
+
+    def record(name: str, job: str, line: int) -> None:
+        if name in handed:
+            found[name] = (job, line)
+
+    def walk(obj: Any, job: str) -> None:
+        if isinstance(obj, str):
+            match = _PARAMETER.fullmatch(obj.strip())
+            if match:
+                record(match[1] or match[2], job, _line_of(obj) or 0)
+            return
+        if isinstance(obj, list):
+            for item in obj:
+                walk(item, job)
+            return
+        if not isinstance(obj, dict):
+            return
+        job = str(obj.get("job") or obj.get("deployment") or obj.get("stage") or job)
+        for key, value in obj.items():
+            if str(key) == "parameters":
+                continue
+            if _is_expression(key):
+                line = getattr(key, "line", 0) or 0
+                for match in _PARAMETER_NAME.finditer(str(key)):
+                    record(match[1] or match[2], job, line)
+            walk(value, job)
+
+    walk(doc, "")
+    return found
 
 
 def _template(ref: str, rel: str, at: _Checkout) -> tuple[tuple[Path, str, _Checkout] | None, str]:
@@ -882,10 +936,17 @@ def _read_azure(path: Path, rel: str, at: _Checkout,
     """Commands, plus a sentence for each template this pipeline delegates to that was NOT read,
     saying why. A real Azure repository puts its steps in templates, often in a repository of their
     own; a reader that stops at the entry file finds an empty pipeline and reports it as one."""
+    commands, unread, _placements = _read_azure_tree(path, rel, at, call)
+    return commands, unread
+
+
+def _read_azure_tree(
+    path: Path, rel: str, at: _Checkout, call: _Call | None = None,
+) -> tuple[list[_Cmd], list[str], dict[str, tuple[str, tuple[int, ...]]]]:
     call = call or _Call(pipeline=rel, given={})
     doc = _load_yaml(path)
     if not isinstance(doc, dict):
-        return [], []
+        return [], [], {}
     doc = _with_parameters(doc, call.given)
     at = _with_aliases(at, doc)
     lines = (_read(path) or "").splitlines()
@@ -894,18 +955,27 @@ def _read_azure(path: Path, rel: str, at: _Checkout,
     pr = doc.get("pr")
     rank = min(call.rank,
                0 if pr not in (None, "none", "None") else (1 if doc.get("trigger") else 2))
+    handed = {str(name) for name, value in {**doc["parameters"], **call.given}.items()
+              if _ado_steps(value) or _template_refs(value)}
+    here = _placements(doc, handed)
+    overrides = {(name, id(doc["parameters"][name])): spot
+                 for name, spot in here.items() if name in doc["parameters"]}
     out: list[_Cmd] = []
-    for job, script, step_name in _ado_steps(doc):
+    pending: list[tuple[_Cmd, tuple[str, int] | None]] = []
+    for job, script, step_name, origin in _ado_steps_with_origin(doc):
         for cmd in _cmds_from_script(
             script, path=at.cites + rel, job=job or call.job, rank=rank,
             source="azure_pipelines", lines=lines, named=step_name,
         ):
             cmd.pipeline, cmd.order = call.pipeline, (*call.lines, cmd.evidence.line or 0)
+            if origin in overrides:
+                spot_job, spot_line = overrides[origin]
+                cmd.job = spot_job or call.job
+                cmd.order = (*call.lines, spot_line or cmd.evidence.line or 0)
+            pending.append((cmd, origin))
             out.append(cmd)
 
     unread: list[str] = []
-    handed = {str(name) for name, value in {**doc["parameters"], **call.given}.items()
-              if _ado_steps(value) or _template_refs(value)}
     if _under_a_condition(doc, handed):
         unread.append(f"`{at.cites}{rel}` has steps under a template condition (`${{{{ if … }}}}` "
                       "or `${{ each … }}`), which this pass does not evaluate — commands and "
@@ -919,12 +989,22 @@ def _read_azure(path: Path, rel: str, at: _Checkout,
                           f"read: {why} — commands defined there were NOT read")
             continue
         target, target_rel, there = found
-        nested, nested_unread = _read_azure(target, target_rel, there, _Call(
+        nested, nested_unread, nested_placed = _read_azure_tree(target, target_rel, there, _Call(
             pipeline=call.pipeline, given=values, job=job or call.job,
             lines=(*call.lines, _line_of(ref) or 0), rank=rank))
         out += nested
         unread += nested_unread
-    return out, unread
+        for name, (spot_job, spot_order) in nested_placed.items():
+            if name not in values:
+                continue
+            origin_key = (name, id(values[name]))
+            for cmd, origin in pending:
+                if origin == origin_key:
+                    cmd.job = spot_job
+                    cmd.order = spot_order
+    placed = {name: (spot_job or call.job, (*call.lines, line))
+              for name, (spot_job, line) in here.items()}
+    return out, unread, placed
 
 
 def _template_refs(node: Any) -> list[tuple[str, dict, str]]:
