@@ -130,7 +130,15 @@ from beeverforge.product.delivery import BOTH, DOCUMENTS, OUTBOX, Delivery, Unde
 from beeverforge.product.model import WITHHELD_CREDENTIAL, scrub_credentials
 from beeverforge.review import threads
 from beeverforge.techlead import voice as tl_voice
-from beeverforge.techlead.classify import CODE, ENVIRONMENT, PROJECT, REQUIREMENT, TREE, UNKNOWN
+from beeverforge.techlead.classify import (
+    CODE,
+    ENVIRONMENT,
+    PROJECT,
+    REQUIREMENT,
+    TREE,
+    UNKNOWN,
+    classify,
+)
 from beeverforge.util.causes import describe, describe_whole
 
 _SETUP_TIMEOUT = 1800

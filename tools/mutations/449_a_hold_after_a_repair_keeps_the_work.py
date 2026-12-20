@@ -58,23 +58,17 @@ MUTATIONS = [
      "                    kept=(None, _THE_PULL_REQUEST_IS_AS_IT_WAS)), fixes, ()\n",
      "                    ticket, fix.pause_reason, fix.retry_at, branch=branch), fixes, ()\n"),
 
+    # RE-PINNED 2026-12-20: `main`'s merge paths pause through `_paused_as_it_was_read`, which
+    # keeps `tip`, says nothing was pushed, and hands over no handle
     ("a credential refused over a conflict pushes to the open pull request", MACHINE,
-     "                merge_conflict.put_back(self.sandbox, ws, tip)\n"
-     "                return self._paused(ticket, rep.pause_reason, rep.retry_at, branch=branch, "
-     "ws=ws,\n"
-     "                                    resume_handle=rep.resume_handle,\n"
-     "                                    kept=(None, _THE_PULL_REQUEST_IS_AS_IT_WAS))\n",
-     "                merge_conflict.put_back(self.sandbox, ws, tip)\n"
+     "                return self._paused_as_it_was_read(ticket, rep, ws, pr, branch, tip)\n",
      "                return self._paused(ticket, rep.pause_reason, rep.retry_at, branch=branch, "
      "ws=ws,\n"
      "                                    resume_handle=rep.resume_handle)\n"),
 
     ("a credential refused over a red rebase pushes to the open pull request", MACHINE,
-     "                # a refused credential pushes nothing over an open pull request (#449)\n"
-     "                return self._paused(ticket, rep.pause_reason, rep.retry_at, branch=branch, "
-     "ws=ws,\n"
-     "                                    resume_handle=rep.resume_handle,\n"
-     "                                    kept=(None, _THE_PULL_REQUEST_IS_AS_IT_WAS))\n",
+     "                return self._paused_as_it_was_read(ticket, rep, ws, pr, branch, "
+     "ws.lease or \"\")\n",
      "                return self._paused(ticket, rep.pause_reason, rep.retry_at, branch=branch, "
      "ws=ws,\n"
      "                                    resume_handle=rep.resume_handle)\n"),
