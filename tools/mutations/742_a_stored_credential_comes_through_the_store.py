@@ -163,8 +163,8 @@ MUTATIONS = [
      "            elif var in kept and found.value:",
      "            elif False:"),
     ("the path to every secret reaches a worktree workload", WORKTREE,
-     '                      "BEEVERFORGE_CREDENTIAL_DIR")',
-     "                      )"),
+     '                      "BEEVERFORGE_CREDENTIAL_DIR", "BEEVERFORGE_TRIGGER_TOKEN")',
+     '                      "BEEVERFORGE_TRIGGER_TOKEN")'),
     # re-pinned 2026-10-19 (#822): a refused name is said apart from an absent one
     ("readiness reports a name the box receives from a file as not set",
      "beeverforge/onboarding/readiness.py",
