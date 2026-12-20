@@ -2965,7 +2965,12 @@ class JobRunner:
         self._tried_again = tried_again
         self._left_to_open = finished  # …until this run opens it or builds (`_hold`, #952)
         self._turns = spent_turns  # cumulative effort; bumped by _count() after each agent call
-        self._agent_runs: list[AgentRunMetric] = []  # per-invocation cost telemetry (metrics sink)
+        # A RESUMED FINISHED CHANGE STILL PAID FOR THE ATTEMPT THAT BUILT IT (#952): its rows
+        # were kept, so the resume's total and its rows agree, and `_cost_on_the_pr` reads the
+        # body's `Cost:` line the first attempt wrote.
+        self._agent_runs: list[AgentRunMetric] = (
+            list(finished.result.agent_runs) if finished is not None else [])
+
         self._decision = decision  # a resolved human choice to feed the planner/executor (once)
         self._another_pass = another_pass  # what is still wrong with the last change (#448)
         self._said_since = list(said_since or [])  # what lifted the card's hold (K7)
@@ -4025,13 +4030,20 @@ class JobRunner:
 
     def _as_finished(self, ticket: Ticket, ws: Workspace, result: RunResult,
                      body: str) -> FinishedChange:
-        """The change at this head as the next attempt is handed it (`FinishedChange`)."""
+        """The change at this head as the next attempt is handed it (`FinishedChange`). The gates'
+        logs, the agent's account and the change notes are left out: they are the body's, already
+        written, and while the result kept its 8,000-character account and 16,000-character notes
+        beside the body repeating them, a realistic change went over the 32,000 characters a box's
+        variable carries and the box built the card again (#952)."""
         from beeverforge.runtime import endings
 
         return FinishedChange(
             head=self._head(ws), card=endings.digest(ticket), body=body,
-            result=result.model_copy(deep=True, update={"agent_runs": [], "validations": [
-                v.model_copy(update={"output_tail": ""}) for v in result.validations]}))
+            result=result.model_copy(deep=True, update={
+                "agent_account": "", "agent_account_chars": 0,
+                "pr_notes": None, "pr_notes_chars": 0,
+                "validations": [v.model_copy(update={"output_tail": ""})
+                                for v in result.validations]}))
 
     @staticmethod
     def _with_its_red_gates(held: RunResult, result: RunResult,

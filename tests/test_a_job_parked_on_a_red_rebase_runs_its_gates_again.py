@@ -104,6 +104,7 @@ def _parked(repo, tmp_path) -> tuple[_Job, RunResult]:
     job.forge.open_pr = the_base_moves_meanwhile
     parked = job.make().run("#9")
     assert parked.state is JobState.ON_HOLD and "validations then failed" in parked.note
+    assert "`test` exited 1" in parked.note and "the base broke it" in parked.note, parked.note
     assert job.forge.merge_calls == 0
     return job, parked
 

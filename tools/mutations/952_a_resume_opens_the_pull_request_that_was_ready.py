@@ -56,4 +56,17 @@ MUTATIONS = [
      "    if len(whole) > SAID_ENV_MAX_CHARS:\n", "    if False:\n"),
     ("a remote box does not read what it was sent", BOX,
      "        finished=_finished(env.get(\"BEEVERFORGE_FINISHED\")),\n", ""),
+    ("the finished change carries the account and notes the body already quotes", MACHINE,
+     "                \"agent_account\": \"\", \"agent_account_chars\": 0,\n"
+     "                \"pr_notes\": None, \"pr_notes_chars\": 0,\n", ""),
+    ("a resumed finished change reports no cost, as a run with no rows did", MACHINE,
+     "        self._agent_runs: list[AgentRunMetric] = (\n"
+     "            list(finished.result.agent_runs) if finished is not None else [])\n",
+     "        self._agent_runs: list[AgentRunMetric] = []\n"),
+    ("a finished change drops the cost rows of the attempt that spent it", MACHINE,
+     "            result=result.model_copy(deep=True, update={\n"
+     "                \"agent_account\": \"\",",
+     "            result=result.model_copy(deep=True, update={\n"
+     "                \"agent_runs\": [],\n"
+     "                \"agent_account\": \"\","),
 ]

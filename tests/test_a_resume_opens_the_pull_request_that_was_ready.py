@@ -10,6 +10,7 @@ Git and the worktree are real. Only the forge, the tracker and the two models ar
 from __future__ import annotations
 
 import subprocess
+from pathlib import Path
 
 import pytest
 import test_walking_skeleton as spine
@@ -128,6 +129,17 @@ def test_the_pull_request_says_what_the_first_attempt_found_and_cost(repo, tmp_p
     assert "Review — approved_with_findings" in body and "`test`" in body
     assert "Cost: $0.2600" in body, "the attempt that opened it spent nothing, the card did"
     assert len(job.forge.reviews) == 1, "the review was not posted on the pull request"
+
+
+def test_the_resume_reports_the_cost_the_first_attempt_spent(repo, tmp_path):
+    job = _Job(repo, tmp_path)
+    parked = job.run()
+
+    done = job.resume(parked)
+
+    assert done.total_cost_usd == pytest.approx(parked.total_cost_usd)
+    assert done.total_cost_usd == pytest.approx(0.26)
+    assert [m.role for m in done.agent_runs] == [m.role for m in parked.agent_runs]
 
 
 def test_the_stop_is_a_hold_that_keeps_the_work_and_is_still_a_service_to_try_again(repo, tmp_path):
@@ -376,3 +388,38 @@ def test_work_too_large_for_a_variable_is_not_sent_cut(repo, tmp_path):
     left = _Job(repo, tmp_path).run().finished
     left = left.model_copy(update={"body": "x" * acts.SAID_ENV_MAX_CHARS})
     assert acts._the_finished_env(left) == {}
+
+
+class _WithNotes(_Agent):
+    """Leaves change notes beside its pass, and says `summary` as its whole final message."""
+
+    def __init__(self, notes: str, *, summary: str) -> None:
+        super().__init__(summary=summary)
+        self.notes = notes
+
+    def execute(self, *, sandbox, workspace, context):
+        from beeverforge.contracts import run as run_contract
+
+        path = Path(workspace.path) / run_contract.PR_NOTES_FILE
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(self.notes)
+        return super().execute(sandbox=sandbox, workspace=workspace, context=context)
+
+
+def test_a_finished_change_as_large_as_a_result_carries_is_still_sent_whole(repo, tmp_path):
+    """The account and the notes are quoted in the body already: keeping them on the result as well
+    put a realistic change over the 32,000 characters a box's variable carries."""
+    from beeverforge.contracts import run as run_contract
+    from beeverforge.runtime.temporal import activities as acts
+
+    account = "a" * 4 * run_contract.AGENT_ACCOUNT_MAX
+    notes = "n" * 4 * run_contract.PR_NOTES_MAX
+    job = _Job(repo, tmp_path, agent=_WithNotes(notes, summary=account))
+    parked = job.run()
+
+    assert parked.finished is not None
+    assert parked.finished.result.agent_account == "" and parked.finished.result.pr_notes is None
+    assert account[:200] in parked.finished.body and notes[:200] in parked.finished.body
+    sent = acts._the_finished_env(parked.finished)
+    assert sent and len(sent["BEEVERFORGE_FINISHED"]) <= acts.SAID_ENV_MAX_CHARS
+    assert _in_the_box(sent) == parked.finished

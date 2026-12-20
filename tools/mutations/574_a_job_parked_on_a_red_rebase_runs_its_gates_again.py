@@ -60,4 +60,7 @@ MUTATIONS = [
     ("the refusal of a resume names no way to move the job", CATALOG,
      "                                     f\"Answer it with `{how}`.\")\n",
      "                                     \"\")\n", AGREE),
+    ("the first red-rebase park names no gate or last lines", MACHINE,
+     "            f\"{said}:\\n\\n\" + _failing_gates_said(validations, self._in_the_gates_reach()),\n",
+     "            f\"{said}:\\n\\n\",\n"),
 ]
