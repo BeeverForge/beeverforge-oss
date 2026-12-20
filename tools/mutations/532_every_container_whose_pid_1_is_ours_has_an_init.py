@@ -57,8 +57,8 @@ MUTATIONS = [
      'ENTRYPOINT ["tini", "--"]\n'
      'CMD ["python", "-m", "beeverforge.runtime.temporal.worker"]\n'),
     ("the worker image names a tini it does not install", WORKER,
-     "poppler-utils tini \\\n",
-     "poppler-utils \\\n"),
+     "--no-install-recommends git curl ca-certificates tini \\\n",
+     "--no-install-recommends git curl ca-certificates \\\n"),
     ("the sandbox image starts a job with no init", SANDBOX,
      'ENTRYPOINT ["tini", "-s", "--"]\n',
      "ENTRYPOINT []\n"),
