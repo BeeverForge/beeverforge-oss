@@ -3278,8 +3278,9 @@ class JobRunner:
                 # A PLANNER THAT ENDED FAILED IS NOT A PLAN (#1125): the adapter continued its
                 # session once and the harness died again, and its answer is the stream's note,
                 # not a plan to build from. Park as a failed executor pass does, keeping the
-                # session a person's Resume goes on from.
-                if not plan_result.ok:
+                # session a person's Resume goes on from. A walled planner on a harness whose
+                # CLI holds it read-only is not measured and runs on, as on main (#788).
+                if not plan_result.ok and not plan_result.walled:
                     handle = self._preserve_for_hold(ticket, ws, plan_result.resume_handle)
                     why = (self._effort_reason() if self._over_effort()
                            else f"agent stopped: {_without_credentials(plan_result.summary)}")
