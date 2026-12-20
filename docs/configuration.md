@@ -1494,7 +1494,9 @@ model writes the answer from them.
   under what replaced it, and left out when that was not found. A passage whose requirements of
   this product are all superseded or dropped is marked as history, naming what holds today.
 - **`beeverforge doctor <project>`** has a `knowledge_source` line: off, or the service's address
-  and whether it answers, and the variable holding this product's token and whether it holds one.
+  and whether it answers, and the variable holding this product's token and whether it holds one,
+  and — when `BEEVERFORGE_KNOWLEDGE_CA_FILE` is set — the file of CA certificates it trusts, never
+  its contents.
 
 **Who sees what.** Everyone who can read where the product role answers sees what its registered
 role may read in the service. The service decides what that role reads; the platform does not
@@ -1505,7 +1507,16 @@ everyone who can read where this product's role answers, and no wider.
 |---|---|---|
 | `BEEVERFORGE_KNOWLEDGE_SOURCE` | `none` | the row: `none` (off), `beeverforge-knowledge`, or a kind an add-on registers (`knowledge_source.<kind>`) |
 | `BEEVERFORGE_KNOWLEDGE_URL` | *(unset)* | where the service is, `https://…`; plain `http://` only to this machine's loopback |
+| `BEEVERFORGE_KNOWLEDGE_CA_FILE` | *(unset)* | a PEM file of CA certificates the knowledge source trusts for BeeverForge Knowledge's address alone, after the process's own roots; read and checked when the row is built, and a missing or unreadable file, one holding no certificate or one holding a private key is refused naming this variable and never its contents; unset, the row trusts what it does today |
 | `BEEVERFORGE_KNOWLEDGE_TIMEOUT_SECONDS` | `8` | how long a turn waits for the service, above 0 and at most 60 seconds; a `429` whose `Retry-After` is at most 2 seconds is waited for and asked once more, never again |
+
+- **A CA file of its own.** `BEEVERFORGE_KNOWLEDGE_CA_FILE` names a PEM file of CA certificates that
+  the `beeverforge-knowledge` row trusts for Knowledge's address alone, beside the process's own
+  roots: the forge, the tracker, the model and every other client of the process keep trusting only
+  what they trusted before. It is read and checked when the row is built; a refusal names the
+  variable and never a byte of the file, and the turn goes on without the source in one line. Unset,
+  nothing changes — a CA meant for Knowledge's internal certificate does not have to widen
+  `SSL_CERT_FILE` for the whole process.
 
 **One token per product, never one for the deployment.** Each project names, in its registry
 entry, where its own role's token is. A deployment serves many products, and a role shared by two
