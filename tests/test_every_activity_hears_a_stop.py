@@ -11,6 +11,7 @@ stopped for a remote one. Nothing here waits for a clock.
 
 from __future__ import annotations
 
+import ast
 import asyncio
 import contextvars
 import os
@@ -44,6 +45,7 @@ from tests.test_the_cloud_is_a_directory_delete import (  # noqa: F401 — fixtu
     nomad,
     project,
 )
+from tests.the_tree_read_once import parsed
 
 repo = skeleton.repo
 origin_and_repo = stopped.origin_and_repo
@@ -456,3 +458,62 @@ def test_a_job_already_stopped_launches_nothing(a_task):
         _in_a_stopped_activity(lambda: acts._run_promotion("demo", "1", "release", {}, "run-1",
                                                            sandbox="nomad"))
     assert a_task.launched == []
+
+
+WORKFLOW = (Path(__file__).resolve().parents[1] / "beeverforge" / "runtime" / "temporal"
+            / "workflow.py")
+#: The activities that do a job's work and carry its box: all six hand `_heartbeat_while` a `Stop`
+#: and a `box`, and `_end_the_remote_box` ends the job's task when one is cancelled.
+_JOB_WORK = frozenset({
+    "run_job", "repair_ci", "adjust_pr", "review_pr", "promote_staging", "release_prod",
+})
+
+
+def test_the_workflow_cancels_no_jobs_work_activity_while_the_job_goes_on():
+    """The workflow's own cancel is the read-only pull-request watch, never a job's activity (#452).
+
+    `_end_the_remote_box` ends the job's task on a remote box when an activity is cancelled with
+    `cancel_requested`; if the workflow cancelled one of the six job-work activities while the job
+    went on, that stop would end the task the job still owns. Every `.cancel()` in `workflow.py` is
+    read from the source: `_watch_the_ending` cancels only `_see_it_end` (which runs only
+    `the_pr_ending`, read-only and no box), and `_or_it_ended` cancels only its `wait_condition`
+    task `over`, leaving the activity task `work` un-cancelled."""
+    tree = parsed(WORKFLOW)
+
+    def cancels(node) -> list[str]:
+        return [ast.unparse(call.func.value) for call in ast.walk(node)
+                if isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute)
+                and call.func.attr == "cancel"]
+
+    workflow = next(cls for cls in ast.walk(tree)
+                    if isinstance(cls, ast.ClassDef) and cls.name == "JobWorkflow")
+    methods = {node.name: node for node in workflow.body
+               if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))}
+    assert {name: cancels(node) for name, node in methods.items() if cancels(node)} == {
+        "_or_it_ended": ["over"],
+        "_watch_the_ending": ["self._ending_task"],
+    }, "a new cancel in JobWorkflow could send cancel_requested to an activity that carries a box"
+    assert len([call for call in ast.walk(tree)
+                if isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute)
+                and call.func.attr == "cancel"]) == 2, "a cancel outside JobWorkflow was added"
+
+    reads = {ast.unparse(node.targets[0]): ast.unparse(node.value)
+             for node in ast.walk(methods["_or_it_ended"])
+             if isinstance(node, ast.Assign) and len(node.targets) == 1
+             and isinstance(node.targets[0], ast.Name)
+             and node.targets[0].id in ("work", "over")}
+    assert reads == {
+        "work": "asyncio.ensure_future(read)",
+        "over": "asyncio.ensure_future(workflow.wait_condition(lambda: bool(self._pr_end)))",
+    }, "the wait's read is no longer the task left un-cancelled beside the wait condition"
+
+    task = next(ast.unparse(node.value) for node in ast.walk(methods["_watch_the_ending"])
+                if isinstance(node, ast.Assign) and len(node.targets) == 1
+                and ast.unparse(node.targets[0]) == "self._ending_task"
+                and "create_task" in ast.unparse(node.value))
+    assert task.startswith("asyncio.create_task(self._see_it_end("), task
+
+    watched = [ast.unparse(call.args[0]) for call in ast.walk(methods["_see_it_end"])
+               if isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute)
+               and call.func.attr == "execute_activity"]
+    assert watched == ["the_pr_ending"] and not set(watched) & _JOB_WORK, watched

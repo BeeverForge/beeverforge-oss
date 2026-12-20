@@ -8,6 +8,7 @@ cases it must not end, and the keep of a repair that ran past its time limit.
 
 ACTIVITIES = "beeverforge/runtime/temporal/activities.py"
 MACHINE = "beeverforge/orchestrator/machine.py"
+WORKFLOW = "beeverforge/runtime/temporal/workflow.py"
 VOICE = "beeverforge/techlead/voice.py"
 DOCS = "docs/configuration.md"
 
@@ -94,6 +95,9 @@ MUTATIONS = [
     ("what a stopped task handed back is applied to the card", ACTIVITIES,
      '    _unless_stopped("apply what the remote box handed back")'
      '  # its task was ended, or is void\n', "", _REMOTE + "[run]"),
+    ("the workflow cancels the read it leaves behind while the job goes on", WORKFLOW,
+     "            over.cancel()\n", "            work.cancel()\n",
+     TEST + "::test_the_workflow_cancels_no_jobs_work_activity_while_the_job_goes_on"),
 
     # ── a repair that ran past its time limit ──
     ("a timed-out repair keeps nothing", MACHINE,
