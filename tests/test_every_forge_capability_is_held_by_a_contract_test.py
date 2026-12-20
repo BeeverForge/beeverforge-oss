@@ -10,6 +10,9 @@ while the declaration stays.
 from __future__ import annotations
 
 import ast
+import importlib
+import inspect
+import re
 from pathlib import Path
 
 import pytest
@@ -157,7 +160,17 @@ def test_the_test_it_names_is_there(adapter):
 def test_every_adapter_of_this_tree_is_in_the_map():
     from beeverforge.adapters.forge.registry import FORGES
 
-    assert len(HELD) == len(FORGES), "a forge was added and no contract test is named for it"
+    rows = {_adapter_of(builder) for builder in FORGES.values()}
+    assert set(HELD) == rows, "a forge was added or changed and no contract test is named for it"
+
+
+def _adapter_of(builder) -> type:
+    """The adapter class a `FORGES` row builds, read off its source, so a row pointed at another
+    adapter is not hidden by a map keyed by a class of the same size."""
+    found = re.search(r"from (beeverforge\.adapters\.forge\.\w+) import (\w+)",
+                      inspect.getsource(builder))
+    assert found, f"cannot tell which adapter {builder.__name__} builds"
+    return getattr(importlib.import_module(found.group(1)), found.group(2))
 
 
 def _tests_of(file: str) -> dict[str, ast.FunctionDef | ast.AsyncFunctionDef]:

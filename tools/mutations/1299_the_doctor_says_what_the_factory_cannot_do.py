@@ -32,4 +32,7 @@ MUTATIONS = [
      CONTRACT),
     ("the closing verdict does not repeat the note", "beeverforge/cli.py",
      '                typer.echo(f"  · {line[\'note\']}")\n', "                pass\n"),
+    ("a forge row builds another adapter while the map names the old class",
+     "beeverforge/adapters/forge/registry.py",
+     '    "github": _github,\n', '    "github": _local,\n', CONTRACT),
 ]

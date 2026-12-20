@@ -47,7 +47,7 @@ CAPABILITIES: dict[str, Capability] = {
         "a change whose review could not verify it waits for a person",
         ("pr_head_sha", "pr_head_check", "force_merge_pinned")),
     "check_findings": Capability(
-        "read the findings of a review check",
+        "read what a failing check reported",
         "a failing one stops the card for a person, who reads it on the forge",
         ("check_findings_why",)),
     "rerun_failed": Capability(

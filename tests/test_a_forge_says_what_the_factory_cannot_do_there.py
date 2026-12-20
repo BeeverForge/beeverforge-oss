@@ -137,8 +137,20 @@ def test_a_red_review_check_on_a_forge_that_cannot_read_it_says_so():
     said = decide(read_checks(_Red("api", organization="acme", project="Desk", token="t"), PR))
     assert said.action == "ask"
     assert ("'opus/review' is failing and its findings are not readable: on Azure DevOps the "
-            "factory cannot read the findings of a review check. Read it on the forge "
+            "factory cannot read what a failing check reported. Read it on the forge "
             "(https://ci.example.com/1)") in said.note
+
+
+def test_a_status_that_is_not_a_review_is_not_called_a_review_check():
+    class _Cla(AzureReposForge):
+        def pr_checks(self, *, pr):
+            return [{"name": "license/cla", "bucket": "fail", "blocking": True, "kind": "unknown",
+                     "url": "https://cla.example/2"}]
+
+    said = decide(read_checks(_Cla("api", organization="acme", project="Desk", token="t"), PR))
+    assert said.action == "ask"
+    assert "cannot read what a failing check reported" in said.note
+    assert "review check" not in said.note
 
 
 def test_a_change_only_the_named_check_could_settle_says_that_nobody_reads_it():

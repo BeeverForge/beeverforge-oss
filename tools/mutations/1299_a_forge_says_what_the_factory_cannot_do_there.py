@@ -32,4 +32,7 @@ MUTATIONS = [
      "    return f\" ({cannot(forge, 'named_check')})\"\n", '    return ""\n'),
     ("it is said of a forge that reads the named check", POLICY,
      ' or can(forge, "named_check")):\n', "):\n"),
+    ("a status that is not a review is called a review check", TABLE,
+     '        "read what a failing check reported",\n',
+     '        "read the findings of a review check",\n'),
 ]

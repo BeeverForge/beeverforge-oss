@@ -462,7 +462,7 @@ def declared_checks(forge: object) -> dict:
 
 
 def reads_findings(forge: object) -> bool:
-    """Whether `forge` can read the findings of a review check. Its class is asked too, because a
+    """Whether `forge` can read what a failing check reported. Its class is asked too, because a
     `MagicMock` answers every attribute and a test double can read nothing."""
     return (callable(getattr(type(forge), "check_findings_why", None))
             and can(forge, "check_findings"))

@@ -428,7 +428,7 @@ its gates and its runs the answer is that there are none.
 |---|---|---|---|---|
 | list the checks a branch requires before a pull request is open | yes | yes | yes | a check that only a person can settle is first met by a card |
 | merge a change on the pass of the check `merge_verified_by` names | yes | no | no | a change whose review could not verify it waits for a person |
-| read the findings of a review check | yes | no | no | a failing one stops the card for a person, who reads it on the forge |
+| read what a failing check reported | yes | no | no | a failing one stops the card for a person, who reads it on the forge |
 | run a failed build again | yes | yes | no | an agent is sent to repair it, and a person runs it again on the forge when no change to the code settles it |
 | run a review check again | yes | no | no | a person runs it again on the forge |
 | read the review comments on a pull request | yes | yes | no | a person says what to change with `adjust` |
