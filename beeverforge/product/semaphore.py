@@ -63,7 +63,8 @@ import unicodedata
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
 
-from beeverforge.util.filelock import FileLock, Waited, replace_atomically
+from beeverforge.locks import lock_for
+from beeverforge.util.filelock import Waited, replace_atomically
 
 log = logging.getLogger("beeverforge.product.semaphore")
 
@@ -147,7 +148,7 @@ def held(project, *, timeout: float | None = None):
     Released on every way out of the block, an exception included. Re-entrant for the thread that
     holds it."""
     key = product_of(project)
-    lock = FileLock(_dir(key) / "semaphore.lock")
+    lock = lock_for(_dir(key) / "semaphore.lock", key=f"product:{key}")
     wait = TIMEOUT_SECONDS if timeout is None else timeout
     try:
         lock.acquire(timeout=wait)
@@ -272,7 +273,8 @@ def note(project, *, state: str, kind: str, text: str, ref: str = "", url: str =
     Under the log's OWN lock and written by atomic replace: two appends never lose one another, and
     a reader never sees half a log. Called inside the semaphore by a write, and by staging."""
     key = product_of(project)
-    with FileLock(_dir(key) / f"{WORK_FILE}.lock").held(timeout=LOG_TIMEOUT_SECONDS):
+    with lock_for(_dir(key) / f"{WORK_FILE}.lock",
+                  key=f"product:{key}:work-log").held(timeout=LOG_TIMEOUT_SECONDS):
         data = _load(key)
         seq = int(data["seq"]) + 1
         item = Item(seq=seq, state=state, kind=kind, text=str(text or "")[:400], ref=str(ref or ""),
@@ -292,7 +294,8 @@ def close(project, token: str) -> None:
     if not token:
         return
     key = product_of(project)
-    with FileLock(_dir(key) / f"{WORK_FILE}.lock").held(timeout=LOG_TIMEOUT_SECONDS):
+    with lock_for(_dir(key) / f"{WORK_FILE}.lock",
+                  key=f"product:{key}:work-log").held(timeout=LOG_TIMEOUT_SECONDS):
         data = _load(key)
         sealed = _sealed(token)
         closed = [t for t in (data.get("closed") or []) if t != sealed] + [sealed]

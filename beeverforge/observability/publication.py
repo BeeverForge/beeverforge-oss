@@ -30,7 +30,6 @@ capability a sink declares is one it can decline, which is the house rule `Forge
 
 from __future__ import annotations
 
-import fcntl
 import hashlib
 import json
 import logging
@@ -43,6 +42,8 @@ from pathlib import Path
 from typing import Literal, Protocol, runtime_checkable
 
 from pydantic import BaseModel, Field
+
+from beeverforge.locks import Waited, lock_for
 
 log = logging.getLogger("beeverforge.metrics")
 
@@ -382,19 +383,19 @@ def publish_round(project: str, model: str, *, read: PagedRead | None, sink: obj
     reads nothing this time."""
     if not takes(sink, model):
         return RoundResult(project, said=f"the sink does not take {model}")
-    lock = lock_path(state_path)
-    lock.parent.mkdir(parents=True, exist_ok=True)
-    with open(lock, "a") as held:
-        try:
-            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            return RoundResult(project, said="a previous read of this project is still running")
-        try:
-            return _round(project, model, read=read, sink=sink, state_path=state_path,
-                          clock=clock, page_size=page_size, max_pages=max_pages,
-                          every_seconds=every_seconds, missing=missing, until=until)
-        finally:
-            fcntl.flock(held, fcntl.LOCK_UN)
+    lock_file = lock_path(state_path)
+    lock_file.parent.mkdir(parents=True, exist_ok=True)
+    held = lock_for(lock_file)
+    try:
+        held.acquire(timeout=0)
+    except Waited:
+        return RoundResult(project, said="a previous read of this project is still running")
+    try:
+        return _round(project, model, read=read, sink=sink, state_path=state_path,
+                      clock=clock, page_size=page_size, max_pages=max_pages,
+                      every_seconds=every_seconds, missing=missing, until=until)
+    finally:
+        held.release()
 
 
 def lock_path(state_path: Path) -> Path:

@@ -19,7 +19,8 @@ import logging
 from collections.abc import Iterator
 from pathlib import Path
 
-from beeverforge.util.filelock import FileLock, lock_beside, replace_atomically
+from beeverforge.adapters.lock.base import Lock
+from beeverforge.util.filelock import lock_beside, replace_atomically
 
 log = logging.getLogger("beeverforge.onboarding.job")
 
@@ -71,7 +72,7 @@ class Job:
         """The run's whole life. One that leaves this without an end of its own raised, and the
         record says what before the exception goes on: a defect is a failed run, and anything else
         (Ctrl-C, a process told to end) one that was stopped."""
-        lock: FileLock | None = lock_beside(self.path)
+        lock: Lock | None = lock_beside(self.path)
         try:
             lock.acquire(timeout=0)
         except OSError as exc:  # `Waited` too: nobody else has this run's own lock
