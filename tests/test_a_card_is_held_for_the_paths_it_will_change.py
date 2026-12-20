@@ -241,6 +241,17 @@ def test_a_card_with_areas_in_its_front_matter_is_compared_by_those_not_its_text
         behind=shop.refs["Running"], area="api")
 
 
+def test_a_top_level_directory_another_card_names_meets_a_persons_area_of_that_name(
+        monkeypatch, tmp_path):
+    shop = _a_project(monkeypatch, tmp_path,
+                      running={"Running": _body("Change web/page.tsx", areas_=["migrations"])},
+                      in_todo={"Waiting": _body("Change migrations/")})
+
+    assert _scan() == []
+    assert lanes.recorded_overlaps("shop")[shop.refs["Waiting"]] == overlap.Hold(
+        behind=shop.refs["Running"], area="migrations")
+
+
 # ── no prediction, and a directory prediction ────────────────────────────────────────────────────
 
 def test_a_card_with_no_predicted_path_overlaps_everything_and_is_said_unknown(

@@ -156,16 +156,18 @@ def _clean(path: str) -> str:
 
 def area_of(path: str, area_map: Mapping[str, Sequence[str]] | None) -> str:
     """The area of one repository path: the first declared area with a glob it matches, else its
-    top-level directory, else `root` for a file at the repository's root. Globs match as a
-    component's path does (`orchestrator.validation._touches`)."""
+    top-level directory, else `root` for a file at the repository's root. A path ending in `/` is
+    a directory, so its top-level directory is its own name (`migrations/` → `migrations`), not
+    `root`. Globs match as a component's path does (`orchestrator.validation._touches`)."""
     from beeverforge.orchestrator.validation import _touches
 
+    directory = str(path).strip().replace("\\", "/").endswith("/")
     path = _clean(path)
     for name, globs in (area_map or {}).items():
         if any(_touches(path, g) for g in globs):
             return name
     head, sep, _ = path.partition("/")
-    return head if sep else ROOT
+    return head if sep or (directory and head) else ROOT
 
 
 #: A file with one of these endings is a path even without a directory in front of it.

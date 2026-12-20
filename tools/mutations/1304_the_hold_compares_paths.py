@@ -32,6 +32,7 @@ AREAS = "beeverforge/areas.py"
 OVERLAP = "beeverforge/runtime/overlap.py"
 ACTIVITIES = "beeverforge/runtime/temporal/activities.py"
 LANES = "beeverforge/runtime/lanes.py"
+SIZER = "beeverforge/org_defaults/roles/sizer.md"
 
 MUTATIONS = [
     # 1. paths compared instead of the top-level directory
@@ -67,6 +68,13 @@ MUTATIONS = [
     ("a person's `areas:` in the front matter is ignored", AREAS,
      "    if source == \"card\":\n",
      "    if False:\n"),
+    ("a top-level directory is widened to root instead of its own area", AREAS,
+     "    return head if sep or (directory and head) else ROOT\n",
+     "    return head if sep else ROOT\n"),
+    ("the sizer prompt does not ask for a directory's trailing slash", SIZER,
+     "and end a directory with a trailing `/` (for example `src/api/`); leave it\n",
+     "leave it\n",
+     "tests/test_the_sizer_names_the_area_it_expects_to_touch.py"),
 
     # 4. directories, and no prediction
     ("a directory prediction is compared with files beneath it", OVERLAP,

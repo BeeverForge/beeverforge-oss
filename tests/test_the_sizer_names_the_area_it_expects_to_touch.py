@@ -46,3 +46,11 @@ def test_the_sizer_prompt_asks_for_it_and_says_it_is_not_a_criterion():
     assert '"touches": ["<the files or directories you expect the change to touch' in prompt, (
         "the schema names the key but does not say what goes in it")
     assert "NOT a sizing criterion" in prompt
+
+
+def test_the_sizer_prompt_asks_for_a_directory_to_end_with_a_slash():
+    from beeverforge.adapters.agent.roles import role_prompt
+
+    prompt = role_prompt("sizer")
+    assert "end a directory with a trailing `/`" in prompt, (
+        "a directory written without a slash would be compared as a file, by equality only")
