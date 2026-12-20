@@ -1489,3 +1489,84 @@ AUTONOMY: dict[str, dict[str, str]] = {
                    "pt-BR": "uma verificação que só uma pessoa resolve"},
     "cause.unknown": {"en": "nobody could tell", "pt-BR": "ninguém soube dizer"},
 }
+
+#: What the reading from history says to an operator (#1304, part b): what a second and a third
+#: lane would have given, read from the repository's history alone — `observability/lane_history.py`
+#: decides the numbers and these frame them, in the project's language.
+LANE_HISTORY: dict[str, dict[str, str]] = {
+    "title": {
+        "en": "{project} — what a second and a third lane would give, read from the repository's "
+              "history",
+        "pt-BR": "{project} — o que uma segunda e uma terceira fila dariam, lidas do histórico do "
+                 "repositório"},
+    "headline": {
+        "en": "Of the {changes} changes read, {shared} of {pairs} neighbouring pairs share a file "
+              "({file}%).",
+        "pt-BR": "Das {changes} mudanças lidas, {shared} de {pairs} pares vizinhos compartilham um "
+                 "arquivo ({file}%)."},
+    "second": {
+        "en": "A second lane would have waited on {waiting} of {total} changes ({pct}%): each "
+              "shares a file with the one before it.",
+        "pt-BR": "Uma segunda fila teria esperado em {waiting} de {total} mudanças ({pct}%): cada "
+                 "uma compartilha um arquivo com a anterior."},
+    "third": {
+        "en": "A third lane would have waited on {waiting} of {total} changes ({pct}%): each "
+              "shares a file with one of the two before it.",
+        "pt-BR": "Uma terceira fila teria esperado em {waiting} de {total} mudanças ({pct}%): cada "
+                 "uma compartilha um arquivo com uma das duas anteriores."},
+    "hot": {
+        "en": "{hot} of {files} files are hot paths, changed in at least {share}% of the "
+              "changes: {names}.",
+        "pt-BR": "{hot} de {files} arquivos são caminhos quentes, alterados em pelo menos "
+                 "{share}% das mudanças: {names}."},
+    "hot.none": {
+        "en": "No file is a hot path: none changed in at least {share}% of the changes.",
+        "pt-BR": "Nenhum arquivo é um caminho quente: nenhum foi alterado em pelo menos {share}% "
+                 "das mudanças."},
+    "without_hot": {
+        "en": "Leaving hot paths out, {file}% of neighbouring pairs share a file; a second lane "
+              "would wait {second}% of the time and a third {third}%.",
+        "pt-BR": "Sem os caminhos quentes, {file}% dos pares vizinhos compartilham um arquivo; "
+                 "uma segunda fila esperaria {second}% das vezes e uma terceira {third}%."},
+    "too_short": {
+        "en": "Only {changes} changes could be read; fewer than {needed} is too little history "
+              "to say what a second or a third lane would give.",
+        "pt-BR": "Só {changes} mudanças puderam ser lidas; menos de {needed} é histórico curto "
+                 "demais para dizer o que uma segunda ou uma terceira fila dariam."},
+    "unread": {
+        "en": "The repository's history could not be read: {cause}.",
+        "pt-BR": "Não foi possível ler o histórico do repositório: {cause}."},
+    "no_commits": {
+        "en": "The repository has no commits yet, so there is no history to read.",
+        "pt-BR": "O repositório ainda não tem commits, então não há histórico para ler."},
+    "not_repo": {
+        "en": "The repository is not a git checkout, so its history could not be read.",
+        "pt-BR": "O repositório não é um checkout do git, então seu histórico não pôde ser lido."},
+    "git_missing": {
+        "en": "`git` is not on this machine's PATH, so the repository's history could not be read.",
+        "pt-BR": "O `git` não está no PATH desta máquina, então o histórico do repositório não "
+                 "pôde ser lido."},
+    "no_code": {
+        "en": "The project has no code repository yet, so there is no history to read.",
+        "pt-BR": "O projeto ainda não tem repositório de código, então não há histórico para ler."},
+    "no_project": {
+        "en": "No project named {project} is registered here, so there is no repository history "
+              "to read.",
+        "pt-BR": "Nenhum projeto chamado {project} está registrado aqui, então não há histórico de "
+                 "repositório para ler."},
+    "no_project_any": {
+        "en": "No project is registered here, so there is no repository history to read.",
+        "pt-BR": "Nenhum projeto está registrado aqui, então não há histórico de repositório para "
+                 "ler."},
+    # ── what the panel's tiles and tables are headed ───────────────────────────────────────────
+    "label.title": {"en": "What more lanes would give — from the repository's history",
+                    "pt-BR": "O que mais filas dariam — do histórico do repositório"},
+    "label.second": {"en": "a second lane would have waited",
+                     "pt-BR": "uma segunda fila teria esperado"},
+    "label.third": {"en": "a third lane would have waited",
+                    "pt-BR": "uma terceira fila teria esperado"},
+    "label.hot": {"en": "hot paths", "pt-BR": "caminhos quentes"},
+    "label.changes": {"en": "changes read", "pt-BR": "mudanças lidas"},
+    "label.file": {"en": "neighbouring changes sharing a file",
+                   "pt-BR": "mudanças vizinhas que compartilham um arquivo"},
+}
