@@ -955,6 +955,16 @@ class GitHubIssuesTracker(TrackerAdapter):
                   f"repos/{prepo}/issues/{pnum}/sub_issues",
                   "-F", f"sub_issue_id={cid}"])
 
+    def write_forecast(self, *, ref: str, field: str, date: str) -> str:
+        """Set `date` in the Projects board's date field `field` for `ref` (#511): delegates to
+        the board this tracker owns; a tracker with no board cannot write one."""
+        from beeverforge.adapters.tracker.base import FORECAST_UNSUPPORTED
+
+        if self.board is None:
+            return FORECAST_UNSUPPORTED
+        return self.board.write_date_field(issue=ref, issue_url=self.ticket_url(ref),
+                                           field=field, date=date)
+
     def children_of(self, parent_ref: str) -> list[str]:
         """The parent's native sub-issues as refs ('#378', …). Empty on none, error, or a repo
         without the sub-issues API — so the caller degrades to title-level idempotency."""

@@ -97,6 +97,12 @@ MEMORY_PRESENT = "memory_present"
 ARCHIVE_MISMATCH = "archive_mismatch"
 #: an archive a newer core wrote — CONFLICT, told apart because the remedy is an upgrade
 ARCHIVE_NEWER = "archive_newer"
+#: `card_forecast` (#511): the field the manifest names does not exist on the board, is not a date
+#: field, the card is not on the board, or the tracker cannot write a date field at all.
+FORECAST_FIELD_MISSING = "forecast_field_missing"
+FORECAST_FIELD_NOT_DATE = "forecast_field_not_date"
+FORECAST_CARD_MISSING = "forecast_card_missing"
+FORECAST_UNSUPPORTED = "forecast_unsupported"
 
 #: What `perform` itself may refuse ANY row with, before or around its runner — in the order it
 #: checks them. `actions.reasons` narrows it per row: `bad_ref` only for a row that takes an
@@ -108,7 +114,9 @@ AROUND_EVERY_ROW = (BAD_PARAMETERS, BAD_REF, OUT_OF_SCOPE, NOT_THE_INSTALLATIONS
 #: Every reason a refusal may carry. Closed, like `CODES`, so a typo is an error at the refusal
 #: rather than a word no program was told to expect.
 REASONS = frozenset(CODES - {OK}) | {UNKNOWN_ACTION, *AROUND_EVERY_ROW, MEMORY_PRESENT,
-                                     ARCHIVE_MISMATCH, ARCHIVE_NEWER}
+                                     ARCHIVE_MISMATCH, ARCHIVE_NEWER, FORECAST_FIELD_MISSING,
+                                     FORECAST_FIELD_NOT_DATE, FORECAST_CARD_MISSING,
+                                     FORECAST_UNSUPPORTED}
 
 
 # ── where an action lives, and where a credential may go ─────────────────────────────────────────

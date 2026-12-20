@@ -358,6 +358,15 @@ saying so.
 | `project_set_rounds` | `project`, `rounds` | whether this deployment runs the project's scheduled rounds — the tech-lead's watch, the knowledge refresh, the card-question sweep and the product sweep: `on` or `off` (`rounds` in its registry entry). `off` retires them at once and the boot keeps them retired; pickup is unchanged. Anything else is `invalid` and nothing is written (`beeverforge project set-rounds`) |
 <!-- installation:end -->
 
+The project's own board rows are the floor's too, and one of them writes an expected date:
+`card_forecast` (`project`, `issue`, `date`) writes `date` (`YYYY-MM-DD`) into the date field named
+by the manifest's `forecast_field:`. With no `forecast_field:` the action writes nothing and says
+so; a named GitHub Projects date field is written idempotently (the same date twice makes no
+changing API call), a missing field or one that is not a date field is refused with
+`forecast_field_missing` or `forecast_field_not_date`, nothing is created, and no comment is posted.
+It is listed by `GET /api/v1/actions` and `beeverforge actions` with that manifest key named in its
+`choose_when`.
+
 `project_board_columns` (`project`) reads and changes nothing, and is the administrator's like the rows above (a credential scoped to the product is refused it):
 
 | action | takes | what it answers |

@@ -784,6 +784,33 @@ class SaysWhatWasCommented(Protocol):
         ...
 
 
+# ── a forecast date in the tracker's own field (#511) ───────────────────────────────────────────
+
+#: What `write_forecast` answers: the date landed, it was already there (no write was made), the
+#: named field does not exist, the named field is not a date field, the card is not on the board,
+#: or the row cannot write a date field at all.
+FORECAST_SET = "set"
+FORECAST_UNCHANGED = "unchanged"
+FORECAST_FIELD_MISSING = "field_missing"
+FORECAST_FIELD_NOT_DATE = "field_not_date"
+FORECAST_NO_CARD = "no_card"
+FORECAST_UNSUPPORTED = "unsupported"
+
+
+@runtime_checkable
+class WritesForecast(Protocol):
+    """A tracker that can write a date into a field of its own board (#511).
+
+    A SEPARATE PROTOCOL, like `HistoryReadable`: only the row that owns a board with typed date
+    fields implements it, and the catalogue action refuses a row without it by name. It NEVER
+    comments, NEVER creates a field and NEVER adds a card to the board: it changes a date on a card
+    already on the board, and answers one of the `FORECAST_*` words above."""
+
+    def write_forecast(self, *, ref: str, field: str, date: str) -> str:
+        """Set `ref`'s date field `field` to `date` (YYYY-MM-DD); one of `FORECAST_*`."""
+        ...
+
+
 # ── closing with a word: the one call generic code makes (#203) ─────────────────────────────────
 
 class CannotSayUndelivered(RuntimeError):

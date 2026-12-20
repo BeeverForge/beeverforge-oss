@@ -228,6 +228,9 @@ OWNED = {
     # can `build_board`, which both front ends call. `say` is this port's own name for a comment
     # written in a PERSON's name rather than the platform's, and nothing else uses it.
     "say": "card_comment",
+    # the date write into a project's tracker field (#511), through the tracker's capability —
+    # a front end that reached it would be a second place deciding what a date is written into
+    "write_forecast": "card_forecast",
     # #150: correcting a card, and taking it off the board. `update_body` and `close_ticket` are
     # the port's own destructive writes and no front end has a second use for either.
     #
