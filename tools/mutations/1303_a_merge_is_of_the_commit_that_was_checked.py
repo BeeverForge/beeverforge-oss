@@ -3,15 +3,17 @@
 THE CLAIMS. The job's own merge names its commit where the forge can hold it, and on a forge that
 cannot arm a pinned merge (GitHub) it hands the watch the checked head to land itself (rows 1-4).
 A commit named to the `merge` action reaches the forge under the seal of the answer (rows 5-9). Each
-forge merges that commit or refuses, and a malformed commit is refused before the seal is spent
-(rows 10-17). The self-heal lands the commit its clean read was made on (rows 18-19). And two
-readings the same work corrected: the logs of each failed job on Azure DevOps (rows 20-21), and a
-diff whose empty lines lost their space (row 22).
+forge merges that commit or refuses, and a malformed commit is refused before the seal is spent;
+every row that answers the gate declares the reason that refusal carries (rows 10-18). The
+self-heal lands the commit its clean read was made on (rows 19-20). And two readings the same work
+corrected: the logs of each failed job on Azure DevOps (rows 21-22), and a diff whose empty lines
+lost their space (row 23).
 """
 
 TEST = "tests/test_a_merge_is_of_the_commit_that_was_checked.py"
 LOG = "tests/test_a_repair_log_excerpt_carries_the_error.py"
 LOOSENED = "tests/test_a_change_that_loosens_the_projects_checks_goes_to_a_person.py"
+LAYER = "tests/test_the_action_layer.py"
 
 MACHINE = "beeverforge/orchestrator/machine.py"
 GITHUB = "beeverforge/adapters/forge/github.py"
@@ -89,6 +91,12 @@ MUTATIONS = [
     ("a malformed commit reaches the seal", CATALOG,
      "    if head and not re.fullmatch(r\"[0-9a-f]{40,64}\", head):\n",
      "    if False and not re.fullmatch(r\"[0-9a-f]{40,64}\", head):\n"),
+
+    ("the merge row does not declare the refusal its gate can answer", CATALOG,
+     "            run=_merge,\n"
+     "            refuses=(INVALID, NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),\n",
+     "            run=_merge,\n"
+     "            refuses=(NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),\n", LAYER),
 
     ("Azure DevOps arms the merge of a named commit", AZURE,
      "        if head:\n            client.call(\"PATCH\", path, body={\n",
