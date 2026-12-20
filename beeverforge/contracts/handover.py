@@ -30,6 +30,7 @@ import shlex
 from collections.abc import Sequence
 
 from beeverforge.contracts.criteria import is_a_test_path
+from beeverforge.contracts.review_threads import REVIEW_THREADS
 
 #: The key the block is written under: the one word that tells it from any other json in a message.
 PROVEN_BY = "proven_by"
@@ -76,10 +77,11 @@ def parse_proven_by(text: str) -> dict[int, list[str]] | None:
 
 
 def without_proven_by(text: str) -> str:
-    """`text` without the platform's own block: the pull request carries the builder's account of
-    its work, and each criterion's test is said where the plan is."""
-    return _BLOCK.sub(lambda m: "" if _load(m.group(1)) is not None else m.group(0),
-                      text or "").rstrip()
+    """`text` without the platform's own blocks: the pull request carries the builder's account of
+    its work, each criterion's test is said where the plan is, and what became of a review thread
+    on the thread itself (#1273)."""
+    return _BLOCK.sub(lambda m: "" if _load(m.group(1)) is not None
+                      or f'"{REVIEW_THREADS}"' in m.group(1) else m.group(0), text or "").rstrip()
 
 
 # ── is it there ─────────────────────────────────────────────────────────────────────────────────

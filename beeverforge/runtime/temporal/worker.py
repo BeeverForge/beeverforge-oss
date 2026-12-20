@@ -37,6 +37,7 @@ from beeverforge.runtime.temporal import FORMER_TASK_QUEUE, TASK_QUEUE
 from beeverforge.runtime.temporal.activities import (
     adjust_pr,
     announce_rate_pause,
+    answer_review_threads,
     available_slots,
     back_up_product_state,
     card_adjusted,
@@ -216,6 +217,7 @@ WORKER_ACTIVITIES = [
     # …and #181's fourth: re-review. Same rule — a person presses it hours later, and an
     # unregistered activity fails at exactly that moment.
     merge_pr_now, merge_pr_saying_why, close_pr, adjust_pr, review_pr,
+    answer_review_threads,  # …and #1273's: the threads a pass answered, replied to and resolved
     # K8: what a re-review came to, said on the card — the same rule as the line above
     say_the_re_review,
     refresh_pr_description,

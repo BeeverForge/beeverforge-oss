@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 from beeverforge.adapters.sandbox.registry import DEFAULT_BOX_IMAGE, BoxTraits, box_traits
 from beeverforge.contracts.project import ADJUST_PASSES
 from beeverforge.contracts.review import ReviewResult
+from beeverforge.contracts.review_threads import ThreadAnswer
 from beeverforge.contracts.run import (
     DeliveredDocument,
     ExpectedArtefact,
@@ -438,6 +439,14 @@ class AdjustInput(BaseModel):
     by: str = ""
     #: which change of the card the pull request is (#448 slice 4) — it names the branch
     change: int = 0
+
+
+class AnswerThreadsInput(BaseModel):
+    """The review threads of one pull request that a pass answered (#1273)."""
+
+    project: str
+    pr_url: str
+    answers: list[ThreadAnswer] = Field(default_factory=list)
 
 
 #: `AdjustInput.source` for a pass whose words are the pull request's review comments (#330).

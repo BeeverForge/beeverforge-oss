@@ -193,13 +193,13 @@ def in_the_box(monkeypatch, tmp_path):
         monkeypatch.setattr("beeverforge.paths.events_file", lambda *a: tmp_path / "events")
 
         def runner(*a, **kw):
-            def repair_ci(issue, ci_log, pr_url="", human=False):
-                ran.append({"log": ci_log, "human": human, "pr": pr_url})
+            def repair_ci(issue, ci_log, pr_url="", human=False, **given):
+                ran.append({"log": ci_log, "human": human, "pr": pr_url, **given})
                 return RunResult(ticket_id=issue, state=JobState.PR_OPEN, pr_url=pr_url)
             return SimpleNamespace(repair_ci=repair_ci)
 
         monkeypatch.setattr("beeverforge.factory.build_runner", runner)
-        for key in ("BEEVERFORGE_PR", "BEEVERFORGE_ADJUST_TEXT"):
+        for key in ("BEEVERFORGE_PR", "BEEVERFORGE_ADJUST_TEXT", "BEEVERFORGE_ADJUST_THREADS"):
             monkeypatch.delenv(key, raising=False)
         for key, value in env.items():
             monkeypatch.setenv(key, value)

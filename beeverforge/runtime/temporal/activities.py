@@ -25,7 +25,7 @@ import re as _re_module
 import shutil
 import subprocess
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
@@ -65,6 +65,7 @@ from beeverforge.contracts.refs import (
     ref_label,
     ref_sort_key,
 )
+from beeverforge.contracts.review_threads import GivenThread, ThreadAnswer
 from beeverforge.credentials import box_launch_credentials, box_options
 from beeverforge.factory import build_runner, resolve_box_image
 from beeverforge.observability import logs
@@ -85,6 +86,7 @@ from beeverforge.runtime.temporal.io import (
     THE_NAMED_CHECK_PASSED,
     AdjustedInput,
     AdjustInput,
+    AnswerThreadsInput,
     AskInput,
     BoxProveInput,
     CiRepairInput,
@@ -4848,10 +4850,10 @@ def _run_adjust(inp: AdjustInput, run_id: str | None = None) -> RunResult:
     repair = CiRepairInput(project=inp.project, issue=inp.issue, pr_url=inp.pr_url,
                            sandbox=inp.sandbox, attempt=inp.attempt, change=inp.change)
     if inp.source == REVIEW_THREAD:
-        words, held = _the_review_comments(inp)
-        if held is not None:
+        carried, held = _the_review_comments(inp)
+        if held is not None or carried is None:
             return held
-        result = _run_ci_repair(repair, run_id, ci_log=words)
+        result = _run_ci_repair(repair, run_id, ci_log=carried.words, given=carried.given)
         from beeverforge.techlead import TREE
 
         if result.state == JobState.ON_HOLD and result.hold_cause == TREE:
@@ -4871,11 +4873,11 @@ def _run_adjust(inp: AdjustInput, run_id: str | None = None) -> RunResult:
     # the words reach a remote box in one environment variable, so the threads take what is left
     handed = threads.beside(said, lambda: _forge_for(ProjectRegistry().get(inp.project)),
                             inp.pr_url, room=threads.MAX_CHARS - len(said))
-    return _run_ci_repair(repair, run_id, ci_log=handed.words)
+    return _run_ci_repair(repair, run_id, ci_log=handed.words, given=handed.given)
 
 
-def _the_review_comments(inp: AdjustInput) -> tuple[str, RunResult | None]:
-    """`(the pass's words, None)`, or `("", a hold)` when there is nothing to carry (#330).
+def _the_review_comments(inp: AdjustInput) -> tuple[threads.Carried | None, RunResult | None]:
+    """`(what the pass carries, None)`, or `(None, a hold)` when there is nothing to (#330).
 
     READ HERE, WHEN THE PASS STARTS, not when the person pressed the button: the row checked a
     moment ago, and a thread resolved since then must not be sent to an agent.
@@ -4898,13 +4900,13 @@ def _the_review_comments(inp: AdjustInput) -> tuple[str, RunResult | None]:
                "for changes is open")
         _say_on_the_pull_request(forge, inp.pr_url,
                                  f"Adjust pass {inp.attempt} did not run: {why}.")
-        return "", RunResult(
+        return None, RunResult(
             ticket_id=inp.issue, state=JobState.ON_HOLD, pr_url=inp.pr_url, merge_refused=True,
             code_changed=False, note=f"no review comment was sent to an agent — {why}")
     carried = threads.brief_of(found)
     _say_on_the_pull_request(forge, inp.pr_url, threads.what_was_carried(
         carried, by=inp.by, pass_number=inp.attempt))
-    return carried.words, None
+    return carried, None
 
 
 def _say_on_the_pull_request(forge, pr_url: str, body: str) -> None:
@@ -4915,6 +4917,14 @@ def _say_on_the_pull_request(forge, pr_url: str, body: str) -> None:
     except Exception as exc:  # noqa: BLE001 — the note is lost, the pass is not
         activity.logger.warning("could not comment on %s (%s): %s", pr_url, str(exc)[:160],
                                 body[:160])
+
+
+@activity.defn
+async def answer_review_threads(inp: AnswerThreadsInput) -> list[ThreadAnswer]:
+    """Reply on the review threads a pass answered, and resolve those that may be (#1273): what is
+    left to do comes back, for the merge watch's next poll (`review/threads.py::answer`)."""
+    return await asyncio.to_thread(lambda: threads.answer(
+        _forge_for(ProjectRegistry().get(inp.project)), inp.pr_url, inp.answers))
 
 
 @activity.defn
@@ -5499,8 +5509,8 @@ def _rerun_after_a_pass_that_changed_nothing(forge_of, inp: CiRepairInput, resul
     return result.model_copy(update={"note": f"{result.note}; {added}" if result.note else added})
 
 
-def _run_ci_repair(inp: CiRepairInput, run_id: str | None = None,
-                   ci_log: str | None = None) -> RunResult:
+def _run_ci_repair(inp: CiRepairInput, run_id: str | None = None, ci_log: str | None = None,
+                   given: Sequence[GivenThread] = ()) -> RunResult:
     project = ProjectRegistry().get(inp.project)
     repo, _ = _ref_repo(project, inp.issue)  # C-18: the repair runs where the card's PR lives
     #: A person's own words fill the slot (#68) — not a red build, and never gated as one.
@@ -5533,7 +5543,7 @@ def _run_ci_repair(inp: CiRepairInput, run_id: str | None = None,
         view, repo_key = _runner_view(project, inp.issue)  # C-18: the card's own repository
         if ci_log is None:
             handed = threads.beside(evidence, lambda: _forge_for(project), inp.pr_url)
-            ci_log = handed.words
+            ci_log, given = handed.words, handed.given
         # RESOLVED, not hard-coded. This built the runner with the framework's image while holding
         # the project — so a client who configured their own box got it everywhere EXCEPT the CI
         # repair, which is the shape of bug that surfaces on the second failure of the day and
@@ -5542,7 +5552,8 @@ def _run_ci_repair(inp: CiRepairInput, run_id: str | None = None,
             view, inp.issue, sandbox=inp.sandbox,
             image=_resolved_image(project, sandbox=inp.sandbox), review=False,
             repo_key=repo_key, change=inp.change,
-        ).repair_ci(inp.issue, ci_log, pr_url=inp.pr_url, human=human)
+        ).repair_ci(inp.issue, ci_log, pr_url=inp.pr_url, human=human,
+                    **({"given": given} if given else {}))
         # A PASS THAT CHANGED NOTHING RE-RUNS ONCE (#756), on this door and the box's alike.
         return _rerun_after_a_pass_that_changed_nothing(lambda: _forge_for(project), inp, passed,
                                                         human=human)
@@ -5571,6 +5582,8 @@ def _run_ci_repair(inp: CiRepairInput, run_id: str | None = None,
     extra["BEEVERFORGE_ADJUST" if human else "BEEVERFORGE_CI_REPAIR"] = "1"
     if human:
         extra["BEEVERFORGE_ADJUST_TEXT"] = ci_log
+        if given:
+            extra["BEEVERFORGE_ADJUST_THREADS"] = json.dumps([t.model_dump() for t in given])
     passed = _remote_launch(
         project, inp.sandbox, box, variant="-adjust" if human else "-ci-repair",
         extra_env={**extra, **_the_change_env(inp.change)},

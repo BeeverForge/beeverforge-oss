@@ -21,6 +21,7 @@ from pydantic import (
     model_validator,
 )
 
+from beeverforge.contracts.review_threads import ResolveReviewThreads
 from beeverforge.contracts.state import RiskLevel
 
 # A typo in `.beeverforge/project.yaml` must FAIL LOUD, not silently apply a default — a dropped
@@ -692,6 +693,10 @@ class Manifest(BaseModel):
     # NOT VERIFIED goes to a person. It settles nothing else — a rejected blocking review, a hard
     # suppression, a protected path and a high-risk component still go to a person.
     merge_verified_by: str | None = Field(default=None, min_length=1, max_length=200)
+    # WHOSE REVIEW THREADS THE FACTORY RESOLVES once a pass it ran has answered them (#1273):
+    # `bots` (on) or `people` (off; and then only a thread the pass fixed). A thread still open is
+    # never resolved.
+    resolve_review_threads: ResolveReviewThreads = Field(default_factory=ResolveReviewThreads)
     reviewers: list[str] = Field(default_factory=list)  # requested on the human path
 
     # Bounded repair loop (ADR-0001 D-12): on failed validation the agent gets up to
