@@ -248,11 +248,11 @@ actions, roles and reads of a project stay within its projects. A project outsid
 has exactly the status, body and sentence of one nobody registered; a row outside it, naming no
 project, or installation row is refused before any role decides; a list, whole-deployment figure,
 stream or socket fails closed with 403 `confined` until a later release opens it filtered. A
-whole-deployment answer given to a confined caller carries `confined_to: list[str]`, its projects
-sorted; one without it means a server too old to confine. A confinement naming an unregistered
-project reaches nothing and reaches it once registered, as for `roles:`; an unreadable registry
-refuses a confined caller's project paths and lists with a 503, never the unconfined answer. Nothing
-is migrated: existing subjects carry no `project:` group.
+whole-deployment answer given to a confined caller carries `confined_to`, its projects sorted; one
+without it means a server too old to confine. A confinement naming an unregistered project reaches
+nothing and reaches it once registered, as for `roles:`; an unreadable registry refuses a confined
+caller's project paths and lists with a 503, never the unconfined answer. Nothing is migrated:
+existing subjects carry no `project:` group.
 
 ### D4 — Production approval is identity-backed, with a step-up hook
 

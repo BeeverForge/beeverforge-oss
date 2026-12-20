@@ -48,8 +48,8 @@ makes too: `GET /api/board/{project}` for a project with a product role, never w
 projects; a project outside answers as unregistered; a project-less or installation row is refused.
 The eight lists (`/api/v1/projects`, `/api/v1/product/projects`, `/api/v1/jobs`,
 `/api/v1/temporal/jobs`, `/api/v1/attention`, `/api/v1/inbox`, `/api/v1/decisions`,
-`/api/v1/coordinator/messages`) answer only its projects, dropping every item naming another or
-none; floor, budget, health, streams and sockets answer 403 `confined`.
+`/api/v1/coordinator/messages`) answer only its projects; floor, budget, health, streams and
+sockets answer 403 `confined`.
 
 **A dashboard on another origin** is admitted by `BEEVERFORGE_PANEL_ORIGINS`, which names the
 origins explicitly; a CORS preflight is answered without a credential, and the request after it is
@@ -216,11 +216,10 @@ means any credential the deployment issued.
 | GET | `/api/whoami` | every credential | deprecated alias of `/api/v1/whoami` |
 <!-- routes:end -->
 
-**Confined lists.** A list answers its bare JSON array to an unconfined credential; a confined
-caller receives `{"items": [...], "confined_to": ["<project>", …]}` — its rows, and its confined
-projects sorted. A whole-deployment read carries `confined_to` the same way. An answer without it
-means a server too old to confine. A project outside the confinement is the unregistered 404; an
-unreadable registry refuses a confined caller's lists and project paths with a 503.
+**Confined lists.** A list answers its bare JSON array when unconfined; a confined caller receives
+`{"items": [...], "confined_to": ["<project>", …]}`. A whole-deployment read carries `confined_to`
+the same way; without it the server is too old to confine. A project outside is the unregistered
+404; an unreadable registry refuses a confined caller's lists and paths with a 503.
 
 **Payloads.** The API describes its own HTTP routes at `/openapi.json` (and `/docs`), served
 whether or not the default front end is on, and the same description is committed with the code

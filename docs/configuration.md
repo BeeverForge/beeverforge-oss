@@ -150,13 +150,13 @@ ARM/Graviton). Defined in `infra/terraform/panel_apprunner.tf`, OFF by default.
     gains no product-owner write; the CLI is the break-glass path. Role names also work in
     `BEEVERFORGE_OIDC_GROUPS` (`eng-leads=operator,release-board=approver`).
     **Confinement to projects (ADR-0057 D3).** A `project:<name>` group confines its holder to that
-    project (several union; none unconfined); only the deployment confines: `BEEVERFORGE_OIDC_GROUPS`
-    may repeat a group to map several platform groups, a provider group named `project:…` is dropped
-    and logged, `beeverforge people invite --projects alpha,beta` (`people_invite`'s `projects`)
-    confines an invitation, and local token rows are unchanged. It only narrows: acts stay on its
-    projects, a project outside answers as unregistered, project-less and installation rows are
-    refused, each list answers its projects (`{items, confined_to}` when confined), and the floor,
-    budget, health, streams and sockets answer 403 `confined`. An upgrade confines nobody.
+    project (several union; none unconfined). Only the deployment confines: `BEEVERFORGE_OIDC_GROUPS`
+    may repeat a group for several platform groups, a provider group named `project:…` is dropped,
+    `beeverforge people invite --projects alpha,beta` confines an invitation, and local token rows
+    are unchanged. It only narrows: acts stay on its projects, a project outside answers as
+    unregistered, project-less and installation rows are refused, lists answer only its projects
+    (`{items, confined_to}`), and figures, streams and sockets answer 403 `confined`. An upgrade
+    confines nobody.
   - **`BEEVERFORGE_PRODUCT_TOKENS` / `BEEVERFORGE_PRODUCT_TOKEN` — a credential that is NOT an operator's** (the `requester` role).
     Same two shapes as above, for somebody who writes requirements and does not run the floor —
     a business analyst, typically. A caller presenting one may use the five product actions
