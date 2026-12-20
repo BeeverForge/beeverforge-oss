@@ -235,6 +235,34 @@ it. That is what separates an onboarding checkbox from an invariant: a checkbox 
 in the channel and the panel, with the exact command. A gate that blocks without speaking is the
 platform's headline failure wearing a new hat.
 
+**Amended 2026-12-19 — a harness change is re-checked, not re-proven (#497).** The harness can
+break only what its own stations check: it answers from inside the box, it signs in, and it reaches
+its provider (`harness`, `harness auth`, `harness answer`, `network`). A version line cannot say
+what it broke — 2.1.219 was refused by current models and 2.1.309 refused a valid token — so the
+answer is to ask those stations again, not to trust a version bump or re-run the client's
+`setup:` and `validate:`. When the ONLY fact that moved is the harness (the host proof's
+`toolchain` line, or the toolbox's recorded harness versions on an image proof), the freshness
+check re-runs only those four stations and keeps the recorded `box`, `setup`, `validate` and
+component-gate results:
+
+- all harness stations pass: the proof is refreshed in place with the new harness line and `at`,
+  logged with old and new versions, and pickup is not held;
+- any harness station fails: the proof expires naming the station and its remedy, and nothing is
+  recorded: the worker proves the box again as it does for any expiry, which a proof saved as
+  failed would have kept for a person;
+- the re-check cannot start a box: today's expiry stands, never a fabricated pass;
+- any other moved fact — toolbox platform, `setup:`/`validate:` hash, or an image digest whose
+  toolchain also moved — expires the whole proof unchanged;
+- an unreadable harness version on either side keeps today's "cannot say" behaviour;
+- the re-check runs at most once per new harness version, not on every tick, and a tick that
+  found a proof of the box running made no attempt;
+- only the poller (and the attended `poll`, which is the poller of a one-machine deployment)
+  re-checks: the doctor, `box status`, the panel and `env check` start no box, and say that the
+  stations are re-checked the next time the factory looks for work.
+
+`box prove` still records the toolbox harness versions in the proof so a later freshness check can
+tell that the harness, and only the harness, moved.
+
 ## Consequences
 
 **Good.** Harness rotation and per-role mixing become configuration, with no image work. A client

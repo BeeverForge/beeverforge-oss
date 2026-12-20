@@ -392,6 +392,42 @@ def test_knowledge_comes_from_the_job_workspace_not_the_base_clone(tmp_path: Pat
     assert "THE BASE CLONE" not in ctx.knowledge_map
 
 
+def test_rules_git_cannot_read_come_from_the_base_clone_not_the_jobs_checkout(tmp_path: Path):
+    """#5, for a checkout git cannot read (these are plain folders): the builder and the review get
+    the same fallback, and it is the base clone the agent does not write — never the job's tree.
+    The real repositories, where the rules come from the commit the job started from, are in
+    `test_a_jobs_rules_are_read_at_its_base_commit.py`."""
+    from beeverforge.adapters.sandbox.base import Workspace
+
+    base = tmp_path / "base"
+    (base / "docs" / "adr").mkdir(parents=True)
+    (base / "docs" / "guidelines").mkdir(parents=True)
+    (base / "docs" / "guidelines" / "testing.md").write_text(
+        "# Testing\nTHE RULE IN THE BASE CLONE.\n", encoding="utf-8")
+    (base / "docs" / "adr" / "0001.md").write_text(
+        "# Decision\nTHE BASE CLONE'S DECISION RECORD.\n", encoding="utf-8")
+    work = tmp_path / "work"
+    (work / "docs" / "adr").mkdir(parents=True)
+    (work / "docs" / "guidelines").mkdir(parents=True)
+    (work / "docs" / "guidelines" / "testing.md").write_text(
+        "# Testing\nRUN TARGETED TESTS WHILE WORKING.\n", encoding="utf-8")
+    (work / "docs" / "adr" / "0001.md").write_text(
+        "# Decision\nTHE DECISION RECORD TRAVELS WITH THE JOB TREE.\n", encoding="utf-8")
+    manifest = Manifest(docs={"guidelines": ["docs/guidelines/testing.md"],
+                              "constraints": "docs/adr/*.md"})
+    r = _runner(manifest, base)
+    ws = Workspace(path=Path("/work"), host_path=work, branch="b", base_branch="main")
+    r._job_tree = ws
+
+    ctx = r._build_context(_ticket(), ws)
+    handed = r._review_constraints(_ticket(), "+x", [])
+
+    assert ctx.document_texts("docs.guidelines") == ["# Testing\nTHE RULE IN THE BASE CLONE.\n"]
+    assert ctx.document_texts("docs.constraints") == ["# Decision\nTHE BASE CLONE'S DECISION RECORD.\n"]
+    assert handed["guidelines"] == ["# Testing\nTHE RULE IN THE BASE CLONE.\n"]
+    assert handed["constraints"] == ["# Decision\nTHE BASE CLONE'S DECISION RECORD.\n"]
+
+
 def test_clean_pass_verdict_is_reused_once_the_workspace_is_dirty(tmp_path: Path):
     """Freshness is only meaningful on the clean checkout. Once the agent has edited the
     workspace, a repair/recovery context must REUSE the clean verdict — recomputing would flag

@@ -959,6 +959,16 @@ class ContainerSandbox(SandboxAdapter):
                                              base_branch=base_branch, branch=branch,
                                              checkout_existing=checkout_existing,
                                              remote_url=remote_url)
+        # A LOCAL-FORGE RESUME IN A NEW PROCESS KEEPS THE RULES AT WHERE THE BRANCH LEFT THE BASE
+        # (#5): `_materialize_workspace` records no `base_commit` for a rebuilt local branch, and
+        # the repository's `base_branch` can have moved since the job started. The merge base is
+        # the commit the job was cut from.
+        rules_commit = None
+        if base_commit is None and checkout_existing:
+            from beeverforge.adapters.sandbox.worktree import _is_this_repo, rules_at_fork
+
+            if not remote_url or _is_this_repo(remote_url, repo_path):
+                rules_commit = rules_at_fork(host_clone, base_branch, branch)
 
         cname = _container_name(self.project, safe)
         # A LEFTOVER WEARING OUR NAME IS DEBRIS, NOT A NEIGHBOUR (#165). The worker dying under an
@@ -1062,6 +1072,7 @@ class ContainerSandbox(SandboxAdapter):
         # orchestrator sees it (the bind-mounted clone) — what host-side readers must use.
         return Workspace(path=Path(_WORKDIR), host_path=host_clone,
                          branch=branch, base_branch=base_branch, base_commit=base_commit,
+                         rules_commit=rules_commit,
                          lease=_lease_of(host_clone, branch, checkout_existing))
 
     #: What git says when the global config it was asked to write cannot be written - the only

@@ -108,41 +108,46 @@ MUTATIONS = [
      ""),
     ("the doctor's sizing crashes on a non-UTF-8 decision record",
      _CONTEXT,
-     "            constraints.append(p.read_text()[:_MAX_DOC_CHARS])\n"
+     "            constraints.append(doc.read_text(encoding=\"utf-8-sig\")[:_MAX_DOC_CHARS])\n"
      "        except (OSError, UnicodeDecodeError):\n",
-     "            constraints.append(p.read_text()[:_MAX_DOC_CHARS])\n"
+     "            constraints.append(doc.read_text(encoding=\"utf-8-sig\")[:_MAX_DOC_CHARS])\n"
      "        except OSError:\n",
      "tests/test_a_utf16_document_does_not_stop_build_context.py"
      "::test_the_doctor_sizing_survives_a_non_utf8_document"),
     ("the doctor's sizing crashes on a non-UTF-8 guideline",
      _CONTEXT,
-     "                texts.append(doc.read_text()[:_MAX_DOC_CHARS])\n"
+     "                texts.append(doc.read_text(encoding=\"utf-8-sig\")[:_MAX_DOC_CHARS])\n"
      "            except (OSError, UnicodeDecodeError):\n",
-     "                texts.append(doc.read_text()[:_MAX_DOC_CHARS])\n"
+     "                texts.append(doc.read_text(encoding=\"utf-8-sig\")[:_MAX_DOC_CHARS])\n"
      "            except OSError:\n",
      "tests/test_a_utf16_document_does_not_stop_build_context.py"
      "::test_the_doctor_sizing_survives_a_non_utf8_document"),
     ("the doctor's sizing crashes on a decision record the worker cannot open",
      _CONTEXT,
-     "            constraints.append(p.read_text()[:_MAX_DOC_CHARS])\n"
+     "            constraints.append(doc.read_text(encoding=\"utf-8-sig\")[:_MAX_DOC_CHARS])\n"
      "        except (OSError, UnicodeDecodeError):\n",
-     "            constraints.append(p.read_text()[:_MAX_DOC_CHARS])\n"
+     "            constraints.append(doc.read_text(encoding=\"utf-8-sig\")[:_MAX_DOC_CHARS])\n"
      "        except UnicodeDecodeError:\n",
      "tests/test_a_utf16_document_does_not_stop_build_context.py"
      "::test_the_doctor_sizing_survives_a_document_it_cannot_open"),
     ("the doctor's sizing crashes on a guideline the worker cannot open",
      _CONTEXT,
-     "                texts.append(doc.read_text()[:_MAX_DOC_CHARS])\n"
+     "                texts.append(doc.read_text(encoding=\"utf-8-sig\")[:_MAX_DOC_CHARS])\n"
      "            except (OSError, UnicodeDecodeError):\n",
-     "                texts.append(doc.read_text()[:_MAX_DOC_CHARS])\n"
+     "                texts.append(doc.read_text(encoding=\"utf-8-sig\")[:_MAX_DOC_CHARS])\n"
      "            except UnicodeDecodeError:\n",
      "tests/test_a_utf16_document_does_not_stop_build_context.py"
      "::test_the_doctor_sizing_survives_a_document_it_cannot_open"),
     ("an unreadable document's fate is shown in English under pt-BR",
      _EXPLAIN,
      '    if t.fate == ctx.UNREADABLE:\n'
+     '        why = t.detail\n'
+     '        if "not UTF-8" in why:\n'
+     '            why = "not UTF-8"\n'
+     '        elif why.startswith("could not be read"):\n'
+     '            why = "could not be read"\n'
      '        return _say(SAY, "unreadable", language,\n'
-     '                    detail=_say(SAY, f"why.{t.detail}", language).removeprefix("why."))\n',
+     '                    detail=_say(SAY, f"why.{why}", language).removeprefix("why."))\n',
      '    if False:\n'
      '        return ""\n',
      TEST + "::test_explain_names_an_unreadable_guideline_in_the_readers_language"),

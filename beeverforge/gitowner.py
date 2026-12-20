@@ -35,7 +35,7 @@ import shutil
 import stat
 import subprocess
 import tempfile
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
 from typing import NamedTuple
@@ -223,26 +223,34 @@ def _tried_and_entered(owner: Owner, directory: Path) -> bool:
 # ── how ─────────────────────────────────────────────────────────────────────────────────────────
 
 @contextmanager
-def running_as_owner(path: str) -> Iterator[tuple[str, dict]]:
+def running_as_owner(path: str, *,
+                     extra_env: Mapping[str, str] | None = None) -> Iterator[tuple[str, dict]]:
     """For a git this process starts in the repository at `path`: what to hand `-C`, and the
     process arguments. `path` itself and none, where there is no switch.
 
-    An `OSError` while it starts is refused in its own words. A timeout stays a timeout."""
+    `extra_env` is set on the child, over the environment it would have had: a caller that must
+    turn one git behaviour off whatever the worker's own environment says. An `OSError` while it
+    starts is refused in its own words. A timeout stays a timeout."""
     owner = owner_of(path)
     if owner is None:
-        yield path, {}
+        yield path, ({"env": {**os.environ, **extra_env}} if extra_env else {})
         return
     with _an_empty_home(owner) as home, _said_as_a_refusal(owner):
-        yield os.path.realpath(path), _as(owner, _environment(home))
+        env = _environment(home)
+        if extra_env:
+            env.update(extra_env)
+        yield os.path.realpath(path), _as(owner, env)
 
 
 def run_git(path: object, args: Sequence[str], *, options: Sequence[str] = (), timeout: float,
-            input: str | bytes | None = None, text: bool = True) -> subprocess.CompletedProcess:
+            input: str | bytes | None = None, text: bool = True,
+            extra_env: Mapping[str, str] | None = None) -> subprocess.CompletedProcess:
     """`git [options] -C <path> args`, started in the repository at `path` as its owner (#733):
     its streams captured, never raising for git's exit code. Where there is no switch it is the
-    call it always was, from this process's directory and with its environment. Raises `Refused`
-    as `running_as_owner` does, so that each caller says it its own way."""
-    with running_as_owner(str(path)) as (at, how):
+    call it always was, from this process's directory and with its environment — plus `extra_env`
+    when given. Raises `Refused` as `running_as_owner` does, so that each caller says it its own
+    way."""
+    with running_as_owner(str(path), extra_env=extra_env) as (at, how):
         return subprocess.run(["git", *options, "-C", at, *args], capture_output=True, text=text,
                               input=input, timeout=timeout, check=False, **how)
 

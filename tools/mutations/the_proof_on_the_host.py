@@ -46,8 +46,8 @@ MUTATIONS = [
      "        proof.toolchain = (p.machine_stamp() or \"\").strip()", "        pass", TEST),
 
     ("the gate stops comparing it, which is the same silence one tick later", PROVE,
-     '    if machine and proof.toolchain and machine != proof.toolchain:',
-     '    if False:', TEST),
+     '    elif proof.toolchain and machine and proof.toolchain != machine:',
+     '    elif False:', TEST),
 
     # THE HOLD WHOSE REMEDY COULD NEVER CLEAR IT (review of #105). The toolbox is the image side's
     # fact; comparing it against a proof that never recorded one made a host proof stale on every

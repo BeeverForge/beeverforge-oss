@@ -140,8 +140,11 @@ class Traced:
 
 def _read(path: Path, *, source: str, name: str, open_at: str | None) -> InlinedDocument:
     """One document as a pass may inline it: cut at `_MAX_DOC_CHARS`, with the length it had on
-    disk so the cut can be named, and where the agent can open it (None: nowhere — pinned)."""
-    full = path.read_text()
+    disk so the cut can be named, and where the agent can open it (None: nowhere — pinned).
+
+    Decoded as `utf-8-sig` exactly as `_doc_summary` does (#427): the locale never decides whether
+    a document is readable, and a byte-order mark is not kept in the prompt."""
+    full = path.read_text(encoding="utf-8-sig")
     return InlinedDocument(source=source, path=name, open_at=open_at,
                            text=full[:_MAX_DOC_CHARS], chars_on_disk=len(full))
 
@@ -159,7 +162,7 @@ def _read_or_dropped(path: Path, *, source: str, name: str, open_at: str | None,
         return _read(path, source=source, name=name, open_at=open_at)
     except UnicodeDecodeError as exc:
         _log.warning("%s — the agent runs WITHOUT it.", _not_utf8(name, exc))
-        _dropped(trace, layer, name, UNREADABLE, "not UTF-8")
+        _dropped(trace, layer, name, UNREADABLE, f"not UTF-8 ({exc.reason}) — save it as UTF-8")
         return None
 
 
@@ -189,9 +192,15 @@ def _nowhere(_path: Path) -> str | None:
 
 def _read_all(docs: list[Path], trace: list[Traced] | None, layer: str,
               open_at: OpenAt = _nowhere) -> list[InlinedDocument]:
-    """Every file of `docs`, truncated as the prompt carries it, each one traced KEPT."""
-    return [_kept(trace, layer, p.name, _read(p, source=layer, name=p.name, open_at=open_at(p)))
-            for p in docs]
+    """Every file of `docs`, truncated as the prompt carries it, each one traced KEPT — or dropped
+    and named when it is not UTF-8 (#427)."""
+    out: list[InlinedDocument] = []
+    for p in docs:
+        doc = _read_or_dropped(p, source=layer, name=p.name, open_at=open_at(p), trace=trace,
+                               layer=layer)
+        if doc is not None:
+            out.append(_kept(trace, layer, p.name, doc))
+    return out
 
 
 #: Why `resolve_inside` refuses an entry. The job's warning branches on them and the doctor's
@@ -343,26 +352,38 @@ def _resolve_tier(docs: list[Path], profile: ResolvedProfile | None,
             _dropped(trace, layer, p.name, WAIVED, chain)
             continue
         substitute = replaced.get(p.name)
+        unreadable_replacement = False
         if substitute is not None:
             doc = _inside(repo_path, substitute)
             if doc is not None and doc.is_file():
                 at = None if layer == FRAMEWORK else substitute
-                out.append(_kept(trace, layer, p.name,
-                                 _read(doc, source=layer, name=p.name, open_at=at),
-                                 fate=REPLACED, detail=substitute))
-                continue
-            # THE ORIGINAL FILE STAYS. A replacement that is not there must not subtract: the
-            # project asked for a different rule, not for no rule, and honouring half of that
-            # would silently drop a standard on a bad path.
-            _log.warning(
-                "profile %s replaces %r with %r and no such file exists in the checkout — the "
-                "%s %s is used instead; check the path.",
-                " → ".join(profile.names), p.name, substitute, source, p.name)
+                try:
+                    replacement = _read(doc, source=layer, name=p.name, open_at=at)
+                except UnicodeDecodeError as exc:
+                    unreadable_replacement = True
+                    _log.warning("%s — the %s %s is used instead; check the format.",
+                                 _not_utf8(substitute, exc), source, p.name)
+                    _dropped(trace, layer, substitute, UNREADABLE, _not_utf8(substitute, exc))
+                else:
+                    out.append(_kept(trace, layer, p.name, replacement, fate=REPLACED,
+                                     detail=substitute))
+                    continue
+            if not unreadable_replacement:
+                # THE ORIGINAL FILE STAYS. A replacement that is not there must not subtract: the
+                # project asked for a different rule, not for no rule, and honouring half of that
+                # would silently drop a standard on a bad path.
+                _log.warning(
+                    "profile %s replaces %r with %r and no such file exists in the checkout — the "
+                    "%s %s is used instead; check the path.",
+                    " → ".join(profile.names), p.name, substitute, source, p.name)
         # `detail` ON A KEPT FILE is the replacement a profile named and the checkout lacks — the
-        # trace says why the original is still there, as the warning above does
-        out.append(_kept(trace, layer, p.name,
-                         _read(p, source=layer, name=p.name, open_at=open_at(p)),
-                         detail=substitute or ""))
+        # trace says why the original is still there, as the warning above does. An unreadable
+        # replacement has already been traced UNREADABLE: the original is simply kept.
+        original = _read_or_dropped(p, source=layer, name=p.name, open_at=open_at(p),
+                                    trace=trace, layer=layer)
+        if original is not None:
+            out.append(_kept(trace, layer, p.name, original,
+                             detail="" if unreadable_replacement else (substitute or "")))
     return out
 
 
@@ -426,8 +447,10 @@ def _org_defaults(profile: ResolvedProfile | None = None,
     for extra in profile.extra_guidelines():
         doc = _inside(repo_path, extra)
         if doc is not None and doc.is_file():
-            out.append(_kept(trace, PROFILE, extra,
-                             _read(doc, source=PROFILE, name=extra, open_at=extra)))
+            read = _read_or_dropped(doc, source=PROFILE, name=extra, open_at=extra, trace=trace,
+                                    layer=PROFILE)
+            if read is not None:
+                out.append(_kept(trace, PROFILE, extra, read))
         else:
             _log.warning(
                 "profile %s extends the guidelines with %r and no such file exists in the "
@@ -529,13 +552,20 @@ def _constraint_documents(manifest: Manifest, repo_path: Path,
                 text=record.text, chars_on_disk=len(record.text), cited=True)))
     for p in _md_files(repo_path, manifest.docs.constraints):
         relative = p.relative_to(repo_path).as_posix()
-        if p.name in moved:
-            _dropped(trace, "docs.constraints", relative, REPLACED,
-                     f"read from the product's context repository ({records.folder}/{p.name})")
+        name = p.name
+        p = _inside(repo_path, relative, named_by="docs.constraints")
+        if p is None:
+            _dropped(trace, "docs.constraints", relative, REFUSED,
+                     _why_refused(repo_path, relative))
             continue
-        documents.append(_kept(trace, "docs.constraints", relative,
-                               _read(p, source="docs.constraints", name=relative,
-                                     open_at=relative)))
+        if name in moved:
+            _dropped(trace, "docs.constraints", relative, REPLACED,
+                     f"read from the product's context repository ({records.folder}/{name})")
+            continue
+        read = _read_or_dropped(p, source="docs.constraints", name=relative, open_at=relative,
+                                trace=trace, layer="docs.constraints")
+        if read is not None:
+            documents.append(_kept(trace, "docs.constraints", relative, read))
     return documents
 
 
@@ -609,9 +639,10 @@ def review_constraints(manifest: Manifest, repo_path: Path, *,
     """The decision records the reviewer checks the change against (#81, ADR-0001 D-9): the texts
     `build_context` resolves from `docs.constraints`, each cut the same way.
 
-    Read from `repo_path` — the base clone the job started from, which is what `build_context`
-    reads — and never from the job's own worktree, so a change cannot rewrite the record it is
-    checked against. A project that declares none gets `[]`, and the review prompt it always had.
+    Read from `repo_path` — the commit the job started from (`base_rules`), which is what
+    `build_context` reads — and never from the job's own worktree, so a change cannot rewrite the
+    record it is checked against. A project that declares none gets `[]`, and the review prompt it
+    always had.
 
     UNDER THE OPERATOR'S PROMPT BUDGET (ADR-0056, `BEEVERFORGE_PROMPT_BUDGET`), OVER THE WHOLE
     PROMPT: `measure(texts)` is the size of the prompt that carries `texts` as its records — the
@@ -681,7 +712,7 @@ def _left_out(named_by: str, guideline: str, why: str, unread: list[str]) -> Non
 
 def _guideline_documents(manifest: Manifest, repo_path: Path) -> tuple[list[InlinedDocument],
                                                                        list[str]]:
-    """The guidelines the manifest names, read from the base clone through the door the job's own
+    """The guidelines the manifest names, read from `repo_path` through the door the job's own
     context uses (`_inside`: contained in the repository), and the ones that could not be read,
     each as `path (why)`. A file that is missing, refused or not UTF-8 costs itself, never the
     review. Raises `OSError` when the clone itself is not a directory."""
@@ -704,7 +735,9 @@ def _guideline_documents(manifest: Manifest, repo_path: Path) -> tuple[list[Inli
             documents.append(_read(inside, source=named_by, name=g, open_at=g))
         except FileNotFoundError:
             _left_out(named_by, g, "missing", unread)
-        except (OSError, UnicodeDecodeError) as exc:
+        except UnicodeDecodeError as exc:
+            _left_out(named_by, g, f"not UTF-8 ({exc.reason}) — save it as UTF-8", unread)
+        except OSError as exc:
             _left_out(named_by, g, type(exc).__name__, unread)
     return documents, unread
 
@@ -716,10 +749,11 @@ def review_guidelines(manifest: Manifest, repo_path: Path, *,
     component's, cut as the job's context cuts them and fitted under the prompt budget like
     `review_constraints` (ADR-0056).
 
-    Read from `repo_path` — the base clone — and never from the job's worktree, so a change cannot
-    rewrite the rule it is checked against. A project that declares none gets `[]`. A guideline
-    that cannot be read is named in the last entry, not raised. Raises `OSError` when the clone
-    cannot be read at all, and `PromptBudgetError` when the budget cannot."""
+    Read from `repo_path` — the commit the job started from (`base_rules`) — and never from the
+    job's worktree, so a change cannot rewrite the rule it is checked against. A project that
+    declares none gets `[]`. A guideline that cannot be read is named in the last entry, not raised.
+    Raises `OSError` when `repo_path` cannot be read at all, and `PromptBudgetError` when the budget
+    cannot."""
     documents, unread = _guideline_documents(manifest, repo_path)
     if not documents and not unread:
         # NOTHING TO FIT IS NOTHING TO SAY (review of #1149): the budget is not read for a project
@@ -735,7 +769,7 @@ def build_context(
     profile: ResolvedProfile | None = None, reference_root: str | None = None,
     trace: list[Traced] | None = None, operator_root: str | None = None,
     product: ProductInReach | None = None, records=None,
-    delivery: DocumentsDelivery | None = None,
+    delivery: DocumentsDelivery | None = None, index_path: Path | None = None,
 ) -> AgentContext:
     """The context a pass carries. `trace`, when given, receives one `Traced` per document the
     cascade considered, in the order the brief inlines them — the constraints, then every
@@ -756,7 +790,12 @@ def build_context(
     `records` is the product's design records as that box was lent them (T7,
     `product_material.lent_records`): the cited ones whole and first, the others named
     (`records_index`); None reads the code repository's as always. `delivery` is what the card
-    delivers into the context repository and where the builder writes it, None for code."""
+    delivers into the context repository and where the builder writes it, None for code.
+
+    `repo_path` is where the project's rules are read from — its decision records, its guidelines,
+    the files a profile names, its size rule: for a job, its base commit's (`base_rules`).
+    `index_path` is the tree the agent opens files in, when that is another one: the index of
+    `docs.architecture` names that tree's."""
     budget = prompt_budget()
     constraints = _constraint_documents(manifest, repo_path, trace, records=records)
     if getattr(manifest.docs, "records", None) == "context" and records is None:
@@ -841,9 +880,10 @@ def build_context(
                 "that guideline; check the path.", named_by, g
             )
 
+    indexed = index_path or repo_path
     index_lines = [
-        f"{p.relative_to(repo_path)} — {_doc_summary(p)}"
-        for p in _md_files(repo_path, manifest.docs.architecture)
+        f"{p.relative_to(indexed)} — {_doc_summary(p)}"
+        for p in _md_files(indexed, manifest.docs.architecture)
     ]
     if manifest.docs.architecture and not index_lines:
         _log.warning(
@@ -975,8 +1015,11 @@ def inlined_document_bytes(manifest: Manifest, repo_path: Path, *,
     for p in _md_files(repo, manifest.docs.constraints):
         if p.name in moved:
             continue
+        doc = _inside(repo, p.relative_to(repo).as_posix(), named_by="docs.constraints")
+        if doc is None or not doc.is_file():
+            continue
         try:
-            constraints.append(p.read_text()[:_MAX_DOC_CHARS])
+            constraints.append(doc.read_text(encoding="utf-8-sig")[:_MAX_DOC_CHARS])
         except (OSError, UnicodeDecodeError):
             continue
     operator = operator_guidelines.gather()
@@ -997,7 +1040,7 @@ def inlined_document_bytes(manifest: Manifest, repo_path: Path, *,
         doc = _inside(repo, g, named_by=named_by)
         if doc is not None and doc.is_file():
             try:
-                texts.append(doc.read_text()[:_MAX_DOC_CHARS])
+                texts.append(doc.read_text(encoding="utf-8-sig")[:_MAX_DOC_CHARS])
             except (OSError, UnicodeDecodeError):
                 continue
     return {

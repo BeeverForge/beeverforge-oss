@@ -92,6 +92,7 @@ from beeverforge.observability import EventKind, EventSink, JobEvent, NullEventS
 from beeverforge.orchestrator import (
     base_red,
     base_red_hold,
+    base_rules,
     integration,
     merge_conflict,
     setup_failure,
@@ -2681,19 +2682,22 @@ class JobRunner:
     def _review_constraints(self, ticket: Ticket, diff: str, validations) -> dict[str, list[str]]:
         """What every review of this job is handed from the project's documents, as the
         `ReviewInput` fields that carry it: the decision records (#81, ADR-0001 D-9) and the
-        project's guidelines (#1149), both as `build_context` resolves them, read from `repo_path` —
-        the base the job started from — and not from the worktree the agent edits, fitted to what
-        this review's own prompt (its card, diff and validations) leaves of the operator's prompt
-        budget (`adapters.reviewer.fit`). In ADR-0056's order: the guidelines are fitted first, and
-        the records into what they leave, so the house rules are the last left out."""
+        project's guidelines (#1149), both as `build_context` resolves them, read from the commit
+        the job started from (`base_rules`) and not from the worktree the agent edits, fitted to
+        what this review's own prompt (its card, diff and validations) leaves of the operator's
+        prompt budget (`adapters.reviewer.fit`). In ADR-0056's order: the guidelines are fitted
+        first, and the records into what they leave, so the house rules are the last left out."""
         from beeverforge.adapters.reviewer.fit import guidelines_for, records_for
 
         bare = ReviewInput(ticket=ticket, diff=diff, validations=list(validations),
                            **self._documents_for_review())
-        guidelines = guidelines_for(self.manifest, self.repo_path, bare)
-        constraints = records_for(self.manifest, self.repo_path,
-                                  bare.model_copy(update={"guidelines": guidelines}),
-                                  records=getattr(self, "_lent_records", None))
+        with base_rules.as_the_base_has_them(
+                getattr(self, "_job_tree", None), self.manifest, None,
+                otherwise=self.repo_path) as rules:
+            guidelines = guidelines_for(self.manifest, rules, bare)
+            constraints = records_for(self.manifest, rules,
+                                      bare.model_copy(update={"guidelines": guidelines}),
+                                      records=getattr(self, "_lent_records", None))
         return {"constraints": constraints, "guidelines": guidelines}
 
     def _documents_for_review(self) -> dict:
@@ -5615,6 +5619,7 @@ class JobRunner:
         what this card was lent or None: never what a previous pass of this runner was lent."""
         self._the_box_reads_the_product(ticket, ws)
         self._lent_records = self._the_records_lent(ticket)
+        self._job_tree = ws  # whose base commit the project's own rules are read at (#5)
 
     def _the_box_reads_the_product(self, ticket: Ticket, ws: Workspace) -> None:
         """WHAT WAS LENT IS OPENED FROM INSIDE THE BOX BEFORE ANY PASS IS TOLD IT IS THERE
@@ -6428,10 +6433,12 @@ class JobRunner:
         # THE PROJECT'S OWN SIZE RULE (#1146): a plan whose estimate is over its number is held the
         # way a SPLIT verdict is. A rule that cannot be read holds nothing — said once, and the
         # plan runs, as the pre-flight does for the same fault.
-        # READ WHERE THE JOB'S REPO REALLY IS: `ws.host_path` is the job's own checkout on this
-        # machine (a container box's `ws.path` is the in-container mount, not a path here), and
-        # `repo_path` is the shared base clone, which on a remote box is not the checkout at all.
-        read = read_size_rule(self.manifest, (ws.host_path if ws else None) or self.repo_path)
+        # FROM THE COMMIT THE JOB STARTED FROM (#5), as the planner's brief reads it — never from
+        # the working tree the agent edits, which a repair or a second pass could have rewritten.
+        with base_rules.as_the_base_has_them(
+                ws, self.manifest, getattr(self, "_profile", None),
+                otherwise=self.repo_path) as rules:
+            read = read_size_rule(self.manifest, rules)
         if read.problem:
             self._emit(ticket, "warning", f"size rule not applied — {read.problem}")
             return None
@@ -7115,6 +7122,18 @@ class JobRunner:
 
     def _build_context(self, ticket: Ticket, ws: Workspace | None = None, *,
                        sizing: bool = False) -> AgentContext:
+        """One pass's context. THE PROJECT'S RULES COME FROM THE COMMIT THE JOB STARTED FROM (#5):
+        not from the shared base clone, which can be behind the forge, and not from the job's
+        working tree, where a repair pass would read what the change itself wrote (`base_rules`).
+        When git cannot read that commit both this and `_review_constraints` fall back to the same
+        operator clone, never to the agent-writable tree, and the log says so."""
+        tree = ws.host_path if ws is not None and ws.host_path is not None else self.repo_path
+        with base_rules.as_the_base_has_them(ws, self.manifest, getattr(self, "_profile", None),
+                                             otherwise=self.repo_path) as rules:
+            return self._context_under(rules, tree, ticket, ws, sizing=sizing)
+
+    def _context_under(self, rules: Path, tree: Path, ticket: Ticket, ws: Workspace | None, *,
+                       sizing: bool) -> AgentContext:
         # The knowledge bundle is read from the JOB'S OWN CHECKOUT (`ws.host_path`), not from the
         # shared base clone — the map an agent verifies against must describe the code it is
         # looking at. And freshness is decided ONCE, on the clean initial checkout, then reused
@@ -7122,7 +7141,7 @@ class JobRunner:
         # workspace, so recomputing there would judge the bundle stale against the agent's own
         # uncommitted changes (a false positive that drops the map exactly when it is still
         # valid). `ws=None` (or a sandbox with no host-visible path) degrades to repo_path.
-        ctx = build_context(self.manifest, self.repo_path, ticket,
+        ctx = build_context(self.manifest, rules, ticket, index_path=tree,
                             knowledge_map=getattr(self, "_knowledge_map", None),
                             knowledge_path=ws.host_path if ws else None,
                             knowledge_bundle_dir=self._knowledge_bundle(

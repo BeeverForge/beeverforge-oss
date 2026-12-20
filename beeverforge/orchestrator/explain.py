@@ -387,8 +387,13 @@ def _fate(t, language: str) -> str:
             return _say(SAY, "missing.name", language, detail=t.detail)
         return _say(SAY, "missing", language)
     if t.fate == ctx.UNREADABLE:
+        why = t.detail
+        if "not UTF-8" in why:
+            why = "not UTF-8"
+        elif why.startswith("could not be read"):
+            why = "could not be read"
         return _say(SAY, "unreadable", language,
-                    detail=_say(SAY, f"why.{t.detail}", language).removeprefix("why."))
+                    detail=_say(SAY, f"why.{why}", language).removeprefix("why."))
     return _say(SAY, t.fate, language, detail=t.detail)
 
 
