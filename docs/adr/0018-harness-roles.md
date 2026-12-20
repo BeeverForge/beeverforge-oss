@@ -110,10 +110,13 @@ request, and a planner that wrote and then hit a rate limit had its
 edit pushed to the job's branch by the pause. With `--sandbox worktree` that workspace is itself on
 the host. So the orchestrator now measures that workspace around a Kimi plan pass
 (`orchestrator/read_only_pass.py`: the tree `git add -A` would commit, written from a copy of the
-index, HEAD, the ref HEAD is on and the commit of the job's branch, the one that is pushed, before
-the pass and after it) and holds the job when the pass wrote, naming the
+index, HEAD, the ref HEAD is on, the commit of the job's branch, the one that is pushed, the git
+hooks and a hash of the repository's own git configuration, before the pass and after it) and holds
+the job when the pass wrote, naming the
 paths, before the pause, the commit or the push; the job stops before pushing anything, and the
-workspace is discarded with the sandbox. A workspace git cannot answer holds the job too, with
+workspace is discarded with the sandbox. A hook or a setting written with `--sandbox worktree` is
+in the repository its jobs share and outlives the workspace: the hold names it so that a person can
+undo it (#525). A workspace git cannot answer holds the job too, with
 git's exit code and its words, and before the pass is run when the first reading fails. The hold
 detects the write, it does not prevent or undo it, and it sees only what is there at the second
 reading: a process the planner leaves running that writes after it is not seen, and that write can

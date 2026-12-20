@@ -1,7 +1,8 @@
 """What the factory writes to Jira reads back as it wrote it (#751, the second instance).
 
-THE FACTORY'S OWN WRITES LOST THEIR BLANK LINES. `JiraTracker._adf` sends a body as one paragraph
-per line, an empty paragraph for a blank line. `JiraTracker._text` walked the tree for text nodes
+THE FACTORY'S OWN WRITES LOST THEIR BLANK LINES. `JiraTracker._adf` sent a body as one paragraph
+per line, an empty paragraph for a blank line (since #95 a heading and a list are sent as such, and
+a blank line still is an empty paragraph). `JiraTracker._text` walked the tree for text nodes
 and joined them with a newline, so an empty paragraph, which has none, vanished. Measured on
 1be1835 (2026-10-19): `_text(_adf(_child_body(...)))` returned `**Focus:** t\\n## Objective…`, and
 a split child's `## Out of scope` bullet ran straight into the line under it, so on Jira its
@@ -67,7 +68,17 @@ def test_a_body_the_factory_wrote_reads_back_byte_identical(name):
     assert JiraTracker._text(JiraTracker._adf(body)) == body.strip()
 
 
-def test_a_split_childs_out_of_scope_does_not_swallow_the_auto_split_line_on_jira():
+def _as_stored_before_95(body: str) -> dict:
+    """The document `_adf` sent until #95, which the cards written by then still hold: a paragraph
+    per line. There the blank line after a list is the empty paragraph and nothing else."""
+    return {"type": "doc", "version": 1, "content": [
+        {"type": "paragraph", "content": [{"type": "text", "text": line}] if line else []}
+        for line in body.splitlines()]}
+
+
+@pytest.mark.parametrize("stored", [_as_stored_before_95, JiraTracker._adf],
+                         ids=["written-before-95", "written-now"])
+def test_a_split_childs_out_of_scope_does_not_swallow_the_auto_split_line_on_jira(stored):
     """C6 (second instance), through the door the gate reads: a split child the factory wrote to
     Jira, read back by `get_ticket`, has the out-of-scope item the same markdown gives
     `parse_ticket_body` directly, and not the auto-split line glued onto it.
@@ -81,7 +92,7 @@ def test_a_split_childs_out_of_scope_does_not_swallow_the_auto_split_line_on_jir
     issue = {"id": "10072", "key": "CONT-2",
              "fields": {"summary": "t", "labels": [], "assignee": None,
                         "status": {"name": "To Do", "statusCategory": {"key": "new"}},
-                        "description": JiraTracker._adf(body)}}
+                        "description": stored(body)}}
 
     ticket = _Jira({("GET", "issue/CONT-2"): issue}, project_key="CONT").get_ticket("CONT-2")
 

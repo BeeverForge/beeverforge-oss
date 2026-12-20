@@ -921,8 +921,9 @@ beeverforge env rehearse myapp --yes --no-gates
 
 Write an issue with an **objective** and **acceptance criteria** — a ticket with neither is
 refused by the spec gate before an agent is paid, and it says so on the card. Headings are
-matched by meaning, English or Portuguese (`## Objetivo`, `## Critérios de aceite` work), and a
-refusal names the headings it DID find:
+matched by meaning, English or Portuguese (`## Objetivo`, `## Critérios de aceite` work), at level
+2 only (Heading 2 in Jira's or Azure's editor), and a refusal names the headings it DID find, the
+ones at another level included:
 
 ```markdown
 ## Objective
