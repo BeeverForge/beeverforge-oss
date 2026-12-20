@@ -2326,8 +2326,13 @@ def onboard_cmd(
     with_preview: bool = typer.Option(False, "--with-preview",
                                       help="Also propose how each repository is previewed — its "
                                            "own pull request, after the manifest's"),
+    resume: bool = typer.Option(False, "--resume",
+                                help="Go on from an onboarding that stopped: skip, and name, what "
+                                     "already has its pull request open"),
     yes: bool = typer.Option(False, "--yes",
-                             help="Required: this opens pull requests on YOUR repositories"),
+                             help="Required: this opens pull requests on YOUR repositories, and "
+                                  "its agent passes cost money. Without it, both are said and "
+                                  "nothing starts"),
 ) -> None:
     """First-time setup, done where the factory lives — one command, every repository.
 
@@ -2353,7 +2358,16 @@ def onboard_cmd(
                    f"given — there is nothing to onboard")
         raise typer.Exit(2)
     if not yes:
-        typer.echo(f"This will open a pull request on: {', '.join(repos)} — re-run with --yes.")
+        asked = _perform("onboard", project=name, sources=list(source or []),
+                         skip_context=skip_context, resume=resume, estimate=True)
+        if not asked.ok:
+            typer.echo(f"✗ {asked.message}")
+            raise typer.Exit(2)
+        typer.echo(f"This will open a pull request on: {', '.join(repos)}"
+                   + (" — not where one is already open: `--resume` leaves those alone"
+                      if resume else ""))
+        typer.echo(f"The agent passes: {asked.data['expected']['said']}")
+        typer.echo("Nothing was started — re-run with --yes to approve both.")
         raise typer.Exit(2)
 
     def _stage(kind: str, text: str) -> None:
@@ -2370,7 +2384,7 @@ def onboard_cmd(
     with onboard.in_this_shell(_stage):
         outcome = _perform("onboard", project=name, sources=list(source or []),
                            sandbox=_box_kind(sandbox), with_preview=with_preview,
-                           skip_context=skip_context)
+                           skip_context=skip_context, resume=resume)
     if not outcome.ok:
         typer.echo(f"✗ {outcome.message}")
         raise typer.Exit(2 if outcome.code in (INVALID, NOT_FOUND) else 1)
@@ -2403,6 +2417,10 @@ def onboard_cmd(
         else:
             typer.echo(f"  ✗ {docs_repo or 'context':<30} {context_outcome['detail']}")
             failed = True
+    if (outcome.data.get("spend") or {}).get("passes"):
+        from beeverforge.onboarding.spend import summed
+
+        typer.echo(f"  in total: {summed(outcome.data['spend'])}")
     for line in _handover_lines(name, proposed=bool(outcome.data.get("proposed"))):
         typer.echo(line)
     if failed:

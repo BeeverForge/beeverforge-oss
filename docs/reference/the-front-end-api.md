@@ -398,7 +398,7 @@ say what each answers.
 | action | takes | what it does |
 |---|---|---|
 | `box_prove` | `project`, [`repo`], [`ref`], [`image`], [`sandbox`] | proves one project's box, or one of its repositories' (`beeverforge box prove`) |
-| `onboard` | `project`, [`sources`], [`with_preview`], [`sandbox`], [`skip_context`] | onboards a project's repositories, the registry's own and each of `sources`, then its context repository (`beeverforge onboard`) |
+| `onboard` | `project`, [`sources`], [`with_preview`], [`sandbox`], [`skip_context`], [`estimate`], [`resume`] | onboards a project's repositories, the registry's own and each of `sources`, then its context repository (`beeverforge onboard`) |
 <!-- runnable:end -->
 
 `box_prove` (`project`, [`repo`], [`ref`], [`image`], [`sandbox`]) proves one project's box: the
@@ -415,7 +415,7 @@ that cannot honour the project's `box.image`) is a 400, and nothing starts. That
 the registered ones. A proof of the same key already running on the host is a 409. The doctor's
 `box_proof` reads what the proof recorded. The row is the floor's, for an admin.
 
-`onboard` (`project`, [`sources`], [`with_preview`], [`sandbox`], [`skip_context`]) onboards a
+`onboard` (`project`, [`sources`], [`with_preview`], [`sandbox`], [`skip_context`], [`estimate`], [`resume`]) onboards a
 project's repositories, the registry's own and each of `sources` (a list, or comma-separated). Each
 one is read, its manifest proposed or proven as declared, proven in the box, its module map
 measured and its pull request opened. With `with_preview` its preview is proposed too, and then the
@@ -454,6 +454,15 @@ run it joined walks the repositories it was started with. A product that started
 is refused with `no_code_yet`, as by every row that needs code: `product_first_source` gives it
 its code repository first. The row is the floor's, for an admin.
 
+THE ASK IS THE CONSENT to what the agent passes cost, so show the number first. With `estimate`
+true the same ask starts nothing: `data.state` is `estimated`, `data.repositories` is what it would
+open a pull request on, and `data.expected` is `{passes, usd_low, usd_high, basis, said}`, `said`
+being the sentence to show. Both numbers are `null` when this deployment has no cost on record to
+measure by, which is unknown and not free. When the run ends, `data.spend` is what its passes cost,
+`{passes, priced, cost_usd}`. With `resume` true, what an earlier run left with its pull request
+open is skipped and named in `data.skipped`: offer it when `onboard_status` answers `stopped` or
+`failed`. An `estimate` or a `resume` that is not true or false is a 400.
+
 `onboard_status` (`project`, [`run`]) says how an onboarding stands, so a screen can show one while
 it runs and after it ended (`beeverforge onboard status`). It asks for no authority and starts
 nothing. `data.onboarding` is the latest run's record, or the one whose id is `run`, and `null` for
@@ -465,7 +474,8 @@ its `steps` each `{step, state, said}`. A repository and a step are `waiting` or
 they end. A step that ran is `done` until its repository ends, or is at its preview, and then says
 what it came to (`failed`, with its reason in `said`). `context` is the context repository in the same shape, `null` when the run leaves it out.
 `spend` is `{passes, priced, cost_usd}`: the agent passes that ended, how many of them reported a
-cost, and the sum of those. Ask again every few seconds while `state` is `running`.
+cost, and the sum of those. `expected` is the estimate the run started with, and `approved_by` in
+it is who asked. Ask again every few seconds while `state` is `running`.
 
 **Rows of several steps.** `project_init` and `product_init` take several steps with the network
 between them, and say in `data.steps` what each came to: in order, each `{step, state, said}`, the
