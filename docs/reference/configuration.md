@@ -122,7 +122,37 @@ projects:
       cache_volume: beeverforge_cache                # skip a full install per job
       cpus: "4"
       memory: "8g"
+      setup_identity_env: ACME_FEED_TOKEN     # what `setup:` alone reads a minted token from (unset: nothing)
 ```
+
+**`box.setup_identity_env` hands `setup:`, and nothing else in the box, a token minted from the
+machine's identity**, for a private package source on a deployment that stores no token. It names the
+variable your `setup:` reads. It needs a forge that declares `identity: workload` and is refused by
+name otherwise, as it is when `box.env` lists the same variable or `box.cache_volume` is set (an agent's
+pass writes into that volume, and a later `setup:` that holds the token could run what it wrote). Read what it reaches in
+[SECURITY.md](../../SECURITY.md) ("Credential reach") before you turn it on: on Azure DevOps the token
+also reaches the repositories and the boards.
+
+- **`setup:` has to leave nothing behind.** When it ends, the platform looks for the token in the box:
+  in a process `setup:` left running and in the files it wrote, a `.npmrc` or a credentials file
+  included. The job stops before any agent pass and names what it found, so have `setup:` remove the
+  file, or end the build server it started, as its last step. Any process counts, because it was
+  started with the token: a `setup:` that starts a service your gates need (a database, say) cannot be
+  handed it. On a worktree box the file stays until somebody removes it, and the next job stops there
+  too.
+- **A job hands it over on merged code only**, when it starts fresh from the project's base branch. A
+  job resumed after a stop, a CI repair and a card stacked on another run `setup:` without it, because
+  their checkout holds commits an agent wrote and nobody merged. **What that costs you:** when your
+  `setup:` cannot do without the private source, those attempts fail at `setup:` and go to the
+  operators. If the tool's error only says that a package was not found, the builder gets its one pass
+  at it first.
+- **A proof hands it to the `setup:` it is asked to prove**, which during onboarding, or with
+  `beeverforge box prove --ref`, is not merged yet. `beeverforge env check --restore` hands it to the
+  base branch's. The rehearsal of onboarding runs `setup:` without
+  it, and so does a remote box, which says so in the worker's log.
+- **It works in the container box, and in the worktree box on Linux.**
+- **Whether your package service accepts such a token was not measured.** `beeverforge box prove` runs
+  your `setup:` with it and shows the answer.
 
 **The box image's pull credential is a reference, used for the pull and never handed to the box.**
 `box.pull_credential` names the registry's secret the way `token_env` names an axis's

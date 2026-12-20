@@ -37,6 +37,7 @@ import pytest
 from beeverforge.adapters.sandbox.container import ContainerSandbox
 from beeverforge.adapters.sandbox.pull import PullCredential
 from beeverforge.adapters.sandbox.registry import build_sandbox
+from beeverforge.adapters.sandbox.setup_credential import SetupCredential
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SOURCES = [
@@ -112,7 +113,9 @@ def test_every_knob_is_reachable_through_the_registry(knob):
                 "guidelines": "/srv/org-guidelines",
                 # the image's pull credential (#742): a REFERENCE and a user name, never a secret
                 "pull_credential": PullCredential(reference="file:acme-registry",
-                                                  username="ci-bot")}[knob]
+                                                  username="ci-bot"),
+                # what `setup:` alone is handed (#570): a variable NAME and who mints the token
+                "setup_credential": SetupCredential("ACME_FEED_TOKEN", lambda: "")}[knob]
     box = build_sandbox("container", **{"image": "img", knob: sentinel})
 
     assert getattr(box, knob) == sentinel, (

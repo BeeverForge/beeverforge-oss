@@ -55,6 +55,12 @@ from beeverforge.adapters.sandbox.host_push import (
     keep_the_remote_tip,
     push_from_the_hosts_own_repository,
 )
+from beeverforge.adapters.sandbox.setup_credential import (
+    Handed,
+    SetupCredential,
+    left_on_this_machine,
+    refused_here,
+)
 from beeverforge.adapters.sandbox.stopping import Started, Stop, adopted, own_group
 from beeverforge.util.filelock import Waited
 
@@ -1125,7 +1131,8 @@ class WorktreeSandbox(SandboxAdapter):
     #: reports whether they all ended (`Stop.kill_clean`).
     stop_ends_its_processes = True
 
-    def __init__(self, *, root: Path | str, extra_env: tuple[str, ...] = ()) -> None:
+    def __init__(self, *, root: Path | str, extra_env: tuple[str, ...] = (),
+                 setup_credential: SetupCredential | None = None) -> None:
         # where worktrees are created, and where `stage_input` stages a prompt beside them.
         # THE BOX OWNS ITS TYPE (#380). It kept whatever it was handed, and most judging callers
         # hand it a `str` (a `TemporaryDirectory()`, a room, a checkout — all through
@@ -1141,6 +1148,10 @@ class WorktreeSandbox(SandboxAdapter):
             raise ValueError(
                 f"box.env entries must be environment variable NAMES, got {bad!r}")
         self.extra_env = tuple(extra_env)
+        # what `setup:` alone is handed (#570), refused where it could not be shown to be gone
+        if setup_credential is not None and (refusal := refused_here()):
+            raise ValueError(f"box.setup_identity_env cannot be used here: {refusal}")
+        self.setup_credential, self.handed = setup_credential, None
         self._repo_root: Path | None = None
         #: `origin`'s URL as `prepare` read it, BEFORE the pass ran (#386): the push's target when
         #: no forge URL is given. Read at push time it would be whatever the pass wrote there.
@@ -1710,6 +1721,8 @@ class WorktreeSandbox(SandboxAdapter):
             tmp = tmpdir_of(workspace, stop)
             tmp.mkdir(parents=True, exist_ok=True)
             env.update(started.env(), TMPDIR=str(tmp))
+        if handed := self.handed:
+            env.update(handed.environment())
         proc = subprocess.Popen(
                 command, shell=True, cwd=workspace.path,
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -1721,6 +1734,7 @@ class WorktreeSandbox(SandboxAdapter):
         with adopted(stop, proc):
             return foundry.said_at_the_wall(run_and_stream(
                 proc, command=command, timeout=timeout, buffer=self._output, on_output=on_output,
+                clean=handed.withhold if handed else None,
                 end=started.end if started is not None else None,
             ), bound)
 
@@ -1730,6 +1744,12 @@ class WorktreeSandbox(SandboxAdapter):
         if self._started is None or self._started.end():
             return ""
         return "a process was still there after it was killed"
+
+    def setup_left(self, *, workspace: Workspace, handed: Handed) -> str:
+        """What still holds the credential `setup:` was handed, or "" (#570): in the checkout, its
+        repository's git directory, the job's `TMPDIR` and where this user's tools write."""
+        return left_on_this_machine(
+            handed, (workspace.path, self._git_dir, job_tmpdir(workspace)))
 
     def tail(self) -> list[str] | None:
         """Never None: a local subprocess's pipe is the shortest read there is, and this box says
