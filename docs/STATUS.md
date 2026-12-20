@@ -86,6 +86,7 @@ two*. Where an axis has one implementation, the table says so.
 | channel | panel, Slack (add-on) | the panel is the reference surface ([ADR-0038](adr/0038-the-platform-is-complete-channels-are-add-ons.md)); Slack is the `beeverforge-slack` add-on |
 | telemetry | SQLite, null, in-memory | SQLite when `BEEVERFORGE_METRICS_SINK=sqlite` (the compose file sets it), null otherwise; DynamoDB is an add-on row |
 | events | file journal, stdout, tee, in-memory, null | the file journal is the local default |
+| trigger | poll, http | `poll` is the default three-minute schedule; `http` adds an authenticated `POST /hooks/project-changed` receiver for "project P changed" and keeps polling as the fallback |
 
 The Jira and Azure DevOps adapters have each run against a live instance, under the former
 name. Jira, on 2026-08-05: a ticket

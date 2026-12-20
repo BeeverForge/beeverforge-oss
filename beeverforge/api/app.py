@@ -3771,6 +3771,42 @@ async def scan_now(project: str, request: Request) -> dict:
             "message": outcome.message}
 
 
+class ProjectChanged(BaseModel):
+    """The HTTP receiver's body: the platform's own "project P changed", never a vendor's event
+    shape."""
+
+    project: str
+
+
+@app.post("/hooks/project-changed")
+async def project_changed_receiver(body: ProjectChanged, request: Request) -> dict:
+    """The `http` trigger row's authenticated receiver: `{"project": "P"}` with the deployment's
+    trigger credential as `Authorization: Bearer <secret>` starts the same `scan` action the
+    poller starts work through. A caller without the credential is refused, and the polling
+    schedule stays in place as the fallback."""
+    from beeverforge.adapters.trigger.registry import build_trigger
+
+    trigger = build_trigger()
+    if not getattr(trigger, "receiver", False):
+        raise HTTPException(status_code=404,
+                            detail="no HTTP trigger receiver is configured — set "
+                                   "BEEVERFORGE_TRIGGER=http and BEEVERFORGE_TRIGGER_TOKEN")
+    authorization = request.headers.get("authorization", "")
+    given = authorization[7:].strip() if authorization.lower().startswith("bearer ") else ""
+    if not trigger.authorised(given):
+        log.warning("BEEVERFORGE_TRIGGER_REFUSED a caller without the receiver's credential was "
+                    "refused on POST /hooks/project-changed")
+        raise HTTPException(status_code=401, detail="unauthorized")
+    project = str(body.project or "").strip()
+    if not project:
+        raise HTTPException(status_code=400, detail="project is empty — name the project that "
+                                                    "changed")
+    outcome = await trigger.project_changed(project)
+    _raise_unless_ok(outcome)
+    return {"ok": True, "trigger": trigger.kind, "project": project, "message": outcome.message,
+            **dict(outcome.data)}
+
+
 @app.post("/api/temporal/approve/{project}/{issue}", dependencies=_AUTH,
           response_model=ProdApprovalResult, responses=_detail_refusals())
 async def temporal_approve(project: str, issue: str, body: PromoteBody, request: Request) -> dict:

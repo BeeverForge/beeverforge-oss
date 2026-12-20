@@ -617,6 +617,29 @@ def build_knowledge_source(project=None):
     return AcmeKnowledge()
 
 
+# ── trigger ──────────────────────────────────────────────────────────────────────────────────────
+
+class AcmeTrigger:
+    """A stranger's trigger row: one contract, "project P changed". """
+
+    kind = "acme"
+    receiver = False
+    polling_fallback = True
+
+    def authorised(self, credential):
+        return False
+
+    async def project_changed(self, project):
+        from beeverforge.actions.base import done
+
+        return done(f"acme saw project {project} change", project=project)
+
+
+def build_trigger(project=None):
+    BUILT.append(("trigger", "acme"))
+    return AcmeTrigger()
+
+
 def make_identity():
     return AcmeIdentity()
 
@@ -774,6 +797,7 @@ ENTRY_POINTS = {
     "extract.acme": "build_extractor",
     "embed.acme": "build_embedder",
     "knowledge_source.acme": "build_knowledge_source",
+    "trigger.acme": "build_trigger",
     "preview.acme": "preview_row",
 }
 

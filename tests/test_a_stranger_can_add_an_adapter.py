@@ -377,6 +377,9 @@ PROBES = {
     "knowledge_source": lambda p: __import__("beeverforge.adapters.knowledge_source.registry",
                                              fromlist=["x"]).build_knowledge_source("acme",
                                                                                     project=p),
+    # #273: a stranger's way of being told "project P changed".
+    "trigger": lambda p: __import__("beeverforge.adapters.trigger.registry", fromlist=["x"])
+    .build_trigger("acme", project=p),
 }
 
 

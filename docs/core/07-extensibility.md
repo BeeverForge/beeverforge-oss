@@ -43,7 +43,8 @@ is history. The state of the tree is measured, not remembered, and it is this:
 - **Every registry consults the loader.** The axes that consult the loader today: `board`,
   `board_setup`, `box`, `box_runner`, `channel`, `ci`, `credential`, `credential_store`,
   `embed`, `event`, `extract`, `forge`, `harness`, `identity`, `knowledge_source`, `metrics`,
-  `notifier`, `preview`, `role`, `session_store`, `token_pool` and `tracker` — spelled exactly so
+  `notifier`, `preview`, `role`, `session_store`, `token_pool`, `tracker` and `trigger` — spelled
+  exactly so
   in the entry-point name.
   `beeverforge/plugins.py::AXES` is the published list;
   `tests/test_a_stranger_can_add_an_adapter.py` DERIVES the registries from

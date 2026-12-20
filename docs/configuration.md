@@ -579,6 +579,32 @@ the layer does not advance until cost/ticket actually drops. Build a map by hand
 
 ## 6. The autonomous trigger (poller)
 
+### The trigger axis: polled or pushed (`BEEVERFORGE_TRIGGER`)
+
+The poller schedule is the default and today's behaviour: the `poll` row scans every enabled
+project every three minutes (`BEEVERFORGE_POLL_EVERY_MINUTES` in `schedule.py`). A deployment that
+can be told "project P changed" adds the `http` row:
+
+```
+BEEVERFORGE_TRIGGER=http
+BEEVERFORGE_TRIGGER_TOKEN=file:trigger-token     # or the variable, through the credential store
+```
+
+Then `POST /hooks/project-changed` takes the platform's own body, never a vendor's event shape:
+
+```
+curl -X POST https://<panel>/hooks/project-changed \
+  -H "Authorization: Bearer $TRIGGER_TOKEN" -H "Content-Type: application/json" \
+  -d '{"project": "acme"}'
+```
+
+The receiver starts the same `scan` action the poller starts work through, for that project, and
+answers the action's outcome. A request without the configured Bearer credential is refused with
+`401`; the receiver is absent (`404`) with the default `poll` row. **Polling stays the fallback**
+when `http` is configured: the poller schedule is neither removed nor paused, so a missed push or a
+push sender that is down is caught up on the next tick. An add-on's row is a `trigger.<kind>`
+entry point, reached as any other axis row is.
+
 The board scan runs as a **Temporal Schedule**. Create / update it (idempotent):
 ```bash
 python -m beeverforge.runtime.temporal.schedule --every-minutes 3 --sandbox fargate
