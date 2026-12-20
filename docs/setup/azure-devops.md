@@ -100,15 +100,24 @@ kept from reaching the endpoint itself, so `beeverforge doctor` adds a `box_iden
 - **remote box**: it receives the minted token and never the declaration. What the remote
   machine can reach is for its own platform to bound.
 
-**A private package source is not reached through the identity.** Only a remote box's launcher is
-handed the minted token. A container or worktree box is handed none, and neither is the box that
-proves your `setup:` during onboarding, which is built from the same settings as the job's box.
-So a `setup:` that restores from a private feed (a `nuget.config` listing your organisation's
-Azure Artifacts feed, for example) fails in both the proof and the job, with the same error. The
-box runs code the agent wrote, so the identity's token is deliberately kept out of it. To restore
-from a private feed, give the box a credential scoped to reading that feed: name its variable in
-the project's `box.env`, and have your `setup:` hand it to the build tool the way the tool reads
-one.
+**A private package source is not reached through the identity unless you turn it on.** Only a
+remote box's launcher is handed the minted token. A container or worktree box is handed none, and
+neither is the box that proves your `setup:` during onboarding, which is built from the same
+settings as the job's box. So a `setup:` that restores from a private feed (a `nuget.config` listing
+your organisation's Azure Artifacts feed, for example) fails in both the proof and the job, with the
+same error. The box runs code the agent wrote, so the identity's token is deliberately kept out of
+it. There are two ways to restore from a private feed:
+
+- **A credential scoped to reading that feed**: name its variable in the project's `box.env`, and have
+  your `setup:` hand it to the build tool the way the tool reads one. Every command in the box can
+  read it.
+- **The identity's own token, for `setup:` alone**: name a variable in `box.setup_identity_env`
+  ([what it does and what it asks of your `setup:`](../reference/configuration.md#the-registry)). It is
+  minted when `setup:` starts, and the job stops unless it is gone when `setup:` ends. This build asks
+  for a token for Azure DevOps as a whole, so it also reaches your repositories and boards, and
+  whoever can change what `setup:` runs can read it. A job resumed after a stop, a CI repair and a card
+  stacked on another are not handed it, so they fail at `setup:` and go to the operators. Whether
+  Azure Artifacts accepts it for your feed was not measured: `beeverforge box prove` shows it.
 
 ## 2 · Tell `init`, fill one row
 

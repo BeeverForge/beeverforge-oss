@@ -28,13 +28,16 @@ MUTATIONS = [
      "                kept = None\n"),
 
     ("a suppression repair's hold drops the session, so its Resume starts cold", MACHINE,
-     "                    total_cost, rep.resume_handle)\n                total_cost += spent\n",
-     "                    total_cost, None)\n                total_cost += spent\n"),
+     "                    total_cost, handle=rep.resume_handle, account=account)\n"
+     "                total_cost += spent\n",
+     "                    total_cost, handle=None, account=account)\n"
+     "                total_cost += spent\n"),
 
     ("a review repair's hold drops it", MACHINE,
-     "                        total_cost, rep.resume_handle)\n"
+     "                        total_cost, handle=rep.resume_handle, account=account)\n"
      "                    total_cost += spent\n",
-     "                        total_cost, None)\n                    total_cost += spent\n"),
+     "                        total_cost, handle=None, account=account)\n"
+     "                    total_cost += spent\n"),
 
     ("a refused credential pushes an unfinished pass over an open pull request", MACHINE,
      "                                            kept=(None, _THE_PULL_REQUEST_IS_AS_IT_WAS)))\n",

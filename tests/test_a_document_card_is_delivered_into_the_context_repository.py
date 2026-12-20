@@ -825,9 +825,11 @@ class _Repairs(_Writes):
         super().__init__(files)
         self.fixed = fixed
         self.repairs = 0
+        self.briefs: list[str] = []
 
     def repair(self, *, sandbox, workspace, context, failure_log) -> AgentRunResult:
         self.repairs += 1
+        self.briefs.append(failure_log)
         for rel, text in self.fixed.items():
             target = Path(workspace.path) / rel
             if text is None:
@@ -835,6 +837,23 @@ class _Repairs(_Writes):
             else:
                 target.write_text(text, encoding="utf-8")
         return AgentRunResult(ok=True, summary="rewrote the record", cost_usd=0.01)
+
+
+class _FailsACriterionOnceThenApproves:
+    """The reviewer: one criterion read as not met on the first reading, met on the second."""
+
+    def __init__(self) -> None:
+        self.read: list[str] = []
+
+    def review(self, *, sandbox, workspace, review_input) -> ReviewResult:
+        self.read.append(review_input.diff)
+        first = len(self.read) == 1
+        return ReviewResult(
+            decision="rejected" if first else "approved", score=40 if first else 90,
+            summary="read against the card",
+            acceptance=[AcceptanceCheck(criterion=c.text, status="failed" if first else "passed",
+                                        evidence="read: section 2")
+                        for c in review_input.ticket.acceptance_criteria])
 
 
 def test_a_document_the_review_rejects_in_a_blocking_project_is_repaired_and_read_again(
@@ -869,6 +888,26 @@ def test_no_repair_is_asked_when_the_project_allows_none(git_bed, context, tmp_p
     result = _a_blocking_runner(repo, agent, _RejectsOnceThenApproves(), tmp_path,
                                 repair_max=0).run("#31")
     assert result.state is JobState.ON_HOLD and agent.repairs == 0
+
+
+def test_a_document_whose_criterion_the_review_reads_as_not_met_gets_one_pass_in_advisory_mode(
+        git_bed, context, tmp_path):
+    repo = a_code_repository(git_bed, tmp_path / "repo")
+    better = RECORD_TEXT + "\nThe history is kept for seven days, then dropped.\n"
+    agent = _Repairs({f"{OUTBOX}/{NEW_RECORD}": RECORD_TEXT}, {f"{OUTBOX}/{NEW_RECORD}": better})
+    reviewer = _FailsACriterionOnceThenApproves()
+
+    result = _runner(repo, A_RECORD_CARD, agent, reviewer, tmp_path).run("#31")
+
+    assert result.state is JobState.DOCUMENTS_READY, result.note
+    assert agent.repairs == 1 and len(reviewer.read) == 2
+    assert A_RECORD_CARD.acceptance_criteria[0].text in agent.briefs[0], (
+        "the brief does not name the criterion the review read as not met")
+    assert "read: section 2" in agent.briefs[0], (
+        "the brief does not carry the review's evidence for the criterion not met")
+    assert result.documents[0].text == better, "the repaired text was not what was carried"
+    assert "then dropped" in reviewer.read[1] and "then dropped" not in reviewer.read[0], (
+        "the second review did not read the repaired record")
 
 
 # ── a finished document is not dropped as "the agent changed nothing" ─────────────────────────

@@ -65,14 +65,15 @@ SHIPPED_ROWS = (GitHubForge, AzureReposForge, LocalForge)
 
 
 def _capabilities_asked_of_a_forge() -> dict[str, list[str]]:
-    """Every `getattr(<something called forge>, "<name>", …)` in the package, PARSED: the name,
-    and where it is asked. The subject is matched by what the code calls it, which is how the
-    codebase spells a row capability (`base.py::merge_gates_of`, `display_name`, `checks.py`)."""
+    """Every `getattr(<something called forge>, "<name>", …)` in the package, and every
+    `asked(forge, "<name>")` (#1299), PARSED: the name, and where it is asked. The subject is
+    matched by what the code calls it, which is how the codebase spells a row capability
+    (`base.py::merge_gates_of`, `display_name`, `checks.py`)."""
     asked: dict[str, list[str]] = {}
     for path in sorted((ROOT / "beeverforge").rglob("*.py")):
         for node in ast.walk(parsed(path)):
             if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
-                    and node.func.id == "getattr" and len(node.args) >= 2
+                    and node.func.id in ("getattr", "asked") and len(node.args) >= 2
                     and isinstance(node.args[1], ast.Constant)
                     and "forge" in ast.unparse(node.args[0]).lower()):
                 asked.setdefault(node.args[1].value, []).append(
@@ -82,10 +83,10 @@ def _capabilities_asked_of_a_forge() -> dict[str, list[str]]:
 
 @pytest.mark.whole_tree
 def test_no_capability_is_asked_of_a_forge_row_that_no_shipped_row_declares():
-    """An optional capability is asked with `getattr` so that a row which never heard of it keeps
-    working. The price of that courtesy is that NOTHING fails when no row has heard of it: the
-    caller's fallback becomes the only answer, and the branch behind a real one is reachable from
-    a test double alone. `requires_review` lived that way from the first commit.
+    """An optional capability is asked with `getattr`, or `asked`, so that a row which never heard
+    of it keeps working. The price of that courtesy is that NOTHING fails when no row has heard of
+    it: the caller's fallback becomes the only answer, and the branch behind a real one is
+    reachable from a test double alone. `requires_review` lived that way from the first commit.
 
     A name is answered when a shipped row declares it, or when it is a field of the project's
     forge REFERENCE — the config object the same code also calls `forge`."""

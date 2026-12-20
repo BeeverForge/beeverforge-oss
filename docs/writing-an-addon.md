@@ -437,6 +437,14 @@ None of these is a crash, and each names the fix:
 | your builder raises | the axis degrades (a fallback, a refusal) and the error is reported as what the row lacked |
 | your builder returns the wrong type | refused by name, listing the methods it lacks — it is never called |
 
+## 7b. A forge says what it can do
+
+A forge add-on declares what it offers beyond the port as `capabilities`, a `frozenset` of names from
+`beeverforge/contracts/forge_capabilities.py`, on its class. The core calls nothing that is not in it, the
+doctor prints what is missing, and each entry of the table names the methods that stand behind it. An
+add-on that declares nothing is read by the methods it has, as before. One that extends an adapter of the
+core inherits its set, so it declares that set with the names it adds.
+
 ## 8. When the answer is not an add-on
 
 If what you need has **no axis** — a seam that does not exist anywhere — an add-on cannot help

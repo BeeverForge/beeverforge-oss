@@ -77,8 +77,8 @@ MUTATIONS = [
      "    if True:\n        # A SECRET A STORE HOLDS"),
 
     ("a declared identity that did not answer launches a box with no credential", CREDENTIALS,
-     "        if not token:\n            raise CredentialUnavailable(",
-     "        if False:\n            raise CredentialUnavailable("),
+     "    if token:\n        return token\n    raise CredentialUnavailable(",
+     "    if True:\n        return token\n    raise CredentialUnavailable("),
 
     ("a box handed a declaration anyway keeps it", "beeverforge/runtime/boxed_job.py",
      "    if not any(k in options for k in (IDENTITY_OPTION, IDENTITY_CLIENT_ID_OPTION)):\n"

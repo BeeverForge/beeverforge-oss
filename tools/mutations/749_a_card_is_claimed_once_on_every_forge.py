@@ -98,8 +98,8 @@ MUTATIONS = [
 
     ("a double that answers everything reads as a row that can claim",
      BASE,
-     'return "atomic" if able and not _a_double(forge) else "unsupported"',
-     'return "atomic" if able else "unsupported"'),
+     'return "atomic" if can(forge, "claims") and not _a_double(forge) else "unsupported"',
+     'return "atomic" if can(forge, "claims") else "unsupported"'),
 
     ("a row without an atomic create is asked to claim anyway",
      BASE,

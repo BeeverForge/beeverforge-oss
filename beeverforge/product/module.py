@@ -3039,11 +3039,12 @@ class ProductModule:
             # each. The lock covers a `rev-parse` and a link per file — never a model call, and
             # never a fetch: every source was brought up before it.
             with _view_lock(root):
-                ws = compose(docs_checkout=docs, sources=checkouts.placed, root=root)
-                # THE TURN HOLDS THE CHECKOUTS ITS VIEWS STAND ON (#92), from the moment they are
-                # composed to `release()`, under a marker of its own (`_hold_token`)
-                self._held_views = [*getattr(self, "_held_views", ()),
-                                    *hold_views(ws.sources.values(), holder=self._hold_token())]
+                # THE TURN HOLDS THE CHECKOUTS ITS VIEWS STAND ON (#92), from the moment each is
+                # placed (#454) to `release()`, under a marker of its own (`_hold_token`)
+                held = self._held_views = [*getattr(self, "_held_views", ())]
+                ws = compose(
+                    docs_checkout=docs, sources=checkouts.placed, root=root,
+                    hold=lambda view: held.extend(hold_views([view], holder=self._hold_token())))
                 mine = self._own_view(turns, docs=ws.docs, sources=dict(ws.sources),
                                       shared=str(ws.path))
         except Exception as exc:  # noqa: BLE001 — a workspace problem degrades, never raises

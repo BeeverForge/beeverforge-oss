@@ -61,8 +61,9 @@ MUTATIONS = [
      "                                     f\"Answer it with `{how}`.\")\n",
      "                                     \"\")\n", AGREE),
     ("the first red-rebase park names no gate or last lines", MACHINE,
-     "            f\"{said}:\\n\\n\" + _failing_gates_said(validations, self._in_the_gates_reach()),\n",
-     "            f\"{said}:\\n\\n\",\n"),
+     "        shown = \"\" if not red else _failing_gates_said(\n"
+     "            validations, self._in_the_gates_reach())\n",
+     "        shown = \"\"\n"),
     ("a resume spends the repair bound again and forgets what the repair cost", MACHINE,
      "                reviewed = self._head(ws)\n"
      "                held = self._auto_merge(ticket, ws, pr, base, branch, result, owner)\n"

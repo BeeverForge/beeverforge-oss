@@ -79,13 +79,14 @@ class _Read:
         self.started = threading.Event()
         self.release = threading.Event()   # only for the case that hangs
         self.hangs = False
+        self.released_in_time = False
 
     def __call__(self) -> dict:
         self.calls += 1
         self.threads.append(threading.get_ident())
         self.started.set()
         if self.hangs:
-            self.release.wait(_HANGS_AFTER * 2)
+            self.released_in_time = self.release.wait(_HANGS_AFTER * 2)
         else:
             time.sleep(self.takes)
         if self.raises is not None:
@@ -146,11 +147,26 @@ async def test_the_blocking_read_does_not_run_on_the_loops_own_thread(read):
 
 @pytest.mark.asyncio
 async def test_and_the_loop_keeps_SERVING_while_it_runs(read):
-    _got, worst = await _watched(reading.gather(want=("budget",), now=T0))
+    """The read is held open until a task on the panel's loop has run: the state that proves the
+    loop kept serving, not a latency threshold a busy machine can miss."""
+    read.hangs = True
 
-    assert worst < _A_TICK_IS_LATE_BY, (
-        f"a task on the panel's loop waited {worst * 1000:.0f} ms for a {_READ_S * 1000:.0f} ms "
-        f"budget read — every other request, both SSE streams and the socket waited with it")
+    async def release_after_a_tick_on_the_loop():
+        await asyncio.to_thread(read.started.wait, _HANGS_AFTER)
+        await asyncio.sleep(0.01)
+        read.release.set()
+
+    releasing = asyncio.ensure_future(release_after_a_tick_on_the_loop())
+    try:
+        got = await asyncio.wait_for(reading.gather(want=("budget",), now=T0), _HANGS_AFTER)
+    finally:
+        read.release.set()
+        await releasing
+
+    assert got.budget == OK
+    assert read.released_in_time, (
+        "no task on the panel's loop ran while the budget read was blocked — the read ran on "
+        "the loop that serves every other request, both SSE streams and the socket")
 
 
 @pytest.mark.asyncio

@@ -421,6 +421,57 @@ def an_unborn_repository(bed: Bed, dest: Path) -> Path:
     return bed.copy("unborn", dest, _unborn)
 
 
+def _lane_history(where: Path, _env: pytest.MonkeyPatch) -> None:
+    """Forty regular changes, a bot's, a change of forty-one files, an empty commit and a merge:
+    the shapes a lane's history reading has to tell apart."""
+    subprocess.run(["git", "init", "-q", "-b", "main", str(where)], capture_output=True, check=True)
+    for key, value in (("user.name", "the git bed"), ("user.email", "bed@beeverforge.invalid"),
+                       ("commit.gpgsign", "false"), ("gc.auto", "0")):
+        _git(where, "config", key, value)
+
+    def write(rel: str, text: str) -> None:
+        path = where / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+    write("README.md", "# app\n")
+    _git(where, "add", "-A")
+    _git(where, "commit", "-q", "-m", "root")
+    for i in range(40):
+        write(f"files/f{i}.txt", f"{i}\n")
+        if i % 2 == 0:
+            write(f"pairs/p{i}.txt", f"{i}\n")
+        else:
+            write(f"pairs/p{i - 1}.txt", f"{i}\n")
+        if i < 6:
+            write("hot.txt", f"{i}\n")
+        _git(where, "add", "-A")
+        _git(where, "commit", "-q", "-m", f"change {i}")
+    write("bot.txt", "bot\n")
+    _git(where, "add", "-A")
+    bot = {**os.environ, "GIT_AUTHOR_NAME": "dependabot[bot]",
+           "GIT_AUTHOR_EMAIL": "bot@example.invalid", "GIT_COMMITTER_NAME": "dependabot[bot]",
+           "GIT_COMMITTER_EMAIL": "bot@example.invalid"}
+    _git(where, "commit", "-q", "-m", "bump", env=bot)
+    for j in range(41):
+        write(f"huge/h{j}.txt", f"{j}\n")
+    _git(where, "add", "-A")
+    _git(where, "commit", "-q", "-m", "huge")
+    _git(where, "commit", "-q", "--allow-empty", "-m", "empty")
+    _git(where, "checkout", "-q", "-b", "side")
+    write("side.txt", "side\n")
+    _git(where, "add", "-A")
+    _git(where, "commit", "-q", "-m", "side")
+    _git(where, "checkout", "-q", "main")
+    _git(where, "merge", "-q", "--no-ff", "--no-edit", "side")
+
+
+def a_repository_with_a_lane_history(bed: Bed, dest: Path) -> Path:
+    """`dest`: a `main` whose first-parent history holds 41 changes a lane reading keeps, beside a
+    bot's change, a change of 41 files, an empty commit and a merge to be read as one change."""
+    return bed.copy("lane-history", dest, _lane_history)
+
+
 # ── the count ───────────────────────────────────────────────────────────────────────────────────
 
 _GIT_INIT = re.compile(r"\bgit\s+init\b")
