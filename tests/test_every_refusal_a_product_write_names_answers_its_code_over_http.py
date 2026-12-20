@@ -29,6 +29,7 @@ from beeverforge.actions import catalog
 from beeverforge.product.authoring import REFUSALS, WriteResult
 from tests.no_0_7_workflow import HoldsNoFormerWorkflow
 from tests.test_a_card_nobody_started_can_be_closed_and_removed import (  # noqa: F401 — fixtures
+    ADMIN,
     _opened_by_product,
     board,
     deployment,
@@ -144,7 +145,7 @@ def client(deployment, monkeypatch):  # noqa: F811 — the imported fixture
     monkeypatch.delenv("BEEVERFORGE_IDENTITY", raising=False)
     for var in CLOSING_ENVS:
         monkeypatch.delenv(var, raising=False)
-    monkeypatch.setenv(PEOPLE_ENV, f"{OPERATOR}:op-1:Operator")
+    monkeypatch.setenv(PEOPLE_ENV, f"{OPERATOR}:{ADMIN}:Operator")
     from beeverforge.api.app import app
 
     return TestClient(app)

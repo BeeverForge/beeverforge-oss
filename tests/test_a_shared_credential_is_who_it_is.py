@@ -275,7 +275,9 @@ def test_a_shared_credential_acts_with_its_own_scope_whether_or_not_it_sends_a_l
     assert tuple(who.groups) == tuple(subject.groups), (var, transport, label, who)
     assert who.display == subject.display, (var, transport, label, who)
     assert actor.scopes == _scopes_of(subject), (var, transport, label, actor)
-    assert actor.id == "" and actor.admin is True, (var, transport, label, actor)
+    assert actor.id == "" and actor.admin is ("admin" in subject.roles), (var, transport, label,
+                                                                           actor)
+    assert actor.roles == frozenset(subject.roles), (var, transport, label, actor)
 
 
 @pytest.mark.parametrize("label", [None, LABEL], ids=["no-label", "label"])
