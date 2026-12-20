@@ -642,6 +642,24 @@ project's own, in the registry and never the manifest (the agent edits the manif
 - **Where it is said:** the floor read (`/api/floor`, `per_project.<project>.lane`) carries the
   lane, how many run, the card each waiting card waits behind and the parked cards that hold the
   lane.
+- **What more lanes would give, read from the history.** Before raising a project's `lane`, its
+  panel and `beeverforge autonomy <project> [--json]` (the `lane_history` block, from one function
+  `observability/lane_history.py::reading`) say what a second and a third lane would have given,
+  from the repository's history alone: the last 150 first-parent changes of the base branch, with
+  dependency and translation bot changes, empty changes and changes of more than 40 files left
+  out, and a hot path a file changed in at least 10% of them. The reading is deterministic, calls
+  no model, works for any language and runs no command from the repository. It reads the base
+  branch (a named one, else `origin/HEAD`, else `main` or `master`; `HEAD` only when the repository
+  names no default branch) from a checkout already on disk and never fetches a repository. It says
+  in plain words
+  how many neighbouring pairs share a file, how often a second lane would have waited on the change
+  before it and how often a third lane would have waited on one of the two before it, with hot
+  paths left out too. A history shorter than the configured minimum (40 changes by default), or one
+  that cannot be read, says so in the project's language and is never an error. Each number is a deployment setting with the
+  script's default: `BEEVERFORGE_LANE_HISTORY_CHANGES` (`150`),
+  `BEEVERFORGE_LANE_HISTORY_LOOK_BACK` (`400`), `BEEVERFORGE_LANE_HISTORY_MAX_FILES` (`40`),
+  `BEEVERFORGE_LANE_HISTORY_MIN_CHANGES` (`40`) and `BEEVERFORGE_LANE_HOT_SHARE` (`0.10`). A
+  project with one lane runs exactly as it did: no factory path reads the history.
 
 ### Cards that touch the same areas wait: `hold_overlap`
 
