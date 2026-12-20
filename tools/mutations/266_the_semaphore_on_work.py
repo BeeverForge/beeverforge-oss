@@ -22,7 +22,7 @@ FILELOCK = "beeverforge/util/filelock.py"
 MUTATIONS = [
     # ── the six the slice names ─────────────────────────────────────────────────────────────────
     ("the lock: every write of the product proceeds without the semaphore", SEMAPHORE,
-     '    lock = FileLock(_dir(key) / "semaphore.lock")',
+     '    lock = lock_for(_dir(key) / "semaphore.lock", key=f"product:{key}")',
      '    lock = __import__("types").SimpleNamespace(acquire=lambda **_: None, '
      'release=lambda: None)'),
 

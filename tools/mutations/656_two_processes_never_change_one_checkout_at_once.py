@@ -16,8 +16,10 @@ CACHE = "beeverforge/runtime/repo_cache.py"
 MUTATIONS = [
     # 1. one process at a time
     ("TODAY'S RUN: the key's lock is held per process, as the thread lock was", CACHE,
-     '    return FileLock(Path(root) / _LOCKS_DIRNAME / f"{key}.lock")',
-     '    return FileLock(Path(root) / _LOCKS_DIRNAME / f"{key}.{os.getpid()}.lock")'),
+     '    path = Path(root) / _LOCKS_DIRNAME / f"{key}.lock"\n'
+     '    return lock_for(path, key=f"repo-cache:{path}")',
+     '    path = Path(root) / _LOCKS_DIRNAME / f"{key}.{os.getpid()}.lock"\n'
+     '    return lock_for(path, key=f"repo-cache:{path}")'),
     ("the plain cache syncs a key without its lock", CACHE,
      "            with _key_lock(self.root, project).held(timeout=_LOCK_WAIT_SECONDS):\n"
      "                try:\n                    return self._sync(",
@@ -32,8 +34,10 @@ MUTATIONS = [
 
     # 2. per key
     ("one lock for every key of a root", CACHE,
-     '    return FileLock(Path(root) / _LOCKS_DIRNAME / f"{key}.lock")',
-     '    return FileLock(Path(root) / _LOCKS_DIRNAME / "every-key.lock")'),
+     '    path = Path(root) / _LOCKS_DIRNAME / f"{key}.lock"\n'
+     '    return lock_for(path, key=f"repo-cache:{path}")',
+     '    path = Path(root) / _LOCKS_DIRNAME / "every-key.lock"\n'
+     '    return lock_for(path, key=f"repo-cache:{path}")'),
 
     # 3. the wait
     ("the plain cache waits for its key for ever", CACHE,
