@@ -205,9 +205,10 @@ def test_a_requirement_leaving_the_corpus_is_published_once_with_removed_true(wo
 
     _publish(world)
 
-    assert list(_by_key(world["sink"])) == ["2"]
-    assert _by_key(world["sink"])["2"] == {"number": 2, "removed": True}
     assert len(world["sink"].given) == 2
+    last = world["sink"].given[1]
+    assert [row.key for row in last.rows] == ["2"]
+    assert last.rows[0].body == {"number": 2, "removed": True}
     _publish(world)
     assert len(world["sink"].given) == 2, "a removed requirement is published once"
 
@@ -309,9 +310,11 @@ def test_an_accept_publishes_one_row_off_the_actions_path(world, monkeypatch):
     assert last.rows[0].body["status"] == "accepted"
 
 
-def test_a_card_moved_to_done_changes_filed_after_the_boards_own_publication(world):
+def test_a_card_moved_to_done_changes_filed_after_the_boards_own_publication(world, monkeypatch):
     from beeverforge.lifecycle.ports import Ports
 
+    monkeypatch.setattr("beeverforge.observability.registry.deployment_metrics_sink",
+                        lambda: world["sink"])
     _publish(world)
     assert world["board"].set_column(issue=world["card"].lstrip("#"), issue_url="", name="Done")
     Ports(world["project"]).publish_board()
