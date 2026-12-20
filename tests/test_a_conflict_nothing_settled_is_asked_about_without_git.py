@@ -31,6 +31,7 @@ from beeverforge.runtime.temporal.io import (
 )
 from beeverforge.runtime.temporal.workflow import JobWorkflow
 from beeverforge.techlead import conflict_question
+from beeverforge.util import scratch
 from tests.test_a_conflict_gets_a_builder_pass_before_anybody_is_called import (  # noqa: F401
     THE_BASES,
     Builder,
@@ -240,7 +241,8 @@ def _diagnosed(monkeypatch, asks: str):
                         lambda project: SimpleNamespace(diagnose=says))
     monkeypatch.setattr("beeverforge.adapters.sandbox.registry.judging_worktree",
                         lambda project, root: None)
-    monkeypatch.setattr(diagnosis, "_checkout", lambda project, ref, branch="": ("/tmp", False))
+    monkeypatch.setattr(diagnosis, "_checkout",
+                        lambda project, ref, branch="": (scratch.make("test-diagnosis"), False))
     tracker = SimpleNamespace(get_ticket=lambda ref: None, comments=lambda ref: [])
     ho = diagnosis.diagnose(SimpleNamespace(name="p", language="pt-BR"), issue="41",
                             note="PR conflicts", tracker=tracker, **({"asks": asks} if asks else {}))
