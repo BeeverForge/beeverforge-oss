@@ -96,6 +96,8 @@ def test_a_new_local_field_is_not_forwarded_until_it_is_added_to_the_allowlist(
 def test_the_local_store_and_panel_still_show_titles_and_why(tmp_path, monkeypatch):
     sink = _sink(tmp_path, monkeypatch)
     _a_job_row(sink)
+    sink.record(MetricRecord(project="acme", ticket="7", ts=TS, kind="agent_run",
+                             role="executor", cost_usd=1.0, num_turns=10))
     _a_card_record_row(sink)
 
     (job,) = sink.records_of_kind("acme", "job")
@@ -151,6 +153,8 @@ def test_a_job_with_no_repair_records_zero_and_an_unread_queue_position_is_absen
 def test_existing_readers_of_the_job_row_keep_working(tmp_path, monkeypatch):
     sink = _sink(tmp_path, monkeypatch)
     _a_job_row(sink)
+    sink.record(MetricRecord(project="acme", ticket="7", ts=TS, kind="agent_run",
+                             role="executor", cost_usd=1.0, num_turns=10))
 
     by_ticket = {task["ticket"]: task for task in dashboard(sink.scan(), project="acme")["tasks"]}
     assert by_ticket["7"]["state"] == "merged"
