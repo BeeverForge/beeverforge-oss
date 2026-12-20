@@ -363,8 +363,8 @@ def _mark_the_master(master: Path) -> None:
     try:
         (master / ".git" / _OWN_CONFIGURATION_MARK).write_text("created after #400\n")
     except OSError as exc:
-        log.warning("BEEVERFORGE_CACHE: could not mark %s as cloned after #400 (%s) — it will be "
-                    "cloned again at its next sync", master, _one_reason(exc))
+        log.warning("BEEVERFORGE_CACHE: could not mark %s as holding its own configuration (%s) — "
+                    "it will be cloned again at its next sync", master, _one_reason(exc))
 
 
 def _a_snapshot_holds_its_configuration(master: Path) -> bool:
