@@ -2139,7 +2139,7 @@ def test_only_async_tests_ask_for_the_closing_server():
     """#425, review Q1: `closing` is served by the loop its test runs on, and closes a connection
     only while that loop runs. A synchronous test that took it would hold connections nobody
     closes."""
-    tree = ast.parse(Path(__file__).read_text(encoding="utf-8"))
+    tree = parsed(Path(__file__))
     asking = [node for node in ast.walk(tree)
               if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
               and "closing" in [arg.arg for arg in node.args.args]]
