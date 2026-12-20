@@ -110,12 +110,14 @@ def _ticket() -> Ticket:
                   acceptance_criteria=[AcceptanceCriterion(text="VALUE exists")])
 
 
-def _run(repo, tmp_path, made, *, gate: str = PYTEST, handed=None, **manifest):
+def _run(repo, tmp_path, made, *, gate: str = PYTEST, handed=None, security: str = "true",
+         **manifest):
     agent, reviewer, more = made
     tracker = spine.FakeTracker(_ticket(), assignees=["someone"])
     events = InMemoryEventSink()
     runner = spine._runner(
-        repo, tracker, Manifest(validate={"test": gate, "security": "true"}, **more, **manifest),
+        repo, tracker,
+        Manifest(validate={"test": gate, "security": security}, **more, **manifest),
         tmp_path, agent=agent, reviewer=reviewer, events=events)
     return runner.run("#9", **(handed or {})), runner, events, agent
 
@@ -279,6 +281,33 @@ def test_the_proof_repairs_park_names_its_gate_too(repo, tmp_path):
     assert "tests/test_refunds.py::test_posts" in result.note
 
 
+def test_a_proof_repair_that_leaves_a_test_red_on_the_base_too_does_not_park(repo, tmp_path):
+    """The proof repair runs the same comparison with the base as the other repairs (#1143): its
+    failed test is red on the base too, so the card opens its pull request with the red named."""
+    from test_the_plan_is_verified_not_judged import _Answers, _card, _Writes
+
+    (repo / "tests").mkdir(exist_ok=True)
+    (repo / "tests" / "test_refunds.py").write_text(
+        "from refunds import post\n\n\ndef test_posts():\n    assert post() == 1\n")
+    (repo / "refunds.py").write_text("def post():\n    return 0\n")
+    spine._git(["add", "-A"], repo)
+    spine._git(["-c", "user.email=t@t.dev", "-c", "user.name=t", "commit", "-qm",
+                "a red test on main"], repo)
+    spine._git(["push", "-q", "origin", "main"], repo)
+    ticket = _card(("A refund posts an entry", "test"))
+    agent = _Writes({"refunds.py": "def post():\n    return 1\n"},
+                    repaired={"tests/test_refunds.py": "def test_posts():\n    assert False\n"})
+    runner = spine._runner(
+        repo, spine.FakeTracker(ticket),
+        Manifest(validate={"test": f"test ! -d tests || {PYTEST}", "security": "true"}), tmp_path,
+        agent=agent, reviewer=_Answers({1: "passed"}))
+    result = runner.run(ticket.id, names_tests=False)
+
+    assert result.state is JobState.PR_OPEN and not runner.forge.merged, result.note
+    assert result.base_red == ["tests/test_refunds.py::test_posts"]
+    assert "`tests/test_refunds.py::test_posts`" in runner.forge.opened["body"]
+
+
 #: A gate whose last line is a service's. A park that read it as its own cause would wait for that
 #: service to answer, and run again with nobody called.
 OUTAGE = f"{PYTEST} || {{ echo '503 Service Unavailable'; exit 1; }}"
@@ -353,6 +382,22 @@ def test_a_gate_that_could_not_run_on_the_first_gates_is_the_projects_cause(repo
     assert result.hold_cause == PROJECT and _read_by_the_job(result) == PROJECT
 
 
+def test_the_first_gate_park_names_a_failing_gate_beside_one_that_could_not_run(
+        repo, tmp_path):
+    """A gate that failed with tests beside one that could not run (Q3): the note still says
+    which test failed, under the project's cause."""
+    result, runner, _, _ = _run(
+        repo, tmp_path, (_BreaksIt(first=WRONG), None, {}),
+        security="beeverforge-not-a-real-tool-1354 scan .")
+
+    said = [c for c in runner.tracker.comments if "On hold" in c][-1]
+    for surface in (result.note, said):
+        assert "a gate could not run" in surface, surface
+        assert "`test` exited 1" in surface, surface
+        assert "tests/test_feature.py::test_the_value" in surface, surface
+    assert result.hold_cause == PROJECT and _read_by_the_job(result) == PROJECT
+
+
 def test_a_gate_that_could_not_run_after_a_later_repair_is_the_projects_cause(repo, tmp_path):
     class _DeletesTheTool(_BreaksIt):
         def execute(self, *, sandbox, workspace, context):
@@ -371,6 +416,36 @@ def test_a_gate_that_could_not_run_after_a_later_repair_is_the_projects_cause(re
 
     assert result.state is JobState.ON_HOLD and "a gate could not run" in result.note, result.note
     assert "It was run after suppression-repair 1." in result.note, result.note
+    assert result.hold_cause == PROJECT and _read_by_the_job(result) == PROJECT
+
+
+def test_a_later_gate_park_names_a_failing_gate_beside_one_that_could_not_run(repo, tmp_path):
+    """The same under a repair park: a gate that failed with tests is named even though another
+    gate could not run."""
+    class _DeletesTheToolOnTheSuppressionRepair(_BreaksIt):
+        def execute(self, *, sandbox, workspace, context):
+            out = super().execute(sandbox=sandbox, workspace=workspace, context=context)
+            tool = workspace.path / "scanner"
+            tool.write_text("#!/bin/sh\nexit 0\n")
+            tool.chmod(0o755)
+            return out
+
+        def repair(self, *, sandbox, workspace, context, failure_log):
+            if "validation gates FAILED" not in failure_log:
+                (workspace.path / "scanner").unlink(missing_ok=True)
+            return super().repair(sandbox=sandbox, workspace=workspace, context=context,
+                                  failure_log=failure_log)
+
+    agent = _DeletesTheToolOnTheSuppressionRepair(first="VALUE = 42  # type: ignore\n")
+    result, runner, _, _ = _run(
+        repo, tmp_path, (agent, None, {}), security="./scanner")
+
+    said = [c for c in runner.tracker.comments if "On hold" in c][-1]
+    for surface in (result.note, said):
+        assert "a gate could not run" in surface, surface
+        assert "It was run after suppression-repair 1." in surface, surface
+        assert "`test` exited 1" in surface, surface
+        assert "tests/test_feature.py::test_the_value" in surface, surface
     assert result.hold_cause == PROJECT and _read_by_the_job(result) == PROJECT
 
 
@@ -443,11 +518,13 @@ class _RebasesIntoRed(WorktreeSandbox):
         return "rebased"
 
 
-def _parked_after_a_rebase(repo, tmp_path, *, gate: str = PYTEST, breaks: bool = True):
+def _parked_after_a_rebase(repo, tmp_path, *, gate: str = PYTEST, breaks: bool = True,
+                           security: str = "true"):
     ticket = _ticket()
     events = InMemoryEventSink()
     sandbox = _RebasesIntoRed(root=tmp_path / "wt", breaks=breaks)
-    runner = spine._runner(repo, spine.FakeTracker(ticket), Manifest(validate={"test": gate}),
+    runner = spine._runner(repo, spine.FakeTracker(ticket),
+                           Manifest(validate={"test": gate, "security": security}),
                            tmp_path, sandbox=sandbox, events=events)
     branch = "beeverforge/9"
     ws = sandbox.prepare(repo_path=repo, base_branch="main", branch=branch)
@@ -482,6 +559,19 @@ def test_the_park_after_a_rebase_of_a_gate_that_could_not_run_is_the_projects_ca
 
     assert held is not None and held.state is JobState.ON_HOLD, held and held.note
     assert "a gate could not run" in held.note, held.note
+    assert held.hold_cause == PROJECT and _read_by_the_job(held) == PROJECT
+
+
+def test_the_park_after_a_rebase_names_a_failing_gate_beside_one_that_could_not_run(
+        repo, tmp_path):
+    held, _ = _parked_after_a_rebase(
+        repo, tmp_path, security="beeverforge-not-a-real-tool-1354 scan .")
+
+    assert held is not None and held.state is JobState.ON_HOLD, held and held.note
+    assert "a gate could not run" in held.note, held.note
+    assert "`test`" in held.note.split("\n\n")[0], held.note
+    assert "`test` exited 1" in held.note, held.note
+    assert "tests/test_feature.py::test_the_value" in held.note, held.note
     assert held.hold_cause == PROJECT and _read_by_the_job(held) == PROJECT
 
 

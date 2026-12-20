@@ -316,6 +316,40 @@ def test_a_conflict_resolved_but_red_pushes_nothing_and_holds_naming_the_gate(tm
     assert box.at_the_end == {"status": "", "head": box.tip_before_the_merge, "merging": ""}
 
 
+def test_a_conflict_resolved_and_a_failing_gate_beside_one_that_could_not_run_names_its_tests(
+        tmp_path, world):
+    class WithAScanner(Builder):
+        def execute(self, *, sandbox, workspace, context):
+            out = super().execute(sandbox=sandbox, workspace=workspace, context=context)
+            tool = workspace.path / "scanner"
+            tool.write_text("#!/bin/sh\nexit 0\n")
+            tool.chmod(0o755)
+            return out
+
+    def resolves_and_removes_the_scanner(ws, box):
+        resolves(ws, box)
+        (ws.path / "scanner").unlink(missing_ok=True)
+
+    red_test = ("! grep -q 'ALPHA = 110' shared.py || { "
+                "printf 'FAILED tests/test_x.py::test_y - assert 1 == 2\\n"
+                "1 failed in 0.01s\\n'; exit 1; }")
+    runner, box, forge, tracker, origin = the_job(
+        tmp_path, world, base_files={"shared.py": THE_BASES},
+        builder=WithAScanner([resolves_and_removes_the_scanner]),
+        validate={"test": red_test, "security": "./scanner"})
+
+    result = runner.run("#41")
+
+    assert _held(result) and not forge.merged
+    assert "the conflict was resolved and merged, and the gates then failed" in result.note
+    assert "a gate could not run" in result.note, result.note
+    assert "`test` exited 1" in result.note, result.note
+    assert "tests/test_x.py::test_y" in result.note, result.note
+    assert result.hold_cause == PROJECT
+    assert box.pushed_tips == [box.tip_before_the_merge]
+    assert _branch_tip(origin) == box.tip_before_the_merge
+
+
 def test_a_conflict_resolved_and_a_gate_that_could_not_run_is_the_projects_cause(tmp_path, world):
     class WithAScanner(Builder):
         def execute(self, *, sandbox, workspace, context):
