@@ -139,7 +139,11 @@ MUTATIONS = [
      "        return target, _common_dir(workspace.path), None if"),
 
     ("a worktree box whose git directory could not be read at prepare pushes with none", BOX,
-     "        if self._git_dir is None:\n", "        if False:\n"),
+     # RE-PINNED 2026-12-19 (#400): the fetch before a job asks the same question
+     "        if self._git_dir is None:\n            raise RuntimeError(\n"
+     "                f\"push failed: the git directory",
+     "        if False:\n            raise RuntimeError(\n"
+     "                f\"push failed: the git directory"),
 
     ("the container box reads whatever the clone's `.git` now names", CONTAINER,
      "            if git_dir.is_symlink() or not git_dir.is_dir():\n",

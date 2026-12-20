@@ -217,7 +217,7 @@ def test_a_foreign_repository_is_proven_under_its_own_key_once(world, monkeypatc
     monkeypatch.setattr(world.acts, "_is_default_repo_for_test", None, raising=False)
     monkeypatch.setattr("beeverforge.runtime.card_repo._is_default_repo", lambda p, r: False)
     monkeypatch.setattr(bp, "gate_reason",
-                        lambda p, *, sandbox, repo="": None if not repo else EXPIRED)
+                        lambda p, *, sandbox, repo="", may_recheck=False: None if not repo else EXPIRED)
     monkeypatch.setattr(bp, "foreign_proofs_recorded", lambda p: True)
     monkeypatch.setattr(world.acts, "_taken_out_for_its_repository", lambda *a: False)
 

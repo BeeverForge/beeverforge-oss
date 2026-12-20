@@ -44,14 +44,16 @@ MUTATIONS = [
      TEST + "::test_a_feed_the_restore_went_on_without_is_not_why_the_command_failed"),
 
     ("the setup is not run", PROVE,
-     "        return _setup_station(setup, image, lambda cmd, label: p.run_in_box(cmd),\n",
-     "        return _setup_station([], image, lambda cmd, label: p.run_in_box(cmd),\n", RUNS),
+     "        ran = _setup_with_its_credential(p, setup, image, lambda cmd, label: "
+     "p.run_in_box(cmd))\n",
+     "        ran = _setup_with_its_credential(p, [], image, lambda cmd, label: "
+     "p.run_in_box(cmd))\n", RUNS),
     ("a project with no setup is told its restore passed", PROVE,
      "        if not setup:\n            return None\n", "",
      TEST + "::test_a_project_with_no_setup_is_not_told_its_restore_passed"),
     ("a box that does not start is the restore's failure", PROVE,
      "        if rc != 0:\n            return _box_did_not_start(p, out)\n"
-     "        return _setup_station(", "        return _setup_station(",
+     "        ran = _setup_with_its_credential(", "        ran = _setup_with_its_credential(",
      TEST + "::test_a_box_that_does_not_start_is_not_the_restore_s_failure"),
     ("the check runs the setup for whoever did not ask", READY,
      "        restore=(lambda: box_prove.restore(project)) if restore else None,\n",

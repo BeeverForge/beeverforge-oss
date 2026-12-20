@@ -418,6 +418,39 @@ equal the open PRs, which keeps "what's in flight" readable at a glance:
 gh api -X PATCH repos/<owner>/<repo> -f delete_branch_on_merge=true
 ```
 
+## What the factory can do on each forge
+
+A forge's adapter declares what it can do beyond opening and merging a pull request, and the factory
+asks for nothing that is not declared. `beeverforge doctor` prints what is missing for a project on its
+`forge_limits` line, with a note when the project's manifest asks for something on that list. A card
+that stops because of one of them says which. A local repository has no pipeline and no rules, so for
+its gates and its runs the answer is that there are none.
+
+| The factory can … | GitHub | Azure DevOps | a local repository | without it |
+|---|---|---|---|---|
+| list the checks a branch requires before a pull request is open | yes | yes | yes | a check that only a person can settle is first met by a card |
+| merge a change on the pass of the check `merge_verified_by` names | yes | no | no | a change whose review could not verify it waits for a person |
+| read what a failing check reported | yes | no | no | a failing one stops the card for a person, who reads it on the forge |
+| run a failed build again | yes | yes | no | an agent is sent to repair it, and a person runs it again on the forge when no change to the code settles it |
+| run a review check again | yes | no | no | a person runs it again on the forge |
+| read the review comments on a pull request | yes | yes | no | a person says what to change with `adjust` |
+| reply to a review thread or resolve it | yes | no | no | where every conversation must be resolved before a merge, a person resolves them |
+| read who merged or closed a pull request | yes | yes | no | the card says that it ended and names nobody |
+| show a pull request's reviews and why its merge was refused on the panel | no | no | yes | the pull request's own page on the forge shows them |
+| claim a card so that no other deployment starts it | yes | yes | yes | `shared_board` is refused, and one deployment works the board |
+| release the claim a stopped job left on a card | yes | yes | yes | a person deletes the claim on the forge |
+| list the files a pull request changed | yes | yes | yes | a delivery is announced without them |
+| link to a file as it is at one commit | yes | yes | no | a delivered document is named without a link |
+| read the runs of a deployment pipeline, or why one failed | yes | yes | yes | only the run of the merge commit itself is watched, and a failure is told without its log |
+| list what a pipeline run published | yes | yes | no | a criterion that waits for a published artefact is left for a person to confirm |
+| read how each test of a pipeline run came out | yes | yes | no | the evidence of a card's tests is asked of a person |
+| list a repository's merged pull requests for the published delivery record | yes | yes | no | that part of the record says it is not available |
+| list a repository's releases for the published delivery record | yes | no | no | that part of the record says it is not available |
+| create a repository | yes | yes | yes | a person creates the context repository and names it |
+| read what protects a branch | yes | yes | no | `beeverforge certify` reports it as unknown, which is not a pass |
+| read what its own credential is granted | yes | no | no | `beeverforge certify` reports it as unknown, which is not a pass |
+| list the published releases of the platform | yes | no | no | `beeverforge certify` reports the newest release as unknown |
+
 ## Ticket format
 
 Tickets are GitHub Issues. The body uses optional YAML front-matter + markdown

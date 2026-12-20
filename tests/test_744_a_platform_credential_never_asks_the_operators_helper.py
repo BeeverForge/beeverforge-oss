@@ -50,6 +50,9 @@ def helper(tmp_path, monkeypatch) -> Path:
     config.write_text((f"[include]\n\tpath = {suites}\n" if suites else "")
                       + f"[credential]\n\thelper = !sh '{script}'\n")
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(config))
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", "credential.helper")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", f"!sh '{script}'")
     return record
 
 

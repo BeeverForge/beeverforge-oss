@@ -54,9 +54,11 @@ from beeverforge.contracts.checks import (
     decide,
     declares_no_checks,
     for_the_history,
+    reads_findings,
     tell_declared_checks,
 )
 from beeverforge.contracts.checks import read as read_checks
+from beeverforge.contracts.forge_capabilities import asked, can, cannot
 from beeverforge.contracts.refs import (
     SPLIT_CHILD_MARK,
     canonical_ref,
@@ -1320,7 +1322,7 @@ async def _what_each_card_touches_on_a_serial_path(
             pr, _ = await asyncio.wait_for(
                 asyncio.to_thread(job_branch.pull_request_of, project, ref.lstrip("#"), forge),
                 timeout=30)
-            if pr and callable(getattr(forge, "changed_files", None)):
+            if pr and can(forge, "changed_files"):
                 step = "files"
                 changed = await asyncio.wait_for(
                     asyncio.to_thread(changed_files_of, forge, pr=str(pr)), timeout=60)
@@ -1712,6 +1714,47 @@ _REFS_LOOKED_UP = 8
 _WORDS_READ = 30
 
 
+def _unmeetable_criterion(ticket) -> str | None:
+    """The sentence for the first criterion of `ticket` no pass can produce; None when all can."""
+    from beeverforge.orchestrator.unmeetable import said, unmeetable
+
+    for number, criterion in enumerate(getattr(ticket, "acceptance_criteria", None) or [], 1):
+        text = getattr(criterion, "text", criterion)
+        why = unmeetable(text)
+        if why:
+            return said(number, why, text)
+    return None
+
+
+def _unmeetable_child(children: list) -> str:
+    """Why a split child asks for what no pass can produce, naming it; "" when all can be met."""
+    from beeverforge.orchestrator.unmeetable import said, unmeetable
+
+    def said_texts(value):
+        if isinstance(value, str):
+            for line in value.splitlines():
+                yield line.strip()
+        elif isinstance(value, (list, tuple)):
+            for entry in value:
+                yield str(entry)
+        elif value is not None:
+            yield str(value)
+
+    for i, child in enumerate(children):
+        if not isinstance(child, dict):
+            continue
+        title = str(child.get("title") or f"child {i + 1}").strip()[:80]
+        for key in ("criteria", "upgrade", "failure_paths", "real_conditions", "release_note",
+                    "leftovers"):
+            # numbered within its own list, so the number names an entry a person can find
+            what = "criterion" if key == "criteria" else f"`{key}` entry"
+            for number, text in enumerate((t for t in said_texts(child.get(key)) if t), 1):
+                why = unmeetable(text)
+                if why:
+                    return f"{title!r} — {said(number, why, text, what=what)}"
+    return ""
+
+
 def _do_preflight(inp: PreflightInput) -> PreflightVerdict:
     """THE PRE-FLIGHT, BEFORE THE LANE (ready-before-the-lane): every start door asks it before a
     job exists (`runtime/ready.py::before_the_lane`), and a card it does not verify never takes a
@@ -1985,6 +2028,19 @@ def _do_preflight(inp: PreflightInput) -> PreflightVerdict:
             _route_not_ready(project, tracker, ticket, missing, had.said, _lang, reach.commits)
         return PreflightVerdict(verdict="not_ready", reasons=had.said, kind=had.kind,
                                 cause=had.cause, missing=list(had.missing))
+
+    # ── 2b. A CRITERION NO PASS CAN PRODUCE: STOP IT BEFORE IT IS SIZED ────────────────────────
+    # Holds even in shadow: the card's own words ask for a result no run can produce, so every
+    # pass would end held. Already-ready cards answered in step 2, and are not judged again.
+    if getattr(manifest.preflight, "unmeetable_criteria", "on") != "off":
+        why = _unmeetable_criterion(ticket)
+        if why:
+            activity.logger.warning("BEEVERFORGE_UNMEETABLE_CRITERION %s %s — %s",
+                                    inp.project, ticket.id, why)
+            _pf_emit(events, inp.project, inp.issue, "note", f"not ready — {why}",
+                     verdict="not_ready")
+            _return_unready(project, tracker, ticket, why, _lang)
+            return PreflightVerdict(verdict="not_ready", reasons=why)
 
     # ── 3. THE CONTRACT: deterministic, before any model ──────────────────────────────────────
     found: dict = {}
@@ -3199,6 +3255,26 @@ def _split_refused(why: str) -> ApplicationError:
                             non_retryable=True)
 
 
+def _refuse_a_split(events, project_name: str, issue: str, parent_ref: str, refused: str) -> None:
+    """Refuse a proposed split before anything is written, naming why, and stop the activity."""
+    activity.logger.warning("BEEVERFORGE_SPLIT_REFUSED %s — %s", parent_ref, refused[:300])
+    _pf_emit(events, project_name, issue, "note", f"split refused: {refused[:300]}")
+    raise _split_refused(refused)
+
+
+def _the_split_policy_manifest(project, issue):
+    """The project's manifest for a split: read from the registry's path when that is a checkout,
+    else from the worker's own synced clone (on the worker the registry path names no directory)."""
+    from beeverforge.loader import load_manifest  # local: the tests' patch seam
+
+    try:
+        return load_manifest(project)
+    except FileNotFoundError:
+        # a placeholder path names no checkout on this worker: read the synced clone instead
+        repo, _ = _ref_repo(project, issue)
+        return _worker_checkout(project, repo)[1]
+
+
 def _do_split(inp: SplitInput) -> str:
     """Create the children, LINK them to the parent natively, and close it. IDEMPOTENT on two
     levels: (1) DECISION — if the tracker already records native children for this parent, the
@@ -3227,8 +3303,10 @@ def _do_split(inp: SplitInput) -> str:
     tracker = _tracker_for(project)
     events = journal_for(None, live=True)  # live split feed → panel (same card as the sizing)
     try:
-        from beeverforge.loader import load_manifest  # local: the tests' patch seam
-        to_todo = load_manifest(project).split_to_todo
+        manifest = _the_split_policy_manifest(project, inp.issue)
+        to_todo = manifest.split_to_todo
+        check_unmeetable = getattr(getattr(manifest, "preflight", None),
+                                   "unmeetable_criteria", "on") != "off"
     except Exception as exc:  # noqa: BLE001 — config trouble → the safe default (autonomous flow)
         # THIS DEFAULT SPENDS MONEY: the children go straight to TO-DO and the poller picks them
         # up, on a project that may have asked for Backlog. Autonomy is the right default, and a
@@ -3237,6 +3315,7 @@ def _do_split(inp: SplitInput) -> str:
             "could not read %s's split policy (%s) — sending the children straight to TO-DO",
             inp.project, str(exc)[:120])
         to_todo = True
+        check_unmeetable = True
     parent_ref = f"#{inp.issue.lstrip('#')}"
     n = len(inp.children)
 
@@ -3280,6 +3359,10 @@ def _do_split(inp: SplitInput) -> str:
     # BEFORE anything is written, so a refusal leaves nothing half-made: the workflow parks the
     # card with this sentence, and a retry finds the same thing to refuse (non-retryable).
     children = list(inp.children)
+    if check_unmeetable:
+        refused = _unmeetable_child(children)
+        if refused:
+            _refuse_a_split(events, inp.project, inp.issue, parent_ref, refused)
     if inp.child_criteria_required:
         refused = child_criteria.refusal(children)
         if refused:
@@ -4239,9 +4322,9 @@ async def pr_ended_by(inp: MergeCheckInput) -> dict:
     from beeverforge.credentials import bot_identity
 
     forge = _forge_for(ProjectRegistry().get(inp.project))
-    ask = getattr(forge, "pr_ended_by", None)
+    ask = asked(forge, "pr_ended_by")
     who = ""
-    if callable(ask):
+    if ask is not None:
         try:
             who = str(await asyncio.to_thread(lambda: ask(pr=inp.pr_url)) or "").strip()
         except Exception as exc:  # noqa: BLE001 — a name is a courtesy, never the ending's condition
@@ -5245,7 +5328,7 @@ def _forge_reading_declared_checks(project, pr_url: str):
     ONLY A FORGE THAT CAN READ FINDINGS (`check_findings_why`) IS TOLD: the others answer `""` for
     a declared check, so the decision stays an ask without a checkout being synced for it."""
     forge = _forge_for(project)
-    if not callable(getattr(type(forge), "check_findings_why", None)):
+    if not reads_findings(forge):
         return forge  # a forge that cannot read findings has nothing to be told (and no clone)
     try:
         import re as _re
@@ -5309,7 +5392,7 @@ async def rerun_declared_check(inp: RerunCheckInput) -> str:
                                     str(exc)[:160])
             return f"'{inp.name}' could not be re-run ({scrubbed(str(exc))[:160]})"
         if reran is None:
-            return f"this forge has no re-run for '{inp.name}'"
+            return f"this forge has no re-run for '{inp.name}': {cannot(forge, 'rerun_check')}"
         if isinstance(reran, RerunRefused):
             return f"the forge refused to re-run '{inp.name}': {scrubbed(str(reran))[:240]}"
         if not reran:  # `Reran` is a list: empty is nothing re-run, whatever its `left`
@@ -5407,7 +5490,7 @@ def _rerun_what_the_change_does_not_touch(project, inp: CiRepairInput, repo: str
     from beeverforge.adapters.forge.base import RerunRefused, rerun_failed_of
 
     forge = _forge_for(project)
-    if not callable(getattr(forge, "rerun_failed", None)) or inp.attempt != 1:
+    if not can(forge, "rerun_failed") or inp.attempt != 1:
         return None
     try:
         diff = forge.pr_diff(pr=inp.pr_url, repo=repo)
@@ -6920,7 +7003,7 @@ async def scan_todo(inp: ScanInput) -> list[str]:
         try:
             return await asyncio.wait_for(
                 asyncio.to_thread(
-                    lambda: gate_reason(project, sandbox=default_sandbox(),
+                    lambda: gate_reason(project, sandbox=default_sandbox(), may_recheck=True,
                                         **({"repo": repo} if repo else {}))),
                 timeout=60)
         except Exception as exc:  # noqa: BLE001 — undecided (incl. timeout) is its own verdict
@@ -9879,7 +9962,7 @@ def _do_onboard(inp: OnboardInput, abandoned=None) -> dict:
         project, repos=onboard.repositories(project, inp.sources), with_preview=inp.with_preview,
         sandbox=inp.sandbox, skip_context=inp.skip_context,
         create_context=onboard.through_product_init(by), open_preview=previews_opened_as(by),
-        abandoned=abandoned)
+        abandoned=abandoned, approved_by=by.display or by.id, resume=inp.resume)
     activity.logger.info("BEEVERFORGE_ONBOARD %s: %s", inp.project, document["detail"])
     return document
 

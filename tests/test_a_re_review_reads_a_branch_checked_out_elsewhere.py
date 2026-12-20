@@ -143,7 +143,7 @@ def test_a_failed_base_read_on_the_tip_keeps_the_persons_branch(hosted, monkeypa
     real = worktree_box._run
 
     def _run(cmd, **kw):
-        if "fetch" in cmd and "refs/heads/main" in cmd:
+        if "fetch" in cmd and any(word.startswith("+refs/heads/main:") for word in cmd):
             return 128, "fatal: unable to access the forge"
         return real(cmd, **kw)
 

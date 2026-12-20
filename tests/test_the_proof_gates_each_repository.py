@@ -167,7 +167,7 @@ def test_scan_todo_holds_ONLY_the_foreign_card_and_admits_the_default(monkeypatc
     monkeypatch.setattr(acts, "_tracker_for", lambda p: _Tracker())
     monkeypatch.setattr("beeverforge.credentials.tracker_token_for", lambda p: "tok")
 
-    def _gate(project, *, sandbox, repo=""):
+    def _gate(project, *, sandbox, repo="", may_recheck=False):
         return None if not repo else "the box for acme/web has never been proven — run …"
 
     monkeypatch.setattr("beeverforge.box_prove.gate_reason", _gate)
@@ -230,7 +230,7 @@ def test_scan_todo_a_stale_default_proof_does_not_hold_the_proven_foreign_repo(m
     monkeypatch.setattr(acts, "_tracker_for", lambda p: _Tracker())
     monkeypatch.setattr("beeverforge.credentials.tracker_token_for", lambda p: "tok")
 
-    def _gate(project, *, sandbox, repo=""):
+    def _gate(project, *, sandbox, repo="", may_recheck=False):
         return None if repo else "the image changed — run `beeverforge box prove dsk`"
 
     monkeypatch.setattr("beeverforge.box_prove.gate_reason", _gate)

@@ -28,7 +28,7 @@ import logging
 import re
 import uuid
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from datetime import timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -12813,7 +12813,8 @@ def previews_opened_as(by: Actor):
 
 
 async def _onboard(*, project: str, by: Actor, sources: object = None, with_preview: bool = False,
-                   sandbox: str = "", skip_context: bool = False) -> Outcome:
+                   sandbox: str = "", skip_context: bool = False,
+                   estimate: bool = False, resume: bool = False) -> Outcome:
     """Onboard a project's repositories — `beeverforge onboard` as a row (#237).
 
     Per repository, the registry's own and every one of `sources`: clone and read it, propose its
@@ -12830,6 +12831,14 @@ async def _onboard(*, project: str, by: Actor, sources: object = None, with_prev
     are far longer than a request may be held open. Either way every step is journaled, where
     `/api/jobs/<project>/onboard/events` reads it, each event stamped with its run's own mark
     (`data.run`): the journal keeps every onboarding the project had, under the one handle.
+
+    `estimate` STARTS NOTHING (#215): it answers the repositories and what the agent passes may
+    cost, for a person to read before they ask. The ask itself is the consent, as it was, and the
+    run records who gave it beside that estimate. Anything but true or false is refused before
+    this runs (`_check_params`): a word read as false would start the spending it asked about.
+
+    `resume` GOES ON FROM WHAT AN EARLIER RUN LEFT OPEN: what has its pull request open is skipped
+    and named in `data.skipped`, where a plain second ask proves and backfills it again.
 
     ONE FLIGHT PER PROJECT (`onboard.workflow_id`): a second ask while one runs is refused by the
     engine as already started, and this answers the same handle, `joined`. Asked again once it has
@@ -12867,12 +12876,22 @@ async def _onboard(*, project: str, by: Actor, sources: object = None, with_prev
         return refused(INVALID, f"{found.name} names no repository in its registry entry and no "
                                 f"source was given — there is nothing to onboard. Nothing was "
                                 f"done.", project=found.name)
+    if estimate:
+        costs = await asyncio.to_thread(onboard.agent_cost, found, repos,
+                                        skip_context=skip_context is True, resume=resume)
+        return done(f"onboarding {found.name} opens a pull request on: {', '.join(repos)}. The "
+                    f"agent passes: {costs.sentence()}. Nothing was started.",
+                    project=found.name, state=onboard.ESTIMATED, handle=None, joined=False,
+                    repositories=repos, expected={**asdict(costs),
+                                                  "said": costs.sentence()},
+                    repos=None, context=None, run=None)
     box_kind = (sandbox or "").strip().lower() or default_sandbox()
     if onboard.here() is not None:
         document = await asyncio.to_thread(
             onboard.onboard_the_product, found, repos=repos, with_preview=with_preview is True,
             sandbox=box_kind, skip_context=skip_context is True,
-            create_context=onboard.through_product_init(by), open_preview=previews_opened_as(by))
+            create_context=onboard.through_product_init(by), open_preview=previews_opened_as(by),
+            approved_by=by.display or by.id, resume=resume)
         return done(document["detail"], state=onboard.ONBOARDED, handle=None, joined=False,
                     repositories=repos, **document)
     # A BOX THE WORKER CANNOT PROVE IN IS REFUSED HERE, as `box_prove` refuses it: every repository
@@ -12898,7 +12917,7 @@ async def _onboard(*, project: str, by: Actor, sources: object = None, with_prev
         await client.start_workflow(
             "OnboardWorkflow",
             OnboardInput(project=found.name, sources=repos, with_preview=with_preview is True,
-                         sandbox=box_kind, skip_context=skip_context is True,
+                         sandbox=box_kind, skip_context=skip_context is True, resume=resume,
                          asked_by=by.id, display=by.display, via=by.via,
                          scopes=None if by.scopes is None else sorted(by.scopes)),
             id=handle, task_queue=TASK_QUEUE, execution_timeout=onboard.ONBOARD_FLIGHT)
@@ -14542,8 +14561,8 @@ def _the_context_step(name: str) -> dict | None:
     seed that failed once is finished by the next run (review of #106). A failure is said and
     never raised: the registration before it is worth keeping. Moved from `beeverforge project
     init` with the command (#741)."""
-    from beeverforge.adapters.forge.base import RepositoryCreatingForge
     from beeverforge.adapters.forge.registry import build_forge
+    from beeverforge.contracts.forge_capabilities import can
     from beeverforge.product.onboard import seed_context_repository
     from beeverforge.registry import ProjectRegistry
 
@@ -14551,7 +14570,7 @@ def _the_context_step(name: str) -> dict | None:
     try:
         project = ProjectRegistry().get(name)
         forge = build_forge(project)
-        if not isinstance(forge, RepositoryCreatingForge):
+        if not can(forge, "create_repository"):
             return None
         created, where = seed_context_repository(project, docs, sources=[name])
         there = where or forge.clone_url(docs)
@@ -16944,7 +16963,7 @@ CATALOG: dict[str, ActionSpec] = {
             run=_onboard,
             refuses=(INVALID, NOT_FOUND, UNAVAILABLE, FAILED),
             required=("project",),
-            optional=("sources", "with_preview", "sandbox", "skip_context"),
+            optional=("sources", "with_preview", "sandbox", "skip_context", "estimate", "resume"),
             params={"sources": "the product's other repositories, comma-separated, each named as "
                                "this project's forge names one — the registry's own is always "
                                "included",
@@ -16953,7 +16972,11 @@ CATALOG: dict[str, ActionSpec] = {
                     "sandbox": "which box proves each repository — default: the one this "
                                "deployment runs",
                     "skip_context": "only the source repositories — leave the context "
-                                    "repository and its backfill for later"},
+                                    "repository and its backfill for later",
+                    "estimate": "start nothing — answer the repositories and what the agent "
+                                "passes may cost",
+                    "resume": "skip each repository whose onboarding pull request is open, and "
+                              "the backfill when the context's is"},
         ),
         ActionSpec(
             name="onboard_status",

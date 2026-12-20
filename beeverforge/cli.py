@@ -2326,8 +2326,13 @@ def onboard_cmd(
     with_preview: bool = typer.Option(False, "--with-preview",
                                       help="Also propose how each repository is previewed — its "
                                            "own pull request, after the manifest's"),
+    resume: bool = typer.Option(False, "--resume",
+                                help="Go on from an onboarding that stopped: skip, and name, what "
+                                     "already has its pull request open"),
     yes: bool = typer.Option(False, "--yes",
-                             help="Required: this opens pull requests on YOUR repositories"),
+                             help="Required: this opens pull requests on YOUR repositories, and "
+                                  "its agent passes cost money. Without it, both are said and "
+                                  "nothing starts"),
 ) -> None:
     """First-time setup, done where the factory lives — one command, every repository.
 
@@ -2353,7 +2358,16 @@ def onboard_cmd(
                    f"given — there is nothing to onboard")
         raise typer.Exit(2)
     if not yes:
-        typer.echo(f"This will open a pull request on: {', '.join(repos)} — re-run with --yes.")
+        asked = _perform("onboard", project=name, sources=list(source or []),
+                         skip_context=skip_context, resume=resume, estimate=True)
+        if not asked.ok:
+            typer.echo(f"✗ {asked.message}")
+            raise typer.Exit(2)
+        typer.echo(f"This will open a pull request on: {', '.join(repos)}"
+                   + (" — not where one is already open: `--resume` leaves those alone"
+                      if resume else ""))
+        typer.echo(f"The agent passes: {asked.data['expected']['said']}")
+        typer.echo("Nothing was started — re-run with --yes to approve both.")
         raise typer.Exit(2)
 
     def _stage(kind: str, text: str) -> None:
@@ -2370,7 +2384,7 @@ def onboard_cmd(
     with onboard.in_this_shell(_stage):
         outcome = _perform("onboard", project=name, sources=list(source or []),
                            sandbox=_box_kind(sandbox), with_preview=with_preview,
-                           skip_context=skip_context)
+                           skip_context=skip_context, resume=resume)
     if not outcome.ok:
         typer.echo(f"✗ {outcome.message}")
         raise typer.Exit(2 if outcome.code in (INVALID, NOT_FOUND) else 1)
@@ -2403,6 +2417,10 @@ def onboard_cmd(
         else:
             typer.echo(f"  ✗ {docs_repo or 'context':<30} {context_outcome['detail']}")
             failed = True
+    if (outcome.data.get("spend") or {}).get("passes"):
+        from beeverforge.onboarding.spend import summed
+
+        typer.echo(f"  in total: {summed(outcome.data['spend'])}")
     for line in _handover_lines(name, proposed=bool(outcome.data.get("proposed"))):
         typer.echo(line)
     if failed:
@@ -2691,6 +2709,11 @@ def autonomy_cmd(
 
     Writes nothing and spends nothing. Beside the yield: the code-writing passes per card, how
     many repair passes each card took, and why cards parked, classified from the recorded note.
+    Beside them, `lane_history` reads the repository's history for what a second and a third lane
+    would have given (`observability/lane_history.py::reading`): how many neighbouring pairs of
+    changes share a file, how often a second lane would have waited and how often a third one
+    would have, with hot paths left out too. A short or unreadable history says so and is never an
+    error; no factory path reads it and a project with one lane runs as before.
 
     THE SECOND TRANSPORT, like `floor`: this and the cost dashboard's `autonomy` block are one
     function's answer over the same rows (`observability/autonomy.py`), so `--json` is that block.
@@ -2700,11 +2723,13 @@ def autonomy_cmd(
     from datetime import UTC, datetime, timedelta
 
     from beeverforge.api.metrics_view import scan_all_or_raise
+    from beeverforge.observability import lane_history
     from beeverforge.observability.autonomy import autonomy, unread
     from beeverforge.observability.query import StoreUnreadable
 
     try:
-        language = getattr(ProjectRegistry().get(project), "language", None)
+        found = ProjectRegistry().get(project)
+        language = getattr(found, "language", None)
     except KeyError:
         typer.echo(f"✗ no project named {project!r} — `beeverforge project list` shows what this "
                    f"deployment drives (and remember the worker has its own registry)", err=True)
@@ -2721,7 +2746,8 @@ def autonomy_cmd(
         typer.echo(f"✗ {unread(project, exc, language=language)['said']['headline']}", err=True)
         raise typer.Exit(2) from None
     since = datetime.now(UTC) - timedelta(days=days) if days else None
-    block = autonomy(records, project, since=since, language=language)
+    block = autonomy(records, project, since=since, language=language,
+                     lane_history=lane_history.reading(found, language=language))
     if as_json:
         typer.echo(_json.dumps(block, indent=2, ensure_ascii=False))
         return
@@ -2737,6 +2763,13 @@ def autonomy_cmd(
     typer.echo(f"  {said['parks']}")
     for cause, n in block["park_reasons"].items():
         typer.echo(f"    {said['causes'].get(cause, cause):<44} {n}")
+    reading = block.get("lane_history")
+    if reading:
+        rs = reading["said"]
+        typer.echo(f"  {rs['title']}")
+        for line in (rs["headline"], rs["second"], rs["third"], rs["hot"], rs["without_hot"]):
+            if line:
+                typer.echo(f"    {line}")
 
 
 # #266: the upgrade in place of a 0.7 compose deployment (`onboarding/upgrade_from_openfactory.py`).
@@ -4498,7 +4531,7 @@ def poll(
     from beeverforge.box_prove import gate_reason
     from beeverforge.runtime.card_repo import _is_default_repo, _ref_repo
 
-    default_held = gate_reason(project, sandbox=box)
+    default_held = gate_reason(project, sandbox=box, may_recheck=True)
     held_by_repo: dict[str, str | None] = {}
     started = 0
     for num in queue:
@@ -4507,7 +4540,8 @@ def poll(
             held = default_held
         else:
             if card_repo not in held_by_repo:
-                held_by_repo[card_repo] = gate_reason(project, sandbox=box, repo=card_repo)
+                held_by_repo[card_repo] = gate_reason(project, sandbox=box, repo=card_repo,
+                                                     may_recheck=True)
             held = held_by_repo[card_repo]
         if held:
             typer.echo(f"  #{num} held — {held}")

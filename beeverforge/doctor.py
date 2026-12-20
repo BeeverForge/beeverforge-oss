@@ -610,6 +610,9 @@ class Probes:
     #: `unsupported`, `forge/base.claims_of`) and what the forge is called (#749). `(False, "", "")`
     #: when off: nothing is built. None = an older Probes; the lines are not printed.
     shared_board: Callable[[], tuple[bool, str, str]] | None = None
+    #: `(the forge's name, the capabilities it does not offer, whether its adapter declares them)`
+    #: (`contracts/forge_capabilities.py`, #1299). None = an older Probes; the check is skipped.
+    forge_limits: Callable[[], tuple[str, list[str], bool]] | None = None
     #: The cards whose claim the worker's deployment holds with NO JOB RUNNING (#750) — `[]` when
     #: every claim has its job, None when that could not be told (no worker answered its id, the
     #: engine or the forge did not answer). Asked only when `shared_board` is on. None = an older
@@ -736,6 +739,8 @@ def diagnose(probes: Probes) -> Report:
             "api_budget", lambda: _api_budget(probes, pickup_held=_pickup_is_held(probes, gate))))
     findings.extend([
         _guarded("forge_access", lambda: _forge(probes)),
+        *([_guarded("forge_limits", lambda: _forge_limits(probes))]
+          if probes.forge_limits else []),
         # The forge credential's SCOPE, so it reads beside its presence (#743).
         *([_guarded(INSTALLATION_SCOPE, lambda: _installation_scope(probes))]
           if probes.installation_scope else []),
@@ -2230,6 +2235,39 @@ def _deployment(p: Probes) -> Finding:
     return Finding("deployment", True, f"this deployment's worker is {named} ({source})")
 
 
+def _forge_limits(p: Probes) -> Finding:
+    """What the factory cannot do on this project's forge, before a card finds out (#1299). Read
+    off the adapter's own table, which makes no call, so it is never a failure. A NOTE, which the
+    closing verdict repeats, when the project's manifest asks for something on the list."""
+    from beeverforge.contracts.forge_capabilities import CAPABILITIES
+
+    try:
+        forge, missing, declared = p.forge_limits() if p.forge_limits else ("", [], True)
+    except Exception as exc:  # noqa: BLE001 — a forge that cannot be built is `forge_access`'s
+        return Finding("forge_limits", True,
+                       f"not read: the project's forge could not be built ({str(exc)[:160]})")
+    said = (f"on {forge} the factory cannot: "
+            + "; ".join(CAPABILITIES[name].what for name in missing)
+            if missing else f"on {forge} the factory can do everything it knows how to do")
+    if not declared:
+        said += " (read off the adapter's methods: it declares no `capabilities`)"
+    try:
+        manifest = p.manifest()
+    except Exception as exc:  # noqa: BLE001 — a missing manifest is its own finding
+        log.debug("manifest unreadable while judging the forge's limits (%s)", str(exc)[:160])
+        manifest = None
+    wanted = {
+        "named_check": (getattr(manifest, "merge_policy", "") == "auto"
+                        and bool(getattr(manifest, "merge_verified_by", None))),
+        "check_findings": any(getattr(c, "findings", "") == "comment" for c in
+                              (getattr(manifest, "checks", None) or {}).values()),
+    }
+    asked_for = [CAPABILITIES[name] for name in missing if wanted.get(name)]
+    return Finding("forge_limits", True, said, note="; ".join(
+        f"this project's manifest asks the factory to {c.what}, which {forge} does not offer: "
+        f"{c.instead}" for c in asked_for))
+
+
 def _shared_board(p: Probes) -> Finding:
     """Whether the project shares its board with another deployment, and whether its forge can
     keep them off one card (#749). REFUSED, naming why, for a forge that reports claims:
@@ -3390,6 +3428,15 @@ def probes_for(project) -> Probes:
             # permission, and "there is no PR #1 in this project" is a fine answer to it.
             return True, using
 
+    def _forge_limits_probe() -> tuple[str, list[str], bool]:
+        """Read off the forge's row, which is built and asked nothing."""
+        from beeverforge.adapters.forge.base import display_name
+        from beeverforge.adapters.forge.registry import build_forge
+        from beeverforge.contracts.forge_capabilities import declared, missing
+
+        forge = build_forge(project)
+        return display_name(forge), missing(forge), declared(forge) is not None
+
     def _forge_remedy(what: str) -> str:
         """The forge vendor's own words for `what`, from its credential row. A row that names its
         variable and no remedy still has the variable said to it; any other silence is `""`, and
@@ -4006,6 +4053,7 @@ def probes_for(project) -> Probes:
         open_proposal=_open_proposal,
         forge_reachable=_forge,
         forge_remedy=_forge_remedy,
+        forge_limits=_forge_limits_probe,
         board_columns=_columns,
         pickup_column=_pickup_column,
         board_intake=_intake,

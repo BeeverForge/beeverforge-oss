@@ -49,6 +49,7 @@ from starlette.routing import compile_path
 from beeverforge import __version__, actions, doors, former_names
 from beeverforge.api import read_models
 from beeverforge.api.project_route import AboutItsProject
+from beeverforge.contracts.forge_capabilities import asked
 from beeverforge.contracts.project import Project
 from beeverforge.floor import reading as _floor_reading
 from beeverforge.floor.reading import INTAKE_TTL_S as _INTAKE_TTL_S
@@ -2558,8 +2559,10 @@ def _pr_detail(project, ref: str) -> dict:
         # A READ THAT RAISED IS `None`, NOT `[]` (#298). `[]` is drawn as "no review recorded on
         # this pull request" — a claim about the pull request, made out of a read that never
         # landed, on a page the board's own tick re-reads every few seconds.
-        "events": _ask(lambda: getattr(forge, "pr_events", lambda **_: [])(pr=ref), default=None),
-        "refused": _ask(lambda: getattr(forge, "pr_refusal", lambda **_: "")(pr=ref), default=""),
+        "events": _ask(lambda: (asked(forge, "pr_events") or (lambda **_: []))(pr=ref),
+                       default=None),
+        "refused": _ask(lambda: (asked(forge, "pr_refusal") or (lambda **_: ""))(pr=ref),
+                        default=""),
         # WHETHER THIS PAGE MAY LAND IT ITSELF (ADR-0049 D9). The Merge on a card answers the
         # DURABLE gate — the job is parked inside its merge watch and the engine is holding it —
         # and a pull request that no job is waiting on has no gate to answer: one `beeverforge

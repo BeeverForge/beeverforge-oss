@@ -99,6 +99,8 @@ GREEN_ANSWERS: dict[str, Any] = {
     # The vendor's own remedy is only asked for a forge that is NOT reachable; on this machine it
     # is, so the row says nothing and nothing here reads a registry.
     "forge_remedy": lambda what: "",
+    # a forge whose adapter declares every capability (#1299)
+    "forge_limits": lambda: ("the forge", [], True),
     "board_columns": lambda: ["Backlog", "TO-DO", "In progress", "In review", "Needs Action",
                               "Done"],
     "pickup_column": lambda: "TO-DO",
