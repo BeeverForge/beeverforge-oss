@@ -21,14 +21,15 @@ MODELS = "beeverforge/api/read_models.py"
 MUTATIONS = [
     ("TODAY'S DEFECT: the board's open cards say nothing of who asked", APP,
      '                  "labels": list(s.labels or []), "updated_at": s.updated_at or "",\n'
-     "                  **requester_fields(s.body)}\n",
-     '                  "labels": list(s.labels or []), "updated_at": s.updated_at or ""}\n'),
+     "                  **requester_fields(s.body), **requirement_field(s.body)}\n",
+     '                  "labels": list(s.labels or []), "updated_at": s.updated_at or "",\n'
+     "                  **requirement_field(s.body)}\n"),
 
     ("the cards delivered into Done say nothing of who asked", DONE_READ,
      '                        "labels": list(s.labels or []), "updated_at": s.updated_at or "",\n'
-     "                        **requester_fields(s.body)})\n",
-     '                        "labels": list(s.labels or []), '
-     '"updated_at": s.updated_at or ""})\n'),
+     "                        **requester_fields(s.body), **requirement_field(s.body)})\n",
+     '                        "labels": list(s.labels or []), "updated_at": s.updated_at or "",\n'
+     "                        **requirement_field(s.body)})\n"),
 
     ("the product view's listing says nothing of who asked", CATALOG,
      '                      "opened_by_product": filed_by_the_product_role(s.body or ""),\n'
@@ -36,9 +37,10 @@ MUTATIONS = [
      '                      "opened_by_product": filed_by_the_product_role(s.body or "")}\n'),
 
     ("the requester is read card by card, one tracker call each", APP,
-     "                  **requester_fields(s.body)}\n"
+     "                  **requester_fields(s.body), **requirement_field(s.body)}\n"
      "                 for s in summaries]\n",
-     "                  **requester_fields(getattr(tracker.get_ticket(s.ref), 'raw', ''))}\n"
+     "                  **requester_fields(getattr(tracker.get_ticket(s.ref), 'raw', '')), "
+     "**requirement_field(s.body)}\n"
      "                 for s in summaries]\n"),
 
     ("nobody is written as an empty string", PARSE,
