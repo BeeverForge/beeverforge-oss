@@ -122,7 +122,8 @@ def test_a_sync_during_a_turn_leaves_the_served_tree_and_git_works_in_the_view(w
     wt = world.the_view_worktree()
     world.origin.advance("x = 2\n")
 
-    assert world.sync() == world.served
+    other = world.sync()
+    assert other != world.served, "the base that moved is served beside it (#93)"
     assert world.served_head() == before, "the sync swapped the tree the turn stands on"
     _git("rev-parse", "HEAD", cwd=wt)         # raises when the view lost its git directory
     engine.release(turn)

@@ -34,7 +34,7 @@ from typing import TYPE_CHECKING, NamedTuple
 from temporalio import activity
 from temporalio.exceptions import ApplicationError, ApplicationErrorCategory
 
-from beeverforge import gitpin
+from beeverforge import gitpin, namespace
 from beeverforge.adapters.board.columns import CANONICAL_COLUMNS
 from beeverforge.adapters.channel.registry import channel_destination
 from beeverforge.adapters.forge.base import (
@@ -74,6 +74,7 @@ from beeverforge.observability import logs
 from beeverforge.orchestrator import child_criteria
 from beeverforge.registry import ProjectRegistry
 from beeverforge.review import threads
+from beeverforge.runtime import job_branch
 from beeverforge.runtime.card_repo import (
     _checkout_key,
     _ref_repo,
@@ -991,6 +992,7 @@ def _do_run_job(inp: RunJobInput, run_id: str | None = None,
     runner = build_runner(
         view, inp.issue, sandbox=inp.sandbox, image=_image_of_the_pass(project, inp),
         review=inp.review, repo_key=repo_key, change=inp.change,
+        branch_prefix=inp.branch_prefix,
     )
     runner.launched_with = inp.image
     # THE HANDOFF, and it is the whole reason the watcher is reachable at all. The box is built
@@ -1110,6 +1112,13 @@ def _the_tries_env(tried_again: int | None) -> dict[str, str]:
     return {} if tried_again is None else {"BEEVERFORGE_TRIED_AGAIN": str(tried_again)}
 
 
+def _the_prefix_env(branch_prefix: str) -> dict[str, str]:
+    """The prefix of the branch a remote box works on, as the job STARTED under it (#742), for a job
+    whose prefix is not the product's own. In a variable of its own and never the deployment's
+    setting: the box's machine may carry that one too, and it may have changed since."""
+    return {"BEEVERFORGE_BRANCH_PREFIX": branch_prefix} if branch_prefix else {}
+
+
 def _the_change_env(change: int, another_pass: str = "") -> dict[str, str]:
     """WHICH CHANGE OF THE CARD, AND WHAT IS STILL WRONG WITH THE LAST ONE, for a remote box
     (#448 slice 4) — as variables the box reads itself (`boxed_job.config_from_env`), so they
@@ -1144,6 +1153,7 @@ def _run_remote(inp: RunJobInput, run_id: str | None = None) -> RunResult:
         project, inp.sandbox, lambda references: _box_for(inp, references=references),
         journal=journal, run_id=run_id,
         extra_env={**extra_env, **_the_change_env(inp.change, inp.another_pass),
+                   **_the_prefix_env(inp.branch_prefix),
                    **_the_names_env(inp.names_tests), **_the_tries_env(inp.tried_again),
                    **_the_said_env(_said_since(project, inp.issue,
                                                _tracker_for_the_card(project, inp.issue)))},
@@ -1325,7 +1335,6 @@ async def _the_paths_running_cards_changed(project, running: list[str], cards: d
     request yet has changed nothing known: `[]`, and so has a forge with no list of files — it is
     not asked, as the serial paths never asked it (review F2)."""
     from beeverforge.adapters.forge.base import changed_files_of
-    from beeverforge.namespace import job_branch
 
     changed: dict[str, list[str] | None] = {}
     causes: dict[str, tuple[str, str]] = {}
@@ -1343,8 +1352,9 @@ async def _the_paths_running_cards_changed(project, running: list[str], cards: d
             if forge is None:
                 raise RuntimeError(unreached)
             files: list[str] = []
-            pr = await asyncio.wait_for(
-                asyncio.to_thread(forge.pr_for_head, job_branch(ref.lstrip("#"))), timeout=30)
+            pr, _ = await asyncio.wait_for(
+                asyncio.to_thread(job_branch.pull_request_of, project, ref.lstrip("#"), forge),
+                timeout=30)
             if pr is None:
                 raise RuntimeError("the forge could not say whether its pull request exists")
             if pr and can(forge, "changed_files"):
@@ -5008,6 +5018,7 @@ def _run_adjust(inp: AdjustInput, run_id: str | None = None) -> RunResult:
     is about; and because what arrives there is the bare comment, an EMPTY one is finally refused
     by the door that says "the review comment was empty" — a briefing was never empty."""
     repair = CiRepairInput(project=inp.project, issue=inp.issue, pr_url=inp.pr_url,
+                           branch_prefix=inp.branch_prefix,
                            sandbox=inp.sandbox, attempt=inp.attempt, change=inp.change)
     if inp.source == REVIEW_THREAD:
         carried, held = _the_review_comments(inp)
@@ -5115,6 +5126,7 @@ def _run_review_pass(inp: ReviewPassInput, run_id: str | None = None) -> RunResu
             view, inp.issue, sandbox=inp.sandbox,
             image=_resolved_image(project, sandbox=inp.sandbox), review=True,
             repo_key=repo_key, change=inp.change,
+            branch_prefix=inp.branch_prefix,
         ).review_pr(inp.issue, pr_url=inp.pr_url, decided_from=inp.decided_from)
 
     from beeverforge.observability.registry import journal_for
@@ -5137,6 +5149,7 @@ def _run_review_pass(inp: ReviewPassInput, run_id: str | None = None) -> RunResu
     return _remote_launch(
         project, inp.sandbox, box, variant="-review",
         extra_env={"BEEVERFORGE_PR": inp.pr_url, "BEEVERFORGE_REVIEW_PASS": "1",
+                   **_the_prefix_env(inp.branch_prefix),
                    **_the_change_env(inp.change), **_the_decided_env(inp.decided_from)},
         journal=journal, timeout=1800, run_id=run_id,
     )
@@ -5712,6 +5725,7 @@ def _run_ci_repair(inp: CiRepairInput, run_id: str | None = None, ci_log: str | 
             view, inp.issue, sandbox=inp.sandbox,
             image=_resolved_image(project, sandbox=inp.sandbox), review=False,
             repo_key=repo_key, change=inp.change,
+            branch_prefix=inp.branch_prefix,
         ).repair_ci(inp.issue, ci_log, pr_url=inp.pr_url, human=human,
                     **({"given": given} if given else {}))
         # A PASS THAT CHANGED NOTHING RE-RUNS ONCE (#756), on this door and the box's alike.
@@ -5746,7 +5760,7 @@ def _run_ci_repair(inp: CiRepairInput, run_id: str | None = None, ci_log: str | 
             extra["BEEVERFORGE_ADJUST_THREADS"] = json.dumps([t.model_dump() for t in given])
     passed = _remote_launch(
         project, inp.sandbox, box, variant="-adjust" if human else "-ci-repair",
-        extra_env={**extra, **_the_change_env(inp.change)},
+        extra_env={**extra, **_the_change_env(inp.change), **_the_prefix_env(inp.branch_prefix)},
         journal=journal, timeout=1800, run_id=run_id,
     )
     # The box hands `code_changed` back on its result line (`boxed_job._emit` dumps the whole
@@ -7544,7 +7558,6 @@ async def _not_while_a_prerequisite_is_open(project_name: str, open_refs: list[s
     `engine` is the client that lists the running jobs when the caller is not an activity (the
     panel's "Scan TO-DO now" button, which holds its own); an activity leaves it out and the
     worker's client is used."""
-    from beeverforge import namespace
     from beeverforge.contracts.refs import split_parent_of
     from beeverforge.runtime import circles, predecessors
     from beeverforge.runtime.card_repo import _is_default_repo, _ref_repo
@@ -7610,11 +7623,11 @@ async def _not_while_a_prerequisite_is_open(project_name: str, open_refs: list[s
         if dep not in delivery:
             verdict: str | None = None
             try:
-                repo, bare = _ref_repo(project, spelled)
+                repo, _bare = _ref_repo(project, spelled)
                 where = "" if _is_default_repo(project, repo) else repo
                 forge = _forge_for(project)
-                url = await asyncio.to_thread(forge.pr_for_head, namespace.job_branch(bare),
-                                              repo=where)
+                url, _ = await asyncio.to_thread(job_branch.pull_request_of, project, spelled,
+                                                 forge)
                 if url is not None:
                     state = (await asyncio.to_thread(forge.pr_status, pr=url, repo=where)
                              if url else "none")
@@ -8154,10 +8167,23 @@ async def start_jobs(inp: StartJobsInput) -> list[str]:
     claims_first = shared_board(project)
     started: list[str] = []
     for issue in inp.issues:
+        # THE PREFIX OF THE JOB'S BRANCH (#742), stamped as the image is. A setting that is no
+        # prefix is about the deployment: refused for every card, as the box is above. A card whose
+        # open pull request could not be asked about waits for the next tick, alone
+        try:
+            prefix = await asyncio.to_thread(job_branch.for_a_new_job, project, issue)
+        except namespace.BadJobBranchPrefix as exc:
+            activity.logger.warning("no job was started for %s — %s", inp.project, exc)
+            raise ApplicationError(str(exc), non_retryable=True) from exc
+        except job_branch.PullRequestUnread as exc:
+            activity.logger.warning("BEEVERFORGE_JOB_BRANCH_UNREAD %s#%s: %s", inp.project, issue,
+                                    exc)
+            continue
         try:
             await client.start_workflow(
                 "JobWorkflow",
                 JobParams(project=inp.project, issue=issue, sandbox=inp.sandbox, image=image,
+                          branch_prefix=prefix,
                           language=str(getattr(project, "language", "") or ""), box=traits,
                           adjust_passes=project.adjust_passes, shared_board=claims_first),
                 id=f"beeverforge-{inp.project}-{issue}",

@@ -131,12 +131,15 @@ def test_a_jobs_worktree_still_answers_git_after_the_base_moved_and_the_cache_sy
     served = cache.sync("p", origin.url, "main")
     assert served is not None
     _, ws = _job(tmp_path, served, origin)
+    before = _head(served)
 
-    origin.advance()
-    assert cache.sync("p", origin.url, "main") == served
+    tip = origin.advance()
+    other = cache.sync("p", origin.url, "main")
 
     rc, said = _answers(ws.path)
     assert rc == 0, f"the job's worktree lost its git directory to the sync: {said.strip()}"
+    assert _head(served) == before
+    assert other != served and _head(other) == tip, "the base that moved is served beside it (#93)"
 
 
 def test_a_jobs_finished_work_is_pushed_after_the_cache_synced_under_it(tmp_path, origin):
@@ -187,8 +190,11 @@ def test_no_cache_class_swaps_a_tree_a_marked_worktree_still_stands_on(tmp_path,
     assert served is not None, getattr(cache, "failure", "")
     _, ws = _job(tmp_path, served, origin)
 
+    before = _head(served)
     origin.advance()
-    assert cache.sync("p", origin.url, "main") == served
+    # the sparse cache has the one place; the whole one answers its second (#93)
+    assert (cache.sync("p", origin.url, "main") == served) is (cls is not RepoCache)
+    assert _head(served) == before
 
     rc, said = _answers(ws.path)
     assert rc == 0, f"{cls.__name__} swapped the tree under a job's worktree: {said.strip()}"
@@ -349,12 +355,16 @@ def test_a_held_sync_decides_before_it_stages_a_snapshot(tmp_path, origin, monke
     `_publish` asks for the marks once more just before its rename (#91), so a first decision
     that ignored them would still keep the job's tree, but only after a whole snapshot was
     hard-link-copied and thrown away on every sync while a job stands. This holds the first
-    decision to its docstring: a held sync stages nothing."""
+    decision to its docstring: a held sync stages nothing. The whole cache has a second place for
+    the key (#93), so its held sync is the one with a job on each."""
     cache = cls(root=tmp_path / "cache")
     served = cache.sync("p", origin.url, "main")
     assert served is not None, getattr(cache, "failure", "")
     _job(tmp_path, served, origin)
     origin.advance()
+    if cls is RepoCache:
+        _job(tmp_path, cache.sync("p", origin.url, "main"), origin)
+        origin.advance("x = 3\n")
     staged: list[str] = []
     real_copy = shutil.copytree
 

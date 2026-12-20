@@ -106,9 +106,10 @@ MUTATIONS = [
      "    if globs and not refused:\n",
      "    if False:\n"),
     ("a running card's pull request is not asked", ACTIVITIES,
-     "            pr = await asyncio.wait_for(\n"
-     "                asyncio.to_thread(forge.pr_for_head, job_branch(ref.lstrip(\"#\"))), "
-     "timeout=30)\n",
+     # RE-PINNED (#742): the pull request is looked for under the prefix its card's job had
+     "            pr, _ = await asyncio.wait_for(\n"
+     "                asyncio.to_thread(job_branch.pull_request_of, project, ref.lstrip(\"#\"), "
+     "forge),\n                timeout=30)\n",
      "            pr = None\n"),
     ("REVIEW F4: the hold reads the manifest again for the serial paths", ACTIVITIES,
      "                                                    tracker=tracker, queue_map=queue_map,\n",

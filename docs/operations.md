@@ -37,7 +37,8 @@ two displaced snapshots; the purge runs whether or not a sync succeeded; a files
 hardlink is said out loud. A job on the worktree box whose project is registered by clone URL
 adds its worktree to that key's served checkout, so the cache keeps the checkout as it is while
 the job's worktree is on disk — until the box removes it, for at most a day — and says so with an
-`BEEVERFORGE_CACHE_HELD` line naming the worktree (#747). In compose the cache has a volume of its own (`beeverforge_repos`) for
+`BEEVERFORGE_CACHE_HELD` line naming the worktree (#747). Jobs that start meanwhile are given a
+second checkout of the key, under `.beside/` in the same directory, at the base as it is now (#93). In compose the cache has a volume of its own (`beeverforge_repos`) for
 the toolbox's reason — a cache that fills must not take the registry and the board with it — and
 the one-machine door names it under `~/.beeverforge/repos` rather than the system's temporary
 directory. `tools/measure_a_turns_footprint.py` measures all of it, turn after turn.
@@ -59,7 +60,8 @@ Maps 1:1 to the `JobState` machine. `beeverforge run <project> <issue>` drives:
 3. **PREPARING** — the sandbox is created: an ephemeral clone/worktree on a fresh
    `beeverforge/<issue>` branch off the manifest's `base_branch`. On the worktree box the worktree
    is marked as a running job's, and the repository cache does not swap the checkout it stands on
-   until the worktree is removed (at most a day; `BEEVERFORGE_CACHE_HELD` in the log says so).
+   until the worktree is removed (at most a day; `BEEVERFORGE_CACHE_HELD` in the log says so); a
+   job that starts meanwhile gets a second checkout (#93).
 4. **IMPLEMENTING** — the **executor** role runs *inside* the sandbox, on whichever harness
    this project declares, and edits code.
 5. commit — the orchestrator commits the agent's work on the branch. New, untracked binaries
@@ -338,7 +340,9 @@ merge; what it does not settle holds for a human — it never crashes.
 
 ### Branches the platform creates in a driven repo
 
-- `beeverforge/<issue>` — one per ticket, squash-merged then deleted. Expected.
+- `beeverforge/<issue>` — one per ticket, squash-merged then deleted. Expected. A deployment that sets
+  `BEEVERFORGE_JOB_BRANCH_PREFIX` has `<its prefix>/<issue>` instead
+  ([configuration](reference/configuration.md)).
 
 ### What the platform writes into a project's CONTEXT repository (never the driven repo)
 

@@ -430,12 +430,12 @@ MUTATIONS = [
 
     # ── each change has its own branch, and every runner of the job knows which ─────────────
     ("a later change is pushed over the first change's branch", NAMESPACE,
-     '    return f"{BRANCH_PREFIX}/{bare}-{change + 1}" if change > 0 else '
-     'f"{BRANCH_PREFIX}/{bare}"',
-     '    return f"{BRANCH_PREFIX}/{bare}"', NOT_YET),
+     # RE-PINNED (#742): the prefix is the job's own
+     '    return f"{name}-{change + 1}" if change > 0 else name\n',
+     '    return name\n', NOT_YET),
     ("the runner names every change's branch as the first's", MACHINE,
-     "        return namespace.job_branch(ticket.id, change=self.change)",
-     "        return namespace.job_branch(ticket.id)", NOT_YET),
+     "        return namespace.job_branch(ticket.id, change=self.change, prefix=self.branch_prefix)",
+     "        return namespace.job_branch(ticket.id, prefix=self.branch_prefix)", NOT_YET),
     ("the words never reach the agent's context", MACHINE,
      # re-pinned 2026-12-19 (#451): set for every pass where each context is built
      "        ctx.another_pass = getattr(self, \"_another_pass\", \"\")  # what is still wrong "

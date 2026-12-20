@@ -94,10 +94,11 @@ MUTATIONS = [
      '    env = {k: v for k, v in _scrubbed_env(keep).items() if k != "LANGUAGE"}',
      '    env = {k: v for k, v in os.environ.items() if k != "LANGUAGE"}', PLANTED),
     ("the box's add loses the names `box.env` declares", BOX,
-     "            rc, out = _run([\"git\", \"-C\", str(repo_path), *add],\n"
-     "                           env=_in_gits_own_words(self.extra_env))",
-     "            rc, out = _run([\"git\", \"-C\", str(repo_path), *add],\n"
-     "                           env=_in_gits_own_words())", DECLARED),
+     # RE-PINNED 2026-12-19 (#454): back at the method's own indent
+     "        rc, out = _run([\"git\", \"-C\", str(repo_path), *add],\n"
+     "                       env=_in_gits_own_words(self.extra_env))",
+     "        rc, out = _run([\"git\", \"-C\", str(repo_path), *add],\n"
+     "                       env=_in_gits_own_words())", DECLARED),
     ("the reset onto the forge's base loses the names `box.env` declares", BOX,
      '            rc, out = _run(["git", "-C", wp, "reset", "--hard", "--quiet", base],\n'
      "                           env=_scrubbed_env(self.extra_env))",

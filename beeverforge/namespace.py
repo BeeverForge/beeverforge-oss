@@ -51,6 +51,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 from pathlib import Path
 
 log = logging.getLogger("beeverforge.namespace")
@@ -59,14 +60,46 @@ log = logging.getLogger("beeverforge.namespace")
 DIR = ".beeverforge"
 
 #: The prefix of every branch this platform mints in a client's repository — the job branches
-#: (`beeverforge/<ticket>`), the onboarding proposal, the environment rehearsal, the box proof.
+#: (`beeverforge/<ticket>`, unless the deployment names another: `job_branch_prefix`), the
+#: onboarding proposal, the environment rehearsal, the box proof.
 #: The most visible name the product has: it is born in EVERY pull request on the client's own
 #: repository, which is why it carries the product's name and not an acronym the client never
 #: chose (#106 item 5).
 BRANCH_PREFIX = "beeverforge"
 
+#: The variable a deployment names the prefix of its JOB branches with (#742), for a repository
+#: whose CI accepts only names of its own convention. The platform's other branches (box proof,
+#: onboarding, rehearsal) keep `BRANCH_PREFIX`.
+JOB_BRANCH_PREFIX_ENV = "BEEVERFORGE_JOB_BRANCH_PREFIX"
+_A_JOB_BRANCH_PREFIX = re.compile(r"[a-z][a-z0-9_-]{0,39}")
 
-def job_branch(ticket_id: str, change: int = 0) -> str:
+
+class BadJobBranchPrefix(ValueError):
+    """`JOB_BRANCH_PREFIX_ENV` holds something no job branch can start with. Its sentence names
+    the variable, the value and what is accepted: each door that starts a job says it, and starts
+    none."""
+
+
+def job_branch_prefix() -> str:
+    """The prefix this deployment asks for its job branches, `BRANCH_PREFIX` when it asks for none.
+
+    READ WHEN IT IS ASKED FOR, never at import: the CLI, the worker and the panel load `./.env` and
+    the operator's `env` file after this module is imported, and a value refused at import would
+    end every command, `doctor` included, in a traceback. Asked by what STARTS a job and by what
+    looks for a card's pull request (`runtime/job_branch.py`), never by the workflow or a pass."""
+    raw = os.environ.get(JOB_BRANCH_PREFIX_ENV) or ""
+    if not raw.strip():
+        return BRANCH_PREFIX
+    if not _A_JOB_BRANCH_PREFIX.fullmatch(raw):
+        raise BadJobBranchPrefix(
+            f"{JOB_BRANCH_PREFIX_ENV} is {raw[:60]!r}, which is not a prefix a job branch can "
+            f"have: it takes one lower-case word of up to 40 letters, digits, `-` and `_` that "
+            f"starts with a letter, like `feature`, and no `/`. Correct it, or unset it to have "
+            f"`{BRANCH_PREFIX}/<card>`.")
+    return raw
+
+
+def job_branch(ticket_id: str, change: int = 0, *, prefix: str = "") -> str:
     """The branch a job for `ticket_id` works on — the one name every job is known by.
 
     Recalculated from the ticket id on every entry, so a repair or a resume finds the branch the
@@ -78,9 +111,15 @@ def job_branch(ticket_id: str, change: int = 0) -> str:
     change would have been pushed over the branch of the merged one. The first change keeps the
     name it always had; a later one is `<prefix>/<id>-<n>`, n counting changes from 2 — a sibling
     name, never `<prefix>/<id>/…`, which git refuses beside an existing `<prefix>/<id>`. It is
-    recalculated like the rest, from the change number the job carries (`JobParams.change`)."""
+    recalculated like the rest, from the change number the job carries (`JobParams.change`).
+
+    `prefix` IS THE ONE THE JOB WAS STARTED UNDER (#742, `JobParams.branch_prefix`), "" the
+    product's own. Handed in and never looked up, because a setting changed while a pull request is
+    open must not change the name its repairs push to. Whoever holds no job asks
+    `runtime/job_branch.py`."""
     bare = str(ticket_id).lstrip('#')
-    return f"{BRANCH_PREFIX}/{bare}-{change + 1}" if change > 0 else f"{BRANCH_PREFIX}/{bare}"
+    name = f"{prefix or BRANCH_PREFIX}/{bare}"
+    return f"{name}-{change + 1}" if change > 0 else name
 
 
 #: The two files that live in it, as the defaults every caller starts from.
