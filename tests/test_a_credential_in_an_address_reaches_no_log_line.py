@@ -268,7 +268,7 @@ def test_a_gate_that_could_not_decide_says_so_without_the_credential(
     from beeverforge.runtime.temporal import activities as acts
     from beeverforge.runtime.temporal.io import ScanInput
 
-    def undecided(project, *, sandbox, repo=""):
+    def undecided(project, *, sandbox, repo="", may_recheck=False):
         if repo:
             raise TimeoutError
         return None

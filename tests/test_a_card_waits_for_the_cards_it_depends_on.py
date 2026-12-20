@@ -73,7 +73,7 @@ def _world(monkeypatch, tmp_path, *, cards, running=(), unproven=(), closed=(), 
             for ref in running:
                 yield SimpleNamespace(id=f"beeverforge-dsk-{ref}")
 
-    def _gate(project, *, sandbox, repo=""):
+    def _gate(project, *, sandbox, repo="", may_recheck=False):
         return f"the box for {repo} has never been proven" if repo in unproven else None
 
     monkeypatch.setattr(board_pkg, "build_board", lambda *a, **kw: _Board())
