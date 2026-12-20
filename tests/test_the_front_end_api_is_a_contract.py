@@ -226,7 +226,8 @@ def test_every_list_read_model_and_the_description_declare_confined_to():
     from beeverforge.api import read_models
 
     names = ("ProjectsRead", "ProductProjectsRead", "JournalJobs", "InboxRead",
-             "DecisionsRead", "CoordinatorMessagesRead", "EngineJobsRead")
+             "DecisionsRead", "CoordinatorMessagesRead", "EngineJobsRead",
+             "FloorRead", "BudgetRead", "MetricsRead")
     for name in names:
         assert "confined_to" in getattr(read_models, name).model_fields, name
     described = json.loads(
@@ -234,3 +235,8 @@ def test_every_list_read_model_and_the_description_declare_confined_to():
     )["components"]["schemas"]
     for name in names:
         assert "confined_to" in described[name]["properties"], name
+    events = json.loads(
+        (ROOT / "docs" / "reference" / "events.schema.json").read_text(encoding="utf-8")
+    )["$defs"]
+    for name in ("HelloData", "UpdateData", "JobsData"):
+        assert "confined_to" in events[name]["properties"], name
