@@ -1,0 +1,60 @@
+"""Who asked for a card is kept in a record of its own and read back through the API.
+
+THE CHECKS: the store writes the identity, conversation and time the core knew when it opened a
+card; each opening path records it; reading returns that record and never the card's editable text;
+a card with no record answers that it has none rather than guessing.
+"""
+
+TEST = "tests/test_who_asked_for_a_card_is_kept_beyond_the_card.py"
+MODULE = "beeverforge/product/module.py"
+CATALOG = "beeverforge/actions/catalog.py"
+RECORD = "beeverforge/requester_record.py"
+
+MUTATIONS = [
+    ("the requested card opens without a requester record", MODULE,
+     "        ref, url = opened.ref, opened.url\n"
+     "        from beeverforge import requester_record\n\n"
+     "        requester_record.record_opened(getattr(self, \"project\", None), ref,\n"
+     "                                       requester=requester or reported_by,\n"
+     "                                       conversation=conversation)\n",
+     "        ref, url = opened.ref, opened.url\n"),
+    ("the defect opens without a requester record", MODULE,
+     "        ref = filed.ref\n"
+     "        from beeverforge import requester_record\n\n"
+     "        requester_record.record_opened(getattr(self, \"project\", None), ref,\n"
+     "                                       requester=requester or reported_by,\n"
+     "                                       conversation=conversation)\n",
+     "        ref = filed.ref\n"),
+    ("a breakdown card opens without a requester record", MODULE,
+     "        who = (requester_identity(getattr(requirement, \"asked_by\", \"\") or \"\")\n"
+     "               or filing.requester or filing.by)\n"
+     "        requester_record.record_opened(getattr(self, \"project\", None), ref, requester=who,\n"
+     "                                       conversation=filing.conversation)\n",
+     "        _ = filing.by\n"),
+    ("card_create opens without a requester record", CATALOG,
+     "    from beeverforge import requester_record\n\n"
+     "    requester_record.record_opened(proj, ref, requester=by.id,\n"
+     "                                   conversation=getattr(by, \"conversation\", \"\"))\n",
+     "    pass\n"),
+    ("the requester identity is not kept when the record is written", RECORD,
+     "    return requester_identity(str(who or \"\"))\n",
+     "    return \"\"\n"),
+    ("the record is built but never written to the store", RECORD,
+     "            replace_atomically(path, _written(entries))\n",
+     "            pass\n"),
+    ("reading a record always answers none", RECORD,
+     "    return _load(store_path(project)).get(ref)\n",
+     "    return None\n"),
+    ("the read takes the requester from the card's text instead of the record", CATALOG,
+     "        record = requester_record.read(proj, ref)\n",
+     "        from beeverforge.adapters.tracker.parse import requester_fields\n"
+     "        from beeverforge.adapters.tracker.registry import build_tracker\n\n"
+     "        _raw = getattr(build_tracker(proj).get_ticket(ref), \"raw\", \"\") or \"\"\n"
+     "        _fields = requester_fields(_raw)\n"
+     "        record = (requester_record.Record(card=ref, requester=_fields.get(\"requester\") or \"\",\n"
+     "                                          conversation=\"\", at=\"\")\n"
+     "                  if _fields.get(\"requester\") else None)\n"),
+    ("a card with no record is not told it has none", CATALOG,
+     "    if record is None:\n",
+     "    if False:\n"),
+]
