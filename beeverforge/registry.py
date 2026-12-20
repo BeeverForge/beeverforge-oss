@@ -355,7 +355,8 @@ class ProjectRegistry:
             finally:
                 fcntl.flock(fh, fcntl.LOCK_UN)
 
-    def _load_raw(self) -> dict[str, dict]:
+    def _document(self) -> dict:
+        """The file as written; `{}` when there is none, or nothing in it."""
         if not self.path.exists():
             return {}
         try:
@@ -364,7 +365,10 @@ class ProjectRegistry:
             raise ValueError(f"{self.path} is not valid YAML: {exc}") from exc
         if not isinstance(data, dict):
             raise ValueError(f"{self.path} must be a YAML mapping, not {type(data).__name__}")
-        return data.get("projects", {}) or {}
+        return data
+
+    def _load_raw(self) -> dict[str, dict]:
+        return self._document().get("projects", {}) or {}
 
     def _normalised(self, name: str, raw: dict) -> dict:
         """Rewrite one entry under the current field names, keeping anything unrecognised.
@@ -581,6 +585,17 @@ class ProjectRegistry:
                 log.warning("registry: project %r is invalid and was not read for its "
                             "credential names", key)
         return _without_foreign_tokens(project, others)
+
+    def holds(self, name: str) -> bool | None:
+        """Whether an entry is written under `name`, built or not; `None` when the file does not
+        say. RAISES `ValueError` for a file that is not a registry, like `list`.
+
+        FOR A CALLER THAT DELETES ON A NO (#695). `get` answers one `KeyError` for a name that is
+        absent and for a file that is missing, blank or only comments, and a volume that was not
+        mounted is the second. A registry this code wrote always has its `projects` mapping, empty
+        when the last project was removed, so only a file that has one says no."""
+        listed = self._document().get("projects")
+        return name in listed if isinstance(listed, dict) else None
 
     # ── writes ──────────────────────────────────────────────────────────────────────────────────
 

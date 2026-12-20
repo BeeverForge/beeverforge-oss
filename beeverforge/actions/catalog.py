@@ -12863,13 +12863,38 @@ async def _project_remove(*, project: str, by: Actor) -> Outcome:
     THE REGISTRY REFUSES AN UNKNOWN NAME (#138), and this says so rather than reporting a removal
     nobody made: a shell loop with a quoting mistake once removed nothing, one call per project,
     and every call said it had. NOTHING ELSE ABOUT THE PROJECT IS TOUCHED — its board, its
-    repositories, what the product role remembers; `project forget` is the verb for the last."""
+    repositories, what the product role remembers; `project forget` is the verb for the last.
+
+    ITS SCHEDULED ROUNDS GO WITH IT (#695): they stayed on the engine, and each logged an error
+    every hour for a project nobody held. After the registry and not before it, so a worker that
+    boots in between schedules nothing again. The registry write is the removal and it stands; an
+    engine that could not be asked is said, with how the rounds end. So is an install without the
+    engine's library, which is why its import is below the write."""
     from beeverforge.registry import ProjectRegistry
 
     try:
         ProjectRegistry().remove(project)
     except KeyError:
         return _no_such_project(project, so="nothing was removed")
+    try:
+        from beeverforge.runtime.temporal import schedule
+    except ImportError as exc:
+        from beeverforge.runtime.host import why_the_engine_cannot_be_read
+
+        log.warning("removed %s, and its rounds could not be deleted (%s)", project, exc)
+        return done(f"removed {project!r} — its scheduled rounds, if an engine has them, were not "
+                    f"deleted: they delete themselves the next time they run. "
+                    f"{why_the_engine_cannot_be_read(exc)}", project=project)
+    try:
+        await schedule.retire_removed_rounds(project)
+    except Exception as exc:  # the removal stands; a round that fires for nobody ends itself
+        log.warning("removed %s, and its rounds could not be deleted (%s)", project, exc)
+        # the first sentence: an engine nobody declared goes on to say why nothing is assumed
+        why = str(exc).split(". ")[0]
+        return done(f"removed {project!r} — its scheduled rounds were not deleted (the engine "
+                    f"said: {why}): they delete themselves the next time they run, and `temporal "
+                    f"schedule delete --schedule-id <id>` deletes one now: "
+                    f"{', '.join(schedule.rounds_of(project))}", project=project)
     return done(f"removed {project!r}", project=project)
 
 
@@ -16430,7 +16455,8 @@ CATALOG: dict[str, ActionSpec] = {
         ),
         ActionSpec(
             name="project_remove",
-            summary="unregister a project — nothing else about it is touched",
+            summary="unregister a project and delete its scheduled rounds — nothing else about "
+                    "it is touched",
             run=_project_remove,
             refuses=(NOT_FOUND,),
             required=("project",),

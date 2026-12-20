@@ -4029,9 +4029,19 @@ def _write_the_answer_on_the_card(tracker, ref: str, *, question: str, answer: s
                                              who=who, lang=lang)
 
 
+async def _of_a_project_not_held(project_name: str) -> bool:
+    """Asked first by each of a project's four scheduled rounds: is it running for a project that
+    was removed? Then its schedules were just deleted, and there is nothing to do (#695)."""
+    from beeverforge.runtime.temporal import schedule
+
+    return await schedule.retire_the_rounds_of_a_project_not_held(project_name)
+
+
 @activity.defn
 async def card_question_sweep(project_name: str) -> str:
     """ADR-0048 §6 — the hourly sweep over the questions the factory asked on cards."""
+    if await _of_a_project_not_held(project_name):
+        return "no-project"
     return await asyncio.to_thread(_do_card_question_sweep, project_name)
 
 
@@ -9532,6 +9542,8 @@ async def refresh_knowledge(inp: KnowledgeRefreshInput) -> str:
     cancelled, and one that ran on published beside the attempt that replaced it."""
     from beeverforge.knowledge import rounds
 
+    if await _of_a_project_not_held(inp.project):
+        return "no-project"
     live = activity.in_activity()
     limit = (activity.info().start_to_close_timeout if live else None) or rounds.ROUND_CEILING
     round_ = rounds.Round(rounds.authoring_seconds(limit))
@@ -10157,6 +10169,9 @@ async def product_sweep(project_name: str) -> str:
     STAYS QUIET WHEN THERE IS NOTHING TO SAY. A daily message that says "nothing out of place" every
     day for three weeks trains people to skip it, and then it is invisible on the day it matters.
     """
+    if await _of_a_project_not_held(project_name):
+        return "no-project"
+
     def _do() -> str:
         from datetime import UTC, datetime
 
@@ -11334,6 +11349,9 @@ async def techlead_watch(project_name: str) -> str:
 
     Silent when there is nothing to say. A watcher that reports "all fine" every hour is one nobody
     reads on the hour that matters."""
+    if await _of_a_project_not_held(project_name):
+        return "no-project"
+
     from datetime import UTC, datetime
 
     from beeverforge.memory import store as loop_store
