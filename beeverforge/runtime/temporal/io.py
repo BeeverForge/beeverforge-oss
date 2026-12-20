@@ -321,6 +321,17 @@ def settled_at(word: str) -> str:
     return sha if re.fullmatch(r"[0-9a-fA-F]{7,64}", sha) else ""
 
 
+def mergeable_state_at(word: str) -> tuple[str, str]:
+    """`(state, head)` from `pr_mergeable_state`'s answer — `clean@<sha>` and `unstable@<sha>`
+    carry the commit the state was read on (a state asked with `with_head`), and any plain word
+    from before has no head in it. `settled@<sha>` is the named check's word, kept as its state
+    with its head."""
+    state, _, sha = word.partition("@")
+    if sha and re.fullmatch(r"[0-9a-fA-F]{7,64}", sha):
+        return state, sha
+    return word, ""
+
+
 #: ...and for a poll handed no result, when the project names a check and it passed on the head:
 #: ask again with the result, which the holds a check cannot settle are read off (#1200).
 THE_NAMED_CHECK_PASSED = "passed"
@@ -343,6 +354,10 @@ class MergeCheckInput(BaseModel):
     #: project's named check may settle (`merge_policy.a_check_may_settle`, #1200). False
     #: elsewhere, and on every poll of a history from before it.
     may_settle: bool = False
+    #: Ask `pr_mergeable_state` to carry the head commit in its `clean@<sha>` / `unstable@<sha>`
+    #: answer, so the self-heal merge is pinned to the commit it read (a plain state from a
+    #: history written before this field has no head). False elsewhere and defaulted for replay.
+    with_head: bool = False
     #: The job's own result, handed to `pr_mergeable_state` alone, and only on the one ask made
     #: after it answered `THE_NAMED_CHECK_PASSED` (#1200): a pull request waits on a person for up
     #: to the merge deadline, read every few minutes, and the history keeps every poll's input.

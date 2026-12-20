@@ -1,10 +1,12 @@
 """A merge is of the commit that was checked (#1303, ADR-0003) — proven by breaking it.
 
-THE CLAIMS. The job's own merge names its commit where the forge can arm a merge of one (rows 1-2).
-A commit named to the `merge` action reaches the forge under the seal of the answer (rows 3-6). Each
-forge merges that commit or refuses (rows 7-11). And two readings the same work corrected: the log
-of the step that failed on Azure DevOps (row 12), and a diff whose empty lines lost their space
-(row 13).
+THE CLAIMS. The job's own merge names its commit where the forge can hold it, and on a forge that
+cannot arm a pinned merge (GitHub) it hands the watch the checked head to land itself (rows 1-4).
+A commit named to the `merge` action reaches the forge under the seal of the answer (rows 5-9). Each
+forge merges that commit or refuses, and a malformed commit is refused before the seal is spent
+(rows 10-17). The self-heal lands the commit its clean read was made on (rows 18-19). And two
+readings the same work corrected: the logs of each failed job on Azure DevOps (rows 20-21), and a
+diff whose empty lines lost their space (row 22).
 """
 
 TEST = "tests/test_a_merge_is_of_the_commit_that_was_checked.py"
@@ -15,18 +17,23 @@ MACHINE = "beeverforge/orchestrator/machine.py"
 GITHUB = "beeverforge/adapters/forge/github.py"
 LOCAL = "beeverforge/adapters/forge/local.py"
 AZURE = "beeverforge/adapters/forge/azure_devops.py"
+CATALOG = "beeverforge/actions/catalog.py"
 VIEW = "beeverforge/runtime/temporal/view.py"
 WORKFLOW = "beeverforge/runtime/temporal/workflow.py"
 ACT = "beeverforge/runtime/temporal/activities.py"
 
 MUTATIONS = [
     ("the job's merge names no commit", MACHINE,
-     "            self.forge.merge_pr(pr=pr, **({\"head\": head} if head else {}))\n",
-     "            self.forge.merge_pr(pr=pr)\n"),
+     "            if can_arm:\n                self.forge.merge_pr(pr=pr, head=head)\n",
+     "            if can_arm:\n                self.forge.merge_pr(pr=pr)\n"),
 
-    ("a commit is named to a forge that cannot arm it", MACHINE,
-     "self._head(ws) if getattr(self.forge, \"arms_a_named_head\", False) else \"\"\n",
-     "self._head(ws)\n"),
+    ("the job's merge silently merges unpinned when the commit cannot be read", MACHINE,
+     "        if (can_arm or merges_at_once) and not head:\n",
+     "        if False and not head:\n"),
+
+    ("a forge that cannot arm a pinned merge does not hand the watch its checked head", MACHINE,
+     "            elif merges_at_once:\n                result.merge_head = head\n",
+     "            elif merges_at_once:\n                result.merge_head = \"\"\n"),
 
     ("the commit is not sent with the answer", VIEW,
      "    checked = [head] if head else []\n", "    checked = []\n"),
@@ -44,28 +51,67 @@ MUTATIONS = [
      "            forge.merge_pr(pr=inp.pr_url)\n"
      "            return \"\""),
 
+    ("GitHub arms a merge it cannot pin to a named commit", GITHUB,
+     "        target = self._repo_or_self(repo)\n"
+     "        if not head:\n"
+     "            p = self._gh([\"pr\", \"merge\", pr, \"--repo\", target, \"--squash\", \"--auto\"])\n",
+     "        target = self._repo_or_self(repo)\n"
+     "        if True:\n"
+     "            p = self._gh([\"pr\", \"merge\", pr, \"--repo\", target, \"--squash\", \"--auto\"])\n"),
+
     ("GitHub is not told the commit", GITHUB,
-     "        pinned = [\"--match-head-commit\", head] if head else []\n", "        pinned = []\n"),
+     "        pinned = [\"--match-head-commit\", head]\n", "        pinned = []\n"),
 
     ("a push GitHub does not show yet is a refusal", GITHUB,
-     "        for wait in (*(self._THE_PUSH_SHOWS if head else ()), None):\n",
+     "        for wait in (*self._THE_PUSH_SHOWS, None):\n",
      "        for wait in (None,):\n"),
 
     ("a merge GitHub refuses for another reason is asked again", GITHUB,
      "            if wait is None or self.pr_head_sha(pr=pr) == head:\n",
      "            if wait is None:\n"),
 
+    ("GitHub's mergeability read drops the head it was read on", GITHUB,
+     "        if state in (\"clean\", \"unstable\") and re.fullmatch(r\"[0-9a-fA-F]{7,64}\", head):\n",
+     "        if False and re.fullmatch(r\"[0-9a-fA-F]{7,64}\", head):\n"),
+
     ("the local forge takes a short name for the commit", LOCAL,
      "        if checked and self._sha(head, where) != checked:",
      "        if checked and not self._sha(head, where).startswith(checked):"),
+
+    ("the local forge rebases and merges a copy of a checked commit when the base moved", LOCAL,
+     "        if (checked and self._sha(head, where) and self._sha(base, where)\n"
+     "                and self._git(\"merge-base\", \"--is-ancestor\", base, head, cwd=where).returncode):\n"
+     "            say =",
+     "        if (False and self._sha(head, where) and self._sha(base, where)\n"
+     "                and self._git(\"merge-base\", \"--is-ancestor\", base, head, cwd=where).returncode):\n"
+     "            say ="),
+
+    ("a malformed commit reaches the seal", CATALOG,
+     "    if head and not re.fullmatch(r\"[0-9a-f]{40,64}\", head):\n",
+     "    if False and not re.fullmatch(r\"[0-9a-f]{40,64}\", head):\n"),
 
     ("Azure DevOps arms the merge of a named commit", AZURE,
      "        if head:\n            client.call(\"PATCH\", path, body={\n",
      "        if False:\n            client.call(\"PATCH\", path, body={\n"),
 
     ("the job's whole log is read beside its failed step's", AZURE,
-     "    return [r for r in failed if str(r.get(\"type\") or \"\").lower() == \"task\"] or failed\n",
-     "    return failed\n", LOG),
+     "        chosen.extend(tasks or failed_in)\n",
+     "        chosen.extend(failed_in)\n", LOG),
+
+    ("one job's failed step hides another job's failure with no failed step", AZURE,
+     "    picked = {id(r) for r in chosen}\n"
+     "    return [r for r in failed_records if id(r) in picked]\n",
+     "    only_tasks = [r for r in failed_records\n"
+     "                  if str(r.get(\"type\") or \"\").lower() == \"task\"]\n"
+     "    return only_tasks or failed_records\n", LOG),
+
+    ("the self-heal merges unpinned instead of the head its clean read was made on", WORKFLOW,
+     "                    self_heal_head = result.merge_head or state_head\n",
+     "                    self_heal_head = \"\"\n"),
+
+    ("the mergeability read drops the head the self-heal pins to", ACT,
+     "    if not inp.with_head:\n        return forge.mergeable_state(pr=inp.pr_url)\n",
+     "    if True:\n        return forge.mergeable_state(pr=inp.pr_url)\n"),
 
     ("an empty line of a diff raises again", "beeverforge/policy/loosened.py",
      "if raw and raw[0] in \"+- \" else", "if raw[:1] in \"+- \" else", LOOSENED),

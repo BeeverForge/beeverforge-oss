@@ -695,8 +695,14 @@ class GitHubForge(ForgeAdapter):
             return
         self._gh(["pr", "edit", pr, "--repo", self.repo, "--add-reviewer", ",".join(reviewers)])
 
-    #: `gh pr merge --auto --match-head-commit` arms the merge of one commit (`merge_pr`)
-    arms_a_named_head = True
+    #: A NAMED HEAD IS NEVER ARMED: `gh pr merge --auto --match-head-commit` forwards
+    #: `expectedHeadOid` to `enablePullRequestAutoMerge`, which GitHub checks when the auto-merge is
+    #: enabled and not when it later fires — a push by somebody with write access leaves it on.
+    #: So GitHub does not claim to arm a named commit; the watch merges the checked head itself.
+    arms_a_named_head = False
+    #: A NAMED COMMIT CAN BE COMPLETED AT ONCE, though (`merge_pr` with `head`), and the watch
+    #: uses that after a clean read to land the exact commit it checked (`_auto_merge`).
+    pins_its_merge_at_once = True
     #: Seconds waited, ask by ask, for a commit just pushed to show on its pull request.
     _THE_PUSH_SHOWS = (2, 4)
 
@@ -704,15 +710,22 @@ class GitHubForge(ForgeAdapter):
         # --auto arms auto-merge (merges once required checks pass) — but it needs the
         # repo to have auto-merge + branch protection enabled. Where it doesn't, fall
         # back to an immediate squash merge so the autonomy chain isn't broken (A3).
-        # A HEAD THE CALLER CHECKED IS THE ONE THAT MAY BE MERGED, armed or immediate: GitHub
-        # refuses a branch that moved past it when it is asked. A push takes a moment to show on
-        # its pull request, so a refusal while it shows another commit is asked again, twice.
+        # A HEAD THE CALLER CHECKED IS MERGED AT ONCE AND NEVER ARMED: GitHub checks
+        # `--match-head-commit` when a merge is asked, but an auto-merge armed for it stays
+        # armed after a push by somebody with write access and merges that commit instead. A
+        # push takes a moment to show on its pull request, so a refusal while it shows another
+        # commit is asked again, twice.
         target = self._repo_or_self(repo)
-        pinned = ["--match-head-commit", head] if head else []
-        for wait in (*(self._THE_PUSH_SHOWS if head else ()), None):
-            p = self._gh(["pr", "merge", pr, "--repo", target, "--squash", "--auto", *pinned])
+        if not head:
+            p = self._gh(["pr", "merge", pr, "--repo", target, "--squash", "--auto"])
             if p.returncode != 0:
-                p = self._gh(["pr", "merge", pr, "--repo", target, "--squash", *pinned])
+                p = self._gh(["pr", "merge", pr, "--repo", target, "--squash"])
+            if p.returncode != 0:
+                raise self._failure(p, f"gh pr merge failed: {_redact(p.stderr)}")
+            return
+        pinned = ["--match-head-commit", head]
+        for wait in (*self._THE_PUSH_SHOWS, None):
+            p = self._gh(["pr", "merge", pr, "--repo", target, "--squash", *pinned])
             if p.returncode == 0:
                 return
             if wait is None or self.pr_head_sha(pr=pr) == head:
@@ -828,15 +841,27 @@ class GitHubForge(ForgeAdapter):
         (required checks pending/failing or a review required), 'dirty' (conflicts — a human
         must resolve), 'unstable'/'has_hooks', or 'unknown'. Best-effort — 'unknown' on error so
         the loop degrades to plain polling rather than crashing."""
+        return self.mergeable_state_at(pr=pr).partition("@")[0]
+
+    def mergeable_state_at(self, *, pr: str) -> str:
+        """`mergeable_state` with the head commit it was read on: `clean@<sha>` or
+        `unstable@<sha>`, asked of GitHub in the same `gh pr view` so the state and the commit
+        the merge is pinned to cannot disagree about a pull request that just moved."""
         import json as _json
 
-        p = self._gh(["pr", "view", pr, "--repo", self.repo, "--json", "mergeStateStatus"])
+        p = self._gh(["pr", "view", pr, "--repo", self.repo,
+                      "--json", "mergeStateStatus,headRefOid"])
         if p.returncode != 0:
             return "unknown"
         try:
-            return (_json.loads(p.stdout or "{}").get("mergeStateStatus") or "unknown").lower()
+            data = _json.loads(p.stdout or "{}") or {}
+            state = (data.get("mergeStateStatus") or "unknown").lower()
+            head = str(data.get("headRefOid") or "")
         except ValueError:
             return "unknown"
+        if state in ("clean", "unstable") and re.fullmatch(r"[0-9a-fA-F]{7,64}", head):
+            return f"{state}@{head}"
+        return state
 
     def _api_read(self, path: str, what: str, expect: type) -> tuple[object, str]:
         """`gh api <path>` as `(document, "")`, or `(None, why)` — why in GitHub's own words

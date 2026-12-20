@@ -432,9 +432,13 @@ class ForgeAdapter(Protocol):
         which is what every caller did before it existed. A caller passes it only when set, so a
         forge written before it keeps working for the callers that have none.
 
-        THE JOB'S OWN MERGE NAMES ONE ONLY ON A FORGE THAT SAYS `arms_a_named_head = True`: it asks
-        while checks may still be running, and needs a merge that is armed AND held to the commit.
-        A forge that can only complete a named commit at once would refuse it until they end.
+        THE JOB'S OWN MERGE NAMES ONE ON A FORGE THAT SAYS `arms_a_named_head = True` (the local
+        forge, whose merge is made while the caller waits). GITHUB CANNOT: an armed auto-merge is
+        not held to a commit — GitHub checks `expectedHeadOid` when it is enabled, and a writer's
+        later push keeps it armed — so `GitHubForge` says `arms_a_named_head = False` and
+        `pins_its_merge_at_once = True`; the machine does not arm there, and the merge watch lands
+        the checked head at once when its checks pass. Azure DevOps arms no pinned head and the
+        watch's pinned merge completes at once there too.
 
         `repo` DISAMBIGUATES A BARE REF, AND A PULL REQUEST THAT NAMES ITS OWN REPOSITORY WINS
         OVER IT. That is not a design choice, it is what both vendors do, measured on both
@@ -449,10 +453,11 @@ class ForgeAdapter(Protocol):
         it can never do is REDIRECT a pull request that already knows where it lives, which is the
         one reading of this argument that could merge the wrong thing.
 
-        TRIGGERING IS NOT MERGING, on either vendor. GitHub arms `--auto`; Azure DevOps arms
-        auto-complete and completes ASYNCHRONOUSLY (measured: the arming PATCH answered `active`
-        and the PR read `completed` seconds later). Nothing here verifies its own result — a
-        caller that needs the verdict reads `pr_status` back, and must expect to poll for it."""
+        TRIGGERING IS NOT MERGING. GitHub arms `--auto` for the branch as it stands (no head), and
+        merges a named head at once or refuses; Azure DevOps arms auto-complete and completes
+        ASYNCHRONOUSLY (measured: the arming PATCH answered `active` and the PR read `completed`
+        seconds later). Nothing here verifies its own result — a caller that needs the verdict
+        reads `pr_status` back, and must expect to poll for it."""
         ...
 
     def close_pr(self, *, pr: str, reason: str = "") -> None:

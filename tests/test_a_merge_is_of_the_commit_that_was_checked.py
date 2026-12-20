@@ -68,22 +68,17 @@ def _github(monkeypatch, *, armed: bool = True) -> list[list[str]]:
     return ran
 
 
-def test_github_is_told_the_commit_to_merge_when_it_arms_the_merge(monkeypatch):
+def test_github_merges_the_commit_at_once_and_never_arms_a_merge_it_cannot_pin(monkeypatch):
+    """`--match-head-commit` with `--auto` is only checked when GitHub is asked to enable
+    auto-merge: a writer's later push leaves it armed, so a named commit is never armed."""
     ran = _github(monkeypatch)
 
     GitHubForge("acme/app", token="t").merge_pr(pr="7", head=HEAD)
 
-    assert ran == [["pr", "merge", "7", "--repo", "acme/app", "--squash", "--auto",
+    assert ran == [["pr", "merge", "7", "--repo", "acme/app", "--squash",
                     "--match-head-commit", HEAD]]
-
-
-def test_github_is_told_the_commit_to_merge_when_it_merges_at_once(monkeypatch):
-    ran = _github(monkeypatch, armed=False)
-
-    GitHubForge("acme/app", token="t").merge_pr(pr="7", head=HEAD)
-
-    assert len(ran) == 2 and "--auto" not in ran[1]
-    assert ran[1][-2:] == ["--match-head-commit", HEAD]
+    assert all("--auto" not in args for args in ran)
+    assert GitHubForge.arms_a_named_head is False
 
 
 def test_github_merges_the_branch_as_it_stands_when_no_commit_was_given(monkeypatch):
@@ -111,7 +106,7 @@ def test_github_asks_again_while_the_push_does_not_show_on_the_pull_request(monk
 
     GitHubForge("acme/app", token="t").merge_pr(pr="7", head=HEAD)
 
-    assert len(waited) == 1 and len(ran) == 3
+    assert len(waited) == 1 and len(ran) == 2
 
 
 @pytest.mark.parametrize(("shows", "waits"), [(HEAD, 0), ("b" * 40, 2)],
@@ -127,6 +122,23 @@ def test_a_merge_github_keeps_refusing_is_raised(monkeypatch, shows, waits):
         GitHubForge("acme/app", token="t").merge_pr(pr="7", head=HEAD)
 
     assert len(waited) == waits
+
+
+def test_github_reads_the_mergeability_and_the_head_it_was_read_on_in_one_query(monkeypatch):
+    asked: list[list[str]] = []
+
+    def gh(self, args, timeout=120, *, stdin=None):
+        asked.append(list(args))
+        return subprocess.CompletedProcess(
+            args, 0, '{"mergeStateStatus":"CLEAN","headRefOid":"' + HEAD + '"}', "")
+
+    monkeypatch.setattr(GitHubForge, "_gh", gh)
+
+    forge = GitHubForge("acme/app", token="t")
+
+    assert forge.mergeable_state_at(pr="7") == f"clean@{HEAD}"
+    assert forge.mergeable_state(pr="7") == "clean"
+    assert all("mergeStateStatus,headRefOid" in args for args in asked)
 
 
 # ── the local forge: the branch itself ──────────────────────────────────────────────────────────
@@ -174,6 +186,27 @@ def test_the_local_forge_refuses_any_other_commit(proposal, checked):
         local.merge_pr(pr=pr, head=checked(card, main))
 
     assert _git("rev-parse", "main", cwd=bare) == main and local.pr_status(pr=pr) == "open"
+
+
+def test_the_local_forge_refuses_a_base_that_moved_instead_of_merging_a_rebased_copy(proposal):
+    """On a bare repository the base moving used to rebase the branch and merge the new commit,
+    which nothing checked. A named commit is merged or nothing is."""
+    local, pr, bare = proposal
+    work = bare.parent / "work"
+    checked = _git("rev-parse", "card", cwd=bare)
+    _git("checkout", "-q", "main", cwd=work)
+    (work / "base.txt").write_text("y\n")
+    _git("add", "-A", cwd=work)
+    _git("commit", "-qm", "base moved", cwd=work)
+    _git("push", "-q", str(bare), "main", cwd=work)
+    moved = _git("rev-parse", "main", cwd=bare)
+
+    with pytest.raises(RuntimeError, match="nothing was merged"):
+        local.merge_pr(pr=pr, head=checked)
+
+    assert _git("rev-parse", "main", cwd=bare) == moved
+    assert _git("rev-parse", "card", cwd=bare) == checked
+    assert local.pr_status(pr=pr) == "open"
 
 
 # ── Azure DevOps: the body of the completion ────────────────────────────────────────────────────
@@ -229,6 +262,75 @@ def test_the_jobs_own_merge_names_the_commit_it_checked_where_the_forge_can_hold
     assert said == ({"head": pushed} if arms else {})
 
 
+def test_the_jobs_own_merge_on_a_forge_that_cannot_arm_a_pin_hands_the_watch_the_checked_head(
+        repo, tmp_path):
+    """GitHub cannot hold an armed merge to a commit: the machine asks no arm and gives the watch
+    the head it checked, which merges that commit at once when clean."""
+    asked: list[tuple[dict, str]] = []
+
+    class Forge(skeleton.FakeForge):
+        arms_a_named_head = False
+        pins_its_merge_at_once = True
+
+        def merge_pr(self, *, pr, **more):
+            asked.append((more, ""))
+            super().merge_pr(pr=pr)
+
+    runner = skeleton._runner(
+        repo, skeleton.FakeTracker(skeleton._sizing_ticket_id("#30")),
+        Manifest(merge_policy="auto", validate={"test": "true", "security": "true"}), tmp_path,
+        forge=Forge())
+
+    got = runner.run("#30")
+
+    assert got.state is JobState.PR_OPEN and got.auto_merge is True
+    assert asked == []
+    assert got.merge_head and len(got.merge_head) == 40
+
+
+def test_the_jobs_own_merge_holds_when_the_checked_commit_could_not_be_read(repo, tmp_path):
+    asked: list[dict] = []
+
+    class Forge(skeleton.FakeForge):
+        arms_a_named_head = True
+
+        def merge_pr(self, *, pr, **more):
+            asked.append(more)
+            super().merge_pr(pr=pr)
+
+    runner = skeleton._runner(
+        repo, skeleton.FakeTracker(skeleton._sizing_ticket_id("#30")),
+        Manifest(merge_policy="auto", validate={"test": "true", "security": "true"}), tmp_path,
+        forge=Forge())
+    runner._head = lambda ws: ""
+
+    got = runner.run("#30")
+
+    assert asked == []
+    assert got.state is JobState.ON_HOLD
+    assert "commit" in (got.note or "") and "nothing was merged" in (got.note or "")
+
+
+@pytest.mark.parametrize("bad", ["c" * 7, "not-a-sha", "g" * 40, "c" * 39, "c" * 65],
+                         ids=["short", "words", "not hex", "too short", "too long"])
+async def test_a_malformed_commit_is_refused_before_the_seal_is_spent(monkeypatch, bad):
+    from beeverforge.actions import catalog
+    from beeverforge.actions.base import FLOOR, INVALID, Actor
+
+    async def never_connected():
+        raise AssertionError("a malformed commit reached the engine")
+
+    monkeypatch.setattr(catalog, "_project", lambda name: (SimpleNamespace(name="p"), None))
+    monkeypatch.setattr(catalog, "_connected", never_connected)
+    by = Actor(id="techlead", display="the Tech Lead", via="techlead", admin=True,
+               scopes=frozenset({FLOOR}))
+
+    out = await catalog._merge(project="p", issue="12", by=by, head=bad)
+
+    assert out.ok is False and out.code == INVALID
+    assert "full name" in out.message and "nothing was merged" in out.message
+
+
 # ── the activity hands the forge the commit only when there is one ──────────────────────────────
 
 class _Forge:
@@ -254,6 +356,25 @@ async def _merge_activity(monkeypatch, **input_more) -> list[dict]:
 async def test_the_merge_activity_passes_the_commit_it_was_given(monkeypatch):
     assert await _merge_activity(monkeypatch, head=HEAD) == [
         {"pr": "https://forge.example/pr/7", "head": HEAD}]
+
+
+async def test_the_mergeability_read_carries_the_head_it_was_read_on(monkeypatch):
+    from beeverforge.runtime.temporal import activities
+
+    class Forge:
+        def mergeable_state(self, *, pr):
+            return "clean"
+
+        def pr_head_sha(self, *, pr):
+            return HEAD
+
+    monkeypatch.setattr(activities, "_forge_for", lambda project: Forge())
+    monkeypatch.setattr(activities, "ProjectRegistry", lambda: SimpleNamespace(get=lambda n: n))
+
+    got = await activities.pr_mergeable_state(
+        MergeCheckInput(project="p", pr_url="https://forge.example/pr/7", with_head=True))
+
+    assert got == f"clean@{HEAD}"
 
 
 async def test_an_input_recorded_before_the_commit_existed_merges_as_it_did(monkeypatch):
@@ -341,3 +462,44 @@ async def test_an_answer_recorded_before_the_commit_existed_still_merges(env):
         await h.result()
 
     assert _HEADS == [""]
+
+
+async def test_the_self_heal_passes_the_head_the_clean_read_was_made_on(env):
+    """The self-heal merges the commit the clean read was made on, not whatever the branch holds."""
+    from tests import test_a_named_check_on_the_head_settles_not_verified_in_the_merge_loop as loop
+
+    forced: list[MergeCheckInput] = []
+
+    @activity.defn(name="check_pr_status")
+    async def status(inp) -> str:
+        return "merged" if forced else "open"
+
+    @activity.defn(name="read_ci_checks")
+    async def read(inp) -> CiDecision:
+        return CiDecision(verdict="success")
+
+    @activity.defn(name="pr_mergeable_state")
+    async def mergeable(inp) -> str:
+        return f"clean@{HEAD}"
+
+    @activity.defn(name="force_merge_pr")
+    async def force(inp: MergeCheckInput) -> bool:
+        forced.append(inp)
+        return True
+
+    @activity.defn(name="refresh_pr_description")
+    async def describe(inp) -> bool:
+        return True
+
+    activities = [*loop._mocks(loop._run_job_that_opens_a_pull_request_nobody_verified(
+                      auto_merge=True)), status, read, mergeable, force, describe,
+                  *loop._quiet_notifiers()]
+    async with Worker(env.client, task_queue=TQ, workflows=[JobWorkflow], activities=activities):
+        h = await env.client.start_workflow(
+            JobWorkflow.run, JobParams(project="p", issue="9", promote=False,
+                                       merge_deadline_days=1),
+            id=f"wf-{uuid.uuid4()}", task_queue=TQ)
+        got = await h.result()
+
+    assert got.state == JobState.MERGED
+    assert [ask.head for ask in forced] == [HEAD]

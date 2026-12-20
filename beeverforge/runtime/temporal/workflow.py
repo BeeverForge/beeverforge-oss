@@ -238,6 +238,7 @@ with workflow.unsafe.imports_passed_through():
         SplitInput,
         TicketRef,
         WhoActsInput,
+        mergeable_state_at,
         settled_at,
     )
 
@@ -3297,7 +3298,7 @@ class JobWorkflow:
                and a_check_may_settle(result))
         said = await self._or_it_ended(workflow.execute_activity(
             pr_mergeable_state,
-            MergeCheckInput(project=params.project, pr_url=pr_url, may_settle=may),
+            MergeCheckInput(project=params.project, pr_url=pr_url, may_settle=may, with_head=True),
             start_to_close_timeout=timedelta(minutes=2), retry_policy=_RETRY,
         ))
         if said == THE_NAMED_CHECK_PASSED:
@@ -3629,6 +3630,9 @@ class JobWorkflow:
                 mstate = await self._the_mergeable_state(params, result, pr_url)
                 # THE HEAD THE NAMED CHECK PASSED ON, which the merge below is pinned to (#1200)
                 settled_head = settled_at(mstate)
+                # ...AND THE HEAD A CLEAN/UNSTABLE READ WAS ACTUALLY MADE ON: the self-heal below
+                # merges that commit and no other, so a push after the read is refused, not merged
+                mstate, state_head = mergeable_state_at(mstate)
                 settled = bool(settled_head)
                 if settled:
                     mstate = "clean"  # it is the forge's `clean` first: every arm below reads that
@@ -3713,9 +3717,11 @@ class JobWorkflow:
                     self._merge_wait = {"pr_url": pr_url, "auto": True,
                                         "note": "mergeable but not landing — merging it now"}
                     await self._the_description_is_current(params, result, pr_url)
+                    self_heal_head = result.merge_head or state_head
                     merged_ok = await workflow.execute_activity(
                         force_merge_pr,
-                        MergeCheckInput(project=params.project, pr_url=pr_url),
+                        MergeCheckInput(project=params.project, pr_url=pr_url,
+                                        **({"head": self_heal_head} if self_heal_head else {})),
                         start_to_close_timeout=timedelta(minutes=2), retry_policy=_RETRY)
                     # ACCEPTED IS NOT MERGED EITHER (#180): Done closes the card, so it follows
                     # the forge's READ of the pull request, never the request to merge it. On
@@ -3956,6 +3962,8 @@ class JobWorkflow:
                 if workflow.patched("a-merge-asked-for-is-not-a-merge"):
                     self._it_moves_soon()
                     result.auto_merge = True
+                    if gate.get("head"):
+                        result.merge_head = str(gate["head"])
                     self._merge_wait = {"pr_url": pr_url, "auto": True,
                                         "note": f"{who} approved the merge — waiting for the "
                                                 f"forge to land it"}

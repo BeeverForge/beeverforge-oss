@@ -6427,11 +6427,30 @@ class JobRunner:
                 return self._hold(ticket, owner, refused, JobState.ON_HOLD,
                                   branch=branch, pr_url=pr)
         self._unless_stopped("merge_pr")
+        # THE COMMIT THAT WAS CHECKED is read where the forge needs it: one that can arm a merge
+        # held to that commit (the local forge), or one that completes it at once and cannot arm
+        # a merge held to it (GitHub: an armed auto-merge is not pinned — GitHub checks
+        # expectedHeadOid when it is enabled, and a writer's later push keeps it armed, so the
+        # watch lands this checked commit itself). An unreadable commit is never silently merged
+        # unpinned: the job is held, naming why.
+        can_arm = getattr(self.forge, "arms_a_named_head", False)
+        merges_at_once = getattr(self.forge, "pins_its_merge_at_once", False)
+        head = self._head(ws) if (can_arm or merges_at_once) else ""
+        if (can_arm or merges_at_once) and not head:
+            return self._hold(
+                ticket, owner,
+                f"PR {pr} could not be merged — the commit this workspace is on could not be read "
+                f"(`git rev-parse HEAD` did not answer), so nothing was merged. Check the "
+                f"workspace and continue the card.",
+                JobState.ON_HOLD, branch=branch, pr_url=pr,
+            )
         try:
-            # THE COMMIT THAT WAS CHECKED, where the forge can arm a merge of one: an armed merge
-            # otherwise takes what the branch holds when its checks end, a later push included
-            head = self._head(ws) if getattr(self.forge, "arms_a_named_head", False) else ""
-            self.forge.merge_pr(pr=pr, **({"head": head} if head else {}))
+            if can_arm:
+                self.forge.merge_pr(pr=pr, head=head)
+            elif merges_at_once:
+                result.merge_head = head
+            else:
+                self.forge.merge_pr(pr=pr)
         except Exception as exc:  # e.g. a race re-drifted it, or the merge is truly blocked
             # THE WHOLE SENTENCE, AND THE ADDRESS (ADR-0049 D4). Truncating at 150 characters cut
             # the one part that is actionable: git's refusal opens with `error:` and names the file

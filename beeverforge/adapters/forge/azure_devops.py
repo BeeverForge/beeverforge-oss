@@ -378,17 +378,76 @@ _BUILD_LOGS_READ = 2
 
 def _the_steps_that_failed(records: list[dict]) -> list[dict]:
     """The records of a build whose logs say why it failed: its failed STEPS, and what holds them
-    (the job, the phase) only when no step failed with a log of its own.
+    (the job, the phase) only when no step failed with a log of its own — for EACH JOB.
 
     A failed step fails everything around it, and the job's log is every step's, one after another,
     the machine's preparation included. Read beside the step's it made the excerpt too long to be
     whole, and a log that was not read whole cannot say "no changed file is named here": on a real
     build 38 lines told it all, 557 were read, and an agent was paid for a test that had failed by
     chance (#756). An agent lost or a job past its time fails with no failed step: there the job's
-    log is the one there is."""
-    failed = [r for r in records if str(r.get("result") or "").lower() == "failed"
-              and (r.get("log") or {}).get("id")]
-    return [r for r in failed if str(r.get("type") or "").lower() == "task"] or failed
+    log is the one there is — and one such job beside another whose step failed must still be read,
+    not hidden by that step."""
+    def has_log(record: dict) -> bool:
+        return bool((record.get("log") or {}).get("id"))
+
+    def failed(record: dict) -> bool:
+        return str(record.get("result") or "").lower() == "failed" and has_log(record)
+
+    failed_records = [r for r in records if failed(r)]
+    if not failed_records:
+        return []
+    if not any(str(r.get("type") or "").lower() == "job" for r in records):
+        return failed_records
+    by_id = {str(r["id"]): r for r in records if r.get("id") not in (None, "")}
+    linked = any(str(r.get("parentId") or "") in by_id for r in records)
+
+    def job_of(record: dict):
+        cur, seen = record, set()
+        while isinstance(cur, dict):
+            if str(cur.get("type") or "").lower() == "job":
+                ident = cur.get("id")
+                return str(ident) if ident not in (None, "") else id(cur)
+            ident = cur.get("id")
+            if ident in seen:
+                break
+            seen.add(ident)
+            parent = str(cur.get("parentId") or "")
+            cur = by_id.get(parent)
+            if cur is None:
+                break
+        return None
+
+    groups: dict[object, list[dict]] = {}
+    if linked:
+        for record in records:
+            groups.setdefault(job_of(record) or "", []).append(record)
+    else:
+        # A timeline with no parent ids (some trimmed answers): each Job owns what follows it
+        # until the next Job. The records before the first Job belong to no job.
+        current = None
+        for record in records:
+            if str(record.get("type") or "").lower() == "job":
+                ident = record.get("id")
+                current = str(ident) if ident not in (None, "") else f"job-{id(record)}"
+            groups.setdefault(current or "", []).append(record)
+    chosen: list[dict] = []
+    for group in groups.values():
+        failed_in = [r for r in group if failed(r)]
+        if not failed_in:
+            continue
+        tasks = [r for r in failed_in if str(r.get("type") or "").lower() == "task"]
+        chosen.extend(tasks or failed_in)
+    if not chosen:
+        return failed_records
+    picked = {id(r) for r in chosen}
+    return [r for r in failed_records if id(r) in picked]
+
+
+def _source_commit(pr_data: object) -> str:
+    """The pull request's source commit id, or "" — the commit a completion or merge is pinned
+    to (`lastMergeSourceCommit`)."""
+    held = (pr_data or {}).get("lastMergeSourceCommit") if isinstance(pr_data, dict) else None
+    return str(held.get("commitId") or "") if isinstance(held, dict) else ""
 
 
 def _red_build_policies(evaluations: list[dict]) -> list[dict]:
@@ -1294,6 +1353,22 @@ class AzureReposForge(ForgeAdapter):
                 "completionOptions": self._completion_options(),
             })
 
+    def force_merge_pinned(self, *, pr: str, head: str) -> None:
+        """Complete the pull request at `head` with a bypass reason — refused by the service when
+        the source moved past `head`."""
+        if not head:
+            raise RuntimeError(f"no head commit to pin the merge of {pr} to — not merged")
+        client = self._client()
+        pr_data = self._pr(pr)
+        repo = urllib.parse.quote(self._repo_of(pr_data))
+        pr_id = int(pr_data["pullRequestId"])
+        client.call("PATCH", f"git/repositories/{repo}/pullrequests/{pr_id}", body={
+            "status": "completed",
+            "lastMergeSourceCommit": {"commitId": head},
+            "completionOptions": self._completion_options(
+                bypass="merged by the delivery platform on an operator's explicit instruction"),
+        })
+
     def force_merge(self, *, pr: str) -> None:
         """Merge NOW, past the policies — the executable option a human picks on a PR that keeps
         starving. The analogue of `gh pr merge --admin`: `bypassPolicy` with a reason, which is
@@ -1495,6 +1570,19 @@ class AzureReposForge(ForgeAdapter):
             return {}
         return got if isinstance(got, dict) else {}
 
+    def mergeable_state_at(self, *, pr: str) -> str:
+        """`mergeable_state`, with the source commit it was read on appended as `state@<sha>` —
+        the same `pr_data` read, so a moving source cannot give a clean state and another head."""
+        state, head = self._mergeability(pr)
+        return f"{state}@{head}" if state in ("clean", "unstable") and head else state
+
+    def pr_head_sha(self, *, pr: str) -> str:
+        """The source commit of the pull request's head, or "" when it cannot be read."""
+        try:
+            return _source_commit(self._pr(pr))
+        except (AzureDevOpsError, ValueError):
+            return ""
+
     def mergeable_state(self, *, pr: str) -> str:
         """The PR's mergeability in the sibling's vocabulary, so the merge-watch's self-heal reads
         the same words from either vendor.
@@ -1507,30 +1595,33 @@ class AzureReposForge(ForgeAdapter):
         for the policy instead of rebasing, which is what a developer would do here too.
 
         Best-effort: `unknown` on any read failure, so the loop degrades to plain polling."""
+        return self._mergeability(pr)[0]
+
+    def _mergeability(self, pr: str) -> tuple[str, str]:
         try:
             pr_data = self._pr(pr)
         except (AzureDevOpsError, ValueError) as exc:
             log.warning("could not read mergeability for PR %s (%s)", pr, str(exc)[:160])
-            return "unknown"
+            return "unknown", ""
         merge_status = str(pr_data.get("mergeStatus") or "").lower()
         if merge_status == "conflicts":
-            return "dirty"
+            return "dirty", ""
         if merge_status == "rejectedbypolicy":
-            return "blocked"
+            return "blocked", ""
         if merge_status in ("queued", "notset", ""):
-            return "unknown"  # Azure DevOps has not finished computing the preview merge
+            return "unknown", ""  # Azure DevOps has not finished computing the preview merge
         if merge_status == "failure":
             # Not a textual conflict — the server could not produce a merge for another reason.
             # Reported as `blocked` rather than `dirty` so the watch waits and asks a human at the
             # gate, instead of announcing a conflict that a person would open the PR and not find.
-            return "blocked"
+            return "blocked", ""
         try:
             # the SAME `pr_data` the merge status came from, not a second fetch: two reads of a
             # PR that is moving can disagree, and the disagreement would be invisible here
             ci = _ci_status_from_evaluations(self._evaluations(pr_data))
         except (AzureDevOpsError, ValueError) as exc:
             log.warning("could not read the policies for PR %s (%s)", pr, str(exc)[:160])
-            return "unknown"
+            return "unknown", ""
         # A RED BLOCKING POLICY IS `blocked`, NEVER `unstable` (#184). `unstable` is GitHub's word
         # for a pull request whose NON-required checks are red, which may merge — and it is one of
         # the two words the merge watch's self-heal merges on, here with `bypassPolicy` set. Since
@@ -1538,8 +1629,8 @@ class AzureReposForge(ForgeAdapter):
         # hold: said `unstable`, a read of the checks that raced a build turning red handed the
         # self-heal a policy to bypass.
         if ci in ("pending", "failure"):
-            return "blocked"
-        return "clean"
+            return "blocked", ""
+        return "clean", _source_commit(pr_data)
 
     def update_branch(self, *, pr: str) -> bool:
         """Azure DevOps has NO update-branch API — nothing corresponds to GitHub's

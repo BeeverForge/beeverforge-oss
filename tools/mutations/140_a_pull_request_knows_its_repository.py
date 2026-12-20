@@ -80,7 +80,9 @@ MUTATIONS = [
 
     ("the merge's head is looked for in the project's repository — `the branch is gone from this "
      "repository — nothing to merge`", FORGE,
+     "        patch = self._patch_id(base, head, where)\n"
      "        head_sha = self._sha(head, where)",
+     "        patch = self._patch_id(base, head, where)\n"
      "        head_sha = self._sha(head, self.repo_path)"),
 
     ("the fast-forward runs in the project's repository, where the proposal's refs do not exist",
@@ -90,8 +92,12 @@ MUTATIONS = [
 
     ("`mergeable_state` looks for the head in the project's repository, and the page says `dirty` "
      "for a proposal that would merge", FORGE,
-     "            if not self._sha(head, where):",
-     "            if not self._sha(head, self.repo_path):"),
+     '            base, head, where = row["base"], row["head"], self._where(row)\n'
+     "            head_sha = self._sha(head, where)\n"
+     "            if not head_sha:",
+     '            base, head, where = row["base"], row["head"], self._where(row)\n'
+     "            head_sha = self._sha(head, self.repo_path)\n"
+     "            if not head_sha:"),
 
     ("the ancestry is read in the project's repository, so every proposal reads as `behind` and "
      "the loop spends its update attempts on it", FORGE,

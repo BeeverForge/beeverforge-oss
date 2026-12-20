@@ -140,6 +140,7 @@ from beeverforge.runtime.temporal.io import (
     TurnInput,
     TurnProgress,
     WhoActsInput,
+    mergeable_state_at,
     settled_at,
 )
 from beeverforge.util import yaml_io
@@ -4576,13 +4577,29 @@ def _forge_for(project):
                        token_provider=None if tok else bot_token_provider_for(project, "forge"))
 
 
+def _mergeable_word(forge, inp: MergeCheckInput) -> str:
+    """The forge's mergeability word, carrying `@<sha>` when the caller asked for the head it
+    was read on (`with_head`): the self-heal merges at that commit and no other."""
+    if not inp.with_head:
+        return forge.mergeable_state(pr=inp.pr_url)
+    ask = getattr(forge, "mergeable_state_at", None)
+    if callable(ask):
+        return ask(pr=inp.pr_url)
+    state = forge.mergeable_state(pr=inp.pr_url)
+    if state in ("clean", "unstable"):
+        head = head_sha_of(forge, inp.pr_url)
+        return f"{state}@{head}" if head else state
+    return state
+
+
 @activity.defn
 async def pr_mergeable_state(inp: MergeCheckInput) -> str:
     """Read-only: the PR's mergeability ('clean'/'behind'/'blocked'/'dirty'/'unstable'/'unknown')
     so the merge-watch can KEEP A BEHIND PR FRESH instead of waiting on a merge that never fires
     (busy-main starvation). Worker (gh + creds)."""
     forge = _forge_for(ProjectRegistry().get(inp.project))
-    state = await asyncio.to_thread(lambda: forge.mergeable_state(pr=inp.pr_url))
+    word = await asyncio.to_thread(_mergeable_word, forge, inp)
+    state, _head = mergeable_state_at(word)
     # THE NAMED CHECK, ASKED HERE AND NOT IN AN ACTIVITY OF ITS OWN (#1200). A pull request that
     # waits on a person is read every poll for up to the merge deadline: a second activity would
     # add its events to the history of every project, those naming no check included. And the
@@ -4599,20 +4616,20 @@ async def pr_mergeable_state(inp: MergeCheckInput) -> str:
     # stands for the factory's own review, not for every other check on the head, and on a
     # repository that requires few checks (or none) `unstable` is a check nobody has seen land.
     if not inp.may_settle or state != "clean":
-        return state
+        return word
     try:
         if inp.result is None:
             passed = await asyncio.to_thread(_the_named_check_passed, inp.project, inp.pr_url)
-            return THE_NAMED_CHECK_PASSED if passed else state
+            return THE_NAMED_CHECK_PASSED if passed else word
         said = await asyncio.to_thread(_settled_by_the_named_check, inp.project, inp.pr_url,
                                        inp.result)
     except Exception as exc:  # a read that fails settles nothing: the forge's own word stands
         activity.logger.warning("could not ask the named check on %s (%s)", inp.pr_url,
                                 str(exc)[:160])
-        return state
+        return word
     if settled_at(said):
         return said  # `settled@<sha>`: the head the check passed on, which the merge is pinned to
-    return HELD_WHATEVER_A_CHECK_SAYS if said == "held" else state
+    return HELD_WHATEVER_A_CHECK_SAYS if said == "held" else word
 
 
 @activity.defn

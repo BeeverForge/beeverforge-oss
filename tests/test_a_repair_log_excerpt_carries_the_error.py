@@ -186,6 +186,31 @@ def test_ado_a_job_that_failed_with_no_failed_step_is_read_by_its_own_log():
     assert "lost communication" in forge.failed_ci_logs(pr=ado.PR, max_chars=6000)
 
 
+def test_ado_a_second_job_that_failed_with_no_failed_step_is_read_beside_the_first_step():
+    """A failed step in one job must not hide another job that failed with no failed step."""
+    forge = _azure_build([
+        {"id": "stage", "type": "Stage", "name": "Validate", "result": "failed", "log": None},
+        {"id": "job1", "parentId": "stage", "type": "Job", "name": "first job",
+         "result": "failed", "log": {"id": 15}},
+        {"id": "step1", "parentId": "job1", "type": "Task", "name": "Unit tests",
+         "result": "failed", "log": {"id": 10}},
+        {"id": "job2", "parentId": "stage", "type": "Job", "name": "second job",
+         "result": "failed", "log": {"id": 16}},
+        {"id": "step2", "parentId": "job2", "type": "Task", "name": "Deploy",
+         "result": "canceled", "log": {"id": 11}},
+    ], {
+        15: THE_JOB + [f"{STAMP} first job end"],
+        10: THE_STEP,
+        16: [f"{STAMP} ##[error]The agent lost communication with the server."],
+        11: THE_STEP,
+    })
+
+    got = forge.failed_ci_logs(pr=ado.PR, max_chars=6000)
+
+    assert "### Unit tests" in got and "### second job" in got
+    assert "lost communication" in got and "first job end" not in got
+
+
 # ═══ the record ═════════════════════════════════════════════════════════════════════════════════
 
 def test_an_error_anchored_excerpt_is_logged(monkeypatch, caplog):

@@ -38,10 +38,12 @@ lightweight merge queue without ordering machinery. Right before merging, `_auto
     deferred, opt-in follow-up).
 - **names the commit it checked** (added 2026-12-19, #1303). An armed merge takes what the branch
   holds when its checks end, so a commit pushed after the gates and the review would go in unread.
-  On a forge that can hold an armed merge to one commit (GitHub, the local forge) the merge is of
-  that commit or is refused, and a refusal holds the job. Azure DevOps can only complete a named
-  commit at once, which it refuses while its policies run, so there the job arms the merge of the
-  branch as it stands, as before.
+  The local forge merges that commit or is refused. GitHub's armed auto-merge cannot be held to a
+  commit — `expectedHeadOid` is checked when it is enabled, and a push by somebody with write
+  access keeps the arming on — so on GitHub the job does not arm: the merge watch lands the
+  checked head at once when the forge reads it clean, and a refusal holds. Azure DevOps can only
+  complete a named commit at once, which it refuses while its policies run, so there the job arms
+  the merge of the branch as it stands, as before; the watch still pins its own clean merge.
 - **never crashes:** a rebase conflict, a failed post-rebase validation, or a forge that
   rejects the merge all resolve to a held job with a clear reason (engineering #1 — always
   emit a result).
