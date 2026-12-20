@@ -635,6 +635,11 @@ async def test_a_card_walks_the_requesters_whole_loop_through_its_door(
                       if r.event == "pr_opened" and r.facts.get("pr_url") == PR10)
         assert new_pr.seq > resumed.seq, "the new change's pull request precedes its resumed row"
         assert rows[-1] is new_pr, "a row followed the new change's pull request"
+        # THE STAGING PASS IS CHECKED AS THE ADJUST PASSES ARE: the send-back's `resumed` and the
+        # new run's `pr_opened` are the only rows, with nothing unexplained before, between or
+        # after them.
+        assert [r.event for r in rows[rows_before:]] == ["resumed", "pr_opened"], (
+            "an unaccounted row followed the send-back or the new change's pull request")
         assert (new_pr.before, new_pr.after) == ("waiting_on_a_person", "waiting_on_a_person")
         assert _column(project, ref) == "needs_review"
         assert _new(told, said) == [(THEIRS, _ready(project, ref, title))]
