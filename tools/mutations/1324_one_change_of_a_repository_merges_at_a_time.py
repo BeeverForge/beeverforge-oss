@@ -15,6 +15,7 @@ LINE = "beeverforge/runtime/temporal/merge_turn.py"
 MACHINE = "beeverforge/orchestrator/machine.py"
 PASS = "beeverforge/orchestrator/conflict_pass.py"
 WORKFLOW = "beeverforge/runtime/temporal/workflow.py"
+LOCAL_FLOW = "beeverforge/testing/local_flow.py"
 
 MUTATIONS = [
     ("a lane of one waits for a turn too", ACTIVITIES,
@@ -99,4 +100,16 @@ MUTATIONS = [
 
     ("a box does not read that nobody read the branch", BOX,
      "unread=os.environ.get(\"BEEVERFORGE_UNREAD\") == \"1\")", "unread=False)"),
+
+    ("the line's test clone reads the machine's transports again", LOCAL_FLOW,
+     '        for argv in (gitpin.argv(["clone", "-q", "--no-local", "--bare", "--",',
+     '        for argv in ((["clone", "-q", "--no-local", "--bare", "--",',
+     "tests/test_a_remote_git_call_uses_only_https_ssh_and_file.py"),
+    ("the line's test clone copies its source's objects directory file by file", LOCAL_FLOW,
+     '"clone", "-q", "--no-local", "--bare",', '"clone", "-q", "--bare",',
+     "tests/test_a_clone_reads_through_the_pack_protocol.py"),
+    ("the line's test clone puts its path before the end of options", LOCAL_FLOW,
+     'gitpin.argv(["clone", "-q", "--no-local", "--", str(origin), str(repo)])):',
+     'gitpin.argv(["clone", "-q", "--no-local", str(origin), str(repo)])):',
+     "tests/test_a_value_reaches_git_behind_the_end_of_options_marker.py"),
 ]

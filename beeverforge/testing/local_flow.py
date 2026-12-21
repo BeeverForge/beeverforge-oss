@@ -28,7 +28,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory, mkdtemp
 from unittest import mock
 
-from beeverforge import namespace
+from beeverforge import gitpin, namespace
 from beeverforge.contracts import AcceptanceCriterion, AgentRunResult, JobState, Ticket
 
 # a full run should terminate quickly; blow past this and something is recursing (cascade)
@@ -677,9 +677,10 @@ async def run_lanes(*, cards: list[tuple[str, str]], lane: int = 2) -> LanesRun:
                           # one write for a line: two jobs' gates can run at the same moment
                           f"validate:\n  test: echo $(git ls-files api web) >> {found}\n")
         origin, repo = state / "origin.git", state / "repo"
-        for args in (["clone", "-q", "--bare", str(seed), str(origin)],
-                     ["clone", "-q", str(origin), str(repo)]):
-            subprocess.run(["git", *args], check=True, capture_output=True)
+        for argv in (gitpin.argv(["clone", "-q", "--no-local", "--bare", "--",
+                                  str(seed), str(origin)]),
+                     gitpin.argv(["clone", "-q", "--no-local", "--", str(origin), str(repo)])):
+            subprocess.run(argv, check=True, capture_output=True)
         project = Project(name="testbed", repo_path=str(repo), lane=lane, hold_overlap=False,
                           tracker=ProviderRef(kind="github", repo="testbed/app"))
         forge = LocalForge("testbed", str(origin), db_path=state / "board.db")
