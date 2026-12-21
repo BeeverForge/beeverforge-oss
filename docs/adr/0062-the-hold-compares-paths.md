@@ -94,9 +94,11 @@ more lanes would give.** The decision of part (b)'s first half:
    A project whose recording turns off (one lane, or `hold_overlap: false`) lifts any wait already
    recorded on its first pass, and a wait recorded only by the panel's scan button is lifted by
    the next pass that no longer leaves the card waiting. A panel scan lifts the wait of each card
-   it starts and leaves open the wait for a full lane of every card it did not start; two passes
-   recording at once serialize their read and write of the recorded waits under one lock per
-   project.
+   it starts and leaves open a recorded overlap wait of every card it does not start that is still
+   admitted, because it does not cut the lane, and the recorded wait for a full lane of every card
+   it did not start; the next poller pass records the new cause of a wait whose card lost the last
+   free place; two passes recording at once serialize their read and write of the recorded waits
+   under one lock per project.
 2. **The card's record keeps its prediction and its change.** A card's prediction is recorded
    where the hold computes it (at its start and with its outcomes), and the paths its run changed
    (`changed_paths`, `changed_count`) travel on the outcome rows. A project with one lane, or

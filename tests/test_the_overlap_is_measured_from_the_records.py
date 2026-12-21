@@ -333,6 +333,45 @@ def test_the_panel_scan_lifts_the_full_lane_wait_of_the_card_it_starts_and_no_ot
     assert lanes.recorded_waits("shop") == {refs["Z"]: "lane_full"}
 
 
+def test_the_panel_scan_keeps_open_the_wait_of_a_card_that_loses_the_last_free_place(
+        monkeypatch, tmp_path):
+    from beeverforge.runtime import lanes
+    from tests.test_a_card_waits_while_a_running_card_touches_the_same_areas import (
+        _a_board,
+        _press,
+        _the_button,
+    )
+
+    monkeypatch.setenv("BEEVERFORGE_METRICS_SINK", "sqlite")
+    monkeypatch.setenv("BEEVERFORGE_METRICS_DB", str(tmp_path / "metrics.db"))
+    refs = _a_board(monkeypatch, tmp_path, lane="2",
+                    running={"X": "a", "Z": "b"},
+                    in_todo={"V": "c", "Y": "a"})
+    assert _scan() == []
+    assert lanes.recorded_waits("shop") == {refs["V"]: "lane_full",
+                                            refs["Y"]: "overlap"}
+    _the_button(monkeypatch, [f"beeverforge-shop-{refs['Z']}"])
+    out = _press()
+
+    assert out.ok, out.message
+    assert out.data["started"] == [refs["V"]]
+    assert refs["Y"] in out.data["skipped"]
+    rows = list(record.read(record.keyed_sink(), "shop", refs["Y"]).rows)
+    assert [r.event for r in rows] == ["held_behind"]
+    assert rows[0].facts["cause"] == "overlap"
+    assert lanes.recorded_waits("shop") == {refs["Y"]: "overlap"}
+
+    monkeypatch.setenv("BEEVERFORGE_SANDBOX", "worktree")
+    monkeypatch.setattr(
+        "beeverforge.runtime.temporal.activities.engine_client",
+        lambda: _Engine([f"beeverforge-shop-{refs['Z']}", f"beeverforge-shop-{refs['V']}"]))
+    assert _scan() == []
+    rows = list(record.read(record.keyed_sink(), "shop", refs["Y"]).rows)
+    assert [r.event for r in rows] == ["held_behind", "held_behind"]
+    assert [r.facts["cause"] for r in rows] == ["overlap", "lane_full"]
+    assert lanes.recorded_waits("shop") == {refs["Y"]: "lane_full"}
+
+
 def test_a_scan_waits_for_the_recorded_waits_lock_before_writing(monkeypatch, tmp_path):
     import threading
 

@@ -1665,7 +1665,8 @@ def _record_the_serial_waits(project, tracker, admitted: list[str], held: dict,
     waiting, since no other card has a wait to end. Every admitted card's record was read on every
     scan. `last` None (no record of the last pass, or one that cannot be read) is not knowing, and
     every card is looked at once for an overlap; a panel scan that never records a full lane does
-    not lift one, and one that starts a card lifts only that card's own recorded wait.
+    not lift one, keeps a recorded overlap wait of a card still admitted open because it does not
+    cut the lane, and lifts only the own recorded wait of a card it starts.
 
     A CARD THAT LEFT THE QUEUE IS STILL LET GO: every card the last pass left waiting enters the
     pass, admitted or not, so a card dragged out of TO-DO or removed by an earlier gate gets its
@@ -1726,6 +1727,9 @@ def _record_the_waits_locked(project, tracker, admitted: list[str], held: dict,
         if serial_hold.record_lane_full(project, ref, behind, said=said, tracker=tracker):
             now_open[str(ref)] = serial_hold.LANE_FULL
     current = {str(ref) for ref in (*held, *lane_full)}
+    keep_open = ({str(ref) for ref, cause in open_waits.items()
+                  if cause == serial_hold.OVERLAP and str(ref) in admitted}
+                 if not lane_full_was_read else set())
     previous: dict[str, str] = {}
     for ref, cause in open_waits.items():
         if not lane_full_was_read and cause == serial_hold.LANE_FULL:
@@ -1735,7 +1739,7 @@ def _record_the_waits_locked(project, tracker, admitted: list[str], held: dict,
         previous.setdefault(str(ref), serial_hold.OVERLAP)
     for ref in (last_lane_full or {}):
         previous.setdefault(str(ref), serial_hold.LANE_FULL)
-    for ref in _lift_the_waits(project, tracker, previous, current):
+    for ref in _lift_the_waits(project, tracker, previous, current | keep_open):
         now_open.pop(ref, None)
     if last is None:
         for ref in admitted:

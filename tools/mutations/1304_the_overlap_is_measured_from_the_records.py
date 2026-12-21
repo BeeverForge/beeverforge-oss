@@ -26,8 +26,9 @@ The claims, each a row:
      the window;
   7. a wait left open when recording turns off is lifted, a wait only the panel button recorded
      is lifted by a later poller when its card leaves TO-DO, the panel scan lifts the full-lane
-     wait of the card it starts and leaves one still waiting, and a scan holds the recorded-waits
-     lock across its read-modify-write.
+     wait of the card it starts and leaves one still waiting, keeps open the wait of a card that
+     loses the last free place for the next poller to record its new cause, and a scan holds the
+     recorded-waits lock across its read-modify-write.
 """
 
 TEST = "tests/test_the_overlap_is_measured_from_the_records.py"
@@ -131,6 +132,10 @@ MUTATIONS = [
      "    if started:\n"
      "        await asyncio.to_thread(pickup._lift_the_started_waits, proj, tracker, started)\n",
      "    if started:\n        pass\n"),
+    ("the panel scan lifts the overlap wait of a card it leaves waiting for a full lane",
+     ACTIVITIES,
+     "    for ref in _lift_the_waits(project, tracker, previous, current | keep_open):\n",
+     "    for ref in _lift_the_waits(project, tracker, previous, current):\n"),
     ("a scan writes the waits without the lock", ACTIVITIES,
      "    lock = _acquire_the_waits_lock(project)\n"
      "    if lock is None:\n"
