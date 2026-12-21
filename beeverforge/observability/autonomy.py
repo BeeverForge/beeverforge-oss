@@ -206,7 +206,7 @@ def autonomy(records: Iterable[dict], project: str, *, since: object = None,
         "before_the_record": sorted(set(before), key=ref_sort_key),
         "parks": parks,
         "park_reasons": dict(sorted(reasons.items(), key=lambda kv: (-kv[1], kv[0]))),
-        "lane_measure": lane_measure.measure(mine, project, language=language),
+        "lane_measure": lane_measure.measure(mine, project, language=language, since=start),
         **({"lane_history": lane_history} if lane_history is not None else {}),
     }
     block["said"] = {

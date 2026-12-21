@@ -127,8 +127,9 @@ MUTATIONS = [
      "                and all(last.facts.get(k, \"\") == facts[k] for k in _THE_WAIT)):\n",
      "                and False):\n"),
     ("a forge's changing answer is a new wait", SERIAL_HOLD,
-     "_THE_WAIT = (\"behind\", \"cause\", \"path\", \"reason\", \"unread\")\n",
-     "_THE_WAIT = (\"behind\", \"cause\", \"path\", \"reason\", \"unread\", \"detail\")\n"),
+     "_THE_WAIT = (\"behind\", \"cause\", \"path\", \"reason\", \"unread\", \"lane_idle\")\n",
+     "_THE_WAIT = (\"behind\", \"cause\", \"path\", \"reason\", \"unread\", \"lane_idle\", "
+     "\"detail\")\n"),
     ("the end of a wait is never written", ACTIVITIES,
      "            serial_hold.record_lifted(project, ref, tracker=tracker)\n",
      "            pass\n"),

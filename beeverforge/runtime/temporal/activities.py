@@ -1608,7 +1608,8 @@ async def _what_each_card_touches_on_a_serial_path(
 
 
 def _record_the_serial_waits(project, tracker, admitted: list[str], held: dict,
-                             last: dict | None, predictions: dict | None = None) -> None:
+                             last: dict | None, predictions: dict | None = None, *,
+                             lane_idle: bool = True) -> None:
     """The waits for an overlap begun in this scan, and those that ended, on the cards' records
     (`lifecycle/serial_hold.py`, #1323, #1304). Never raises.
 
@@ -1618,13 +1619,24 @@ def _record_the_serial_waits(project, tracker, admitted: list[str], held: dict,
     read to write the wait once); a card not held now is let go only when `last` — what the last
     pass left held, `lanes.last_holds` — had it held, since no other card has a wait to end. Every
     admitted card's record was read on every scan. `last` None (no record of the last pass, or one
-    that cannot be read) is not knowing, and every card is looked at once."""
+    that cannot be read) is not knowing, and every card is looked at once.
+
+    A CARD THAT LEFT THE QUEUE IS STILL LET GO: every card `last` named as held enters the pass,
+    admitted or not, so a card dragged out of TO-DO or removed by an earlier gate gets its
+    `hold_lifted` row and its wait does not run open to the end of the record. `lane_idle` is
+    whether the lane was left idle by the waits this pass holds: false when the lane is full (or
+    the cards kept this pass fill it), so a wait for the lane is not measured as idle time for an
+    overlap."""
     from beeverforge.lifecycle import lane_prediction, serial_hold
     from beeverforge.runtime import lanes, overlap
 
     language = getattr(project, "language", None)
     predictions = predictions or {}
-    for ref in admitted:
+    refs = list(admitted)
+    if last:
+        seen = set(refs)
+        refs.extend(ref for ref in last if ref not in seen)
+    for ref in refs:
         hold = held.get(ref)
         was = None if last is None else last.get(ref)
         if hold is not None:
@@ -1634,7 +1646,8 @@ def _record_the_serial_waits(project, tracker, admitted: list[str], held: dict,
             paths = overlap.shared_paths(predictions.get(ref), predictions.get(hold.behind))
             prediction = lane_prediction.as_facts(predictions.get(ref))
             serial_hold.record_held(project, ref, hold, said=said, tracker=tracker,
-                                    paths=paths, prediction=prediction or None)
+                                    paths=paths, prediction=prediction or None,
+                                    lane_idle=lane_idle)
         elif last is None or was is not None:
             serial_hold.record_lifted(project, ref, tracker=tracker)
 
@@ -7416,6 +7429,13 @@ async def scan_todo(inp: ScanInput) -> list[str]:
             lambda: [str(n) for n in board.items_in_status(inp.pickup_status)]
         )
     if not candidates:
+        from beeverforge.runtime import lanes
+
+        last = lanes.last_holds(project.name)
+        if last:
+            left = _tracker_for(project)
+            await asyncio.to_thread(_record_the_serial_waits, project, left, [], {}, last, None)
+            lanes.record(project.name, {})
         return []
     # A CLOSED ISSUE IN THE PICKUP COLUMN IS A STALE CARD, NOT WORK (found live, 2026-08-04):
     # fx-py-simple#1 merged, its card stayed in TO-DO (the board move had failed on that
@@ -8177,7 +8197,15 @@ async def not_beside_an_overlapping_card(project, lane: int, running: list, admi
     from beeverforge.runtime import overlap
     from beeverforge.runtime.waits import waits_of as card_waits
 
-    if not admitted or not overlap.is_on(project, lane):
+    if not admitted:
+        if last:
+            await asyncio.to_thread(_record_the_serial_waits, project, tracker, [], {}, last,
+                                    None)
+        return admitted, {}
+    if not overlap.is_on(project, lane):
+        if last:
+            await asyncio.to_thread(_record_the_serial_waits, project, tracker, [], {}, last,
+                                    None)
         return admitted, {}
     if queue_map is _READ_THE_MAP:
         queue_map = await _the_queue_map_in_its_budget(project)
@@ -8261,6 +8289,8 @@ async def not_beside_an_overlapping_card(project, lane: int, running: list, admi
             globs, area_map or {}, admitted, theirs, cards, changed, changed_causes)
     kept, held = overlap.decide(admitted, theirs, predictions, depends_on=depends, serials=serials,
                                 serial_cause=causes, serial_refused=refused or None)
+    room = max(0, int(lane) - len(running))
+    lane_idle = len(kept) < room
     if hot:
         hot_set = set(hot)
         for ref, hold in list(held.items()):
@@ -8275,7 +8305,7 @@ async def not_beside_an_overlapping_card(project, lane: int, running: list, admi
             if shared:
                 held[ref] = hold._replace(hot=shared)
     await asyncio.to_thread(_record_the_serial_waits, project, tracker, admitted, held, last,
-                            predictions)
+                            predictions, lane_idle=lane_idle)
     for ref, hold in held.items():
         activity.logger.info("BEEVERFORGE_OVERLAP_WAITS #%s waits behind #%s: %s", ref.lstrip("#"),
                              hold.behind.lstrip("#"), hold.area)
@@ -8303,6 +8333,8 @@ async def _within_the_projects_lane(project_name: str, admitted: list[str], *,
     from beeverforge.runtime.temporal.view import parse_job_id
 
     if not admitted:
+        if beside is not None:
+            await beside([], 1, [])  # still let go any wait the last pass left on a card's record
         lanes.record(project_name, {})  # nothing waits: the board must not keep saying it does
         return admitted
     try:

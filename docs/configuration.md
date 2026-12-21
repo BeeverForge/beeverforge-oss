@@ -770,15 +770,18 @@ without `serial_paths:` behaves exactly as the hold did before.
 
 **What the hold did, measured from the card's record.** Every wait for an overlap is a lifecycle
 record with the card it waited behind and the paths that held it, once when the wait begins
-(`held_behind`) and once when it ends (`hold_lifted`), never one per scan. A card's record also
-keeps its prediction and the paths its run changed (`changed_paths`, `changed_count`). From those
-records one function, `observability/lane_measure.py::measure`, answers per project on the panel
-and by `beeverforge autonomy <project> [--json]` (its `lane_measure` block): what share of cards
-had a usable prediction, how often a card changed a path nobody predicted (the predicted paths
-against `changed_paths`), and what share of the recorded time a lane with a card waiting was idle
-for an overlap (the union of the waits over the span of the project's records). A project with
-fewer cards than the configured minimum — 8 by default, the smallest sample of the issue's
-prediction table, `BEEVERFORGE_LANE_MEASURE_MIN_CARDS` — says so in the project's language
+(`held_behind`) and once when it ends (`hold_lifted`), never one per scan; a card that leaves TO-DO
+or is removed by a gate before starting still has its wait lifted. A card's record also keeps its
+prediction and the paths its run changed (`changed_paths`, `changed_count`). From those records
+one function, `observability/lane_measure.py::measure`, answers per project on the panel and by
+`beeverforge autonomy <project> [--json]` (its `lane_measure` block; `--days` narrows it too): what
+share of cards whose record holds a prediction had a usable one, how often a card changed a path
+nobody predicted (the predicted paths against `changed_paths`, with an area under the manifest's
+declared map covering its paths), and what share of the measured time a lane with a card waiting
+was idle for an overlap (the union of the waits that left the lane idle — a wait while the lane
+was full is not idle time — over the span of the cards' records that hold a prediction). A project
+with fewer measured cards than the configured minimum — 8 by default, the smallest sample of the
+issue's prediction table, `BEEVERFORGE_LANE_MEASURE_MIN_CARDS` — says so in the project's language
 instead of a percentage. The records are forgotten with the project, and a project with one lane
 reads and computes nothing new.
 

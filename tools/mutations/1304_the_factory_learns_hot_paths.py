@@ -137,6 +137,6 @@ MUTATIONS = [
 
     # 6. one lane: the scan reads no hot-path record
     ("a one-lane scan reads the hot-path record", ACTIVITIES,
-     "    if not admitted or not overlap.is_on(project, lane):\n",
-     "    if not admitted:\n"),
+     "    if not overlap.is_on(project, lane):\n",
+     "    if False:\n"),
 ]

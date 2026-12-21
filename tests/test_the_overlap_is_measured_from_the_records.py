@@ -79,6 +79,67 @@ def test_an_unknown_hold_is_recorded_too_with_the_card_it_waited_behind(monkeypa
     assert rows[0].facts["behind"] == shop.refs["Running"]
     assert rows[0].facts["cause"] == "unknown"
 
+def test_a_wait_for_a_path_whose_card_leaves_the_queue_is_lifted(monkeypatch, tmp_path):
+    shop = _a_project(monkeypatch, tmp_path, running={
+        "Running": _body("Change api/orders.py")},
+        in_todo={"Waiting": _body("Change api/orders.py")},
+        pickup_requires_any=["ready"])
+    shop.tracker.add_label(shop.refs["Waiting"], "ready")
+    assert _scan() == []
+    assert [r.event for r in _rows(shop, "Waiting")] == ["held_behind"]
+
+    shop.tracker.remove_label(shop.refs["Waiting"], "ready")
+    assert _scan() == []
+
+    assert [r.event for r in _rows(shop, "Waiting")] == ["held_behind", "hold_lifted"]
+
+
+def test_a_wait_whose_only_queued_card_is_dragged_out_is_lifted(monkeypatch, tmp_path):
+    from beeverforge.adapters.board import build_board
+    from beeverforge.runtime import lanes
+
+    shop = _a_project(monkeypatch, tmp_path, running={
+        "Running": _body("Change api/orders.py")},
+        in_todo={"Waiting": _body("Change api/orders.py")})
+    assert _scan() == []
+    assert [r.event for r in _rows(shop, "Waiting")] == ["held_behind"]
+
+    board = build_board(shop.project)
+    assert board.set_column(issue=shop.refs["Waiting"], issue_url="", name="Backlog") is True
+    assert _scan() == []
+
+    assert [r.event for r in _rows(shop, "Waiting")] == ["held_behind", "hold_lifted"]
+    assert lanes.recorded("shop") == {}
+
+
+def test_a_wait_whose_card_leaves_the_queue_is_lifted_without_an_empty_queue(
+        monkeypatch, tmp_path):
+    from beeverforge.adapters.board import build_board
+
+    shop = _a_project(monkeypatch, tmp_path, running={
+        "Running": _body("Change api/orders.py")},
+        in_todo={"Waiting": _body("Change api/orders.py"),
+                 "Elsewhere": _body("Change docs/guide.md")})
+    assert _scan() == [shop.refs["Elsewhere"]]
+    assert [r.event for r in _rows(shop, "Waiting")] == ["held_behind"]
+
+    board = build_board(shop.project)
+    assert board.set_column(issue=shop.refs["Waiting"], issue_url="", name="Backlog") is True
+    assert _scan() == [shop.refs["Elsewhere"]]
+
+    assert [r.event for r in _rows(shop, "Waiting")] == ["held_behind", "hold_lifted"]
+
+
+def test_a_wait_while_the_lane_is_full_is_recorded_as_not_leaving_it_idle(monkeypatch, tmp_path):
+    shop = _a_project(monkeypatch, tmp_path, running={
+        "One": _body("Change api/orders.py"), "Two": _body("Change docs/guide.md")},
+        in_todo={"Waiting": _body("Change api/orders.py")})
+
+    assert _scan() == []
+    rows = _rows(shop, "Waiting")
+    assert [r.event for r in rows] == ["held_behind"]
+    assert rows[0].facts["lane_idle"] is False
+
 
 # ── prediction and what the run changed are on the card's record ────────────────────────────────
 
@@ -104,6 +165,26 @@ def test_the_outcome_records_the_prediction_and_the_paths_the_run_changed(monkey
     assert facts["predicted_paths"] == ["api/orders.py"]
     assert facts["changed_paths"] == ["api/orders.py", "web/page.tsx"]
     assert facts["changed_count"] == 2
+
+
+def test_a_declared_areas_map_covers_the_paths_it_names(monkeypatch, tmp_path):
+    from beeverforge.lifecycle import handed_back, started
+
+    shop = _a_project(monkeypatch, tmp_path,
+                      manifest="areas:\n  frontend: ['web/**']\n",
+                      in_todo={"Card": _body("Change web/page.tsx")})
+    ref = shop.refs["Card"]
+    assert started.record_start(shop.project, ref, tracker=shop.tracker)
+    result = RunResult(ticket_id=f"#{ref}", state=JobState.ON_HOLD,
+                       handed_back=[HandedBack(state=JobState.ON_HOLD, reason="waiting")],
+                       changed_paths=["web/page.tsx"], changed_count=1)
+
+    moved = handed_back.apply(shop.project, ref, result, event_id="run-1", tracker=shop.tracker)
+
+    assert moved and not moved[0].refused
+    got = lane_measure.measure(_store(tmp_path).scan(), "shop", language="en",
+                               settings=lane_measure.Settings(min_cards=1))
+    assert (got["cards"], got["usable"], got["changed_known"], got["missed"]) == (1, 1, 1, 0)
 
 
 def test_the_recorded_prediction_is_the_one_the_hold_compares(monkeypatch, tmp_path):
@@ -280,6 +361,60 @@ def test_a_path_under_a_predicted_directory_or_area_is_not_missed(tmp_path):
     assert (got["usable"], got["changed_known"], got["missed"]) == (2, 2, 0)
 
 
+def test_a_wait_while_the_lane_is_full_is_not_idle_time(tmp_path):
+    sink = _store(tmp_path)
+    _life(sink, "A", [
+        _prediction_row(["a.py"], ts=f"{DAY}T09:00:00+00:00", card="A"),
+        _run_row(["a.py"], 1, f"{DAY}T09:10:00+00:00", card="A"),
+        ("held_behind", f"{DAY}T10:00:00+00:00",
+         {"behind": "Z", "paths": ["a.py"], "path": "a.py", "cause": "a.py",
+          "lane_idle": False}),
+        ("hold_lifted", f"{DAY}T11:00:00+00:00",
+         {"behind": "Z", "paths": ["a.py"], "path": "a.py", "cause": "a.py",
+          "lane_idle": False})])
+
+    got = lane_measure.measure(_records(sink), "acme", language="en",
+                               settings=lane_measure.Settings(min_cards=1))
+
+    assert (got["idle_seconds"], got["idle_pct"]) == (0, 0)
+
+
+def test_cards_without_a_recorded_prediction_are_not_in_the_share_or_too_few_check(tmp_path):
+    sink = _store(tmp_path)
+    for index in range(50):
+        _life(sink, f"old{index:02d}",
+              [("promoted", "2026-12-01T09:00:00+00:00", {"note": ""})])
+    for card in "ABC":
+        _life(sink, card, [_prediction_row(["a.py"], ts=f"{DAY}T09:00:00+00:00", card=card)])
+
+    got = lane_measure.measure(_records(sink), "acme", language="en")
+
+    assert (got["enough"], got["cards"], got["reason"]) == (False, 3, "too_few_cards")
+    assert got["usable_pct"] is None
+
+
+def test_the_share_and_idle_span_count_only_the_measured_cards(tmp_path):
+    sink = _store(tmp_path)
+    for index in range(50):
+        _life(sink, f"old{index:02d}",
+              [("filed", "2026-12-01T09:00:00+00:00", {"note": ""})])
+    for index in range(10):
+        card = f"C{index:02d}"
+        rows = [_prediction_row(["a.py"], ts=f"{DAY}T09:00:00+00:00", card=card),
+                _run_row(["a.py"], 1, f"{DAY}T09:10:00+00:00", card=card)]
+        if index == 0:
+            rows += [("held_behind", f"{DAY}T10:00:00+00:00",
+                      {"behind": "Z", "paths": ["a.py"], "path": "a.py", "cause": "a.py"}),
+                     ("hold_lifted", f"{DAY}T11:00:00+00:00",
+                      {"behind": "Z", "paths": ["a.py"], "path": "a.py", "cause": "a.py"})]
+        _life(sink, card, rows)
+
+    got = lane_measure.measure(_records(sink), "acme", language="en")
+
+    assert (got["cards"], got["usable"], got["usable_pct"]) == (10, 10, 100)
+    assert (got["span_seconds"], got["idle_pct"]) == (7200, 50)
+
+
 def test_fewer_cards_than_the_minimum_says_so_and_gives_no_percentage(tmp_path):
     sink = _store(tmp_path)
     _life(sink, "A", [_prediction_row(["a.py"], card="A"),
@@ -351,6 +486,23 @@ def test_the_cli_json_and_the_dashboard_carry_the_same_measurement(monkeypatch, 
     plain = CliRunner().invoke(app, ["autonomy", "acme"])
     assert plain.exit_code == 0, plain.output
     assert "usable prediction" in plain.stdout and "idle for an overlap" in plain.stdout
+
+
+def test_the_days_window_narrows_the_lane_measurement(monkeypatch, tmp_path):
+    from beeverforge.observability import autonomy as autonomy_module
+
+    monkeypatch.setenv(ENV, "1")
+    sink = _store(tmp_path)
+    _life(sink, "Old", [_prediction_row(["a.py"], ts="2026-08-01T09:00:00+00:00", card="Old")])
+    _life(sink, "New", [_prediction_row(["b.py"], ts=f"{DAY}T09:00:00+00:00", card="New")])
+    records = _records(sink)
+
+    whole = autonomy_module.autonomy(records, "acme", language="en")
+    narrow = autonomy_module.autonomy(records, "acme", language="en",
+                                      since=f"{DAY}T00:00:00+00:00")
+
+    assert whole["lane_measure"]["cards"] == 2
+    assert narrow["lane_measure"]["cards"] == 1
 
 
 def test_the_panel_draws_the_measurement_and_no_percentage_when_too_few(monkeypatch, tmp_path):

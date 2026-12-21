@@ -95,11 +95,14 @@ more lanes would give.** The decision of part (b)'s first half:
    (`changed_paths`, `changed_count`) travel on the outcome rows. A project with one lane, or
    `hold_overlap: false`, reads and computes neither.
 3. **One function answers both surfaces.** `observability/lane_measure.py::measure` reads only
-   those records and answers: what share of cards had a usable prediction (paths or areas, never
-   unknown or unread), how often a card changed a path nobody predicted (predicted paths against
-   the run's `changed_paths`), and what share of the recorded time a lane with a card waiting was
-   idle for an overlap (the union of the waits over the span of the project's records). The panel
-   and `beeverforge autonomy` draw its `lane_measure` block, in the project's language.
+   those records and answers: what share of cards whose record holds a prediction had a usable one
+   (paths or areas, never unknown or unread), how often a card changed a path nobody predicted
+   (predicted paths against the run's `changed_paths`, with an area under the declared map
+   covering its paths), and what share of the measured time a lane with a card waiting was idle
+   for an overlap (the union of the waits that left the lane idle over the span of the cards'
+   records that hold a prediction; a wait while the lane was full is not idle time). `--days`
+   narrows the rows. The panel and `beeverforge autonomy` draw its `lane_measure` block, in the
+   project's language.
 4. **Too few cards says so.** Fewer cards than the configured minimum (8 by default, the smallest
    sample of the issue's prediction table; `BEEVERFORGE_LANE_MEASURE_MIN_CARDS`) is a sentence and
    no percentage.
@@ -111,4 +114,4 @@ more lanes would give.** The decision of part (b)'s first half:
 - An operator sees from the factory's own record whether the prediction, the hold and the lane it
   frees are worth building hot paths on (part (c)) and repairing collisions for (#1303, part (d)).
 - A wait is two rows over any length of waiting, not one per scan, and a card whose wait did not
-  change writes nothing.
+  change writes nothing; a card that leaves the queue before starting still has its wait lifted.

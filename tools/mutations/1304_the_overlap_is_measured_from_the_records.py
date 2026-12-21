@@ -14,7 +14,10 @@ The claims, each a row:
      (directories and areas cover their paths), the minimum of cards, and the union of the waits
      over the recorded time;
   4. the panel and the command draw that one block, and a project's lane record is forgotten with
-     its other records.
+     its other records;
+  5. the measurement counts only cards whose record holds a prediction, uses the declared area
+     map, lets go a wait whose card left the queue, keeps a wait for a full lane out of idle time,
+     and narrows with `--days`.
 """
 
 TEST = "tests/test_the_overlap_is_measured_from_the_records.py"
@@ -25,6 +28,7 @@ HANDED_BACK = "beeverforge/lifecycle/handed_back.py"
 STARTED = "beeverforge/lifecycle/started.py"
 PREDICTION = "beeverforge/lifecycle/lane_prediction.py"
 MEASURE = "beeverforge/observability/lane_measure.py"
+AUTONOMY = "beeverforge/observability/autonomy.py"
 PANEL = "beeverforge/api/panel.html"
 CLI = "beeverforge/cli.py"
 FORGET = "beeverforge/product/forget.py"
@@ -35,8 +39,8 @@ MUTATIONS = [
      "        if hold is not None:\n",
      "        if hold is not None and hold.area in overlap.SERIAL_KINDS:\n"),
     ("a wait's facts drop the paths that held it", SERIAL_HOLD,
-     '             "detail": detail, "paths": held}\n',
-     '             "detail": detail, "paths": []}\n'),
+     '             "detail": detail, "paths": held, "lane_idle": bool(lane_idle)}\n',
+     '             "detail": detail, "paths": [], "lane_idle": bool(lane_idle)}\n'),
     ("a wait is written at every scan", SERIAL_HOLD,
      '                and all(last.facts.get(k, "") == facts[k] for k in _THE_WAIT)):\n',
      '                and False):\n'),
@@ -47,6 +51,21 @@ MUTATIONS = [
      "            paths = overlap.shared_paths(predictions.get(ref), "
      "predictions.get(hold.behind))\n",
      "            paths = []\n"),
+    ("a card that left the queue is never lifted", ACTIVITIES,
+     "    refs = list(admitted)\n    if last:\n        seen = set(refs)\n"
+     "        refs.extend(ref for ref in last if ref not in seen)\n",
+     "    refs = list(admitted)\n"),
+    ("an empty TO-DO leaves earlier waits open", ACTIVITIES,
+     "        if beside is not None:\n"
+     "            await beside([], 1, [])  # still let go any wait the last pass left on a card's "
+     "record\n",
+     ""),
+    ("a wait outlives the last card leaving TO-DO", ACTIVITIES,
+     "        last = lanes.last_holds(project.name)\n        if last:\n"
+     "            left = _tracker_for(project)\n"
+     "            await asyncio.to_thread(_record_the_serial_waits, project, left, [], {}, last, "
+     "None)\n            lanes.record(project.name, {})\n        return []\n",
+     "        return []\n"),
 
     # 2. the prediction and the run's changed paths are on the record
     ("the start records no prediction", STARTED,
@@ -87,8 +106,11 @@ MUTATIONS = [
      '    if kind not in ("paths", "areas") or not values:\n        return False\n',
      "    if False:\n        return False\n"),
     ("a changed path nobody predicted is never counted", MEASURE,
-     "                    if any(not _covers(kind, values, path) for path in listed):\n",
+     "                    if any(not _covers(kind, values, path, covered) for path in listed):\n",
      "                    if False:\n"),
+    ("a declared areas map does not cover the paths it names", MEASURE,
+     "                    if any(not _covers(kind, values, path, covered) for path in listed):\n",
+     "                    if any(not _covers(kind, values, path, None) for path in listed):\n"),
     ("a directory prediction misses the files beneath it", MEASURE,
      '            if changed.strip("/") == folder or '
      'changed.strip("/").startswith(folder + "/"):\n',
@@ -99,6 +121,25 @@ MUTATIONS = [
     ("overlapping waits are counted twice", MEASURE,
      "        if cur_b is None or a > cur_b:\n",
      "        if True:\n"),
+    ("a wait that did not leave the lane idle counts as idle time", MEASURE,
+     '            if facts.get("lane_idle", True) is False:\n',
+     "            if False:\n"),
+    ("a full lane records its wait as leaving it idle", ACTIVITIES,
+     "    lane_idle = len(kept) < room\n",
+     "    lane_idle = True\n"),
+    ("a card with no recorded prediction counts in the share", MEASURE,
+     "        if prediction is not None:\n            measured.append((history, prediction))\n",
+     "        measured.append((history, prediction))\n"),
+    ("the idle span includes rows before the hold was recorded", MEASURE,
+     "    for history, _ in measured:\n        for row in history.rows:\n"
+     '            when = _moment(getattr(row, "ts", ""))\n'
+     "            if when is not None:\n                moments.append(when)\n",
+     "    for history in histories.values():\n        for row in history.rows:\n"
+     '            when = _moment(getattr(row, "ts", ""))\n'
+     "            if when is not None:\n                moments.append(when)\n"),
+    ("the days window does not narrow the measurement", AUTONOMY,
+     '"lane_measure": lane_measure.measure(mine, project, language=language, since=start),',
+     '"lane_measure": lane_measure.measure(mine, project, language=language),'),
     ("too few cards still gives a percentage", MEASURE,
      "    if n < limits.min_cards:\n",
      "    if False:\n"),

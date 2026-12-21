@@ -9,10 +9,16 @@ those records this answers, for one project:
     or `unread`;
   * how often a card changed a path nobody predicted — the recorded `changed_paths` of a run whose
     count is whole, compared with the card's recorded predicted paths (a directory prediction covers
-    the files beneath it, an area prediction the paths of that area);
+    the files beneath it, an area prediction the paths of that area under the project's declared
+    `areas:` map);
   * what share of the recorded time a lane with a card waiting was idle for an overlap — the union
-    of the waits' intervals over the span from the earliest to the latest time in the project's
-    records; an open wait runs to the latest recorded time.
+    of the waits that left the lane idle (a wait recorded while the lane was full is not idle time)
+    over the span of the cards whose record holds a prediction (a wait's own rows included); an
+    open wait runs to the latest recorded time.
+
+THE CARDS MEASURED ARE THOSE WITH A RECORDED PREDICTION. A card filed or promoted before the hold
+was on, from a period with one lane or `hold_overlap: false`, or from before this measurement
+existed has no prediction on its record and enters no share, no too-few count and no span.
 
 TOO FEW CARDS SAYS SO. Fewer cards than the configured minimum (the smallest sample of the issue's
 prediction table, 8, unless `BEEVERFORGE_LANE_MEASURE_MIN_CARDS` names another) is answered with a
@@ -20,7 +26,9 @@ sentence and no percentage. A share with nothing to divide by is `None`, never 0
 
 READ-ONLY. Rows in, a dict out: it reads no store, writes nothing, calls no door. The cost dashboard
 and `beeverforge autonomy` both call `measure` with the rows they already scanned, so they cannot
-disagree.
+disagree. `since` narrows the rows to those at or after that moment — what `beeverforge autonomy
+--days` passes — and the project's declared area map is read only when the rows carry area
+predictions, to know which paths each declared area names.
 """
 
 from __future__ import annotations
@@ -40,6 +48,10 @@ ENV_MIN_CARDS = "BEEVERFORGE_LANE_MEASURE_MIN_CARDS"
 DEFAULT_MIN_CARDS = 8
 
 _PREDICTION = "predicted"
+#: What a card's record can say a prediction is: usable kinds, and the kinds that are not.
+_KINDS = ("paths", "areas", "unknown", "unread", "none")
+#: No area map was handed to `measure`: read the project's declared one.
+_READ_MAP = object()
 
 
 class Settings(NamedTuple):
@@ -128,13 +140,13 @@ def _prediction(rows) -> tuple[str, tuple[str, ...]] | None:
         if isinstance(raw, dict):
             kind = str(raw.get("kind") or "")
             values = tuple(str(v) for v in raw.get("values") or () if str(v).strip())
-            if kind in ("paths", "areas", "unknown", "unread"):
+            if kind in _KINDS:
                 return kind, values
         if "predicted_kind" in facts:
             kind = str(facts.get("predicted_kind") or "")
             values = tuple(str(v) for v in facts.get("predicted_paths") or ()
                            if str(v).strip())
-            if kind in ("paths", "areas", "unknown", "unread"):
+            if kind in _KINDS:
                 return kind, values
     return None
 
@@ -166,7 +178,7 @@ def _changed(rows) -> tuple[list[str], int | None] | None:
     return first
 
 
-def _covers(kind: str, values: tuple[str, ...], path: str) -> bool:
+def _covers(kind: str, values: tuple[str, ...], path: str, area_map=None) -> bool:
     from beeverforge.orchestrator.validation import _touches
 
     changed = str(path).strip().replace("\\", "/")
@@ -175,7 +187,7 @@ def _covers(kind: str, values: tuple[str, ...], path: str) -> bool:
     if kind == "areas":
         if changed.strip("/") in values:
             return True
-        return area_of(changed, None) in values
+        return area_of(changed, area_map) in values
     for value in values:
         candidate = str(value).strip().replace("\\", "/")
         if candidate.endswith("/"):
@@ -195,13 +207,22 @@ def _pct(hits: int, total: int) -> int | None:
 
 
 def _waits(rows) -> list[tuple[datetime, datetime | None]]:
-    """Each wait of one card's rows as `(start, end)`; `None` is still open."""
+    """Each wait of one card's rows as `(start, end)`; `None` is still open. A wait recorded while
+    the lane was full (`lane_idle` false) was the lane's, not an overlap's, and ends any idle wait
+    it interrupts."""
     open_since: datetime | None = None
     found: list[tuple[datetime, datetime | None]] = []
     for row in rows:
         event = str(getattr(row, "event", "") or "")
         when = _moment(getattr(row, "ts", ""))
         if event == "held_behind":
+            facts = getattr(row, "facts", None) or {}
+            if facts.get("lane_idle", True) is False:
+                if open_since is not None and when is not None:
+                    if when >= open_since:
+                        found.append((open_since, when))
+                    open_since = None
+                continue
             if open_since is None:
                 open_since = when
         elif event == "hold_lifted":
@@ -235,28 +256,54 @@ def _seconds_text(seconds: float) -> str:
     return f"{int(round(seconds))} s"
 
 
+def _declared_areas(project: str):
+    """The `areas:` map the project's manifest declares, or None when it cannot be read — a
+    measurement of areas without a map falls back to top-level directories, as `area_of` does."""
+    try:
+        from beeverforge.loader import load_manifest
+        from beeverforge.registry import ProjectRegistry
+
+        return dict(load_manifest(ProjectRegistry().get(project)).areas)
+    except Exception as exc:  # noqa: BLE001 — no declared map is the top-level directory
+        log.info("BEEVERFORGE_LANE_MEASURE_UNREAD project=%s — the declared areas could not be "
+                 "read (%s)", project, str(exc)[:120])
+        return None
+
+
 def measure(records: Iterable[dict], project: str, *, language=None,
-            settings: Settings | None = None) -> dict:
+            settings: Settings | None = None, area_map=_READ_MAP, since=None) -> dict:
     """The overlap measurement of `project` from `records` — the metrics store's rows as a scan
-    returns them, every project and every kind (it keeps its own). Never raises for a short
+    returns them, every project and every kind (it keeps its own). `since` narrows the rows to
+    those at or after that moment, as `beeverforge autonomy --days` asks; `area_map` overrides the
+    project's declared `areas:` map when the caller already holds it. Never raises for a short
     record: fewer cards than the minimum is a block with a sentence and no percentage."""
     from beeverforge.lifecycle import record as card_record
 
     limits = settings if settings is not None else _settings_now()
     rows = list(records)
     mine = [row for row in rows if _project_of(row) == project]
+    if since is not None:
+        start = _moment(since)
+        if start is not None:
+            mine = [row for row in mine
+                    if (when := _moment(row.get("ts"))) is not None and when >= start]
+    declared = area_map
     histories = card_record.histories(
         [row for row in mine if row.get("kind") == card_record.KIND])
-    n = len(histories)
+    measured = []
+    for history in histories.values():
+        prediction = _prediction(history.rows)
+        if prediction is not None:
+            measured.append((history, prediction))
+    n = len(measured)
     if n < limits.min_cards:
         return _empty(project, n, limits, language, enough=False, reason="too_few_cards")
 
     usable_cards = 0
     changed_known = missed = 0
     intervals: list[tuple[datetime, datetime | None]] = []
-    for history in histories.values():
+    for history, prediction in measured:
         card_rows = history.rows
-        prediction = _prediction(card_rows)
         if _usable(prediction):
             usable_cards += 1
             change = _changed(card_rows)
@@ -267,11 +314,26 @@ def measure(records: Iterable[dict], project: str, *, language=None,
                 if whole:
                     changed_known += 1
                     kind, values = prediction
-                    if any(not _covers(kind, values, path) for path in listed):
+                    if kind == "areas" and declared is _READ_MAP:
+                        declared = _declared_areas(project)
+                    covered = None if declared is _READ_MAP else declared
+                    if any(not _covers(kind, values, path, covered) for path in listed):
                         missed += 1
-        intervals.extend(_waits(card_rows))
+    for history in histories.values():
+        intervals.extend(_waits(history.rows))
 
-    moments = [when for row in mine if (when := _moment(row.get("ts"))) is not None]
+    moments: list[datetime] = []
+    for history, _ in measured:
+        for row in history.rows:
+            when = _moment(getattr(row, "ts", ""))
+            if when is not None:
+                moments.append(when)
+    for history in histories.values():
+        for row in history.rows:
+            if str(getattr(row, "event", "") or "") in ("held_behind", "hold_lifted"):
+                when = _moment(getattr(row, "ts", ""))
+                if when is not None:
+                    moments.append(when)
     span_start = min(moments) if moments else None
     span_end = max(moments) if moments else None
     span = ((span_end - span_start).total_seconds()

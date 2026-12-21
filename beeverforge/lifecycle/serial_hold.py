@@ -51,10 +51,10 @@ def _write(project, card: str, event, *, why: str, facts: dict, tracker) -> bool
 
 #: The facts that say which wait it is. `detail` is not among them for a read that failed: what a
 #: forge answered changes from one scan to the next (a timeout, then a 502) while the wait is one.
-_THE_WAIT = ("behind", "cause", "path", "reason", "unread")
+_THE_WAIT = ("behind", "cause", "path", "reason", "unread", "lane_idle")
 
 
-def _facts(hold, paths=(), prediction: dict | None = None) -> dict:
+def _facts(hold, paths=(), prediction: dict | None = None, *, lane_idle: bool = True) -> dict:
     from beeverforge.areas import UNKNOWN
     from beeverforge.runtime.overlap import SERIAL, UNREAD
 
@@ -67,23 +67,23 @@ def _facts(hold, paths=(), prediction: dict | None = None) -> dict:
     facts = {"behind": str(hold.behind), "cause": area, "path": path,
              "reason": str(getattr(hold, "cause", "") or ""),
              "unread": str(getattr(hold, "unread", "") or ""),
-             "detail": detail, "paths": held}
+             "detail": detail, "paths": held, "lane_idle": bool(lane_idle)}
     if prediction:
         facts.update(prediction)
     return facts
 
 
 def record_held(project, card: str, hold, *, said: str = "", tracker=None, paths=(),
-                prediction: dict | None = None) -> bool:
+                prediction: dict | None = None, lane_idle: bool = True) -> bool:
     """Record that `card` waits behind `hold.behind` on an overlap, and say whether it is on the
     record. A wait already recorded as the same one is not recorded again. The facts name the card
     it waits behind and the paths that held it (`behind`, `paths`, `path`), the kind of hold
     (`cause`), which read failed or why the list was refused (`reason`), the path, the entry or
-    what the failing read answered (`detail`), and the card's prediction when the caller holds it
-    (`predicted`)."""
+    what the failing read answered (`detail`), whether the lane was left idle by the wait
+    (`lane_idle`), and the card's prediction when the caller holds it (`predicted`)."""
     from beeverforge.lifecycle.table import CardEvent
 
-    facts = _facts(hold, paths=paths, prediction=prediction)
+    facts = _facts(hold, paths=paths, prediction=prediction, lane_idle=lane_idle)
     try:
         last = _latest(project, card, tracker)
         if (last is not None and last.event == CardEvent.HELD_BEHIND.value
