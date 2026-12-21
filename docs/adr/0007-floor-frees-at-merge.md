@@ -131,3 +131,20 @@ its front matter is compared by those. A directory in a prediction meets other d
 never every file beneath it; a card with no predicted path overlaps everything, as `unknown` did;
 and a forge or a record that cannot be read counts as unknown with the reason said. A project with
 one lane, or with `hold_overlap: false`, is unchanged and reads and computes nothing new.
+
+
+## Amended 2026-12-20 — the factory learns a repository's hot paths (#1304, part c)
+
+**A card is taken to touch the hot paths of the directories it predicts** (ADR-0063). With the
+knowledge refresh (after a merge and on its six-hourly schedule) the factory records the paths
+changed in at least the share of the last N kept changes of the base branch that the history
+reading already uses (`BEEVERFORGE_LANE_HISTORY_CHANGES` 150, `BEEVERFORGE_LANE_HOT_SHARE` 0.10,
+and the reading's other settings): deterministic, no model, any language, nothing to declare. A
+directory the card predicts adds its hot paths to its predicted paths, so two cards predicting
+different files there meet on the file most changes pass through. A history too short has none, and
+a history that cannot be read gives none and says so; neither is a refusal, and the hold compares
+predicted paths alone. A path the project declared in its manifest's `derived_files` (#1303) holds
+no card at the start, hot or not. The board's lane reading carries the hot paths and how many
+cards waited behind each, and the panel's board shows them. A project with one lane, or with
+`hold_overlap: false`, reads and computes
+nothing new.
