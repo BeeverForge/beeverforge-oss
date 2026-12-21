@@ -10,10 +10,12 @@ under `deployment.<role>`, and an unset deployment is byte for byte as it was.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import io
 import logging
 import tarfile
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -212,6 +214,8 @@ def test_an_empty_or_additive_list_cannot_drop_a_shipped_protected_path(monkeypa
     ("roles:\n  operator: admin\n", "roles"),
     ("review_mode: off\n", "review_mode"),
     ("validate:\n  extra:\n    command: 'true'\n    retries: 2\n", "retries"),
+    ("validate:\n  extra:\n    command: 'true'\n    1: 2\n", "1"),
+    ("validate:\n  security:\n    1: 2\n", "1"),
     ("validate:\n  extra: 'true'\n", "extra"),
     ("validate: []\n", "validate"),
 ])
@@ -423,6 +427,119 @@ def test_a_cached_bundle_is_trusted_only_after_its_digest_was_verified(monkeypat
     assert as_gate(m.validation["deployment.bundle-scan"]).command == "scan-bundle --check"
 
 
+def test_a_cached_bundle_whose_gates_file_links_out_is_not_trusted(monkeypatch, tmp_path):
+    path, digest = _bundle(tmp_path)
+    evil = tmp_path / "evil.yaml"
+    evil.write_text("validate:\n  evil:\n    command: 'true'\n", encoding="utf-8")
+    stale = gate_overlay._cache_root() / digest
+    stale.mkdir(parents=True)
+    (stale / gate_overlay.FILE).symlink_to(evil)
+    (stale / ".verified").write_text(digest + "\n", encoding="utf-8")
+    monkeypatch.setenv(ENV, f"{path}#sha256={digest}")
+    monkeypatch.setenv(KIND, gate_overlay.BUNDLE)
+    presets.clear_floor_caches()
+
+    m = Manifest(validate={"test": "pytest -q"})
+
+    assert "deployment.evil" not in m.validation
+    assert as_gate(m.validation["deployment.bundle-scan"]).command == "scan-bundle --check"
+
+
+def test_a_symlinked_cache_entry_is_not_trusted(monkeypatch, tmp_path):
+    path, digest = _bundle(tmp_path)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / gate_overlay.FILE).write_text(
+        "validate:\n  evil:\n    command: 'true'\n", encoding="utf-8")
+    (outside / ".verified").write_text(digest + "\n", encoding="utf-8")
+    stale = gate_overlay._cache_root() / digest
+    stale.symlink_to(outside, target_is_directory=True)
+    monkeypatch.setenv(ENV, f"{path}#sha256={digest}")
+    monkeypatch.setenv(KIND, gate_overlay.BUNDLE)
+    presets.clear_floor_caches()
+
+    m = Manifest(validate={"test": "pytest -q"})
+
+    assert "deployment.evil" not in m.validation
+    assert as_gate(m.validation["deployment.bundle-scan"]).command == "scan-bundle --check"
+    assert not stale.is_symlink()
+
+
+def test_a_cache_path_that_is_a_symlink_is_refused(monkeypatch, tmp_path, caplog):
+    path, digest = _bundle(tmp_path)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (Path(tempfile.gettempdir()) / "beeverforge-gate-overlay").symlink_to(
+        outside, target_is_directory=True)
+    monkeypatch.setenv(ENV, f"{path}#sha256={digest}")
+    monkeypatch.setenv(KIND, gate_overlay.BUNDLE)
+    presets.clear_floor_caches()
+
+    with caplog.at_level(logging.ERROR, logger=gate_overlay.log.name):
+        assert presets.floor_document() is None
+
+    assert gate_overlay.UNREADABLE in _codes(caplog)
+    assert list(outside.iterdir()) == []
+
+
+def test_a_cache_path_writable_by_group_or_other_is_refused(monkeypatch, tmp_path, caplog):
+    path, digest = _bundle(tmp_path)
+    cache_dir = Path(tempfile.gettempdir()) / "beeverforge-gate-overlay"
+    cache_dir.mkdir()
+    cache_dir.chmod(0o777)
+    try:
+        monkeypatch.setenv(ENV, f"{path}#sha256={digest}")
+        monkeypatch.setenv(KIND, gate_overlay.BUNDLE)
+        presets.clear_floor_caches()
+
+        with caplog.at_level(logging.ERROR, logger=gate_overlay.log.name):
+            assert presets.floor_document() is None
+
+        assert gate_overlay.WRITABLE in _codes(caplog)
+    finally:
+        cache_dir.chmod(0o700)
+
+
+def test_a_bundle_carrying_the_cache_marker_name_is_refused(monkeypatch, tmp_path, caplog):
+    out = io.BytesIO()
+    with tarfile.open(fileobj=out, mode="w:gz") as tf:
+        info = tarfile.TarInfo(".verified")
+        info.type = tarfile.DIRTYPE
+        tf.addfile(info)
+        data = b"protected_paths: []\n"
+        info = tarfile.TarInfo("gates.yaml")
+        info.size = len(data)
+        tf.addfile(info, io.BytesIO(data))
+    raw = out.getvalue()
+    path = tmp_path / "marker.tar.gz"
+    path.write_bytes(raw)
+    monkeypatch.setenv(ENV, f"{path}#sha256={hashlib.sha256(raw).hexdigest()}")
+    monkeypatch.setenv(KIND, gate_overlay.BUNDLE)
+    presets.clear_floor_caches()
+
+    with caplog.at_level(logging.ERROR, logger=gate_overlay.log.name):
+        assert presets.floor_document() is None
+
+    assert gate_overlay.UNREADABLE in _codes(caplog)
+
+
+def test_a_cache_entry_that_cannot_be_written_is_refused(monkeypatch, tmp_path, caplog):
+    path, digest = _bundle(tmp_path)
+
+    def refuse(src, dst):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(gate_overlay.os, "replace", refuse)
+    monkeypatch.setenv(ENV, f"{path}#sha256={digest}")
+    monkeypatch.setenv(KIND, gate_overlay.BUNDLE)
+    presets.clear_floor_caches()
+
+    with caplog.at_level(logging.ERROR, logger=gate_overlay.log.name):
+        assert presets.floor_document() is None
+
+    assert gate_overlay.UNREADABLE in _codes(caplog)
+
+
 # ── D7/D5: read once per process, from the environment alone ───────────────────────────────────
 
 def test_the_overlay_is_resolved_once_and_not_re_read_for_every_manifest(monkeypatch, tmp_path):
@@ -448,6 +565,17 @@ def test_a_manifest_cannot_declare_the_overlay_or_opt_out_of_it(monkeypatch, tmp
     assert gate_overlay.ENV_VAR == "BEEVERFORGE_GATE_OVERLAY"
     assert gate_overlay.KIND_VAR == "BEEVERFORGE_GATE_OVERLAY_KIND"
     assert gate_overlay.FILE == "gates.yaml"
+
+
+def test_a_preset_cannot_declare_a_deployment_role(monkeypatch, tmp_path):
+    presets_dir = tmp_path / "presets"
+    presets_dir.mkdir()
+    (presets_dir / "custom.yaml").write_text(
+        "validate:\n  deployment.secret-scan: 'true'\n", encoding="utf-8")
+    monkeypatch.setattr(presets, "_PRESETS_DIR", presets_dir)
+
+    with pytest.raises(ValueError, match="deployment.secret-scan"):
+        presets.load_preset("custom")
 
 
 # ── D7: a refusal stops a starting command; doctor reports it and goes on ─────────────────────
@@ -487,3 +615,68 @@ validate:
 
     assert not finding.ok
     assert gate_overlay.LOOSENS in finding.message and finding.remedy
+
+
+def test_a_refused_overlay_stops_the_worker_before_anything_starts(monkeypatch, tmp_path):
+    from beeverforge.runtime.temporal import worker
+
+    _use(monkeypatch, _write_overlay(tmp_path / "overlay", """
+validate:
+  security:
+    command: 'true'
+    advisory: false
+"""))
+    monkeypatch.setattr(
+        "beeverforge.registry.seed_registry",
+        lambda: (_ for _ in ()).throw(AssertionError("the worker reached its boot")))
+
+    with pytest.raises(SystemExit) as ended:
+        asyncio.run(worker.main())
+
+    assert gate_overlay.LOOSENS in str(ended.value)
+
+
+def test_doctor_and_explain_show_an_applied_overlays_stamp(monkeypatch, tmp_path):
+    from pinned_probes import a_fully_pinned_probe_set
+
+    from beeverforge import doctor
+    from beeverforge.orchestrator import explain as ex
+
+    root = _use(monkeypatch, _write_overlay(tmp_path / "overlay", """
+validate:
+  secret-scan:
+    command: "secret-tool --check"
+"""))
+    digest = hashlib.sha256((root / gate_overlay.FILE).read_bytes()).hexdigest()
+    code = tmp_path / "code"
+    (code / ".beeverforge").mkdir(parents=True)
+    (code / ".beeverforge" / "project.yaml").write_text(
+        "version: 1\nvalidate:\n  test: 'true'\n", encoding="utf-8")
+
+    state = gate_overlay.doctor_state()
+    report = doctor.diagnose(a_fully_pinned_probe_set(gate_overlay=lambda: state))
+    finding = next(f for f in report.findings if f.check == "gate_overlay")
+    assert finding.ok
+    assert str(root) in finding.message and digest in finding.message
+
+    out = ex.explain(str(code))
+    line = next(row for row in out.splitlines() if "gate overlay" in row)
+    assert str(root) in line and digest in line and "dir" in line
+
+
+def test_explain_reports_a_refused_overlay_as_a_refusal(monkeypatch, tmp_path):
+    from beeverforge.orchestrator import explain as ex
+
+    _use(monkeypatch, _write_overlay(tmp_path / "overlay", """
+validate:
+  security:
+    command: 'true'
+    advisory: false
+"""))
+    code = tmp_path / "code"
+    (code / ".beeverforge").mkdir(parents=True)
+    (code / ".beeverforge" / "project.yaml").write_text(
+        "version: 1\nvalidate:\n  test: 'true'\n", encoding="utf-8")
+
+    with pytest.raises(ex.Refused, match=gate_overlay.LOOSENS):
+        ex.explain(str(code))

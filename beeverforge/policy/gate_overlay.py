@@ -209,7 +209,23 @@ def _load_dir(reference: str) -> _Source:
 
 def _cache_root() -> Path:
     root = Path(tempfile.gettempdir()) / "beeverforge-gate-overlay"
-    root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if root.is_symlink() or (root.exists() and not root.is_dir()):
+        raise _Refused(
+            UNREADABLE,
+            f"the gate overlay bundle cache at {root} is not a plain directory; remove it so a "
+            f"private cache can be created")
+    try:
+        root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        mode = root.stat().st_mode
+    except OSError as exc:
+        raise _Refused(
+            UNREADABLE,
+            f"the gate overlay bundle cache at {root} could not be created ({exc})") from exc
+    if mode & _WRITE_BITS:
+        raise _Refused(
+            WRITABLE,
+            f"{root} is writable by group or other (mode {oct(mode & 0o777)}): the gate overlay "
+            f"bundle cache must not be; run `chmod go-w {root}`")
     return root
 
 
@@ -297,8 +313,13 @@ def _unpack_bundle(data: bytes, destination: Path) -> None:
 
 
 def _cache_entry_verified(cached: Path, digest: str) -> bool:
+    if cached.is_symlink() or not cached.is_dir():
+        return False
+    gates = cached / FILE
     marker = cached / ".verified"
-    if not (cached / FILE).is_file() or not marker.is_file():
+    if gates.is_symlink() or not gates.is_file():
+        return False
+    if marker.is_symlink() or not marker.is_file():
         return False
     try:
         return marker.read_text(encoding="utf-8").strip() == digest
@@ -328,12 +349,20 @@ def _unpacked_at(reference: str, digest: str) -> Path:
         _unpack_bundle(data, staging)
         if not (staging / FILE).is_file():
             raise _Refused(UNREADABLE, f"the gate overlay bundle carries no {FILE} at its root")
-        (staging / ".verified").write_text(digest + "\n", encoding="utf-8")
+        try:
+            (staging / ".verified").write_text(digest + "\n", encoding="utf-8")
+        except OSError as exc:
+            raise _Refused(
+                UNREADABLE,
+                f"the gate overlay bundle cache marker could not be written ({exc})") from exc
         try:
             os.replace(staging, cached)
-        except OSError:
+        except OSError as exc:
             if not _cache_entry_verified(cached, digest):
-                raise
+                raise _Refused(
+                    UNREADABLE,
+                    f"the gate overlay bundle cache entry {cached} could not be written "
+                    f"({exc})") from exc
     finally:
         if staging.exists():
             shutil.rmtree(staging, ignore_errors=True)
@@ -430,7 +459,7 @@ def _check_and_tighten(document: object, base: dict) -> tuple[dict[str, dict[str
                     LOOSENS,
                     f"baseline role {role!r} cannot be replaced by {type(entry).__name__} — an "
                     f"overlay may only promote it to blocking with `advisory: false`")
-            changed = sorted(k for k in entry if k != "advisory")
+            changed = sorted(str(k) for k in entry if k != "advisory")
             if changed:
                 raise _Refused(
                     LOOSENS,
@@ -456,7 +485,8 @@ def _check_and_tighten(document: object, base: dict) -> tuple[dict[str, dict[str
                 OUT_OF_SCOPE,
                 f"validate role {role!r} must be a mapping with command/advisory/timeout_minutes, "
                 f"not {type(entry).__name__}")
-        unknown = sorted(k for k in entry if k not in ("command", "advisory", "timeout_minutes"))
+        unknown = sorted(str(k) for k in entry
+                         if k not in ("command", "advisory", "timeout_minutes"))
         if unknown:
             raise _Refused(
                 OUT_OF_SCOPE,

@@ -11,6 +11,8 @@ _PRESETS = "beeverforge/policy/presets.py"
 _MANIFEST = "beeverforge/contracts/manifest.py"
 _CLI = "beeverforge/cli.py"
 _DOCTOR = "beeverforge/doctor.py"
+_EXPLAIN = "beeverforge/orchestrator/explain.py"
+_WORKER = "beeverforge/runtime/temporal/worker.py"
 
 MUTATIONS = [
     ("the overlay is read and then not merged into the floor",
@@ -27,7 +29,7 @@ MUTATIONS = [
      '    if resolved.status == "refused":\n        return base\n'),
     ("a baseline role may replace its shipped command",
      _OVERLAY,
-     '            changed = sorted(k for k in entry if k != "advisory")\n',
+     '            changed = sorted(str(k) for k in entry if k != "advisory")\n',
      "            changed = []\n"),
     ("a baseline role may keep advisory true as if it were a promotion",
      _OVERLAY,
@@ -49,8 +51,14 @@ MUTATIONS = [
      "    if False:\n"),
     ("group or other write bits on the overlay are accepted",
      _OVERLAY,
-     "    if mode & _WRITE_BITS:\n",
-     "    if False:\n"),
+     '    if mode & _WRITE_BITS:\n'
+     '        raise _Refused(\n'
+     '            WRITABLE,\n'
+     '            f"{path} is writable',
+     '    if False:\n'
+     '        raise _Refused(\n'
+     '            WRITABLE,\n'
+     '            f"{path} is writable'),
     ("a bundle with a wrong digest is unpacked as if verified",
      _OVERLAY,
      "    if not hmac.compare_digest(actual, digest):\n",
@@ -86,4 +94,79 @@ MUTATIONS = [
      '    reference = (os.environ.get(ENV_VAR) or "").strip()\n'
      '    kind = (os.environ.get(KIND_VAR) or "").strip().lower()\n',
      "tests/test_kernel_names_no_vendor.py::test_the_kernel_reads_no_environment"),
+    ("a refused overlay does not stop the worker module from starting",
+     _WORKER,
+     '    if overlay.status == "refused":\n'
+     '        raise logs.exiting(log, f"the worker cannot start: {overlay.message}")\n',
+     '    if False:\n'
+     '        raise logs.exiting(log, f"the worker cannot start: {overlay.message}")\n'),
+    ("a non-string unknown gate field crashes instead of refusing",
+     _OVERLAY,
+     '        unknown = sorted(str(k) for k in entry\n'
+     '                         if k not in ("command", "advisory", "timeout_minutes"))\n',
+     '        unknown = sorted(k for k in entry if k not in ("command", "advisory", '
+     '"timeout_minutes"))\n'),
+    ("a non-string baseline gate field crashes instead of refusing",
+     _OVERLAY,
+     '            changed = sorted(str(k) for k in entry if k != "advisory")\n',
+     '            changed = sorted(k for k in entry if k != "advisory")\n'),
+    ("a preset may declare a deployment.<role> gate",
+     _PRESETS,
+     '        if reserved:\n',
+     '        if False:\n'),
+    ("a symlinked cache entry is trusted",
+     _OVERLAY,
+     '    if cached.is_symlink() or not cached.is_dir():\n        return False\n',
+     '    if False:\n        return False\n'),
+    ("a cached gates.yaml that links out is trusted",
+     _OVERLAY,
+     '    if gates.is_symlink() or not gates.is_file():\n        return False\n',
+     '    if not gates.is_file():\n        return False\n'),
+    ("a symlinked cache root is used",
+     _OVERLAY,
+     '    if root.is_symlink() or (root.exists() and not root.is_dir()):\n',
+     '    if False:\n'),
+    ("a group-writable cache root is used",
+     _OVERLAY,
+     '    if mode & _WRITE_BITS:\n'
+     '        raise _Refused(\n'
+     '            WRITABLE,\n'
+     '            f"{root} is writable',
+     '    if False:\n'
+     '        raise _Refused(\n'
+     '            WRITABLE,\n'
+     '            f"{root} is writable'),
+    ("a bundle carrying the cache marker directory crashes",
+     _OVERLAY,
+     '        try:\n'
+     '            (staging / ".verified").write_text(digest + "\\n", encoding="utf-8")\n'
+     '        except OSError as exc:\n'
+     '            raise _Refused(\n'
+     '                UNREADABLE,\n'
+     '                f"the gate overlay bundle cache marker could not be written '
+     '({exc})") from exc\n',
+     '        (staging / ".verified").write_text(digest + "\\n", encoding="utf-8")\n'),
+    ("a cache entry that cannot be written crashes",
+     _OVERLAY,
+     '        except OSError as exc:\n'
+     '            if not _cache_entry_verified(cached, digest):\n'
+     '                raise _Refused(\n'
+     '                    UNREADABLE,\n'
+     '                    f"the gate overlay bundle cache entry {cached} could not be written "\n'
+     '                    f"({exc})") from exc\n',
+     '        except OSError as exc:\n'
+     '            if not _cache_entry_verified(cached, digest):\n'
+     '                raise\n'),
+    ("the doctor applies an overlay without showing its stamp",
+     _DOCTOR,
+     '        f"{overlay.stamp.describe()} — {len(overlay.gates)} gate(s) and "\n',
+     '        f"{overlay.stamp.kind} — {len(overlay.gates)} gate(s) and "\n'),
+    ("explain applies an overlay without showing its stamp",
+     _EXPLAIN,
+     '        overlay_line = f"{gate_overlay.ENV_VAR}={stamp.describe()}"\n',
+     '        overlay_line = f"{gate_overlay.ENV_VAR}={stamp.kind}"\n'),
+    ("explain does not report a refused overlay",
+     _EXPLAIN,
+     '    if overlay_state.status == "refused":\n        raise Refused(overlay_state.message)\n',
+     '    if False:\n        raise Refused(overlay_state.message)\n'),
 ]
