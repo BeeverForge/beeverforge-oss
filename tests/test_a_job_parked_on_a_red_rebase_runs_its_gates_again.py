@@ -117,6 +117,36 @@ def _parked(repo, tmp_path) -> tuple[_Job, RunResult]:
     return job, parked
 
 
+def test_a_park_written_before_finished_was_recorded_runs_its_gates_again(repo, tmp_path):
+    """A park from before this release carries its pull request and no finished change: its
+    resume takes the branch as the forge has it, runs the gates again, and parks again naming the
+    failing check instead of going back to the merge."""
+    job, parked = _parked(repo, tmp_path)
+    old = parked.model_copy(update={"finished": None})
+    before = job.ran()
+
+    again = job.resume(old)
+
+    assert job.ran() == before + 1, "the resume ran no gate"
+    assert again.state is JobState.ON_HOLD and again.pr_url == PR, again.note
+    assert [v.name for v in again.validations if not v.passed] == ["test"]
+    assert "`test`" in again.note.splitlines()[0], again.note
+    assert job.forge.merge_calls == 0
+
+
+def test_a_park_written_before_finished_was_recorded_merges_once_its_gates_pass(repo, tmp_path):
+    job, parked = _parked(repo, tmp_path)
+    old = parked.model_copy(update={"finished": None})
+    job.base(broken=None)
+    before = job.ran()
+
+    done = job.resume(old)
+
+    assert job.ran() == before + 1, "the resume ran no gate"
+    assert done.state is JobState.DONE and job.forge.merge_calls == 1, done.note
+    assert (job.agent.passes, job.reviewer.reviews) == (1, 1), "the card was paid for twice"
+
+
 def test_a_resume_runs_the_gates_again_and_merges_once_they_are_green(repo, tmp_path):
     job, parked = _parked(repo, tmp_path)
     job.base(broken=None)

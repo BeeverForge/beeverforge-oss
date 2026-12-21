@@ -3188,6 +3188,7 @@ class JobRunner:
         `finished` is the change an earlier attempt finished and could not open a pull request for
         (#952): while it is still what was reviewed, this run opens it and builds nothing."""
         self._tried_again = tried_again
+        vars(self).pop("_quiet_progress", None)  # a run's own, never the previous one's
         self._left_to_open = finished  # …until this run opens it or builds (`_hold`, #952)
         self._turns = spent_turns  # cumulative effort; bumped by _count() after each agent call
         # EACH ATTEMPT REPORTS ONLY ITS OWN SPEND (#952): the rows were seeded from the finished
@@ -3365,7 +3366,20 @@ class JobRunner:
         branch = self._job_branch(ticket)
         # …UNLESS THE LAST ATTEMPT LEFT IT OPEN WITH RED GATES (#574): those run again below
         landing = finished if finished is not None and finished.result.pr_url else None
-        delivered = self._already_delivered(ticket, owner, branch, landing=landing is not None)
+        delivered = self._already_delivered(ticket, owner, branch,
+                                            landing=landing is not None or finished is None)
+        # A PARK FROM BEFORE A FINISHED CHANGE WAS RECORDED (#574): it names its pull request and
+        # nothing else of the change, so its gates run again on the branch as the forge has it
+        # before it may go back to the merge. No stored park is migrated: the change is read from
+        # the branch on this resume.
+        old_landing = (delivered is not None and landing is None
+                       and delivered.state is JobState.PR_OPEN)
+        if old_landing:
+            self._emit(ticket, "note",
+                       f"▶ {delivered.pr_url} is already open from `{branch}` — its gates run "
+                       f"again on the branch as the forge has it", url=delivered.pr_url)
+            landing = FinishedChange(head="", card="", body="", result=delivered)
+            self._quiet_progress = True
         if delivered is not None and (landing is None or delivered.state is not JobState.PR_OPEN):
             return delivered
         if delivered is None and landing is not None:  # it was closed or merged since
@@ -3388,8 +3402,8 @@ class JobRunner:
         # A PERSON'S MEND OF THE CARD'S BRANCH IS THE WORK THIS RUN CONTINUES, not something built
         # again beside it (`a_persons_mend`): asked only of a run that is not a resume, whose handle
         # already says where it starts
-        mend = None if resuming else self._a_persons_mend(ticket, branch, base)
-        from_the_branch = resuming or mend is not None
+        mend = None if (resuming or old_landing) else self._a_persons_mend(ticket, branch, base)
+        from_the_branch = resuming or mend is not None or old_landing
 
         self._set_state(ticket, JobState.PREPARING)
         self._names_its_box(ticket)
@@ -3447,7 +3461,7 @@ class JobRunner:
             self._write_back_the_outbox(ticket, ws)
             # A RESUME CONTINUES THE PASS THAT WROTE THE FILE, so its notes are kept; any other
             # start clears what an earlier pass left in a reused workspace
-            if not resuming:
+            if not resuming and not old_landing:
                 _clear_pr_notes(ws)
             try:
                 # `at_base` is `not from_the_branch` and not `True`: a resume restores the paused
@@ -3482,6 +3496,8 @@ class JobRunner:
             # sooner, because a merge that has to rebase runs the gates in this workspace.
             self._left_to_open = None
             if landing is not None and delivered is not None:
+                if old_landing:
+                    landing = self._the_forge_branch_as_the_change(ticket, ws, delivered, landing)
                 return self._land_again(ticket, owner, ws, base, branch, delivered, landing)
             if finished is not None and self._still_as_reviewed(ticket, ws, finished):
                 self._emit(ticket, "note", f"▶ `{branch}` holds the finished change, as it was "
@@ -4177,6 +4193,7 @@ class JobRunner:
             # AFTER THE BOX, whose mount it was: the product's documents lent to this run
             self._give_back_the_product()
             vars(self).pop("_landed_here", None)  # this walk's fact, never the next one's
+            vars(self).pop("_quiet_progress", None)  # this walk's fact, never the next one's
             # the fetched knowledge bundle is a temp checkout — one leaked per job
             # would fill the worker's finite disk.
             self._drop_published_bundle()
@@ -4366,6 +4383,26 @@ class JobRunner:
             ticket, owner, "\n\n".join(x for x in (first, said) if x), JobState.ON_HOLD,
             hold_cause=PROJECT if absent else CODE,
             branch=branch, pr_url=pr), delivered, left)
+
+    def _the_forge_branch_as_the_change(self, ticket: Ticket, ws: Workspace, delivered: RunResult,
+                                        landing: FinishedChange) -> FinishedChange:
+        """The change an old-shape red-rebase park left (#574): the branch the forge has, read as
+        the one that was reviewed, so `_land_again` rebases it, runs its gates again and goes on
+        to the review and the merge decision as a park that records its finished change does."""
+        from beeverforge.runtime import endings
+
+        body = ""
+        read = getattr(self.forge, "pr_body", None)
+        if callable(read):
+            try:
+                body = read(pr=delivered.pr_url) or ""
+            except Exception as exc:  # noqa: BLE001 — a description that cannot be read is none
+                log.warning("could not read the open pull request's description (%s)",
+                            str(exc)[:120])
+        return landing.model_copy(update={
+            "head": self._head(ws), "card": endings.digest(ticket), "body": body,
+            "spent_usd": _the_ticket_cost(self) or delivered.total_cost_usd,
+            "result": delivered})
 
     def _still_as_reviewed(self, ticket: Ticket, ws: Workspace, finished: FinishedChange) -> bool:
         """Whether the branch and the card are still what the stopped attempt validated and
@@ -5688,13 +5725,14 @@ class JobRunner:
         # may run on a machine with no ledger, no conversation and no record of the card's life.
         # The guard admits this `set_state` by rule, and only under this test.
         if state in PROGRESS_MARKS:
-            try:
-                self.tracker.set_state(ticket.id, state, needs_person=needs_person)
-            except Exception as exc:  # noqa: BLE001 — the job still transitions; the board lags
-                log.error("BEEVERFORGE_TICKET_STATE_UNRECORDED ticket=%s -> %s (%s) — the platform "
-                          "moved on "
-                          "and the board still shows the old state", ticket.id, state.value,
-                          str(exc)[:160])
+            if not getattr(self, "_quiet_progress", False):
+                try:
+                    self.tracker.set_state(ticket.id, state, needs_person=needs_person)
+                except Exception as exc:  # noqa: BLE001 — the job still transitions; board lags
+                    log.error("BEEVERFORGE_TICKET_STATE_UNRECORDED ticket=%s -> %s (%s) — the "
+                              "platform moved on "
+                              "and the board still shows the old state", ticket.id, state.value,
+                              str(exc)[:160])
         else:
             # `vars(...)`: a runner built without its constructor starts its list here
             vars(self).setdefault("_handed_back", []).append(

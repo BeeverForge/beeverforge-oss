@@ -20,12 +20,12 @@ BASE = "beeverforge/adapters/agent/base.py"
 MUTATIONS = [
     # ── 1. the run starts from the mend ────────────────────────────────────────────────────────
     ("a run never asks whether a person mended the branch", MACHINE,
-     "mend = None if resuming else self._a_persons_mend(ticket, branch, base)",
+     "mend = None if (resuming or old_landing) else self._a_persons_mend(ticket, branch, base)",
      "mend = None"),
 
     ("a run that found a mend still starts from the base", MACHINE,
-     "from_the_branch = resuming or mend is not None",
-     "from_the_branch = resuming"),
+     "from_the_branch = resuming or mend is not None or old_landing",
+     "from_the_branch = resuming or old_landing"),
 
     ("a tree carrying a person's commits takes its baseline as if it were the base", MACHINE,
      "self._run_setup(ticket, ws, at_base=not from_the_branch)",

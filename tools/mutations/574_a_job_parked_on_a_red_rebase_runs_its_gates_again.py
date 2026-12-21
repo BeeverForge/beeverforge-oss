@@ -102,4 +102,9 @@ MUTATIONS = [
     ("the cost ceiling on a resume forgets what the earlier attempt spent", MACHINE,
      "        cost = _the_ticket_cost(self) or 0.0\n",
      "        cost = self._reported_cost() or 0.0\n"),
+    ("a park written before the finished change was recorded goes back to the merge wait", MACHINE,
+     "        old_landing = (delivered is not None and landing is None\n"
+     "                       and delivered.state is JobState.PR_OPEN)\n",
+     "        old_landing = (False and delivered is not None and landing is None\n"
+     "                       and delivered.state is JobState.PR_OPEN)\n"),
 ]

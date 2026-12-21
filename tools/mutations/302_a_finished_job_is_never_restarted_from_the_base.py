@@ -33,9 +33,9 @@ MUTATIONS = [
     ("THE DEFECT ITSELF: nothing asks the forge, so a resume after a delivered attempt runs the "
      "ticket again over a branch rebuilt from the base",
      MACHINE,
-     # RE-PINNED 2026-12-19 (#574): the question says whether its gates run again
-     "        delivered = self._already_delivered(ticket, owner, branch, "
-     "landing=landing is not None)\n",
+     # RE-PINNED 2026-12-21 (#574): an old-shape park is read from the forge and runs its gates
+     "        delivered = self._already_delivered(ticket, owner, branch,\n"
+     "                                            landing=landing is not None or finished is None)\n",
      "        delivered = None\n"),
 
     ("the delivered pull request is handed back as armed for auto-merge — a merge nobody gated, "
