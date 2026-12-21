@@ -133,6 +133,14 @@ NAMED: dict[tuple[str, str, str], str] = {
      "beeverforge.runtime.temporal.activities"):
         "the offline harness for the WORKER's own queue read (`scan_todo`) — the engine's code "
         "under test, with the engine's list of running jobs doubled, not a front end",
+    # ADDED 2026-12-19 (#1324): two lanes, from the queue to the merged base, on a test server
+    **{("beeverforge/testing/local_flow.py", "run_lanes", module):
+        "the offline harness for the WORKER's own jobs and their merges — the engine's code under "
+        "test, on the test server the library carries, not a front end"
+       for module in ("temporalio.contrib.pydantic", "temporalio.testing", "temporalio.worker",
+                      "beeverforge.runtime.temporal.activities",
+                      "beeverforge.runtime.temporal.merge_turn",
+                      "beeverforge.runtime.temporal.workflow")},
 }
 
 #: Said by BOTH failures below, because they arrive together and mean one thing: NAMED is keyed by

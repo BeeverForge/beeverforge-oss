@@ -120,6 +120,12 @@ start by name is not a pick from the queue and is not held for an overlap. A pro
 off with `hold_overlap: false`; it has no effect with a lane of one.
 
 
+## Amended 2026-12-19 — with more than one lane, the merges have an order (#1324)
+
+**The lane still frees at the merge, and the merges of one repository go one at a time.** A job whose
+change is ready waits for its repository's turn, and holds its lane while it waits. The next card
+builds on a base that includes every change merged before it. The rules are in ADR-0064.
+
 ## Amended 2026-12-20 — the hold compares paths (#1304, part a)
 
 **With a lane above one, the hold compares the paths a card is predicted to touch, not only the

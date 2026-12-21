@@ -632,6 +632,10 @@ project's own, in the registry and never the manifest (the agent edits the manif
 - **`0` and below are refused** when the project loads, with the reason; they are never read as
   "unlimited". For many at once, write a large number: the floor
   (`BEEVERFORGE_MAX_CONCURRENT_JOBS`) bounds it.
+- **With more than one, the changes merge one at a time.** A job whose change is ready waits for its
+  repository's turn, then puts it on the base the last merge left, runs the gates there if that base
+  moved, and merges ([ADR-0064](adr/0064-one-repositorys-changes-merge-one-at-a-time.md)). The
+  project's `setup` runs once more for each merge. With a lane of one nothing changes.
 - **Nothing starts a card beyond it.** The poller, the **Scan TO-DO now** button and `start` by
   name all keep to the lane. A start by name past it is refused with "acme runs one card at a time;
   #58 is waiting behind #56." and the card starts from TO-DO when the lane frees. A product admin

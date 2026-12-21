@@ -1,6 +1,6 @@
 # ADR 0003 — Autonomous merge on the current base
 
-- **Status:** Accepted; amended 2026-12-19 (#1303)
+- **Status:** Accepted; amended 2026-12-19 (#1303), and by ADR-0064 for more than one lane (#1324)
 - **Date:** 2026-07-16
 - **Relates to:** ADR-0001 [D-5] (generic worker), [D-12] (merge posture / bounded repair),
   ADR-0002 (execution budget)
@@ -27,7 +27,8 @@ the branch was cut" is not the same as "gates pass on what will actually land."
 ### 1. Merge on the CURRENT base — proactive rebase (merge-queue-lite)
 
 Because the framework is **serial** (one ticket at a time — ADR-0001 [D-5]), it can act as a
-lightweight merge queue without ordering machinery. Right before merging, `_auto_merge`:
+lightweight merge queue without ordering machinery. (With more than one lane it is not serial, and
+the steps below run in the repository's turn: ADR-0064.) Right before merging, `_auto_merge`:
 
 - **rebases the branch onto the latest base** (`sandbox.rebase_onto_base`, host creds, like
   `publish_branch`; since 2026-12 the fetch and the replay run in a repository the host makes for

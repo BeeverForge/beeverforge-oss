@@ -673,6 +673,10 @@ class RunResult(BaseModel):
     #: run found it open and handed it back without a gate or a review (`_already_delivered`), so
     #: `decision_inputs` answers nothing and nothing may merge on it by itself.
     no_decision: bool = False
+    #: THIS CHANGE MERGES IN ITS TURN (#1324): the project runs more than one card, so the run left
+    #: the rebase and the merge to the job, which does them when its repository's turn is its own.
+    #: False for a lane of one, whose run merges by itself, and for a run not told to wait.
+    merges_in_turn: bool = False
     # the manifest's declared environments (e.g. ["staging","prod"]) — lets the workflow
     # decide POST-PR promotion from the project's CONFIG, not a start-time flag (A2)
     environments: list[str] = Field(default_factory=list)

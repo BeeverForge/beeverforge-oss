@@ -211,3 +211,8 @@ accept the change or say what to change — and the operators on the card, with 
 in the log. Again every 24 hours while the wait lasts, at most 7 times per wait, the seventh saying
 it is the last. A gate with no card behind it is said by the 48-hour telling alone, as before.
 
+## Amended 2026-12-19 — a park holds its lane, and not the other lanes' merges (#1324)
+
+With more than one lane, a job that parks leaves its repository's line to merge (ADR-0064): its lane
+stays held as decided here, and the cards on the other lanes go on merging. When it is answered, it
+takes a new place at the end of the line.

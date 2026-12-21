@@ -8,6 +8,9 @@ the latest base, one builder pass on what conflicts, every gate, and a new revie
 WHAT IS DIFFERENT IS ONLY WHAT AN OPEN PULL REQUEST ADDS: the branch comes from the forge, the
 first decision's inputs travel with the call (`RunResult.decision_inputs`), an armed merge is
 withdrawn before anything is pushed under it, and where a person merges the person still does.
+
+IT IS ALSO THE MERGE OF A CHANGE WHOSE TURN IT IS (#1324, `runtime/temporal/merge_turn.py`): with
+more than one lane the run leaves the rebase, the gates and the merge to the job's turn.
 """
 
 from __future__ import annotations
@@ -30,14 +33,20 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("beeverforge.orchestrator")
 
+#: How many times one turn puts the change on a base that moved again under it.
+_BASES = 3
+
 
 def on_an_open_pull_request(job: JobRunner, ticket_ref: str, pr_url: str, *, auto: bool,
-                            decided_from: dict | None, may_start_over: bool) -> RunResult:
+                            decided_from: dict | None, may_start_over: bool,
+                            in_turn: bool = False, unread: bool = False) -> RunResult:
     """Put the pull request's branch on the latest base, with the passes the merge step gives.
 
     `auto` is whether the machine merges this pull request; the merge is then asked for again on
     what was read (`decided_from`, the first decision's inputs, with this head's in their place).
-    Where a person merges, the new reading goes to them.
+    Where a person merges, the new reading goes to them. `in_turn` is a change whose turn to merge
+    it is: it merges though the base had not moved, and never on one that moved since its gates ran.
+    `unread` is a branch a pass that never came back may have pushed to: it is read first.
 
     `code_changed` on what comes back says whether a new head was pushed. A hold carries
     `merge_refused`, so a resume goes back to the watch and not through the card's build: the pull
@@ -56,7 +65,7 @@ def on_an_open_pull_request(job: JobRunner, ticket_ref: str, pr_url: str, *, aut
         return job._hold(ticket, owner, note, JobState.ON_HOLD, branch=branch, pr_url=pr_url,
                          merge_refused=True, code_changed=False, **more)
 
-    job._set_state(ticket, JobState.REPAIRING)
+    job._set_state(ticket, JobState.VALIDATING if in_turn else JobState.REPAIRING)
     job._lend_the_product(ticket, at=job._lent_to_the_run(ticket))
     try:
         ws = job.sandbox.prepare(
@@ -69,6 +78,7 @@ def on_an_open_pull_request(job: JobRunner, ticket_ref: str, pr_url: str, *, aut
     except BaseException:
         job._give_back_the_product()
         raise
+    pushed = False
     try:
         job._the_box_opens_the_product(ticket, ws)
         try:
@@ -78,22 +88,32 @@ def on_an_open_pull_request(job: JobRunner, ticket_ref: str, pr_url: str, *, aut
         result, read = _the_first_decision(job, ticket, ws, base, decided_from)
         result.branch, result.pr_url = branch, pr_url
         result.auto_merge = auto = auto and read
-        held = job._onto_the_current_base(ticket, ws, pr_url, base, branch, result, owner,
-                                          watched=True)
-        pushed = job._published_onto_the_base
-        if held is None and pushed and auto:
+        moved = True
+        for _ in range(_BASES if in_turn else 1):
+            held = job._onto_the_current_base(ticket, ws, pr_url, base, branch, result, owner,
+                                              watched=True, unread=unread)
+            moved, unread = job._published_onto_the_base, False
+            pushed = pushed or moved
+            if held is not None or not moved:
+                break       # …else it is read once more: a merge may have landed meanwhile
+        if held is None and in_turn and moved:
+            held = job._hold(
+                ticket, owner, f"{base} moved {_BASES} times while PR {pr_url} was being checked "
+                "on it, so it was not merged: resume it when fewer changes are merged by hand.",
+                JobState.ON_HOLD, branch=branch, pr_url=pr_url)
+        if held is None and auto and (pushed or in_turn):
             held = job._merge_it(ticket, ws, pr_url, base, branch, result, owner)
         if held is not None:
             job._republish_review(pr_url)  # its `Cost:` line counts what this pass spent
             return held.model_copy(update={"code_changed": pushed, "merge_refused": True})
-        if not (pushed and auto):
+        if not (auto and (pushed or in_turn)):
             job._set_state(ticket, JobState.PR_OPEN, needs_person=not auto)
             result.state = JobState.PR_OPEN
         result.code_changed = pushed
         return job._charged(result)
     except AgentStillRunning as exc:  # a pass's, which pushes nothing until it is over (#455)
         return job._beside_a_running_agent(ticket, owner, ws, branch, exc, pr_url=pr_url,
-                                           merge_refused=True, code_changed=False)
+                                           merge_refused=True, code_changed=pushed)
     finally:
         job._clean_up_the_box(ticket, ws)
         job._give_back_the_product()

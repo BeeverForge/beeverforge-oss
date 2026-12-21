@@ -52,12 +52,11 @@ MUTATIONS = [
      "    result.validations = validations\n", ""),
 
     ("the rebuild is read by nobody, guards included", MACHINE,
-     "            if (written or self._derived_rebuilt) and (held :=",
-     "            if written and (held :="),
+     "        if written or unread or self._derived_rebuilt:\n",
+     "        if written or unread:\n"),
 
     ("the rebuild is reviewed by a model", MACHINE,
-     "f\"after {written[-1].kind}\", pr) if written else None\n",
-     "\"after a rebuild\", pr)\n"),
+     "                    pr) if asks else None\n", "                    pr)\n"),
 
     ("the builder is sent into the tree the commands left", MACHINE,
      "            if not merge_conflict.put_back(self.sandbox, ws, tip):\n"
