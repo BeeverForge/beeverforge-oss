@@ -595,23 +595,23 @@ def _row(wf, namespace: str, known_projects: list[str] | None = None) -> dict:
 def _wedged_after() -> float:
     """How long a job may run, at no gate, before the platform calls it stuck.
 
-    READ FROM THE TECH-LEAD'S OWN CONSTANT so the button and the alarm cannot disagree — the
-    rounds raise `LONG_RUNNING_HOURS` and this decides whether a `Stop` appears; two numbers would
-    mean an operator being told a job is wedged on a screen that offers them nothing (#127).
+    READ FROM THE TECH-LEAD'S OWN NUMBER so the button and the alarm cannot disagree — the rounds
+    raise `long_running_hours()` and this decides whether a `Stop` appears; two numbers would mean
+    an operator being told a job is wedged on a screen that offers them nothing (#127). That number
+    is `BEEVERFORGE_STUCK_AFTER_HOURS`, else 10 (#1436), READ ON EVERY CALL: a setting the panel
+    read once at import would be one a deployment changes by restarting the panel and not the
+    worker, and the two would disagree for as long as they differ.
 
     Imported lazily and with a floor of its own: `techlead` is an application layer and this module
     is read by the panel, which must keep working if that import ever grows a dependency it does
     not have."""
     try:
-        from beeverforge.techlead.watch import LONG_RUNNING_HOURS
+        from beeverforge.techlead.watch import long_running_hours
 
-        return float(LONG_RUNNING_HOURS)
+        return long_running_hours()
     except Exception as exc:  # noqa: BLE001 — a missing constant must not blank the floor
-        log.warning("could not read LONG_RUNNING_HOURS (%s) — the Stop button uses 8h", exc)
+        log.warning("could not read the stuck hours (%s) — the Stop button uses 8h", exc)
         return 8.0
-
-
-_WEDGED = _wedged_after()
 
 
 def is_wedged(row: dict, *, live: bool) -> bool:
@@ -628,7 +628,7 @@ def is_wedged(row: dict, *, live: bool) -> bool:
     THREE CONDITIONS, ALL LOAD-BEARING. `live` keeps a closed workflow from being offered a
     terminate. `action is None` is what separates wedged from WAITING: a job at a gate or in a
     park is the platform working, and it has its own verbs. The hours are the tech-lead's own
-    constant, so the alarm and the button cannot disagree about what stuck means.
+    setting (`_wedged_after`), so the alarm and the button cannot disagree about what stuck means.
 
     NOR IS A MERGED ONE (`_once_merged`): its hours were spent waiting for a person, its change is
     on the base, and a Stop offered over its last steps would end what delivers it."""
@@ -636,7 +636,7 @@ def is_wedged(row: dict, *, live: bool) -> bool:
             and (row.get("action") or None) is None
             and row.get("state") != "merged"
             and not row.get("unread")
-            and _hours_since(row.get("start_time")) > _WEDGED)
+            and _hours_since(row.get("start_time")) > _wedged_after())
 
 
 def _hours_since(when: str | None) -> float:

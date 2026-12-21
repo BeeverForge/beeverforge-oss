@@ -299,13 +299,14 @@ def test_the_panel_offers_it_on_a_WEDGED_job():
     assert "not resume" in body.lower(), "the question does not say what pressing it costs"
 
 
-def test_the_ENGINE_decides_what_wedged_means_and_uses_ONE_constant():
+def test_the_ENGINE_decides_what_wedged_means_and_uses_ONE_number():
     """A number in the browser and a number in the rounds would disagree by next month, and the
-    operator would be told a job is wedged on a screen that offers them nothing."""
+    operator would be told a job is wedged on a screen that offers them nothing. The number is the
+    rounds' own setting (#1436), held in `test_the_stuck_hours_are_one_setting.py`."""
     from beeverforge.runtime.temporal import view as tv
-    from beeverforge.techlead.watch import LONG_RUNNING_HOURS
+    from beeverforge.techlead.watch import long_running_hours
 
-    assert tv._WEDGED == float(LONG_RUNNING_HOURS)
+    assert tv._wedged_after() == long_running_hours()
     # THE ASSIGNMENT, NOT THE SUBSTRING (guard audit, 2026-08-17): `"is_wedged(" in getsource`
     # was satisfied by this file's own comment inside `list_jobs` mentioning the call — the row
     # could stop carrying the answer while a comment kept the guard green.
