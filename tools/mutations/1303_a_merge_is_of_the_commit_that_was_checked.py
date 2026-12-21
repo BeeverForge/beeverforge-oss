@@ -366,4 +366,12 @@ MUTATIONS = [
      "                head=self._head(ws))]\n",
      "                kind=\"adjust\" if human else \"CI repair\", words=_pass_words(rep),\n"
      "                head=\"\")]\n"),
+
+    ("a merge asks the gate for a head and override it was never given", CATALOG,
+     "    gate, bad = await _answer_gate(project=project, issue=issue, by=by, answer=\"merge\",\n"
+     "                                   **({\"head\": head} if head else {}),\n"
+     "                                   **({\"override\": True} if over else {}))\n",
+     "    gate, bad = await _answer_gate(project=project, issue=issue, by=by, answer=\"merge\",\n"
+     "                                   head=head, override=over)\n",
+     "tests/test_a_persons_comment_starts_its_own_answer.py"),
 ]
