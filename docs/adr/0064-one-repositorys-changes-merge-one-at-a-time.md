@@ -44,6 +44,8 @@ It starts when a job asks and is over when nobody waits, so there is no lock rec
   again: three times at most, then it holds and says so.
 - **A job that cannot take its place does not merge.** It asks for about six minutes, then parks with
   one sentence that names the cause and what to do. A resume asks again and does not build again.
+  A re-ask that fails while the job is in the line gives its place back before it parks, so others
+  go on merging.
 
 ## Consequences
 

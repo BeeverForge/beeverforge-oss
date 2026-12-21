@@ -11,6 +11,7 @@ TEST = "tests/test_one_change_of_a_repository_merges_at_a_time.py"
 
 ACTIVITIES = "beeverforge/runtime/temporal/activities.py"
 BOX = "beeverforge/runtime/boxed_job.py"
+GITHUB = "beeverforge/adapters/forge/github.py"
 LINE = "beeverforge/runtime/temporal/merge_turn.py"
 MACHINE = "beeverforge/orchestrator/machine.py"
 PASS = "beeverforge/orchestrator/conflict_pass.py"
@@ -44,6 +45,23 @@ MUTATIONS = [
      "            self._turn, self._my_turn = None, True\n"
      "            return None\n            return RunResult("),
 
+    ("a re-ask that fails keeps the job's stale place in the line", WORKFLOW,
+     "            await self._gives_up_its_turn(params)\n            self._turn = None\n",
+     "            self._turn = None\n"),
+
+    ("a turn with no armed merge withdraws before leaving", WORKFLOW,
+     "        if self._armed_in_turn and not merged:\n",
+     "        if self._merged_in_turn and not merged:\n"),
+
+    ("a turn pass that pushed before its agent outlived forgets the pull request is open", PASS,
+     "merge_refused=True, code_changed=pushed)", "merge_refused=not pushed, code_changed=pushed)"),
+
+    ("a forge refuses the withdraw of an auto merge that was never armed", GITHUB,
+     "        self._gh([\"pr\", \"merge\", pr, \"--repo\", self.repo, \"--disable-auto\"])\n",
+     "        if self._gh([\"pr\", \"merge\", pr, \"--repo\", self.repo, "
+     "\"--disable-auto\"]).returncode:\n"
+     "            raise RuntimeError(\"no auto-merge\")\n"),
+
     ("a resume of a job that could not ask builds the card again", WORKFLOW,
      "                         merge_refused=True, note=note)",
      "                         note=note)"),
@@ -52,7 +70,7 @@ MUTATIONS = [
      "            await self._gives_up_its_turn(self._params)     #", "            pass     #"),
 
     ("a merge left armed is not withdrawn", WORKFLOW,
-     "        if self._merged_in_turn and not merged:\n", "        if False:\n"),
+     "        if self._armed_in_turn and not merged:\n", "        if False:\n"),
 
     ("a merge that could not be withdrawn gives the turn up", WORKFLOW,
      "self._turn_pr, describe(exc, limit=160))\n                return\n",

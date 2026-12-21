@@ -2086,12 +2086,13 @@ class JobWorkflow:
         #: stands to merge on, so only a reading of the head admits it
         self._retrying_the_conflict_auto = False
         #: the job's place in its repository's line to merge, and the line (#1324); how many times
-        #: it asked; whether the turn is its own, whether others wait for it, and whether the
-        #: change was put on the current base and its merge asked for in this turn
+        #: it asked; whether the turn is its own, whether others wait for it, whether the change
+        #: was put on the current base and its merge asked for in this turn, and whether that
+        #: merge was left armed to land on its own
         self._turn: Turn | None = None
         self._turn_line, self._turn_pr = "", ""
         self._turns = self._turn_pauses = 0
-        self._my_turn = self._turn_wanted = self._merged_in_turn = False
+        self._my_turn = self._turn_wanted = self._merged_in_turn = self._armed_in_turn = False
         # The job's params (project/issue), stored so _wait_operator can tell the project's
         # tech-lead coordinator which ticket parked on a decision.
         self._params: JobParams | None = None
@@ -2621,6 +2622,9 @@ class JobWorkflow:
         except ActivityError as exc:
             if is_cancelled_exception(exc):
                 raise
+            # A RE-ASK THAT FAILS GIVES ITS PLACE BACK: the line still holds the turn against
+            # this job from an earlier ask, and a parked job would keep every other one waiting.
+            await self._gives_up_its_turn(params)
             self._turn = None
             return self._not_merged(
                 result, result.pr_url,
@@ -2648,6 +2652,7 @@ class JobWorkflow:
             self._refused_merge = result if rep.merge_refused else None
             return rep
         self._merged_in_turn = True
+        self._armed_in_turn = rep.state is JobState.PR_OPEN and bool(rep.auto_merge)
         return None
 
     async def _gives_up_its_turn(self, params: JobParams, *, merged: bool = False) -> None:
@@ -2656,7 +2661,7 @@ class JobWorkflow:
         still land, so the job keeps the turn and nobody merges beside it."""
         if self._turn is None:
             return
-        if self._merged_in_turn and not merged:
+        if self._armed_in_turn and not merged:
             try:
                 await workflow.execute_activity(
                     withdraw_the_merge,
@@ -2671,7 +2676,7 @@ class JobWorkflow:
                 return
         turn, line = self._turn, self._turn_line
         self._turn, self._turn_line = None, ""
-        self._my_turn = self._turn_wanted = self._merged_in_turn = False
+        self._my_turn = self._turn_wanted = self._merged_in_turn = self._armed_in_turn = False
         if line:
             try:
                 await workflow.get_external_workflow_handle(line).signal("leave", turn)

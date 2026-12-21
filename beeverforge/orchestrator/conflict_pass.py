@@ -113,7 +113,7 @@ def on_an_open_pull_request(job: JobRunner, ticket_ref: str, pr_url: str, *, aut
         return job._charged(result)
     except AgentStillRunning as exc:  # a pass's, which pushes nothing until it is over (#455)
         return job._beside_a_running_agent(ticket, owner, ws, branch, exc, pr_url=pr_url,
-                                           merge_refused=not pushed, code_changed=pushed)
+                                           merge_refused=True, code_changed=pushed)
     finally:
         job._clean_up_the_box(ticket, ws)
         job._give_back_the_product()

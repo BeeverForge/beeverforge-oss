@@ -15,6 +15,7 @@ project of `testing/local_flow.py`, with nothing faked between the poller and th
 from __future__ import annotations
 
 import asyncio
+import subprocess
 from datetime import timedelta
 from types import SimpleNamespace
 
@@ -45,6 +46,7 @@ from beeverforge.runtime.temporal.merge_turn import (
 from beeverforge.runtime.temporal.workflow import JobWorkflow, KnowledgeRefreshWorkflow
 from tests.test_a_conflict_gets_a_builder_pass_before_anybody_is_called import (  # noqa: F401
     FIRST,
+    THE_BASES,
     Box,
     Builder,
     _a_git_that_knows_nobody,
@@ -55,7 +57,12 @@ from tests.test_a_conflict_gets_a_builder_pass_before_anybody_is_called import (
     the_job,
     world,
 )
-from tests.test_the_merge_watch_gives_a_conflict_a_pass import PR, Armed, _the_end
+from tests.test_the_merge_watch_gives_a_conflict_a_pass import (
+    PR,
+    Armed,
+    _cannot_be_ended,
+    _the_end,
+)
 from tests.test_what_a_pass_writes_at_the_merge_is_read_before_it_merges import Reader, _verdict
 
 pytestmark = pytest.mark.owns_its_engine
@@ -90,6 +97,7 @@ class Floor:
         self.in_turn = True
         self.passes = lambda inp: None        # an answer of its own for one pass, else it merges
         self.withdraws = lambda inp: None
+        self.forces = lambda inp: True         # whether a pinned force merge lands
         self.checks: dict[str, CiDecision] = {}    # what the checks of a pull request say
         self.holds: dict[str, asyncio.Event] = {}  # a pass waits here between rebase and merge
         self.stopped: set[str] = set()              # a pass a terminated job never got back
@@ -197,9 +205,11 @@ async def mock_still_runs(turn: Turn) -> bool:
 @activity.defn(name="force_merge_pr")
 async def mock_force_merge(inp: MergeCheckInput) -> bool:
     FLOOR.forced_heads.append(inp.head)
-    FLOOR.merged.add(inp.pr_url)
+    landed = FLOOR.forces(inp)
+    if landed:
+        FLOOR.merged.add(inp.pr_url)
     FLOOR.note("forces", inp.pr_url.rsplit("/", 1)[-1])
-    return True
+    return landed
 
 
 _OURS = [mock_run_job, mock_settle, mock_status, mock_ask, mock_withdraw, mock_checks,
@@ -384,6 +394,50 @@ async def test_a_named_check_settles_the_change_in_its_turn_after_the_pass_puts_
     assert [what for what, _ in FLOOR.did] == ["asks", "begins", "stops", "forces"], FLOOR.did
 
 
+async def test_a_named_check_with_no_armed_merge_leaves_its_turn_without_a_withdraw(env):
+    """Its turn pass ran with `auto=False`, so no automatic merge is armed; when the line asks it
+    to let others pass, it leaves without withdrawing a merge that is not there, even if the
+    forge would refuse that order."""
+    from tests.test_a_named_check_on_the_head_settles_not_verified_in_the_merge_loop import (
+        _not_verified,
+    )
+
+    head = "b" * 40
+
+    def runs(inp, turn):
+        return RunResult(ticket_id=inp.issue, state=JobState.PR_OPEN, pr_url=_pr(inp.issue),
+                         branch=f"beeverforge/{inp.issue}", auto_merge=inp.issue != "11",
+                         merges_in_turn=turn,
+                         review=_not_verified() if inp.issue == "11" else None)
+    FLOOR.run_job = runs
+    FLOOR.checks[_pr("11")] = CiDecision(verdict="success")
+    FLOOR.forces = lambda inp: False
+    gate._MSTATE[0] = f"settled@{head}"
+    FLOOR.passes = lambda inp: (
+        RunResult(ticket_id=inp.issue, state=JobState.PR_OPEN, pr_url=inp.pr_url,
+                  code_changed=True, auto_merge=False) if inp.issue == "11" else None)
+
+    def withdraws(inp):
+        raise ApplicationError("the forge refused", non_retryable=True)
+    FLOOR.withdraws = withdraws
+    async with _worker(env):
+        first = await _job(env, "11")
+        await _seen(("stops", "11"))
+        second = await _job(env, "12")
+        await _seen(("asks", "12"))
+        for _ in range(40):
+            await env.sleep(timedelta(minutes=10))
+            if ("merges", "12") in FLOOR.did:
+                break
+        merged = ("merges", "12") in FLOOR.did
+        if merged:
+            assert (await _the_end(second)).state in (JobState.MERGED, JobState.DONE)
+        await first.terminate("the test is over")
+
+    assert ("withdraws", "11") not in FLOOR.did, FLOOR.did
+    assert merged, FLOOR.did
+
+
 async def test_a_job_that_cannot_take_its_place_does_not_merge_and_says_why(env):
     FLOOR.refuses_asks = 6
     async with _worker(env):
@@ -397,6 +451,36 @@ async def test_a_job_that_cannot_take_its_place_does_not_merge_and_says_why(env)
     assert "the engine is not answering" in note and "then resume" in note
     assert "\n" not in note and len(FLOOR.runs) == 1, "a resume built the card again"
     assert _did("asks", "merges") == [("asks", "11"), ("merges", "11")]
+
+
+async def test_a_re_ask_that_fails_gives_up_the_jobs_place_in_the_line(env):
+    """A job already waiting behind another whose 15-minute re-ask fails parks without its place:
+    the line drops it, and the next job goes on after the first one leaves."""
+    FLOOR.passes = lambda inp: _armed(inp) if inp.issue == "11" else None
+    async with _worker(env):
+        first = await _job(env, "11")
+        await _seen(("stops", "11"))
+        second = await _job(env, "12")
+        await _seen(("asks", "12"))
+        FLOOR.refuses_asks = 6
+        note = (await _stopped(second, env, step=timedelta(minutes=1)))["note"]
+        line = await env.client.get_workflow_handle(LINE).query("line")
+        assert line == ["11"], line
+        third = await _job(env, "13")
+        await _seen(("asks", "13"))
+        FLOOR.merged.add(_pr("11"))
+        assert (await _the_end(first)).state in (JobState.MERGED, JobState.DONE)
+        for _ in range(200):
+            if ("merges", "13") in FLOOR.did:
+                break
+            await env.sleep(timedelta(seconds=1))
+        merges = _did("merges")
+        await second.terminate("the test is over")
+        if ("merges", "13") not in FLOOR.did:
+            await third.terminate("the test is over")
+
+    assert "could not put it in its repository's line to merge" in note
+    assert ("merges", "13") in merges, FLOOR.did
 
 
 async def test_an_ask_that_fails_once_is_made_again(env):
@@ -609,7 +693,7 @@ def its_turn(tmp_path, world):
     """`its_turn(moved, *later)`: the card's run leaves its merge to its turn, the base then moves
     by `moved`, and once more after each rebase of the turn's pass by one of `later`. `left` is what
     a pass that never came back wrote on the branch."""
-    def run(moved, *later, left=None, verdict=None):
+    def run(moved, *later, left=None, verdict=None, builder=None):
         first, _, _, _, origin = the_job(tmp_path, world, base_files=None, builder=Builder())
         first.forge, first.reviewer = forge, _ = Armed(), Reader(_verdict())
         one = first.run("#41", merges_in_turn=True)
@@ -626,7 +710,8 @@ def its_turn(tmp_path, world):
             _git("-c", "user.name=A Pass", "-c", "user.email=a@example.invalid", "commit", "-qm",
                  "what it wrote", cwd=lost)
             _git("push", "-q", "origin", "HEAD", cwd=lost)
-        runner, _, _, _, _ = the_job(tmp_path, world, base_files=None, builder=Builder())
+        runner, _, _, _, _ = the_job(tmp_path, world, base_files=None,
+                                     builder=builder or Builder())
         runner.sandbox = box = MovesAgain(root=tmp_path / "wt", origin=origin, base_files=None)
         box.later, runner.forge, runner.reviewer = later, forge, Reader(verdict or _verdict())
         gates: list[list[str]] = []
@@ -681,6 +766,61 @@ def test_a_base_that_never_stands_still_is_not_merged_into(its_turn):
 
     assert result.state is JobState.ON_HOLD and "moved 3 times" in result.note
     assert "merge" not in forge.asked
+
+
+def test_a_turn_pass_that_pushed_before_an_agent_outlived_goes_back_to_the_watch(its_turn):
+    """It pushed one base's head and then a later rebase's builder could not be ended: the hold
+    still says the merge was refused, so a resume goes back to the watch and not the builder."""
+    result, box, forge, _, _ = its_turn(
+        {"a.txt": "1\n"}, {"shared.py": THE_BASES}, builder=Builder([_cannot_be_ended]))
+
+    assert result.state is JobState.ON_HOLD and "could not be ended" in result.note, result.note
+    assert result.code_changed is True and box.pushed_tips
+    assert result.merge_refused is True
+    assert "merge" not in forge.asked
+
+
+def test_every_shipped_forge_takes_the_withdraw_of_an_auto_merge_that_was_never_armed(monkeypatch):
+    from beeverforge.adapters.forge.azure_devops import AzureReposForge
+    from beeverforge.adapters.forge.github import GitHubForge
+    from beeverforge.adapters.forge.local import LocalForge
+    from beeverforge.adapters.forge.registry import FORGES
+
+    seen = set()
+    LocalForge.__new__(LocalForge).disable_auto_merge(pr=PR)
+    seen.add("local")
+
+    called: list[list[str]] = []
+
+    def gh(self, args, **kw):
+        called.append(args)
+        return subprocess.CompletedProcess(args, 1, "", "no auto-merge to disable")
+    monkeypatch.setattr(GitHubForge, "_gh", gh)
+    GitHubForge("acme/app", token="t").disable_auto_merge(pr=PR)
+    assert called and "--disable-auto" in called[0]
+    seen.add("github")
+
+    class Client:
+        calls: list[tuple[str, str, dict | None]] = []
+
+        def call(self, method, path, body=None, **kw):
+            self.calls.append((method, path, body))
+            if method == "GET" and path == "git/pullrequests/1":
+                return {"pullRequestId": 1,
+                        "repository": {"name": "fx-ado", "project": {"name": "factory"}}}
+            assert (method, path) == ("PATCH", "git/repositories/fx-ado/pullrequests/1")
+            return {}
+
+    client = Client()
+    azure = AzureReposForge("fx-ado", organization="acme-ai", project="factory", token="tok")
+    azure._client = lambda: client
+    azure.disable_auto_merge(pr="1")
+    assert client.calls[-1] == ("PATCH", "git/repositories/fx-ado/pullrequests/1",
+                                {"autoCompleteSetBy": {
+                                    "id": "00000000-0000-0000-0000-000000000000"}})
+    seen.add("azure_devops")
+
+    assert seen == set(FORGES), "a shipped forge was not proved to accept this on an unarmed PR"
 
 
 # ── the real thing: two lanes, from TO-DO to the base ──────────────────────────────────────────
