@@ -3658,7 +3658,7 @@ async def _diagnose(*, project: str, issue: str, by: Actor) -> Outcome:
     # and the call below then reads identically whether the shadow is there or not — one of the two
     # spellings raises `TypeError`. `_waiting_on_a_human` is where that cost a merge.
     from beeverforge.runtime.temporal.connection import namespace as temporal_namespace
-    from beeverforge.techlead import diagnosis
+    from beeverforge.techlead import conflict_question, diagnosis
 
     found, bad = _project(project)
     if bad:
@@ -3693,11 +3693,13 @@ async def _diagnose(*, project: str, issue: str, by: Actor) -> Outcome:
         log.warning("the park of #%s on %s names a change that is not a number (%r): diagnosing "
                     "the card's first change's branch", ref, found.name, act.get("change"))
         change = 0
+    asks = conflict_question.asked_by(act.get("decision"))
     ho = await asyncio.to_thread(diagnosis.diagnose, found, issue=ref,
                                  state=str(job.get("state") or ""),
                                  note=diagnosis.with_the_whole_cause(
                                      str(act.get("note") or ""),
                                      await _the_whole_failure_of(client, found.name, ref)),
+                                 **({"asks": asks} if asks else {}),
                                  branch=job_branch(ref, change=change,
                                                    prefix=str(act.get("branch_prefix") or "")))
     if ho is None:

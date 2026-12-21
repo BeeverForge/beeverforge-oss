@@ -33,7 +33,7 @@ MUTATIONS = [
     ("THE DEFECT ITSELF: nothing asks the forge, so a resume after a delivered attempt runs the "
      "ticket again over a branch rebuilt from the base",
      MACHINE,
-     "        delivered = self._already_delivered(ticket, owner, branch)\n",
+     "        delivered = self._already_delivered(ticket, owner, branch, starts_over=starts_over)\n",
      "        delivered = None\n"),
 
     ("the delivered pull request is handed back as armed for auto-merge — a merge nobody gated, "
@@ -76,11 +76,6 @@ MUTATIONS = [
     # ── claim 4: the self-heal carries the handle ─────────────────────────────────────────────
     ("the self-heal drops the parked attempt's handle, so preserved work is rebuilt from the base",
      WORKFLOW,
-     "                            resume_handle = parked.resume_handle\n"
-     "                            result = None\n"
-     "                            continue\n"
-     "                        if act == \"skip\":\n",
-     "                            result = None\n"
-     "                            continue\n"
-     "                        if act == \"skip\":\n"),
+     "                    result, resume_handle = None, parked.resume_handle\n",
+     "                    result, resume_handle = None, None\n"),
 ]

@@ -62,7 +62,7 @@ def test_a_park_is_louder_than_a_pickup():
 
 def test_the_diagnosis_is_still_ATTEMPTED_and_still_cannot_block():
     """It remains the detail on an alert people have already seen — additive, never load-bearing."""
-    park = WORKFLOW[WORKFLOW.index("TECH-LEAD DIAGNOSIS"):][:1600]
+    park = WORKFLOW[WORKFLOW.index("TECH-LEAD DIAGNOSIS"):][:2000]
     assert "diagnose_impediment" in park
     assert "never block the park" in park
 

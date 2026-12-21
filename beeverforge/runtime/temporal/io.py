@@ -220,6 +220,11 @@ class RunJobInput(BaseModel):
     #: a later change of its card. The activity then asks again which image the deployment uses
     #: (`activities._image_of_the_pass`). False is the pass that follows the launch.
     resumed: bool = False
+    #: THE CARD IS BUILT AGAIN FROM THE CURRENT BASE under its open pull request, whose conflict the
+    #: merge step's passes did not settle (#1303), and whether this run may ask for that itself
+    #: (`RunResult.starts_over`): once a job. False is every job recorded before it.
+    starts_over: bool = False
+    may_start_over: bool = False
 
 
 class PreflightInput(BaseModel):
@@ -414,6 +419,8 @@ class ConflictPassInput(CiRepairInput):
     decided_from: dict | None = None
     #: whether the job runs with a reviewer, as its first attempt did
     review: bool = True
+    #: as `RunJobInput.may_start_over`
+    may_start_over: bool = False
 
 
 class AdjustedInput(BaseModel):
@@ -1144,6 +1151,9 @@ class HoldSyncInput(BaseModel):
     #: diagnosis to say their findings are in the declared comment and never to suggest `skip`.
     #: Empty for every other park, and on an input recorded before this field.
     declared_checks: list[str] = []
+    #: THE CONFLICT'S QUESTION this park asks (#1303), for the diagnosis to recommend one of its
+    #: answers: `resume` answers it on no surface. `""` for every other park.
+    asks: str = ""
     #: WHAT THE BUILDER SAID IT LACKED, part by part (`RunResult.refinement_finding`, as a mapping),
     #: and WHY THE RUN DELIVERED NOTHING (`refinement.cause_of`) — for the end of a run that found
     #: its card needs refinement (`end_for_refinement`), which routes it by that cause and builds
