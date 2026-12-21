@@ -57,7 +57,8 @@ scheduled run. Empty, the variable names nobody, and every run decides what it d
 schedule stays, for a night the trigger did not start.
 
 Standard library only, like `scripts/release_notes.py`: `plan` runs before anything is installed.
-`pull-request` is the one command that needs the package installed, to write the API's description.
+`pull-request` is the one command that needs the package installed, to write the API's description
+and the integration contract.
 """
 
 from __future__ import annotations
@@ -79,6 +80,7 @@ from zoneinfo import ZoneInfo
 PYPROJECT = Path("pyproject.toml")
 PACKAGE = Path("beeverforge/__init__.py")
 OPENAPI = Path("docs/reference/openapi.json")
+CONTRACT = Path("docs/reference/integration-contract.json")
 CHANGELOG = Path("CHANGELOG.md")
 FRAGMENTS = Path("changes")
 
@@ -887,7 +889,9 @@ def declared_in(pyproject: str) -> str:
 
 def declare(root: Path, version: str) -> None:
     """Write `version` where the package declares it, in both files, so they agree. The API's
-    description (`docs/reference/openapi.json`) is written again by its own command afterwards."""
+    description (`docs/reference/openapi.json`) and the integration contract
+    (`docs/reference/integration-contract.json`) are written again by their own commands
+    afterwards."""
     for path, pattern, line in (
         (root / PYPROJECT, r'^version = "[^"]+"$', f'version = "{version}"'),
         (root / PACKAGE, r'^__version__ = "[^"]+"$', f'__version__ = "{version}"'),
@@ -970,7 +974,8 @@ def body_of(version: str, notes: str, fragments: int, date: str, issue: str, whe
             f"The package declares `{version}`, the development version of the next night's "
             f"patch{tracked} (`docs/RELEASING.md`, \"Versions\").{by}\n\n{scope}"
             f"- **Version line:** `{PYPROJECT}`, `{PACKAGE}`, and `{OPENAPI}` written again with "
-            f"`python -m beeverforge.api.openapi`.\n"
+            f"`python -m beeverforge.api.openapi`; the integration contract `{CONTRACT}` written "
+            f"again with `python -m beeverforge.api.contract`.\n"
             f"- **Nothing else changes.** It carries `{LABEL}`: there is nothing here a reader of "
             f"the notes would notice.\n"
         )
@@ -978,7 +983,8 @@ def body_of(version: str, notes: str, fragments: int, date: str, issue: str, whe
         f"Release {version}{tracked}: the package declares `{version}`, and its notes are "
         f"assembled (`docs/RELEASING.md`, \"The version pull request\").{by}\n\n{scope}"
         f"- **Version line:** `{PYPROJECT}`, `{PACKAGE}`, and `{OPENAPI}` written again with "
-        f"`python -m beeverforge.api.openapi`.\n"
+        f"`python -m beeverforge.api.openapi`; the integration contract `{CONTRACT}` written "
+        f"again with `python -m beeverforge.api.contract`.\n"
         f"- **Notes:** `python3 scripts/release_notes.py assemble {version} --date {date}` wrote "
         f"the `{version}` section at the top of `{CHANGELOG}` and removed the {fragments} "
         f"fragments it used from `{FRAGMENTS}/`.\n"
@@ -1091,6 +1097,8 @@ def own_pull_request(title: str, branch: str, base: str, head: str, *,
     way the release writes it:
       - `pyproject.toml` and `beeverforge/__init__.py` are what `declare` writes over them;
       - `docs/reference/openapi.json` differs in `info.version` alone, which says the version;
+      - `docs/reference/integration-contract.json` differs in `release` alone, which says the
+        version;
       - for a final version, `CHANGELOG.md` gains one section above the ones it had, headed
         `## x.y.z (date)` as `release_notes.py assemble` heads it and carrying the reference of
         each fragment it removes, and `changes/` loses fragments and nothing else;
@@ -1121,7 +1129,7 @@ def own_pull_request(title: str, branch: str, base: str, head: str, *,
     listed = run([*git, "diff", "--name-status", "--no-renames", "--ignore-submodules=none", "-z",
                   start, head]).split("\0")[:-1]
     changed = dict(zip(listed[1::2], listed[0::2], strict=True))
-    writes = [PYPROJECT, PACKAGE, OPENAPI, *([CHANGELOG] if final else [])]
+    writes = [PYPROJECT, PACKAGE, OPENAPI, CONTRACT, *([CHANGELOG] if final else [])]
     removed = []
     for name, did in changed.items():
         path = Path(name)
@@ -1164,6 +1172,17 @@ def own_pull_request(title: str, branch: str, base: str, head: str, *,
             problems.append(f"`{OPENAPI.as_posix()}` changes more than `info.version`, or does "
                             f"not set it to {version}")
 
+    if changed.get(CONTRACT.as_posix()) == "M":
+        try:
+            before, after = json.loads(show(start, CONTRACT)), json.loads(show(head, CONTRACT))
+        except ValueError:
+            before = after = None
+        if not isinstance(before, dict) or "release" not in before:
+            problems.append(f"`{CONTRACT.as_posix()}` has no `release` at its base")
+        elif after != {**before, "release": version}:
+            problems.append(f"`{CONTRACT.as_posix()}` changes more than `release`, or does not "
+                            f"set it to {version}")
+
     if final and changed.get(CHANGELOG.as_posix()) == "M":
         before, after = show(start, CHANGELOG), show(head, CHANGELOG)
         lines = before.splitlines(keepends=True)
@@ -1192,7 +1211,8 @@ def own_report(version: str, problems: list[str]) -> tuple[str, str]:
     """The review's verdict on one of the release's own pull requests, and its report, from what
     `own_pull_request` found."""
     what = (f"what #{SCOPE} lists for `{version}`: the version line of `pyproject.toml` and "
-            f"`beeverforge/__init__.py`, and `info.version` in `docs/reference/openapi.json`"
+            f"`beeverforge/__init__.py`, `info.version` in `docs/reference/openapi.json`, and "
+            f"`release` in `docs/reference/integration-contract.json`"
             + (", to that version; and one new section of `CHANGELOG.md`, carrying each fragment "
                "it removes from `changes/`." if _FINAL.match(version) else ", to that version."))
     read = ("Read from its commits by `scripts/nightly_release.py own`, without the model "
@@ -1334,7 +1354,8 @@ def pull_request(
     run(["git", "checkout", "--quiet", "-B", branch, "origin/main"])
     declare(root, version)
     run([sys.executable, "-m", "beeverforge.api.openapi"])
-    paths = [str(PYPROJECT), str(PACKAGE), str(OPENAPI)]
+    run([sys.executable, "-m", "beeverforge.api.contract"])
+    paths = [str(PYPROJECT), str(PACKAGE), str(OPENAPI), str(CONTRACT)]
     notes, used = "", 0
     if final:
         used = len(fragments_in(root))

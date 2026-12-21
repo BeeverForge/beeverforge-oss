@@ -66,7 +66,8 @@ python -m beeverforge.api.contract
 
 writes [`docs/reference/integration-contract.json`](integration-contract.json) again. In CI, the
 suite's drift test fails when the committed file differs from what the code generates, and its
-failure message names this command.
+failure message names this command. The file carries the package version as `release`, so the
+version pull request writes it again in the same commit (`docs/RELEASING.md`, "Versions").
 
 The same command checks a file without writing anything:
 
