@@ -38,7 +38,7 @@ MUTATIONS = [
     ("a run that is paid for again is run again in silence", WORKFLOW,
      "                        if soon and not tried:\n", "                        if False:\n"),
     ("whose it is after the tries is not published", WORKFLOW,
-     "acting=self._it_passed_to_the_operators() if self._given_up else None)", "acting=None)"),
+     "self._it_passed_to_the_operators() if self._given_up else None)", "None)"),
     ("the tries of an operator's `resume` are the spent ones", WORKFLOW,
      "                self._tries, self._given_up = None, False\n",
      "                self._given_up = False\n"),

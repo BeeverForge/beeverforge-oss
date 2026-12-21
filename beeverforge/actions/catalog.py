@@ -2561,7 +2561,8 @@ _ADJUST_MAX_CHARS = 2000
 
 
 async def _answer_gate(*, project: str, issue: str, by: Actor, answer: str,
-                       instruction: str = "") -> tuple[dict | None, Outcome | None]:
+                       instruction: str = "",
+                       override: bool = False) -> tuple[dict | None, Outcome | None]:
     """`(merge-wait dict, None)` or `(None, refusal)` — the part all three rows share."""
     from beeverforge.runtime.temporal import view as tv
     from beeverforge.util.causes import first_message
@@ -2576,7 +2577,8 @@ async def _answer_gate(*, project: str, issue: str, by: Actor, answer: str,
 
     try:
         gate = await tv.answer_merge_gate(client, found.name, issue, answer=answer,
-                                          instruction=instruction, by=str(by))
+                                          instruction=instruction, by=str(by),
+                                          **({"override": True} if override else {}))
     except gate_seal.KeyRefused as exc:
         # THE ANSWER COULD NOT BE SEALED (#742): the job IS waiting, and "not waiting on a merge"
         # would send the person to do again what they just did. The key's own refusal, by name.
@@ -2593,6 +2595,13 @@ async def _answer_gate(*, project: str, issue: str, by: Actor, answer: str,
         from beeverforge.runtime.temporal.vocabulary import adjusts_spent_note
 
         return None, refused(CONFLICT, f"#{issue}: {adjusts_spent_note(exc.passes)}.")
+    except tv.GatesAreRed as exc:
+        # BOTH WAYS OUT, AND WHAT EACH DOES (#574): the failure may have been a passing one
+        return None, refused(
+            CONFLICT,
+            f"#{issue} is not merged: the last time its gates ran, {_named(exc.gates)} failed. "
+            f"`resume` runs them again and goes on if they pass. To merge it as it is, send "
+            f"`merge` with `override=yes`: it is recorded, with who asked.", red_gates=exc.gates)
     except RuntimeError as exc:  # the engine answered: this job is not at the merge gate
         # WAITING ON SOMETHING ELSE IS SAID, WITH ITS VERBS (#660). In journey 0 a job parked for a
         # person held the deployment's only slot; the operator tried `discard` and read that it
@@ -2622,7 +2631,12 @@ async def _answer_gate(*, project: str, issue: str, by: Actor, answer: str,
     return gate, None
 
 
-async def _merge(*, project: str, issue: str, by: Actor, comment: str = "") -> Outcome:
+def _named(gates: Sequence[str]) -> str:
+    return ", ".join(f"`{g}`" for g in gates)
+
+
+async def _merge(*, project: str, issue: str, by: Actor, comment: str = "",
+                 override: object = None) -> Outcome:
     """Land the PR a human-gated job is waiting on.
 
     TAKES NO `pr` PARAMETER, deliberately. The PR comes from the engine's own gate payload, so
@@ -2631,15 +2645,28 @@ async def _merge(*, project: str, issue: str, by: Actor, comment: str = "") -> O
     SAYS ASKED, NEVER MERGED. The forge can still refuse — branch protection this App cannot
     satisfy — and it reports that by returning False rather than raising, so the only honest
     thing this can claim is that the factory is now landing it. The workflow parks with the
-    reason if the forge says no."""
-    gate, bad = await _answer_gate(project=project, issue=issue, by=by, answer="merge")
+    reason if the forge says no.
+
+    `override=yes` IS A PERSON'S (#574): a job parked because its last gates were red refuses a
+    merge, naming them, and this merges it all the same. Recorded on the action's line, in the
+    answer and in the job's own history. The Tech Lead, acting for anybody, may not."""
+    over = _said_yes(override)
+    if over and getattr(by, "id", "") == "techlead":
+        return refused(DENIED, f"#{issue}: merging over gates that failed is a person's to decide "
+                               f"and to ask for, not the Tech Lead's.")
+    gate, bad = await _answer_gate(project=project, issue=issue, by=by, answer="merge",
+                                   **({"override": True} if over else {}))
     if bad:
         return bad
+    red = [str(g) for g in (gate or {}).get("red_gates") or []]
     return done(
-        f"#{issue}: merging the PR now — {by} approved it. The card moves to Merged when the "
-        f"forge confirms; if branch protection refuses, the job parks and says so.",
+        f"#{issue}: merging the PR now — {by} approved it"
+        + (f", over gates that failed: {_named(red)}" if red else "")
+        + ". The card moves to Merged when the "
+        "forge confirms; if branch protection refuses, the job parks and says so.",
         project=project, issue=issue, answer="merge", pr_url=(gate or {}).get("pr_url"),
-        by=str(by), comment=comment[:280])
+        by=str(by), comment=comment[:280],
+        **({"over_red_gates": red} if red else {}))
 
 
 async def _adjust(*, project: str, issue: str, instruction: str, by: Actor) -> Outcome:
@@ -15322,9 +15349,9 @@ CATALOG: dict[str, ActionSpec] = {
             name="merge",
             summary="land the PR a human-gated job is waiting on",
             run=_merge,
-            refuses=(NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),
+            refuses=(NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED, DENIED),
             required=("project", "issue"),
-            optional=("comment",),
+            optional=("comment", "override"),
             choose_when="when the gates passed and the review did not reject. The DECISION is "
                         "the human's and they have made it by asking; the execution is this "
                         "platform's, with its own credential — so say what you are relying on",

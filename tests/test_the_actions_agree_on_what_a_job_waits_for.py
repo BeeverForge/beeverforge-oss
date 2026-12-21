@@ -142,8 +142,10 @@ async def test_a_job_parked_on_red_gates_takes_the_resume_and_merge_names_it(env
         assert panel_action and panel_action.get("kind") == "impediment", panel_action
 
         said = await _ask("merge")
-        assert not said.ok and on_the_card["waiting_on"] in said.message, said.message
-        assert "`resume` or `skip`" in said.message, said.message
+        assert not said.ok and said.code == CONFLICT, said.message
+        assert on_the_card["waiting_on"] == "a person's decision", on_the_card
+        assert "`test` failed" in said.message, said.message
+        assert "`resume` runs them again" in said.message, said.message
 
         assert (await _ask("resume")).ok
 
