@@ -19,7 +19,11 @@ The claims, each a row:
      its other records;
   5. the measurement counts only cards whose record holds a prediction, uses the declared area
      map, lets go a wait whose card left the queue, and narrows with `--days`; a wait for a full
-     lane is a lifecycle record with cause `lane_full`, once at each end.
+     lane is a lifecycle record with cause `lane_full`, once at each end;
+  6. a serial hold with no known path records no path, a serial wait left open by the previous
+     release is lifted, a one-lane project records and reads no card record, a wait the box gate
+     interrupts is lifted, and a wait that began before the `--days` window counts its part inside
+     the window.
 """
 
 TEST = "tests/test_the_overlap_is_measured_from_the_records.py"
@@ -78,15 +82,36 @@ MUTATIONS = [
      "        if False:\n"
      "            await record_waits([], {}, {}, [], 1)  # let go every wait the last pass left\n"),
     ("a wait outlives the last card leaving TO-DO", ACTIVITIES,
-     "        last = lanes.last_holds(project.name)\n"
-     "        last_cuts = lanes.last_lane_full(project.name)\n"
-     "        if last or last_cuts:\n"
-     "            left = _tracker_for(project)\n"
-     "            await asyncio.to_thread(_record_the_serial_waits, project, left, [], {}, last, "
-     "None,\n"
-     "                                    lane_full={}, last_lane_full=last_cuts)\n"
-     "            lanes.record(project.name, {})\n        return []\n",
+     "    if not candidates:\n"
+     "        await _let_go_the_waits(project)\n"
+     "        return []\n",
+     "    if not candidates:\n"
      "        return []\n"),
+    ("a wait the box gate interrupts stays open", ACTIVITIES,
+     "        if not _bp.foreign_proofs_recorded(inp.project):\n"
+     "            await _let_go_the_waits(project)\n"
+     "            return []\n",
+     "        if not _bp.foreign_proofs_recorded(inp.project):\n"
+     "            return []\n"),
+    ("a serial hold whose path is not known records its kind as a path", SERIAL_HOLD,
+     "    elif area in SERIAL_KINDS or area in (UNKNOWN, UNREAD):\n        path = \"\"\n",
+     "    elif area in (UNKNOWN, UNREAD):\n        path = \"\"\n"),
+    ("a serial wait left open by the previous release is never lifted", SERIAL_HOLD,
+     "        if actual in overlap.SERIAL_KINDS:\n            actual = OVERLAP\n",
+     "        if False:\n            actual = OVERLAP\n"),
+    ("a one-lane project records a wait and reads its card record", ACTIVITIES,
+     "    if not lane_prediction.recording_on(project):\n        return\n"
+     "    language = getattr(project, \"language\", None)\n",
+     "    if False:\n        return\n"
+     "    language = getattr(project, \"language\", None)\n"),
+    ("a wait that began before the window is dropped", MEASURE,
+     "    for history in all_histories.values():\n"
+     "        for start, end, cause, idle_lane in _waits(history.rows):\n",
+     "    for history in histories.values():\n"
+     "        for start, end, cause, idle_lane in _waits(history.rows):\n"),
+    ("a wait that began before the window is not cut to it", MEASURE,
+     "            if floor is not None and start < floor:\n                start = floor\n",
+     "            if False:\n                start = floor\n"),
 
     # 2. the prediction and the run's changed paths are on the record
     ("the start records no prediction", STARTED,

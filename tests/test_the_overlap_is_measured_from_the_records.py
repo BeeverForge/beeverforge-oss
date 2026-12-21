@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 
+import pytest
 from fastapi.testclient import TestClient
 from typer.testing import CliRunner
 
@@ -185,6 +186,88 @@ def test_an_overlap_wait_with_every_lane_busy_is_recorded_without_a_free_lane(mo
     rows = _rows(shop, "Waiting")
     assert [r.event for r in rows] == ["held_behind"]
     assert rows[0].facts["cause"] == "overlap" and rows[0].facts["lane_idle"] is False
+
+
+def test_a_serial_hold_whose_path_is_not_known_records_no_path(monkeypatch, tmp_path):
+    from beeverforge.lifecycle import serial_hold
+    from beeverforge.runtime import overlap
+
+    shop = _a_project(monkeypatch, tmp_path, in_todo={"Waiting": _body("Change api/orders.py")})
+    ref = shop.refs["Waiting"]
+    for area, detail in ((overlap.SERIAL_UNREAD, "the forge timed out"),
+                         (overlap.SERIAL_REFUSED, "'/etc/**'")):
+        hold = overlap.Hold(behind="1", area=area, unread="1", cause="forge", detail=detail)
+        assert serial_hold.record_held(shop.project, ref, hold, said="waiting",
+                                       tracker=shop.tracker)
+        facts = _rows(shop, "Waiting")[-1].facts
+        assert facts["path"] == "" and facts["paths"] == []
+        assert facts["detail"] == detail
+        assert serial_hold.record_lifted(shop.project, ref, tracker=shop.tracker,
+                                         cause=serial_hold.OVERLAP)
+        lifted = _rows(shop, "Waiting")[-1]
+        assert lifted.event == "hold_lifted"
+        assert lifted.facts["path"] == "" and lifted.facts["paths"] == []
+
+
+@pytest.mark.parametrize("legacy", ["serial", "serial_unread", "serial_refused"])
+def test_a_serial_wait_left_open_by_the_previous_release_is_lifted(monkeypatch, tmp_path, legacy):
+    from beeverforge.runtime import lanes, overlap
+
+    shop = _a_project(monkeypatch, tmp_path, lane="2",
+                      in_todo={"Waiting": _body("Change api/orders.py")})
+    ref = shop.refs["Waiting"]
+    assert record.write(record.keyed_sink(), "shop", record.Row(
+        card=ref, seq=1, event_id="old-wait", event="held_behind", by="test",
+        facts={"behind": "1", "cause": legacy, "path": "", "reason": "", "unread": "",
+               "detail": legacy}, ts="2026-12-20T10:00:00+00:00"))
+    lanes.record("shop", {ref: ["1"]},
+                 {ref: overlap.Hold(behind="1", area=overlap.SERIAL, detail="migrations/**")})
+
+    assert _scan() == [ref]
+
+    assert [r.event for r in _rows(shop, "Waiting")] == ["held_behind", "hold_lifted"]
+
+
+def test_with_one_lane_no_wait_is_recorded_and_no_card_record_is_read(monkeypatch, tmp_path):
+    from beeverforge.lifecycle import serial_hold
+
+    shop = _a_project(monkeypatch, tmp_path, lane="1",
+                      in_todo={"First": _body("Change api/orders.py"),
+                               "Second": _body("Change web/page.tsx")})
+    reads: list[str] = []
+    real = serial_hold._latest
+    monkeypatch.setattr(serial_hold, "_latest",
+                        lambda project, card, tracker: reads.append(str(card))
+                        or real(project, card, tracker))
+    writes: list[str] = []
+    real_write = serial_hold._write
+    monkeypatch.setattr(serial_hold, "_write",
+                        lambda *a, **kw: writes.append("write") or real_write(*a, **kw))
+
+    assert _scan() == [shop.refs["First"]]
+    assert _scan() == [shop.refs["First"]]
+
+    assert reads == [] and writes == []
+    assert _rows(shop, "Second") == []
+
+
+def test_a_wait_the_box_gate_interrupts_is_lifted(monkeypatch, tmp_path):
+    from beeverforge.runtime import lanes
+
+    shop = _a_project(monkeypatch, tmp_path, running={
+        "Running": _body("Change api/orders.py")},
+        in_todo={"Waiting": _body("Change api/orders.py")})
+    assert _scan() == []
+    assert [r.event for r in _rows(shop, "Waiting")] == ["held_behind"]
+
+    monkeypatch.setattr("beeverforge.box_prove.gate_reason",
+                        lambda *a, **kw: "the box was never proven")
+    monkeypatch.setattr("beeverforge.box_prove.foreign_proofs_recorded",
+                        lambda *a, **kw: False)
+    assert _scan() == []
+
+    assert [r.event for r in _rows(shop, "Waiting")] == ["held_behind", "hold_lifted"]
+    assert lanes.recorded("shop") == {}
 
 
 # ── prediction and what the run changed are on the card's record ────────────────────────────────
@@ -613,6 +696,25 @@ def test_the_days_window_narrows_the_lane_measurement(monkeypatch, tmp_path):
 
     assert whole["lane_measure"]["cards"] == 2
     assert narrow["lane_measure"]["cards"] == 1
+
+
+def test_a_wait_that_began_before_the_days_window_counts_from_the_window(tmp_path):
+    sink = _store(tmp_path)
+    _life(sink, "A", [
+        ("held_behind", f"{DAY}T10:00:00+00:00",
+         {"behind": "Z", "cause": "overlap", "paths": ["a.py"], "path": "a.py",
+          "lane_idle": True}),
+        ("hold_lifted", f"{DAY}T12:00:00+00:00",
+         {"behind": "Z", "cause": "overlap", "paths": ["a.py"], "path": "a.py",
+          "lane_idle": True}),
+        _prediction_row(["a.py"], ts=f"{DAY}T12:01:00+00:00", card="A")])
+
+    got = lane_measure.measure(_records(sink), "acme", language="en",
+                               settings=lane_measure.Settings(min_cards=1),
+                               since=f"{DAY}T11:00:00+00:00")
+
+    assert (got["cards"], got["wait_seconds"], got["idle_seconds"], got["idle_pct"]) == \
+        (1, 3600, 3600, 100)
 
 
 def test_the_panel_draws_the_measurement_and_no_percentage_when_too_few(monkeypatch, tmp_path):

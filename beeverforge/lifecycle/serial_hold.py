@@ -63,11 +63,16 @@ _THE_WAIT = ("behind", "cause", "area", "path", "reason", "unread", "lane_idle")
 def _facts(hold, paths=(), prediction: dict | None = None, *, lane_idle: bool = True,
            cause: str = OVERLAP) -> dict:
     from beeverforge.areas import UNKNOWN
-    from beeverforge.runtime.overlap import SERIAL, UNREAD
+    from beeverforge.runtime.overlap import SERIAL, SERIAL_KINDS, UNREAD
 
     area = str(getattr(hold, "area", "") or "")
     detail = str(getattr(hold, "detail", "") or "")
-    path = detail if area == SERIAL else (area if area not in (UNKNOWN, UNREAD) else "")
+    if area == SERIAL:
+        path = detail
+    elif area in SERIAL_KINDS or area in (UNKNOWN, UNREAD):
+        path = ""
+    else:
+        path = area
     held = list(dict.fromkeys(str(p) for p in paths if str(p)))
     if not held and path:
         held = [path]
@@ -121,12 +126,18 @@ def record_lifted(project, card: str, *, tracker=None, cause: str | None = None)
     its latest row is a wait of `cause` (either cause when None), so a card never waited is not
     "let go" and a lift is written once."""
     from beeverforge.lifecycle.table import CardEvent
+    from beeverforge.runtime import overlap
 
     try:
         last = _latest(project, card, tracker)
         if last is None or last.event != CardEvent.HELD_BEHIND.value:
             return False
         actual = str(last.facts.get("cause") or "")
+        # before this release a serial wait named its kind (`serial`, `serial_unread`,
+        # `serial_refused`); it is an overlap wait now, and its lift is written so it cannot run
+        # open
+        if actual in overlap.SERIAL_KINDS:
+            actual = OVERLAP
         if cause is not None and actual and actual != cause:
             return False
         facts = {k: last.facts.get(k, "") for k in (*_THE_WAIT, "detail", "paths", "predicted",

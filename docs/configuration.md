@@ -775,7 +775,8 @@ starts or leaves the queue (`hold_lifted`), never one per scan; a card that leav
 removed by a gate before starting still has its wait lifted. A card's record also keeps its
 prediction and the paths its run changed (`changed_paths`, `changed_count`). From those records
 one function, `observability/lane_measure.py::measure`, answers per project on the panel and by
-`beeverforge autonomy <project> [--json]` (its `lane_measure` block; `--days` narrows it too): what
+`beeverforge autonomy <project> [--json]` (its `lane_measure` block; `--days` narrows it too, and a
+wait that began before the window counts from its start): what
 share of cards whose record holds a prediction had a usable one, how often a card changed a path
 nobody predicted (the predicted paths against `changed_paths`, with an area under the manifest's
 declared map covering its paths), and what share of the time cards waited for a lane was a lane
@@ -784,7 +785,8 @@ over the span of the records. No wait gives no share and the panel says no card 
 with fewer measured cards than the configured minimum — a deployment setting beside the history
 reading's own, `BEEVERFORGE_LANE_MEASURE_MIN_CARDS`, 8 by default, the smallest sample of the
 issue's prediction table — says so in the project's language instead of a percentage. The records
-are forgotten with the project, and a project with one lane reads and computes no prediction.
+are forgotten with the project, and a project with one lane reads and computes no prediction and
+records no wait.
 
 ### Which card goes first: `pickup_priority`
 

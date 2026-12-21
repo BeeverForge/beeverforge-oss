@@ -1640,6 +1640,8 @@ def _record_the_serial_waits(project, tracker, admitted: list[str], held: dict,
     from beeverforge.lifecycle import lane_prediction, serial_hold
     from beeverforge.runtime import lanes, overlap
 
+    if not lane_prediction.recording_on(project):
+        return
     language = getattr(project, "language", None)
     predictions = predictions or {}
     lane_full = lane_full or {}
@@ -1671,6 +1673,24 @@ def _record_the_serial_waits(project, tracker, admitted: list[str], held: dict,
                 continue
             serial_hold.record_lifted(project, ref, tracker=tracker,
                                       cause=serial_hold.OVERLAP)
+
+
+async def _let_go_the_waits(project) -> None:
+    """Lift every wait the last pass left and clear the lane record — for a scan that reaches
+    neither the board nor the lane (no cards, no board, or the box gate held), so an open wait
+    does not run to the latest recorded time."""
+    from beeverforge.lifecycle import lane_prediction
+    from beeverforge.runtime import lanes
+
+    if not lane_prediction.recording_on(project):
+        return
+    last = lanes.last_holds(project.name)
+    last_cuts = lanes.last_lane_full(project.name)
+    if last or last_cuts:
+        left = _tracker_for(project)
+        await asyncio.to_thread(_record_the_serial_waits, project, left, [], {}, last, None,
+                                lane_full={}, last_lane_full=last_cuts)
+        lanes.record(project.name, {})
 
 
 def _tracker_for(project):
@@ -7412,6 +7432,7 @@ async def scan_todo(inp: ScanInput) -> list[str]:
         # whether an unreadable API budget is a safety net anybody needs yet, and one condition
         # written twice is how two answers to one question start to drift.
         if not _bp.foreign_proofs_recorded(inp.project):
+            await _let_go_the_waits(project)
             return []
     else:
         announce_reproven(inp.project, registry_name=inp.project)  # only if the worker proved it
@@ -7430,6 +7451,7 @@ async def scan_todo(inp: ScanInput) -> list[str]:
         activity.logger.warning("no board configured for %s/%s — the pickup queue is empty by "
                                 "configuration, not because nothing is waiting",
                                 inp.board_owner, inp.board_number)
+        await _let_go_the_waits(project)
         return []
     # THE LABELS COME WITH THE COLUMN, AND ONLY WHEN THE PROJECT NAMES SOME (`pickup_priority`):
     # with the setting empty the queue is read exactly as it always was, so the forge sees the
@@ -7450,15 +7472,7 @@ async def scan_todo(inp: ScanInput) -> list[str]:
             lambda: [str(n) for n in board.items_in_status(inp.pickup_status)]
         )
     if not candidates:
-        from beeverforge.runtime import lanes
-
-        last = lanes.last_holds(project.name)
-        last_cuts = lanes.last_lane_full(project.name)
-        if last or last_cuts:
-            left = _tracker_for(project)
-            await asyncio.to_thread(_record_the_serial_waits, project, left, [], {}, last, None,
-                                    lane_full={}, last_lane_full=last_cuts)
-            lanes.record(project.name, {})
+        await _let_go_the_waits(project)
         return []
     # A CLOSED ISSUE IN THE PICKUP COLUMN IS A STALE CARD, NOT WORK (found live, 2026-08-04):
     # fx-py-simple#1 merged, its card stayed in TO-DO (the board move had failed on that

@@ -102,7 +102,8 @@ more lanes would give.** The decision of part (b)'s first half:
    covering its paths), and what share of the time cards waited for a lane was the lane free for an
    overlap — the overlap waits with a free lane over every wait of both causes (`overlap` and
    `lane_full`), not over the span of the records, because a quiet night would shrink a span share
-   to nothing. No wait gives no share and the panel says no card waited; `--days` narrows the rows.
+   to nothing. No wait gives no share and the panel says no card waited; `--days` narrows the rows, and a
+   wait that began before the window counts from its start.
    The panel and `beeverforge autonomy` draw its `lane_measure` block, in the project's language.
 4. **Too few cards says so.** Fewer cards than the configured minimum is a sentence and no
    percentage. The minimum is a deployment setting beside the others the maintainer set on #1304

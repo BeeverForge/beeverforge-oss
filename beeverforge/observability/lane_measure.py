@@ -18,7 +18,8 @@ those records this answers, for one project:
 
 THE CARDS MEASURED ARE THOSE WITH A RECORDED PREDICTION. A card filed or promoted before the hold
 was on, from a period with one lane or `hold_overlap: false`, or from before this measurement
-existed has no prediction on its record and enters no share, no too-few count and no span.
+existed has no prediction on its record and enters no share and no too-few count; a one-lane
+project records no wait, so its period adds no wait time either.
 
 TOO FEW CARDS SAYS SO. Fewer cards than the configured minimum (the smallest sample of the issue's
 prediction table, 8, unless `BEEVERFORGE_LANE_MEASURE_MIN_CARDS` names another) is answered with a
@@ -286,11 +287,14 @@ def measure(records: Iterable[dict], project: str, *, language=None,
     limits = settings if settings is not None else _settings_now()
     rows = list(records)
     mine = [row for row in rows if _project_of(row) == project]
+    all_histories = card_record.histories(
+        [row for row in mine if row.get("kind") == card_record.KIND])
+    floor = None
     if since is not None:
-        start = _moment(since)
-        if start is not None:
+        floor = _moment(since)
+        if floor is not None:
             mine = [row for row in mine
-                    if (when := _moment(row.get("ts"))) is not None and when >= start]
+                    if (when := _moment(row.get("ts"))) is not None and when >= floor]
     declared = area_map
     histories = card_record.histories(
         [row for row in mine if row.get("kind") == card_record.KIND])
@@ -323,17 +327,19 @@ def measure(records: Iterable[dict], project: str, *, language=None,
                     if any(not _covers(kind, values, path, covered) for path in listed):
                         missed += 1
     latest: datetime | None = None
-    for history in histories.values():
+    for history in all_histories.values():
         for row in history.rows:
             when = _moment(getattr(row, "ts", ""))
             if when is not None and (latest is None or when > latest):
                 latest = when
     waited: list[tuple[datetime, datetime]] = []
     idle_for_overlap: list[tuple[datetime, datetime]] = []
-    for history in histories.values():
+    for history in all_histories.values():
         for start, end, cause, idle_lane in _waits(history.rows):
-            # an open wait runs to the latest recorded time
+            # an open wait runs to the latest recorded time; a wait cut by the window starts at it
             stop = end if end is not None else latest
+            if floor is not None and start < floor:
+                start = floor
             if stop is None or stop <= start:
                 continue
             waited.append((start, stop))
