@@ -26,6 +26,11 @@ MUTATIONS = [
     ("a long log is cut without looking for its error lines", BASE,
      "    if ERROR_TOKEN in failure_log:\n", "    if False:\n"),
 
+    ("the middle cut is not held to the bound by its mark", BASE,
+     "    shown = cut(half)\n    while len(shown) > FAILURES_MAX_CHARS:\n"
+     "        half -= len(shown) - FAILURES_MAX_CHARS\n        shown = cut(half)\n",
+     "    shown = cut(half)\n"),
+
     # ── a person's comment ──────────────────────────────────────────────────────────────────────
     ("a long comment is quoted as if it were whole", COMMENTS,
      'body=first_of(pending.body, QUOTED, "this comment")', "body=pending.body[:QUOTED]"),
@@ -58,6 +63,10 @@ MUTATIONS = [
      " for ref, sentence in named if ref_label(ref).lower() not in certain]\n",
      " for ref, sentence in named]\n"),
 
+    ("a dependency on a card not looked up does not become a wait decision", ACTIVITIES,
+     "        if needed:\n            says = list(waits_for)\n",
+     "        if False:\n            says = list(waits_for)\n"),
+
     # ── a card with more criteria than a plan has steps ─────────────────────────────────────────
     ("the plan of the twenty-first criterion is dropped again", REHEARSAL,
      "        if len(kept) < STEPS_MAX or (n <= criteria and n not in planned):\n",
@@ -68,8 +77,8 @@ MUTATIONS = [
      "_parse_verdict(sizer_text)"),
 
     ("…and drops them when it reads the plan", ACTIVITIES,
-     "                           criteria=len(ticket.acceptance_criteria or []))\n    checked",
-     "                           )\n    checked"),
+     "                           criteria=len(ticket.acceptance_criteria or []))\n    needed =",
+     "                           )\n    needed ="),
 
     ("a dump is no longer bounded", REHEARSAL,
      "(n <= criteria and n not in planned)", "(n not in planned or n > criteria)"),

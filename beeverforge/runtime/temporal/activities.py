@@ -2623,18 +2623,31 @@ def _do_preflight(inp: PreflightInput) -> PreflightVerdict:
     ticket, digest, said = _read_again(project, tracker, inp.issue, ticket, digest, said)
     spoken = ready.spoken(said)
 
+    # THE PLAN IS READ BEFORE THE WAITS DECISION: what the sizer said is a missing dependency on
+    # a card past the looked-up ones is a decided wait, as its answer about a looked-up card is,
+    # and holds the card in either door mode (#1298).
+    plan = rehearsal.parse({"plan": verdict.steps if verdict.planned else None,
+                            "missing": verdict.missing if verdict.planned else None},
+                           criteria=len(ticket.acceptance_criteria or []))
+    needed = _not_looked_up_needs(plan, more, reach)
     # THE TECH LEAD'S DECISION ABOUT WHAT THE CARD WAITS FOR (#1025), written once on the card with
     # one comment; a card that now waits for a card not delivered stays in its queue, unstarted
     asked = to_judge(ticket)
-    if asked or words:
-        from beeverforge.runtime.waits import judged, meant
+    if asked or words or needed:
+        from beeverforge.runtime.waits import SENTENCE_LIMIT, judged, meant
 
         decided = judged(verdict.waits, asked) if asked else ([], "")
         settled = meant(verdict.waits, words) if words else []
         if decided is None or settled is None:
             return not_settled("the judgement left a card it was asked about unanswered")
-        held = _decide_the_waits(project, tracker, judging["ticket"], asked, *decided, lang=_lang,
-                                 words=words, settled=settled)
+        waits_for, because = decided
+        if needed:
+            says = list(waits_for)
+            waits_for = list(dict.fromkeys([*waits_for, *(ref for ref, _ in needed)]))
+            because = " / ".join(dict.fromkeys([*([because] if says and because else []),
+                                                *(why for _, why in needed)]))[:SENTENCE_LIMIT]
+        held = _decide_the_waits(project, tracker, judging["ticket"], asked, waits_for, because,
+                                 lang=_lang, words=words, settled=settled)
         if held:
             _pf_emit(events, inp.project, inp.issue, "note", f"waits — {held}", verdict="waits")
             return PreflightVerdict(verdict="waits", reasons=held, waits=list(verdict.waits))
@@ -2717,9 +2730,6 @@ def _do_preflight(inp: PreflightInput) -> PreflightVerdict:
         return verdict
 
     # ── THE PLATFORM VERIFIES THE PLAN, IT DOES NOT TRUST IT ─────────────────────────────────────
-    plan = rehearsal.parse({"plan": verdict.steps if verdict.planned else None,
-                            "missing": verdict.missing if verdict.planned else None},
-                           criteria=len(ticket.acceptance_criteria or []))
     checked = rehearsal.verify(plan, ticket, reach)
     if would_hold or not checked.ok:
         # ROUTED BY WHAT THE CARD NEEDS, when it needs anything; else by the rehearsal's own
@@ -3005,6 +3015,29 @@ def _waits_not_looked_up(project, ticket) -> list[str]:
                                 len(more) + _REFS_LOOKED_UP, _REFS_LOOKED_UP,
                                 ", ".join(more)[:200])
     return more
+
+
+def _not_looked_up_needs(plan, more: list[str], reach) -> list[tuple[str, str]]:
+    """The not-looked-up cards the Tech Lead named as this card's missing dependency, each with
+    what it needs — a card the board already shows delivered is not one (#1298). `_do_preflight`
+    folds them into the waits decision, so they hold the card before its lane in either mode."""
+    from beeverforge.contracts import refinement
+    from beeverforge.product import contract
+    from beeverforge.product.readiness import ref_key
+
+    if not more:
+        return []
+    allowed = {ref_key(ref): ref for ref in more}
+    found: dict[str, str] = {}
+    for item in plan.missing:
+        if item.cause != refinement.WAIT or not item.card:
+            continue
+        key = ref_key(item.card)
+        ref = allowed.get(key)
+        if ref is None or key in found or contract.delivered(reach, item.card):
+            continue
+        found[key] = item.needed
+    return [(allowed[key], why) for key, why in found.items()]
 
 
 def _waits_to_judge(project, tracker, ticket) -> list[tuple[str, str]]:

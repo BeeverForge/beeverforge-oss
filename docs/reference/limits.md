@@ -180,12 +180,14 @@ constant says more than the row does. **Value** is written as the code writes it
 | `runtime/ready.py::TRIES` | `3` | doors that find the rehearsal unable to run | the operators are told | `said` | — |
 | `runtime/ready.py::PROOFS_MAX` | `40` | proofs a comparison keeps | the rest are dropped; the counts are whole | `said` | — |
 | `runtime/ready.py::PLANS_SHOWN` | `50` | comparisons a reader is shown | the rest are not shown | `silent` | — |
+| `runtime/ready.py::SPLIT_REFUSAL_MAX_CHARS` | `900` | a split's refusal sentence kept from the exception | its end is cut | `silent` | — |
+| `runtime/ready.py::SPLIT_REFUSAL_SAID_MAX_CHARS` | `1200` | the same, as the door says it | its end is cut | `silent` | — |
 | `runtime/endings.py::REASON_LIMIT` | `400` | why a card ended, on its record | its end is cut | `silent` | — |
 | `runtime/endings.py::SAID_LIMIT` | `1200` | the same, as a person reads it | its end is cut | `silent` | — |
 | `runtime/circles.py::FOLLOWED` | `60` | cards followed to find a circle of waits | the start is refused as unknown | `said` | — |
 | `runtime/predecessors.py::SPLIT_DEPTH` | `4` | splits followed under a card waited for | the card's own state decides | `silent` | — |
 | `runtime/temporal/activities.py::_SPLIT_WAIT_DEPTH` | `4` | the same, in the scan | the card's own state decides | `silent` | — |
-| `runtime/temporal/activities.py::_REFS_LOOKED_UP` | `8` | cards a card's text names, looked up | the rest are named to the sizer as not looked up, and one the card needs first holds it as a dependency | `said` | — |
+| `runtime/temporal/activities.py::_REFS_LOOKED_UP` | `8` | cards a card's text names, looked up | the rest are named to the sizer as not looked up, and one the card needs first is decided as a wait, which holds it in either door mode | `said` | — |
 | `runtime/temporal/activities.py::_WORDS_READ` | `30` | waits said in words, judged at once | the rest are not judged | `silent` | — |
 | `runtime/temporal/activities.py::JUDGE_TRIES` | `3` | tries to decide what a card waits for | a person is asked | `said` | — |
 | `runtime/temporal/activities.py::_MAX_RESIZE_CHILDREN` | `3` | cards a second split may make | the card is held for a person | `said` | — |

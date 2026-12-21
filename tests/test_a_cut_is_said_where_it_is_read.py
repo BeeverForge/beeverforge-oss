@@ -64,6 +64,14 @@ def test_a_long_log_is_cut_around_its_error_lines():
     assert base.failures_shown("pytest: 2 failed") == "pytest: 2 failed"
 
 
+def test_a_long_log_without_error_lines_is_cut_within_the_bound_and_says_so():
+    log = "setup\n" * 4000 + "cleanup\n" * 4000
+    shown = base.failures_shown(log)
+    assert shown.startswith("setup\n") and shown.endswith("cleanup\n")
+    assert f"this was cut here: {len(log):,} characters in total" in shown
+    assert len(shown) <= base.FAILURES_MAX_CHARS
+
+
 # ── a person's comment ──────────────────────────────────────────────────────────────────────────
 
 def test_a_comment_longer_than_its_quote_is_said_to_be_cut_and_its_writer_is_told():
@@ -130,6 +138,39 @@ def test_the_ninth_card_a_card_names_is_told_to_the_tech_lead_and_can_hold_it(wo
     _, _, apart = prompt.partition("## Numbers this card names that were not looked up")
     assert f"1 more than are looked up: {last}" in apart
     assert not out.ok, "the card started before the ninth card its text names"
+    ticket = bed._tracker(world).get_ticket(ref)
+    assert last in ticket.depends_on and ticket.waits_decided.by == "tech-lead"
+    assert "BEEVERFORGE_WAITS_NAMED_NOT_LOOKED_UP" in caplog.text
+
+
+@pytest.mark.the_door
+def test_in_shadow_the_ninth_card_a_card_names_is_a_decided_wait_and_holds_it(world, caplog):
+    from beeverforge.registry import ProjectRegistry
+
+    registry = ProjectRegistry()
+    registry.remove("acme")
+    registry.add(world.project.model_copy(update={"door": "shadow"}))
+    world.project = registry.get("acme")
+    named = [bed._tracker(world).create_ticket(title=f"Rates {n}", body="## Objective\n\nrates\n",
+                                               author=bed.ASKER).lstrip("#") for n in range(9)]
+    said = "It uses the rates of " + ", ".join(f"#{n}" for n in named) + "."
+    ref = bed.queued(world, criteria=(bed.ROUNDING, said))
+    last = f"#{named[-1]}"
+    world.model.answer = bed.answer(
+        bed.step(1),
+        waits=[{"card": f"#{n}", "waits": False, "because": said} for n in named[:-1]],
+        missing=[{"criterion": 2, "needed": "the last rates", "kind": "dependency", "card": last}])
+
+    with caplog.at_level(logging.WARNING):
+        out = bed.door(world, ref)
+
+    [prompt] = world.model.prompts
+    _, _, apart = prompt.partition("## Numbers this card names that were not looked up")
+    assert f"1 more than are looked up: {last}" in apart
+    assert not out.ok and out.kind == "waits", (
+        "in shadow the card started before the ninth card its text names")
+    ticket = bed._tracker(world).get_ticket(ref)
+    assert last in ticket.depends_on and ticket.waits_decided.by == "tech-lead"
     assert "BEEVERFORGE_WAITS_NAMED_NOT_LOOKED_UP" in caplog.text
 
 

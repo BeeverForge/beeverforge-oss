@@ -897,17 +897,26 @@ def failures_shown(failure_log: str) -> str:
     (#1298): three harnesses kept the first 12,000 characters and dropped the rest in silence.
 
     A log with `##[error]` lines is cut around them (`error_anchored_excerpt`). Anything else keeps
-    its first and its last half: the text can be several gates' output, whose last one fails at the
-    end, or a review's findings, whose first is usually the worst."""
+    its first and its last half, the mark counted in the bound: the text can be several gates'
+    output, whose last one fails at the end, or a review's findings, whose first is usually the
+    worst."""
     total = len(failure_log)
     if total <= FAILURES_MAX_CHARS:
         return failure_log
     if ERROR_TOKEN in failure_log:
         return error_anchored_excerpt(failure_log, FAILURES_MAX_CHARS)
     half = FAILURES_MAX_CHARS // 2
-    return (f"{failure_log[:half]}\n\n[... this was cut here: {total:,} characters in total, the "
-            f"first {half:,} and the last {half:,} shown. Fixing what is shown may not be all "
-            f"there is to fix.]\n\n{failure_log[total - half:]}")
+
+    def cut(n: int) -> str:
+        return (f"{failure_log[:n]}\n\n[... this was cut here: {total:,} characters in total, the "
+                f"first {n:,} and the last {n:,} shown. Fixing what is shown may not be all "
+                f"there is to fix.]\n\n{failure_log[total - n:]}")
+
+    shown = cut(half)
+    while len(shown) > FAILURES_MAX_CHARS:
+        half -= len(shown) - FAILURES_MAX_CHARS
+        shown = cut(half)
+    return shown
 
 
 #: THE TWO KINDS OF BLOCK a brief fences: what never binds, and what a person who may instruct
