@@ -63,7 +63,8 @@ def test_the_board_is_one_read_through_the_two_ports(deployment, tracker):
     assert got["cards"] == [{"ref": "1", "column": "TO-DO", "title": "Render the board",
                              "labels": [], "updated_at": got["cards"][0]["updated_at"],
                              "requester": None, "requester_forge": None,
-                             "requester_read": True, "areas": ["unknown"],
+                             "requester_read": True, "requirement": None,
+                             "areas": ["unknown"],
                              "areas_source": "unknown", "areas_said": got["cards"][0]["areas_said"]}]
 
 
@@ -78,6 +79,7 @@ def test_a_card_the_board_does_not_place_is_still_listed(deployment, tracker):
         {"ref": "1", "column": "", "title": "filed, unplaced", "labels": [],
          "updated_at": board_view("acme")["cards"][0]["updated_at"],
          "requester": None, "requester_forge": None, "requester_read": False,
+         "requirement": None,
          "areas": ["unknown"], "areas_source": "unknown",
          "areas_said": board_view("acme")["cards"][0]["areas_said"]}]
 
