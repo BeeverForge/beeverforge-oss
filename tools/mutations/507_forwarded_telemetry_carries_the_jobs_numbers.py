@@ -7,12 +7,14 @@ passes counting recovery, a zero repair pass becoming None, review rounds, recov
 total taken from one attempt instead of the ticket, effort budget, lanes and queue position missing
 or zero. The local store (rows 14-15): the cell's store and panel losing the title or `why`.
 Other kinds (row 16): an `agent_run` row forwarded as if it were a job row.
+The missing manifest (row 17): charging a park reads a manifest the runner may not have.
 """
 
 TEST = "tests/test_forwarded_telemetry_carries_the_jobs_numbers_and_no_free_text.py"
 FORWARDING = "beeverforge/observability/forwarding.py"
 JOB_RECORD = "beeverforge/observability/job_record.py"
 CARD_RECORD = "beeverforge/lifecycle/record.py"
+MACHINE = "beeverforge/orchestrator/machine.py"
 
 MUTATIONS = [
     ("a job row's title is on the allowlist", FORWARDING,
@@ -63,4 +65,9 @@ MUTATIONS = [
     ("an agent_run row is forwarded as a job row", FORWARDING,
      "    else:\n        return None\n    extra = plain.get(\"extra\")\n",
      "    else:\n        return {**plain}\n    extra = plain.get(\"extra\")\n"),
+    ("charging a park reads a manifest the runner may not have", MACHINE,
+     "        manifest = getattr(self, \"manifest\", None)\n"
+     "        if manifest is not None:\n"
+     "            result.effort_budget_turns = int(manifest.effort_budget_turns)\n",
+     "        result.effort_budget_turns = int(self.manifest.effort_budget_turns)\n"),
 ]

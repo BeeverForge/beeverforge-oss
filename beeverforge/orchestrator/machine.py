@@ -5932,8 +5932,11 @@ class JobRunner:
         result.agent_runs = list(getattr(self, "_agent_runs", []))
         result.conflicts = list(getattr(self, "_conflicts", []))  # each, whatever way out it took
         result.total_cost_usd = self._reported_cost()
-        # the budget the ticket-wide turn count is read against, carried to its job row (#507)
-        result.effort_budget_turns = int(self.manifest.effort_budget_turns)
+        # the budget the ticket-wide turn count is read against, carried to its job row (#507);
+        # a runner built without a manifest (a test double, a parked result) leaves it None
+        manifest = getattr(self, "manifest", None)
+        if manifest is not None:
+            result.effort_budget_turns = int(manifest.effort_budget_turns)
         return result
 
     def _over_effort(self) -> bool:

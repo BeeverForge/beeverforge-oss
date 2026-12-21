@@ -155,6 +155,20 @@ def test_a_job_with_no_repair_records_zero_and_an_unread_queue_position_is_absen
     assert sent["repair_passes"] == 0 and sent["review_rounds"] == 0 and sent["recoveries"] == 0
 
 
+def test_a_result_charged_without_a_manifest_leaves_the_budget_unread():
+    from beeverforge.contracts.run import RunResult
+    from beeverforge.orchestrator.machine import JobRunner
+
+    runner = JobRunner.__new__(JobRunner)
+    runner._agent_runs = []
+    parked = runner._charged(RunResult(ticket_id="7", state="on_hold"))
+    assert parked.effort_budget_turns is None
+
+    runner.manifest = type("M", (), {"effort_budget_turns": 250})()
+    stamped = runner._charged(RunResult(ticket_id="7", state="on_hold"))
+    assert stamped.effort_budget_turns == 250
+
+
 def test_existing_readers_of_the_job_row_keep_working(tmp_path, monkeypatch):
     sink = _sink(tmp_path, monkeypatch)
     _a_job_row(sink)
