@@ -3903,7 +3903,11 @@ class JobWorkflow:
                     if self._the_factory_moved_the_head and state_head:
                         result.merge_head = state_head
                         self._the_factory_moved_the_head = False
-                    self_heal_head = result.merge_head or state_head
+                    # A HISTORY BEFORE THIS MARKER KEEPS THE OLD UNPINNED SELF-HEAL: a pass's
+                    # `PassAccount.head` sits in its recorded result, but old code never turned
+                    # it into `merge_head`, so an in-flight job must merge as it always did.
+                    self_heal_head = (result.merge_head or state_head
+                                      if workflow.patched(_A_MERGE_NAMES_THE_COMMIT) else "")
                     merged_ok = await workflow.execute_activity(
                         force_merge_pr,
                         MergeCheckInput(project=params.project, pr_url=pr_url,

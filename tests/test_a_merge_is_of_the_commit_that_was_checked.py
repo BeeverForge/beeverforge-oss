@@ -1523,6 +1523,8 @@ async def test_a_history_of_a_refused_self_heal_replays_before_the_commit_was_na
         history = await h.fetch_history()
     assert got.state == JobState.MERGED and heads == [], (
         "the old arm read the pull request's head after the refusal")
+    assert [ask.head for ask in forced] == ["", ""], (
+        "the old arm pinned a pass head it never named")
     await Replayer(workflows=[JobWorkflow],
                    data_converter=pydantic_data_converter).replay_workflow(history)
     with monkeypatch.context() as m:

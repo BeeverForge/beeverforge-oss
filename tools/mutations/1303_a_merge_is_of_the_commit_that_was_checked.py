@@ -138,8 +138,15 @@ MUTATIONS = [
      "    return only_tasks or failed_records\n", LOG),
 
     ("the self-heal merges unpinned instead of the head its clean read was made on", WORKFLOW,
-     "                    self_heal_head = result.merge_head or state_head\n",
+     "                    self_heal_head = (result.merge_head or state_head\n"
+     "                                      if workflow.patched(_A_MERGE_NAMES_THE_COMMIT) else \"\")\n",
      "                    self_heal_head = \"\"\n"),
+
+    ("an old history's self-heal pins the head a pass pushed instead of merging as it did",
+     WORKFLOW,
+     "                    self_heal_head = (result.merge_head or state_head\n"
+     "                                      if workflow.patched(_A_MERGE_NAMES_THE_COMMIT) else \"\")\n",
+     "                    self_heal_head = result.merge_head or state_head\n"),
 
     ("the mergeability read drops the head the self-heal pins to", ACT,
      "    if not inp.with_head:\n        return forge.mergeable_state(pr=inp.pr_url)\n",
@@ -219,6 +226,10 @@ MUTATIONS = [
      "    return declared is not None and declared.kind in (\n"
      "        inspect.Parameter.KEYWORD_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)\n",
      "    return True\n"),
+
+    ("a shipped forge's merge_pr stops taking head and the every-row guard catches it", GITHUB,
+     '    def merge_pr(self, *, pr: str, repo: str = "", head: str = "") -> None:\n',
+     '    def merge_pr(self, *, pr: str, repo: str = "") -> None:\n'),
 
     ("the self-heal keeps the old head after the factory moved it", WORKFLOW,
      "                    if self._the_factory_moved_the_head and state_head:\n"
