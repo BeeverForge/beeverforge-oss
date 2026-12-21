@@ -3,8 +3,9 @@
 The worker image installed `tesseract-ocr`, its Portuguese and English packs and `poppler-utils`
 unconditionally, so every deployment shipped them whether or not it ever read a scanned PDF. The
 guard executes the real OCR `RUN` block under `sh` with a recording `apt-get` stub, so a package
-named in a comment or an `echo` satisfies nothing, and it reads the compose file and the example
-environment to prove the option reaches a deployment.
+named in a comment or an `echo` satisfies nothing, and it reads the compose file, the release
+workflow and the example environment to prove the option reaches a deployment, plus every other
+Dockerfile to prove none of them carries OCR.
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 WORKER = ROOT / "docker" / "worker.Dockerfile"
 COMPOSE = yaml.safe_load((ROOT / "docker-compose.yml").read_text())
 EXAMPLE = ROOT / ".env.compose.example"
+RELEASE = yaml.safe_load((ROOT / ".github" / "workflows" / "release.yml").read_text())
 
 OCR_PACKAGES = {"tesseract-ocr", "tesseract-ocr-por", "tesseract-ocr-eng", "poppler-utils"}
 
@@ -115,6 +117,33 @@ def test_no_other_instruction_installs_an_ocr_package():
         "OCR build argument's block")
 
 
+def test_no_other_image_installs_an_ocr_package():
+    offenders: dict[str, list[list[str]]] = {}
+    for dockerfile in sorted((ROOT / "docker").glob("*.Dockerfile")):
+        if dockerfile == WORKER:
+            continue
+        found = [command for _, _, commands in dockerfiles.stage_runs(dockerfile)
+                 for command in commands if OCR_PACKAGES & set(command)]
+        if found:
+            offenders[dockerfile.name] = found
+    assert not offenders, (
+        "only the worker image takes OCR as a build option; these Dockerfiles install an OCR "
+        f"package: {offenders}")
+
+
+def test_the_release_builds_the_published_worker_image_with_ocr_on():
+    rows = RELEASE["jobs"]["images"]["strategy"]["matrix"]["include"]
+    worker = next(row for row in rows if row["image"] == "beeverforge-worker")
+    args: dict[str, str] = {}
+    for line in (worker.get("build_args") or "").splitlines():
+        if line.strip():
+            key, _, value = line.partition("=")
+            args[key.strip()] = value.strip()
+    assert args.get("OCR", "true") == "true", (
+        "the release builds beeverforge-worker with another OCR value; the published image must "
+        "keep the worker Dockerfile's default true")
+
+
 def test_the_deployment_can_switch_ocr_from_the_env_file():
     taking_it: list[str] = []
     for name, service in COMPOSE["services"].items():
@@ -131,5 +160,6 @@ def test_the_deployment_can_switch_ocr_from_the_env_file():
             f"not forward it from .env.compose with its default true")
 
     assert {"worker", "core"} <= set(taking_it), taking_it
-    assert re.search(r"^OCR=", EXAMPLE.read_text(), re.MULTILINE), (
-        ".env.compose.example does not offer the OCR build row")
+    assert re.search(r"^OCR=true$", EXAMPLE.read_text(), re.MULTILINE), (
+        ".env.compose.example must offer the OCR build row with its default true, so a compose "
+        "build from a copied example keeps OCR as before")
